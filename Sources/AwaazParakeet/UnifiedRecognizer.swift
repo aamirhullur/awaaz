@@ -505,7 +505,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         if usesWholeTake {
             beginWholeLoad()
         }
-        _ = try? await loading?.value
+        // The engine is taken here, not left to beginLoad's own task: that task resumes after
+        // this one, so a take started right after warming up found no engine and was refused
+        // as still preparing, one cold start in fifteen (2026-10-29).
+        if let task = loading, let loaded = try? await task.value {
+            adopt(loaded, from: task)
+        }
         if let wholeLoading, let loaded = try? await wholeLoading.value {
             whole = loaded
         }
@@ -663,10 +668,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         setReadiness(.preparing)
         Task {
             do {
-                let loaded = try await task.value
-                guard loading == task else { return }
-                engine = loaded
-                setReadiness(.ready)
+                adopt(try await task.value, from: task)
             } catch {
                 guard loading == task else { return }
                 loading = nil
@@ -675,6 +677,13 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             }
         }
         return task
+    }
+
+    /// Takes `loaded` as the engine when `task` is still the load the recognizer wants.
+    private func adopt(_ loaded: LiveUnifiedEngine, from task: Task<LiveUnifiedEngine, any Error>) {
+        guard loading == task else { return }
+        engine = loaded
+        setReadiness(.ready)
     }
 
     /// Sends the committed transcript and its greyed `tail` to the take when they changed,
