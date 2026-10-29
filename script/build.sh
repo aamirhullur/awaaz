@@ -108,18 +108,33 @@ if [ "${#FRAMEWORKS[@]}" -gt 0 ]; then
   done
 fi
 
+# Only what runs goes in the bundle. A prebuilt framework ships for Intel as well and with what
+# only a compiler reads (headers, module interfaces, docs): GRDB was 24 MB, 4 of them used. The
+# executables lose their debug info but keep their function names, from which a crash report
+# names its cause (CrashNotice, script/crashes.sh); stripping those as well saved 11 MB more.
+for framework in "${FRAMEWORKS[@]+"${FRAMEWORKS[@]}"}"; do
+  [[ "$framework" == *.framework ]] || continue
+  name="$(basename "$framework" .framework)"
+  rm -rf "$framework"/{Headers,Modules,PrivateHeaders} \
+    "$framework"/Versions/*/{Headers,Modules,PrivateHeaders}
+  for binary in "$framework"/Versions/*/"$name"; do
+    if [ "$(lipo -archs "$binary")" != "arm64" ]; then
+      lipo "$binary" -thin arm64 -output "$binary"
+    fi
+  done
+done
+if [ "$CONFIG" = "release" ] && [ -z "${AWAAZ_SANITIZE:-}" ]; then
+  strip -S "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER"
+fi
+
 if [ "${AWAAZ_NO_MODELS:-0}" != "1" ]; then
   echo "==> bundling $UNIFIED"
   bundled="$CONTENTS/Resources/Models/$UNIFIED"
   mkdir -p "$bundled"
-  # Awaaz carries one Unified latency, UnifiedLatency.standard (1.12 s, "After 1.3 s"), its
-  # own 563 MB file: the shared encoder's streaming function is 0.64 s, the default before
-  # 2026-10-22, until it is rebuilt with 1.12 s. The other latencies are for Dev's menu, where
-  # the latency is tried by feel.
+  # Both apps carry one Unified latency, UnifiedLatency.standard (1.12 s), its own 563 MB file:
+  # the shared encoder's streaming function is 0.64 s, the default before 2026-10-22, until it
+  # is rebuilt with 1.12 s.
   parts="parakeet_unified_decoder.mlmodelc parakeet_unified_joint_decision_single_step.mlmodelc vocab.json metadata.json config.json parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc"
-  if [ "$FLAVOR" != "prod" ]; then
-    parts="$parts parakeet_unified_encoder_streaming_70_13_13_int8.mlmodelc parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc"
-  fi
   for part in $parts; do
     # A clone on APFS, so the bundle costs no extra disk; a plain copy elsewhere.
     cp -Rc "$MODELS_DIR/$UNIFIED/$part" "$bundled/" 2>/dev/null ||

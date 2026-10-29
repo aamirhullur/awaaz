@@ -19,11 +19,10 @@ case "${1:-unified}" in
     REPO="FluidInference/parakeet-unified-en-0.6b-coreml"
     NAME="parakeet-unified-en-0.6b"
     FLUID_CACHE="$HOME/Library/Caches/awaaz/eval/models/unified/$NAME"
-    # The decoder, joint and vocabulary both apps use, the int8 streaming encoder of the
-    # standard latency (70_7_7, 1.12 s) and those only Awaaz Dev's menu offers (70_13_13, 2.08
-    # s; 70_2_2, 0.32 s). The offline encoder and 0.64 s (70_7_1) come from the shared file,
-    # script/unified-shared.sh, which holds the weights they share once.
-    MODELS="parakeet_unified_encoder_streaming_70_13_13_int8.mlmodelc parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc parakeet_unified_decoder.mlmodelc parakeet_unified_joint_decision_single_step.mlmodelc"
+    # The decoder, joint and vocabulary, and the int8 streaming encoder of the standard latency
+    # (70_7_7, 1.12 s). The offline encoder comes from the shared file, script/unified-shared.sh,
+    # which holds the weights they share once.
+    MODELS="parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc parakeet_unified_decoder.mlmodelc parakeet_unified_joint_decision_single_step.mlmodelc"
     FILES="vocab.json metadata.json config.json"
     ;;
   *)
