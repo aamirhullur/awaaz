@@ -4,6 +4,10 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+
+- A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
+
 ## [0.1.0] - 2026-10-28
 
 ### Added
