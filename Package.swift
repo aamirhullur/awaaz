@@ -27,8 +27,6 @@ let package = Package(
             url: "https://github.com/duckduckgo/GRDB.swift",
             revision: "46098847eeabdb008f238bef5750a8e64097b6ed"
         ),
-        // Parakeet Unified on CoreML, the English engine. Only AwaazParakeet links it.
-        .package(url: "https://github.com/FluidInference/FluidAudio", exact: "0.17.5"),
         // Test only: the offscreen UI suite's image references and view inspection.
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", exact: "1.19.6"),
         .package(url: "https://github.com/nalexn/ViewInspector", exact: "0.10.5"),
@@ -69,7 +67,7 @@ let package = Package(
         .target(name: "AwaazWriting", dependencies: ["AwaazCore"], swiftSettings: library),
         .target(
             name: "AwaazParakeet",
-            dependencies: ["AwaazSpeech", .product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: ["AwaazSpeech"],
             swiftSettings: library
         ),
         // Test doubles more than one test target uses, as the clock that moves only when a test
