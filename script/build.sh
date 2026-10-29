@@ -31,14 +31,24 @@ APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 CONTENTS="$APP_BUNDLE/Contents"
 
 # Parakeet Unified, the engine for English in both apps, put once into the model folder on
-# this Mac and copied into the bundle below, so the app never downloads it: the published
-# decoder, joint and vocabulary, and the shared encoder (script/unified-shared.sh). Every other
-# language is Apple's. AWAAZ_NO_MODELS=1 skips them for a quick build: Apple's recognizer hears
-# every take.
+# this Mac and copied into the bundle below: the published decoder, joint and vocabulary, and
+# the shared encoder (script/unified-shared.sh). Every other language is Apple's.
+# AWAAZ_BUNDLE_MODELS=0 leaves the model out for an app of about 30 MB that downloads it once,
+# during onboarding, from the release archive script/package-model.sh pinned; 1, the default,
+# bundles it and the app never downloads. AWAAZ_NO_MODELS=1 skips it for a quick build that
+# neither bundles nor downloads: Apple's recognizer hears every take.
 MODELS_DIR="${AWAAZ_MODELS_DIR:-$HOME/Library/Application Support/awaaz/models}"
-UNIFIED="parakeet-unified-en-0.6b"
+# shellcheck source=script/model-layout.sh
+source "$ROOT_DIR/script/model-layout.sh"
+BUNDLE_MODELS="${AWAAZ_BUNDLE_MODELS:-1}"
+case "$BUNDLE_MODELS" in
+  0 | 1) ;;
+  *) echo "error: AWAAZ_BUNDLE_MODELS must be 0 or 1, not $BUNDLE_MODELS" >&2; exit 1 ;;
+esac
 if [ "${AWAAZ_NO_MODELS:-0}" = "1" ]; then
   echo "==> AWAAZ_NO_MODELS=1, building without the Parakeet models"
+elif [ "$BUNDLE_MODELS" = "0" ]; then
+  echo "==> AWAAZ_BUNDLE_MODELS=0, the app downloads $UNIFIED during onboarding"
 else
   "$ROOT_DIR/script/fetch-models.sh" unified
   "$ROOT_DIR/script/unified-shared.sh"
@@ -127,23 +137,9 @@ if [ "$CONFIG" = "release" ] && [ -z "${AWAAZ_SANITIZE:-}" ]; then
   strip -S "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER"
 fi
 
-if [ "${AWAAZ_NO_MODELS:-0}" != "1" ]; then
+if [ "${AWAAZ_NO_MODELS:-0}" != "1" ] && [ "$BUNDLE_MODELS" = "1" ]; then
   echo "==> bundling $UNIFIED"
-  bundled="$CONTENTS/Resources/Models/$UNIFIED"
-  mkdir -p "$bundled"
-  # Both apps carry one Unified latency, UnifiedLatency.standard (1.12 s), its own 563 MB file:
-  # the shared encoder's streaming function is 0.64 s, the default before 2026-10-22, until it
-  # is rebuilt with 1.12 s.
-  parts="parakeet_unified_decoder.mlmodelc parakeet_unified_joint_decision_single_step.mlmodelc vocab.json metadata.json config.json parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc"
-  for part in $parts; do
-    # A clone on APFS, so the bundle costs no extra disk; a plain copy elsewhere.
-    cp -Rc "$MODELS_DIR/$UNIFIED/$part" "$bundled/" 2>/dev/null ||
-      cp -R "$MODELS_DIR/$UNIFIED/$part" "$bundled/"
-  done
-  # The shared encoder under the offline encoder's name, so FluidAudio's whole-take pass loads
-  # its default function unchanged; the live engine asks for streaming_70_7_1 by name at 0.64 s.
-  cp -Rc "$MODELS_DIR/$UNIFIED-shared" "$bundled/parakeet_unified_encoder_int8.mlmodelc" 2>/dev/null ||
-    cp -R "$MODELS_DIR/$UNIFIED-shared" "$bundled/parakeet_unified_encoder_int8.mlmodelc"
+  stage_unified "$MODELS_DIR" "$CONTENTS/Resources/Models/$UNIFIED"
 fi
 
 BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
@@ -155,6 +151,11 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" \
 COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]; then COMMIT="$COMMIT-dirty"; fi
 plutil -insert AwaazCommit -string "$COMMIT" "$CONTENTS/Info.plist"
+# Tells the app its English model comes by download (ModelLocation), so a build made without
+# models at all never starts one.
+if [ "${AWAAZ_NO_MODELS:-0}" != "1" ] && [ "$BUNDLE_MODELS" = "0" ]; then
+  plutil -insert AwaazDownloadsModels -bool YES "$CONTENTS/Info.plist"
+fi
 plutil -lint "$CONTENTS/Info.plist" >/dev/null
 
 # Each app has its own icon (Awaaz Dev.icns, Awaaz E2E.icns), so neither passes for Awaaz in the
