@@ -172,6 +172,12 @@ nonisolated final class HangWatchdog: Sendable {
             "-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"",
             bundle, "\(getpid())",
         ]
+        // Detached from this process's pipes: a tool reading the app's output waits for every
+        // holder of them to close, and the shell, waiting in turn for this process to be reaped,
+        // held them for good (2026-10-29).
+        relaunch.standardInput = FileHandle.nullDevice
+        relaunch.standardOutput = FileHandle.nullDevice
+        relaunch.standardError = FileHandle.nullDevice
         try? relaunch.run()
         CrashRelaunch.standDown()
         // No exit handlers: one might wait on the very lock the app is stuck on.

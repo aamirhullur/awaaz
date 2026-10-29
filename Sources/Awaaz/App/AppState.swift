@@ -587,9 +587,11 @@ final class AppState {
     /// Whether this launch runs one job and quits, with no menu bar icon: a replay, a file
     /// transcription, an export, a vocabulary import or a model prewarm.
     static var isHeadlessLaunch: Bool {
+        // A batch run (--transcribe-list) loads the models on the main thread, which the hang
+        // watchdog of a full launch took for a freeze and restarted (2026-10-29).
         [
-            "--replay", "--transcribe", "--export-takes", "--export-vocabulary",
-            "--import-vocabulary", "--remove-words",
+            "--replay", "--transcribe", "--transcribe-list", "--listen", "--export-takes",
+            "--export-vocabulary", "--import-vocabulary", "--remove-words",
         ]
         .contains { argument(after: $0) != nil } || CommandLine.arguments.contains("--prewarm")
     }
