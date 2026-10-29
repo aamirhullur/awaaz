@@ -39,6 +39,7 @@ enum ModelHome {
             (try? String(contentsOf: fingerprintFile, encoding: .utf8)) == wanted
                 && manager.fileExists(atPath: home.path(percentEncoded: false))
         }
+        removeRetired(beside: home, keeping: bundled.deletingLastPathComponent())
         do {
             let wanted = try fingerprint(of: bundled)
             if settled(wanted) { return home }
@@ -70,6 +71,32 @@ enum ModelHome {
             Log.parakeet.error(
                 "models could not settle outside the bundle, loading in place: \(error)")
             return bundled
+        }
+    }
+
+    /// Drops the settled copies, fingerprints and staging folders beside `home` of models the
+    /// bundle in `bundledModels` no longer carries: a model a newer build stopped shipping stayed
+    /// in Caches for good, its blocks no longer shared with any bundle (461 MB of an old engine
+    /// on 2026-10-28).
+    static func removeRetired(beside home: URL, keeping bundledModels: URL) {
+        let manager = FileManager.default
+        guard
+            let shipped = try? manager.contentsOfDirectory(
+                atPath: bundledModels.path(percentEncoded: false)),
+            let settled = try? manager.contentsOfDirectory(
+                at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        else { return }
+        for entry in settled {
+            // "name", "name.fingerprint" and "name.partial-<pid>" all belong to model "name",
+            // and a name may hold dots of its own ("parakeet-unified-en-0.6b").
+            let file = entry.lastPathComponent
+            guard !shipped.contains(where: { file == $0 || file.hasPrefix($0 + ".") }) else {
+                continue
+            }
+            try? manager.removeItem(at: entry)
+            Log.parakeet.notice(
+                "removed the settled copy of \(entry.lastPathComponent, privacy: .public), a model this build no longer ships"
+            )
         }
     }
 

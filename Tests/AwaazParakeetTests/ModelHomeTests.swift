@@ -87,6 +87,33 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 
+    /// A model a newer build stopped shipping leaves its settled copy and fingerprint behind;
+    /// the next settle removes them and keeps every model the bundle still carries.
+    @Test func aModelTheBundleNoLongerShipsIsRemoved() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = FileManager.default
+        let homes = root.appending(path: "home")
+        let retired = homes.appending(path: "old-engine-0.6b")
+        let shipped = homes.appending(path: "other-engine-0.6b")
+        for folder in [retired, shipped] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: folder.appendingPathExtension("fingerprint"))
+        }
+        try manager.createDirectory(
+            at: root.appending(path: "bundle").appending(path: "other-engine-0.6b"),
+            withIntermediateDirectories: true)
+        let home = homes.appending(path: "model")
+        #expect(ModelHome.settle(try bundle(["vocab.json": "{}"]), into: home) == home)
+        func exists(_ url: URL) -> Bool {
+            manager.fileExists(atPath: url.path(percentEncoded: false))
+        }
+        #expect(!exists(retired))
+        #expect(!exists(retired.appendingPathExtension("fingerprint")))
+        #expect(exists(shipped))
+        #expect(exists(shipped.appendingPathExtension("fingerprint")))
+        #expect(exists(home))
+    }
+
     @Test func withoutAHomeTheBundledModelsLoadInPlace() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let bundled = try bundle(["vocab.json": "{}"])
