@@ -33,7 +33,7 @@ nonisolated enum Replay {
             let opened = try await StoreOpener.open(sweepsScratch: false)
             let vocabulary = try opened.store.vocabulary()
             let raw: String
-            if UnifiedRecognizer.hears(locale), let unified = UnifiedRecognizer.bundled {
+            if UnifiedRecognizer.hears(locale), let unified = EnglishModels.recognizer {
                 guard
                     let heard = await hear(
                         file: file, with: unified, locale: locale, realtime: false, latency: nil)
@@ -115,7 +115,7 @@ nonisolated enum Replay {
         file: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?,
         updatesFile: URL? = nil
     ) async -> Int32 {
-        guard let recognizer = UnifiedRecognizer.bundled else {
+        guard let recognizer = EnglishModels.recognizer else {
             FileHandle.standardError.write(
                 Data("transcribe failed: this build has no Unified models\n".utf8))
             return 1
@@ -137,7 +137,7 @@ nonisolated enum Replay {
     static func transcribeUnifiedList(
         list: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?
     ) async -> Int32 {
-        guard let recognizer = UnifiedRecognizer.bundled,
+        guard let recognizer = EnglishModels.recognizer,
             let paths = try? String(contentsOf: list, encoding: .utf8)
         else {
             FileHandle.standardError.write(

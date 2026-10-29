@@ -11,9 +11,15 @@ struct SettingsModelsSection: View {
         @Bindable var appState = appState
         AwaazCard(
             note: Text(
-                "English is heard by Parakeet Unified, bundled with the app. Every other language is heard by Apple's recogniser."
+                appState.englishDownload.downloads
+                    ? "English is heard by Parakeet Unified, downloaded once. Every other language is heard by Apple's recogniser."
+                    : "English is heard by Parakeet Unified, bundled with the app. Every other language is heard by Apple's recogniser."
             )
         ) {
+            if appState.englishDownload.downloads {
+                SettingsEnglishModelRow()
+                AwaazCardDivider()
+            }
             SettingRow("Speech", detail: "Apple's on-device recogniser, downloaded once.") {
                 HStack(spacing: Brand.Spacing.sm) {
                     speechStatus

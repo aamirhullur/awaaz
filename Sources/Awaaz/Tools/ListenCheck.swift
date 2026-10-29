@@ -20,7 +20,7 @@ nonisolated enum ListenCheck {
         seconds: Double, takes: Int = 1, settings: Settings, saveTo url: URL?
     ) async -> Int32 {
         let locale = settings.locale ?? .current
-        let unified = UnifiedRecognizer.bundled
+        let unified = EnglishModels.recognizer
         // A take starts only on loaded models: the check waits for them, as the app does.
         await unified?.warmUp()
         let recognizer = RoutedRecognizer(apple: AppleSpeechRecognizer(), unified: unified)

@@ -25,6 +25,12 @@ struct OnboardingPermissionsStep: View {
                     Divider().foregroundStyle(Brand.Color.separator)
                     OnboardingGlobeRow(model: model)
                 }
+                if model.showsEnglishRow {
+                    Divider().foregroundStyle(Brand.Color.separator)
+                    PermissionRow(
+                        symbol: Brand.Symbol.englishModel, title: "English model",
+                        detail: model.englishRowDetail, state: model.englishRow)
+                }
                 if model.flow.showsSpeechRow(grants) {
                     Divider().foregroundStyle(Brand.Color.separator)
                     PermissionRow(

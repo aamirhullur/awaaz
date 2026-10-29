@@ -127,6 +127,13 @@ final class AppState {
     /// Whether the English model is loaded, for the menu's status line; nil in a build without
     /// it. An English take pressed while it prepares is refused and says so.
     var englishModel: UnifiedRecognizer.Readiness?
+    /// The English model's download, in a build that downloads it.
+    let englishDownload: EnglishDownload
+    /// The English recognizer: the bundle's or the downloaded model's, nil until one is here.
+    @ObservationIgnored private var unified: UnifiedRecognizer?
+    /// Routes each take to Unified or Apple's recognizer; a downloaded model joins it once it
+    /// has loaded.
+    @ObservationIgnored private var router: RoutedRecognizer?
 
     /// Mirrors the English model's state into `englishModel`.
     private func watchEnglishModel(_ unified: UnifiedRecognizer) {
@@ -150,11 +157,16 @@ final class AppState {
         history = HistoryModel(profiles: profiles)
         previewPanel = PreviewPanel(model: preview, capturable: Self.previewDemoAtLaunch)
         // A build with Unified's models (both apps, unless built without models) hears English
-        // with it, preview and paste from one model, and every other language with Apple's.
+        // with it, preview and paste from one model, and every other language with Apple's. A
+        // build that downloads the model hears English with Apple's until it has loaded.
+        unified = EnglishModels.recognizer
+        englishDownload = EnglishDownload(
+            location: EnglishModels.atLaunch, downloads: EnglishModels.downloads,
+            downloader: EnglishModels.downloader())
+        let router = RoutedRecognizer(apple: AppleSpeechRecognizer(), unified: unified)
+        self.router = router
         var parts = TakeCoordinator.Parts()
-        if let unified = UnifiedRecognizer.bundled {
-            parts.recognizer = RoutedRecognizer(apple: AppleSpeechRecognizer(), unified: unified)
-        }
+        parts.recognizer = router
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
@@ -165,7 +177,13 @@ final class AppState {
         stopWatchingFieldsAtQuit()
         if runLaunchDemo() || runReplay() { return }
         openStore()
-        if let unified = UnifiedRecognizer.bundled {
+        englishDownload.installed = { [weak self] directory in
+            self?.loadDownloadedModel(from: directory)
+        }
+        if OnboardingModel.isCompleted || E2EMode.isActive {
+            englishDownload.start()
+        }
+        if let unified {
             let latency = UnifiedLatency.standard
             let rolls = settings.hearsLongTakesAsYouGo
             watchEnglishModel(unified)
@@ -188,12 +206,14 @@ final class AppState {
     }
 
     /// A state for the offscreen UI tests: `settings` kept in `defaults`, the models reading
-    /// `store`, a Privacy page that names `storeDirectory` and `custody`, and nothing started:
+    /// `store`, a Privacy page that names `storeDirectory` and `custody`, the English model's
+    /// download showing `englishDownload`, and nothing started:
     /// no hotkey, shortcut, grant check, preview panel, watchdog or store of the person's. The
     /// presence keeps its settings in `defaults` and never changes the activation policy.
     init(
         offscreen store: TakeStore?, settings: Settings = Settings(), defaults: UserDefaults,
-        storeDirectory: URL, custody: StoreOpener.Custody? = .enclave
+        storeDirectory: URL, custody: StoreOpener.Custody? = .enclave,
+        englishDownload: EnglishDownload.Phase = .notNeeded
     ) {
         self.settings = settings
         self.defaults = defaults
@@ -202,6 +222,7 @@ final class AppState {
         page = Page.load(from: defaults)
         history = HistoryModel(profiles: profiles)
         previewPanel = nil
+        self.englishDownload = EnglishDownload(showing: englishDownload)
         var parts = TakeCoordinator.Parts()
         parts.defaults = defaults
         coordinator = TakeCoordinator(
@@ -216,6 +237,37 @@ final class AppState {
         profiles.store = store
         history.store = store
         pruner.store = store
+    }
+
+    /// Starts the English model's download, in a build that downloads it and until it is
+    /// here; onboarding's welcome step calls this.
+    func startEnglishDownload() {
+        guard !isOffscreen else { return }
+        englishDownload.start()
+    }
+
+    /// Loads the model just downloaded, then hands English takes to it. Until it is ready they
+    /// stay with Apple's recognizer rather than being refused through its first compile, which
+    /// can take a minute.
+    private func loadDownloadedModel(from directory: URL) {
+        let loading = UnifiedRecognizer(modelsDirectory: directory)
+        let rolls = settings.hearsLongTakesAsYouGo
+        let router = router
+        // User-initiated, as at launch: the Neural Engine compiles at its client's priority.
+        Task(priority: .userInitiated) { [weak self] in
+            await loading.setRollingPass(rolls)
+            await loading.setLatency(.standard)
+            await loading.warmUp()
+            guard await loading.currentReadiness == .ready else {
+                self?.englishDownload.loadFailed()
+                return
+            }
+            await router?.use(loading)
+            guard let self else { return }
+            unified = loading
+            watchEnglishModel(loading)
+            englishDownload.loaded()
+        }
     }
 
     /// Brings up the first launch window: the guided first take until it is completed once,
@@ -334,7 +386,7 @@ final class AppState {
         pruner.retention = settings.keepTakes
         coordinator.settings = settings
         coordinator.tapToggles = settings.tapsToToggle
-        if let unified = UnifiedRecognizer.bundled {
+        if let unified {
             let rolls = settings.hearsLongTakesAsYouGo
             Task { await unified.setRollingPass(rolls) }
         }
