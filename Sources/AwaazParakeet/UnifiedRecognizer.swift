@@ -1,7 +1,6 @@
 import AVFAudio
 import AwaazAudio
 import AwaazSpeech
-import FluidAudio
 import Foundation
 import os
 
@@ -11,7 +10,7 @@ extension Duration {
     }
 }
 
-/// The live engine for English in both apps: Parakeet Unified 0.6B streaming through FluidAudio,
+/// The live engine for English in both apps: Parakeet Unified 0.6B streaming on CoreML,
 /// hearing the take as capture delivers it, so the preview and the pasted text come from one
 /// model. On 537 real takes it missed 4.2 percent of words to the shipped pipeline's 5.5, and
 /// 12.6 percent on takes of 3 s or less to 27.3.
@@ -157,9 +156,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     private var readiness = Readiness.preparing
     private var readinessWatchers: [UUID: AsyncStream<Readiness>.Continuation] = [:]
     /// The whole-take pass's models, loading or loaded; nil in a build without its encoder.
-    private var wholeLoading: Task<UnifiedAsrManager, any Error>?
+    private var wholeLoading: Task<WholeUnifiedEngine, any Error>?
     /// The whole-take pass once its models are loaded, which is when a take may use it.
-    private var whole: UnifiedAsrManager?
+    private var whole: WholeUnifiedEngine?
     /// Whether a take's text is the whole-take pass's; off to compare it with streaming alone.
     private var usesWholeTake = true
     /// How long after capture ends a take waits for the whole-take pass; past it the streaming
@@ -285,7 +284,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
 
     /// Joins what a rolling pass heard to the take's commit.
     private func absorb(
-        _ heard: UnifiedAsrManager.TranscriptionWithTimings?, windowStart: Double, end: Double,
+        _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, windowStart: Double, end: Double,
         began: ContinuousClock.Instant
     ) {
         guard var current = session, var rolling = current.rolling else { return }
@@ -799,10 +798,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
 
     /// Loads the whole-take pass's models from the settled copy of `bundled`, off the actor.
     @concurrent
-    private static func loadWhole(from bundled: URL) async throws -> UnifiedAsrManager {
-        ModelHub.offlineMode = true
+    private static func loadWhole(from bundled: URL) async throws -> WholeUnifiedEngine {
         let started = ContinuousClock.now
-        let manager = UnifiedAsrManager()
+        let manager = WholeUnifiedEngine()
         try await manager.loadModels(from: ModelHome.settle(bundled))
         // The first run specializes the encoder for the Neural Engine and would hold the
         // streaming engine up while it does: on a replay the first take waited 9.6 s
@@ -825,7 +823,6 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     private static func load(
         from bundled: URL, latency: UnifiedLatency
     ) async throws -> LiveUnifiedEngine {
-        ModelHub.offlineMode = true
         let interval = Log.takes.beginInterval("unified load")
         defer { Log.takes.endInterval("unified load", interval) }
         let started = ContinuousClock.now

@@ -110,9 +110,13 @@ import Testing
     }
 
     @Test func theWindowIsOneEncoderRunExactly() {
-        // 187 frames of 1280 samples: 640 samples more and FluidAudio adds a 2 s fragment.
+        // 187 frames of 1280 samples: 640 samples more and the whole-take pass lays out a 2 s
+        // fragment as a second window, which `WholeUnifiedEngine` refuses.
         #expect(RollingPass.windowSamples == 187 * 1280)
         #expect(RollingPass.window == 14.96)
+        let layout = UnifiedBatchLayout(config: UnifiedConfig())
+        #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples) == [0])
+        #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples + 640).count == 2)
     }
 
     /// A word of letters only, as the seam finds words by their letters: 0 is "ba", 27 "bbb".

@@ -8,7 +8,7 @@ Licensed by NVIDIA Corporation under the NVIDIA Open Model License: https://www.
 
 ## FluidAudio
 
-The files in `Sources/AwaazParakeet/LiveUnified` are copied from FluidAudio 0.17.5 (https://github.com/FluidInference/FluidAudio) and changed where marked "Awaaz". FluidAudio is also a package dependency.
+The files in `Sources/AwaazParakeet/FluidAudio` are copied from FluidAudio 0.17.5 (https://github.com/FluidInference/FluidAudio), each naming the file it comes from, and changed where marked "Awaaz". FluidAudio is not a package dependency: Awaaz copies only the parts it uses.
 
 ```
                                  Apache License

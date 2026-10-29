@@ -18,7 +18,7 @@ stage_unified() {
     cp -Rc "$models_dir/$UNIFIED/$part" "$dest/" 2>/dev/null ||
       cp -R "$models_dir/$UNIFIED/$part" "$dest/"
   done
-  # The shared encoder under the offline encoder's name, so FluidAudio's whole-take pass loads
+  # The shared encoder under the offline encoder's name, so the whole-take pass loads
   # its default function unchanged; the live engine asks for streaming_70_7_1 by name at 0.64 s.
   cp -Rc "$models_dir/$UNIFIED-shared" "$dest/parakeet_unified_encoder_int8.mlmodelc" 2>/dev/null ||
     cp -R "$models_dir/$UNIFIED-shared" "$dest/parakeet_unified_encoder_int8.mlmodelc"

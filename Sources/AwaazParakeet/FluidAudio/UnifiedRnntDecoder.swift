@@ -1,10 +1,10 @@
 // Copied from FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
-// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedRnntDecoder.swift, so Awaaz can add the peek its live
-// preview needs: StreamingUnifiedAsrManager keeps its windower and decoder private. Changes are
-// marked Awaaz; the rest is as upstream. Drop this copy if upstream gains a peek.
+// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedRnntDecoder.swift.
+// Awaaz copies the parts of FluidAudio it uses rather than link the package, which brings
+// speech synthesis, diarization and a prebuilt Rust library with it. Changes are marked Awaaz;
+// the rest is as upstream.
 
 import CoreML
-import FluidAudio
 import Foundation
 
 /// Greedy RNNT decode loop for Parakeet Unified 0.6B.

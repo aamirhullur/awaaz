@@ -23,7 +23,8 @@ public enum RollingPass {
     /// context, and merges it in where it emitted more tokens. A rolling window of 15.0 s, 640
     /// samples over, did exactly that: "what the response should have been", heard right by the
     /// full window, was pasted as "what the this one should have been", the fragment's words
-    /// (2026-10-22). So no slice handed to the pass is ever longer than this.
+    /// (2026-10-22). So no slice handed to the pass is ever longer than this, and the copy of
+    /// that pass, `WholeUnifiedEngine`, refuses one that is.
     public static let windowSamples = 239_360
     static let sampleRate = 16_000.0
     /// `windowSamples` in seconds.
