@@ -162,6 +162,21 @@ import Testing
         #expect(FakeServer.requests(to: source).count == 1)
     }
 
+    /// A server that sends more than the pinned size is cut off at it, never filling the disk.
+    @Test func aBodyLongerThanThePinIsCutOff() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let source = FakeServer.serve { _, _ in
+            FakeServer.Reply(body: bytes + Data(count: bytes.count))
+        }
+        #expect(await states(of: downloader(archive, from: source)).last == .failed(.damaged))
+        let part = folder.appending(path: archive.partName).path(percentEncoded: false)
+        let size = (try? FileManager.default.attributesOfItem(atPath: part))?[.size] as? Int64
+        #expect((size ?? 0) <= archive.byteCount)
+        // Not fetched again: a source that overruns the pin would do it again.
+        #expect(FakeServer.requests(to: source).count == 1)
+    }
+
     @Test func aServerErrorFails() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, _) = try await packed()
