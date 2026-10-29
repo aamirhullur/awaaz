@@ -1,0 +1,15 @@
+.build/
+.build-*/
+*.xcodeproj/
+DerivedData/
+.DS_Store
+dist/
+*.app/
+.swiftpm/
+# Machine bound, 7 day profile from script/profile-probe.sh
+Resources/embedded.provisionprofile
+__pycache__/
+.venv*/
+.worktree/
+.claude/worktrees/
+internal/

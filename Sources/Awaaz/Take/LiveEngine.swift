@@ -1,0 +1,64 @@
+import AwaazAudio
+import AwaazParakeet
+import AwaazSpeech
+import Foundation
+
+/// Which engine hears a take live, chosen at each take's start by its language: Parakeet Unified
+/// for English when the build carries its models (both apps), Apple's SpeechTranscriber
+/// for every other take and in a build without them. The engine a take starts on hears it to
+/// the end, whatever the next take picks.
+actor RoutedRecognizer: SpeechRecognizing {
+    private let apple: any SpeechRecognizing
+    private let unified: (any SpeechRecognizing)?
+    /// The engine hearing the current take.
+    private var active: (any SpeechRecognizing)?
+    /// The engine that heard the last finished take.
+    private var finished: (any SpeechRecognizing)?
+
+    init(apple: any SpeechRecognizing, unified: (any SpeechRecognizing)?) {
+        self.apple = apple
+        self.unified = unified
+    }
+
+    func start(
+        locale: Locale, vocabulary: [String]
+    ) async throws -> AsyncThrowingStream<TranscriptUpdate, any Error> {
+        let chosen =
+            if let unified, UnifiedRecognizer.hears(locale) { unified } else { apple }
+        do {
+            let updates = try await chosen.start(locale: locale, vocabulary: vocabulary)
+            active = chosen
+            return updates
+        } catch {
+            // An English take refused while Unified's models load stays refused: Apple's
+            // recognizer hears English differently, and a quiet swap would surprise.
+            active = nil
+            throw error
+        }
+    }
+
+    func feed(_ buffer: CapturedBuffer) async {
+        await active?.feed(buffer)
+    }
+
+    func released() async {
+        await active?.released()
+    }
+
+    func finish() async throws -> String {
+        guard let active else { throw RecognitionError.notStarted }
+        self.active = nil
+        finished = active
+        return try await active.finish()
+    }
+
+    var lastFinishUsedFallback: Bool {
+        get async { await finished?.lastFinishUsedFallback ?? false }
+    }
+
+    func cancel() async {
+        let active = active
+        self.active = nil
+        await active?.cancel()
+    }
+}

@@ -1,0 +1,115 @@
+<div align="center">
+
+<img src="assets/icon.png" width="112" alt="The Awaaz icon: a voice wave beside a text cursor">
+
+# Awaaz
+
+**Hold a key. Speak. It's typed.**
+
+<img src="https://img.shields.io/badge/macOS-27-1C1B18?style=flat-square" alt="macOS 27">
+<img src="https://img.shields.io/badge/Apple%20Silicon-only-1C1B18?style=flat-square" alt="Apple Silicon only">
+<img src="https://img.shields.io/badge/Swift-6-F05138?style=flat-square" alt="Swift 6">
+<img src="https://img.shields.io/badge/speech-on%20device-AC4E1A?style=flat-square" alt="Speech on device">
+<img src="https://img.shields.io/badge/license-MIT-1C1B18?style=flat-square" alt="MIT license">
+
+Dictation for the Mac that never leaves the Mac. Hold a key in any app, say what you mean, and let go: Awaaz hears you on device, cleans it up, and pastes it where you were typing.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/today-dark.png">
+  <img src="assets/today-light.png" alt="The Today page: how much you said today, each take with the app it went to, and the words Awaaz learned from your fixes" width="820">
+</picture>
+
+</div>
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pill-dark.png">
+  <img src="assets/pill-light.png" alt="The pill at the bottom of the screen, showing a take's words and that they were pasted where you pointed" width="420" align="right">
+</picture>
+
+1. **Hold** Fn in any app.
+2. **Speak.** Your words appear live in a small pill at the bottom of the screen.
+3. **Let go.** Awaaz hears the whole take once more, cleans it up, and pastes it where your cursor was.
+4. **Fix a word** after it lands, and Awaaz can learn it for next time.
+
+<br clear="right">
+
+> Everything happens on your Mac: the speech model, the cleanup, and the encrypted history of what you said.
+
+## Install
+
+Awaaz is built from source for now. You need Xcode 27 and an Apple Development signing identity in your keychain.
+
+```sh
+git clone <this repo> awaaz && cd awaaz
+script/release.sh
+```
+
+`script/release.sh` runs the tests, builds the app with its English model, and installs it as `/Applications/Awaaz.app`.
+
+## Quick start
+
+1. Open Awaaz. The first launch asks for the Microphone and Accessibility, and shows you the key.
+2. Click into any text field, hold Fn, and say a sentence.
+3. Let go. The sentence is pasted where you clicked, and kept on the Takes page.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| Hold Fn | records while held, pastes on release |
+| Tap Fn | starts a hands-free take; tap again to paste |
+| Escape | cancels the take |
+| Control Option Z | undoes the last take |
+| Control Option C | copies the last take |
+
+The key can be changed in Settings.
+
+## Features
+
+- **On device.** English runs on NVIDIA's Parakeet model with CoreML on the Neural Engine; other languages use the speech models built into macOS. No account, no cloud.
+- **Works in any app.** It pastes into the focused field, follows a click into another field mid-take, and copies to the clipboard when nothing can take the text.
+- **Your words.** A dictionary of words to know, replacements, snippets you say to expand, and spoken commands such as "new line".
+- **Learns from fixes.** Correct a misheard word after a paste and Awaaz offers to remember it.
+- **A history you own.** Every take is kept in an encrypted database on your Mac and searchable by anything you said.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/takes-dark.png">
+  <img src="assets/takes-light.png" alt="The Takes page: the day's takes as a journal, with the ones that did not land ready to paste again" width="820">
+</picture>
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| Microphone | to hear you while the key is held, and only then |
+| Accessibility | to paste into the field you were typing in and see where the cursor is |
+
+## Privacy
+
+- Audio and text are processed on your Mac. Awaaz sends nothing anywhere.
+- Takes are stored in a SQLCipher database under `~/Library/Application Support/Awaaz`, encrypted with a key held by the Mac's Secure Enclave. Saving the audio of takes can be turned off.
+- The only download is a speech model for a language other than English, which macOS fetches itself.
+
+## Requirements
+
+- macOS 27 on Apple Silicon.
+- About 700 MB of disk for the app and its English model.
+
+## Development
+
+| Command | Does |
+|---|---|
+| `script/build.sh && script/run.sh` | builds and opens Awaaz Dev, which runs beside Awaaz with its own data |
+| `script/verify.py` | tests, plus Thread and Address Sanitizer, skipping what already passed |
+| `script/e2e.sh --i-am-away` | drives the real app end to end, while you are away from the Mac |
+| `script/release.sh` | verifies, builds and installs Awaaz |
+
+See [docs](docs/) for development, testing and releases, and [AGENTS.md](AGENTS.md) for the rules every change follows.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The speech model and copied code keep their own licenses; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

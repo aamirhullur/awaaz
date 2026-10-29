@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>__EXECUTABLE__</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>__BUNDLE_ID__</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>__NAME__</string>
+  <key>CFBundleDisplayName</key>
+  <string>__NAME__</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__BUILD__</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>27.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright 2026 Aamir Hullur. MIT License.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Awaaz listens while you hold the hotkey so it can turn your voice into text. Audio never leaves this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Awaaz can mute other apps while you hold the hotkey, so a video on your speakers is not typed as your words. Audio never leaves this Mac.</string>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <!-- Keeps the app's info logs, which the system otherwise drops, so a take that hangs can
+       be traced afterwards: a pill stuck on Writing on 2026-10-13 left only notices behind. -->
+  <key>OSLogPreferences</key>
+  <dict>
+    <key>__BUNDLE_ID__</key>
+    <dict>
+      <key>DEFAULT-OPTIONS</key>
+      <dict>
+        <key>Level</key>
+        <dict>
+          <key>Enable</key>
+          <string>Info</string>
+          <key>Persist</key>
+          <string>Info</string>
+        </dict>
+      </dict>
+    </dict>
+  </dict>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Awaaz transcribes your voice on this Mac with the built-in speech models. Nothing is sent to Apple or anyone else.</string>
+</dict>
+</plist>

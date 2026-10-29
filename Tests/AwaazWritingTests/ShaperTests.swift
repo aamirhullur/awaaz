@@ -1,0 +1,139 @@
+import AwaazCore
+import Testing
+
+@testable import AwaazWriting
+
+@Suite struct ShaperTests {
+    /// The bake-off vocabulary as replacement rules, plus a few edge-case rules.
+    private let shaper = Shaper(
+        replacements: [
+            Replacement(spoken: "see vix", written: "cvix"),
+            Replacement(spoken: "ah waz", written: "Awaaz"),
+            Replacement(spoken: "tide field", written: "Tidefield"),
+            Replacement(spoken: "kelvin", written: "kelvin"),
+            Replacement(spoken: "zovek", written: "Zovek"),
+            Replacement(spoken: "new york", written: "New York"),
+            Replacement(spoken: "new york times", written: "NYT"),
+            Replacement(spoken: "scale", written: "Scale"),
+            Replacement(spoken: "dont", written: "don't"),
+            Replacement(spoken: "t", written: "X"),
+            Replacement(spoken: "um", written: ""),
+            Replacement(spoken: "eleven thirty", written: "11:30"),
+            Replacement(spoken: "foo", written: "foo bar"),
+            Replacement(spoken: "bar", written: "baz"),
+            Replacement(spoken: "e-mail", written: "email"),
+        ],
+        snippets: [
+            Snippet(trigger: "my email", text: "name@example.com"),
+            Snippet(trigger: "my address", text: "1 Main St\nSpringfield"),
+            Snippet(trigger: "sign off", text: "Best,\nSam"),
+        ]
+    )
+
+    @Test(
+        "replacements and snippets apply whole-word, case-insensitively, longest first",
+        arguments: [
+            (
+                "ping zovek about the see vix pane and the ah waz build, also check tide field on "
+                    + "kelvin before the demo, it's at eleven thirty",
+                "ping Zovek about the cvix pane and the Awaaz build, also check Tidefield on "
+                    + "kelvin before the demo, it's at 11:30"
+            ),
+            ("Kelvin is up", "Kelvin is up"),
+            ("KELVIN IS UP", "KELVIN IS UP"),
+            ("See vix is open", "Cvix is open"),
+            ("SEE VIX is open", "CVIX is open"),
+            ("TIDE FIELD is down", "Tidefield is down"),
+            ("ZOVEK called", "Zovek called"),
+            ("kelvins and tkelvin and kelvin2 stay", "kelvins and tkelvin and kelvin2 stay"),
+            ("open see  vix now", "open cvix now"),
+            ("see, vix", "see, vix"),
+            ("check kelvin, then (see vix).", "check kelvin, then (cvix)."),
+            ("kelvin?", "kelvin?"),
+            ("read the new york times today", "read the NYT today"),
+            ("fly to new york", "fly to New York"),
+            ("tide field up", "Tidefield up"),
+            ("send it to my email please", "send it to name@example.com please"),
+            ("My Email is below", "name@example.com is below"),
+            ("ship to my address.", "ship to 1 Main St\nSpringfield."),
+            ("foo", "foo bar"),
+            ("i dont know", "i don't know"),
+            ("don't touch it", "don't touch it"),
+            ("'t' and t", "'X' and X"),
+            ("um so kelvin", "so kelvin"),
+            ("so um kelvin", "so kelvin"),
+            ("so um.", "so."),
+            ("um", ""),
+            ("Um, so", ", so"),
+            ("Eleven thirty sharp", "11:30 sharp"),
+            ("send an e-mail and an e - mail", "send an email and an email"),
+            ("  kelvin\n", "  kelvin\n"),
+            ("", ""),
+            ("nothing to do here", "nothing to do here"),
+        ])
+    func shapes(transcript: String, expected: String) {
+        #expect(shaper.expand(transcript) == expected)
+    }
+
+    @Test("a shaper without rules returns the transcript untouched")
+    func noRules() {
+        let shaper = Shaper(replacements: [], snippets: [])
+        #expect(shaper.expand("um, kelvin?") == "um, kelvin?")
+    }
+
+    @Test("a replacement beats a snippet with the same trigger")
+    func replacementBeatsSnippet() {
+        let shaper = Shaper(
+            replacements: [Replacement(spoken: "ping", written: "PING")],
+            snippets: [Snippet(trigger: "ping", text: "expanded")])
+        #expect(shaper.expand("ping") == "PING")
+    }
+
+    @Test("a longer snippet beats a shorter replacement")
+    func longerSnippetWins() {
+        let shaper = Shaper(
+            replacements: [Replacement(spoken: "ping", written: "PING")],
+            snippets: [Snippet(trigger: "ping me", text: "expanded")])
+        #expect(shaper.expand("ping me later") == "expanded later")
+        #expect(shaper.expand("ping later") == "PING later")
+    }
+
+    @Test("triggers without any word are ignored")
+    func wordlessTriggers() {
+        let shaper = Shaper(
+            replacements: [Replacement(spoken: " ... ", written: "x")],
+            snippets: [Snippet(trigger: "", text: "y")])
+        #expect(shaper.expand("keep ... this") == "keep ... this")
+    }
+
+    @Test("triggers match in the middle of longer punctuation runs")
+    func punctuationRuns() {
+        #expect(shaper.expand("\"kelvin\" -- see vix!!") == "\"kelvin\" -- cvix!!")
+    }
+
+    @Test(
+        "commands apply in every mode, replacements and snippets only outside raw",
+        arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
+    func modeSplit(mode: TakeMode) {
+        let transcript = "ping zovek about see vix. New paragraph. My email, scratch that. Done."
+        let shaped = shaper.shape(transcript, mode: mode)
+        if mode == .raw {
+            #expect(shaped == "ping zovek about see vix.\n\nDone.")
+        } else {
+            #expect(shaped == "ping Zovek about cvix.\n\nDone.")
+        }
+    }
+
+    @Test("commands run before replacements, so a replacement never forms a command")
+    func commandsFirst() {
+        let shaper = Shaper(
+            replacements: [Replacement(spoken: "scrap", written: "scratch that")], snippets: [])
+        #expect(shaper.shape("Keep this. Scrap", mode: .dictate) == "Keep this. Scratch that")
+        #expect(shaper.shape("Keep this. Scrap", mode: .raw) == "Keep this. Scrap")
+    }
+
+    @Test("a replacement cannot undo a scratched sentence")
+    func scratchedTextIsGone() {
+        #expect(shaper.shape("kelvin is down, scratch that. Zovek", mode: .dictate) == "Zovek")
+    }
+}

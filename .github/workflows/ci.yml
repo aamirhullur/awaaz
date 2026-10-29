@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Runs once the repo is public, where macOS minutes are free; a private repo pays ten
+    # times the Linux rate for them.
+    if: ${{ !github.event.repository.private }}
+    # Xcode 27 on macOS 27, in public preview: the package needs both to build and run.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Format
+        run: |
+          xcrun swift-format format --configuration .swift-format -i -r Sources Tests Package.swift
+          git diff --exit-code
+      - name: Tests
+        run: script/verify.py tests --force
+      - name: Thread Sanitizer
+        run: script/verify.py thread --force
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-logs
+          path: |
+            .build-verify/verify-logs
+            .build-tsan/verify-logs

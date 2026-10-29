@@ -1,0 +1,149 @@
+import AwaazCore
+import AwaazHotkey
+import AwaazInsert
+import AwaazStore
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+/// With other audio muted (the default), a press over playing audio mutes it, the take skips
+/// the ready microphone's audio from before the press (that audio is the video), and the audio
+/// comes back once the take's capture ends, on a release or an Escape alike.
+@Suite struct OtherAudioTakeTests {
+    struct Rig {
+        let coordinator: TakeCoordinator
+        let capture: FakeCapture
+        let recognizer: FakeRecognizer
+        let otherAudio: FakeOtherAudio
+        let store: TakeStore
+    }
+
+    func withRig(
+        mutes: Bool = true, neverMute: [AwaazCore.Settings.MuteException] = [],
+        audible: Bool = true,
+        _ body: (Rig) async throws -> Void
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-other-audio-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let pastes = PasteLog()
+        let capture = FakeCapture()
+        let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
+        let fakeOtherAudio = FakeOtherAudio(audible: audible)
+        var parts = TakeCoordinator.Parts()
+        parts.quietLanding()
+        parts.capture = capture
+        parts.recognizer = recognizer
+        parts.otherAudio = fakeOtherAudio
+        parts.focus = FakeFocus()
+        parts.accessibility = FakeAccessibility()
+        parts.pasteboard = QuietPasteboard()
+        parts.paster = {
+            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        }
+        parts.rawShortcutHeld = { false }
+        let profiles = ProfilesModel()
+        let coordinator = TakeCoordinator(
+            preview: PreviewModel(), history: HistoryModel(profiles: profiles),
+            vocabulary: VocabularyModel(), profiles: profiles,
+            settings: Settings(
+                mutesOtherAudio: mutes, neverMute: neverMute, locale: Locale(identifier: "en_US"),
+                saveAudio: false, learnFromFixes: false),
+            parts: parts)
+        coordinator.store = store
+        try await body(
+            Rig(
+                coordinator: coordinator, capture: capture, recognizer: recognizer,
+                otherAudio: fakeOtherAudio, store: store))
+        // A test may end once the audio is unmuted, with its take still being written and
+        // stored; it waits that out, so the take never outlives it.
+        #expect(await eventually { !coordinator.hasTakeInFlight })
+    }
+
+    /// Presses, waits for the recognizer to hear the tone, and returns with the key still held.
+    private func press(_ rig: Rig) async {
+        let fed = rig.recognizer.fed
+        rig.coordinator.hotkeyEvent(.down)
+        #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+    }
+
+    @Test func aTakeOverPlayingAudioMutesItUntilItsCaptureEnds() async throws {
+        try await withRig { rig in
+            await press(rig)
+            #expect(rig.otherAudio.mutes == 1)
+            #expect(rig.otherAudio.unmutes == 0)
+            #expect(rig.capture.preRolls == [false])
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.otherAudio.unmutes == 1)
+        }
+    }
+
+    @Test func theNeverMuteAppsKeepPlaying() async throws {
+        let zoom = AwaazCore.Settings.MuteException(bundleID: "us.zoom.xos", name: "zoom.us")
+        try await withRig(neverMute: [zoom]) { rig in
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            #expect(rig.otherAudio.exceptions == [["us.zoom.xos"]])
+        }
+    }
+
+    @Test func anEscapedTakeUnmutes() async throws {
+        try await withRig { rig in
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            #expect(rig.otherAudio.mutes == 1)
+        }
+    }
+
+    @Test func everyTakeMutesAndUnmutesOnce() async throws {
+        try await withRig { rig in
+            for count in 1...2 {
+                await press(rig)
+                rig.coordinator.hotkeyEvent(.up)
+                #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
+            }
+            #expect(rig.otherAudio.mutes == 2)
+            #expect(await eventually { rig.otherAudio.unmutes == 2 })
+            #expect(rig.capture.preRolls == [false, false])
+        }
+    }
+
+    @Test func nothingPlayingKeepsThePreRollAndNeedsNoUnmute() async throws {
+        try await withRig(audible: false) { rig in
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.otherAudio.unmutes == 0)
+            #expect(rig.capture.preRolls == [true])
+        }
+    }
+
+    @Test func offNeverTouchesOtherAudio() async throws {
+        try await withRig(mutes: false) { rig in
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.otherAudio.mutes == 0)
+            #expect(rig.otherAudio.unmutes == 0)
+            #expect(rig.otherAudio.prepared == 0)
+            #expect(rig.capture.preRolls == [true])
+        }
+    }
+
+    /// Turning muting on asks for the grant then, not at the next press.
+    @Test func turningMutingOnAsksForTheGrantAtOnce() async throws {
+        try await withRig(mutes: false) { rig in
+            #expect(rig.otherAudio.prepared == 0)
+            rig.coordinator.settings.mutesOtherAudio = true
+            #expect(rig.otherAudio.prepared == 1)
+            rig.coordinator.settings.neverMute = [.init(bundleID: "us.zoom.xos", name: "zoom.us")]
+            #expect(rig.otherAudio.prepared == 1)
+        }
+    }
+}
