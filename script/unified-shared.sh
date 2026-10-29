@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Puts the shared Unified encoder into the model folder so build.sh can bundle it: one int8
-# CoreML file with two functions, `offline` (the whole-take pass) and `streaming_70_7_1` (the
-# live words at the standard latency). The two published encoders hold the same weights, so the
+# CoreML file with two functions, `offline` (the whole-take pass) and `streaming_<latency>` (the
+# live words at UnifiedLatency.standard, 70_7_7 since 2026-10-22; AWAAZ_UNIFIED_LIVE builds
+# another). The two published encoders hold the same weights, so the
 # shared file is 590 MB where they are 1.13 GB. On 3,443 real takes it matched them.
 #
 # It is built here, not downloaded: Hugging Face publishes the encoders only compiled, and a
@@ -27,6 +28,7 @@ MODELS_DIR="${AWAAZ_MODELS_DIR:-$HOME/Library/Application Support/awaaz/models}"
 NAME="parakeet-unified-en-0.6b-shared"
 DEST="$MODELS_DIR/$NAME"
 CONVERT_DIR="${AWAAZ_CONVERT_DIR:-$HOME/Library/Caches/awaaz/eval/convert}"
+LIVE="${AWAAZ_UNIFIED_LIVE:-70_7_7}"
 BUILT="$CONVERT_DIR/build/compiled/mf/encoder_mf_int8.mlmodelc"
 
 size_of() {
@@ -72,8 +74,8 @@ build() {
   cp "$ROOT_DIR"/script/unified-shared/*.py "$components" "$work/"
   echo "==> exporting the fp16 encoders from the checkpoint"
   "$venv" -I "$work/export_encoders.py" --nemo "$nemo" --out "$CONVERT_DIR/build/fp16" \
-    --trace-audio "$audio" --context 70,7,1
-  for encoder in parakeet_unified_encoder parakeet_unified_encoder_streaming_70_7_1; do
+    --trace-audio "$audio" --context "${LIVE//_/,}"
+  for encoder in parakeet_unified_encoder "parakeet_unified_encoder_streaming_$LIVE"; do
     echo "==> quantizing $encoder to int8"
     rm -rf "$CONVERT_DIR/build/int8/${encoder}_int8.mlpackage"
     "$venv" -I "$work/quantize.py" --mode int8 --src "$CONVERT_DIR/build/fp16/$encoder.mlpackage" \
@@ -83,8 +85,8 @@ build() {
   rm -rf "$CONVERT_DIR/build/mf/encoder_mf_int8.mlpackage" "$BUILT"
   "$venv" -I "$work/make_multifunction.py" \
     "$CONVERT_DIR/build/int8/parakeet_unified_encoder_int8.mlpackage" \
-    "$CONVERT_DIR/build/int8/parakeet_unified_encoder_streaming_70_7_1_int8.mlpackage" \
-    "$CONVERT_DIR/build/mf/encoder_mf_int8.mlpackage"
+    "$CONVERT_DIR/build/int8/parakeet_unified_encoder_streaming_${LIVE}_int8.mlpackage" \
+    "$CONVERT_DIR/build/mf/encoder_mf_int8.mlpackage" "streaming_$LIVE"
   xcrun coremlcompiler compile "$CONVERT_DIR/build/mf/encoder_mf_int8.mlpackage" \
     "$CONVERT_DIR/build/compiled/mf/" > /dev/null
 }
