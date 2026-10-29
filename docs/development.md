@@ -17,14 +17,16 @@ Each app keeps its own settings, grants, keychain items and encrypted history, a
 
 ## Build and run
 
-- `script/build.sh` builds `dist/Awaaz Dev.app` in release mode, bundles the English model and signs it. `AWAAZ_FLAVOR=prod` builds Awaaz instead, and `AWAAZ_NO_MODELS=1` skips the model for a quick build, where Apple's recognizer hears every take.
+- `script/build.sh` builds `dist/Awaaz Dev.app` in release mode, bundles the English model and signs it. `AWAAZ_FLAVOR=prod` builds Awaaz instead, `AWAAZ_BUNDLE_MODELS=0` leaves the model out for an app of about 30 MB that downloads it during onboarding, and `AWAAZ_NO_MODELS=1` skips the model for a quick build that neither bundles nor downloads it, where Apple's recognizer hears every take.
 - `script/run.sh` quits the running Awaaz Dev, compiles the English model once, and opens the new build. It never touches Awaaz.
 - Every build stamps the commit it came from (`AwaazCommit` in Info.plist, with `-dirty` for uncommitted changes).
 - Each SwiftPM scratch folder holds a full build of every dependency, 2 to 4 GB. Keep to `.build` unless a separate one is needed, and delete extra `.build-*` folders when done with them.
 
 ## Models
 
-The English engine is Parakeet Unified 0.6B on CoreML. `script/fetch-models.sh` puts it once into `~/Library/Application Support/awaaz/models`, which every build reads, and `script/unified-shared.sh` checks the merged encoder there against the sizes and SHA-256 sums pinned in `script/unified-shared.manifest`. The app carries the model inside its bundle and never downloads it; at first launch it clones it next to its caches, so CoreML compiles it once per model rather than once per build.
+The English engine is Parakeet Unified 0.6B on CoreML. `script/fetch-models.sh` puts it once into `~/Library/Application Support/awaaz/models`, which every build reads, and `script/unified-shared.sh` checks the merged encoder there against the sizes and SHA-256 sums pinned in `script/unified-shared.manifest`. By default the app carries the model inside its bundle and never downloads it; at first launch it clones it next to its caches, so CoreML compiles it once per model rather than once per build.
+
+A build made with `AWAAZ_BUNDLE_MODELS=0` downloads the model instead. `script/package-model.sh` packs the same files the bundle carries into one Apple Archive, `dist/models/parakeet-unified-en-0.6b.aar`, and pins its SHA-256, size and GitHub Release URL in `Sources/AwaazParakeet/Download/PinnedModel.swift`; commit the pin and upload the archive with the `gh release` commands it prints. The app starts the download at onboarding's welcome step (or at launch once onboarding is done), resumes it across a dropped connection or a quit, checks the SHA-256 and unpacks it into `models/` in its data folder, never Caches. Until it has loaded, English takes use Apple's recognizer. A bundled model always wins over a downloaded one. To point a build at another copy, set `AWAAZ_MODEL_URL` in its environment or the `modelSourceURL` default, for example to a `file://` archive. An E2E run keeps the download in its throwaway folder: `AWAAZ_FLAVOR=e2e AWAAZ_BUNDLE_MODELS=0 script/build.sh`, then `AWAAZ_MODEL_URL=file:///path/to/model.aar "dist/Awaaz E2E.app/Contents/MacOS/Awaaz E2E" --e2e /tmp/awaaz-e2e`, and `--prewarm --e2e /tmp/awaaz-e2e` loads what it downloaded.
 
 ## Signing
 
