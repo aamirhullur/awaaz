@@ -34,8 +34,12 @@ final class UIWorld {
     private let directory: URL
     private let suiteName: String
 
-    /// A world on the fixture, or on an empty store when `seeded` is false.
-    init(seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings) throws {
+    /// A world on the fixture, or on an empty store when `seeded` is false, with the English
+    /// model's download showing `englishDownload`.
+    init(
+        seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
+        englishDownload: EnglishDownload.Phase = .notNeeded
+    ) throws {
         directory = FileManager.default.temporaryDirectory
             .appending(path: "awaaz-ui-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -54,7 +58,7 @@ final class UIWorld {
         self.defaults = defaults
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
-            storeDirectory: Self.shownStoreDirectory)
+            storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload)
         appState.permissions.show(
             microphone: .granted, accessibility: .granted, speech: .installed,
             supportedLocales: Self.locales, globeKey: .doNothing)
@@ -66,10 +70,12 @@ final class UIWorld {
     /// folder and defaults afterwards.
     static func run<Result>(
         seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
+        englishDownload: EnglishDownload.Phase = .notNeeded,
         _ body: (UIWorld) async throws -> Result
     ) async throws -> Result {
         try await AppClock.freeze(at: now) {
-            let world = try UIWorld(seeded: seeded, settings: settings)
+            let world = try UIWorld(
+                seeded: seeded, settings: settings, englishDownload: englishDownload)
             defer { world.close() }
             return try await body(world)
         }

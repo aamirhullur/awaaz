@@ -380,6 +380,8 @@ public enum Brand {
         public static let accessibility = "accessibility"
         /// Speech assets permission row.
         public static let speechAssets = "waveform"
+        /// The English model's row, in onboarding while it downloads.
+        public static let englishModel = "arrow.down.circle"
         /// Writing state fallback when the custom dots are unavailable.
         public static let writing = "ellipsis"
         /// Inserted, and Granted in the permissions window.

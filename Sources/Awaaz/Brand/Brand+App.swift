@@ -237,6 +237,10 @@ extension Brand {
         static let permissionRowHeight: CGFloat = 48
         /// Permission row leading symbol size.
         static let permissionSymbolSize: CGFloat = 20
+        /// The English model's download bar, in its onboarding and Settings rows.
+        static let downloadBarWidth: CGFloat = 72
+        /// Room for "100%" beside the bar, so the bar holds still as the number grows.
+        static let downloadPercentWidth: CGFloat = 32
         /// History row height.
         static let historyRowHeight: CGFloat = 56
         /// The mark's size in the history empty state.

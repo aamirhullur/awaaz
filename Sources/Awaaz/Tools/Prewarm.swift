@@ -9,8 +9,8 @@ import os
 /// Prints how long each load took; exit 0 when the streaming models are ready.
 nonisolated enum Prewarm {
     static func run(latency: UnifiedLatency) async -> Int32 {
-        guard let unified = UnifiedRecognizer.bundled else {
-            print("prewarm: this build has no Unified models")
+        guard let unified = EnglishModels.recognizer else {
+            print("prewarm: no Unified models in this build or downloaded yet")
             return 0
         }
         let started = ContinuousClock.now

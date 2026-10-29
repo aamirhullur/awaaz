@@ -8,6 +8,10 @@ enum PermissionRowState {
     case action(String, prominent: Bool, () -> Void)
     /// The speech model is downloading.
     case downloading
+    /// The English model is downloading, this share of it so far.
+    case progress(Double)
+    /// The English model is being checked, unpacked or loaded.
+    case preparing
     /// Nothing can be done here, with a short reason.
     case unavailable(String)
 }
@@ -26,7 +30,7 @@ extension PermissionRowState {
     /// whose first known state is the check, read as the window appears, just shows it.
     var isPending: Bool {
         switch self {
-        case .action, .downloading, .unavailable: true
+        case .action, .downloading, .progress, .preparing, .unavailable: true
         case .checking, .granted: false
         }
     }

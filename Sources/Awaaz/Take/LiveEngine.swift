@@ -4,12 +4,12 @@ import AwaazSpeech
 import Foundation
 
 /// Which engine hears a take live, chosen at each take's start by its language: Parakeet Unified
-/// for English when the build carries its models (both apps), Apple's SpeechTranscriber
-/// for every other take and in a build without them. The engine a take starts on hears it to
-/// the end, whatever the next take picks.
+/// for English when the build carries its models (both apps) or has downloaded them, Apple's
+/// SpeechTranscriber for every other take and in a build without them. The engine a take
+/// starts on hears it to the end, whatever the next take picks.
 actor RoutedRecognizer: SpeechRecognizing {
     private let apple: any SpeechRecognizing
-    private let unified: (any SpeechRecognizing)?
+    private var unified: (any SpeechRecognizing)?
     /// The engine hearing the current take.
     private var active: (any SpeechRecognizing)?
     /// The engine that heard the last finished take.
@@ -17,6 +17,11 @@ actor RoutedRecognizer: SpeechRecognizing {
 
     init(apple: any SpeechRecognizing, unified: (any SpeechRecognizing)?) {
         self.apple = apple
+        self.unified = unified
+    }
+
+    /// Hears English with `unified` from the next take: a downloaded model, once it has loaded.
+    func use(_ unified: any SpeechRecognizing) {
         self.unified = unified
     }
 

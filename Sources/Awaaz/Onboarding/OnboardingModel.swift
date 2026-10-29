@@ -61,6 +61,10 @@ final class OnboardingModel {
     func begin(launch: OnboardingLaunch?) {
         flow = OnboardingFlow.start(launch: launch, completed: Self.isCompleted)
         startedSpeechDownload = false
+        // From the welcome step, so the model downloads while the person grants permissions.
+        if !flow.isSample {
+            appState.startEnglishDownload()
+        }
         arrived()
     }
 
@@ -205,6 +209,36 @@ final class OnboardingModel {
         case .installed?: "On-device, downloaded once from Apple. No audio is sent anywhere."
         case .unsupported?: "This language has no on-device model."
         case nil, .downloading?, .notInstalled?: "Downloading from Apple in the background."
+        }
+    }
+
+    /// Whether the permissions step shows the English model: in a build that downloads it, at
+    /// first launch, and in Something changed until it is ready.
+    var showsEnglishRow: Bool {
+        let download = appState.englishDownload
+        guard download.downloads, flow.step == .permissions else { return false }
+        return flow.mode == .firstLaunch || download.phase != .ready
+    }
+
+    /// The English model's row: its progress, Ready, or Retry after a failure.
+    var englishRow: PermissionRowState {
+        switch appState.englishDownload.phase {
+        case .notNeeded, .ready: .granted("Ready")
+        case .waiting: .checking
+        case .downloading(let fraction): .progress(fraction)
+        case .preparing: .preparing
+        case .failed:
+            .action("Retry", prominent: false) { [self] in appState.startEnglishDownload() }
+        }
+    }
+
+    var englishRowDetail: String {
+        let download = appState.englishDownload
+        return switch download.phase {
+        case .notNeeded, .ready: "On this Mac. Nothing you say leaves it."
+        case .failed(let reason): "\(reason) English uses Apple's recogniser until then."
+        case .waiting, .downloading, .preparing:
+            "Downloading once, \(download.byteCount.formatted(.byteCount(style: .file))). English uses Apple's recogniser until then."
         }
     }
 

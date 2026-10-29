@@ -63,6 +63,15 @@ struct PermissionRow: View {
                     .font(Brand.Font.historyMeta)
                     .foregroundStyle(Brand.Color.textSecondary)
             }
+        case .progress(let fraction):
+            DownloadProgress(fraction: fraction)
+        case .preparing:
+            HStack(spacing: Brand.Spacing.xs) {
+                ProgressView().controlSize(.small)
+                Text("Preparing")
+                    .font(Brand.Font.historyMeta)
+                    .foregroundStyle(Brand.Color.textSecondary)
+            }
         case .unavailable(let reason):
             Text(reason)
                 .font(Brand.Font.historyMeta)
