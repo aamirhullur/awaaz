@@ -27,7 +27,16 @@ enum ModelHome {
     /// process): each clones into a staging folder of its own, and the one that finds the home
     /// already settled by the other keeps it and drops its clone.
     static func settle(_ bundled: URL) -> URL {
-        settle(bundled, into: home(for: bundled))
+        // A downloaded model already sits outside the bundle, in a folder no build replaces.
+        guard isInBundle(bundled) else { return bundled }
+        return settle(bundled, into: home(for: bundled))
+    }
+
+    /// Whether `models` is inside the running app's bundle, as a bundled model is.
+    static func isInBundle(_ models: URL, bundle: URL = Bundle.main.bundleURL) -> Bool {
+        let root = bundle.standardizedFileURL.path(percentEncoded: false)
+        let path = models.standardizedFileURL.path(percentEncoded: false)
+        return path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
     /// `settle(_:)` into `home`, for tests.
