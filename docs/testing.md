@@ -1,0 +1,32 @@
+# Testing
+
+## The suites
+
+- **Unit tests** (`Tests/<Target>Tests`): Swift Testing, no hardware. Capture, recognition, Accessibility and the pasteboard are faked; deadlines run on `TestClock` from `Tests/AwaazTestSupport`, which moves only when a test moves it.
+- **Offscreen UI** (`Tests/AwaazUITests`): every page, Settings tab and sheet is rendered in a window that is never shown, in light and dark, and compared with the images in `__Snapshots__`. Vision reads each page's text and fails a line cut short by an ellipsis. ViewInspector drives the views' controls. The data is `UIWorld`: a throwaway store seeded with `E2EFixture`, with the clock frozen at Tuesday 6 October 2026, 6:30 PM. After a deliberate change to how something looks, run `SNAPSHOT_TESTING_RECORD=failed swift test --filter AwaazUITests` and review every changed image before committing it.
+- **Guards** in `AwaazTests` scan the sources: `ConcurrencyEscapesTests` lists every way around the race and isolation checks with why it is sound, and `BlockingCallsTests` every blocking call. A new one fails until it is reviewed there.
+- **End to end** (`Tests/AwaazE2ETests`): drives the real app through Accessibility. See below.
+
+`swift test` runs the unit and offscreen UI tests in seconds, and never shows a window, posts an event or takes the focus. `swift test --filter <Target>Tests` runs one module.
+
+## verify.py
+
+`script/verify.py [tests] [thread] [address]` runs the suite, and the suite under Thread and Address Sanitizer, once per content:
+
+- Each test target's result is kept in `~/Library/Caches/awaaz-verify` under a hash of everything it reads: its tests, the sources it depends on, the package files, the resources, the Xcode in use and `verify.py` itself. A target that passed on the same inputs is not run again.
+- The test bundles run straight from the build, in parallel, and the UI suite is split across 4 processes. The sanitized checks leave out the UI and end to end suites.
+- Under a sanitizer, its reports fail the check, and so does a process that a signal ended, even when its tests passed. Timing failures there are reported, not counted.
+- `--dry-run` says what would run, `--force` runs everything, `--background` runs at background priority for the post-commit hook.
+
+## End to end
+
+`script/e2e.sh --i-am-away` (with `--rebuild`, `--record`, `--keep` or `--filter <regex>`) runs only while you are away from the Mac. It builds `Awaaz E2E.app` (`com.razah.awaaz.e2e.dev`, debug, no models), which runs beside Awaaz and Awaaz Dev and starts only with `--e2e <throwaway folder>`. There it keeps its store, audio, key and settings, and registers no hotkey, login item or crash helper.
+
+- The app runs in the background: it never activates, raises a window or moves the focus. The tests drive it only through Accessibility actions and writes on its own elements. The few keys that have no Accessibility equivalent are posted to its process alone.
+- The script snapshots the data and settings of Awaaz and Awaaz Dev before and after, and reports any change.
+- Screenshots of the real window are compared with `Tests/AwaazE2ETests/References`.
+- `Leaks` shows every page twice and runs `leaks` on the app, which only the E2E build is signed to allow.
+
+## Crashes
+
+`script/crashes.sh [--days <n>]` groups the crash reports of Awaaz and Awaaz Dev by cause: the exception and the app's first frames on the crashed thread, with counts, builds and dates. `--new` lists only causes not seen before and posts a notification for them, for a daily run.

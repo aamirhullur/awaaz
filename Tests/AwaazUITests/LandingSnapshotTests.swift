@@ -1,0 +1,62 @@
+import AwaazCore
+import AwaazStore
+import SwiftUI
+import Testing
+
+@testable import Awaaz
+
+extension OffscreenUI {
+    /// Smart landing's surfaces: the pill as a take lands with nothing focused, while it is
+    /// carried with its bar full, and once a carry ends; and the take's line in Takes.
+    @MainActor
+    @Suite("Landing snapshots")
+    struct LandingSnapshots {
+        static let text = "Can awaaz paste into the box when I forget to click it"
+
+        @Test(arguments: [
+            ("pointed", PreviewPhase.landed(.pointed)),
+            ("remembered", .landed(.remembered(app: "T3 Code"))),
+            ("dropped", .landed(.dropped(app: "Messages"))),
+            ("carrying", .carrying),
+            ("leftOnClipboard", .leftOnClipboard),
+        ])
+        func pill(name: String, phase: PreviewPhase) async throws {
+            try await UIWorld.run { _ in
+                let model = PreviewModel()
+                model.autoHides = false
+                model.phase = .listening
+                model.setTranscript(committed: Self.text, volatile: "")
+                model.phase = phase
+                // Ahead of now, so the carry's bar is held full whenever the render runs.
+                model.carryStartedAt = .distantFuture
+                model.isPresented = true
+                // The words arrive with a stagger; the render waits until every one has.
+                try await Task.sleep(for: .seconds(2))
+                Snapshots.assertScreens(
+                    PreviewView(model: model).padding(24),
+                    size: .width(Brand.Panel.cardWidth + 48), named: "pill-\(name)")
+            }
+        }
+
+        @Test(arguments: [
+            ("pointed", Landing.pointed), ("remembered", .remembered(app: "T3 Code")),
+            ("dropped", .dropped(app: "Messages")),
+        ])
+        func takesLine(name: String, landing: Landing) async throws {
+            try await UIWorld.run { world in
+                let record = TakeRecord(
+                    startedAt: Date(timeIntervalSinceReferenceDate: 783_000_000), durationMs: 4200,
+                    rawText: Self.text,
+                    finalText: Self.text, mode: .dictate, appBundleID: "com.t3tools.t3code",
+                    appName: "T3 Code", receipt: Receipt(appName: "T3 Code", text: Self.text),
+                    landing: landing)
+                let detail = HistoryDetailView(
+                    row: HistoryRow(record), model: world.appState.history,
+                    playback: AudioPlayback())
+                Snapshots.assertScreens(
+                    world.environment(detail.padding(20)), size: .width(620),
+                    named: "takes-\(name)")
+            }
+        }
+    }
+}

@@ -1,0 +1,362 @@
+import Foundation
+import Testing
+
+@testable import AwaazCore
+
+@Suite struct TakeMachineTests {
+    /// A point along a dictate take, used to drive a fresh machine somewhere known.
+    enum Stage: CaseIterable {
+        case idle
+        case armed
+        case recording
+        case finalizing
+        case shaping
+        case writing
+        case inserting
+        case storing
+        case failed
+    }
+
+    private let vocabulary = ["cmux", "Awaaz"]
+    private let context = TakeContext(
+        appBundleID: "com.apple.Notes",
+        appName: "Notes",
+        windowTitle: "Plan",
+        startedAt: Date(timeIntervalSince1970: 1_000)
+    )
+    private let receipt = Receipt(
+        appName: "Notes",
+        bundleID: "com.apple.Notes",
+        text: "Hello there.",
+        insertedAt: Date(timeIntervalSince1970: 1_001),
+        anchorCaret: 12
+    )
+
+    /// A machine driven to `stage` along a dictate or rewrite take; a raw take follows the same
+    /// path only as far as shaping, and is driven by hand after that.
+    private func machine(at stage: Stage, mode: TakeMode = .dictate) -> TakeMachine {
+        var machine = TakeMachine(vocabulary: vocabulary)
+        let path: [TakeEvent] = [
+            .hotkeyDown(context, mode),
+            .transcript(committed: "hello", volatile: "there"),
+            .hotkeyUp,
+            .transcriptFinished("hello there"),
+            .shaped("hello there"),
+            .writerFinished("Hello there."),
+            .inserted(receipt),
+        ]
+        let events: [TakeEvent] =
+            switch stage {
+            case .idle: []
+            case .failed: [.failed(.noEditableTarget)]
+            case .armed: Array(path.prefix(1))
+            case .recording: Array(path.prefix(2))
+            case .finalizing: Array(path.prefix(3))
+            case .shaping: Array(path.prefix(4))
+            case .writing: Array(path.prefix(5))
+            case .inserting: Array(path.prefix(6))
+            case .storing: Array(path.prefix(7))
+            }
+        for event in events {
+            _ = machine.handle(event)
+        }
+        return machine
+    }
+
+    @Test("hotkey down from idle arms and starts capture and recognition")
+    func hotkeyDownArms() {
+        var machine = TakeMachine(vocabulary: vocabulary)
+        let effects = machine.handle(.hotkeyDown(context, .dictate))
+        #expect(
+            effects == [.showPreview, .startCapture, .startRecognition(vocabulary: vocabulary)])
+        #expect(machine.phase == .armed(context, .dictate))
+    }
+
+    @Test("hotkey down from failed behaves like from idle")
+    func hotkeyDownFromFailedArms() {
+        var machine = machine(at: .failed)
+        let effects = machine.handle(.hotkeyDown(context, .raw))
+        #expect(
+            effects == [.showPreview, .startCapture, .startRecognition(vocabulary: vocabulary)])
+        #expect(machine.phase == .armed(context, .raw))
+    }
+
+    @Test("the first transcript moves armed to recording")
+    func transcriptStartsRecording() {
+        var machine = machine(at: .armed)
+        let effects = machine.handle(.transcript(committed: "hello", volatile: "the"))
+        #expect(effects.isEmpty)
+        #expect(machine.phase == .recording(context, .dictate, committed: "hello", volatile: "the"))
+    }
+
+    @Test("later transcripts update the recording text")
+    func transcriptUpdatesRecording() {
+        var machine = machine(at: .recording)
+        let effects = machine.handle(.transcript(committed: "hello there", volatile: "friend"))
+        #expect(effects.isEmpty)
+        #expect(
+            machine.phase
+                == .recording(context, .dictate, committed: "hello there", volatile: "friend"))
+    }
+
+    @Test("hotkey up finalizes", arguments: [Stage.armed, .recording])
+    func hotkeyUpFinalizes(stage: Stage) {
+        var machine = machine(at: stage)
+        let effects = machine.handle(.hotkeyUp)
+        #expect(effects == [.stopCapture, .finishRecognition])
+        let committed = stage == .recording ? "hello" : ""
+        #expect(machine.phase == .finalizing(context, .dictate, committed: committed))
+    }
+
+    @Test(
+        "a finished transcript shapes in every mode, raw included, with the mode",
+        arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
+    func finishedTranscriptShapes(mode: TakeMode) {
+        var machine = machine(at: .finalizing, mode: mode)
+        let effects = machine.handle(.transcriptFinished("hello there"))
+        #expect(effects == [.shape("hello there", mode)])
+        #expect(machine.phase == .shaping(context, mode, transcript: "hello there"))
+    }
+
+    @Test("shaped text in raw mode inserts without writing")
+    func rawShapedTextInserts() {
+        var machine = machine(at: .shaping, mode: .raw)
+        let effects = machine.handle(.shaped("um hello\nthere"))
+        #expect(effects == [.insert("um hello\nthere", context)])
+        #expect(machine.phase == .inserting(context, .raw, text: "um hello\nthere"))
+    }
+
+    @Test(
+        "shaped text that is empty, everything scratched, ends the take like nothing heard",
+        arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
+    func emptyShapedTextIdles(mode: TakeMode) {
+        var machine = machine(at: .shaping, mode: mode)
+        let effects = machine.handle(.shaped(" \n"))
+        #expect(effects == [.hidePreview])
+        #expect(machine.phase == .idle)
+        #expect(machine == TakeMachine(vocabulary: vocabulary))
+    }
+
+    @Test("an empty final transcript goes straight back to idle", arguments: ["", "  ", "\n\t "])
+    func emptyTranscriptIdles(text: String) {
+        var machine = machine(at: .finalizing)
+        let effects = machine.handle(.transcriptFinished(text))
+        #expect(effects == [.hidePreview])
+        #expect(machine.phase == .idle)
+    }
+
+    @Test(
+        "shaped text goes to the writer outside raw mode",
+        arguments: [TakeMode.dictate, .rewrite(selection: "old text")])
+    func shapedTextWrites(mode: TakeMode) {
+        var machine = machine(at: .shaping, mode: mode)
+        let effects = machine.handle(.shaped("hello there"))
+        #expect(effects == [.write(shaped: "hello there", context, mode)])
+        #expect(machine.phase == .writing(context, mode, shaped: "hello there", partial: ""))
+    }
+
+    @Test("writer tokens accumulate in the partial text")
+    func writerTokensAccumulate() {
+        var machine = machine(at: .writing)
+        #expect(machine.handle(.writerToken("Hel")).isEmpty)
+        #expect(machine.handle(.writerToken("lo")).isEmpty)
+        #expect(
+            machine.phase == .writing(context, .dictate, shaped: "hello there", partial: "Hello"))
+        #expect(machine.previewText == ("Hello", ""))
+    }
+
+    @Test("writer finished inserts the written text")
+    func writerFinishedInserts() {
+        var machine = machine(at: .writing)
+        let effects = machine.handle(.writerFinished("Hello there."))
+        #expect(effects == [.insert("Hello there.", context)])
+        #expect(machine.phase == .inserting(context, .dictate, text: "Hello there."))
+    }
+
+    @Test("a writer timeout while writing inserts the shaped text")
+    func writerTimeoutInsertsShaped() {
+        var machine = machine(at: .writing)
+        let effects = machine.handle(.failed(.writerTimedOut))
+        #expect(effects == [.insert("hello there", context)])
+        #expect(machine.phase == .inserting(context, .dictate, text: "hello there"))
+    }
+
+    @Test("a writer timeout outside writing is a failure like any other")
+    func writerTimeoutElsewhereFails() {
+        var machine = machine(at: .recording)
+        let effects = machine.handle(.failed(.writerTimedOut))
+        #expect(effects == [.cancelAll])
+        #expect(machine.phase == .failed(.writerTimedOut))
+    }
+
+    @Test("inserted stores the final text alongside the raw transcript")
+    func insertedStoresBothTexts() {
+        var machine = machine(at: .inserting)
+        let effects = machine.handle(.inserted(receipt))
+        #expect(effects == [.store(text: "Hello there.", raw: "hello there", context, receipt)])
+        #expect(
+            machine.phase == .storing(context, .dictate, text: "Hello there.", receipt: receipt))
+    }
+
+    @Test("a raw take stores the shaped text, the transcript as heard as raw, no receipt needed")
+    func rawTakeStoresTranscript() {
+        var machine = TakeMachine(vocabulary: vocabulary)
+        _ = machine.handle(.hotkeyDown(context, .raw))
+        _ = machine.handle(.hotkeyUp)
+        _ = machine.handle(.transcriptFinished("um hello new line there"))
+        _ = machine.handle(.shaped("um hello\nthere"))
+        let effects = machine.handle(.inserted(nil))
+        #expect(
+            effects == [
+                .store(text: "um hello\nthere", raw: "um hello new line there", context, nil)
+            ])
+        #expect(machine.phase == .storing(context, .raw, text: "um hello\nthere", receipt: nil))
+    }
+
+    @Test("a raw take runs from idle to idle through the shaper and never the writer")
+    func rawTakeRoundTrip() {
+        var machine = TakeMachine(vocabulary: vocabulary)
+        let events: [TakeEvent] = [
+            .hotkeyDown(context, .raw),
+            .transcript(committed: "um ping", volatile: ""),
+            .hotkeyUp,
+            .transcriptFinished("um ping. Scratch that. Pong"),
+            .shaped("Pong"),
+            .inserted(receipt),
+            .stored,
+        ]
+        let effects = events.flatMap { machine.handle($0) }
+        #expect(
+            effects == [
+                .showPreview, .startCapture, .startRecognition(vocabulary: vocabulary),
+                .stopCapture, .finishRecognition,
+                .shape("um ping. Scratch that. Pong", .raw),
+                .insert("Pong", context),
+                .store(text: "Pong", raw: "um ping. Scratch that. Pong", context, receipt),
+                .hidePreview,
+            ])
+        #expect(machine.phase == .idle)
+    }
+
+    @Test("stored returns to idle and hides the preview")
+    func storedIdles() {
+        var machine = machine(at: .storing)
+        let effects = machine.handle(.stored)
+        #expect(effects == [.hidePreview])
+        #expect(machine.phase == .idle)
+        #expect(machine == TakeMachine(vocabulary: vocabulary))
+    }
+
+    @Test(
+        "escape cancels from every phase except idle",
+        arguments: Stage.allCases.filter { $0 != .idle })
+    func escapeCancels(stage: Stage) {
+        var machine = machine(at: stage)
+        let effects = machine.handle(.escape)
+        #expect(effects == [.cancelAll, .hidePreview])
+        #expect(machine.phase == .idle)
+        #expect(machine == TakeMachine(vocabulary: vocabulary))
+    }
+
+    @Test("escape and hotkey up while idle are ignored", arguments: [TakeEvent.escape, .hotkeyUp])
+    func idleIgnoresReleaseAndEscape(event: TakeEvent) {
+        var machine = TakeMachine(vocabulary: vocabulary)
+        #expect(machine.handle(event).isEmpty)
+        #expect(machine.phase == .idle)
+    }
+
+    @Test("a failure moves any phase to failed", arguments: Stage.allCases)
+    func failureFailsFromAnywhere(stage: Stage) {
+        var machine = machine(at: stage)
+        let effects = machine.handle(.failed(.captureFailed("no input device")))
+        #expect(effects == [.cancelAll])
+        #expect(machine.phase == .failed(.captureFailed("no input device")))
+    }
+
+    @Test(
+        "events that do not apply to a phase are ignored",
+        arguments: [
+            (Stage.idle, TakeEvent.transcript(committed: "x", volatile: "")),
+            (.idle, .transcriptFinished("x")),
+            (.idle, .shaped("x")),
+            (.idle, .writerToken("x")),
+            (.idle, .writerFinished("x")),
+            (.idle, .inserted(nil)),
+            (.idle, .stored),
+            (.armed, .hotkeyDown(TakeContext(startedAt: Date(timeIntervalSince1970: 0)), .raw)),
+            (.armed, .transcriptFinished("x")),
+            (.armed, .shaped("x")),
+            (.armed, .stored),
+            (.recording, .writerFinished("x")),
+            (.recording, .inserted(nil)),
+            (.finalizing, .transcript(committed: "x", volatile: "")),
+            (.finalizing, .hotkeyUp),
+            (.finalizing, .shaped("x")),
+            (.shaping, .writerToken("x")),
+            (.shaping, .transcriptFinished("x")),
+            (.writing, .transcriptFinished("x")),
+            (.writing, .hotkeyUp),
+            (.writing, .hotkeyDown(TakeContext(startedAt: Date(timeIntervalSince1970: 0)), .raw)),
+            (.inserting, .stored),
+            (.inserting, .writerFinished("x")),
+            (.storing, .inserted(nil)),
+            (.storing, .hotkeyUp),
+            (.failed, .hotkeyUp),
+            (.failed, .stored),
+            (.failed, .transcript(committed: "x", volatile: "")),
+        ])
+    func inapplicableEventsAreIgnored(stage: Stage, event: TakeEvent) {
+        var machine = machine(at: stage)
+        let before = machine
+        #expect(machine.handle(event).isEmpty)
+        #expect(machine == before)
+    }
+
+    @Test(
+        "preview text follows the phase",
+        arguments: [
+            (Stage.idle, "", ""),
+            (.armed, "", ""),
+            (.recording, "hello", "there"),
+            (.finalizing, "hello", ""),
+            (.shaping, "hello there", ""),
+            (.writing, "", "hello there"),
+            (.inserting, "Hello there.", ""),
+            (.storing, "Hello there.", ""),
+            (.failed, "", ""),
+        ])
+    func previewTextFollowsPhase(stage: Stage, committed: String, volatile: String) {
+        let machine = machine(at: stage)
+        #expect(machine.previewText == (committed, volatile))
+    }
+
+    @Test("a dictate take runs from idle to idle with the effects in order")
+    func dictateTakeRoundTrip() {
+        var machine = TakeMachine(vocabulary: vocabulary)
+        let events: [TakeEvent] = [
+            .hotkeyDown(context, .dictate),
+            .transcript(committed: "", volatile: "ping"),
+            .transcript(committed: "ping karan", volatile: ""),
+            .hotkeyUp,
+            .transcriptFinished("ping karan"),
+            .shaped("ping Karan"),
+            .writerToken("Ping "),
+            .writerToken("Karan."),
+            .writerFinished("Ping Karan."),
+            .inserted(receipt),
+            .stored,
+        ]
+        let effects = events.flatMap { machine.handle($0) }
+        #expect(
+            effects == [
+                .showPreview, .startCapture, .startRecognition(vocabulary: vocabulary),
+                .stopCapture, .finishRecognition,
+                .shape("ping karan", .dictate),
+                .write(shaped: "ping Karan", context, .dictate),
+                .insert("Ping Karan.", context),
+                .store(text: "Ping Karan.", raw: "ping karan", context, receipt),
+                .hidePreview,
+            ])
+        #expect(machine.phase == .idle)
+    }
+}

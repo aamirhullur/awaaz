@@ -1,0 +1,163 @@
+import AwaazCore
+import AwaazStore
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+@Suite struct HistoryModelTests {
+    /// Runs `body` with a history model over a fresh store in a temporary directory.
+    func withHistory(_ body: (HistoryModel, TakeStore) throws -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let history = HistoryModel(profiles: ProfilesModel())
+        history.store = store
+        try body(history, store)
+    }
+
+    /// Saves `count` takes a minute apart, the newest at `newest`.
+    func save(_ count: Int, endingAt newest: Date, in store: TakeStore) throws {
+        for index in 0..<count {
+            try store.save(
+                TakeRecord(
+                    startedAt: newest.addingTimeInterval(-Double(index) * 60), durationMs: 2000,
+                    rawText: "take \(index)", finalText: "take \(index)", mode: .dictate,
+                    appBundleID: nil, appName: nil),
+                audioData: nil)
+        }
+    }
+
+    @Test func aLongDayIsListedWhole() throws {
+        try withHistory { history, store in
+            let calendar = AppClock.calendar
+            let noon = calendar.startOfDay(for: AppClock.now).addingTimeInterval(12 * 3600)
+            try save(HistoryModel.limit + 50, endingAt: noon, in: store)
+            try save(3, endingAt: noon.addingTimeInterval(-24 * 3600), in: store)
+            history.reload()
+            #expect(history.rows.count == HistoryModel.limit + 50)
+            #expect(history.hasOlder)
+        }
+    }
+
+    @Test func theEndOfTheListReadsOlderTakesAndAReloadKeepsThem() throws {
+        try withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
+            history.reload()
+            #expect(history.rows.count == HistoryModel.limit)
+            #expect(history.hasOlder)
+            history.loadOlder()
+            #expect(history.rows.count == HistoryModel.limit + 30)
+            #expect(!history.hasOlder)
+            history.reload()
+            #expect(history.rows.count == HistoryModel.limit + 30)
+        }
+    }
+
+    @Test func theHeaderReachesADayOlderThanTheList() throws {
+        try withHistory { history, store in
+            let midnight = AppClock.calendar.startOfDay(for: AppClock.now)
+            try save(HistoryModel.limit, endingAt: midnight.addingTimeInterval(-3600), in: store)
+            try save(2, endingAt: midnight.addingTimeInterval(-3 * 24 * 3600), in: store)
+            history.reload()
+            #expect(history.rows.count == HistoryModel.limit)
+            history.show(day: midnight.addingTimeInterval(-3 * 24 * 3600 - 60), scroll: true)
+            #expect(history.rows.count == HistoryModel.limit + 2)
+        }
+    }
+
+    @Test func aSearchReachesTakesOlderThanTheList() throws {
+        try withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
+            let old = TakeRecord(
+                startedAt: yesterday.addingTimeInterval(-90 * 24 * 3600), durationMs: 2000,
+                rawText: "the Marrakesh trip", finalText: "The Marrakesh trip, 100% booked.",
+                mode: .dictate, appBundleID: nil, appName: "Notes")
+            try store.save(old, audioData: nil)
+            history.reload()
+            #expect(history.rows.count == HistoryModel.limit)
+
+            history.query = "marrakesh"
+            #expect(history.filteredRows.map(\.id) == [old.id])
+            history.select(old.id, scroll: false)
+            #expect(history.selected?.id == old.id)
+            history.reload()
+            #expect(history.selected?.id == old.id)
+
+            // A percent sign is a character to find, not a wildcard.
+            history.query = "100%"
+            #expect(history.filteredRows.map(\.id) == [old.id])
+            history.query = "1%d"
+            #expect(history.filteredRows.isEmpty)
+
+            history.query = ""
+            #expect(history.found.isEmpty)
+            #expect(history.selected == nil)
+            #expect(AppClock.calendar.isDate(history.shownDay, inSameDayAs: yesterday))
+        }
+    }
+
+    @Test func aSearchReadsItsOlderMatchesAPageAtATime() throws {
+        try withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(2 * HistoryModel.limit + 30, endingAt: yesterday, in: store)
+            history.reload()
+            history.query = "take"
+            #expect(history.filteredRows.count == 2 * HistoryModel.limit)
+            #expect(history.foundHasOlder)
+            history.loadOlder()
+            #expect(history.filteredRows.count == 2 * HistoryModel.limit + 30)
+            #expect(!history.foundHasOlder)
+            #expect(history.rows.count == HistoryModel.limit)
+        }
+    }
+
+    @Test func aFailedFixStaysReported() throws {
+        try withHistory { history, _ in
+            history.setFinalText(id: UUID(), text: "tech debt")
+            let error = try #require(history.error)
+            #expect(error.hasPrefix("The fix could not be saved"))
+        }
+    }
+
+    @Test func aSavedFixIsReadBack() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 2000, rawText: "tech tips", finalText: "tech tips",
+                mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: nil)
+            history.reload()
+            history.setFinalText(id: take.id, text: "tech debt")
+            #expect(history.error == nil)
+            #expect(history.rows.first?.finalText == "tech debt")
+        }
+    }
+
+    @Test func undoingADeleteSelectsTheRestoredTake() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 3000, rawText: "see you at four",
+                finalText: "See you at four.", mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: nil)
+            history.reload()
+            history.select(take.id, scroll: false)
+            let removed = history.delete(ids: [take.id])
+            #expect(removed.map(\.record.id) == [take.id])
+            #expect(history.selection.isEmpty)
+            #expect(history.rows.isEmpty)
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(history.selection == [take.id])
+            #expect(history.selected?.id == take.id)
+            #expect(history.rows.map(\.id) == [take.id])
+            #expect(history.filteredRows.map(\.id) == [take.id])
+        }
+    }
+}

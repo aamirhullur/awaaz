@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to Awaaz. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-10-28
+
+### Added
+
+- Hold or tap a key in any app to dictate; the take is pasted where the cursor was.
+- English on Parakeet Unified with CoreML, live words in the pill and a whole-take pass at release; other languages on the speech models built into macOS.
+- The dictionary: words to know, replacements, snippets and spoken commands.
+- Learning from fixes: a corrected word after a paste can be learned.
+- The Today and Takes pages over an encrypted history, with Paste again for takes that did not land.
+- Per-app profiles, muting other audio during a take, and a microphone priority list.
+- A crash relaunch helper that reopens the app and says what crashed, and a watchdog for hangs and memory.
