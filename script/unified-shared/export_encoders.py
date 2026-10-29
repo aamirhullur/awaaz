@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export parakeet-unified-en-0.6b encoders (offline 15 s + streaming 70_7_1) to fp16 mlpackage.
+"""Export parakeet-unified-en-0.6b encoders (offline 15 s + one streaming latency, --context) to fp16 mlpackage.
 
 Mirrors FluidInference/mobius models/stt/parakeet-unified-en-0.6b/coreml/convert-coreml.py
 (commit 55772002), encoders only. components.py is copied verbatim from that repo.

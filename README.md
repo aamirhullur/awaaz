@@ -97,7 +97,7 @@ The key can be changed in Settings.
 ## Requirements
 
 - macOS 27 on Apple Silicon.
-- About 700 MB of disk for the app and its English model.
+- About 610 MB of disk for the app and its English model.
 
 ## Development
 

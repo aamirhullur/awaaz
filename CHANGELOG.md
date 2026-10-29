@@ -11,6 +11,11 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 ### Changed
 
 - A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size.
+- The English model is one 590 MB file instead of 1.1 GB: its whole-take pass and its live words share one set of weights, and on 3,947 real takes it heard exactly what the two files did.
+
+### Fixed
+
+- A take started right as the English model finished loading could be refused as still preparing.
 
 ## [0.1.0] - 2026-10-28
 

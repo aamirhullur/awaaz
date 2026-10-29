@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge the offline and one streaming encoder mlpackage into one multifunction mlpackage.
 
-Functions: 'offline' (default) and 'streaming_70_7_1'. coremltools dedups identical consts across
+Functions: 'offline' (default) and the streaming one, streaming_70_7_7 by default. coremltools dedups identical consts across
 functions so the shared weights are stored once. Requires macOS 15 / iOS 18 to load.
 Usage: .venv/bin/python -I scripts/make_multifunction.py OFFLINE.mlpackage STREAMING.mlpackage OUT.mlpackage [FUNCTION]
 (FUNCTION is the streaming function's name, streaming_70_7_7 by default.)
