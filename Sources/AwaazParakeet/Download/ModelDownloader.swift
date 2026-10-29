@@ -216,6 +216,12 @@ public actor ModelDownloader {
                         throw Failure.server(status)
                     }
                 case .data(let data):
+                    // More than the pin is never written: a server that keeps sending would
+                    // fill the disk. Leaving the loop ends the stream, which cancels the transfer.
+                    guard written + Int64(data.count) <= archive.byteCount else {
+                        try handle.truncate(atOffset: 0)
+                        throw Failure.damaged
+                    }
                     try handle.write(contentsOf: data)
                     let before = fraction(of: written)
                     written += Int64(data.count)
@@ -229,11 +235,8 @@ public actor ModelDownloader {
         } catch let error as URLError {
             throw Self.failure(for: error)
         }
-        guard written == archive.byteCount else {
-            // A body that ended short of the pin, or ran past it.
-            if written > archive.byteCount { try handle.truncate(atOffset: 0) }
-            throw written > archive.byteCount ? Failure.damaged : Failure.interrupted
-        }
+        // A body that ended short of the pin; one past it stopped above.
+        guard written == archive.byteCount else { throw Failure.interrupted }
         set(.downloading(1))
     }
 
