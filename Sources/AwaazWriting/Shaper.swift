@@ -80,13 +80,14 @@ public struct Shaper: Sendable, Equatable {
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
-            guard token.isWord, let (rule, end) = match(at: index, in: tokens) else {
+            guard token.isWord, let (rule, end, possessive) = match(at: index, in: tokens) else {
                 output.copy(token.text, at: offsets[index])
                 index += 1
                 continue
             }
+            let written = rule.text(replacing: tokens[index...end], possessive: possessive)
             output.write(
-                rule.text(replacing: tokens[index...end]),
+                possessive ? written + tokens[end].text.suffix(2) : written,
                 over: offsets[index]..<offsets[end + 1], origin: rule.origin)
             index = end + 1
             guard rule.text.isEmpty else { continue }
@@ -102,11 +103,16 @@ public struct Shaper: Sendable, Equatable {
         return output
     }
 
-    /// The highest priority rule whose trigger starts at `start`, with the index of its last token.
-    private func match(at start: Int, in tokens: [TextToken]) -> (rule: Rule, end: Int)? {
+    /// The highest priority rule whose trigger starts at `start`, with the index of its last token
+    /// and whether that token is the trigger's last word with "'s" on it. The engine writes "ML's"
+    /// as one word, so a replacement for "ML" has to see through the possessive.
+    private func match(
+        at start: Int, in tokens: [TextToken]
+    ) -> (rule: Rule, end: Int, possessive: Bool)? {
         for rule in rules {
             var index = start
             var matched = true
+            var possessive = false
             for (position, word) in rule.words.enumerated() {
                 if position > 0 {
                     guard index < tokens.count, !tokens[index].isWord,
@@ -117,15 +123,24 @@ public struct Shaper: Sendable, Equatable {
                     }
                     index += 1
                 }
-                guard index < tokens.count, tokens[index].isWord,
-                    tokens[index].text.lowercased() == word
-                else {
+                guard index < tokens.count, tokens[index].isWord else {
                     matched = false
                     break
                 }
+                let heard = tokens[index].text.lowercased()
+                if heard != word {
+                    // A removed word has nothing to own the "'s".
+                    guard position == rule.words.count - 1, !rule.text.isEmpty,
+                        heard == word + "'s"
+                    else {
+                        matched = false
+                        break
+                    }
+                    possessive = true
+                }
                 index += 1
             }
-            if matched { return (rule, index - 1) }
+            if matched { return (rule, index - 1, possessive) }
         }
         return nil
     }
@@ -168,10 +183,12 @@ public struct Shaper: Sendable, Equatable {
         }
 
         /// The text for `matched`, following its capitalization when the rule adapts case: all
-        /// caps stays all caps and a capitalized first word capitalizes the replacement.
-        func text(replacing matched: ArraySlice<TextToken>) -> String {
+        /// caps stays all caps and a capitalized first word capitalizes the replacement. The "'s"
+        /// of a `possessive` match does not count, so "ATON's" is all caps.
+        func text(replacing matched: ArraySlice<TextToken>, possessive: Bool) -> String {
             guard adaptsCase else { return text }
-            let letters = matched.flatMap { $0.text.filter(\.isLetter) }
+            var letters = matched.flatMap { $0.text.filter(\.isLetter) }
+            if possessive { letters.removeLast() }
             guard let first = letters.first, first.isUppercase else { return text }
             if letters.count > 1, letters.allSatisfy(\.isUppercase) {
                 return text.uppercased()
