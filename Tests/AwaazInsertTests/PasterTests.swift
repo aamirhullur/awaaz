@@ -112,6 +112,8 @@ import Testing
         ])
         #expect(mixed.restorable.items.isEmpty)
         #expect(PasteboardContents(items: []).restorable.items.isEmpty)
+        #expect(PasteboardContents.text("a").restorable.items.isEmpty)
+        #expect(PasteboardContents.copiedTake("a").restorable == .copiedTake("a"))
     }
 
     @Test func leavesThePasteboardAloneWhenSomeoneElseWroteMeanwhile() async throws {
@@ -152,11 +154,20 @@ import Testing
         let events = FakeKeyEvents(log: log)
         try paster(pasteboard, events).copy("hello")
         try await Task.sleep(for: .milliseconds(100))
-        #expect(log.actions == [.write(.text("hello"))])
-        #expect(pasteboard.current == .text("hello"))
+        #expect(log.actions == [.write(.copiedTake("hello"))])
+        #expect(pasteboard.current == .copiedTake("hello"))
         let item = try #require(pasteboard.current.items.first)
         #expect(item[PasteboardContents.concealedType] != nil)
         #expect(item[PasteboardContents.transientType] != nil)
+        #expect(item[PasteboardContents.takeType] != nil)
+    }
+
+    @Test func aCopiedTakeComesBackAfterTheNextPaste() async throws {
+        let pasteboard = FakePasteboard(contents: .copiedTake("carried"), changeCount: 5, log: log)
+        let events = FakeKeyEvents(log: log)
+        _ = try paster(pasteboard, events).paste("hello", context: context)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(pasteboard.current == .copiedTake("carried"))
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheKeyStroke() throws {

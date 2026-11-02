@@ -1640,9 +1640,18 @@ final class TakeCoordinator {
         guard !ownWindowCovers(point) else { return false }
         let landing = landing
         let clickedIn = await Task.detached { landing.clickFocusedField(at: point) }.value
-        guard clickedIn, carrier.isCarrying else { return false }
+        guard clickedIn else {
+            logger.notice("carried take not dropped: the click was not into a text field")
+            return false
+        }
+        guard carrier.isCarrying else { return false }
         let now = focus.snapshot()
-        guard case .paste = InsertionPolicy.decide(now: now) else { return false }
+        guard case .paste = InsertionPolicy.decide(now: now) else {
+            logger.notice(
+                "carried take not dropped: the focus is on \(now?.role ?? "nothing", privacy: .public)"
+            )
+            return false
+        }
         let front = frontApp()
         var target = context.snapshot(clipboardSince: nil)
         target.focus = now
