@@ -53,9 +53,10 @@ public struct Paster: Sendable {
     }
 
     /// Leaves the text on the pasteboard for the person to paste themselves, marked transient
-    /// and concealed so clipboard managers skip it. Nothing is restored afterwards.
+    /// and concealed so clipboard managers skip it, and as a take so a later paste puts it back.
+    /// Nothing is restored afterwards.
     public func copy(_ text: String) throws {
-        try pasteboard.write(.text(text))
+        try pasteboard.write(.copiedTake(text))
         Log.insert.info("copied \(text.count) characters to the pasteboard")
     }
 

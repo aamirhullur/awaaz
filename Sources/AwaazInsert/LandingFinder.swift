@@ -114,10 +114,10 @@ public struct AccessibilityLandingFinder: LandingFinding {
 
     public func clickFocusedField(at point: CGPoint) -> Bool {
         guard let element = Self.element(at: point), let owner = Self.owner(of: element),
-            let clicked = field(at: point, in: owner), !clicked.isSecure,
             let focused = AccessibilityFocusReader.element(
                 Self.application(owner), kAXFocusedUIElementAttribute),
-            let clickedElement = clicked.element, CFEqual(clickedElement, focused)
+            let field = Self.field(focused, pid: owner), !field.isSecure,
+            Self.click(at: point, hit: element, isOn: focused, frame: field.frame)
         else { return false }
         guard
             let range = AccessibilityFocusReader.attribute(focused, kAXSelectedTextRangeAttribute),
@@ -127,6 +127,23 @@ public struct AccessibilityLandingFinder: LandingFinding {
         // The type id check above is the invariant the downcast relies on.
         AXValueGetValue(unsafeDowncast(range, to: AXValue.self), .cfRange, &selection)
         return selection.length == 0
+    }
+
+    /// Whether a click at `point` that hit `hit` was on the focused field: inside its frame, or
+    /// on an element within it. The frame comes first: T3 Code's composer hit tests to an
+    /// element outside its text area below the first line (2026-11-02).
+    static func click(
+        at point: CGPoint, hit: AXUIElement, isOn focused: AXUIElement, frame: CGRect?
+    ) -> Bool {
+        if let frame, frame.contains(point) { return true }
+        var element = hit
+        for _ in 0...parentSteps {
+            if CFEqual(element, focused) { return true }
+            guard let parent = AccessibilityFocusReader.element(element, kAXParentAttribute)
+            else { return false }
+            element = parent
+        }
+        return false
     }
 
     public func focus(_ field: LandingField) -> Bool {
