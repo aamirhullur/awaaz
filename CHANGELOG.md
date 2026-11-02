@@ -18,6 +18,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A take started right as the English model finished loading could be refused as still preparing.
 - A carried take now drops when the click lands anywhere in a web app's text box (T3 Code's composer took it only on its first line).
 - A take left on the clipboard stays there after the next take pastes, instead of the clipboard coming back empty.
+- A replacement also catches its possessive: "ML" to "Emil" now turns "ML's" into "Emil's".
 
 ## [0.1.0] - 2026-10-28
 

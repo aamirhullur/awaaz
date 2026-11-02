@@ -22,6 +22,8 @@ import Testing
             Replacement(spoken: "foo", written: "foo bar"),
             Replacement(spoken: "bar", written: "baz"),
             Replacement(spoken: "e-mail", written: "email"),
+            Replacement(spoken: "ML", written: "Emil"),
+            Replacement(spoken: "aton", written: "aevon"),
         ],
         snippets: [
             Snippet(trigger: "my email", text: "name@example.com"),
@@ -68,6 +70,11 @@ import Testing
             ("Eleven thirty sharp", "11:30 sharp"),
             ("send an e-mail and an e - mail", "send an email and an email"),
             ("  hertz\n", "  hertz\n"),
+            ("use ML's design skills", "use Emil's design skills"),
+            ("use ml's skills and ML", "use Emil's skills and Emil"),
+            ("ATON'S build and Aton's", "AEVON'S build and Aevon's"),
+            ("um's and karan'll stay", "um's and karan'll stay"),
+            ("hertz's", "hertz's"),
             ("", ""),
             ("nothing to do here", "nothing to do here"),
         ])
