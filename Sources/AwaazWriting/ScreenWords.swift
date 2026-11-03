@@ -7,8 +7,8 @@ import Foundation
 /// wrongly than it fixed). Nothing here is stored; it lives as long as the take.
 ///
 /// A word counts when it is not common English ("Grok", "mobbin"), or when the screen writes a
-/// common word as a name far more often than as an ordinary word: "Claude" capitalised inside a
-/// sentence, with a lowercase "claude" at most now and then. Only a capital right after a
+/// common word as a name more often than as an ordinary word: "Claude" capitalised inside a
+/// sentence more often than "claude" in lowercase. Only a capital right after a
 /// lowercase word says so ("I asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals,
 /// says nothing, so labels and titles ("Settings", "New Thread", "Claude Code") never make one
 /// count, and a label read beside another ("3 unread Done") rarely does twice.
@@ -92,12 +92,12 @@ public struct ScreenWords: Sendable, Equatable {
     /// Whether the screen gave nothing to write.
     public var isEmpty: Bool { names.isEmpty }
 
-    /// Whether a common word stands as a name: written as one at least twice, and far more often
+    /// Whether a common word stands as a name: written as one at least twice, and more often
     /// than as an ordinary word. A chat thread writes names in lowercase now and then ("corrected
     /// cloud to claude", 2026-11-03, kept Claude off the list), while a word that is both ("ask
     /// Mark, then mark it done") is written both ways about as often.
     static func standsAsName(asName: Int, asWord: Int) -> Bool {
-        asName >= nameUses && asName >= 3 * asWord
+        asName >= nameUses && asName > asWord
     }
 
     /// Whether `word`, lowercase, is a common word with an ending the list lacks, as "merges",

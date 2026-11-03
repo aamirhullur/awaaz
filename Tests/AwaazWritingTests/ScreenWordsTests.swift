@@ -72,9 +72,16 @@ import Testing
         #expect(corrected("in cloud code", screen: "") == "in cloud code")
     }
 
-    @Test func aHeardWordTheScreenAlsoShowsStays() {
-        let screen = "We asked Claude about the Google cloud bill and Claude knew"
-        #expect(corrected("move it to the cloud", screen: screen) == "move it to the cloud")
+    @Test func aThreadQuotingTheSoundAlikeStillGetsTheName() {
+        let thread =
+            "it kept cloud code. it wrote cloud again, so cloud stays. then ask Claude, tell Claude"
+            + " and open Claude Code"
+        #expect(corrected("open cloud code", screen: thread) == "open Claude code")
+    }
+
+    @Test func anUncommonHeardWordTheScreenAlsoShowsStays() {
+        let screen = "the groc tool and the groc tool beside the Grok bot"
+        #expect(corrected("use groc now", screen: screen) == "use groc now")
     }
 
     @Test func aNearMissOfAnUncommonScreenWordIsFixed() {

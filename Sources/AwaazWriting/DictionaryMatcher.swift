@@ -268,10 +268,10 @@ public struct DictionaryMatcher: Sendable {
     }
 
     /// The words on screen that may replace a single heard word, a few letters apart at most,
-    /// when the screen shows the heard word less than half as often, and the word neither gains nor loses
-    /// an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or
-    /// a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or
-    /// both with a vowel. A common one needs the same sound, and becomes only a dictionary word
+    /// when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard
+    /// word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT),
+    /// starting with the same letter, or both with a vowel, when the screen shows the heard word
+    /// less than half as often. A common one needs the same sound, and becomes only a dictionary word
     /// or a capitalised name with its first letter: "cloud" becomes "Claude", "worked" never
     /// becomes "workday". Recasing is for names: "grok" becomes "Grok", "done" never "Done".
     /// A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name
@@ -306,12 +306,18 @@ public struct DictionaryMatcher: Sendable {
             if form == run.joined {
                 guard isName, !run.isAllCommon else { continue }
             } else {
-                guard screenSeen[run.joined, default: 0] * 2 < screenSeen[form, default: 0],
-                    !form.hasPrefix(run.joined), !run.joined.hasPrefix(form), sameStart
-                else { continue }
+                guard !form.hasPrefix(run.joined), !run.joined.hasPrefix(form), sameStart else {
+                    continue
+                }
                 if run.isAllCommon {
+                    // How often the screen shows the heard word says nothing here: a thread about
+                    // Claude quotes "cloud" as often as it names Claude (2026-11-03, where it kept
+                    // every "cloud code"), while the speaker meant Claude about 9 times in 10.
                     guard sameSound, !followsName,
                         fromDictionary || (isName && form.first == run.joined.first)
+                    else { continue }
+                } else {
+                    guard screenSeen[run.joined, default: 0] * 2 < screenSeen[form, default: 0]
                     else { continue }
                 }
             }
