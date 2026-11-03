@@ -177,7 +177,8 @@ public struct DictionaryMatcher: Sendable {
                 let startsSentence = before.map { ".!?\n".contains($0) } ?? true
                 matches += self.matches(
                     for: run, source: text[start..<end], range: range,
-                    startsSentence: startsSentence)
+                    startsSentence: startsSentence,
+                    followsName: Self.followsName(first, words: words, tokens: tokens))
             }
         }
         return splice(chosen(matches), into: tokens, words: words)
@@ -202,7 +203,8 @@ public struct DictionaryMatcher: Sendable {
     /// Every dictionary word that may replace `run`, which is `source` in the text and spans the
     /// words in `range`.
     private func matches(
-        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
+        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
+        followsName: Bool
     ) -> [Match] {
         guard !run.isAllNumbers else { return [] }
         var found: [Match] = []
@@ -225,7 +227,8 @@ public struct DictionaryMatcher: Sendable {
         guard !run.isAllCommon, !run.hasNumber, run.joined.count >= Self.nearMissLetters else {
             return found
                 + screenMatches(
-                    for: run, source: source, range: range, startsSentence: startsSentence)
+                    for: run, source: source, range: range, startsSentence: startsSentence,
+                    followsName: followsName)
         }
         for (index, form) in bySound[PhoneticKey.of(run.joined)] ?? [] {
             let term = terms[index]
@@ -245,7 +248,8 @@ public struct DictionaryMatcher: Sendable {
         }
         guard run.count == 1 else { return found }
         found += screenMatches(
-            for: run, source: source, range: range, startsSentence: startsSentence)
+            for: run, source: source, range: range, startsSentence: startsSentence,
+            followsName: followsName)
         let folded = PhoneticKey.accentFolded(PhoneticKey.of(run.joined))
         for (index, form) in byFoldedSound[folded] ?? [] {
             let term = terms[index]
@@ -270,9 +274,11 @@ public struct DictionaryMatcher: Sendable {
     /// both with a vowel. A common one needs the same sound, and becomes only a dictionary word
     /// or a capitalised name with its first letter: "cloud" becomes "Claude", "worked" never
     /// becomes "workday". Recasing is for names: "grok" becomes "Grok", "done" never "Done".
-    /// Each match ranks behind any dictionary match over the same words.
+    /// A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name
+    /// a cloud. Each match ranks behind any dictionary match over the same words.
     private func screenMatches(
-        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
+        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
+        followsName: Bool
     ) -> [Match] {
         guard !screenBySound.isEmpty, run.count == 1, !run.hasNumber,
             run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter)
@@ -304,7 +310,8 @@ public struct DictionaryMatcher: Sendable {
                     !form.hasPrefix(run.joined), !run.joined.hasPrefix(form), sameStart
                 else { continue }
                 if run.isAllCommon {
-                    guard sameSound, fromDictionary || (isName && form.first == run.joined.first)
+                    guard sameSound, !followsName,
+                        fromDictionary || (isName && form.first == run.joined.first)
                     else { continue }
                 }
             }
@@ -321,6 +328,19 @@ public struct DictionaryMatcher: Sendable {
                 Match(term: index, range: range, replacement: replacement, distance: 1 + distance))
         }
         return found
+    }
+
+    /// Whether the word at `index` in `words` comes right after a name in the same sentence: a
+    /// possessive ("Google's"), or a capitalised word that does not start the sentence ("use
+    /// Google Cloud"), other than "I".
+    static func followsName(_ index: Int, words: [Int], tokens: [TextToken]) -> Bool {
+        guard index > 0 else { return false }
+        let between = { (word: Int) in tokens[words[word] - 1].text }
+        guard between(index).allSatisfy(\.isWhitespace) else { return false }
+        let previous = tokens[words[index - 1]].text
+        if previous.lowercased().hasSuffix("'s") || previous.hasSuffix("s'") { return true }
+        guard previous.first?.isUppercase == true, previous != "I", index > 1 else { return false }
+        return !between(index - 1).contains(where: { ".!?\n".contains($0) })
     }
 
     /// About how many syllables `word`, lowercase letters, has: its runs of vowels, less a

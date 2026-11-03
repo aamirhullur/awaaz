@@ -7,9 +7,9 @@ import Foundation
 /// wrongly than it fixed). Nothing here is stored; it lives as long as the take.
 ///
 /// A word counts when it is not common English ("Grok", "mobbin"), or when the screen writes a
-/// common word as a name and never as an ordinary word: "Claude" capitalised inside a sentence,
-/// with no lowercase "claude" anywhere. Only a capital right after a lowercase word says so ("I
-/// asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals,
+/// common word as a name far more often than as an ordinary word: "Claude" capitalised inside a
+/// sentence, with a lowercase "claude" at most now and then. Only a capital right after a
+/// lowercase word says so ("I asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals,
 /// says nothing, so labels and titles ("Settings", "New Thread", "Claude Code") never make one
 /// count, and a label read beside another ("3 unread Done") rarely does twice.
 /// A word in capitals is a heading or an acronym, never kept.
@@ -41,8 +41,10 @@ public struct ScreenWords: Sendable, Equatable {
         var counts: [String: Int] = [:]
         /// How each word is spelled on screen, the first spelling kept.
         var spelled: [String: String] = [:]
+        /// How each word is spelled where it stands as a name, inside a sentence with a capital.
+        var named: [String: String] = [:]
         var asName: [String: Int] = [:]
-        var asWord = Set<String>()
+        var asWord: [String: Int] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             // Whether the word before, in the same sentence, is in lowercase.
             var afterLowercase = false
@@ -61,9 +63,12 @@ public struct ScreenWords: Sendable, Equatable {
                 else { continue }
                 let lowered = word.lowercased()
                 seen[lowered, default: 0] += 1
+                if follows, word.first?.isUppercase == true, named[lowered] == nil {
+                    named[lowered] = String(word)
+                }
                 if CommonWords.contains(lowered) {
                     if word == lowered {
-                        asWord.insert(lowered)
+                        asWord[lowered, default: 0] += 1
                     } else if follows {
                         asName[lowered, default: 0] += 1
                     } else {
@@ -76,15 +81,24 @@ public struct ScreenWords: Sendable, Equatable {
         }
         let kept = counts.keys.filter { word in
             (!CommonWords.contains(word) && !Self.isInflected(word))
-                || (asName[word, default: 0] >= Self.nameUses && !asWord.contains(word))
+                || Self.standsAsName(
+                    asName: asName[word, default: 0], asWord: asWord[word, default: 0])
         }
         names = kept.sorted { (counts[$0]!, $1) > (counts[$1]!, $0) }
-            .prefix(Self.mostWords).compactMap { spelled[$0] }
+            .prefix(Self.mostWords).compactMap { named[$0] ?? spelled[$0] }
         self.seen = seen
     }
 
     /// Whether the screen gave nothing to write.
     public var isEmpty: Bool { names.isEmpty }
+
+    /// Whether a common word stands as a name: written as one at least twice, and far more often
+    /// than as an ordinary word. A chat thread writes names in lowercase now and then ("corrected
+    /// cloud to claude", 2026-11-03, kept Claude off the list), while a word that is both ("ask
+    /// Mark, then mark it done") is written both ways about as often.
+    static func standsAsName(asName: Int, asWord: Int) -> Bool {
+        asName >= nameUses && asName >= 3 * asWord
+    }
 
     /// Whether `word`, lowercase, is a common word with an ending the list lacks, as "merges",
     /// "rebuilds" or "verdicts" are: ordinary English, however rare the form.

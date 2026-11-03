@@ -149,6 +149,34 @@ import Testing
             corrected("open the zorbo now", screen: "the zorbos are here") == "open the zorbo now")
     }
 
+    @Test func aNameTypedInLowercaseNowAndThenStillCounts() {
+        let thread =
+            "I corrected cloud to claude so many times. can you ask Claude, then open Claude Code"
+            + " and ask Claude again"
+        #expect(ScreenWords(text: thread).names.contains("Claude"))
+        #expect(corrected("then open cloud code", screen: thread) == "then open Claude code")
+    }
+
+    @Test func aWordWrittenBothWaysAboutAsOftenIsNoName() {
+        let screen = "ask Mark, tell Mark, then mark this and mark that"
+        #expect(ScreenWords(text: screen).isEmpty)
+    }
+
+    @Test func aNameKeepsTheSpellingItHasAsAName() {
+        let screen = "the grok bot pasted, so ask the Grok bot again"
+        #expect(ScreenWords(text: screen).names == ["Grok"])
+    }
+
+    @Test func aCommonWordAfterAnotherNameStays() {
+        let chat = "can you ask Claude, then open Claude Code and ask Claude again"
+        let heard =
+            "I have my backups stored in Railways Cloud and use them. Google's Cloud has been"
+            + " unreliable, so use Google Cloud less"
+        #expect(corrected(heard, screen: chat) == heard)
+        #expect(corrected("so open Cloud Code now", screen: chat) == "so open Claude Code now")
+        #expect(corrected("I cloud it", screen: chat) == "I Claude it")
+    }
+
     @Test func screenTermsNameWhatCameFromTheScreen() {
         let matcher = DictionaryMatcher(
             words: ["mobbin"], replacements: [],
