@@ -64,10 +64,10 @@ import Testing
         #expect(record?.finalText.contains("cloud code") == true)
     }
 
-    @Test func aWordTheScreenAlsoShowsStays() async throws {
+    @Test func aWordAfterAnotherNameStays() async throws {
         let record = try await take(
-            hearing: "move it to the cloud",
+            hearing: "move it to Google's cloud",
             screen: "I asked Claude about the cloud bill and Claude knew")
-        #expect(record?.finalText.contains("the cloud") == true)
+        #expect(record?.finalText.contains("Google's cloud") == true)
     }
 }
