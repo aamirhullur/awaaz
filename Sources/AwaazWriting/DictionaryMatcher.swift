@@ -13,6 +13,17 @@ import Foundation
 /// English words or one with a number in it, never adds or drops a digit, never reaches a
 /// dictionary word that is itself a common word, and needs four letters on both sides. A single
 /// common word is never recased, and text that already is a dictionary word stays.
+///
+/// Words found on screen when the take started (`ScreenWords`) count for that take only, and
+/// only as single words, apart from rejoining a split one ("open usage" for "openusage"). They,
+/// and the dictionary words on screen, may replace a single heard word that sounds the same, even
+/// a common one ("cloud" for "Claude" while the chat shows Claude), unless the screen shows the
+/// heard word about as often, which then was likely meant: at least half as often as the word
+/// that would replace it. Less is most likely the same mishearing pasted before, in the thread the
+/// take answers. Measured on 2,314 real takes against a real
+/// window (2026-11-03): looser rules turned "worked" into "workday" and "dots" into "TODOs", so a
+/// common word becomes only a dictionary word or a capitalised name with its first letter, and
+/// where a screen word and the dictionary both match, the dictionary wins.
 public struct DictionaryMatcher: Sendable {
     /// The most words one run of the text can span.
     static let longestRun = 3
@@ -29,6 +40,16 @@ public struct DictionaryMatcher: Sendable {
     static let accentMissEdits = 3
 
     private let terms: [Term]
+    /// How many of `terms` are the dictionary's; the rest came from the screen.
+    private let dictionaryCount: Int
+    /// The single-word terms on screen by sound, accent-folded sound and loose sound
+    /// (`looseSound`), for the reach only they have.
+    private let screenBySound: [String: [(term: Int, form: String)]]
+    /// How often each word is on screen, lowercase.
+    private let screenSeen: [String: Int]
+    /// The words this matcher took from the screen, as it writes them: a span the matcher wrote
+    /// with one of these came from the screen, not the dictionary.
+    public let screenTerms: Set<String>
     /// Term indices by each way the term is spelled, lowercase, without spaces or hyphens.
     private let byForm: [String: [Int]]
     /// Term indices and forms by the sound of the form, for the near misses.
@@ -40,13 +61,29 @@ public struct DictionaryMatcher: Sendable {
 
     /// Creates a matcher for the dictionary `words`. A word without letters or digits is ignored.
     public init(words: [String]) {
-        let terms = words.compactMap(Term.init)
+        self.init(words: words, screen: ScreenWords())
+    }
+
+    /// Creates a matcher for the dictionary `words` and the words on screen. A screen word the
+    /// dictionary already has, in any case, is the dictionary's.
+    public init(words: [String], screen: ScreenWords) {
+        let dictionary = words.compactMap(Term.init)
+        var known: [String: Int] = [:]
+        for (index, term) in dictionary.enumerated() where term.wordCount == 1 {
+            known[term.forms[0]] = known[term.forms[0]] ?? index
+        }
+        let fromScreen = screen.names.filter { known[Self.letters(of: $0)] == nil }
+            .compactMap(Term.init)
+        let terms = dictionary + fromScreen
+        let onScreen = screen.names.compactMap { known[Self.letters(of: $0)] }
         var byForm: [String: [Int]] = [:]
         var bySound: [String: [(term: Int, form: String)]] = [:]
         var byFoldedSound: [String: [(term: Int, form: String)]] = [:]
         for (index, term) in terms.enumerated() {
             for form in term.forms {
                 byForm[form, default: []].append(index)
+                // A screen word reaches a heard word only through `screenMatches`.
+                guard index < dictionary.count else { continue }
                 // An ordinary English word's near misses are mostly ordinary English too, as
                 // "chroma" is for Chrome: such a dictionary word is only recased or rejoined.
                 guard !term.isCommon, form.count >= Self.nearMissLetters else { continue }
@@ -57,7 +94,20 @@ public struct DictionaryMatcher: Sendable {
                 }
             }
         }
+        var screenBySound: [String: [(term: Int, form: String)]] = [:]
+        for index in onScreen + Array(dictionary.count..<terms.count) {
+            let form = terms[index].forms[0]
+            guard terms[index].wordCount == 1, form.count >= Self.nearMissLetters else { continue }
+            let sound = PhoneticKey.of(form)
+            for key in Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)]) {
+                screenBySound[key, default: []].append((index, form))
+            }
+        }
         self.terms = terms
+        dictionaryCount = dictionary.count
+        self.screenBySound = screenBySound
+        screenSeen = screen.seen
+        screenTerms = Set(fromScreen.map(\.text))
         self.byForm = byForm
         self.bySound = bySound
         self.byFoldedSound = byFoldedSound
@@ -68,9 +118,11 @@ public struct DictionaryMatcher: Sendable {
     /// the Dictionary page keeps a word to know as a replacement, its two sides matching or its
     /// heard side a way the engine gets it wrong ("Evon" written as "ayvon"), so what a
     /// replacement writes is a word the person wants in their text.
-    public init(words: [String], replacements: [Replacement]) {
+    public init(words: [String], replacements: [Replacement], screen: ScreenWords = ScreenWords()) {
         var seen = Set<String>()
-        self.init(words: (words + replacements.map(\.written)).filter { seen.insert($0).inserted })
+        self.init(
+            words: (words + replacements.map(\.written)).filter { seen.insert($0).inserted },
+            screen: screen)
     }
 
     /// Whether the matcher suits a take in `locale`: its common words and its sense of how a
@@ -166,10 +218,14 @@ public struct DictionaryMatcher: Sendable {
             }
             // Its sounded-out form must not be ordinary English: "ex code" stays, for "Xcode".
             if run.joined != term.forms[0], run.isAllCommon { continue }
+            // A screen word only rejoins here; a single word is `screenMatches`'s.
+            if index >= dictionaryCount, run.count == 1 { continue }
             found.append(Match(term: index, range: range, replacement: replacement, distance: 0))
         }
         guard !run.isAllCommon, !run.hasNumber, run.joined.count >= Self.nearMissLetters else {
             return found
+                + screenMatches(
+                    for: run, source: source, range: range, startsSentence: startsSentence)
         }
         for (index, form) in bySound[PhoneticKey.of(run.joined)] ?? [] {
             let term = terms[index]
@@ -188,6 +244,8 @@ public struct DictionaryMatcher: Sendable {
                     distance: distance))
         }
         guard run.count == 1 else { return found }
+        found += screenMatches(
+            for: run, source: source, range: range, startsSentence: startsSentence)
         let folded = PhoneticKey.accentFolded(PhoneticKey.of(run.joined))
         for (index, form) in byFoldedSound[folded] ?? [] {
             let term = terms[index]
@@ -203,6 +261,98 @@ public struct DictionaryMatcher: Sendable {
                     distance: distance))
         }
         return found
+    }
+
+    /// The words on screen that may replace a single heard word, a few letters apart at most,
+    /// when the screen shows the heard word less than half as often, and the word neither gains nor loses
+    /// an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or
+    /// a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or
+    /// both with a vowel. A common one needs the same sound, and becomes only a dictionary word
+    /// or a capitalised name with its first letter: "cloud" becomes "Claude", "worked" never
+    /// becomes "workday". Recasing is for names: "grok" becomes "Grok", "done" never "Done".
+    /// Each match ranks behind any dictionary match over the same words.
+    private func screenMatches(
+        for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
+    ) -> [Match] {
+        guard !screenBySound.isEmpty, run.count == 1, !run.hasNumber,
+            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter)
+        else { return [] }
+        let sound = PhoneticKey.of(run.joined)
+        let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
+        var found: [Match] = []
+        for (index, form) in keys.flatMap({ screenBySound[$0] ?? [] }) {
+            let term = terms[index]
+            let fromDictionary = index < dictionaryCount
+            // Capitalised and nothing more: "TODOs" is no name for "today's".
+            let isName =
+                term.text.first?.isUppercase == true
+                && term.text.dropFirst().allSatisfy { !$0.isLetter || $0.isLowercase }
+            let sameSound =
+                PhoneticKey.of(form) == sound
+                || PhoneticKey.accentFolded(PhoneticKey.of(form)) == PhoneticKey.accentFolded(sound)
+            // The sound key drops vowels, so "sent", "sound" and "signed" are all "Sonnet" (SNT):
+            // the beats must match too.
+            guard Self.syllables(form) == Self.syllables(run.joined) else { continue }
+            let sameStart =
+                form.first == run.joined.first
+                || (form.first.map { "aeiou".contains($0) } == true
+                    && run.joined.first.map { "aeiou".contains($0) } == true)
+            if form == run.joined {
+                guard isName, !run.isAllCommon else { continue }
+            } else {
+                guard screenSeen[run.joined, default: 0] * 2 < screenSeen[form, default: 0],
+                    !form.hasPrefix(run.joined), !run.joined.hasPrefix(form), sameStart
+                else { continue }
+                if run.isAllCommon {
+                    guard sameSound, fromDictionary || (isName && form.first == run.joined.first)
+                    else { continue }
+                }
+            }
+            let edits = Self.editDistance(run.joined, form)
+            let distance = Double(edits) / Double(max(run.joined.count, form.count))
+            guard edits <= Self.accentMissEdits, distance <= Self.accentMissDistance else {
+                continue
+            }
+            let replacement = term.text(replacing: source, startsSentence: startsSentence)
+            guard replacement != source, !found.contains(where: { $0.term == index }) else {
+                continue
+            }
+            found.append(
+                Match(term: index, range: range, replacement: replacement, distance: 1 + distance))
+        }
+        return found
+    }
+
+    /// About how many syllables `word`, lowercase letters, has: its runs of vowels, less a
+    /// silent final "e" ("Claude" has one) and an "ed" or "es" that adds no beat ("signed" has
+    /// one).
+    static func syllables(_ word: String) -> Int {
+        let letters = Array(word)
+        var count = 0
+        var inVowel = false
+        for letter in letters {
+            let vowel = "aeiouy".contains(letter)
+            if vowel, !inVowel { count += 1 }
+            inVowel = vowel
+        }
+        guard count > 1, letters.count > 3 else { return max(count, 1) }
+        let before = letters[letters.count - 3]
+        if word.hasSuffix("e"), !word.hasSuffix("le"),
+            !"aeiouy".contains(letters[letters.count - 2])
+        {
+            count -= 1
+        } else if word.hasSuffix("ed"), !"td".contains(before) {
+            count -= 1
+        } else if word.hasSuffix("es"), !"sxzhc".contains(before) {
+            count -= 1
+        }
+        return max(count, 1)
+    }
+
+    /// A sound with its w, h and y sounds left out, which an accent adds or drops: "clawed"
+    /// (KLWT) and "Claude" (KLT) are both KLT.
+    private static func looseSound(_ key: String) -> String {
+        key.filter { !"WHY".contains($0) }
     }
 
     /// The matches to apply: closest first, then longest, then leftmost, never two over the
@@ -252,6 +402,11 @@ public struct DictionaryMatcher: Sendable {
             index += 1
         }
         return output
+    }
+
+    /// `word` lowercase, letters and digits only, as a term's first form is.
+    private static func letters(of word: String) -> String {
+        word.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
     /// Whether the separator between two words lets them be read as one run: spaces, or a hyphen

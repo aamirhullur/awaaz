@@ -39,6 +39,68 @@ public struct SystemAccessibility: AccessibilityReading {
             value: Self.string(element, kAXValueAttribute))
     }
 
+    /// Bounds on the walk of a window for its text, so a huge web page or a terminal's long
+    /// scrollback costs at most `walkBudget`.
+    static let walkDepth = 60
+    static let walkLimit = 4000
+    static let walkBudget: TimeInterval = 0.25
+    static let walkTimeout: Float = 0.05
+    /// The most characters one element gives, the end of it kept: a terminal's scrollback is one
+    /// text area, and its latest lines are what is on screen.
+    static let elementLimit = 20000
+    /// The roles whose value is text the person reads.
+    static let textRoles: Set<String> = [kAXStaticTextRole, kAXTextAreaRole, kAXTextFieldRole]
+
+    /// The text of the front window of `pid`, walked depth first in reading order. Texts with the
+    /// same parent, such as the runs of one paragraph split by a link, are joined by a space,
+    /// others by a line break. Never this app's own windows: the system answers that walk inside
+    /// this process, on the calling thread (2026-10-28, the hit test crash).
+    public func windowText(pid: pid_t) -> String {
+        guard pid != getpid() else { return "" }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
+        guard let window = Self.element(app, kAXFocusedWindowAttribute) else { return "" }
+        let deadline = Date.now.addingTimeInterval(Self.walkBudget)
+        var stack: [(element: AXUIElement, depth: Int, parent: Int)] = [(window, 0, -1)]
+        var visited = 0
+        var lastParent = -2
+        var text = ""
+        let names =
+            [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXChildrenAttribute]
+            as CFArray
+        while let (element, depth, parent) = stack.popLast(), visited < Self.walkLimit,
+            Date.now < deadline
+        {
+            visited += 1
+            AXUIElementSetMessagingTimeout(element, Self.walkTimeout)
+            var values: CFArray?
+            guard
+                AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success,
+                let values = values as? [AnyObject], values.count == 4
+            else { continue }
+            let role = values[0] as? String
+            if let role, Self.textRoles.contains(role),
+                values[1] as? String != kAXSecureTextFieldSubrole,
+                let value = values[2] as? String,
+                !value.isEmpty
+            {
+                if !text.isEmpty { text += parent == lastParent ? " " : "\n" }
+                text +=
+                    value.count > Self.elementLimit
+                    ? String(value.suffix(Self.elementLimit)) : value
+                lastParent = parent
+            }
+            guard depth < Self.walkDepth, let children = values[3] as? [AXUIElement] else {
+                continue
+            }
+            // Reversed onto the stack, so the first child is walked first.
+            for child in children.reversed() {
+                stack.append((child, depth + 1, visited))
+            }
+        }
+        return text
+    }
+
     static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {

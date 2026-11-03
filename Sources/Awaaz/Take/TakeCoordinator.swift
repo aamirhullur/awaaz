@@ -120,6 +120,12 @@ final class TakeCoordinator {
         /// The dictionary's words and replacements as the take started, put back into what the
         /// engine heard; nil when the take is not in English, which the matcher does not know.
         let dictionary: DictionaryMatcher?
+        /// The words in the front window as the take started, which shaping adds to
+        /// `dictionary` for this take; none until `screenRead` is done.
+        var screen = ScreenWords()
+        /// Reads `screen`; shaping waits for it. Nil when screen words are off or the take has
+        /// no dictionary.
+        var screenRead: Task<Void, Never>?
         /// Started by a double tap: records hands-free until the next press or the time limit.
         let isLocked: Bool
         let clipboardMark: Int
@@ -312,6 +318,8 @@ final class TakeCoordinator {
     @ObservationIgnored private var tapTake: UUID?
     @ObservationIgnored private let focus: any FocusReading
     @ObservationIgnored private let context: ContextCapture
+    /// Reads the front window's text for screen words.
+    @ObservationIgnored private let windowReader: any AccessibilityReading
     @ObservationIgnored private let clipboard: ClipboardWatcher
     @ObservationIgnored private let paster: Paster
     @ObservationIgnored private let undoer: Undoer
@@ -375,6 +383,7 @@ final class TakeCoordinator {
         self.clipboard = clipboard
         context = ContextCapture(
             focus: { focus.snapshot() }, reader: parts.accessibility, clipboard: clipboard)
+        windowReader = parts.accessibility
         learning.isOn = settings.learnFromFixes
         learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }
         learning.latestPaste = { [weak self] in self?.latestPaste }
@@ -794,6 +803,10 @@ final class TakeCoordinator {
         }
         sessions[id] = session
         currentID = id
+        // Never beside a password field: what is around it may be as private.
+        if settings.usesScreenWords, session.dictionary != nil, captured.focus?.isSecure != true {
+            readScreen(take: id)
+        }
         preview.isRawMode = mode == .raw
         preview.isLocked = locked
         preview.lockHint = settings.hotkey.lockHint
@@ -1005,7 +1018,7 @@ final class TakeCoordinator {
             case .finishRecognition:
                 await finishRecognition(take: id)
             case .shape(let transcript, let mode):
-                shape(transcript, mode: mode, take: id)
+                await shape(transcript, mode: mode, take: id)
             case .write(let shaped, let context, let mode):
                 startWriting(shaped: shaped, context: context, mode: mode, take: id)
             case .insert(let text, let context):
@@ -1315,13 +1328,67 @@ final class TakeCoordinator {
     /// stands in for the bias the engine never had, so it is part of hearing the take. The
     /// stored raw transcript stays as the engine heard it. The take keeps where each part of
     /// the text came from, for learning from a fix to it and for counting which rules fired.
-    private func shape(_ transcript: String, mode: TakeMode, take id: UUID) {
+    private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
+        await sessions[id]?.screenRead?.value
         let words = vocabulary.vocabulary
         let shaper = Shaper(replacements: words.replacements, snippets: words.snippets)
-        let shaped = shaper.shapedWithProvenance(
-            transcript, mode: mode, dictionary: sessions[id]?.dictionary)
+        var dictionary = sessions[id]?.dictionary
+        if let plain = dictionary, let screen = sessions[id]?.screen, !screen.isEmpty {
+            let withScreen = DictionaryMatcher(
+                words: words.words, replacements: learning.matcherReplacements(words),
+                screen: screen)
+            logScreenWords(
+                before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
+            dictionary = withScreen
+        }
+        let shaped = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
+    }
+
+    // MARK: Screen words
+
+    /// Reads the words in the front window off the main thread and adds them to the take's
+    /// dictionary for this take only. Nothing read is kept past the take.
+    private func readScreen(take id: UUID) {
+        let reader = windowReader
+        let started = ContinuousClock.now
+        sessions[id]?.screenRead = Task { [weak self] in
+            let screen = await Self.screenWords(reader)
+            guard let self, sessions[id] != nil else { return }
+            sessions[id]?.screen = screen
+            logger.notice(
+                "take \(id, privacy: .public) read \(screen.names.count, privacy: .public) screen words in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms"
+            )
+        }
+    }
+
+    /// The words worth writing from the front window's text.
+    @concurrent
+    private static func screenWords(_ reader: any AccessibilityReading) async -> ScreenWords {
+        guard let app = reader.frontmostApp() else { return ScreenWords() }
+        return ScreenWords(text: reader.windowText(pid: app.pid))
+    }
+
+    /// Logs what the screen words changed in the take, the text corrected without them and with
+    /// them, so a wrong change can be traced: the text in Awaaz Dev, which logs field text for
+    /// learning too, only how many words changed in Awaaz, which keeps what is said private.
+    private func logScreenWords(before: String, after: String, take id: UUID) {
+        let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
+        let (old, new) = (words(before), words(after))
+        let changed =
+            old.count == new.count
+            ? zip(old, new).filter { $0 != $1 }.count : max(old.count, new.count)
+        guard changed > 0 else { return }
+        if AppFlavor.current == .dev {
+            logger.notice(
+                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
+            )
+        } else {
+            logger.notice(
+                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
+            )
+        }
     }
 
     private func startWriting(shaped: String, context: TakeContext, mode: TakeMode, take id: UUID) {

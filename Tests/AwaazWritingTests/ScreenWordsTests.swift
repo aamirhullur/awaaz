@@ -1,0 +1,158 @@
+import Testing
+
+@testable import AwaazWriting
+
+@Suite struct ScreenWordsTests {
+    // MARK: What counts
+
+    @Test func uncommonWordsCountWhereverTheyStand() {
+        let screen = ScreenWords(text: "Grok\nopen the mobbin page for the aevon repo")
+        #expect(Set(screen.names) == ["Grok", "mobbin", "aevon"])
+    }
+
+    @Test func aCommonWordCountsOnlyCapitalisedInsideASentence() {
+        let screen = ScreenWords(
+            text: "I asked Claude to fix it.\nClaude Code is open, so ask Claude")
+        #expect(screen.names == ["Claude"])
+    }
+
+    @Test func labelsAtTheStartOfALineNeverCount() {
+        let screen = ScreenWords(text: "Settings\nArchive\nSend\nNew Thread")
+        #expect(screen.isEmpty)
+    }
+
+    @Test func aCommonWordAlsoWrittenInLowercaseIsAWordNotAName() {
+        let screen = ScreenWords(text: "ask Mark about it, then mark this done")
+        #expect(screen.isEmpty)
+    }
+
+    @Test func aCapitalAfterAFullStopSaysNothing() {
+        let screen = ScreenWords(text: "it broke. Cloud builds were slow")
+        #expect(screen.isEmpty)
+    }
+
+    @Test func capitalsShortWordsAndTitlesDoNotCount() {
+        let screen = ScreenWords(text: "see the README and the API in T3 now")
+        #expect(screen.isEmpty)
+        #expect(ScreenWords(text: "open Claude Code here, ask Claude").names == ["Claude"])
+    }
+
+    @Test func possessivesCountAsTheName() {
+        let screen = ScreenWords(text: "that was Claude's idea, ask Claude")
+        #expect(screen.names == ["Claude"])
+    }
+
+    @Test func theMostFrequentAreKept() {
+        let text = (0..<(ScreenWords.mostWords + 50)).map {
+            "zork\(String(repeating: "q", count: $0 % 40))x"
+        }
+        .joined(separator: " ")
+        #expect(ScreenWords(text: text).names.count <= ScreenWords.mostWords)
+    }
+
+    // MARK: What the matcher does with them
+
+    private func corrected(
+        _ heard: String, screen: String, words: [String] = []
+    ) -> String {
+        DictionaryMatcher(words: words, replacements: [], screen: ScreenWords(text: screen))
+            .correct(heard)
+    }
+
+    @Test func aCommonHeardWordBecomesTheNameOnScreen() {
+        let chat = "I asked Claude to look at the logs and then Claude found it"
+        #expect(
+            corrected("I can see it in cloud code on terminal", screen: chat)
+                == "I can see it in Claude code on terminal")
+        #expect(corrected("open clawed code", screen: chat) == "open Claude code")
+    }
+
+    @Test func withoutTheScreenNothingChanges() {
+        #expect(DictionaryMatcher(words: []).correct("in cloud code") == "in cloud code")
+        #expect(corrected("in cloud code", screen: "") == "in cloud code")
+    }
+
+    @Test func aHeardWordTheScreenAlsoShowsStays() {
+        let screen = "We asked Claude about the Google cloud bill and Claude knew"
+        #expect(corrected("move it to the cloud", screen: screen) == "move it to the cloud")
+    }
+
+    @Test func aNearMissOfAnUncommonScreenWordIsFixed() {
+        let screen = "Like the Grok bot or Codex dots"
+        #expect(corrected("similar to the groc bot", screen: screen) == "similar to the Grok bot")
+    }
+
+    @Test func aWordThatSoundsDifferentStays() {
+        let screen = "I asked Claude to fix it, then Claude did"
+        #expect(corrected("the crowd was loud", screen: screen) == "the crowd was loud")
+    }
+
+    @Test func theDictionarySpellingWinsOverTheScreens() {
+        let matcher = DictionaryMatcher(
+            words: ["aevon"], replacements: [], screen: ScreenWords(text: "the Aevon repo"))
+        #expect(matcher.screenTerms.isEmpty)
+    }
+
+    @Test func aNameSeenOnceIsNotEnough() {
+        #expect(ScreenWords(text: "you have mail Done").isEmpty)
+        #expect(corrected("in cloud code", screen: "I asked Claude") == "in cloud code")
+    }
+
+    @Test func aCommonWordIsNeverOnlyRecased() {
+        let screen = "click it and then Done shows, so wait until Done appears"
+        #expect(ScreenWords(text: screen).names == ["Done"])
+        #expect(corrected("I am done now", screen: screen) == "I am done now")
+    }
+
+    @Test func aDictionaryWordOnScreenReachesTheHeardWordToo() {
+        let screen = "open the aevon repo"
+        #expect(
+            corrected("check evan files", screen: screen, words: ["aevon"])
+                == "check aevon files")
+        #expect(
+            corrected("check evan files", screen: "", words: ["aevon"]) == "check evan files")
+    }
+
+    @Test func aMishearingPastedBeforeDoesNotBlockTheName() {
+        let thread = "open cloud code. I asked Claude, then Claude and Claude fixed it"
+        #expect(corrected("in cloud code", screen: thread) == "in Claude code")
+    }
+
+    @Test func aNameWithCapitalsInsideIsNoNameForACommonWord() {
+        let screen = "add it to the TODOs list, all TODOs done"
+        #expect(corrected("for today's list", screen: screen) == "for today's list")
+    }
+
+    @Test func aWordWithOtherBeatsStays() {
+        let screen = "use Sonnet for this, then Sonnet again"
+        #expect(
+            corrected("I sent it and it can sound odd once signed", screen: screen)
+                == "I sent it and it can sound odd once signed")
+    }
+
+    @Test(
+        "syllables",
+        arguments: [
+            ("cloud", 1), ("claude", 1), ("clawed", 1), ("sonnet", 2), ("sent", 1),
+            ("signed", 1), ("evan", 2), ("aevon", 2), ("grok", 1), ("omar", 2),
+        ])
+    func syllables(word: String, count: Int) {
+        #expect(DictionaryMatcher.syllables(word) == count)
+    }
+
+    @Test func aCommonWordWithAnEndingIsNoName() {
+        #expect(ScreenWords(text: "it merges and rebuilds the verdicts").isEmpty)
+    }
+
+    @Test func aWordNeverGainsOrLosesAnEnding() {
+        #expect(
+            corrected("open the zorbo now", screen: "the zorbos are here") == "open the zorbo now")
+    }
+
+    @Test func screenTermsNameWhatCameFromTheScreen() {
+        let matcher = DictionaryMatcher(
+            words: ["mobbin"], replacements: [],
+            screen: ScreenWords(text: "I asked Claude about mobbin, then Claude answered"))
+        #expect(matcher.screenTerms == ["Claude"])
+    }
+}

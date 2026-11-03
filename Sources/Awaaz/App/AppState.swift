@@ -547,12 +547,24 @@ final class AppState {
             Task { exit(await VocabularySync.importing(from: URL(filePath: path))) }
             return true
         }
+        let screenFile = Self.argument(after: "--screen-text").map { URL(filePath: $0) }
+        if let seconds = Self.argument(after: "--read-screen").flatMap(Double.init) {
+            let heard = Self.argument(after: "--heard")
+            Task {
+                exit(
+                    await ScreenCheck.run(
+                        after: seconds, heard: heard, screenFile: screenFile,
+                        saveTo: Self.argument(after: "--screen-out").map { URL(filePath: $0) }))
+            }
+            return true
+        }
         guard let path = Self.argument(after: "--replay") else { return false }
         let settings = settings
         let target = Self.replayTarget(bundleID: Self.argument(after: "--replay-app"))
         Task {
             let code = await Replay.run(
-                file: URL(filePath: path), settings: settings, target: target)
+                file: URL(filePath: path), settings: settings, target: target,
+                screenFile: screenFile)
             exit(code)
         }
         return true
@@ -591,7 +603,7 @@ final class AppState {
         // watchdog of a full launch took for a freeze and restarted (2026-10-29).
         [
             "--replay", "--transcribe", "--transcribe-list", "--listen", "--export-takes",
-            "--export-vocabulary", "--import-vocabulary", "--remove-words",
+            "--export-vocabulary", "--import-vocabulary", "--remove-words", "--read-screen",
         ]
         .contains { argument(after: $0) != nil } || CommandLine.arguments.contains("--prewarm")
     }
