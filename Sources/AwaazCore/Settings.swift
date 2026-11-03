@@ -94,6 +94,9 @@ public struct Settings: Sendable, Equatable, Codable {
     /// Whether a long take is heard whole as it goes (the rolling pass, every 12 s), so the
     /// wait after a long take is no longer than after a short one.
     public var hearsLongTakesAsYouGo: Bool
+    /// Whether a take reads the names and uncommon words in the front window as it starts, and
+    /// may write them over sound-alike words it heard. Nothing read is kept past the take.
+    public var usesScreenWords: Bool
 
     /// Creates settings; every argument defaults to the shipped value.
     public init(
@@ -113,7 +116,8 @@ public struct Settings: Sendable, Equatable, Codable {
         remembersBoxes: Bool = true,
         carriesToClick: Bool = true,
         tapsToToggle: Bool = true,
-        hearsLongTakesAsYouGo: Bool = true
+        hearsLongTakesAsYouGo: Bool = true,
+        usesScreenWords: Bool = true
     ) {
         self.hotkey = hotkey
         self.microphonePriority = microphonePriority
@@ -132,6 +136,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.carriesToClick = carriesToClick
         self.tapsToToggle = tapsToToggle
         self.hearsLongTakesAsYouGo = hearsLongTakesAsYouGo
+        self.usesScreenWords = usesScreenWords
     }
 
     /// Decodes leniently: a key missing from older stored settings takes its default.
@@ -194,6 +199,9 @@ public struct Settings: Sendable, Equatable, Codable {
         hearsLongTakesAsYouGo =
             (try? container.decodeIfPresent(Bool.self, forKey: .hearsLongTakesAsYouGo))
             ?? defaults.hearsLongTakesAsYouGo
+        usesScreenWords =
+            (try? container.decodeIfPresent(Bool.self, forKey: .usesScreenWords))
+            ?? defaults.usesScreenWords
     }
 
     /// Keys older builds stored that no setting has now.

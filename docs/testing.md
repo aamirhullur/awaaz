@@ -30,3 +30,7 @@
 ## Crashes
 
 `script/crashes.sh [--days <n>]` groups the crash reports of Awaaz and Awaaz Dev by cause: the exception and the app's first frames on the crashed thread, with counts, builds and dates. `--new` lists only causes not seen before and posts a notification for them, for a daily run.
+
+## Screen words
+
+`"dist/Awaaz Dev.app/Contents/MacOS/Awaaz Dev" --read-screen <seconds>` waits, so another app can be brought to the front, reads its front window as a take does, and prints how long the read took, how much text it found and the screen words it keeps. Add `--heard "<text>"` to print that text through the dictionary without and with the screen words, `--screen-out <file>` to save the text read, and `--screen-text <file>` to use a saved text instead of a window. `--replay <file> --screen-text <file>` runs a whole take with that text on screen. Awaaz Dev logs each take's before and after under the app category (`screen words changed`); Awaaz logs only how many words changed.

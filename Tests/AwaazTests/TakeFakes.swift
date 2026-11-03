@@ -287,8 +287,12 @@ struct FakeFocus: FocusReading {
     func surroundings() -> CaretSurroundings? { around }
 }
 
-/// Notes in front, with nothing selected.
+/// Notes in front, with nothing selected, its window showing `screen`.
 struct FakeAccessibility: AccessibilityReading {
+    var screen = ""
+
+    func windowText(pid: pid_t) -> String { screen }
+
     func frontmostApp() -> FrontmostApp? {
         FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42)
     }

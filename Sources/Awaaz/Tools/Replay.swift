@@ -13,7 +13,8 @@ import os
 /// final text to stdout and stores the take with the audio re-encoded by the same recorder a
 /// live take uses, and its level trace, so the pipeline can be checked headlessly and models
 /// compared on the same audio. `--replay-app <bundle id>` writes as if into that app, with its
-/// profile.
+/// profile; `--screen-text <file>` gives the take that file as the text on screen, for its
+/// screen words.
 nonisolated enum Replay {
     /// The app a replay pretends to dictate into.
     struct Target: Sendable {
@@ -24,7 +25,9 @@ nonisolated enum Replay {
     /// Runs the pipeline and returns the process exit code. An English file is heard by Unified
     /// as a take is, when the build has its models; any other by Apple's recognizer.
     @concurrent
-    static func run(file: URL, settings: Settings, target: Target) async -> Int32 {
+    static func run(
+        file: URL, settings: Settings, target: Target, screenFile: URL? = nil
+    ) async -> Int32 {
         let locale = settings.locale ?? .current
         let id = UUID()
         let startedAt = Date.now
@@ -54,8 +57,11 @@ nonisolated enum Replay {
             defer { try? FileManager.default.removeItem(at: audio.url) }
             let heard =
                 DictionaryMatcher.applies(to: locale)
-                ? DictionaryMatcher(words: vocabulary.words, replacements: vocabulary.replacements)
-                    .correct(raw) : raw
+                ? DictionaryMatcher(
+                    words: vocabulary.words, replacements: vocabulary.replacements,
+                    screen: screenFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                        .map(ScreenWords.init(text:)) ?? ScreenWords()
+                ).correct(raw) : raw
             let shaped = Shaper(
                 replacements: vocabulary.replacements, snippets: vocabulary.snippets
             )
