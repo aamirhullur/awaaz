@@ -107,6 +107,10 @@ import Testing
             inputs: [.escape(0), .press(1), .escape(1.5), .release(2), .escape(3)],
             expected: [.down, .escape, .up], endsLocked: false),
         Gesture(
+            name: "a quick press cancelled with Escape is no tap, so the next press holds",
+            inputs: [.press(0), .escape(0.1), .release(0.2), .press(0.4), .release(2)],
+            expected: [.down, .escape, .up, .down, .up], endsLocked: false),
+        Gesture(
             name: "other keys while locked never count",
             inputs: [.press(0), .release(0.1), .press(0.3), .release(0.4), .key(49, 1)],
             expected: [.down, .up, .lock], endsLocked: true),
