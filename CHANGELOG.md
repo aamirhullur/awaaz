@@ -8,6 +8,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 - A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
 - Names on screen: as a take starts, Awaaz reads the names and uncommon words in the window you're dictating into and uses them to fix sound-alike words for that take only, such as cloud for Claude while a chat shows Claude, or groc for Grok. Nothing read is kept. Settings, Dictionary has a switch to turn it off.
+- Show Pill in Screenshots in the menu bar menu, so a screenshot or recording of a bug can show the pill. It is off at every launch, since the pill can name a client.
 
 ### Changed
 

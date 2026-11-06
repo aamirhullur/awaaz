@@ -38,7 +38,9 @@ struct PrivacyPage: View {
                     AwaazCardDivider()
                     fact("Your fixes", detail: Text(Self.fixesDetail))
                     AwaazCardDivider()
-                    fact("Screen", detail: Text(Self.screenDetail))
+                    fact(
+                        "Screen",
+                        detail: Text(Self.screenDetail(pillCapturable: appState.pillInScreenshots)))
                 }
                 .padding(.top, Brand.Window.cardGap)
                 AwaazCard("Leaving") {
@@ -131,11 +133,11 @@ struct PrivacyPage: View {
         appState.history.exportAll(to: folder)
     }
 
-    /// The screen fact, with a note while the temporary capture flag lets recordings see the
-    /// live preview.
-    private static var screenDetail: String {
+    /// The screen fact, with a note while a capture flag or the menu's Show Pill in Screenshots
+    /// lets recordings see the live preview.
+    private static func screenDetail(pillCapturable: Bool) -> String {
         let detail = "Nothing is captured until you hold the screen key. Not built yet."
-        guard PreviewPanel.capturableForRecording else { return detail }
+        guard PreviewPanel.capturableForRecording || pillCapturable else { return detail }
         return detail
             + " A capture flag is on, so screenshots and recordings can see the live preview for now."
     }
