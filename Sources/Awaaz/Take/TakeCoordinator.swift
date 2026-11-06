@@ -1910,7 +1910,20 @@ final class TakeCoordinator {
         sessions[id] = nil
         if currentID == id { currentID = nil }
         resumeCarryIfIdle()
-        session.turns.finishAll()
+        let turns = session.turns
+        turns.capture.done.finish()
+        turns.insert.done.finish()
+        // A take that settled without its slow live finish still holds the recognizer: the
+        // finish is abandoned, as cancelSession does, and the next take waits only for that. A
+        // press right after a quiet tap once started over the finish and failed.
+        let recognizerEnd =
+            session.liveEnded
+            ? session.recognizerEnd ?? cancelRecognizer(of: session)
+            : cancelRecognizer(of: session)
+        Task {
+            await recognizerEnd.value
+            turns.recognizer.done.finish()
+        }
         Signposts.takes.endInterval("take", session.interval)
         Self.remove(session.audioURL)
     }
