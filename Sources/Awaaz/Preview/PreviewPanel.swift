@@ -44,11 +44,21 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     /// notice of a learned word can name a client. The Privacy page's Screen row reads it too.
     static let capturableForRecording = AppFlavor.current == .dev
 
+    /// Whether the panel was made capturable for the launch demo.
+    private let launchCapturable: Bool
+
+    /// Lets screenshots and recordings see the panel while `on`, for a bug the person wants to
+    /// capture; off, it goes back to what it was made with.
+    func allowCapture(_ on: Bool) {
+        sharingType = on || launchCapturable || Self.capturableForRecording ? .readOnly : .none
+    }
+
     /// `capturable` lets screenshots and recordings see the panel, for the design checks the
     /// launch demo exists for; in the product the live transcript and the notices stay out of
     /// them, unless `capturableForRecording` is on.
     init(model: PreviewModel, capturable: Bool = false) {
         self.model = model
+        launchCapturable = capturable
         let initial = Self.windowSize(cardWidth: Brand.Panel.cardWidth)
         super.init(
             contentRect: CGRect(origin: .zero, size: initial),

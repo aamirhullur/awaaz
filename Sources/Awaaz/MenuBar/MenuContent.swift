@@ -51,6 +51,14 @@ struct MenuContent: View {
             Divider()
         }
 
+        if !PreviewPanel.capturableForRecording {
+            Toggle(
+                "Show Pill in Screenshots",
+                isOn: Binding(
+                    get: { appState.pillInScreenshots }, set: { appState.pillInScreenshots = $0 }))
+            Divider()
+        }
+
         if showsDebugItems {
             Button("Preview: Next State (debug)") {
                 appState.cyclePreviewDemo()
