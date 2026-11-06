@@ -22,7 +22,10 @@ import os
 /// seen long before macOS kills the app for it. A fixed ceiling, not growth since launch: the
 /// English models alone are over a gigabyte and load and unload with the settings.
 ///
-/// Time is the uptime clock, which stops while the Mac sleeps, so waking is never a stall.
+/// Time is the uptime clock, which stops while the Mac sleeps. It still ran for 47.6 s that
+/// Awaaz and Awaaz Dev did not, on a wake from hibernate with the battery run flat, and both
+/// restarted at once with their main threads idle (2026-11-06). So a silence the last wake falls
+/// inside is the sleep, not a freeze: it is logged and measured again from then, once a wake.
 nonisolated final class HangWatchdog: Sendable {
     static let shared = HangWatchdog(
         stallLimit: stallLimit, interval: interval,
@@ -57,6 +60,8 @@ nonisolated final class HangWatchdog: Sendable {
     nonisolated struct Time: Sendable {
         var now: @Sendable () -> DispatchTime = { DispatchTime.now() }
         var pause: @Sendable (Duration) -> Void = { Thread.sleep(forTimeInterval: $0.seconds) }
+        /// How long ago the Mac last woke, nil when it has not slept since it started.
+        var sinceWake: @Sendable () -> Duration? = { HangWatchdog.sinceLastWake() }
     }
 
     private struct State {
@@ -67,6 +72,8 @@ nonisolated final class HangWatchdog: Sendable {
         var lastBusyReport: DispatchTime?
         var hitches = Quiet(every: hitchQuiet)
         var memory = MemoryWatch()
+        /// The uptime of the wake a silence was last excused for.
+        var excusedWake: UInt64?
     }
 
     private let state = Mutex(State())
@@ -131,7 +138,22 @@ nonisolated final class HangWatchdog: Sendable {
             let answered = state.withLock { $0.answered }
             let silent = Self.silentNanoseconds(since: answered, now: time.now())
             if silent > UInt64(limit.seconds * 1e9) {
-                onStall(self, Double(silent) / 1e9)
+                let now = time.now()
+                let excused = state.withLock { $0.excusedWake }
+                if let wake = Self.wakeToExcuse(
+                    sinceWake: time.sinceWake(), silent: silent, now: now.uptimeNanoseconds,
+                    excused: excused)
+                {
+                    logger.notice(
+                        "main thread silent for \(Double(silent) / 1e9, format: .fixed(precision: 1)) s across a wake, not a freeze"
+                    )
+                    state.withLock { state in
+                        state.excusedWake = wake
+                        state.answered = now
+                    }
+                } else {
+                    onStall(self, Double(silent) / 1e9)
+                }
             }
             if let share = cpu.share(over: Self.busyWindow), share > Self.busyShare {
                 reportBusy(share: share)
@@ -154,6 +176,35 @@ nonisolated final class HangWatchdog: Sendable {
         let (silent, overflow) = now.uptimeNanoseconds
             .subtractingReportingOverflow(answered.uptimeNanoseconds)
         return overflow ? 0 : silent
+    }
+
+    /// The uptime of the wake `sinceWake` ago when it happened during a silence of `silent`
+    /// nanoseconds and is not the `excused` one, else nil. A second either way allows for the
+    /// wake being read on the wall clock and the silence on uptime, so the same wake read again
+    /// is matched within a second too.
+    static func wakeToExcuse(
+        sinceWake: Duration?, silent: UInt64, now: UInt64, excused: UInt64?
+    ) -> UInt64? {
+        let slack: UInt64 = 1_000_000_000
+        guard let sinceWake, sinceWake >= .zero, sinceWake.nanoseconds <= silent + slack,
+            now >= sinceWake.nanoseconds
+        else { return nil }
+        let wake = now - sinceWake.nanoseconds
+        if let excused, max(wake, excused) - min(wake, excused) <= slack { return nil }
+        return wake
+    }
+
+    /// How long ago the Mac last woke, from the kernel's wake time; nil when it has not slept
+    /// since it started or the time cannot be read.
+    static func sinceLastWake() -> Duration? {
+        var woke = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0, woke.tv_sec > 0 else {
+            return nil
+        }
+        var now = timeval()
+        gettimeofday(&now, nil)
+        return .seconds(now.tv_sec - woke.tv_sec) + .microseconds(now.tv_usec - woke.tv_usec)
     }
 
     private func restartAfterStall(silentFor seconds: Double) {
