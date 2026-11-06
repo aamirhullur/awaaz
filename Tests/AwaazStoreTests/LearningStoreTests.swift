@@ -205,6 +205,24 @@ import Testing
         }
     }
 
+    @Test func theCleanSlateForgetsUndosOfASpellingThatWasReplaced() throws {
+        try withStore { store in
+            let first = Replacement(spoken: "edne", written: "Aedne")
+            let second = Replacement(spoken: "edne", written: "Edne")
+            try store.learnReplacement(first)
+            try store.learnReplacement(second)
+            // Undoing the second spelling puts the first back, so the rule removed below is
+            // the first one, not the spelling that was undone.
+            try store.undoLearned(spoken: "edne")
+            #expect(try store.removeLearnedReplacements() == 1)
+            try store.learnReplacement(second)
+            #expect(
+                try store.undoLearned(spoken: "edne")
+                    == .undone(second, restored: nil, neverLearn: false))
+            #expect(try store.neverLearnPairs().isEmpty)
+        }
+    }
+
     @Test func theHealthLineCountsWhatLearningDid() throws {
         try withStore { store in
             #expect(try store.learnHealth() == LearnHealth())

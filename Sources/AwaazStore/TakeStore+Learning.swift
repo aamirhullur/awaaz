@@ -172,14 +172,14 @@ extension TakeStore {
     @discardableResult
     public func removeLearnedReplacements() throws -> Int {
         try queue.write { db in
-            let learned = try Row.fetchAll(
-                db, sql: "SELECT spoken, written FROM replacements WHERE origin = 'learned'")
-            for row in learned {
-                let spoken: String = row["spoken"]
-                let written: String = row["written"]
+            let learned = try String.fetchAll(
+                db, sql: "SELECT spoken FROM replacements WHERE origin = 'learned'")
+            // Every undo of what each one heard: a rule that was undone back to the spelling it
+            // replaced keeps its undo under the spelling that went.
+            for spoken in learned {
                 try db.execute(
-                    sql: "DELETE FROM learn_undos WHERE heard = ? AND written = ?",
-                    arguments: [Replacement.key(spoken), Replacement.key(written)])
+                    sql: "DELETE FROM learn_undos WHERE heard = ?",
+                    arguments: [Replacement.key(spoken)])
             }
             try db.execute(sql: "DELETE FROM replacements WHERE origin = 'learned'")
             return learned.count
