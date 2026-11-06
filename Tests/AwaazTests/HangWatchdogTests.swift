@@ -14,6 +14,8 @@ import Testing
     nonisolated final class StepTime: Sendable {
         private let uptime = Atomic<UInt64>(1_000_000_000)
         private let pauses = Atomic<Int>(0)
+        /// The uptime the Mac last woke at, below zero when it has not slept.
+        private let woke = Atomic<Int64>(-1)
         private let gate = DispatchSemaphore(value: 0)
 
         var time: HangWatchdog.Time {
@@ -22,7 +24,18 @@ import Testing
                 pause: { _ in
                     self.pauses.add(1, ordering: .releasing)
                     self.gate.wait()
+                },
+                sinceWake: {
+                    let woke = self.woke.load(ordering: .acquiring)
+                    guard woke >= 0 else { return nil }
+                    let now = Int64(self.uptime.load(ordering: .acquiring))
+                    return .nanoseconds(now - woke)
                 })
+        }
+
+        /// The Mac wakes now.
+        func wake() {
+            woke.store(Int64(uptime.load(ordering: .acquiring)), ordering: .releasing)
         }
 
         /// How many times the watchdog has paused so far.
@@ -75,6 +88,68 @@ import Testing
         watchdog.stop()
         blocked.signal()
         steps.release()
+    }
+
+    /// A silence the Mac woke inside is the sleep, not a freeze; a queue still blocked once
+    /// the limit has passed again after the wake triggers the restart.
+    @Test func aSilenceAcrossAWakeWaitsAgainFromTheWake() async throws {
+        let fired = Atomic<Bool>(false)
+        let queue = DispatchQueue(label: "watched")
+        let steps = StepTime()
+        let watchdog = HangWatchdog(
+            stallLimit: .seconds(1), interval: .milliseconds(100), watching: queue,
+            time: steps.time
+        ) { _, _ in fired.store(true, ordering: .releasing) }
+        watchdog.start()
+        #expect(await eventually { steps.paused == 1 })
+        await drain(queue)
+        let blocked = DispatchSemaphore(value: 0)
+        queue.async { blocked.wait() }
+        steps.advance(by: .seconds(47))
+        steps.wake()
+        #expect(await steps.check())
+        let acrossTheWake = fired.load(ordering: .acquiring)
+        #expect(!acrossTheWake)
+        steps.advance(by: .milliseconds(1100))
+        #expect(await steps.check())
+        let afterTheWake = fired.load(ordering: .acquiring)
+        #expect(afterTheWake)
+        watchdog.stop()
+        blocked.signal()
+        steps.release()
+    }
+
+    /// A wake is excused only when it falls inside the silence, a second either way, and only
+    /// once.
+    @Test func aWakeIsExcusedOnlyInsideTheSilenceAndOnce() {
+        let second: UInt64 = 1_000_000_000
+        let silent = 10 * second
+        let now = 100 * second
+        let inside = HangWatchdog.wakeToExcuse(
+            sinceWake: .seconds(3), silent: silent, now: now, excused: nil)
+        #expect(inside == 97 * second)
+        let justBefore = HangWatchdog.wakeToExcuse(
+            sinceWake: .milliseconds(10_500), silent: silent, now: now, excused: nil)
+        #expect(justBefore != nil)
+        let longBefore = HangWatchdog.wakeToExcuse(
+            sinceWake: .seconds(60), silent: silent, now: now, excused: nil)
+        #expect(longBefore == nil)
+        let never = HangWatchdog.wakeToExcuse(
+            sinceWake: nil, silent: silent, now: now, excused: nil)
+        #expect(never == nil)
+        let ahead = HangWatchdog.wakeToExcuse(
+            sinceWake: .seconds(-5), silent: silent, now: now, excused: nil)
+        #expect(ahead == nil)
+        let again = HangWatchdog.wakeToExcuse(
+            sinceWake: .seconds(3), silent: silent, now: now, excused: 97 * second + 400_000_000)
+        #expect(again == nil)
+    }
+
+    /// The kernel's wake time reads as a time in the past, on a Mac that has slept.
+    @Test func theLastWakeIsInThePast() {
+        if let sinceWake = HangWatchdog.sinceLastWake() {
+            #expect(sinceWake >= .zero)
+        }
     }
 
     /// A queue that answers never triggers it.
