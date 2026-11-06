@@ -54,6 +54,11 @@ EXTRA_TREES = {"AwaazTests": ["Sources"]}
 EXTRA_FILES = {}
 # How many processes the UI suite is split across.
 UI_SHARDS = 4
+# How long one bundle may run, in seconds, before it is taken for hung and stopped. The slowest
+# bundle takes about 2 minutes plain and under 2 sanitized; a sanitizer runs 5 to 15 times
+# slower, so its limit is wider. Without one, a test awaiting a sleep its clock never reached
+# held a run for 30 minutes with no line saying which test it was (2026-11-06).
+TIME_LIMITS = {"tests": 5 * 60, "thread": 15 * 60, "address": 15 * 60}
 # A sanitizer's reports, which fail its check whatever the tests say.
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
 
@@ -187,12 +192,34 @@ class Bundles:
             env["DYLD_INSERT_LIBRARIES"] = ":".join(str(runtime) for runtime in runtimes)
         return env
 
-    def run(self, name, filters, log):
+    def run(self, name, filters, log, limit):
+        """The bundle's exit status and seconds; a status of None when it ran past `limit`
+        seconds and was stopped."""
         started = time.monotonic()
         with open(log, "w") as output:
-            result = subprocess.run(self.command(name, filters), env=self.environment(name),
-                                    cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                result = subprocess.run(self.command(name, filters), env=self.environment(name),
+                                        cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
+                                        timeout=limit)
+            except subprocess.TimeoutExpired:
+                return None, time.monotonic() - started
         return result.returncode, time.monotonic() - started
+
+
+def unfinished(text):
+    """The tests a log shows started and never ending, in the order they started: what a hung
+    bundle was waiting in."""
+    open_tests = []
+    for line in text.splitlines():
+        started = re.match(r"\S+ Test (.+) started\.$", line)
+        # "Test run started." opens the whole run, not a test.
+        if started and started.group(1) != "run":
+            open_tests.append(started.group(1))
+            continue
+        ended = re.match(r"\S+ Test (.+?) (?:passed|failed|skipped|recorded)", line)
+        if ended and "recorded an issue" not in line and ended.group(1) in open_tests:
+            open_tests.remove(ended.group(1))
+    return open_tests
 
 
 def shards(tests, count):
@@ -246,7 +273,7 @@ def verify(check, args, root_tree, targets, toolchain):
             jobs.append((name, [], logs / f"{name}.log"))
     results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(bundles.run, name, filters, log): (name, log)
+        futures = {pool.submit(bundles.run, name, filters, log, TIME_LIMITS[check]): (name, log)
                    for name, filters, log in jobs}
         for future in concurrent.futures.as_completed(futures):
             name, log = futures[future]
@@ -258,7 +285,8 @@ def verify(check, args, root_tree, targets, toolchain):
         seconds = max(seconds for _, seconds, _ in runs)
         text = "".join(Path(log).read_text(errors="replace") for _, _, log in runs)
         reports = text.count(MARKERS[check]) if check in MARKERS else 0
-        failed = [status for status, _, _ in runs if status != 0]
+        hung = [log for status, _, log in runs if status is None]
+        failed = [status for status, _, _ in runs if status != 0 and status is not None]
         # A process a signal ended crashed, which no slow machine excuses, even once its tests
         # have all passed (2026-10-28: under TSan, which waits a second at exit, a store a test
         # left open closed after SQLCipher's exit teardown and crashed every run, taken for a
@@ -270,14 +298,18 @@ def verify(check, args, root_tree, targets, toolchain):
         ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
         # Under a sanitizer only its reports count: a sanitized build runs 5 to 15 times
         # slower, and tests that wait on a clock can miss their deadlines there.
-        good = ran and not crashed and (reports == 0 if check in MARKERS else not failed)
+        good = not hung and ran and not crashed and (reports == 0 if check in MARKERS else not failed)
         if good:
             remember(check, digests[name], seconds)
             note = f", {len(failed)} test runs failed on timing" if failed and check in MARKERS else ""
             say(f"    pass {name} in {seconds:.0f} s{note}")
         else:
             ok = False
-            what = (f"{reports} sanitizer reports" if reports
+            stuck = [test for log in hung
+                     for test in unfinished(Path(log).read_text(errors="replace"))]
+            what = (f"hung past {TIME_LIMITS[check]} s and was stopped, still in: "
+                    f"{', '.join(stuck) or 'no test, before or after the run'}" if hung
+                    else f"{reports} sanitizer reports" if reports
                     else f"the tests crashed (signal {-crashed[0]})" if crashed
                     else "tests failed" if ran else "the tests did not run")
             say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log in runs)}")

@@ -2,7 +2,7 @@
 
 ## The suites
 
-- **Unit tests** (`Tests/<Target>Tests`): Swift Testing, no hardware. Capture, recognition, Accessibility and the pasteboard are faked; deadlines run on `TestClock` from `Tests/AwaazTestSupport`, which moves only when a test moves it.
+- **Unit tests** (`Tests/<Target>Tests`): Swift Testing, no hardware. Capture, recognition, Accessibility and the pasteboard are faked; deadlines run on `TestClock` from `Tests/AwaazTestSupport`, which moves only when a test moves it. A wait on it that a later step depends on is `try #require(await clock.run ...)`, never `#expect`: a wait that fails under `#expect` lets the test go on to await a sleep the clock never reached, and the test never ends.
 - **Offscreen UI** (`Tests/AwaazUITests`): every page, Settings tab and sheet is rendered in a window that is never shown, in light and dark, and compared with the images in `__Snapshots__`. Vision reads each page's text and fails a line cut short by an ellipsis. ViewInspector drives the views' controls. The data is `UIWorld`: a throwaway store seeded with `E2EFixture`, with the clock frozen at Tuesday 6 October 2026, 6:30 PM. After a deliberate change to how something looks, run `SNAPSHOT_TESTING_RECORD=failed swift test --filter AwaazUITests` and review every changed image before committing it.
 - **Guards** in `AwaazTests` scan the sources: `ConcurrencyEscapesTests` lists every way around the race and isolation checks with why it is sound, and `BlockingCallsTests` every blocking call. A new one fails until it is reviewed there.
 - **End to end** (`Tests/AwaazE2ETests`): drives the real app through Accessibility. See below.
@@ -15,6 +15,7 @@
 
 - Each test target's result is kept in `~/Library/Caches/awaaz-verify` under a hash of everything it reads: its tests, the sources it depends on, the package files, the resources, the Xcode in use and `verify.py` itself. A target that passed on the same inputs is not run again.
 - The test bundles run straight from the build, in parallel, and the UI suite is split across 4 processes. The sanitized checks leave out the UI and end to end suites.
+- A bundle that runs past 5 minutes, or 15 under a sanitizer, is stopped and fails the check, naming the tests that started and never ended.
 - Under a sanitizer, its reports fail the check, and so does a process that a signal ended, even when its tests passed. Timing failures there are reported, not counted.
 - `--dry-run` says what would run, `--force` runs everything, `--background` runs at background priority for the post-commit hook.
 
