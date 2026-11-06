@@ -17,6 +17,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 ### Fixed
 
 - Waking the Mac from hibernate, as after the battery runs flat, no longer restarts Awaaz as if it had frozen.
+- When the English model fails to load, as it can while the Mac is busy, Awaaz tries again after 10 s and then 30 s, instead of waiting for your next take and turning it away while it loads.
 - A take started right as the English model finished loading could be refused as still preparing.
 - A carried take now drops when the click lands anywhere in a web app's text box (T3 Code's composer took it only on its first line).
 - A take left on the clipboard stays there after the next take pastes, instead of the clipboard coming back empty.
