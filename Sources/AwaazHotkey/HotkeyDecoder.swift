@@ -19,18 +19,55 @@ public struct HotkeyDecoder: Sendable, Equatable {
     /// Whether a press locks the take on its own, with no hold and no double tap. Changing it
     /// keeps a locked take locked: its next press still ends it.
     public var toggles: Bool
+    /// Where the gesture is. Each case holds only what is true in it, so a tap's release time
+    /// cannot outlive the tap's window into a lock, nor a press's time outlive its press.
+    private enum State: Sendable, Equatable {
+        /// The key is up and nothing is pending.
+        case idle
+        /// The key is up after a tap released at this time; a press within `lockWindow` locks.
+        case tapped(releasedAt: TimeInterval)
+        /// The key is up and a take is locked on.
+        case locked
+        /// The key is held for a take that started at this time, which may still be a tap.
+        case holding(pressedAt: TimeInterval)
+        /// The key is held and its take was cancelled with Escape: no tap, but its release is
+        /// still the take's `.up`.
+        case escaped
+        /// The key is held on the press that locked the take; its release is swallowed.
+        case locking
+        /// The key is held on the press that locked, but the app ended that lock; its release is
+        /// swallowed and another key still abandons.
+        case lockEnded
+        /// The key is held on a press whose take is over, by stopping a lock, by Escape on a
+        /// locking press, or by being abandoned; its release is swallowed.
+        case spent
+    }
+
+    private var state = State.idle
+
     /// Whether the key is down right now.
-    public private(set) var isHeld = false
+    public var isHeld: Bool {
+        switch state {
+        case .idle, .tapped, .locked: false
+        case .holding, .escaped, .locking, .lockEnded, .spent: true
+        }
+    }
+
     /// Whether a take is locked on.
-    public private(set) var isLocked = false
-    /// When the press that is held now went down, while it may still be a tap.
-    private var pressedAt: TimeInterval?
-    /// When the last tap was released, while a press may still lock after it.
-    private var tapEndedAt: TimeInterval?
-    /// Whether the next release belongs to a press that locked or stopped a lock.
-    private var swallowsRelease = false
+    public var isLocked: Bool {
+        switch state {
+        case .locked, .locking: true
+        default: false
+        }
+    }
+
     /// Whether the press held now started a take, which another key would abandon.
-    private var startedTake = false
+    private var startedTake: Bool {
+        switch state {
+        case .holding, .locking, .lockEnded: true
+        default: false
+        }
+    }
 
     static let escapeKeyCode: Int64 = 53
     /// The longest press that still counts as a tap, in seconds.
@@ -66,10 +103,12 @@ public struct HotkeyDecoder: Sendable, Equatable {
             if keyCode == Self.escapeKeyCode, watchesEscape {
                 // Escape cancels the take, and a locked take's lock with it. The press it
                 // cancelled is no tap, so its release cannot lock the next press.
-                isLocked = false
-                tapEndedAt = nil
-                pressedAt = nil
-                startedTake = false
+                state =
+                    switch state {
+                    case .holding, .escaped: .escaped
+                    case .locking, .lockEnded, .spent: .spent
+                    case .idle, .tapped, .locked: .idle
+                    }
                 return .escape
             }
             guard isHeld, startedTake, case .modifierKeys = hotkey else { return nil }
@@ -89,9 +128,11 @@ public struct HotkeyDecoder: Sendable, Equatable {
     /// Ends a lock the app ended itself, at its time limit or on a failure, so the next press
     /// starts a take again. Does nothing when no take is locked.
     public mutating func unlock() {
-        guard isLocked else { return }
-        isLocked = false
-        tapEndedAt = nil
+        switch state {
+        case .locked: state = .idle
+        case .locking: state = .lockEnded
+        default: break
+        }
     }
 
     private mutating func toggle(isDown: Bool, at time: TimeInterval) -> HotkeyEvent? {
@@ -103,23 +144,19 @@ public struct HotkeyDecoder: Sendable, Equatable {
     }
 
     private mutating func press(at time: TimeInterval) -> HotkeyEvent {
-        isHeld = true
-        pressedAt = nil
-        if isLocked {
-            isLocked = false
-            swallowsRelease = true
-            startedTake = false
+        if case .locked = state {
+            state = .spent
             return .up
         }
-        startedTake = true
-        if toggles || tapEndedAt.map({ time - $0 <= Self.lockWindow }) == true {
-            tapEndedAt = nil
-            isLocked = true
-            swallowsRelease = true
+        if case .tapped(let releasedAt) = state, time - releasedAt <= Self.lockWindow {
+            state = .locking
             return .lock
         }
-        tapEndedAt = nil
-        pressedAt = time
+        if toggles {
+            state = .locking
+            return .lock
+        }
+        state = .holding(pressedAt: time)
         return .down
     }
 
@@ -127,27 +164,26 @@ public struct HotkeyDecoder: Sendable, Equatable {
     /// other shortcut, so the take they started goes, its lock with it, and their release is
     /// swallowed.
     private mutating func abandon() -> HotkeyEvent {
-        isLocked = false
-        tapEndedAt = nil
-        pressedAt = nil
-        startedTake = false
-        swallowsRelease = true
+        state = .spent
         return .abandon
     }
 
     private mutating func release(at time: TimeInterval) -> HotkeyEvent? {
-        isHeld = false
-        startedTake = false
-        defer { pressedAt = nil }
-        if swallowsRelease {
-            swallowsRelease = false
+        switch state {
+        case .locking:
+            state = .locked
+            return nil
+        case .lockEnded, .spent:
+            state = .idle
+            return nil
+        case .holding(let pressedAt) where time - pressedAt <= Self.tapLimit:
+            state = .tapped(releasedAt: time)
+            return .up
+        case .holding, .escaped:
+            state = .idle
+            return .up
+        case .idle, .tapped, .locked:
             return nil
         }
-        if let pressedAt, time - pressedAt <= Self.tapLimit {
-            tapEndedAt = time
-        } else {
-            tapEndedAt = nil
-        }
-        return .up
     }
 }
