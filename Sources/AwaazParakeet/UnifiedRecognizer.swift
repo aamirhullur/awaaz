@@ -809,8 +809,18 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     @concurrent
     private static func loadWhole(from bundled: URL) async throws -> WholeUnifiedEngine {
         let started = ContinuousClock.now
-        let manager = WholeUnifiedEngine()
-        try await manager.loadModels(from: ModelHome.settle(bundled))
+        let manager = try await LoadRetry.standard.run(
+            on: ContinuousClock(),
+            failed: { error, attempt in
+                Log.parakeet.error(
+                    "unified whole-take models failed to load, attempt \(attempt), trying again: \(error)"
+                )
+            }
+        ) {
+            let manager = WholeUnifiedEngine()
+            try await manager.loadModels(from: ModelHome.settle(bundled))
+            return manager
+        }
         // The first run specializes the encoder for the Neural Engine and would hold the
         // streaming engine up while it does: on a replay the first take waited 9.6 s
         // (2026-10-08). A second of silence pays that here, at launch or in the prewarm.
@@ -835,9 +845,19 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         let interval = Log.takes.beginInterval("unified load")
         defer { Log.takes.endInterval("unified load", interval) }
         let started = ContinuousClock.now
-        let manager = LiveUnifiedEngine(config: latency.config)
         do {
-            try await manager.loadModels(from: ModelHome.settle(bundled))
+            let manager = try await LoadRetry.standard.run(
+                on: ContinuousClock(),
+                failed: { error, attempt in
+                    Log.parakeet.error(
+                        "unified models failed to load, attempt \(attempt), trying again: \(error)"
+                    )
+                }
+            ) {
+                let manager = LiveUnifiedEngine(config: latency.config)
+                try await manager.loadModels(from: ModelHome.settle(bundled))
+                return manager
+            }
             Log.parakeet.notice(
                 "unified \(latency.rawValue, privacy: .public) loaded in \((ContinuousClock.now - started).seconds, format: .fixed(precision: 1), privacy: .public) s"
             )

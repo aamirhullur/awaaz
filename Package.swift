@@ -116,7 +116,8 @@ let package = Package(
         .testTarget(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch"], swiftSettings: library),
         .testTarget(
-            name: "AwaazParakeetTests", dependencies: ["AwaazParakeet"], swiftSettings: library),
+            name: "AwaazParakeetTests", dependencies: ["AwaazParakeet", "AwaazTestSupport"],
+            swiftSettings: library),
     ],
     swiftLanguageModes: [.v6]
 )
