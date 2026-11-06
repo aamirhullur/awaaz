@@ -23,6 +23,7 @@ import Testing
 
     func withRig(
         recognizer: FakeRecognizer,
+        capture: FakeCapture = FakeCapture(),
         liveBudgets: (quiet: Duration, words: Duration, limit: Duration) = (
             TakeCoordinator.quietLiveBudget, TakeCoordinator.liveBudget, TakeCoordinator.liveLimit
         ),
@@ -39,7 +40,7 @@ import Testing
         parts.quietLanding()
         // Never the Mac's own audio: muting is on by default.
         parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.capture = FakeCapture()
+        parts.capture = capture
         parts.recognizer = recognizer
         parts.focus = FakeFocus()
         parts.accessibility = FakeAccessibility()
@@ -140,6 +141,34 @@ import Testing
             try await speak(rig)
             let newest = try rig.store.takes(limit: 1).first
             #expect(newest?.finalText.contains("hello") == true)
+        }
+    }
+
+    /// A quiet tap ends with nothing heard once its slow finish passes the quiet budget. The next
+    /// press must neither start over that finish nor wait for it: the finish is abandoned.
+    @Test func aPressRightAfterAQuietTapWithASlowFinishRecords() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
+        try await withRig(recognizer: recognizer, capture: FakeCapture(amplitude: 0.001)) { rig in
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(
+                await rig.clock.run(
+                    budget: TakeCoordinator.quietLiveBudget + .seconds(1),
+                    stepping: .milliseconds(100)
+                ) { !rig.coordinator.hasTakeInFlight })
+            rig.coordinator.hotkeyEvent(.down)
+            // Room for the next take to reach the recognizer, if its turn was let go early.
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(rig.recognizer.violations.isEmpty)
+            // Well inside the stuck finish's 30 s, so a take waiting for that finish fails here.
+            #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
+            let newest = try rig.store.takes(limit: 1).first
+            #expect(newest?.finalText.contains("hello") == true)
+            #expect(rig.recognizer.violations.isEmpty)
         }
     }
 }
