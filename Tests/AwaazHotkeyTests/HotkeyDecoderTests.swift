@@ -12,6 +12,8 @@ import Testing
         case release(TimeInterval)
         case escape(TimeInterval)
         case key(Int64, TimeInterval)
+        /// The app ends the lock itself, as it does at the time limit or on a failure.
+        case unlock
 
         var description: String {
             switch self {
@@ -19,13 +21,14 @@ import Testing
             case .release(let time): "release@\(time)"
             case .escape(let time): "escape@\(time)"
             case .key(let code, let time): "key\(code)@\(time)"
+            case .unlock: "unlock"
             }
         }
     }
 
     /// Feeds `inputs` to a fresh Fn decoder and returns what it reported, plus the decoder.
-    static func run(_ inputs: [Input]) -> ([HotkeyEvent], HotkeyDecoder) {
-        var decoder = HotkeyDecoder(hotkey: .fnGlobe)
+    static func run(_ inputs: [Input], toggles: Bool = false) -> ([HotkeyEvent], HotkeyDecoder) {
+        var decoder = HotkeyDecoder(hotkey: .fnGlobe, toggles: toggles)
         var events: [HotkeyEvent] = []
         for input in inputs {
             let event: HotkeyEvent? =
@@ -39,6 +42,11 @@ import Testing
                     decoder.decode(keyCode: 53, flags: [], type: .keyDown, at: time)
                 case .key(let code, let time):
                     decoder.decode(keyCode: code, flags: [], type: .keyDown, at: time)
+                case .unlock:
+                    {
+                        decoder.unlock()
+                        return nil
+                    }()
                 }
             if let event { events.append(event) }
         }
@@ -125,6 +133,168 @@ import Testing
         let (events, decoder) = Self.run(gesture.inputs)
         #expect(events == gesture.expected)
         #expect(decoder.isLocked == gesture.endsLocked)
+    }
+
+    /// One row of the table that pins every way through the gesture: what each sequence
+    /// reports, and whether the key ends held and the take locked.
+    struct Trace: Sendable, CustomTestStringConvertible {
+        let name: String
+        var toggles = false
+        let inputs: [Input]
+        let expected: [HotkeyEvent]
+        let endsHeld: Bool
+        let endsLocked: Bool
+
+        var testDescription: String { name }
+    }
+
+    static let traces: [Trace] = [
+        // Tap
+        Trace(
+            name: "a release right at the tap limit is a tap",
+            inputs: [.press(0), .release(0.3), .press(0.7)], expected: [.down, .up, .lock],
+            endsHeld: true, endsLocked: true),
+        Trace(
+            name: "a press right at the lock window locks",
+            inputs: [.press(0.25), .release(0.5), .press(0.9)], expected: [.down, .up, .lock],
+            endsHeld: true, endsLocked: true),
+        Trace(
+            name: "a press just past the lock window is a take",
+            inputs: [.press(0), .release(0.1), .press(0.5000001)], expected: [.down, .up, .down],
+            endsHeld: true, endsLocked: false),
+        Trace(
+            name: "Escape between takes leaves the tap able to lock",
+            inputs: [.press(0), .release(0.1), .escape(0.2), .press(0.3)],
+            expected: [.down, .up, .lock], endsHeld: true, endsLocked: true),
+        Trace(
+            name: "a key typed between takes leaves the tap able to lock",
+            inputs: [.press(0), .release(0.1), .key(9, 0.2), .press(0.3)],
+            expected: [.down, .up, .lock], endsHeld: true, endsLocked: true),
+        Trace(
+            name: "a tap after a hold is a tap of its own",
+            inputs: [.press(0), .release(2), .press(3), .release(3.05), .press(3.3)],
+            expected: [.down, .up, .down, .up, .lock], endsHeld: true, endsLocked: true),
+        // Hold
+        Trace(
+            name: "a press is held until its release", inputs: [.press(0)], expected: [.down],
+            endsHeld: true, endsLocked: false),
+        Trace(
+            name: "a release ends the hold", inputs: [.press(0), .release(5)],
+            expected: [.down, .up], endsHeld: false, endsLocked: false),
+        // Lock
+        Trace(
+            name: "Escape during the locking press cancels and swallows its release",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .escape(0.35), .release(0.4), .press(0.5),
+            ],
+            expected: [.down, .up, .lock, .escape, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "Escape during the press that stops a lock still counts, its release swallowed",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .release(0.4), .press(5), .escape(5.1),
+                .release(5.2), .press(5.3),
+            ],
+            expected: [.down, .up, .lock, .up, .escape, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "Escape during the locking press leaves the key held",
+            inputs: [.press(0), .release(0.1), .press(0.3), .escape(0.35)],
+            expected: [.down, .up, .lock, .escape], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "Escape during the press that stops a lock leaves the key held",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .release(0.4), .press(5), .escape(5.1),
+            ],
+            expected: [.down, .up, .lock, .up, .escape], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "a press right after Escape ended a lock is a take",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .release(0.4), .escape(1), .press(1.1),
+            ],
+            expected: [.down, .up, .lock, .escape, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "unlock while locked makes the next press a take",
+            inputs: [.press(0), .release(0.1), .press(0.3), .release(0.4), .unlock, .press(0.5)],
+            expected: [.down, .up, .lock, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "unlock during the locking press still swallows its release",
+            inputs: [.press(0), .release(0.1), .press(0.3), .unlock, .release(0.4), .press(0.5)],
+            expected: [.down, .up, .lock, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "unlock during the locking press leaves it abandonable",
+            inputs: [.press(0), .release(0.1), .press(0.3), .unlock, .key(9, 0.35), .release(0.4)],
+            expected: [.down, .up, .lock, .abandon], endsHeld: false, endsLocked: false),
+        Trace(
+            name: "unlock with nothing locked leaves the tap able to lock",
+            inputs: [.press(0), .release(0.1), .unlock, .press(0.3)],
+            expected: [.down, .up, .lock], endsHeld: true, endsLocked: true),
+        // Escape
+        Trace(
+            name: "Escape twice while held reports both and the release still ends the take",
+            inputs: [.press(0), .escape(0.5), .escape(0.6), .release(1)],
+            expected: [.down, .escape, .escape, .up], endsHeld: false, endsLocked: false),
+        Trace(
+            name: "a long hold cancelled with Escape is no tap",
+            inputs: [.press(0), .escape(1), .release(1.1), .press(1.2)],
+            expected: [.down, .escape, .up, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "Escape is watched while held after Escape",
+            inputs: [.press(0), .escape(0.1)], expected: [.down, .escape], endsHeld: true,
+            endsLocked: false),
+        // Abandon
+        Trace(
+            name: "Escape after an abandon while still held still counts",
+            inputs: [.press(0), .key(9, 0.05), .escape(0.1), .release(0.2)],
+            expected: [.down, .abandon, .escape], endsHeld: false, endsLocked: false),
+        Trace(
+            name: "a key during the locking press abandons and ends the lock",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .key(9, 0.35), .release(0.4), .press(0.5),
+            ],
+            expected: [.down, .up, .lock, .abandon, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "a key during the press that stops a lock does not abandon",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .release(0.4), .press(5), .key(9, 5.1),
+                .release(5.2),
+            ],
+            expected: [.down, .up, .lock, .up], endsHeld: false, endsLocked: false),
+        Trace(
+            name: "a key after Escape while held does not abandon",
+            inputs: [.press(0), .escape(0.1), .key(9, 0.2), .release(0.3)],
+            expected: [.down, .escape, .up], endsHeld: false, endsLocked: false),
+        Trace(
+            name: "a key while up is nothing", inputs: [.key(9, 0)], expected: [],
+            endsHeld: false, endsLocked: false),
+        // Toggle mode
+        Trace(
+            name: "toggling, a tap starts a locked take and the next tap stops it", toggles: true,
+            inputs: [.press(0), .release(0.1), .press(1), .release(1.1)], expected: [.lock, .up],
+            endsHeld: false, endsLocked: false),
+        Trace(
+            name: "toggling, Escape during the starting press swallows its release", toggles: true,
+            inputs: [.press(0), .escape(0.05), .release(0.1), .press(0.2)],
+            expected: [.lock, .escape, .lock], endsHeld: true, endsLocked: true),
+        Trace(
+            name: "toggling, unlock makes the next press lock again", toggles: true,
+            inputs: [.press(0), .release(0.1), .unlock, .press(1)], expected: [.lock, .lock],
+            endsHeld: true, endsLocked: true),
+        Trace(
+            name: "toggling, a press right after a stop locks again", toggles: true,
+            inputs: [.press(0), .release(0.1), .press(0.2), .release(0.25), .press(0.3)],
+            expected: [.lock, .up, .lock], endsHeld: true, endsLocked: true),
+        Trace(
+            name: "toggling, a key during the starting press abandons", toggles: true,
+            inputs: [.press(0), .key(9, 0.05), .release(0.1)], expected: [.lock, .abandon],
+            endsHeld: false, endsLocked: false),
+    ]
+
+    @Test("every way through the gesture, as a table", arguments: traces)
+    func pinnedGesture(trace: Trace) {
+        let (events, decoder) = Self.run(trace.inputs, toggles: trace.toggles)
+        #expect(events == trace.expected)
+        #expect(decoder.isHeld == trace.endsHeld)
+        #expect(decoder.isLocked == trace.endsLocked)
+        #expect(decoder.watchesEscape == (trace.endsHeld || trace.endsLocked))
     }
 
     @Test func escapeIsWatchedWhileHeldOrLocked() {
