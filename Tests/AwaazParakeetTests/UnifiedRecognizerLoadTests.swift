@@ -14,6 +14,8 @@ private final class Loads: Sendable {
 }
 
 @Suite struct UnifiedRecognizerLoadTests {
+    private struct Failed: Error {}
+
     /// Engines that were never given models: a take on one fails at its finish.
     private static func unloaded(loads: Loads) -> UnifiedRecognizer.LiveLoad {
         { @concurrent _, latency in
@@ -51,7 +53,7 @@ private final class Loads: Sendable {
         let loads = Loads()
         let recognizer = UnifiedRecognizer(
             modelsDirectory: FileManager.default.temporaryDirectory,
-            loadLive: Self.unloaded(loads: loads))
+            loadLive: Self.unloaded(loads: loads), loadWhole: { @concurrent _ in throw Failed() })
         await recognizer.warmUp()
         #expect(await recognizer.currentReadiness == .ready)
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
@@ -62,5 +64,29 @@ private final class Loads: Sendable {
         } catch {}
         #expect(await becomesReady(recognizer))
         #expect(loads.value == 2)
+    }
+
+    /// A whole-take load that failed is tried again the next time the pass is wanted, instead of
+    /// leaving it off until the app restarts.
+    @Test func aFailedWholeTakeLoadIsTriedAgain() async throws {
+        let models = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: models) }
+        let encoder = models.appending(
+            path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8))
+        try FileManager.default.createDirectory(at: encoder, withIntermediateDirectories: true)
+        let wholeLoads = Loads()
+        let recognizer = UnifiedRecognizer(
+            modelsDirectory: models, loadLive: Self.unloaded(loads: Loads()),
+            loadWhole: { @concurrent _ in
+                wholeLoads.add()
+                throw Failed()
+            })
+        await recognizer.warmUp()
+        #expect(wholeLoads.value == 1)
+        for _ in 0..<1_000 where wholeLoads.value < 2 {
+            await recognizer.setWholeTake(true)
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(wholeLoads.value == 2)
     }
 }

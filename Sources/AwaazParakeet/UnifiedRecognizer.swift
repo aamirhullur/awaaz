@@ -179,14 +179,18 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     typealias LiveLoad =
         @Sendable @concurrent (URL, UnifiedLatency) async throws -> LiveUnifiedEngine
     private let loadLive: LiveLoad
+    /// Loads the whole-take pass's models from the bundled folder.
+    typealias WholeLoad = @Sendable @concurrent (URL) async throws -> WholeUnifiedEngine
+    private let loadWhole: WholeLoad
 
     public init(modelsDirectory: URL) {
-        self.init(modelsDirectory: modelsDirectory, loadLive: Self.load)
+        self.init(modelsDirectory: modelsDirectory, loadLive: Self.load, loadWhole: Self.loadWhole)
     }
 
-    init(modelsDirectory: URL, loadLive: @escaping LiveLoad) {
+    init(modelsDirectory: URL, loadLive: @escaping LiveLoad, loadWhole: @escaping WholeLoad) {
         self.modelsDirectory = modelsDirectory
         self.loadLive = loadLive
+        self.loadWhole = loadWhole
     }
 
     public func start(
@@ -548,14 +552,16 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     /// Loads the whole-take pass's models once, after the streaming ones: both settle the same
-    /// folder, and a take waits only for the streaming load.
+    /// folder, and a take waits only for the streaming load. A load that failed is tried again
+    /// the next time the pass is wanted.
     private func beginWholeLoad() {
         guard wholeLoading == nil, hasWholeTakeModels else { return }
         let directory = modelsDirectory
         let streaming = loading
+        let load = loadWhole
         let task = Task {
             _ = try? await streaming?.value
-            return try await Self.loadWhole(from: directory)
+            return try await load(directory)
         }
         wholeLoading = task
         Task {
@@ -563,6 +569,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 whole = try await task.value
             } catch {
                 Log.parakeet.error("unified whole-take models failed to load: \(error)")
+                if wholeLoading == task { wholeLoading = nil }
             }
         }
     }
