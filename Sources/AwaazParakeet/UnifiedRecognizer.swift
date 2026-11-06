@@ -175,8 +175,18 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     /// The latency the next take starts with.
     private var latency = UnifiedLatency.standard
 
+    /// Loads the streaming models for a latency from the bundled folder.
+    typealias LiveLoad =
+        @Sendable @concurrent (URL, UnifiedLatency) async throws -> LiveUnifiedEngine
+    private let loadLive: LiveLoad
+
     public init(modelsDirectory: URL) {
+        self.init(modelsDirectory: modelsDirectory, loadLive: Self.load)
+    }
+
+    init(modelsDirectory: URL, loadLive: @escaping LiveLoad) {
         self.modelsDirectory = modelsDirectory
+        self.loadLive = loadLive
     }
 
     public func start(
@@ -469,6 +479,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             current.continuation.finish(throwing: error)
             session = nil
             release()
+            beginLoad(latency)
             Log.parakeet.error("unified recognition failed: \(error)")
             throw RecognitionError.analyzerFailed(String(describing: error))
         }
@@ -660,8 +671,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     @discardableResult
     private func beginLoad(_ latency: UnifiedLatency) -> Task<LiveUnifiedEngine, any Error> {
         let directory = modelsDirectory
+        let load = loadLive
         let task = Task(priority: .userInitiated) {
-            try await Self.load(from: directory, latency: latency)
+            try await load(directory, latency)
         }
         loading = task
         loadedLatency = latency
@@ -748,14 +760,15 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         showsTail = shows
     }
 
-    /// Clears what the take left in the loaded models for the next take, or drops them when
-    /// that fails, so the next take loads them fresh.
+    /// Clears what the take left in the loaded models for the next take, or loads them fresh
+    /// when that fails.
     private func recycle(_ manager: LiveUnifiedEngine) async {
         do {
             try await manager.reset()
         } catch {
-            Log.parakeet.error("unified reset failed, loading again next take: \(error)")
+            Log.parakeet.error("unified reset failed, loading again: \(error)")
             release()
+            beginLoad(latency)
         }
     }
 
