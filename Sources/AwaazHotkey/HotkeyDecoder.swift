@@ -64,9 +64,11 @@ public struct HotkeyDecoder: Sendable, Equatable {
             return toggle(isDown: allDown, at: time)
         case .keyDown:
             if keyCode == Self.escapeKeyCode, watchesEscape {
-                // Escape cancels the take, and a locked take's lock with it.
+                // Escape cancels the take, and a locked take's lock with it. The press it
+                // cancelled is no tap, so its release cannot lock the next press.
                 isLocked = false
                 tapEndedAt = nil
+                pressedAt = nil
                 startedTake = false
                 return .escape
             }
