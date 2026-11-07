@@ -78,8 +78,8 @@ final class FixLearning {
         var endedAt: Date
         /// The words its fixes added, by take, since the takes are weighed side by side.
         var added: [UUID: [LearnedChange]] = [:]
-        /// The rule in question in each take, which the notice asks about only when no word was
-        /// added.
+        /// The rule in question in each take, which the notice asks about only when no rule was
+        /// learned.
         var misfires: [UUID: ReplacementRecord] = [:]
         /// How many of its results are still being weighed.
         var weighing = 0
@@ -89,11 +89,16 @@ final class FixLearning {
         var firstEver = false
 
         /// The words added in the order they were said, or else the first take's rule in
-        /// question.
+        /// question. Dictionary words alone never hide a rule in question.
         var subject: Subject? {
             let words = takes.flatMap { added[$0] ?? [] }
-            if !words.isEmpty { return .added(words) }
-            return takes.lazy.compactMap { misfires[$0] }.first.map(Subject.misfire)
+            let learnedARule = words.contains {
+                if case .rule = $0.saved { true } else { false }
+            }
+            if !learnedARule, let misfire = takes.lazy.compactMap({ misfires[$0] }).first {
+                return .misfire(misfire)
+            }
+            return words.isEmpty ? nil : .added(words)
         }
     }
 
