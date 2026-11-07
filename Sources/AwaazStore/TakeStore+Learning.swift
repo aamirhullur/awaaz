@@ -79,7 +79,8 @@ extension TakeStore {
         if existing.count == 1, existing[0].replacement == replacement {
             return .unchanged
         }
-        let previous = existing.first?.replacement
+        let previousRecord = existing.first
+        let previous = previousRecord?.replacement
         for row in existing {
             try db.execute(
                 sql: "DELETE FROM replacements WHERE spoken = ?",
@@ -88,12 +89,16 @@ extension TakeStore {
         try db.execute(
             sql: """
                 INSERT INTO replacements (spoken, written, origin, createdAt, appBundleID,
-                    appName, takeID, previousWritten)
-                VALUES (?, ?, 'learned', ?, ?, ?, ?, ?)
+                    appName, takeID, previousWritten, previousCreatedAt, previousAppBundleID,
+                    previousAppName, previousTakeID, previousTimesReverted)
+                VALUES (?, ?, 'learned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 replacement.spoken, replacement.written, date.timeIntervalSinceReferenceDate,
                 appBundleID, appName, takeID?.uuidString, previous?.written,
+                previousRecord?.createdAt?.timeIntervalSinceReferenceDate,
+                previousRecord?.appBundleID, previousRecord?.appName,
+                previousRecord?.takeID?.uuidString, previousRecord?.timesReverted,
             ])
         try db.execute(sql: "DELETE FROM pending_fixes WHERE heard = ?", arguments: [key])
         return previous.map { .replaced(previous: $0) } ?? .added
@@ -115,7 +120,13 @@ extension TakeStore {
                 try db.execute(
                     sql: """
                         UPDATE replacements SET written = ?, previousWritten = NULL,
-                            firedCount = 0, lastFiredAt = NULL, timesReverted = 0
+                            firedCount = 0, lastFiredAt = NULL,
+                            createdAt = previousCreatedAt, appBundleID = previousAppBundleID,
+                            appName = previousAppName, takeID = previousTakeID,
+                            timesReverted = COALESCE(previousTimesReverted, 0),
+                            previousCreatedAt = NULL, previousAppBundleID = NULL,
+                            previousAppName = NULL, previousTakeID = NULL,
+                            previousTimesReverted = NULL
                         WHERE spoken = ?
                         """,
                     arguments: [restored.written, spoken])
