@@ -294,6 +294,28 @@ import Testing
         }
     }
 
+    /// A message that changes a learned rule back and adds a word still asks about the rule:
+    /// the word is no reason to keep a wrong rule unquestioned.
+    @Test func aWordAddedBesideAMisfireStillAsksAboutTheRule() async throws {
+        try await withRig(
+            takes: ["log into edne and check the post grass server"],
+            setUp: { store in
+                try store.learnReplacement(
+                    Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
+            }
+        ) { rig in
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "log into Aedne and check the post grass server ")
+            rig.watcher?.deliver(
+                try fixed(rig, to: "log into edne and check the Postgres server"))
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.records.first?.timesReverted == 1)
+            #expect(rig.notice?.question == "Your dictionary wrote Aedne. Remove that rule?")
+            #expect(rig.notice?.action == "Remove")
+            #expect(rig.vocabulary.vocabulary.words == ["Postgres"])
+        }
+    }
+
     /// Off, the watcher is stopped and no paste is watched; on again, the next paste starts a
     /// new one.
     @Test func turningLearningOffStopsTheWatcher() async throws {
