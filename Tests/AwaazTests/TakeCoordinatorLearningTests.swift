@@ -275,6 +275,25 @@ import Testing
         }
     }
 
+    /// One word fixed twice in one edit is one word added: the pill says one word, and Undo
+    /// takes it out once.
+    @Test func theSameWordFixedTwiceInOneEditIsAddedOnce() async throws {
+        try await withRig(takes: ["the post grass server and the post grass client are down"]) {
+            rig in
+            try await speak(rig)
+            rig.watcher?.deliver(
+                try fixed(rig, to: "the Postgres server and the Postgres client are down"))
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.vocabulary.vocabulary.words == ["Postgres"])
+            let notice = try #require(rig.notice)
+            #expect(notice.changes == [PreviewNotice.Change(old: "post grass", new: "Postgres")])
+            #expect(notice.caption == "Added to your dictionary")
+            rig.coordinator.undoLastTake()
+            #expect(rig.vocabulary.vocabulary.words.isEmpty)
+            #expect(try rig.store.neverLearnPairs().isEmpty)
+        }
+    }
+
     /// Off, the watcher is stopped and no paste is watched; on again, the next paste starts a
     /// new one.
     @Test func turningLearningOffStopsTheWatcher() async throws {
