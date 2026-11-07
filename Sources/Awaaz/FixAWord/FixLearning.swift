@@ -28,8 +28,13 @@ final class FixLearning {
 
     /// A word learned from one change, with what its notice and its undo need.
     struct LearnedChange: Equatable {
-        /// The rule's spoken side, as it was saved.
-        let spoken: String
+        /// What a change saved: a rule, by its spoken side as it was saved, or a dictionary word.
+        enum Saved: Equatable {
+            case rule(spoken: String)
+            case word(String)
+        }
+
+        let saved: Saved
         /// The words that were pasted, and what the person wrote over them.
         let pasted: String
         let typed: String
@@ -367,7 +372,8 @@ final class FixLearning {
                         changed = true
                         added.append(
                             LearnedChange(
-                                spoken: heard, pasted: candidate.pasted, typed: candidate.typed,
+                                saved: .rule(spoken: heard), pasted: candidate.pasted,
+                                typed: candidate.typed,
                                 putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
                         try keep(.learned, spoken: heard, written: written)
                     case .unchanged, .keptTyped:
@@ -398,9 +404,16 @@ final class FixLearning {
                         misfired = misfired ?? record
                     }
                 case .reject(.addWrittenAsWord(let word, let cause)):
+                    // Said in the pill with Undo, as a learned rule is: a word added unseen
+                    // ("abaz", 2026-11-04) kept a mishearing in every take after it.
                     if !vocabulary.vocabulary.words.contains(word) {
                         try store.addWord(word)
                         changed = true
+                        added.append(
+                            LearnedChange(
+                                saved: .word(word), pasted: candidate.pasted,
+                                typed: candidate.typed,
+                                putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
                     }
                     if cause == .commonHeard, let heard = candidate.heard {
                         try keep(.addedWord, spoken: heard, written: word)
@@ -566,16 +579,26 @@ final class FixLearning {
         }
     }
 
-    /// Undo on the notice: removes each word it added and puts back any learned rule one
-    /// replaced; the store adds the pair to never learn on its second undo. The text is left
-    /// alone; Put back is offered when the fixed word is provably still where it was.
+    /// Undo on the notice: removes each rule and dictionary word it added and puts back any
+    /// learned rule one replaced; the store adds the pair to never learn on its second undo.
+    /// The text is left alone; Put back is offered when the fixed word is provably still where
+    /// it was.
     private func undo(_ changes: [LearnedChange], takes: [UUID]) {
         guard let store else { return }
         var undone: [(rule: Replacement, restored: Replacement?, neverLearn: Bool)] = []
         for change in changes {
             do {
+                let spoken: String
+                switch change.saved {
+                case .rule(let rule):
+                    spoken = rule
+                case .word(let word):
+                    try store.removeWord(word)
+                    logger.info("removed a dictionary word from its notice")
+                    continue
+                }
                 if case .undone(let rule, let restored, let neverLearn) = try store.undoLearned(
-                    spoken: change.spoken)
+                    spoken: spoken)
                 {
                     undone.append((rule, restored, neverLearn))
                     logger.info(
@@ -593,7 +616,9 @@ final class FixLearning {
         } else if let first = changes.first, let back = undone.first(where: { $0.restored != nil }),
             let restored = back.restored
         {
-            let heard = changes.first { $0.spoken == back.rule.spoken }?.pasted ?? first.pasted
+            let heard =
+                changes.first { $0.saved == .rule(spoken: back.rule.spoken) }?.pasted
+                ?? first.pasted
             present(.ruleBack(heard: heard, written: restored.written), takes: takes)
         } else if changes.count == 1, let change = changes.first, let receipt = change.putBack,
             canPutBack(receipt)

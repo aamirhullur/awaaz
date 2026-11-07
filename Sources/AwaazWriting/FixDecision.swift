@@ -118,7 +118,8 @@ public enum FixRejection: Sendable, Equatable {
     /// A side has letters outside the Latin script.
     case otherScript
     /// The heard side is common English, or a side has a digit, so no rule; the written side may
-    /// be added as a dictionary word instead, which the matcher only recases or rejoins.
+    /// be added as a dictionary word instead, which the matcher only recases or rejoins. Common
+    /// heard words add one only when they sound like it; the pill says so, with Undo.
     case addWrittenAsWord(String, because: FixAddWordCause)
     /// The heard side is common English, the written side is not worth a dictionary word, and
     /// no unchanged heard word beside it could make a phrase to learn from repeated fixes.

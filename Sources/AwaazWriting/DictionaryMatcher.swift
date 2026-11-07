@@ -280,8 +280,11 @@ public struct DictionaryMatcher: Sendable {
         for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
         followsName: Bool
     ) -> [Match] {
+        // A heard apostrophe is a contraction or a possessive the engine heard, which the screen
+        // word would drop: "Let's" became "Leads" with a Leads page on screen (2026-11-04).
         guard !screenBySound.isEmpty, run.count == 1, !run.hasNumber,
-            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter)
+            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter),
+            !source.contains("'")
         else { return [] }
         let sound = PhoneticKey.of(run.joined)
         let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
