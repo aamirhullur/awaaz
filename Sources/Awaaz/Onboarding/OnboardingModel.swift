@@ -190,7 +190,7 @@ final class OnboardingModel {
         case .downloading?: .downloading
         case .unsupported?: .unavailable("Not supported")
         case .notInstalled? where !startedSpeechDownload: .checking
-        case .notInstalled? where permissions.lastError == nil: .downloading
+        case .notInstalled? where !speechDownloadFailed: .downloading
         case .notInstalled?:
             // The download failed, so offer it again.
             .action("Download", prominent: false) { [self] in
@@ -205,9 +205,20 @@ final class OnboardingModel {
     }
 
     var speechRowDetail: String {
-        switch permissions.speech {
+        Self.speechRowDetail(permissions.speech, failed: speechDownloadFailed)
+    }
+
+    /// Whether the download this showing started failed, so the row offers it again.
+    private var speechDownloadFailed: Bool {
+        startedSpeechDownload && permissions.lastError != nil
+    }
+
+    /// The speech row's detail for `speech`, `failed` once the row offers Download again.
+    static func speechRowDetail(_ speech: SpeechAssetStatus?, failed: Bool) -> String {
+        switch speech {
         case .installed?: "On-device, downloaded once from Apple. No audio is sent anywhere."
         case .unsupported?: "This language has no on-device model."
+        case .notInstalled? where failed: "The download did not finish. Download to try again."
         case nil, .downloading?, .notInstalled?: "Downloading from Apple in the background."
         }
     }
