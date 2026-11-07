@@ -43,7 +43,8 @@ extension TakeStore {
     /// as; Fix a word, the Dictionary page and an import all save this way. A typed rule always
     /// wins: it replaces a learned rule whose spoken form differs only in case, and clears the
     /// pair from never learn. Changing a typed rule keeps its history; changing a learned rule
-    /// with the same spoken form makes it typed, added now, and keeps its firings and reverts.
+    /// with the same spoken form makes it typed, added now, and keeps its firings and reverts;
+    /// what only a learned rule has, the app and take it was learned from, goes.
     public func setReplacement(_ replacement: Replacement, at date: Date = .now) throws {
         try queue.write { db in
             let key = Replacement.key(replacement.spoken)
@@ -65,7 +66,10 @@ extension TakeStore {
                 try db.execute(
                     sql: """
                         UPDATE replacements SET written = ?, origin = 'typed', createdAt = ?,
-                            previousWritten = NULL
+                            appBundleID = NULL, appName = NULL, takeID = NULL,
+                            previousWritten = NULL, previousCreatedAt = NULL,
+                            previousAppBundleID = NULL, previousAppName = NULL,
+                            previousTakeID = NULL, previousTimesReverted = NULL
                         WHERE spoken = ?
                         """,
                     arguments: [
