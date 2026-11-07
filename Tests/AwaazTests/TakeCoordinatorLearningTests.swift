@@ -268,10 +268,15 @@ import Testing
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(try fixed(rig, to: "the Postgres server is down again today"))
-            #expect(await eventually { (try? rig.store.fixOutcomes(takes: [take]))?.count == 1 })
+            // A pair on never learn leaves no trace to wait for, so a wrong add gets a second to
+            // show up.
+            _ = await eventually(timeout: .seconds(1)) {
+                !rig.vocabulary.vocabulary.words.isEmpty || rig.notice != nil
+            }
             await rig.clock.advance(by: .milliseconds(300))
             #expect(rig.vocabulary.vocabulary.words.isEmpty)
             #expect(rig.notice == nil)
+            #expect(try rig.store.fixOutcomes(takes: [take]).isEmpty)
         }
     }
 
