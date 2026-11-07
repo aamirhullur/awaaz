@@ -218,6 +218,66 @@ extension E2E {
             }
         }
 
+        /// Fix a word on the open take: select the heard words, press Return for the Always
+        /// write as popover, write them as they should be, and press Always. The take's text
+        /// changes and the Dictionary gains the rule as one the person typed, not a learned one:
+        /// learning weighs only edits made to pasted text in another app. Possibly flaky; see
+        /// `.keysToProcess`.
+        @Test(.tags(.keysToProcess)) func alwaysWriteAsFixesTheTakeAndSavesTheRule() async throws {
+            let before = "Buy oat milk, coffee beans and a new notebook."
+            let after = "Buy Oatly, coffee beans and a new notebook."
+            try await withApp { app in
+                try await app.show(.takes)
+                try await Self.select(app, holding: before)
+                let detail = try await app.element(.id("takes.detail"))
+                try await app.press(.id("takes.fix"), in: detail)
+                _ = try await app.element(.containing("Select the words to fix."), in: detail)
+                let text = try await app.element(
+                    AXQuery.role("AXTextArea").with(text: .contains(before)), in: detail)
+                var heard = CFRange(
+                    location: (before as NSString).range(of: "oat milk").location,
+                    length: "oat milk".utf16.count)
+                try text.set("AXSelectedTextRange", try #require(AXValueCreate(.cfRange, &heard)))
+                #expect(text.attribute("AXSelectedText") as? String == "oat milk")
+                try await app.keysToProcess(
+                    [Keyboard.returnKey], focusing: text, expecting: "the Always write as popover"
+                ) { app.app.first(.id("takes.fix.writeAs")) != nil }
+                let field = try await app.element(.id("takes.fix.writeAs"), in: app.app)
+                #expect(field.value == "oat milk")
+                try app.enter("Oatly", into: field)
+                let always = try await Wait.value("Always to turn on") {
+                    app.app.first(.id("takes.fix.always")).flatMap {
+                        $0.isEnabled == true ? $0 : nil
+                    }
+                }
+                try always.press()
+                try await app.waitGone(.id("takes.fix.writeAs"), in: app.app)
+                _ = try await app.element(.containing(after), in: detail)
+
+                try await app.show(.dictionary)
+                _ = try await E2E.Dictionary.row(app, "replacement:oat milk")
+                #expect(
+                    E2E.Dictionary.rows(app).contains { $0.hasPrefix("oat milk, written as Oatly") }
+                )
+                #expect(
+                    try await app.text(.id("page.subtitle"))
+                        == "\(E2E.Dictionary.allCount + 1) words")
+                #expect(
+                    try await E2E.Dictionary.tab(app, "all")
+                        == "All, \(E2E.Dictionary.allCount + 1)")
+                #expect(try await E2E.Dictionary.tab(app, "learned") == "Learned, 3")
+                try await app.screenshot(
+                    "fix-always-dictionary", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+
+                try await app.relaunch()
+                try await app.show(.dictionary)
+                _ = try await E2E.Dictionary.row(app, "replacement:oat milk")
+                try await app.show(.takes)
+                try await Self.select(app, holding: after)
+            }
+        }
+
         @Test func anOpenMissedTakeOffersPasteAgain() async throws {
             try await withApp { app in
                 try await app.show(.takes)
