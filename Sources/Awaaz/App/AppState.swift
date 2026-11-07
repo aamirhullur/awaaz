@@ -37,8 +37,6 @@ final class AppState {
         "lab.unifiedLatencyMoved",
     ]
 
-    /// Whether takes paste, from the next take: Awaaz Dev's lab turns it off to run beside
-    /// another dictation app on the same shortcut, where that app pastes and both keep their takes.
     /// Whether screenshots and recordings can see the pill, from the menu, to capture a bug.
     /// Never kept: every launch starts with the pill hidden from them again, since its notices
     /// can name a client. Awaaz Dev's pill is always capturable.
@@ -46,6 +44,8 @@ final class AppState {
         didSet { previewPanel?.allowCapture(pillInScreenshots) }
     }
 
+    /// Whether takes paste, from the next take: Awaaz Dev's lab turns it off to run beside
+    /// another dictation app on the same shortcut, where that app pastes and both keep their takes.
     var pastesTakes =
         !AppState.hasLab
         || UserDefaults.standard.object(forKey: AppState.pastesKey) as? Bool ?? true
