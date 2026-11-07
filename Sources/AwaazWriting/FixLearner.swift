@@ -277,8 +277,7 @@ public struct FixLearner: Sendable {
                 !Self.isDictionaryWord(written, knowing: knowledge),
                 Self.soundAlike(heard, written) == true || Self.oneSoundApart(heard, written),
                 !isTypo(writtenWords, heard: heardWords, knowing: knowledge),
-                !knowledge.neverLearn.contains(where: { $0.matches(heard: heard, written: written) }
-                )
+                !Self.isNeverLearned(heard: heard, written: written, knowing: knowledge)
             {
                 return .reject(.addWrittenAsWord(written, because: .commonHeard))
             }
@@ -348,7 +347,12 @@ public struct FixLearner: Sendable {
         in fix: ObservedFix,
         knowing knowledge: FixKnowledge
     ) -> FixDecision {
-        if knowledge.neverLearn.contains(where: { $0.matches(heard: heard, written: written) }) {
+        // A phrase is checked as the change alone too: the pair on never learn is the change.
+        if Self.isNeverLearned(heard: heard, written: written, knowing: knowledge)
+            || repeated.map({
+                Self.isNeverLearned(heard: $0.spoken, written: $0.written, knowing: knowledge)
+            }) == true
+        {
             return .reject(.neverLearn)
         }
         if let typed = knowledge.typed.first(where: { Replacement.key($0.spoken) == heard }) {
@@ -475,6 +479,13 @@ public struct FixLearner: Sendable {
                 && (!CommonWords.contains(word.lowercased())
                     || word.dropFirst().contains(where: \.isUppercase))
         }
+    }
+
+    /// Whether the person put the pair from `heard` to `written` on never learn.
+    static func isNeverLearned(
+        heard: String, written: String, knowing knowledge: FixKnowledge
+    ) -> Bool {
+        knowledge.neverLearn.contains { $0.matches(heard: heard, written: written) }
     }
 
     /// Whether `written` already is a dictionary word, apart from case.
