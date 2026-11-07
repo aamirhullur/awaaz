@@ -257,8 +257,16 @@ public struct FixLearner: Sendable {
             return .reject(.otherScript)
         }
         if (heard + written).contains(where: \.isNumber) {
-            return Self.worthAWord(writtenWords)
-                ? .reject(.addWrittenAsWord(written, because: .digits)) : .reject(.digits)
+            // Digits have no sound to compare, but a word added on never learn, or a typo, is
+            // as stray as a common one.
+            guard Self.worthAWord(writtenWords) else { return .reject(.digits) }
+            if Self.isNeverLearned(heard: heard, written: written, knowing: knowledge) {
+                return .reject(.neverLearn)
+            }
+            if isTypo(writtenWords, heard: heardWords, knowing: knowledge) {
+                return .reject(.typo)
+            }
+            return .reject(.addWrittenAsWord(written, because: .digits))
         }
         let heardIsCommon = heardWords.allSatisfy { CommonWords.contains($0.lowercased()) }
         var oneFixEnough = !heardIsCommon
