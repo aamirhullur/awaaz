@@ -347,6 +347,8 @@ final class FixLearning {
         var added: [LearnedChange] = []
         var misfired: ReplacementRecord?
         var changed = false
+        // The model reloads only after the loop, so a word fixed twice in one edit is added once.
+        var words = Set(vocabulary.vocabulary.words)
         var outcomes = 0
         for candidate in candidates {
             log(candidate, of: fix)
@@ -407,7 +409,7 @@ final class FixLearning {
                 case .reject(.addWrittenAsWord(let word, let cause)):
                     // Said in the pill with Undo, as a learned rule is: a word added unseen
                     // ("abaz", 2026-11-04) kept a mishearing in every take after it.
-                    if !vocabulary.vocabulary.words.contains(word) {
+                    if words.insert(word).inserted {
                         try store.addWord(word)
                         changed = true
                         added.append(
