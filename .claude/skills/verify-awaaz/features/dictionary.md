@@ -45,5 +45,5 @@ Preconditions:
 
 - Row keys are `word:<written>` for words and `replacement:<heard>` for replacements, inside the list `replacements`. Snippets and never learn have their own lists (`dictionary.snippets.row.`, `dictionary.neverLearn.row.`).
 - `app.enter` writes through Accessibility. Wait for the preview or the confirm button to turn on before you confirm, because the sheet updates after the binding.
-- Learning from a fix (a take edited in Takes and then learned) is not driven end to end here. `fixAWordOpensTheLastTakeInTakes` only opens the take. Fix learning has unit tests (`FixLearnerTests`, `TakeCoordinatorLearningTests`). A live fix-learning journey would need a new test that edits a take's text in Takes, and none exists yet.
+- A learned entry cannot be created live here: learning runs only on pasted text edited in another app. The in-app fix saves a typed rule. See [Fix learning](./fix-learning.md).
 - The fixture's counts are asserted exactly. If a change adds fixture entries, update `allCount` and every count in this file.
