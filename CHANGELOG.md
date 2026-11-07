@@ -30,6 +30,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A replacement also catches its possessive: "ML" to "Emil" now turns "ML's" into "Emil's".
 - Copying again while the pill still says Copied keeps it up for the full time and says Copied again in VoiceOver, instead of hiding on the first copy's timer.
 - After the speech model download fails, onboarding's row says it did not finish beside its Download button, instead of still saying it is downloading.
+- Undoing a learned spelling that replaced an earlier one brings the earlier rule back with its own app, take, date and reverts, instead of the replacing rule's, so one you had changed back stays out of near-miss matching.
 
 ## [0.1.0] - 2026-10-28
 

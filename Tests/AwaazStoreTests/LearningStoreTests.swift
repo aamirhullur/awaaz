@@ -118,6 +118,28 @@ import Testing
         }
     }
 
+    @Test func undoingAReplacedRuleBringsBackItsOwnHistory() throws {
+        try withStore { store in
+            let other = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
+            try store.learnReplacement(
+                Replacement(spoken: "edne", written: "Aedne"), appBundleID: "com.apple.mail",
+                appName: "Mail", takeID: Self.take, at: Self.day)
+            try store.recordRevert(spoken: "edne")
+            try store.learnReplacement(
+                Replacement(spoken: "edne", written: "AEDNE"), appBundleID: "com.tinyspeck.slack",
+                appName: "Slack", takeID: other, at: Self.day.addingTimeInterval(3600))
+            try store.undoLearned(spoken: "edne")
+            let record = try #require(try store.replacementRecords().first)
+            #expect(record.replacement == Replacement(spoken: "edne", written: "Aedne"))
+            #expect(record.createdAt == Self.day)
+            #expect(record.appBundleID == "com.apple.mail")
+            #expect(record.appName == "Mail")
+            #expect(record.takeID == Self.take)
+            #expect(record.timesReverted == 1)
+            #expect(!record.feedsMatcher)
+        }
+    }
+
     @Test func undoRemovesALearnedRuleAndTheSecondUndoNeverLearnsIt() throws {
         try withStore { store in
             let rule = Replacement(spoken: "edne", written: "Aedne")

@@ -141,6 +141,18 @@ enum Migrations {
                 table.column("json", .jsonText).notNull()
             }
         }
+        // The rest of the learned rule a later fix replaced, beside its written side, so undo
+        // brings back the rule as it was, not with the replacing rule's history. Rules replaced
+        // before this come back with no history.
+        migrator.registerMigration("v10") { db in
+            try db.alter(table: "replacements") { table in
+                table.add(column: "previousCreatedAt", .double)
+                table.add(column: "previousAppBundleID", .text)
+                table.add(column: "previousAppName", .text)
+                table.add(column: "previousTakeID", .text)
+                table.add(column: "previousTimesReverted", .integer)
+            }
+        }
         return migrator
     }
 }
