@@ -281,10 +281,12 @@ public struct FixLearner: Sendable {
             // word must sound like what was heard, at most one sound apart ("Abbas" for awaaz),
             // and not be a typo: a dictionary word is kept wherever the engine writes it, so a
             // stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
+            let sound = Self.soundAlike(heard, written)
+            let oneSoundApart = Self.oneSoundApart(heard, written)
+            lazy var typo = isTypo(writtenWords, heard: heardWords, knowing: knowledge)
             if heardIsCommon, Self.worthAWord(writtenWords),
                 !Self.isDictionaryWord(written, knowing: knowledge),
-                Self.soundAlike(heard, written) == true || Self.oneSoundApart(heard, written),
-                !isTypo(writtenWords, heard: heardWords, knowing: knowledge),
+                sound == true || oneSoundApart, !typo,
                 !Self.isNeverLearned(heard: heard, written: written, knowing: knowledge)
             {
                 return .reject(.addWrittenAsWord(written, because: .commonHeard))
@@ -294,16 +296,14 @@ public struct FixLearner: Sendable {
             let resplits = Self.resplitsEverydayWords(
                 writtenWords, heard: heardWords, pasted: change.before)
             let repeated = heardIsCommon || resplits
-            switch Self.soundAlike(heard, written) {
+            switch sound {
             case nil: return .reject(.noSound)
             // Fixes made again and again may be one sound apart: "march" for "merge".
-            case false where !(repeated && Self.oneSoundApart(heard, written)):
+            case false where !(repeated && oneSoundApart):
                 return .reject(.soundsDifferent)
             default: break
             }
-            if isTypo(writtenWords, heard: heardWords, knowing: knowledge) {
-                return .reject(.typo)
-            }
+            if typo { return .reject(.typo) }
             // A heard word that is real English, if not a common one, may have been meant:
             // "codec" is the word for an audio format as often as a mishearing of "Codex". Only
             // a heard word the spell checker does not know ("Avas", "Versell") learns at once.
