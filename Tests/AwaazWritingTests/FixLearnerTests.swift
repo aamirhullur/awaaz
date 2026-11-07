@@ -166,15 +166,14 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "tell a mirror the build is ready now", "tell Grafana the build is ready now")
-                != [.reject(.addWrittenAsWord("Grafana", because: .commonHeard))])
+                == [.reject(.soundsDifferent)])
         // A pair the person put on never learn is not added as a word either.
         let never = FixKnowledge(
             neverLearn: [NeverLearnPair(heard: "a mirror", written: "Amire", reason: .undoneTwice)])
         #expect(
             decide(
                 "tell a mirror the build is ready now", "tell Amire the build is ready now",
-                knowing: never)
-                != [.reject(.addWrittenAsWord("Amire", because: .commonHeard))])
+                knowing: never) == [.reject(.neverLearn)])
     }
 
     @Test func aPairOnNeverLearnIsNotLearnedAsAPhrase() {
