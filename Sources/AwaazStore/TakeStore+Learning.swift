@@ -134,28 +134,46 @@ extension TakeStore {
                 try db.execute(
                     sql: "DELETE FROM replacements WHERE spoken = ?", arguments: [spoken])
             }
-            let heard = Replacement.key(spoken)
-            let written = Replacement.key(row.replacement.written)
-            try db.execute(
-                sql: """
-                    INSERT INTO learn_undos (heard, written, count) VALUES (?, ?, 1)
-                    ON CONFLICT (heard, written) DO UPDATE SET count = count + 1
-                    """,
-                arguments: [heard, written])
-            let undos =
-                try Int.fetchOne(
-                    db, sql: "SELECT count FROM learn_undos WHERE heard = ? AND written = ?",
-                    arguments: [heard, written]) ?? 0
-            let neverLearn = undos >= 2
-            if neverLearn {
-                try Self.insertNeverLearn(
-                    NeverLearnPair(
-                        heard: heard, written: written, reason: .undoneTwice, at: date),
-                    db)
-            }
-            try Self.count(.undone, at: date, db)
+            let neverLearn = try Self.countUndo(
+                heard: spoken, written: row.replacement.written, at: date, db)
             return .undone(row.replacement, restored: restored, neverLearn: neverLearn)
         }
+    }
+
+    /// Undoes a dictionary word a fix added for `heard`: removes it, and counts the undo against
+    /// the pair as `undoLearned` does. Returns whether this was the second undo, which adds the
+    /// pair to never learn.
+    @discardableResult
+    public func undoAddedWord(_ word: String, heard: String, at date: Date = .now) throws -> Bool {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM vocabulary_words WHERE word = ?", arguments: [word])
+            return try Self.countUndo(heard: heard, written: word, at: date, db)
+        }
+    }
+
+    /// Counts one undo of a learned pair; the second adds it to never learn, and says so.
+    private static func countUndo(
+        heard: String, written: String, at date: Date, _ db: Database
+    ) throws -> Bool {
+        let heard = Replacement.key(heard)
+        let written = Replacement.key(written)
+        try db.execute(
+            sql: """
+                INSERT INTO learn_undos (heard, written, count) VALUES (?, ?, 1)
+                ON CONFLICT (heard, written) DO UPDATE SET count = count + 1
+                """,
+            arguments: [heard, written])
+        let undos =
+            try Int.fetchOne(
+                db, sql: "SELECT count FROM learn_undos WHERE heard = ? AND written = ?",
+                arguments: [heard, written]) ?? 0
+        let neverLearn = undos >= 2
+        if neverLearn {
+            try insertNeverLearn(
+                NeverLearnPair(heard: heard, written: written, reason: .undoneTwice, at: date), db)
+        }
+        try count(.undone, at: date, db)
+        return neverLearn
     }
 
     /// Removes the replacement for a spoken form, as Remove on the Dictionary page does, and

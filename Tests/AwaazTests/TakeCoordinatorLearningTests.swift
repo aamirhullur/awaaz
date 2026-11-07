@@ -243,6 +243,38 @@ import Testing
         }
     }
 
+    /// A word undone from its notice twice goes on never learn, as a rule undone twice does:
+    /// the same fix a third time adds nothing.
+    @Test func aWordUndoneTwiceIsNeverLearned() async throws {
+        try await withRig(takes: ["the post grass server is down again today"]) { rig in
+            var undone: [String?] = []
+            for _ in 0..<2 {
+                try await speak(rig)
+                rig.watcher?.deliver(
+                    try fixed(rig, to: "the Postgres server is down again today"))
+                #expect(await eventually { rig.notice?.caption == "Added to your dictionary" })
+                rig.coordinator.undoLastTake()
+                #expect(rig.vocabulary.vocabulary.words.isEmpty)
+                undone.append(rig.notice?.caption)
+                rig.preview.phase = .idle
+            }
+            #expect(
+                undone == [
+                    "Removed from your dictionary",
+                    "Removed. Undone twice, so it will not be learned again.",
+                ])
+            let pairs = try rig.store.neverLearnPairs().map { [$0.heard, $0.written] }
+            #expect(pairs == [["post grass", "postgres"]])
+            try await speak(rig)
+            let take = try #require(rig.watcher?.watched.last?.take)
+            rig.watcher?.deliver(try fixed(rig, to: "the Postgres server is down again today"))
+            #expect(await eventually { (try? rig.store.fixOutcomes(takes: [take]))?.count == 1 })
+            await rig.clock.advance(by: .milliseconds(300))
+            #expect(rig.vocabulary.vocabulary.words.isEmpty)
+            #expect(rig.notice == nil)
+        }
+    }
+
     /// Off, the watcher is stopped and no paste is watched; on again, the next paste starts a
     /// new one.
     @Test func turningLearningOffStopsTheWatcher() async throws {

@@ -28,10 +28,11 @@ final class FixLearning {
 
     /// A word learned from one change, with what its notice and its undo need.
     struct LearnedChange: Equatable {
-        /// What a change saved: a rule, by its spoken side as it was saved, or a dictionary word.
+        /// What a change saved: a rule, by its spoken side as it was saved, or a dictionary word,
+        /// with the words it was heard as when they were everyday words.
         enum Saved: Equatable {
             case rule(spoken: String)
-            case word(String)
+            case word(String, heard: String?)
         }
 
         let saved: Saved
@@ -411,7 +412,9 @@ final class FixLearning {
                         changed = true
                         added.append(
                             LearnedChange(
-                                saved: .word(word), pasted: candidate.pasted,
+                                saved: .word(
+                                    word, heard: cause == .commonHeard ? candidate.heard : nil),
+                                pasted: candidate.pasted,
                                 typed: candidate.typed,
                                 putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
                     }
@@ -586,15 +589,23 @@ final class FixLearning {
     private func undo(_ changes: [LearnedChange], takes: [UUID]) {
         guard let store else { return }
         var undone: [(rule: Replacement, restored: Replacement?, neverLearn: Bool)] = []
+        var wordNeverLearned = false
         for change in changes {
             do {
                 let spoken: String
                 switch change.saved {
                 case .rule(let rule):
                     spoken = rule
-                case .word(let word):
+                case .word(let word, heard: nil):
                     try store.removeWord(word)
                     logger.info("removed a dictionary word from its notice")
+                    continue
+                case .word(let word, let heard?):
+                    let neverLearn = try store.undoAddedWord(word, heard: heard)
+                    wordNeverLearned = wordNeverLearned || neverLearn
+                    logger.info(
+                        "removed a dictionary word from its notice\(neverLearn ? ", never learn" : "", privacy: .public)"
+                    )
                     continue
                 }
                 if case .undone(let rule, let restored, let neverLearn) = try store.undoLearned(
@@ -611,7 +622,7 @@ final class FixLearning {
         }
         vocabulary.reload()
         refreshReach()
-        if undone.contains(where: \.neverLearn) {
+        if wordNeverLearned || undone.contains(where: \.neverLearn) {
             present(.undoneTwice, takes: takes)
         } else if let first = changes.first, let back = undone.first(where: { $0.restored != nil }),
             let restored = back.restored
