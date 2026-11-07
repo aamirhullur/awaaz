@@ -161,6 +161,22 @@ private struct FakeSpellChecker: SpellChecking {
 
     // MARK: Heard side
 
+    @Test func aWordThatSoundsDifferentIsNotAdded() {
+        // A rewrite, not a mishearing: the typed word is nothing like what was heard.
+        #expect(
+            decide(
+                "tell a mirror the build is ready now", "tell Grafana the build is ready now")
+                != [.reject(.addWrittenAsWord("Grafana", because: .commonHeard))])
+        // A pair the person put on never learn is not added as a word either.
+        let never = FixKnowledge(
+            neverLearn: [NeverLearnPair(heard: "a mirror", written: "Amire", reason: .undoneTwice)])
+        #expect(
+            decide(
+                "tell a mirror the build is ready now", "tell Amire the build is ready now",
+                knowing: never)
+                != [.reject(.addWrittenAsWord("Amire", because: .commonHeard))])
+    }
+
     @Test(
         "a common heard word never becomes a rule",
         arguments: [

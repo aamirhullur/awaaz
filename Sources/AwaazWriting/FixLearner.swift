@@ -269,9 +269,16 @@ public struct FixLearner: Sendable {
         } else {
             // Adding the written word is the answer once. When it already is a dictionary word,
             // the matcher has had its chance and never rewrites common words ("Evan" for
-            // "ayvon"), so the fix counts toward a rule as other common heard words do.
+            // "ayvon"), so the fix counts toward a rule as other common heard words do. The
+            // word must sound like what was heard, at most one sound apart ("Abbas" for awaaz),
+            // and not be a typo: a dictionary word is kept wherever the engine writes it, so a
+            // stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
             if heardIsCommon, Self.worthAWord(writtenWords),
-                !Self.isDictionaryWord(written, knowing: knowledge)
+                !Self.isDictionaryWord(written, knowing: knowledge),
+                Self.soundAlike(heard, written) == true || Self.oneSoundApart(heard, written),
+                !isTypo(writtenWords, heard: heardWords, knowing: knowledge),
+                !knowledge.neverLearn.contains(where: { $0.matches(heard: heard, written: written) }
+                )
             {
                 return .reject(.addWrittenAsWord(written, because: .commonHeard))
             }

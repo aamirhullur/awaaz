@@ -226,15 +226,20 @@ import Testing
     }
 
     /// An everyday heard word never becomes a rule; the written word joins the dictionary as a
-    /// word, quietly.
+    /// word, and the pill says so with Undo, which takes it out again.
     @Test func aFixOfACommonWordAddsTheWrittenWord() async throws {
         try await withRig(takes: ["the post grass server is down again today"]) { rig in
             try await speak(rig)
             rig.watcher?.deliver(try fixed(rig, to: "the Postgres server is down again today"))
-            #expect(await eventually { rig.vocabulary.vocabulary.words == ["Postgres"] })
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.vocabulary.vocabulary.words == ["Postgres"])
             #expect(rig.records.isEmpty)
-            await rig.clock.advance(by: .milliseconds(300))
-            #expect(rig.notice == nil)
+            let notice = try #require(rig.notice)
+            #expect(notice.changes == [PreviewNotice.Change(old: "post grass", new: "Postgres")])
+            #expect(notice.caption == "Added to your dictionary")
+            rig.coordinator.undoLastTake()
+            #expect(rig.vocabulary.vocabulary.words.isEmpty)
+            #expect(rig.notice?.caption == "Removed from your dictionary")
         }
     }
 
