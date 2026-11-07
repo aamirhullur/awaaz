@@ -89,6 +89,11 @@ import Testing
         #expect(corrected("similar to the groc bot", screen: screen) == "similar to the Grok bot")
     }
 
+    @Test func aPossessiveNearMissKeepsItsEnding() {
+        let screen = "Like the Grok bot or Codex dots"
+        #expect(corrected("open groc's reply", screen: screen) == "open Grok's reply")
+    }
+
     @Test func aContractionIsNeverAScreenWord() {
         // Slack's board message names the Leads page.
         let screen = "across surfaces (Leads, Greenfield, People)\nopen the new Leads page"

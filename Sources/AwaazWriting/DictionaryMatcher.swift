@@ -12,7 +12,9 @@ import Foundation
 /// A wrong change is worse than a missed one. A near miss never replaces a run made only of common
 /// English words or one with a number in it, never adds or drops a digit, never reaches a
 /// dictionary word that is itself a common word, and needs four letters on both sides. A single
-/// common word is never recased, and text that already is a dictionary word stays.
+/// common word is never recased, and text that already is a dictionary word stays. A run's last
+/// word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's"
+/// becomes "Aedne's".
 ///
 /// Words found on screen when the take started (`ScreenWords`) count for that take only, and
 /// only as single words, apart from rejoining a split one ("open usage" for "openusage"). They,
@@ -160,7 +162,11 @@ public struct DictionaryMatcher: Sendable {
         for first in words.indices where first == 0 || !glued[first - 1] {
             var run = Run()
             for last in first..<min(first + Self.longestRun, words.count) {
-                if last > first, !Self.joins(tokens[words[last] - 1].text) { break }
+                if last > first,
+                    !Self.joins(tokens[words[last] - 1].text) || compared[last - 1].isPossessive
+                {
+                    break
+                }
                 run.append(compared[last])
                 if last < glued.count, glued[last] { continue }
                 let start = tokens[words[first]].text.startIndex
@@ -175,10 +181,17 @@ public struct DictionaryMatcher: Sendable {
                 else { continue }
                 let before = text[..<start].last { !$0.isWhitespace }
                 let startsSentence = before.map { ".!?\n".contains($0) } ?? true
+                let source = text[start..<end]
+                let ending = run.isPossessive ? source.suffix(2) : ""
                 matches += self.matches(
-                    for: run, source: text[start..<end], range: range,
+                    for: run, source: source.dropLast(ending.count), range: range,
                     startsSentence: startsSentence,
-                    followsName: Self.followsName(first, words: words, tokens: tokens))
+                    followsName: Self.followsName(first, words: words, tokens: tokens)
+                ).map {
+                    Match(
+                        term: $0.term, range: $0.range, replacement: $0.replacement + ending,
+                        distance: $0.distance)
+                }
             }
         }
         return splice(chosen(matches), into: tokens, words: words)
@@ -280,11 +293,8 @@ public struct DictionaryMatcher: Sendable {
         for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
         followsName: Bool
     ) -> [Match] {
-        // A heard apostrophe is a contraction or a possessive the engine heard, which the screen
-        // word would drop: "Let's" became "Leads" with a Leads page on screen (2026-11-04).
         guard !screenBySound.isEmpty, run.count == 1, !run.hasNumber,
-            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter),
-            !source.contains("'")
+            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter)
         else { return [] }
         let sound = PhoneticKey.of(run.joined)
         let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
@@ -469,13 +479,16 @@ public struct DictionaryMatcher: Sendable {
     /// One word of the text, as the matcher compares it; worked out once per word, not once
     /// per run it is in.
     private struct Word {
-        /// Lowercase, letters and digits only.
+        /// Lowercase, letters and digits only, without a possessive "'s".
         let letters: String
         let isNumber: Bool
         let isCommon: Bool
+        /// Ends in "'s", which the engine writes on the word it belongs to.
+        let isPossessive: Bool
 
         init(_ text: Substring) {
-            let lowered = text.lowercased()
+            isPossessive = text.count > 3 && text.lowercased().hasSuffix("'s")
+            let lowered = (isPossessive ? text.dropLast(2) : text).lowercased()
             letters = lowered.filter { $0.isLetter || $0.isNumber }
             isNumber = lowered.allSatisfy(\.isNumber)
             isCommon = CommonWords.contains(lowered)
@@ -490,9 +503,12 @@ public struct DictionaryMatcher: Sendable {
         var isAllCommon = true
         var isAllNumbers = true
         var hasNumber = false
+        /// The last word ends in "'s", which `joined` leaves out.
+        var isPossessive = false
 
         mutating func append(_ word: Word) {
             count += 1
+            isPossessive = word.isPossessive
             joined += word.letters
             isAllCommon = isAllCommon && word.isCommon
             isAllNumbers = isAllNumbers && word.isNumber

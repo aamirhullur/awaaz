@@ -32,6 +32,7 @@ import Testing
             ("a para keet model", "a Parakeet model"),
             ("Open the Claude MD file in T3 code", "Open the CLAUDE.md file in T3 Code"),
             ("then claude code, then claude", "then Claude Code, then claude"),
+            ("log into Edne's portal", "log into Aedne's portal"),
         ])
     func corrects(text: String, expected: String) {
         #expect(matcher.correct(text) == expected)
