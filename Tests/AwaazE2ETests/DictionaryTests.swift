@@ -134,6 +134,9 @@ extension E2E {
                 _ = try await Self.row(app, "word:Kubernetes")
                 #expect(try await Self.tab(app, "all") == "All, \(Self.allCount + 1)")
                 #expect(try await app.text(.id("page.subtitle")) == "\(Self.allCount + 1) words")
+                try await app.screenshot(
+                    "dictionary-added-word", window: try await app.mainWindow(),
+                    comparesWithReference: false)
             }
         }
 
