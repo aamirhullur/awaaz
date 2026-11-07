@@ -39,4 +39,5 @@ Each feature file starts with an H1 and one paragraph on what the person sees. T
 - [Takes](./takes.md): the history list by day, search, the open take, copy, delete and undo.
 - [Today](./today.md): the day's headline, numbers, trace, recent takes, Paste again, today's learned words.
 - [Privacy](./privacy.md): export everything to a folder, and delete everything.
+- [Fix learning](./fix-learning.md): Fix a word on a take in the app, and what can and cannot be proven live about learning from pasted text.
 - [Menu bar](./menu-bar.md): the status menu, pause and resume, copy the last take, Fix a Word, open Takes and Settings.
