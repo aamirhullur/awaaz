@@ -19,6 +19,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 - A word added to your dictionary from a fix now shows in the pill with Undo, as a learned rule does; before, it was added quietly and could keep a mishearing in every take after it. One fix adds a word only when it sounds like what was heard.
 - A fix you put on never learn is no longer learned anyway as a phrase with the word beside it, as "tell Amire" for "tell a mirror", once you made the same fix three times.
+- A fix with a digit in it, as "gpt4o", no longer adds the word to your dictionary when the pair is on never learn or the word looks like a typo.
 - Dictionary words and names on screen now fix a word with "'s" and keep it, so Edne's becomes Aedne's, and Let's no longer becomes Leads while a Leads page is on screen.
 - Waking the Mac from hibernate, as after the battery runs flat, no longer restarts Awaaz as if it had frozen.
 - When the English model fails to load, as it can while the Mac is busy, Awaaz tries again after 10 s and then 30 s, instead of waiting for your next take and turning it away while it loads.

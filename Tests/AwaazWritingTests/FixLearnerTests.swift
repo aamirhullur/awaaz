@@ -512,6 +512,26 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.reject(.addWrittenAsWord("Aedne", because: .digits))])
     }
 
+    @Test func aDigitFixOnNeverLearnOrATypoIsNotAdded() {
+        let never = FixKnowledge(neverLearn: [NeverLearnPair(heard: "8 now", written: "Aedne")])
+        #expect(
+            decide(
+                "I called 8 now about the claim today", "I called Aedne about the claim today",
+                knowing: never) == [.reject(.neverLearn)])
+        let written = FixKnowledge(
+            neverLearn: [NeverLearnPair(heard: "gpt for oh", written: "gpt4o")])
+        #expect(
+            decide(
+                "please switch the model over to gpt for oh for this run",
+                "please switch the model over to gpt4o for this run", knowing: written)
+                == [.reject(.neverLearn)])
+        #expect(
+            decide(
+                "I called 8 now about the claim today", "I called Aeden about the claim today",
+                spelling: FakeSpellChecker(misspelled: ["Aeden": ["Aedne", "Satan"]]))
+                == [.reject(.typo)])
+    }
+
     @Test func hinglishIsNeverLearned() {
         // A take heard in Hindi.
         #expect(
