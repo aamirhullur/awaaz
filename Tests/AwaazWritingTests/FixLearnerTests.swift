@@ -177,6 +177,20 @@ private struct FakeSpellChecker: SpellChecking {
                 != [.reject(.addWrittenAsWord("Amire", because: .commonHeard))])
     }
 
+    @Test func aPairOnNeverLearnIsNotLearnedAsAPhrase() {
+        let other = UUID()
+        let never = FixKnowledge(
+            neverLearn: [NeverLearnPair(heard: "a mirror", written: "Amire", reason: .undoneTwice)],
+            pending: [
+                Self.pending("tell a mirror", "tell Amire", take: other),
+                Self.pending("tell a mirror", "tell Amire", daysAgo: 2),
+            ])
+        #expect(
+            decide(
+                "tell a mirror the build is ready now", "tell Amire the build is ready now",
+                knowing: never) == [.reject(.neverLearn)])
+    }
+
     @Test(
         "a common heard word never becomes a rule",
         arguments: [
