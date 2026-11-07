@@ -59,6 +59,10 @@ final class PreviewModel {
     /// Whether the pointer is on the card now; the panel answers it. A notice's hold waits while
     /// it is.
     @ObservationIgnored var isPointerOnCard: () -> Bool = { false }
+    /// Says a state change to VoiceOver; the panel never takes focus. Tests listen in.
+    @ObservationIgnored var announce: @MainActor (String) -> Void = {
+        PreviewModel.postAnnouncement($0)
+    }
     @ObservationIgnored private var delayedShow: Task<Void, Never>?
     @ObservationIgnored private var hold: Task<Void, Never>?
     /// What the holds and the armed delay sleep on: real time in the app, a clock a test moves
@@ -159,7 +163,8 @@ final class PreviewModel {
     }
 
     private func phaseChanged(from previous: PreviewPhase) {
-        guard phase != previous else { return }
+        // A held outcome set again, a second Copied, starts its hold over and is said again.
+        guard phase != previous || phase.hold != nil else { return }
         hold?.cancel()
         hold = nil
         if phase != .idle {
@@ -255,7 +260,7 @@ final class PreviewModel {
     }
 
     /// The panel never takes focus, so VoiceOver hears state changes as announcements.
-    private func announce(_ text: String) {
+    private static func postAnnouncement(_ text: String) {
         NSAccessibility.post(
             element: NSApplication.shared,
             notification: .announcementRequested,
