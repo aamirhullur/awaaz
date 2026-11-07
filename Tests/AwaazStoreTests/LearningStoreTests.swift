@@ -186,21 +186,24 @@ import Testing
         }
     }
 
+    /// Its firings and reverts stay; where and from which take it was learned go, since the
+    /// person typed it now.
     @Test func editingALearnedRuleMakesItTypedAndKeepsItsHistory() throws {
         try withStore { store in
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "Aedne"), appName: "Slack",
-                takeID: Self.take, at: Self.day)
+                Replacement(spoken: "edne", written: "Aedne"), appBundleID: "com.tinyspeck.slack",
+                appName: "Slack", takeID: Self.take, at: Self.day)
             try store.recordFirings(spoken: ["edne"], at: Self.day)
             try store.recordRevert(spoken: "edne")
             let edited = Self.day.addingTimeInterval(60)
             try store.setReplacement(Replacement(spoken: "edne", written: "Aedne Inc"), at: edited)
+            let records = try store.replacementRecords()
             #expect(
-                try store.replacementRecords() == [
+                records == [
                     ReplacementRecord(
                         replacement: Replacement(spoken: "edne", written: "Aedne Inc"),
-                        origin: .typed, createdAt: edited, appName: "Slack", takeID: Self.take,
-                        firedCount: 1, lastFiredAt: Self.day, timesReverted: 1)
+                        origin: .typed, createdAt: edited, firedCount: 1, lastFiredAt: Self.day,
+                        timesReverted: 1)
                 ])
             #expect(try store.vocabulary().learned.isEmpty)
         }
