@@ -34,8 +34,9 @@ struct TakeLine: Equatable, Identifiable {
 
     /// The lines for a take whose text is `text`: what its fixes did, oldest first, then one per
     /// rule or dictionary word that changed it, weighed against the rules and words there are
-    /// now. A learned word the notice already said, and a rule removed for being changed back,
-    /// get no line of their own beyond the one saying so.
+    /// now. A learned rule the notice already said, and a rule removed for being changed back,
+    /// get no line of their own beyond the one saying so; an added word the notice said gets a
+    /// short line that keeps Always write.
     static func lines(
         text: String, changes: [DictionaryChange], outcomes: [FixOutcome],
         records: [ReplacementRecord], words: [String]
@@ -109,15 +110,18 @@ struct TakeLine: Equatable, Identifiable {
             guard words.contains(written),
                 !rules.contains(where: { $0.replacement.written == written })
             else { return nil }
+            let always = (
+                "Always write \(written)",
+                Action.setReplacement(Replacement(spoken: spoken, written: written))
+            )
+            // The notice said it was added; Always write is still only here.
+            if outcome.noticed { return ("\(written) is in your Dictionary as a word.", always) }
             let heard =
                 spoken.contains(" ")
                 ? "\(spoken) are everyday words" : "\(spoken) is an everyday word"
             return (
                 "You changed this to \(outcome.typed). \(heard), so awaaz will not change it everywhere. \(written) is in your Dictionary as a word.",
-                (
-                    "Always write \(written)",
-                    .setReplacement(Replacement(spoken: spoken, written: written))
-                )
+                always
             )
         case .everydayWords:
             return (

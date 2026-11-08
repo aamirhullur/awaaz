@@ -345,14 +345,19 @@ extension TakeStore {
         }
     }
 
-    /// Notes whether a notice said what the fixes to the takes `ids` taught: a learned word the
-    /// notice showed gets no line, and one whose notice never showed after all gets one.
+    /// Notes whether a notice said what the fixes to the takes `ids` taught: a learned rule or
+    /// added word the notice showed gets a shorter line or none, and one whose notice never
+    /// showed after all gets its full line.
     public func setFixOutcomesNoticed(_ noticed: Bool, takes ids: [UUID]) throws {
         try queue.write { db in
             for id in ids {
                 try db.execute(
-                    sql: "UPDATE fix_outcomes SET noticed = ? WHERE takeID = ? AND kind = ?",
-                    arguments: [noticed, id.uuidString, FixOutcome.Kind.learned.rawValue])
+                    sql:
+                        "UPDATE fix_outcomes SET noticed = ? WHERE takeID = ? AND kind IN (?, ?)",
+                    arguments: [
+                        noticed, id.uuidString, FixOutcome.Kind.learned.rawValue,
+                        FixOutcome.Kind.addedWord.rawValue,
+                    ])
             }
         }
     }
