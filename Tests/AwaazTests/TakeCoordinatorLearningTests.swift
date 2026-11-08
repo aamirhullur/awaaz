@@ -280,6 +280,49 @@ import Testing
         }
     }
 
+    /// A rule learned from common words with the word beside them, undone twice, is never
+    /// learned again: not the same phrase, and not the same change beside another word.
+    @Test func aPhraseUndoneTwiceIsNeverLearned() async throws {
+        let squash = ("you can squash march now", "you can squash merge now")
+        let please = ("please march it now", "please merge it now")
+        try await withRig(takes: [squash.0, squash.0, squash.0, please.0]) { rig in
+            /// Fixes from other takes, enough that this one is the fix made again and again.
+            func madeBefore(_ heard: String, _ written: String) throws {
+                for _ in 0..<20 {
+                    try rig.store.recordPendingFix(
+                        PendingFix(heard: heard, written: written, takeID: UUID()))
+                }
+            }
+            for _ in 0..<2 {
+                try madeBefore("squash march", "squash merge")
+                try await speak(rig)
+                rig.watcher?.deliver(try fixed(rig, to: squash.1))
+                #expect(await eventually { rig.records.count == 1 })
+                #expect(await eventually { rig.notice != nil })
+                rig.coordinator.undoLastTake()
+                #expect(rig.records.isEmpty)
+                rig.preview.phase = .idle
+            }
+            #expect(rig.notice == nil)
+            let pairs = try rig.store.neverLearnPairs().map { [$0.heard, $0.written] }
+            #expect(pairs == [["squash march", "squash merge"]])
+            let again = [
+                ("squash march", "squash merge", squash), ("please march", "please merge", please),
+            ]
+            for (heard, written, fix) in again {
+                try madeBefore(heard, written)
+                try await speak(rig)
+                rig.watcher?.deliver(try fixed(rig, to: fix.1))
+                _ = await eventually(timeout: .seconds(1)) {
+                    !rig.records.isEmpty || rig.notice != nil
+                }
+                await rig.clock.advance(by: .milliseconds(300))
+                #expect(rig.records.isEmpty)
+                #expect(rig.notice == nil)
+            }
+        }
+    }
+
     /// One word fixed twice in one edit is one word added: the pill says one word, and Undo
     /// takes it out once.
     @Test func theSameWordFixedTwiceInOneEditIsAddedOnce() async throws {
