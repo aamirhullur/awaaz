@@ -387,9 +387,9 @@ import Testing
             #expect(try store.fixOutcomes(takes: [other]) == [removed])
             #expect(try store.fixOutcomes(takes: []).isEmpty)
 
-            // Only a learned word is said by the notice.
+            // Only a learned rule or an added word is said by the notice.
             try store.setFixOutcomesNoticed(true, takes: [take.id, other])
-            #expect(try store.fixOutcomes(takes: [take.id]).map(\.noticed) == [true, false])
+            #expect(try store.fixOutcomes(takes: [take.id]).map(\.noticed) == [true, true])
             #expect(try store.fixOutcomes(takes: [other]).map(\.noticed) == [false])
             try store.setFixOutcomesNoticed(false, takes: [take.id])
             #expect(try store.fixOutcomes(takes: [take.id]).map(\.noticed) == [false, false])

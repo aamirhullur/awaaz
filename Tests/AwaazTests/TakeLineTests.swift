@@ -76,6 +76,16 @@ import Testing
             action: .setReplacement(Replacement(spoken: "Mark", written: "Marc")),
             underlines: [NSRange(location: 7, length: 4)])
         #expect(lines(text, outcomes: [word], words: ["Marc"]) == [expected])
+        // The notice already said it: the line keeps only what is new, and Always write.
+        var noticed = word
+        noticed.noticed = true
+        #expect(
+            lines(text, outcomes: [noticed], words: ["Marc"]) == [
+                TakeLine(
+                    id: 0, text: "Marc is in your Dictionary as a word.",
+                    actionTitle: expected.actionTitle, action: expected.action,
+                    underlines: expected.underlines)
+            ])
         // Always write made the rule, or the word was removed: no line.
         let rule = ReplacementRecord(
             replacement: Replacement(spoken: "mark", written: "Marc"), origin: .typed)
