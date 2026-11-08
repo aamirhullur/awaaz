@@ -162,6 +162,29 @@ import Testing
         }
     }
 
+    /// Undos count by the change: one phrase undone once and another with the same change
+    /// undone once is the change undone twice.
+    @Test func theSameChangeUndoneInTwoPhrasesIsNeverLearned() throws {
+        try withStore { store in
+            let squash = Replacement(spoken: "squash march", written: "squash merge")
+            let please = Replacement(spoken: "please march", written: "please merge")
+            try store.learnReplacement(squash)
+            #expect(
+                try store.undoLearned(spoken: "squash march", at: Self.day)
+                    == .undone(squash, restored: nil, neverLearn: false))
+            try store.learnReplacement(please)
+            #expect(
+                try store.undoLearned(spoken: "please march", at: Self.day)
+                    == .undone(please, restored: nil, neverLearn: true))
+            #expect(
+                try store.neverLearnPairs() == [
+                    NeverLearnPair(
+                        heard: "please march", written: "please merge", reason: .undoneTwice,
+                        at: Self.day)
+                ])
+        }
+    }
+
     @Test func undoNeverTouchesATypedRule() throws {
         try withStore { store in
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
