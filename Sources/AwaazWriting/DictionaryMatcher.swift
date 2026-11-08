@@ -14,7 +14,7 @@ import Foundation
 /// dictionary word that is itself a common word, and needs four letters on both sides. A single
 /// common word is never recased, and text that already is a dictionary word stays. A run's last
 /// word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's"
-/// becomes "Aedne's".
+/// becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen.
 ///
 /// Words found on screen when the take started (`ScreenWords`) count for that take only, and
 /// only as single words, apart from rejoining a split one ("open usage" for "openusage"). They,
@@ -293,8 +293,12 @@ public struct DictionaryMatcher: Sendable {
         for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
         followsName: Bool
     ) -> [Match] {
+        // A heard apostrophe left in `source` is a contraction the engine heard, which the screen
+        // word would drop: "Let's" became "Leads" with a Leads page on screen (2026-11-04), and
+        // "don't" "Dundee" with Dundee in the chat.
         guard !screenBySound.isEmpty, run.count == 1, !run.hasNumber,
-            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter)
+            run.joined.count >= Self.nearMissLetters, run.joined.allSatisfy(\.isLetter),
+            !source.contains("'")
         else { return [] }
         let sound = PhoneticKey.of(run.joined)
         let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
@@ -483,12 +487,15 @@ public struct DictionaryMatcher: Sendable {
         let letters: String
         let isNumber: Bool
         let isCommon: Bool
-        /// Ends in "'s", which the engine writes on the word it belongs to.
+        /// Ends in "'s", which the engine writes on the word it belongs to, and is no common
+        /// word: a common one is a contraction, as "what's" and "where's" are, or a word's
+        /// possessive the dictionary has no use for.
         let isPossessive: Bool
 
         init(_ text: Substring) {
-            isPossessive = text.count > 3 && text.lowercased().hasSuffix("'s")
-            let lowered = (isPossessive ? text.dropLast(2) : text).lowercased()
+            let whole = text.lowercased()
+            isPossessive = text.count > 3 && whole.hasSuffix("'s") && !CommonWords.contains(whole)
+            let lowered = isPossessive ? String(whole.dropLast(2)) : whole
             letters = lowered.filter { $0.isLetter || $0.isNumber }
             isNumber = lowered.allSatisfy(\.isNumber)
             isCommon = CommonWords.contains(lowered)

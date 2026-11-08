@@ -23,6 +23,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A fix you put on never learn is no longer learned anyway as a phrase with the word beside it, as "tell Amire" for "tell a mirror", once you made the same fix three times.
 - A fix with a digit in it, as "gpt4o", no longer adds the word to your dictionary when the pair is on never learn or the word looks like a typo.
 - Dictionary words and names on screen now fix a word with "'s" and keep it, so Edne's becomes Aedne's, and Let's no longer becomes Leads while a Leads page is on screen.
+- A contraction such as don't, we'll or what's no longer becomes a name on screen that sounds like it, as don't became Dundee while a chat named Dundee.
 - Waking the Mac from hibernate, as after the battery runs flat, no longer restarts Awaaz as if it had frozen.
 - When the English model fails to load, as it can while the Mac is busy, Awaaz tries again after 10 s and then 30 s, instead of waiting for your next take and turning it away while it loads.
 - A take started right as the English model finished loading could be refused as still preparing.

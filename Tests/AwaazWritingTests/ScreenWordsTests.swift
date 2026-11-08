@@ -103,6 +103,20 @@ import Testing
                 == "Let's message her about this")
     }
 
+    @Test(
+        "a contraction stays though a name on screen sounds like it",
+        arguments: [
+            ("I don't know yet", "ask Dundee about it, then ping Dundee"),
+            ("we'll see tomorrow", "ask Weil about it, then ping Weil"),
+            ("what's up", "ask Watt about it, then ping Watt"),
+            ("where's the doc", "ask Ware about it, then ping Ware"),
+            ("you're right", "ask Yure about it"),
+            ("we're done", "ask Wehr about it, then ping Wehr"),
+        ])
+    func aContractionStays(heard: String, screen: String) {
+        #expect(corrected(heard, screen: screen) == heard)
+    }
+
     @Test func aWordThatSoundsDifferentStays() {
         let screen = "I asked Claude to fix it, then Claude did"
         #expect(corrected("the crowd was loud", screen: screen) == "the crowd was loud")
