@@ -529,6 +529,39 @@ import Testing
         }
     }
 
+    /// After three notices in ten minutes a fourth word is added quietly, but a learned rule
+    /// still gets its notice.
+    @Test func aLearnedRuleIsAnnouncedAfterNoticesGoQuiet() async throws {
+        let words = [
+            ("this is thick enough for now", "this is theek enough for now", "theek"),
+            ("ping Rita about the release plan", "ping Ritha about the release plan", "Ritha"),
+            ("tell a mirror the build is ready now", "tell Amire the build is ready now", "Amire"),
+            (
+                "the post grass server is down again today",
+                "the Postgres server is down again today", "Postgres"
+            ),
+        ]
+        try await withRig(takes: words.map(\.0) + [Self.edne]) { rig in
+            for (index, (_, fixedText, word)) in words.enumerated() {
+                try await speak(rig)
+                rig.watcher?.deliver(try fixed(rig, to: fixedText))
+                #expect(await eventually { rig.vocabulary.vocabulary.words.contains(word) })
+                if index < FixLearning.noticesBeforeQuiet {
+                    #expect(await eventually { rig.notice?.changes.first?.new == word })
+                    rig.preview.phase = .idle
+                } else {
+                    await rig.clock.advance(by: .milliseconds(300))
+                    #expect(rig.notice == nil)
+                }
+            }
+            try await speak(rig)
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            #expect(await eventually { rig.records.count == 1 })
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+        }
+    }
+
     // MARK: The Takes line
 
     /// What a fix did is kept on its take: a word learned with a notice is noted as said, and
