@@ -151,27 +151,26 @@ extension TakeStore {
         }
     }
 
-    /// Counts one undo of a learned pair; the second adds it to never learn, and says so.
+    /// Counts one undo of a learned pair; the second undo of the same change, in this phrase or
+    /// another, adds the pair to never learn, and says so.
     private static func countUndo(
         heard: String, written: String, at date: Date, _ db: Database
     ) throws -> Bool {
-        let heard = Replacement.key(heard)
-        let written = Replacement.key(written)
+        let pair = NeverLearnPair(heard: heard, written: written, reason: .undoneTwice, at: date)
         try db.execute(
             sql: """
                 INSERT INTO learn_undos (heard, written, count) VALUES (?, ?, 1)
                 ON CONFLICT (heard, written) DO UPDATE SET count = count + 1
                 """,
-            arguments: [heard, written])
-        let undos =
-            try Int.fetchOne(
-                db, sql: "SELECT count FROM learn_undos WHERE heard = ? AND written = ?",
-                arguments: [heard, written]) ?? 0
+            arguments: [pair.heard, pair.written])
+        // Never learn matches the change alone, so undos count by it too: "squash march" to
+        // "squash merge" undone once and "please march" to "please merge" once is the same
+        // change undone twice.
+        let undos = try Row.fetchAll(db, sql: "SELECT heard, written, count FROM learn_undos")
+            .filter { pair.matches(heard: $0["heard"], written: $0["written"]) }
+            .reduce(0) { $0 + ($1["count"] as Int) }
         let neverLearn = undos >= 2
-        if neverLearn {
-            try insertNeverLearn(
-                NeverLearnPair(heard: heard, written: written, reason: .undoneTwice, at: date), db)
-        }
+        if neverLearn { try insertNeverLearn(pair, db) }
         try count(.undone, at: date, db)
         return neverLearn
     }

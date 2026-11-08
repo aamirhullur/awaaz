@@ -22,6 +22,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A word the pill said was added to your dictionary now gets a one-line note on its take in Takes, still with Always write, instead of the whole explanation again.
 - A fix you put on never learn is no longer learned anyway as a phrase with the word beside it, as "tell Amire" for "tell a mirror", once you made the same fix three times.
 - A phrase rule you undid twice, as "squash merge" for "squash march", is no longer learned again as the same change beside another word, as "please merge" for "please march".
+- Undoing the same change once in each of two phrases, as "squash merge" and then "please merge" for "march", now counts as undoing it twice, so it is never learned again; before, each phrase was counted on its own.
 - A fix with a digit in it, as "gpt4o", no longer adds the word to your dictionary when the pair is on never learn or the word looks like a typo.
 - A word with a digit in it, as "gpt4o", that you undo twice from the pill is now never added again by the same fix; before, its undos were not counted.
 - Dictionary words and names on screen now fix a word with "'s" and keep it, so Edne's becomes Aedne's, and Let's no longer becomes Leads while a Leads page is on screen.
