@@ -48,7 +48,8 @@ final class FixLearning {
     /// How long after its message was sent, in seconds, a notice may still show; after that its
     /// words are learned quietly.
     static let freshFor: TimeInterval = 10
-    /// After this many notices within `quietWindow` seconds, learning goes quiet.
+    /// After this many notices within `quietWindow` seconds, learning goes quiet for all but a
+    /// learned rule, which still counts toward it.
     static let noticesBeforeQuiet = 3
     static let quietWindow: TimeInterval = 10 * 60
     /// How many times the person may change a learned rule's output back before it is removed
@@ -88,13 +89,22 @@ final class FixLearning {
         /// Whether it carries the one-time lines.
         var firstEver = false
 
+        /// The words added, in the order they were said.
+        var words: [LearnedChange] {
+            takes.flatMap { added[$0] ?? [] }
+        }
+
+        /// Whether a fix in it learned a rule, which no other notice counts against.
+        var learnedARule: Bool {
+            words.contains {
+                if case .rule = $0.saved { true } else { false }
+            }
+        }
+
         /// The words added in the order they were said, or else the first take's rule in
         /// question. Dictionary words alone never hide a rule in question.
         var subject: Subject? {
-            let words = takes.flatMap { added[$0] ?? [] }
-            let learnedARule = words.contains {
-                if case .rule = $0.saved { true } else { false }
-            }
+            let words = words
             if !learnedARule, let misfire = takes.lazy.compactMap({ misfires[$0] }).first {
                 return .misfire(misfire)
             }
@@ -473,12 +483,12 @@ final class FixLearning {
     // MARK: The notice
 
     /// Waits for the pill: one notice per message, and none once three have shown in ten
-    /// minutes.
+    /// minutes, unless it learned a rule.
     private func queue(_ notice: Queued) {
         guard !noticed.contains(notice.message) else { return }
         let now = Date.now
         noticeTimes.removeAll { now.timeIntervalSince($0) > Self.quietWindow }
-        guard noticeTimes.count < Self.noticesBeforeQuiet else {
+        guard notice.learnedARule || noticeTimes.count < Self.noticesBeforeQuiet else {
             logger.info(
                 "message \(notice.message, privacy: .public) learned quietly: notices are quiet")
             return
