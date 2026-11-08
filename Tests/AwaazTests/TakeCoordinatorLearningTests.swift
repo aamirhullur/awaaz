@@ -244,14 +244,28 @@ import Testing
     }
 
     /// A word undone from its notice twice goes on never learn, as a rule undone twice does:
-    /// the same fix a third time adds nothing.
-    @Test func aWordUndoneTwiceIsNeverLearned() async throws {
-        try await withRig(takes: ["the post grass server is down again today"]) { rig in
+    /// the same fix a third time adds nothing. A word added for common heard words and one
+    /// added for a fix with digits are undone alike.
+    @Test(arguments: [
+        (
+            "the post grass server is down again today", "the Postgres server is down again today",
+            ["post grass", "postgres"]
+        ),
+        (
+            "please switch the model over to gpt for oh for this run",
+            "please switch the model over to gpt4o for this run", ["gpt for oh", "gpt4o"]
+        ),
+    ])
+    func aWordUndoneTwiceIsNeverLearned(
+        heard: String, written: String, pair: [String]
+    )
+        async throws
+    {
+        try await withRig(takes: [heard]) { rig in
             var undone: [String?] = []
             for _ in 0..<2 {
                 try await speak(rig)
-                rig.watcher?.deliver(
-                    try fixed(rig, to: "the Postgres server is down again today"))
+                rig.watcher?.deliver(try fixed(rig, to: written))
                 #expect(await eventually { rig.notice?.caption == "Added to your dictionary" })
                 rig.coordinator.undoLastTake()
                 #expect(rig.vocabulary.vocabulary.words.isEmpty)
@@ -264,10 +278,10 @@ import Testing
                     "Removed. Undone twice, so it will not be learned again.",
                 ])
             let pairs = try rig.store.neverLearnPairs().map { [$0.heard, $0.written] }
-            #expect(pairs == [["post grass", "postgres"]])
+            #expect(pairs == [pair])
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
-            rig.watcher?.deliver(try fixed(rig, to: "the Postgres server is down again today"))
+            rig.watcher?.deliver(try fixed(rig, to: written))
             // A pair on never learn leaves no trace to wait for, so a wrong add gets a second to
             // show up.
             _ = await eventually(timeout: .seconds(1)) {

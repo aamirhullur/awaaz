@@ -29,7 +29,7 @@ final class FixLearning {
     /// A word learned from one change, with what its notice and its undo need.
     struct LearnedChange: Equatable {
         /// What a change saved: a rule, by its spoken side as it was saved, or a dictionary word,
-        /// with the words it was heard as when they were everyday words.
+        /// with the words it was heard as when every pasted word went in as heard.
         enum Saved: Equatable {
             case rule(spoken: String)
             case word(String, heard: String?)
@@ -429,8 +429,7 @@ final class FixLearning {
                         changed = true
                         added.append(
                             LearnedChange(
-                                saved: .word(
-                                    word, heard: cause == .commonHeard ? candidate.heard : nil),
+                                saved: .word(word, heard: candidate.heard),
                                 pasted: candidate.pasted,
                                 typed: candidate.typed,
                                 putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
