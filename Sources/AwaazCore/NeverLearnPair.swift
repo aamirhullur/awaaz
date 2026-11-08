@@ -22,9 +22,31 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
         self.at = at
     }
 
-    /// Whether a candidate rule from `heard` to `written` is this pair.
+    /// Whether a candidate rule from `heard` to `written` is this pair, as the change alone: a
+    /// pair undone as the phrase "squash march" to "squash merge" is also "please march" to
+    /// "please merge", and a pair kept as the change is also the change in any phrase.
     public func matches(heard: String, written: String) -> Bool {
-        self.heard == Replacement.key(heard) && self.written == Replacement.key(written)
+        let pair = Self.change(self.heard, self.written)
+        let candidate = Self.change(Replacement.key(heard), Replacement.key(written))
+        return pair.heard == candidate.heard && pair.written == candidate.written
+    }
+
+    /// The words of two keyed sides that differ, without the words they share at either end.
+    private static func change(
+        _ heard: String, _ written: String
+    ) -> (heard: ArraySlice<Substring>, written: ArraySlice<Substring>) {
+        var heard = heard.split(separator: " ")[...]
+        var written = written.split(separator: " ")[...]
+        guard heard != written else { return (heard, written) }
+        while let first = heard.first, first == written.first {
+            heard.removeFirst()
+            written.removeFirst()
+        }
+        while let last = heard.last, last == written.last {
+            heard.removeLast()
+            written.removeLast()
+        }
+        return (heard, written)
     }
 
     private enum CodingKeys: String, CodingKey {

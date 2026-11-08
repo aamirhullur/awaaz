@@ -355,12 +355,7 @@ public struct FixLearner: Sendable {
         in fix: ObservedFix,
         knowing knowledge: FixKnowledge
     ) -> FixDecision {
-        // A phrase is checked as the change alone too: the pair on never learn is the change.
-        if Self.isNeverLearned(heard: heard, written: written, knowing: knowledge)
-            || repeated.map({
-                Self.isNeverLearned(heard: $0.spoken, written: $0.written, knowing: knowledge)
-            }) == true
-        {
+        if Self.isNeverLearned(heard: heard, written: written, knowing: knowledge) {
             return .reject(.neverLearn)
         }
         if let typed = knowledge.typed.first(where: { Replacement.key($0.spoken) == heard }) {
