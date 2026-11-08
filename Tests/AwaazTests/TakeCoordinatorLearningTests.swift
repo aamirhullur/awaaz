@@ -616,6 +616,12 @@ import Testing
             #expect(word.spoken == "post grass")
             #expect(word.written == "Postgres")
             #expect(word.range == 4..<14)
+            // The pill said it, so its line is the short one.
+            #expect(await eventually { rig.notice != nil })
+            #expect(
+                await eventually {
+                    (try? rig.store.fixOutcomes(takes: [first]))?.map(\.noticed) == [true]
+                })
             try await speak(rig)
             let second = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(try fixed(rig, to: "clear the cache before you deploy"))
