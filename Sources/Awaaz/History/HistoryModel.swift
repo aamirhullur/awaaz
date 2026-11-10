@@ -357,7 +357,8 @@ final class HistoryModel {
         selection = Set(removed.map(\.record.id))
     }
 
-    /// Removes every take in the store, text and audio, the ones older than the list included.
+    /// Removes every take in the store, text and audio, the ones older than the list included,
+    /// and the pending fixes made to them.
     func deleteAll() {
         guard let store else { return }
         do {
@@ -368,6 +369,8 @@ final class HistoryModel {
                 }
                 batch = try store.takes(limit: Self.limit)
             }
+            // A fix that was not yet enough to learn from holds words of a take too.
+            try store.clearPendingFixes()
             depth = nil
             hasOlder = false
             found = []
