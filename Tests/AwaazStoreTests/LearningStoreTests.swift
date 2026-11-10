@@ -340,6 +340,44 @@ import Testing
         }
     }
 
+    /// A pair taken off never learn starts over: its next single undo is one undo, not the
+    /// third.
+    @Test func aPairLetBackInStartsFromNoUndos() throws {
+        try withStore { store in
+            let rule = Replacement(spoken: "edne", written: "Aedne")
+            for _ in 0..<2 {
+                try store.learnReplacement(rule)
+                try store.undoLearned(spoken: "edne")
+            }
+            #expect(try store.neverLearnPairs().count == 1)
+            try store.removeNeverLearn(heard: "edne", written: "Aedne")
+            try store.learnReplacement(rule)
+            #expect(
+                try store.undoLearned(spoken: "edne")
+                    == .undone(rule, restored: nil, neverLearn: false))
+            #expect(try store.neverLearnPairs().isEmpty)
+        }
+    }
+
+    /// The same for a rule the person typed over the pair and later removed.
+    @Test func aTypedRuleForgetsThePairsUndos() throws {
+        try withStore { store in
+            let rule = Replacement(spoken: "edne", written: "Aedne")
+            for _ in 0..<2 {
+                try store.learnReplacement(rule)
+                try store.undoLearned(spoken: "edne")
+            }
+            try store.setReplacement(rule)
+            try store.removeReplacement(spoken: "edne")
+            #expect(try store.neverLearnPairs().isEmpty)
+            try store.learnReplacement(rule)
+            #expect(
+                try store.undoLearned(spoken: "edne")
+                    == .undone(rule, restored: nil, neverLearn: false))
+            #expect(try store.neverLearnPairs().isEmpty)
+        }
+    }
+
     @Test func pendingFixesRecordListAndExpire() throws {
         try withStore { store in
             let old = PendingFix(

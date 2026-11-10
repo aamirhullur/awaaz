@@ -226,12 +226,27 @@ extension TakeStore {
         try queue.write { db in try Self.insertNeverLearn(pair, db) }
     }
 
-    /// Lets a pair be learned again; one that is not there is not an error.
+    /// Lets a pair be learned again, its undos forgotten with it; one that is not there is not
+    /// an error.
     public func removeNeverLearn(heard: String, written: String) throws {
         try queue.write { db in
             try db.execute(
                 sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
                 arguments: [Replacement.key(heard), Replacement.key(written)])
+            try Self.forgetUndos(heard: heard, written: written, db)
+        }
+    }
+
+    /// Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo`
+    /// sums them: a pair let back in starts from no undos, or its next single undo would be
+    /// counted as the third and put it straight back on never learn.
+    static func forgetUndos(heard: String, written: String, _ db: Database) throws {
+        let pair = NeverLearnPair(heard: heard, written: written)
+        for row in try Row.fetchAll(db, sql: "SELECT heard, written FROM learn_undos")
+        where pair.matches(heard: row["heard"], written: row["written"]) {
+            try db.execute(
+                sql: "DELETE FROM learn_undos WHERE heard = ? AND written = ?",
+                arguments: [row["heard"] as String, row["written"] as String])
         }
     }
 

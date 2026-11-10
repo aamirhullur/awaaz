@@ -93,6 +93,7 @@ extension TakeStore {
             try db.execute(
                 sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
                 arguments: [key, Replacement.key(replacement.written)])
+            try Self.forgetUndos(heard: key, written: replacement.written, db)
         }
     }
 
