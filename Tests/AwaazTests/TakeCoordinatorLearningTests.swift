@@ -807,6 +807,26 @@ import Testing
         }
     }
 
+    /// A typed rule is given to the matcher too: when the matcher writes its word first, the
+    /// rule still counts as fired.
+    @Test func aTypedRuleTheMatcherWroteForCountsAFiring() async throws {
+        try await withRig(
+            takes: ["deploy it to zersell today"],
+            setUp: { store in
+                try store.setReplacement(Replacement(spoken: "zersell", written: "Zercel"))
+            }
+        ) { rig in
+            #expect(
+                await eventually {
+                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+                        .isEmpty
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "deploy it to Zercel today ")
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+        }
+    }
+
     /// A stored take keeps what the dictionary changed in it, for the line that traces a word
     /// to its rule.
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {

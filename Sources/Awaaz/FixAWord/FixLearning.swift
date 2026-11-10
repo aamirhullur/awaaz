@@ -244,24 +244,25 @@ final class FixLearning {
         startWatcher().watch(receipt, take: id)
     }
 
-    /// Counts a firing of every rule that changed a stored take's text, a learned rule whose
-    /// word the matcher wrote for it included.
+    /// Counts a firing of every rule that changed a stored take's text, a rule whose word the
+    /// matcher wrote for it included.
     func recordFirings(in shaped: ShapedText) {
         guard let store else { return }
         var spoken: [String] = []
-        let learnedRules = vocabulary.vocabulary.learnedReplacements
+        // The rules the matcher was given, typed ones too, so any of them it wrote counts.
+        let matcherRules = matcherReplacements(vocabulary.vocabulary)
         for span in shaped.spans {
             let fired: String?
             switch span.origin {
             case .replacement(let rule):
                 fired = rule.spoken
             case .matcher(let term):
-                // A learned rule's two sides sound alike, so the matcher, which runs first and
-                // knows the written side, usually writes the word before the rule can: that is
-                // the rule firing all the same.
+                // A rule whose two sides sound alike, as a learned rule's always do, usually has
+                // its word written by the matcher, which runs first and knows the written side,
+                // before the rule can: that is the rule firing all the same.
                 let heard = Replacement.key(shaped.heardText(in: span.heardRange))
                 fired =
-                    learnedRules.first {
+                    matcherRules.first {
                         $0.written == term && Replacement.key($0.spoken) == heard
                     }?.spoken
             case .heard, .snippet, .command:

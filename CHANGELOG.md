@@ -24,7 +24,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - Paste again no longer hides the pill of a take you started while the app was coming back to the front.
 - Changing a learned word back in two places in one message now counts once; before, that one message removed the rule as if it had been changed back in two takes.
 - A pair you take off Never learn, or type a rule for yourself, starts over: undoing it once no longer puts it straight back on Never learn.
-- The Dictionary's count of how often a learned rule fired now includes the takes where the dictionary matcher wrote its word first, which is most of them.
+- The Dictionary's count of how often a rule fired, learned or typed, now includes the takes where the dictionary matcher wrote its word first, which for a learned rule is most of them.
 - Fixes that were not yet enough to learn from are now dropped once they are too old to count, and Delete All in Privacy removes them with the takes.
 - Undoing a take's deletion now brings back the line under it that says what its fix did, with its Undo or Add it back.
 - A dictionary word at the start of a new line now gets its capital, as it does after a full stop.
