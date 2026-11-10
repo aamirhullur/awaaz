@@ -107,6 +107,20 @@ import Testing
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
     }
 
+    /// The key went down with Notes in front and came up in another app's field: the receipt
+    /// is that app's, or undo refuses in the app that holds the text.
+    @Test func theReceiptNamesTheAppInFrontAtThePaste() async throws {
+        try await withRig { rig in
+            rig.focus.now = FocusSnapshot(
+                pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
+            await take(rig)
+            #expect(rig.pastes.strokes == 1)
+            let receipt = try #require(try rig.store.takes(limit: 1).first?.receipt)
+            #expect(receipt.bundleID == Self.app.bundleID)
+            #expect(receipt.appName == Self.app.name)
+        }
+    }
+
     @Test func aTakeLandsInTheFieldUnderThePointer() async throws {
         try await withRig { rig in
             rig.landing.pointed = Self.field

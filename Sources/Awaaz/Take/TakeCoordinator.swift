@@ -1547,6 +1547,12 @@ final class TakeCoordinator {
         case .paste:
             var refreshed = context
             refreshed.focus = now
+            // The person may have clicked into another app while holding the key: the receipt
+            // names the app the text goes to, which undo and the field watcher check against.
+            if let front {
+                refreshed.appBundleID = front.bundleID
+                refreshed.appName = front.name
+            }
             do {
                 let pasted = PastedText.of(
                     text, mode: sessions[id]?.mode ?? .dictate, around: focus.surroundings())
