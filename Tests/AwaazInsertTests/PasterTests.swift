@@ -149,6 +149,17 @@ import Testing
         #expect(log.actions == [.snapshot])
     }
 
+    @Test func aRejectedWriteLeavesThePreviousContentsOnThePasteboard() throws {
+        let pasteboard = FakePasteboard(contents: previous, changeCount: 5, log: log)
+        let events = FakeKeyEvents(log: log)
+        pasteboard.rejectNextWrite()
+        #expect(throws: PasteFailure.pasteboardRejected(itemCount: 1)) {
+            try paster(pasteboard, events).paste("hello", context: context)
+        }
+        #expect(pasteboard.current == previous)
+        #expect(log.actions == [.snapshot, .write(previous)])
+    }
+
     @Test func copyLeavesMarkedTextWithoutAKeyStrokeOrARestore() async throws {
         let pasteboard = FakePasteboard(contents: previous, changeCount: 5, log: log)
         let events = FakeKeyEvents(log: log)

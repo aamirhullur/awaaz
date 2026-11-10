@@ -37,7 +37,14 @@ public struct Paster: Sendable {
         let interval = Log.takes.beginInterval("insert")
         defer { Log.takes.endInterval("insert", interval) }
         let previous = pasteboard.contents().restorable
-        let written = try pasteboard.write(.text(text))
+        let written: Int
+        do {
+            written = try pasteboard.write(.text(text))
+        } catch {
+            // A rejected write has already cleared the pasteboard: put back what was there.
+            _ = try? pasteboard.write(previous)
+            throw error
+        }
         writes?.awaazWillWrite(pid: context.focus?.pid)
         try events.post(.commandV)
         let insertedAt = Date.now
