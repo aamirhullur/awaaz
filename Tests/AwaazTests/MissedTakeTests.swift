@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazHotkey
 import AwaazInsert
 import AwaazStore
 import Foundation
@@ -257,6 +258,21 @@ import Testing
         }
     }
 
+    /// A press while the focus was coming back: the copy still happens, the pill stays the
+    /// new take's.
+    @Test func aTakeStartedWhileTheFocusReturnedKeepsThePill() async throws {
+        try await withRig { rig in
+            let take = Self.record()
+            try rig.store.save(take, audioData: nil)
+            rig.focusReturn.meanwhile = { rig.coordinator.hotkeyEvent(.down) }
+            let outcome = await rig.coordinator.pasteAgain(take: take.id)
+            #expect(outcome == .copied(focusReturned: true))
+            #expect(rig.pastes.texts == ["Hello, world."])
+            #expect(rig.preview.phase != .clipboardFallback)
+            rig.coordinator.hotkeyEvent(.escape)
+        }
+    }
+
     @Test func anUnknownTakeFails() async throws {
         try await withRig { rig in
             let outcome = await rig.coordinator.pasteAgain(take: UUID())
@@ -270,6 +286,8 @@ import Testing
 final class FakeFocusReturn: FocusReturning {
     private let returns: Bool
     private let count = Mutex(0)
+    /// Runs while the focus is on its way back, as a hotkey press in that wait would.
+    var meanwhile: () -> Void = {}
 
     init(returns: Bool) {
         self.returns = returns
@@ -279,6 +297,7 @@ final class FakeFocusReturn: FocusReturning {
 
     func returnFocus() async -> Bool {
         count.withLock { $0 += 1 }
+        meanwhile()
         return returns
     }
 }
