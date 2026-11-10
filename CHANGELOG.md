@@ -26,6 +26,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - The Dictionary's count of how often a learned rule fired now includes the takes where the dictionary matcher wrote its word first, which is most of them.
 - Fixes that were not yet enough to learn from are now dropped once they are too old to count, and Delete All in Privacy removes them with the takes.
 - Undoing a take's deletion now brings back the line under it that says what its fix did, with its Undo or Add it back.
+- A dictionary word at the start of a new line now gets its capital, as it does after a full stop.
 - A word added to your dictionary from a fix now shows in the pill with Undo, as a learned rule does; before, it was added quietly and could keep a mishearing in every take after it. One fix adds a word only when it sounds like what was heard. Undo it twice and the same fix never adds it again, as with a learned rule.
 - A learned rule now gets its notice in the pill even after three other notices in ten minutes; before, three words added to your dictionary left the next rule learned quietly.
 - A word the pill said was added to your dictionary now gets a one-line note on its take in Takes, still with Always write, instead of the whole explanation again.
