@@ -327,8 +327,9 @@ final class HistoryModel {
             for id in ids {
                 guard let record = try store.take(id: id) else { continue }
                 let audio = record.audioPath == nil ? nil : try store.audio(for: id)
+                let outcomes = try store.fixOutcomes(takes: [id])
                 try store.delete(id: id)
-                removed.append(RemovedTake(record: record, audio: audio))
+                removed.append(RemovedTake(record: record, audio: audio, outcomes: outcomes))
             }
             error = nil
         } catch {
@@ -339,7 +340,8 @@ final class HistoryModel {
         return removed
     }
 
-    /// Puts deleted takes back, audio included, sealed straight from memory, and selects them,
+    /// Puts deleted takes back, audio and what their fixes did included, sealed straight from
+    /// memory, and selects them,
     /// so the detail shows a restored take again.
     func restore(_ removed: [RemovedTake]) {
         guard let store else { return }
@@ -348,6 +350,10 @@ final class HistoryModel {
                 var record = take.record
                 record.audioPath = nil
                 try store.save(record, audioData: take.audio)
+                // The line under the take, and its Undo or Add it back, come back with it.
+                for outcome in take.outcomes {
+                    try store.recordFixOutcome(outcome)
+                }
             }
             error = nil
         } catch {

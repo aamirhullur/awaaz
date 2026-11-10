@@ -160,6 +160,28 @@ import Testing
             #expect(history.filteredRows.map(\.id) == [take.id])
         }
     }
+
+    /// A deleted take's fixes go from the store with it, and come back with it.
+    @Test func undoingADeleteRestoresWhatTheTakesFixesDid() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 3000, rawText: "log into etme",
+                finalText: "log into Etme", mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: nil)
+            let outcome = FixOutcome(
+                takeID: take.id, kind: .learned, pasted: "Etme", typed: "Aetme", spoken: "etme",
+                written: "Aetme", range: 9..<13, noticed: true,
+                at: Date(timeIntervalSinceReferenceDate: 800_000_000))
+            try store.recordFixOutcome(outcome)
+            history.reload()
+            let removed = history.delete(ids: [take.id])
+            #expect(try store.fixOutcomes(takes: [take.id]).isEmpty)
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(try store.fixOutcomes(takes: [take.id]) == [outcome])
+        }
+    }
+
     @Test func deleteAllDropsThePendingFixes() throws {
         try withHistory { history, store in
             try save(2, endingAt: .now, in: store)
