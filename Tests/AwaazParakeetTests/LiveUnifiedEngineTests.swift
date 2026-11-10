@@ -68,7 +68,7 @@ private final class HeldEncoder: WindowEncoding {
     private func vocab() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-vocab-\(UUID().uuidString).json")
-        try Data(#"{"0": "▁a"}"#.utf8).write(to: url)
+        try Data(#"{"0": "a"}"#.utf8).write(to: url)
         return url
     }
 
