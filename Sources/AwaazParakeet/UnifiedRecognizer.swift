@@ -336,17 +336,18 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     public func feed(_ buffer: CapturedBuffer) async {
-        guard var current = session else { return }
-        let manager = current.engine
+        guard let manager = session?.engine else { return }
         let pcm = buffer.buffer
         guard let channel = pcm.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
-        current.samples.append(contentsOf: chunk)
-        if current.audioZero == nil {
-            current.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
+        // Through the session itself: appending to a copy of it copies the whole take's samples
+        // for every buffer, 4 ms each ten minutes into a locked take.
+        session?.samples.append(contentsOf: chunk)
+        if session?.audioZero == nil {
+            session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
         }
-        let previous = current.work
-        current.work = Task {
+        let previous = session?.work
+        session?.work = Task {
             try await previous?.value
             guard let audio = Self.buffer(of: chunk) else { return }
             try await manager.appendAudio(audio)
@@ -359,7 +360,6 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 confidence: peeked.confidence,
                 words: spoken.map(\.startTime) + peeked.wordStarts)
         }
-        session = current
         if session?.rolling != nil {
             checkForCut()
         }
