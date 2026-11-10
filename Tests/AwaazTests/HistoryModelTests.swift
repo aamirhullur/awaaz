@@ -160,4 +160,16 @@ import Testing
             #expect(history.filteredRows.map(\.id) == [take.id])
         }
     }
+    @Test func deleteAllDropsThePendingFixes() throws {
+        try withHistory { history, store in
+            try save(2, endingAt: .now, in: store)
+            try store.recordPendingFix(
+                PendingFix(heard: "edne", written: "Aedne", takeID: UUID()))
+            history.reload()
+            history.deleteAll()
+            #expect(history.error == nil)
+            #expect(try store.takes(limit: 10).isEmpty)
+            #expect(try store.pendingFixes().isEmpty)
+        }
+    }
 }

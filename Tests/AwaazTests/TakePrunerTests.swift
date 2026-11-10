@@ -58,6 +58,24 @@ import Testing
         }
     }
 
+    /// Pending fixes older than the learner counts go with a prune, whatever the setting.
+    @Test(arguments: [TakeRetention.forever, .sevenDays])
+    func aPruneDropsThePendingFixesTooOldToCount(retention: TakeRetention) async throws {
+        try await withPruner { pruner, store, _ in
+            let old = PendingFix(
+                heard: "edne", written: "Aedne", takeID: UUID(),
+                at: Self.now.addingTimeInterval(-31 * 86_400))
+            let recent = PendingFix(
+                heard: "post grass", written: "Postgres", takeID: UUID(),
+                at: Self.now.addingTimeInterval(-29 * 86_400))
+            try? store.recordPendingFix(old)
+            try? store.recordPendingFix(recent)
+            pruner.retention = retention
+            pruner.prune()
+            #expect(await eventually { (try? store.pendingFixes()) == [recent] })
+        }
+    }
+
     @Test func dontKeepLeavesTheTakeStoredLastUntilQuit() async throws {
         try await withPruner { pruner, store, takes in
             pruner.retention = .dontKeep

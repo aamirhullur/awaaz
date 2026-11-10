@@ -378,6 +378,17 @@ import Testing
         }
     }
 
+    @Test func clearingPendingFixesLeavesNone() throws {
+        try withStore { store in
+            for heard in ["edne", "post grass"] {
+                try store.recordPendingFix(
+                    PendingFix(heard: heard, written: "Aedne", takeID: UUID(), at: Self.day))
+            }
+            try store.clearPendingFixes()
+            #expect(try store.pendingFixes().isEmpty)
+        }
+    }
+
     @Test func pendingFixesRecordListAndExpire() throws {
         try withStore { store in
             let old = PendingFix(
