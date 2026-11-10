@@ -14,6 +14,11 @@ actor RoutedRecognizer: SpeechRecognizing {
     private var active: (any SpeechRecognizing)?
     /// The engine that heard the last finished take.
     private var finished: (any SpeechRecognizing)?
+    /// The engine whose finish is still in flight, and which finish it is: a take the
+    /// coordinator gives up on is cancelled there, or the engine keeps its session open and
+    /// refuses the next take.
+    private var finishing: (turn: Int, engine: any SpeechRecognizing)?
+    private var finishes = 0
 
     init(apple: any SpeechRecognizing, unified: (any SpeechRecognizing)?) {
         self.apple = apple
@@ -54,6 +59,12 @@ actor RoutedRecognizer: SpeechRecognizing {
         guard let active else { throw RecognitionError.notStarted }
         self.active = nil
         finished = active
+        finishes += 1
+        let turn = finishes
+        finishing = (turn, active)
+        defer {
+            if finishing?.turn == turn { finishing = nil }
+        }
         return try await active.finish()
     }
 
@@ -62,8 +73,9 @@ actor RoutedRecognizer: SpeechRecognizing {
     }
 
     func cancel() async {
-        let active = active
-        self.active = nil
-        await active?.cancel()
+        let target = active ?? finishing?.engine
+        active = nil
+        finishing = nil
+        await target?.cancel()
     }
 }
