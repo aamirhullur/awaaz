@@ -364,6 +364,8 @@ final class FixLearning {
         var changed = false
         // The model reloads only after the loop, so a word fixed twice in one edit is added once.
         var words = Set(vocabulary.vocabulary.words)
+        // The spoken sides of the rules this edit changed back.
+        var reverted: Set<String> = []
         var outcomes = 0
         for candidate in candidates {
             log(candidate, of: fix)
@@ -406,7 +408,11 @@ final class FixLearning {
                     // says so, as it did when they never taught.
                     if reason == .needsRepeatedFix { try keep(.everydayWords) }
                 case .misfire(let misfire, _):
-                    guard let record = try Self.record(of: misfire, in: store) else { break }
+                    // One edit that changes a rule's words back in two places is one revert:
+                    // counted twice, a single take removed the rule.
+                    guard let record = try Self.record(of: misfire, in: store),
+                        reverted.insert(record.replacement.spoken).inserted
+                    else { break }
                     let reverts = try store.recordRevert(spoken: record.replacement.spoken)
                     if record.origin == .learned, reverts >= Self.revertsBeforeRemoval {
                         try store.removeReplacement(
