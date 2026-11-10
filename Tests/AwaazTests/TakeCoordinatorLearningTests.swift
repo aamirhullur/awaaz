@@ -761,6 +761,30 @@ import Testing
         }
     }
 
+    /// One edit that changes a rule's words back in two places is one revert, so a rule never
+    /// changed back before is still there after it.
+    @Test func aRuleChangedBackTwiceInOneEditCountsOneRevert() async throws {
+        let heard = "log into Etme and then ask Etme about the claim"
+        try await withRig(
+            takes: [heard],
+            setUp: { store in
+                try store.learnReplacement(
+                    Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
+            }
+        ) { rig in
+            try await speak(rig)
+            #expect(
+                rig.pastes.texts.last == "log into Aetme and then ask Aetme about the claim ")
+            let take = try #require(rig.watcher?.watched.last?.take)
+            rig.watcher?.deliver(try fixed(rig, to: heard))
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.records.map(\.replacement.spoken) == ["etme"])
+            #expect(rig.records.first?.timesReverted == 1)
+            #expect(try rig.store.fixOutcomes(takes: [take]).isEmpty)
+            #expect(rig.notice?.question == "Your dictionary wrote Aetme. Remove that rule?")
+        }
+    }
+
     /// A stored take keeps what the dictionary changed in it, for the line that traces a word
     /// to its rule.
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {
