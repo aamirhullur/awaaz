@@ -677,7 +677,8 @@ final class TakeCoordinator {
             return .failed("The text could not be copied")
         }
         let outcome = PasteAgainOutcome.copied(focusReturned: focusReturned)
-        if let pill = outcome.pill {
+        // A take that started while the focus came back owns the pill.
+        if sessions.isEmpty, let pill = outcome.pill {
             preview.showAlone(pill)
         }
         return outcome

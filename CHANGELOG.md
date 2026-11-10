@@ -20,6 +20,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A locked take could keep recording with the hotkey and Escape both ignored, after a take cancelled itself just as the next one locked, or after the hotkey was changed during the take. A locked take now keeps its lock through both: the next press stops it and Escape cancels it.
 - Text pasted into an app you clicked into while holding the key is now recorded against that app, so Undo Last Take works there; before, it was refused because the take was recorded against the app the key went down in.
 - A paste the clipboard refused no longer leaves your clipboard empty: what was on it is put back.
+- Paste again no longer hides the pill of a take you started while the app was coming back to the front.
 - A word added to your dictionary from a fix now shows in the pill with Undo, as a learned rule does; before, it was added quietly and could keep a mishearing in every take after it. One fix adds a word only when it sounds like what was heard. Undo it twice and the same fix never adds it again, as with a learned rule.
 - A learned rule now gets its notice in the pill even after three other notices in ten minutes; before, three words added to your dictionary left the next rule learned quietly.
 - A word the pill said was added to your dictionary now gets a one-line note on its take in Takes, still with Always write, instead of the whole explanation again.
