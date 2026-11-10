@@ -28,6 +28,7 @@ import Testing
             TakeCoordinator.quietLiveBudget, TakeCoordinator.liveBudget, TakeCoordinator.liveLimit
         ),
         releaseDeadline: Duration = TakeCoordinator.stuckAfter,
+        routed: Bool = false,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -41,7 +42,9 @@ import Testing
         // Never the Mac's own audio: muting is on by default.
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = capture
-        parts.recognizer = recognizer
+        // Behind the router the app uses, which has its own idea of the engine in use.
+        parts.recognizer =
+            routed ? RoutedRecognizer(apple: recognizer, unified: nil) : recognizer
         parts.focus = FakeFocus()
         parts.accessibility = FakeAccessibility()
         parts.pasteboard = QuietPasteboard()
@@ -163,6 +166,33 @@ import Testing
             try await Task.sleep(for: .milliseconds(500))
             #expect(rig.recognizer.violations.isEmpty)
             // Well inside the stuck finish's 30 s, so a take waiting for that finish fails here.
+            #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
+            let newest = try rig.store.takes(limit: 1).first
+            #expect(newest?.finalText.contains("hello") == true)
+            #expect(rig.recognizer.violations.isEmpty)
+        }
+    }
+
+    /// The same through the router: the abandoned finish's engine must still hear the cancel.
+    @Test func aPressRightAfterAQuietTapRecordsBehindTheRouter() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
+        try await withRig(
+            recognizer: recognizer, capture: FakeCapture(amplitude: 0.001), routed: true
+        ) { rig in
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(
+                await rig.clock.run(
+                    budget: TakeCoordinator.quietLiveBudget + .seconds(1),
+                    stepping: .milliseconds(100)
+                ) { !rig.coordinator.hasTakeInFlight })
+            rig.coordinator.hotkeyEvent(.down)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(rig.recognizer.violations.isEmpty)
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
