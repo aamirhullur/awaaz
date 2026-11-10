@@ -315,9 +315,15 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
         var changeCount = 0
         var texts: [String] = []
         var strokes = 0
+        var rejectsNextWrite = false
     }
 
     private let state = Mutex(State())
+
+    /// Refuses the next write as a full pasteboard does, clearing it first.
+    func rejectNextWrite() {
+        state.withLock { $0.rejectsNextWrite = true }
+    }
 
     /// The texts written to the pasteboard, oldest first.
     var texts: [String] { state.withLock { $0.texts } }
@@ -329,7 +335,13 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
     func contents() -> PasteboardContents { state.withLock { $0.contents } }
 
     func write(_ contents: PasteboardContents) throws -> Int {
-        state.withLock { state in
+        try state.withLock { state in
+            if state.rejectsNextWrite {
+                state.rejectsNextWrite = false
+                state.contents = PasteboardContents(items: [])
+                state.changeCount += 1
+                throw PasteFailure.pasteboardRejected(itemCount: contents.items.count)
+            }
             state.contents = contents
             state.changeCount += 1
             if let data = contents.items.first?[PasteboardContents.stringType] {

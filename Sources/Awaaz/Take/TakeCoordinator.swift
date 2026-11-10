@@ -646,6 +646,12 @@ final class TakeCoordinator {
                 }
                 history.reload()
                 outcome = .pasted
+            } catch PasteFailure.pasteboardRejected {
+                // The paster put the old clipboard back: a copy now would clear it again.
+                logger.error(
+                    "take \(id, privacy: .public) paste again failed, the pasteboard refused the text"
+                )
+                return .failed(PreviewPhase.notCopiedCaption)
             } catch {
                 logger.error("take \(id, privacy: .public) paste again failed: \(error)")
                 return pasteAgainCopy(text, take: id, focusReturned: true)
@@ -674,7 +680,7 @@ final class TakeCoordinator {
             try paster.copy(text)
         } catch {
             logger.error("take \(id, privacy: .public) paste again copy failed: \(error)")
-            return .failed("The text could not be copied")
+            return .failed(PreviewPhase.notCopiedCaption)
         }
         let outcome = PasteAgainOutcome.copied(focusReturned: focusReturned)
         // A take that started while the focus came back owns the pill.
@@ -1576,6 +1582,13 @@ final class TakeCoordinator {
                 logger.info("take \(id, privacy: .public) inserted \(text.count) characters")
                 logRelease("pasted", take: id)
                 handle(.inserted(receipt), take: id)
+                return
+            } catch PasteFailure.pasteboardRejected {
+                // The paster put the old clipboard back, so the text is not on it.
+                logger.error(
+                    "take \(id, privacy: .public) paste failed, the pasteboard refused the text")
+                sessions[id]?.delivery = .rejected
+                handle(.inserted(nil), take: id)
                 return
             } catch {
                 logger.error(
