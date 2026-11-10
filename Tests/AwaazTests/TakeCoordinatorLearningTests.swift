@@ -785,6 +785,28 @@ import Testing
         }
     }
 
+    /// A learned rule whose word the matcher wrote first, as it does for most of them, still
+    /// counts as fired.
+    @Test func aLearnedRuleTheMatcherWroteForCountsAFiring() async throws {
+        try await withRig(
+            takes: ["deploy it to versell today"],
+            setUp: { store in
+                try store.learnReplacement(
+                    Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
+            }
+        ) { rig in
+            // The learned rules the matcher may use are read off the main actor.
+            #expect(
+                await eventually {
+                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+                        .isEmpty
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+        }
+    }
+
     /// A stored take keeps what the dictionary changed in it, for the line that traces a word
     /// to its rule.
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {
