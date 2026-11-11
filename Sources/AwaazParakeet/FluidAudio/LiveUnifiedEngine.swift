@@ -84,6 +84,8 @@ actor LiveUnifiedEngine {
     /// Awaaz: whether the windows run without a decoder, as only the test engine's do; the
     /// loaded engine refuses to run them until its decoder is there.
     private let encoderOnly: Bool
+    /// Awaaz: runs as each reset begins, in tests only: they count resets and hold one.
+    private let onReset: (@Sendable () async -> Void)?
 
     // Awaaz: no vocabulary boosting, so none of its retained audio, timings or rescored text.
 
@@ -99,15 +101,21 @@ actor LiveUnifiedEngine {
         self.encoderPrecision = encoderPrecision
         self.windower = UnifiedStreamingWindower(config: config)
         self.encoderOnly = false
+        self.onReset = nil
     }
 
-    /// Awaaz: an engine on `encoder` with no decoder, for tests of the windows it runs.
-    init(config: UnifiedConfig, encoder: any WindowEncoding, vocab: URL) throws {
+    /// Awaaz: an engine on `encoder` with no decoder, for tests of the windows it runs;
+    /// `onReset` runs as each reset begins.
+    init(
+        config: UnifiedConfig, encoder: any WindowEncoding, vocab: URL,
+        onReset: (@Sendable () async -> Void)? = nil
+    ) throws {
         self.mlConfiguration = MLModelConfigurationUtils.defaultConfiguration()
         self.config = config
         self.encoderPrecision = .int8
         self.windower = UnifiedStreamingWindower(config: config)
         self.encoderOnly = true
+        self.onReset = onReset
         self.encoder = encoder
         self.tokenizer = try Tokenizer(vocabPath: vocab)
         self.swiftMel = UnifiedMelExtractor(
@@ -255,6 +263,7 @@ actor LiveUnifiedEngine {
     // Awaaz: no `consumeWordTimings`, Awaaz reads the token timings.
 
     public func reset() async throws {
+        await onReset?()  // Awaaz
         generation += 1
         samples.removeAll()
         samplesGlobalStart = 0
