@@ -7,54 +7,48 @@ import Synchronization
 import os
 
 /// Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs
-/// on its own thread, so the main thread never sees the tap. Ordinary keystrokes reach the
-/// process only while the key is held or a take is locked: a second listen-only keyDown tap,
-/// for Escape, lives exactly that long. A key combo is registered as a system hotkey instead,
-/// whose press and release arrive on the main thread; the modifier tap still runs, for the
-/// Escape tap's run loop.
+/// on its own thread, so the main thread never sees the tap, and streams what the key did as
+/// edges. Ordinary keystrokes reach the process only while the key is held or the app watches
+/// them: a second listen-only keyDown tap, for Escape, lives exactly that long. A key combo is
+/// registered as a system hotkey instead, whose press and release arrive on the main thread; the
+/// modifier tap still runs, for the Escape tap's run loop.
 public final class HotkeyMonitor: Sendable {
     private struct State {
         var tap: CFMachPort?
         var escapeTap: CFMachPort?
         var escapeSource: CFRunLoopSource?
         var runLoop: CFRunLoop?
-        var continuation: AsyncStream<HotkeyEvent>.Continuation?
+        var continuation: AsyncStream<KeyEdge>.Continuation?
         var reader: KeyEdgeReader
-        var decoder: HotkeyDecoder
         /// Reads the key combo's system hotkey, while there is one.
         var comboTask: Task<Void, Never>?
         var stopping = false
-        /// When the tap saw the key event behind the last press and the last release.
-        var lastDown: ContinuousClock.Instant?
-        var lastUp: ContinuousClock.Instant?
     }
 
     /// What the long-lived tap sees: modifier changes, never keystrokes.
     static let hotkeyMask = mask(of: .flagsChanged)
-    /// What the Escape tap sees while the key is held.
+    /// What the Escape tap sees while keystrokes are watched.
     static let escapeMask = mask(of: .keyDown)
 
     private let hotkey: Hotkey
     private let state: Mutex<State>
 
-    /// With `toggles` a press locks the take and the next press ends it, with no hold.
-    public init(hotkey: Hotkey, toggles: Bool = false) {
+    public init(hotkey: Hotkey) {
         self.hotkey = hotkey
-        state = Mutex(
-            State(reader: KeyEdgeReader(hotkey: hotkey), decoder: HotkeyDecoder(toggles: toggles)))
+        state = Mutex(State(reader: KeyEdgeReader(hotkey: hotkey)))
     }
 
-    /// True while the tap is installed and delivering events.
+    /// True while the tap is installed and delivering edges.
     public var isActive: Bool {
         state.withLock { $0.tap != nil }
     }
 
-    /// Installs the tap and streams its events. Finishes at once when the process is not trusted
+    /// Installs the tap and streams its edges. Finishes at once when the process is not trusted
     /// for Accessibility or the tap cannot be created; `isActive` is then false. One consumer at a
     /// time: a second call finishes the first stream.
-    public func events() -> AsyncStream<HotkeyEvent> {
+    public func edges() -> AsyncStream<KeyEdge> {
         let (stream, continuation) = AsyncStream.makeStream(
-            of: HotkeyEvent.self, bufferingPolicy: .unbounded)
+            of: KeyEdge.self, bufferingPolicy: .unbounded)
         stop()
         guard AXIsProcessTrusted() else {
             Log.hotkey.error("accessibility is not granted, the hotkey tap was not created")
@@ -67,8 +61,6 @@ public final class HotkeyMonitor: Sendable {
             state.tap = tap(for: Self.hotkeyMask)
             guard state.tap != nil else { return false }
             state.continuation = continuation
-            state.reader = KeyEdgeReader(hotkey: hotkey)
-            state.decoder = HotkeyDecoder(toggles: state.decoder.toggles)
             state.stopping = false
             if let shortcut = hotkey.shortcut {
                 state.comboTask = Task { @MainActor [weak self] in
@@ -93,9 +85,10 @@ public final class HotkeyMonitor: Sendable {
         return stream
     }
 
-    /// Removes the tap and finishes the stream. Safe to call more than once.
+    /// Removes the tap and finishes the stream. Safe to call more than once. The key's press, if
+    /// any, and the app's watch go with it.
     public func stop() {
-        let continuation: AsyncStream<HotkeyEvent>.Continuation? = state.withLock { state in
+        let continuation: AsyncStream<KeyEdge>.Continuation? = state.withLock { state in
             state.stopping = true
             state.comboTask?.cancel()
             state.comboTask = nil
@@ -110,24 +103,17 @@ public final class HotkeyMonitor: Sendable {
             state.tap = nil
             state.runLoop = nil
             state.reader = KeyEdgeReader(hotkey: hotkey)
-            state.decoder = HotkeyDecoder(toggles: state.decoder.toggles)
             defer { state.continuation = nil }
             return state.continuation
         }
         continuation?.finish()
     }
 
-    /// Switches tap to toggle on or off from the next press, without restarting the tap, so a
-    /// take in flight keeps its lock.
-    public func setToggles(_ toggles: Bool) {
-        state.withLock { $0.decoder.toggles = toggles }
-    }
-
-    /// Ends a locked take's lock from the app's side, at its time limit or on a failure, so the
-    /// next press starts a take again and Escape is no longer watched.
-    public func unlock() {
+    /// Watches keystrokes for Escape while `watched`, as well as while the key is held: the app
+    /// says so after every edge, so a late call is put right by the next.
+    public func watchKeys(_ watched: Bool) {
         state.withLock { state in
-            state.decoder.unlock()
+            state.reader.watched = watched
             syncEscapeTap(&state)
         }
     }
@@ -139,23 +125,14 @@ public final class HotkeyMonitor: Sendable {
             let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
             CFRunLoopAddSource(runLoop, source, .commonModes)
             state.runLoop = runLoop
+            // A watch asked for before the run loop was here, as for a lock kept across a
+            // hotkey change, takes hold now.
+            syncEscapeTap(&state)
             return true
         }
         guard ready else { return }
         CFRunLoopRun()
         Log.hotkey.debug("hotkey tap thread finished")
-    }
-
-    /// When the tap saw the key event behind the last `event`, before it crossed to whoever
-    /// reads the stream: the press for `down` and `lock`, the release for `up`.
-    public func time(of event: HotkeyEvent) -> ContinuousClock.Instant? {
-        state.withLock { state in
-            switch event {
-            case .down, .lock: state.lastDown
-            case .up: state.lastUp
-            case .escape, .abandon: nil
-            }
-        }
     }
 
     fileprivate func handle(type: CGEventType, event: CGEvent) {
@@ -194,23 +171,15 @@ public final class HotkeyMonitor: Sendable {
         }
     }
 
-    /// Decodes `edge`, notes when its hotkey event happened and streams it, after the Escape tap
-    /// follows the decoder.
+    /// Streams `edge`, after the Escape tap follows the key.
     private func deliver(_ edge: KeyEdge?, _ state: inout State) {
-        let hotkey = edge.flatMap { state.decoder.decode($0) }
         syncEscapeTap(&state)
-        guard let hotkey else { return }
-        switch hotkey {
-        case .down, .lock: state.lastDown = .now
-        case .up: state.lastUp = .now
-        case .escape, .abandon: break
-        }
-        state.continuation?.yield(hotkey)
+        guard let edge else { return }
+        state.continuation?.yield(edge)
     }
 
-    /// Installs the Escape tap while the decoder watches Escape and removes it otherwise.
+    /// Installs the Escape tap while keystrokes are watched and removes it otherwise.
     private func syncEscapeTap(_ state: inout State) {
-        state.reader.watched = state.decoder.watchesEscape
         if state.reader.watchesKeys {
             addEscapeTap(&state)
         } else {
@@ -227,7 +196,7 @@ public final class HotkeyMonitor: Sendable {
     }
 
     /// Starts watching keystrokes for Escape, on the tap thread's run loop, now that the key is
-    /// down or a take is locked. Without it the take still runs; only Escape is lost.
+    /// down or the app watches them. Without it the take still runs; only Escape is lost.
     private func addEscapeTap(_ state: inout State) {
         guard state.escapeTap == nil, let runLoop = state.runLoop else { return }
         guard let escapeTap = tap(for: Self.escapeMask) else {
@@ -240,7 +209,8 @@ public final class HotkeyMonitor: Sendable {
         state.escapeSource = source
     }
 
-    /// Stops watching keystrokes: the key is up with no lock, or the monitor is stopping.
+    /// Stops watching keystrokes: the key is up and the app watches none, or the monitor is
+    /// stopping.
     private static func removeEscapeTap(_ state: inout State) {
         if let escapeTap = state.escapeTap {
             CGEvent.tapEnable(tap: escapeTap, enable: false)

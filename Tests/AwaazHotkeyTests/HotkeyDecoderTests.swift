@@ -15,6 +15,8 @@ import Testing
         case key
         /// The app ends the lock itself, as it does at the time limit or on a failure.
         case unlock
+        /// The tap stopped, as on a hotkey change, so the press it saw is never released.
+        case forget
 
         var description: String {
             switch self {
@@ -23,6 +25,7 @@ import Testing
             case .escape: "escape"
             case .key: "key"
             case .unlock: "unlock"
+            case .forget: "forget"
             }
         }
     }
@@ -46,6 +49,7 @@ import Testing
                         decoder.unlock()
                         return nil
                     }()
+                case .forget: decoder.forgetPress()
                 }
             if let event { events.append(event) }
         }
@@ -285,6 +289,24 @@ import Testing
             name: "toggling, a key during the starting press abandons", toggles: true,
             inputs: [.press(0), .key, .release(0.1)], expected: [.lock, .abandon],
             endsHeld: false, endsLocked: false),
+        // The tap stopped
+        Trace(
+            name: "a press the tap forgot ends its take, and is no tap for a lock",
+            inputs: [.press(0), .forget, .release(0.1), .press(0.2)],
+            expected: [.down, .up, .down],
+            endsHeld: true, endsLocked: false),
+        Trace(
+            name: "a locking press the tap forgot keeps its lock for the next press to stop",
+            inputs: [.press(0), .release(0.1), .press(0.3), .forget, .press(5)],
+            expected: [.down, .up, .lock, .up], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "a lock outlives a tap that stopped with the key up",
+            inputs: [.press(0), .release(0.1), .press(0.3), .release(0.4), .forget],
+            expected: [.down, .up, .lock], endsHeld: false, endsLocked: true),
+        Trace(
+            name: "a spent press the tap forgot leaves the next press a take",
+            inputs: [.press(0), .key, .forget, .press(1)], expected: [.down, .abandon, .down],
+            endsHeld: true, endsLocked: false),
     ]
 
     @Test("every way through the gesture, as a table", arguments: traces)

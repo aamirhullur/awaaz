@@ -87,8 +87,8 @@ final class TakeCoordinator {
         /// never because a loaded machine ran the real work slowly.
         var clock: any Clock<Duration> = ContinuousClock()
         /// Watches the push-to-talk key, or nil while Accessibility is not granted.
-        var hotkey: @MainActor (Hotkey, _ toggles: Bool) -> (any HotkeyWatching)? = {
-            AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0, toggles: $1) : nil
+        var hotkey: @MainActor (Hotkey) -> (any HotkeyWatching)? = {
+            AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0) : nil
         }
     }
 
@@ -132,10 +132,6 @@ final class TakeCoordinator {
         var screenRead: Task<Void, Never>?
         /// Started by a double tap: records hands-free until the next press or the time limit.
         let isLocked: Bool
-        /// Whether the hotkey tap's lock is still this take's, for the app to end when it drops
-        /// the take. Escape and abandon end the lock in the tap, which may by then hold the lock
-        /// of the next press: ending it again once left a take locked that no key could stop.
-        var ownsTapLock: Bool
         let clipboardMark: Int
         /// Where the take records, in the store's scratch folder; nil while the store is not open.
         let audioURL: URL?
@@ -259,7 +255,7 @@ final class TakeCoordinator {
     /// finishing is never taken for its first tap.
     var tapToggles = false {
         didSet {
-            hotkey?.setToggles(tapToggles)
+            decoder.toggles = tapToggles
             tapTake = nil
         }
     }
@@ -311,8 +307,14 @@ final class TakeCoordinator {
     @ObservationIgnored private var insertLine: Task<Void, Never>?
     @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
-    @ObservationIgnored private let makeHotkey: @MainActor (Hotkey, Bool) -> (any HotkeyWatching)?
+    @ObservationIgnored private let makeHotkey: @MainActor (Hotkey) -> (any HotkeyWatching)?
     @ObservationIgnored private var hotkeyTask: Task<Void, Never>?
+    /// The lock gesture, here beside the takes it locks rather than on the tap's thread: a lock
+    /// kept in both places once ended the wrong take's when an unlock reached the tap late.
+    @ObservationIgnored private var decoder = HotkeyDecoder()
+    /// When the tap saw the key event behind the last press and the last release.
+    @ObservationIgnored private var pressSeen: ContinuousClock.Instant?
+    @ObservationIgnored private var releaseSeen: ContinuousClock.Instant?
     /// Follows the inputs for the ready microphone; nil until the running app starts it.
     @ObservationIgnored private var microphoneWatch: Task<Void, Never>?
     /// Whether the last take is recent enough to keep the microphone ready for the next one.
@@ -501,15 +503,19 @@ final class TakeCoordinator {
 
     func startHotkey() {
         stopHotkey()
-        guard let monitor = makeHotkey(settings.hotkey, tapToggles) else {
+        guard let monitor = makeHotkey(settings.hotkey) else {
             logger.notice("hotkey monitor waiting for the Accessibility grant")
             return
         }
         hotkey = monitor
+        let edges = monitor.edges()
+        // The decoder outlives the tap, so a take locked before a hotkey change keeps its Escape.
+        watchKeys()
         hotkeyTask = Task { [weak self] in
-            for await event in monitor.events() {
-                guard let self else { return }
-                hotkeyEvent(event)
+            for await edge in edges {
+                // An edge the stopped tap left queued is no press of the new one.
+                guard let self, !Task.isCancelled else { return }
+                keyEdge(edge)
             }
             guard !Task.isCancelled, let self else { return }
             logger.notice("hotkey monitor stopped delivering events")
@@ -523,6 +529,7 @@ final class TakeCoordinator {
         hotkeyTask = nil
         hotkey?.stop()
         hotkey = nil
+        if let event = decoder.forgetPress() { hotkeyEvent(event) }
     }
 
     // MARK: Undo
@@ -672,21 +679,25 @@ final class TakeCoordinator {
         return outcome
     }
 
-    /// One event from the hotkey tap; tests call it as the tap would.
+    /// One edge from the hotkey tap: the decoder makes it the take's hotkey event, and the tap
+    /// hears whether keystrokes still matter.
+    private func keyEdge(_ edge: KeyEdge) {
+        if let event = decoder.decode(edge) {
+            switch event {
+            case .down, .lock: pressSeen = edge.seen
+            case .up: releaseSeen = edge.seen
+            case .escape, .abandon: break
+            }
+            hotkeyEvent(event)
+        }
+        watchKeys()
+    }
+
+    /// One event the decoder made from the key; tests call it to skip the gesture.
     func hotkeyEvent(_ event: HotkeyEvent) {
         logger.notice(
             "hotkey \(String(describing: event), privacy: .public) with the current take \(Self.name(of: self.phase), privacy: .public)\(self.isPaused ? ", paused" : "", privacy: .public)"
         )
-        if event == .down || event == .lock, lockedTakeRecords {
-            // The tap lost this take's lock, so it reads the press as a new take; the pill says
-            // a press stops it, and stopping it is what the press means.
-            logger.error(
-                "hotkey \(String(describing: event), privacy: .public) during a locked take the tap no longer knew, stopping it"
-            )
-            hotkey?.unlock()
-            stopLockedTake()
-            return
-        }
         switch event {
         case .down:
             guard !isPaused else { return }
@@ -700,43 +711,30 @@ final class TakeCoordinator {
         case .lock:
             guard !AppFlavor.current.yieldsHotkey(settings.hotkey) else {
                 logger.notice("hotkey lock ignored: Awaaz is running on the same key")
-                hotkey?.unlock()
+                endLock()
                 return
             }
             lockDown()
         case .up:
-            releaseTapLock()
             handle(.hotkeyUp)
         case .escape:
-            releaseTapLock()
             handle(.escape)
         case .abandon:
             // The hotkey's modifiers were the start of another shortcut: the take goes.
-            releaseTapLock()
             handle(.escape)
         }
     }
 
-    /// Whether the current take is locked and still recording, so a press can only mean stop.
-    private var lockedTakeRecords: Bool {
-        guard session?.isLocked == true else { return false }
-        switch phase {
-        case .armed, .recording: return true
-        default: return false
-        }
+    /// Tells the tap whether keystrokes matter: while the decoder watches Escape.
+    private func watchKeys() {
+        hotkey?.watchKeys(decoder.watchesEscape)
     }
 
-    /// The tap ended the current take's lock itself, so dropping the take must not end the lock
-    /// the tap may hold by then for the next press.
-    private func releaseTapLock() {
-        guard let currentID else { return }
-        sessions[currentID]?.ownsTapLock = false
-    }
-
-    /// Stops the current locked take as its stopping press would.
-    private func stopLockedTake() {
-        releaseTapLock()
-        handle(.hotkeyUp)
+    /// Ends the decoder's lock, which no take records under any more, so the next press starts
+    /// a take and Escape is let go.
+    private func endLock() {
+        decoder.unlock()
+        watchKeys()
     }
 
     /// A double tap: the take records hands-free until the next press. The first tap's own take,
@@ -754,7 +752,7 @@ final class TakeCoordinator {
         switch start {
         case .ignore:
             logger.notice("lock ignored while paused")
-            hotkey?.unlock()
+            endLock()
             return
         case .replaceTapTake:
             logger.info("the first tap of a lock started a take, cancelling it")
@@ -763,7 +761,7 @@ final class TakeCoordinator {
             break
         }
         if hotkeyDown(locked: true) == nil {
-            hotkey?.unlock()
+            endLock()
         }
         // The first tap's take was dropped, which let a carry go on; the locked take joins it.
         carrier.pause()
@@ -774,7 +772,13 @@ final class TakeCoordinator {
     /// a lock's limit starts or ends.
     private func keyTime(of event: HotkeyEvent) -> ContinuousClock.Instant {
         let now = ContinuousClock.now
-        guard let seen = hotkey?.time(of: event), now - seen < .seconds(1) else { return now }
+        let seen: ContinuousClock.Instant? =
+            switch event {
+            case .down, .lock: pressSeen
+            case .up: releaseSeen
+            case .escape, .abandon: nil
+            }
+        guard let seen, now - seen < .seconds(1) else { return now }
         return seen
     }
 
@@ -823,7 +827,7 @@ final class TakeCoordinator {
                 ? DictionaryMatcher(
                     words: vocabulary.vocabulary.words,
                     replacements: learning.matcherReplacements(vocabulary.vocabulary)) : nil,
-            isLocked: locked, ownsTapLock: locked, clipboardMark: mark,
+            isLocked: locked, clipboardMark: mark,
             audioURL: store.map {
                 StoreOpener.scratchDirectory(in: $0.directory).appending(
                     path: "\(id.uuidString).m4a")
@@ -868,8 +872,8 @@ final class TakeCoordinator {
     private func lockLimitReached(take id: UUID) {
         guard currentID == id else { return }
         logger.notice("take \(id, privacy: .public) was locked for \(Self.lockLimit), stopping it")
-        hotkey?.unlock()
-        stopLockedTake()
+        endLock()
+        handle(.hotkeyUp, take: id)
     }
 
     /// Raw while the raw mode shortcut is held, rewrite over a selection, otherwise dictate. A
@@ -1889,8 +1893,8 @@ final class TakeCoordinator {
         session.deadline?.cancel()
         // A locked take that failed or was dropped leaves no lock behind: the next press starts
         // a take rather than stopping this one.
-        if session.ownsTapLock, id == currentID {
-            hotkey?.unlock()
+        if session.isLocked, id == currentID {
+            endLock()
         }
         let captureStop = releaseCapture(take: id)
         // A live finish still in flight is abandoned, not awaited: a take dropped behind a slow
