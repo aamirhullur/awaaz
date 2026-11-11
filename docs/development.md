@@ -1,5 +1,23 @@
 # Development
 
+## Modules
+
+| Target | Holds |
+|---|---|
+| `Awaaz` | the app: menu bar, the window and its pages, the preview pill, the take pipeline (`TakeCoordinator`) |
+| `AwaazCore` | the take state machine, settings, app profiles, landing rules |
+| `AwaazAudio` | microphone capture, devices, format conversion, levels, muting other audio |
+| `AwaazSpeech` | the `SpeechRecognizing` protocol and Apple's recognizer |
+| `AwaazParakeet` | Parakeet Unified on CoreML, the English engine |
+| `AwaazHotkey` | the global hotkey and its event tap |
+| `AwaazInsert` | where text lands, pasting, the focused field |
+| `AwaazContext` | the app in front, its window, the selection and field text |
+| `AwaazStore` | the encrypted history: SQLCipher, sealed audio, the key, export |
+| `AwaazWriting` | the shaper (spoken commands, replacements, snippets), the dictionary matcher, learning from fixes |
+| `AwaazRelaunch` | the helper that reopens the app after a crash and says so |
+
+Tests sit in `Tests/<Target>Tests`, with shared doubles in `Tests/AwaazTestSupport`. Swift 6 language mode on the Swift 6.2 toolchain, macOS 27 and Apple Silicon only (`Package.swift`).
+
 ## Two apps
 
 One source tree builds two apps that run side by side, so working on Awaaz never disturbs the copy you dictate with.

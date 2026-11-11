@@ -8,6 +8,8 @@
 - **Guards** in `AwaazTests` scan the sources: `ConcurrencyEscapesTests` lists every way around the race and isolation checks with why it is sound, and `BlockingCallsTests` every blocking call. A new one fails until it is reviewed there.
 - **End to end** (`Tests/AwaazE2ETests`): drives the real app through Accessibility. See below.
 
+The test host runs as Awaaz Dev, which ignores a hotkey press while Awaaz runs on the same key: a test that posts keys uses a key neither app ships with, as `HotkeyTakeTests` does with Right Control, or it does nothing on a Mac where Awaaz runs.
+
 `swift test` runs the unit and offscreen UI tests in seconds, and never shows a window, posts an event or takes the focus. `swift test --filter <Target>Tests` runs one module.
 
 ## verify.py
