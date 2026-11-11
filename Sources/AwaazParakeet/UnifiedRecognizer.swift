@@ -163,9 +163,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     private var readiness = Readiness.preparing
     private var readinessWatchers: [UUID: AsyncStream<Readiness>.Continuation] = [:]
     /// The whole-take pass's models, loading or loaded; nil in a build without its encoder.
-    private var wholeLoading: Task<WholeUnifiedEngine, any Error>?
+    private var wholeLoading: Task<any WholeTakeHearing, any Error>?
     /// The whole-take pass once its models are loaded, which is when a take may use it.
-    private var whole: WholeUnifiedEngine?
+    private var whole: (any WholeTakeHearing)?
     /// Whether a take's text is the whole-take pass's; off to compare it with streaming alone.
     private var usesWholeTake = true
     /// How long after capture ends a take waits for the whole-take pass; past it the streaming
@@ -187,7 +187,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         @Sendable @concurrent (URL, UnifiedLatency) async throws -> LiveUnifiedEngine
     private let loadLive: LiveLoad
     /// Loads the whole-take pass's models from the bundled folder.
-    typealias WholeLoad = @Sendable @concurrent (URL) async throws -> WholeUnifiedEngine
+    typealias WholeLoad = @Sendable @concurrent (URL) async throws -> any WholeTakeHearing
     private let loadWhole: WholeLoad
 
     public init(modelsDirectory: URL) {
@@ -293,22 +293,27 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         let slice = Array(current.samples[first..<end])
         rolling.inFlight = true
         let previous = rolling.chain
+        let take = current.id
         rolling.chain = Task {
             await previous?.value
             let started = ContinuousClock.now
             let heard = try? await whole.transcribeWithTimings(slice)
-            self.absorb(heard, windowStart: startSeconds, end: endSeconds, began: started)
+            self.absorb(
+                heard, into: take, windowStart: startSeconds, end: endSeconds, began: started)
         }
         current.rolling = rolling
         session = current
     }
 
-    /// Joins what a rolling pass heard to the take's commit.
+    /// Joins what a rolling pass heard to the commit of `take`. A pass that outlived its take,
+    /// which a cancel does not wait for, is dropped: the session now may be the next take's.
     private func absorb(
-        _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, windowStart: Double, end: Double,
-        began: ContinuousClock.Instant
+        _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, into take: UUID,
+        windowStart: Double, end: Double, began: ContinuousClock.Instant
     ) {
-        guard var current = session, var rolling = current.rolling else { return }
+        guard var current = session, current.id == take, !current.isCancelled,
+            var rolling = current.rolling
+        else { return }
         rolling.inFlight = false
         defer {
             current.rolling = rolling

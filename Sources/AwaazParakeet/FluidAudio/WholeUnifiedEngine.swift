@@ -45,6 +45,15 @@ struct UnifiedBatchLayout {
     }
 }
 
+/// Awaaz: what hears a stretch of a take whole: the loaded models, or a fake in tests.
+protocol WholeTakeHearing: Sendable {
+    func transcribeWithTimings(
+        _ samples: [Float]
+    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings
+}
+
+extension WholeUnifiedEngine: WholeTakeHearing {}
+
 /// Offline batch ASR manager for Parakeet Unified 0.6B (FastConformer-RNNT).
 ///
 /// Uses the full-attention 15 s offline encoder (better WER than the chunked

@@ -7,18 +7,56 @@ import Testing
 
 @testable import AwaazParakeet
 
-/// The real recognizer and engine together, on an encoder the test holds: a take the app gives
-/// up on while its finish is in the encoder, then the next take on the same models.
-@Suite struct AbandonedFinishTests {
-    private struct Failed: Error {}
+/// A whole-take pass that hears a loud stretch as "alpha" and a quieter one as "bravo", one word
+/// a second from 0.1 s, so a word of one take found in another shows where it came from. With
+/// `holdsFirst` its first call waits for `gate`.
+actor FakeWhole: WholeTakeHearing {
+    let gate = Gate()
+    private let holdsFirst: Bool
 
-    /// Half a second at `amplitude` of a 200 Hz tone.
-    private func audio(amplitude: Float) -> CapturedBuffer {
+    init(holdsFirst: Bool = false) {
+        self.holdsFirst = holdsFirst
+    }
+
+    func transcribeWithTimings(
+        _ samples: [Float]
+    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        if holdsFirst { await gate.enter() }
+        let word = (samples.max() ?? 0) > 0.25 ? " alpha" : " bravo"
+        let seconds = Double(samples.count) / 16_000
+        var timings: [TokenTiming] = []
+        var start = 0.1
+        while start + 0.2 <= seconds {
+            timings.append(
+                TokenTiming(
+                    token: word, tokenId: 0, startTime: start, endTime: start + 0.2,
+                    confidence: 1))
+            start += 1
+        }
+        return WholeUnifiedEngine.TranscriptionWithTimings(
+            text: timings.map(\.token).joined(), tokenTimings: timings)
+    }
+}
+
+/// How many times the streaming models were loaded.
+private final class LiveLoads: Sendable {
+    private let count = Mutex(0)
+    var value: Int { count.withLock { $0 } }
+    func add() { count.withLock { $0 += 1 } }
+}
+
+/// The real recognizer and engine together, on an encoder and a whole-take pass the test
+/// holds: a take the app gives up on while work of it is still running, then the next take on
+/// the same models, which must hear only its own audio.
+@Suite struct AbandonedFinishTests {
+    /// `seconds` at `amplitude` of a 200 Hz tone.
+    private func audio(amplitude: Float, seconds: Double = 0.5) -> CapturedBuffer {
+        let frames = AVAudioFrameCount(seconds * 16_000)
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000)!
-        buffer.frameLength = 8_000
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
         let channel = buffer.floatChannelData![0]
-        for frame in 0..<8_000 {
+        for frame in 0..<Int(frames) {
             channel[frame] = amplitude * Float(sin(2 * Double.pi * 200 * Double(frame) / 16_000))
         }
         return CapturedBuffer(
@@ -26,43 +64,104 @@ import Testing
             level: AudioLevel(measuring: buffer))
     }
 
-    /// The finish of a cancelled take, still in the encoder when the next take starts, ends
-    /// without touching that take: the next take keeps its session and finishes on its own
-    /// audio, and the models are not dropped and loaded again. Before, the stale finish ended
-    /// the next take's session, so its finish failed and the press after an Escape during
-    /// Finalizing showed Recognition failed.
-    @Test func aCancelledFinishLeavesTheNextTakeAlone() async throws {
-        let gate = Gate()
-        let vocab = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-vocab-\(UUID().uuidString).json")
+    /// A recognizer on `encoder` and `whole`, warmed up, with the folder the whole-take pass
+    /// needs to be wanted; `loads` counts the streaming loads.
+    private func recognizer(
+        encoder gate: Gate, whole: FakeWhole, loads: LiveLoads, in folder: URL
+    ) async throws -> UnifiedRecognizer {
+        let vocab = folder.appending(path: "vocab.json")
         try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
-        defer { try? FileManager.default.removeItem(at: vocab) }
-        let loads = Mutex(0)
+        try FileManager.default.createDirectory(
+            at: folder.appending(
+                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+            withIntermediateDirectories: true)
         let recognizer = UnifiedRecognizer(
-            modelsDirectory: FileManager.default.temporaryDirectory,
+            modelsDirectory: folder,
             loadLive: { @concurrent _, latency in
-                loads.withLock { $0 += 1 }
+                loads.add()
                 return try LiveUnifiedEngine(
                     config: latency.config, encoder: HeldEncoder(gate: gate), vocab: vocab)
             },
-            loadWhole: { @concurrent _ in throw Failed() })
+            loadWhole: { @concurrent _ in whole })
         await recognizer.warmUp()
+        return recognizer
+    }
+
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-abandoned-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// The finish of a cancelled take, still in the encoder when the next take starts, ends
+    /// without touching that take: the next take keeps its session and finishes on its own
+    /// voiced audio through the whole finish, with none of the cancelled take's words in its
+    /// text or its live words, and the models are not dropped and loaded again. Before, the
+    /// stale finish ended the next take's session, so its finish failed and the press after an
+    /// Escape during Finalizing showed Recognition failed.
+    @Test func aCancelledFinishLeavesTheNextTakeAlone() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = Gate()
+        let loads = LiveLoads()
+        let recognizer = try await recognizer(
+            encoder: gate, whole: FakeWhole(), loads: loads, in: folder)
         #expect(await recognizer.currentReadiness == .ready)
 
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         await recognizer.feed(audio(amplitude: 0.3))
         let abandoned = Task { try await recognizer.finish() }
-        // The finish's last window is in the encoder.
+        // The finish's last window is in the encoder, its whole-take pass heard "alpha".
         for await _ in gate.firstEntered { break }
         await recognizer.cancel()
 
-        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
-        await recognizer.feed(audio(amplitude: 0))
+        let updates = try await recognizer.start(
+            locale: Locale(identifier: "en_US"), vocabulary: [])
+        let shown = Task {
+            var texts: [String] = []
+            for try await update in updates { texts.append(update.text) }
+            return texts
+        }
+        await recognizer.feed(audio(amplitude: 0.2))
         await gate.release()
         await #expect(throws: (any Error).self) { try await abandoned.value }
 
-        #expect(try await recognizer.finish() == "")
-        #expect(loads.withLock { $0 } == 1)
+        #expect(try await recognizer.finish() == "bravo")
+        #expect(try await shown.value.allSatisfy { !$0.contains("alpha") })
+        #expect(loads.value == 1)
         #expect(await recognizer.currentReadiness == .ready)
+    }
+
+    /// A rolling pass of a cancelled take that lands after the next take started is dropped:
+    /// before, it set the next take's commit to its own words, and the next take's whole-take
+    /// pass pasted them as its own.
+    @Test func aCancelledTakesRollingPassLeavesTheNextTakeAlone() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let encoder = Gate()
+        await encoder.release()
+        let whole = FakeWhole(holdsFirst: true)
+        let recognizer = try await recognizer(
+            encoder: encoder, whole: whole, loads: LiveLoads(), in: folder)
+        await recognizer.setRollingPass(true)
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        // Past `RollingPass.cutAfter`, so the take starts its first pass.
+        for _ in 0..<Int(RollingPass.cutAfter * 10) + 5 {
+            await recognizer.feed(audio(amplitude: 0.3, seconds: 0.1))
+        }
+        for await _ in whole.gate.firstEntered { break }
+        await recognizer.cancel()
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        await recognizer.feed(audio(amplitude: 0.2))
+        await whole.gate.release()
+        // The held pass returns and is absorbed, or dropped, before the finish below reads the
+        // commit.
+        try await Task.sleep(for: .milliseconds(200))
+
+        let text = try await recognizer.finish()
+        #expect(text == "bravo")
     }
 }
