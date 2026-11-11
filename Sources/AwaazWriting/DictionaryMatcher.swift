@@ -179,8 +179,9 @@ public struct DictionaryMatcher: Sendable {
                         $0.overlaps(range) && !(range.count > $0.count && range.contains($0))
                     })
                 else { continue }
-                let before = text[..<start].last { !$0.isWhitespace }
-                let startsSentence = before.map { ".!?\n".contains($0) } ?? true
+                // A line break is whitespace too, so it is looked for before the rest is skipped.
+                let before = text[..<start].last { $0.isNewline || !$0.isWhitespace }
+                let startsSentence = before.map { $0.isNewline || ".!?".contains($0) } ?? true
                 let source = text[start..<end]
                 let ending = run.isPossessive ? source.suffix(2) : ""
                 matches += self.matches(

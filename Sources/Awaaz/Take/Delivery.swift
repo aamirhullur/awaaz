@@ -17,6 +17,9 @@ enum Delivery: Equatable {
     case clipboard
     /// Neither pasted nor copied, because the focused field is a password field.
     case refused
+    /// Neither pasted nor copied, because the pasteboard refused the text; what was on it before
+    /// is put back.
+    case rejected
     /// Neither pasted nor copied, because pasting is off in Awaaz Dev's lab: the take is heard
     /// and stored beside another dictation app that pastes the same speech, to compare them.
     case held

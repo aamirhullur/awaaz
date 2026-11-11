@@ -114,6 +114,8 @@ final class FakeRecognizer: SpeechRecognizing {
         var violations: [String] = []
         /// Whether the test is over, so a slow finish still waiting returns now.
         var slowFinishesEnded = false
+        /// Whether a cancel is putting the session away, with `cancelDelay`.
+        var cancelling = false
     }
 
     private let state = Mutex(State())
@@ -132,6 +134,10 @@ final class FakeRecognizer: SpeechRecognizing {
     private let refusals: Int
     /// How many takes, from the first, finish after `finishDelay`; the rest finish at once.
     private let slowFinishes: Int
+    /// How long `cancel` takes to put an open session away, as Unified's waits for the fed work
+    /// and resets the models. Meanwhile a finish in flight throws at once, as Unified's does
+    /// once it finds its take cancelled, and the session stays open, so a start throws.
+    private let cancelDelay: Duration
 
     init(live: String) {
         takes = [live]
@@ -140,11 +146,13 @@ final class FakeRecognizer: SpeechRecognizing {
         publishesAtFinish = false
         refusals = 0
         slowFinishes = .max
+        cancelDelay = .zero
     }
 
     init(
         takes: [String], finishDelay: Duration = .zero, fallback: Bool = false,
-        publishesAtFinish: Bool = false, refusals: Int = 0, slowFinishes: Int = .max
+        publishesAtFinish: Bool = false, refusals: Int = 0, slowFinishes: Int = .max,
+        cancelDelay: Duration = .zero
     ) {
         self.takes = takes
         self.finishDelay = finishDelay
@@ -152,6 +160,7 @@ final class FakeRecognizer: SpeechRecognizing {
         self.publishesAtFinish = publishesAtFinish
         self.refusals = refusals
         self.slowFinishes = slowFinishes
+        self.cancelDelay = cancelDelay
     }
 
     /// What `finish` returns and, publishing at finish, yields last: the take's words with an
@@ -218,10 +227,13 @@ final class FakeRecognizer: SpeechRecognizing {
         if finishDelay > .zero, take <= slowFinishes {
             let until = ContinuousClock.now + finishDelay
             while ContinuousClock.now < until, !Task.isCancelled,
-                !state.withLock({ $0.slowFinishesEnded })
+                !state.withLock({ $0.slowFinishesEnded || $0.cancelling })
             {
                 try? await Task.sleep(for: .milliseconds(5))
             }
+        }
+        if cancelDelay > .zero, state.withLock({ $0.cancelling }) {
+            throw CancellationError()
         }
         let ending = publishesAtFinish ? Self.finishedEnding : ""
         return state.withLock {
@@ -237,7 +249,15 @@ final class FakeRecognizer: SpeechRecognizing {
     }
 
     func cancel() async {
+        if cancelDelay > .zero {
+            let open = state.withLock { state in
+                state.cancelling = state.output != nil
+                return state.cancelling
+            }
+            if open { try? await Task.sleep(for: cancelDelay) }
+        }
         state.withLock {
+            $0.cancelling = false
             $0.output?.finish()
             $0.output = nil
             $0.cancelled = true
@@ -293,9 +313,15 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
         var changeCount = 0
         var texts: [String] = []
         var strokes = 0
+        var rejectsNextWrite = false
     }
 
     private let state = Mutex(State())
+
+    /// Refuses the next write as a full pasteboard does, clearing it first.
+    func rejectNextWrite() {
+        state.withLock { $0.rejectsNextWrite = true }
+    }
 
     /// The texts written to the pasteboard, oldest first.
     var texts: [String] { state.withLock { $0.texts } }
@@ -307,7 +333,13 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
     func contents() -> PasteboardContents { state.withLock { $0.contents } }
 
     func write(_ contents: PasteboardContents) throws -> Int {
-        state.withLock { state in
+        try state.withLock { state in
+            if state.rejectsNextWrite {
+                state.rejectsNextWrite = false
+                state.contents = PasteboardContents(items: [])
+                state.changeCount += 1
+                throw PasteFailure.pasteboardRejected(itemCount: contents.items.count)
+            }
             state.contents = contents
             state.changeCount += 1
             if let data = contents.items.first?[PasteboardContents.stringType] {

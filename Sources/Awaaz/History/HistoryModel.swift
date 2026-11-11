@@ -324,11 +324,19 @@ final class HistoryModel {
         guard let store else { return [] }
         var removed: [RemovedTake] = []
         do {
+            // One read each for every take's fix outcomes and pending fixes, not one per take.
+            let outcomes = Dictionary(
+                grouping: try store.fixOutcomes(takes: Array(ids)), by: \.takeID)
+            let pending = Dictionary(
+                grouping: try store.pendingFixes(takes: Array(ids)), by: \.takeID)
             for id in ids {
                 guard let record = try store.take(id: id) else { continue }
                 let audio = record.audioPath == nil ? nil : try store.audio(for: id)
                 try store.delete(id: id)
-                removed.append(RemovedTake(record: record, audio: audio))
+                removed.append(
+                    RemovedTake(
+                        record: record, audio: audio, outcomes: outcomes[id] ?? [],
+                        pendingFixes: pending[id] ?? []))
             }
             error = nil
         } catch {
@@ -339,15 +347,35 @@ final class HistoryModel {
         return removed
     }
 
-    /// Puts deleted takes back, audio included, sealed straight from memory, and selects them,
-    /// so the detail shows a restored take again.
+    /// Puts deleted takes back, audio and what their fixes did included, sealed straight from
+    /// memory, and selects them, so the detail shows a restored take again.
     func restore(_ removed: [RemovedTake]) {
         guard let store else { return }
         do {
+            // Learning a rule spends the pending fixes of its heard words made before it, so a
+            // fix older than its heard words' learned rule stays gone: back, it would teach the
+            // rule again. A fix made after the rule, as one spelling it otherwise, comes back.
+            let learnedAt =
+                removed.contains { !$0.pendingFixes.isEmpty }
+                ? Dictionary(
+                    try store.replacementRecords().filter { $0.origin == .learned }.map {
+                        (Replacement.key($0.replacement.spoken), $0.createdAt ?? .distantPast)
+                    },
+                    uniquingKeysWith: max) : [:]
+            func spent(_ fix: PendingFix) -> Bool {
+                learnedAt[fix.heard].map { fix.at < $0 } ?? false
+            }
             for take in removed {
                 var record = take.record
                 record.audioPath = nil
                 try store.save(record, audioData: take.audio)
+                // The line under the take, and its Undo or Add it back, come back with it.
+                for outcome in take.outcomes {
+                    try store.recordFixOutcome(outcome)
+                }
+                for fix in take.pendingFixes where !spent(fix) {
+                    try store.recordPendingFix(fix)
+                }
             }
             error = nil
         } catch {
@@ -357,7 +385,8 @@ final class HistoryModel {
         selection = Set(removed.map(\.record.id))
     }
 
-    /// Removes every take in the store, text and audio, the ones older than the list included.
+    /// Removes every take in the store, text and audio, the ones older than the list included,
+    /// and the pending fixes made to them.
     func deleteAll() {
         guard let store else { return }
         do {
@@ -368,6 +397,8 @@ final class HistoryModel {
                 }
                 batch = try store.takes(limit: Self.limit)
             }
+            // A fix that was not yet enough to learn from holds words of a take too.
+            try store.clearPendingFixes()
             depth = nil
             hasOlder = false
             found = []

@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazHotkey
 import AwaazInsert
 import AwaazStore
 import Foundation
@@ -168,6 +169,7 @@ import Testing
         let store: TakeStore
         let pastes: PasteLog
         let focusReturn: FakeFocusReturn
+        let recognizer: FakeRecognizer
     }
 
     func withRig(
@@ -186,7 +188,8 @@ import Testing
         // Never the Mac's own audio: muting is on by default.
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = FakeCapture()
-        parts.recognizer = FakeRecognizer(live: "hello world")
+        let recognizer = FakeRecognizer(live: "hello world")
+        parts.recognizer = recognizer
         parts.focus = focus
         parts.accessibility = FakeAccessibility()
         parts.pasteboard = QuietPasteboard()
@@ -209,7 +212,7 @@ import Testing
         try await body(
             Rig(
                 coordinator: coordinator, history: history, preview: preview, store: store,
-                pastes: pastes, focusReturn: focusReturn))
+                pastes: pastes, focusReturn: focusReturn, recognizer: recognizer))
     }
 
     @Test func pasteAgainPastesIntoTheReturnedFocusAndStoresTheReceipt() async throws {
@@ -257,6 +260,102 @@ import Testing
         }
     }
 
+    /// A press while the focus was coming back: the copy still happens, the pill stays the
+    /// new take's.
+    @Test func aTakeStartedWhileTheFocusReturnedKeepsThePill() async throws {
+        try await withRig { rig in
+            let take = Self.record()
+            try rig.store.save(take, audioData: nil)
+            rig.focusReturn.meanwhile = { rig.coordinator.hotkeyEvent(.down) }
+            let outcome = await rig.coordinator.pasteAgain(take: take.id)
+            #expect(outcome == .copied(focusReturned: true))
+            #expect(rig.pastes.texts == ["Hello, world."])
+            // The new take's own pill: armed, or listening once its hold has passed.
+            #expect([.armed, .listening].contains(rig.preview.phase))
+            rig.coordinator.hotkeyEvent(.escape)
+        }
+    }
+
+    /// What the person had copied before a take, plain text with no markers.
+    static let copiedBefore = PasteboardContents(items: [
+        [PasteboardContents.stringType: Data("what was copied before".utf8)]
+    ])
+
+    /// A paste the pasteboard refused leaves what was on it, put back by the paster, alone:
+    /// no copy clears it again and nothing says the text was copied.
+    @Test func aRejectedPasteAgainSaysItFailedAndCopiesNothing() async throws {
+        try await withRig { rig in
+            let take = Self.record()
+            try rig.store.save(take, audioData: nil)
+            let before = Self.copiedBefore
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            let outcome = await rig.coordinator.pasteAgain(take: take.id)
+            #expect(outcome == .failed(PreviewPhase.notCopiedCaption))
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.preview.phase != .clipboardFallback)
+            #expect(try rig.store.take(id: take.id)?.receipt == nil)
+        }
+    }
+
+    /// Without the focus back, a copy the pasteboard refused says so and leaves what was copied
+    /// before on the clipboard.
+    @Test func aRejectedPasteAgainCopySaysItFailed() async throws {
+        try await withRig(returnsFocus: false) { rig in
+            let take = Self.record()
+            try rig.store.save(take, audioData: nil)
+            let before = Self.copiedBefore
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            let outcome = await rig.coordinator.pasteAgain(take: take.id)
+            #expect(outcome == .failed(PreviewPhase.notCopiedCaption))
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.preview.phase != .clipboardFallback)
+        }
+    }
+
+    /// Copy Last Take is an ordinary copy, through the paster, so a refused one puts back what
+    /// was copied before and says it could not copy instead of Copied.
+    @Test func copyLastTakeCopiesAndARefusedOneSaysSo() async throws {
+        try await withRig { rig in
+            try rig.store.save(Self.record(), audioData: nil)
+            rig.history.reload()
+            rig.coordinator.copyLastTake()
+            #expect(
+                rig.pastes.contents()
+                    == PasteboardContents(items: [
+                        [PasteboardContents.stringType: Data("Hello, world.".utf8)]
+                    ]))
+            #expect(rig.preview.phase == .copied)
+
+            let before = Self.copiedBefore
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            rig.coordinator.copyLastTake()
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.preview.phase == .error(PreviewPhase.notCopiedCaption))
+        }
+    }
+
+    /// A take whose paste the pasteboard refused ends on a failure, not on Copied: the clipboard
+    /// holds what it held before, not the take.
+    @Test func aRejectedPasteEndsTheTakeOnAFailure() async throws {
+        try await withRig { rig in
+            let before = Self.copiedBefore
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(await eventually { rig.preview.phase == .error(PreviewPhase.notCopiedCaption) })
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.pastes.strokes == 0)
+        }
+    }
+
     @Test func anUnknownTakeFails() async throws {
         try await withRig { rig in
             let outcome = await rig.coordinator.pasteAgain(take: UUID())
@@ -270,6 +369,8 @@ import Testing
 final class FakeFocusReturn: FocusReturning {
     private let returns: Bool
     private let count = Mutex(0)
+    /// Runs while the focus is on its way back, as a hotkey press in that wait would.
+    var meanwhile: () -> Void = {}
 
     init(returns: Bool) {
         self.returns = returns
@@ -279,6 +380,7 @@ final class FakeFocusReturn: FocusReturning {
 
     func returnFocus() async -> Bool {
         count.withLock { $0 += 1 }
+        meanwhile()
         return returns
     }
 }

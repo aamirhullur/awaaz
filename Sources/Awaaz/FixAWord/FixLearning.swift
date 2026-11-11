@@ -244,13 +244,31 @@ final class FixLearning {
         startWatcher().watch(receipt, take: id)
     }
 
-    /// Counts a firing of every rule that changed a stored take's text.
+    /// Counts a firing of every rule that changed a stored take's text, a rule whose word the
+    /// matcher wrote for it included.
     func recordFirings(in shaped: ShapedText) {
         guard let store else { return }
         var spoken: [String] = []
+        // The rules the matcher was given, typed ones too, so any of them it wrote counts.
+        let matcherRules = matcherReplacements(vocabulary.vocabulary)
         for span in shaped.spans {
-            if case .replacement(let rule) = span.origin, !spoken.contains(rule.spoken) {
-                spoken.append(rule.spoken)
+            let fired: String?
+            switch span.origin {
+            case .replacement(let rule):
+                fired = rule.spoken
+            case .matcher(let term):
+                // A rule whose two sides sound alike, as a learned rule's always do, usually has
+                // its word written by the matcher, which runs first and knows the written side,
+                // before the rule can: that is the rule firing all the same.
+                fired =
+                    Self.rule(
+                        theMatcherWrote: term, over: shaped.heardText(in: span.heardRange),
+                        rules: matcherRules, words: vocabulary.vocabulary.words)?.spoken
+            case .heard, .snippet, .command:
+                fired = nil
+            }
+            if let fired, !spoken.contains(fired) {
+                spoken.append(fired)
             }
         }
         guard !spoken.isEmpty else { return }
@@ -264,6 +282,31 @@ final class FixLearning {
             }
             if spoken.contains(where: learned.contains) { refreshReach() }
         }
+    }
+
+    /// The rule the matcher wrote `term` for over the heard words: the one whose spoken side is
+    /// what was heard, or is with a possessive "'s" aside, or else the one rule that writes
+    /// `term` when no dictionary word of its own does, since the matcher then knew `term` only
+    /// from that rule. It also writes a near miss of the heard words, so the spoken side need not
+    /// match; a near miss of two rules writing the same word is neither's, and a word only
+    /// recased, heard as it is written, is no rule's.
+    static func rule(
+        theMatcherWrote term: String, over heard: String, rules: [Replacement], words: [String]
+    ) -> Replacement? {
+        let writing = rules.filter { $0.written == term }
+        let heard = Replacement.key(heard)
+        if let said = writing.first(where: { Replacement.key($0.spoken) == heard }) {
+            return said
+        }
+        if heard.hasSuffix("'s") || heard.hasSuffix("\u{2019}s"),
+            let said = writing.first(where: { Replacement.key($0.spoken) == heard.dropLast(2) })
+        {
+            return said
+        }
+        guard !words.contains(term), writing.count == 1, heard != Replacement.key(term) else {
+            return nil
+        }
+        return writing.first
     }
 
     /// Ends every watch and stops the watcher thread; a later paste with learning on starts a
@@ -364,6 +407,8 @@ final class FixLearning {
         var changed = false
         // The model reloads only after the loop, so a word fixed twice in one edit is added once.
         var words = Set(vocabulary.vocabulary.words)
+        // The spoken sides of the rules this edit changed back.
+        var reverted: Set<String> = []
         var outcomes = 0
         for candidate in candidates {
             log(candidate, of: fix)
@@ -406,8 +451,14 @@ final class FixLearning {
                     // says so, as it did when they never taught.
                     if reason == .needsRepeatedFix { try keep(.everydayWords) }
                 case .misfire(let misfire, _):
-                    guard let record = try Self.record(of: misfire, in: store) else { break }
+                    // One edit that changes a rule's words back in two places is one revert:
+                    // counted twice, a single take removed the rule.
+                    guard let record = try Self.record(of: misfire, in: store),
+                        !reverted.contains(record.replacement.spoken)
+                    else { break }
                     let reverts = try store.recordRevert(spoken: record.replacement.spoken)
+                    // Only once it is counted: a failed write leaves the next place to count it.
+                    reverted.insert(record.replacement.spoken)
                     if record.origin == .learned, reverts >= Self.revertsBeforeRemoval {
                         try store.removeReplacement(
                             spoken: record.replacement.spoken, neverLearn: false)

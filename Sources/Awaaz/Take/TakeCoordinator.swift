@@ -594,9 +594,16 @@ final class TakeCoordinator {
             }
             return
         }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        do {
+            try paster.copyAsText(text)
+        } catch {
+            // The paster put the old clipboard back, so the take is not on it.
+            logger.error("copying the last take failed: \(error)")
+            if sessions.isEmpty {
+                preview.showAlone(.error(PreviewPhase.notCopiedCaption))
+            }
+            return
+        }
         logger.info("copied the last take, \(text.count) characters")
         if sessions.isEmpty {
             preview.showAlone(.copied)
@@ -646,6 +653,12 @@ final class TakeCoordinator {
                 }
                 history.reload()
                 outcome = .pasted
+            } catch PasteFailure.pasteboardRejected {
+                // The paster put the old clipboard back: a copy now would clear it again.
+                logger.error(
+                    "take \(id, privacy: .public) paste again failed, the pasteboard refused the text"
+                )
+                return .failed(PreviewPhase.notCopiedCaption)
             } catch {
                 logger.error("take \(id, privacy: .public) paste again failed: \(error)")
                 return pasteAgainCopy(text, take: id, focusReturned: true)
@@ -674,10 +687,11 @@ final class TakeCoordinator {
             try paster.copy(text)
         } catch {
             logger.error("take \(id, privacy: .public) paste again copy failed: \(error)")
-            return .failed("The text could not be copied")
+            return .failed(PreviewPhase.notCopiedCaption)
         }
         let outcome = PasteAgainOutcome.copied(focusReturned: focusReturned)
-        if let pill = outcome.pill {
+        // A take that started while the focus came back owns the pill.
+        if sessions.isEmpty, let pill = outcome.pill {
             preview.showAlone(pill)
         }
         return outcome
@@ -1324,6 +1338,10 @@ final class TakeCoordinator {
             if case .success = await finishing.value {
                 logRelease("live transcript finished", take: id)
             }
+            // A take dropped before its finish returned had its live session cancelled, and
+            // that cancel lets the next take through once the engine has put the session away.
+            // The abandoned finish returns as the cancel begins, with the session still open.
+            guard sessions[id] != nil else { return }
             sessions[id]?.liveEnded = true
             done.finish()
         }
@@ -1547,6 +1565,12 @@ final class TakeCoordinator {
         case .paste:
             var refreshed = context
             refreshed.focus = now
+            // The person may have clicked into another app while holding the key: the receipt
+            // names the app the text goes to, which undo and the field watcher check against.
+            if let front {
+                refreshed.appBundleID = front.bundleID
+                refreshed.appName = front.name
+            }
             do {
                 let pasted = PastedText.of(
                     text, mode: sessions[id]?.mode ?? .dictate, around: focus.surroundings())
@@ -1570,6 +1594,13 @@ final class TakeCoordinator {
                 logRelease("pasted", take: id)
                 handle(.inserted(receipt), take: id)
                 return
+            } catch PasteFailure.pasteboardRejected {
+                // The paster put the old clipboard back, so the text is not on it.
+                logger.error(
+                    "take \(id, privacy: .public) paste failed, the pasteboard refused the text")
+                sessions[id]?.delivery = .rejected
+                handle(.inserted(nil), take: id)
+                return
             } catch {
                 logger.error(
                     "take \(id, privacy: .public) paste failed, the text stays on the clipboard: \(error)"
@@ -1587,7 +1618,11 @@ final class TakeCoordinator {
                     return
                 }
             } catch {
+                // The paster put the old clipboard back, so the text is not on it.
                 logger.error("take \(id, privacy: .public) copy to the clipboard failed: \(error)")
+                sessions[id]?.delivery = .rejected
+                handle(.inserted(nil), take: id)
+                return
             }
         case .refuse(let reason):
             // Whatever was said into a password field stays off the clipboard too.

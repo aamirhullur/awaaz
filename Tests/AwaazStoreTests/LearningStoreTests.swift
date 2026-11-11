@@ -340,6 +340,84 @@ import Testing
         }
     }
 
+    /// A pair taken off never learn starts over: its next single undo is one undo, not the
+    /// third.
+    @Test func aPairLetBackInStartsFromNoUndos() throws {
+        try withStore { store in
+            let rule = Replacement(spoken: "etme", written: "Aetme")
+            for _ in 0..<2 {
+                try store.learnReplacement(rule)
+                try store.undoLearned(spoken: "etme")
+            }
+            #expect(try store.neverLearnPairs().count == 1)
+            try store.removeNeverLearn(heard: "etme", written: "Aetme")
+            try store.learnReplacement(rule)
+            #expect(
+                try store.undoLearned(spoken: "etme")
+                    == .undone(rule, restored: nil, neverLearn: false))
+            #expect(try store.neverLearnPairs().isEmpty)
+        }
+    }
+
+    /// The same for a rule the person typed over the pair and later removed.
+    @Test func aTypedRuleForgetsThePairsUndos() throws {
+        try withStore { store in
+            let rule = Replacement(spoken: "etme", written: "Aetme")
+            for _ in 0..<2 {
+                try store.learnReplacement(rule)
+                try store.undoLearned(spoken: "etme")
+            }
+            try store.setReplacement(rule)
+            try store.removeReplacement(spoken: "etme")
+            #expect(try store.neverLearnPairs().isEmpty)
+            try store.learnReplacement(rule)
+            #expect(
+                try store.undoLearned(spoken: "etme")
+                    == .undone(rule, restored: nil, neverLearn: false))
+            #expect(try store.neverLearnPairs().isEmpty)
+        }
+    }
+
+    @Test func clearingPendingFixesLeavesNone() throws {
+        try withStore { store in
+            for heard in ["etme", "post grass"] {
+                try store.recordPendingFix(
+                    PendingFix(heard: heard, written: "Aetme", takeID: UUID(), at: Self.day))
+            }
+            try store.clearPendingFixes()
+            #expect(try store.pendingFixes().isEmpty)
+        }
+    }
+
+    /// A deleted take's pending fixes hold its words, so they go with it; another take's stay.
+    @Test func deletingATakeDropsItsPendingFixes() throws {
+        try withStore { store in
+            let take = TakeRecord(
+                startedAt: Self.day, durationMs: 1, rawText: "log into etme",
+                finalText: "Log into Etme.", mode: .dictate)
+            try store.save(take, audioData: nil)
+            let other = PendingFix(
+                heard: "post grass", written: "Postgres", takeID: UUID(), at: Self.day)
+            try store.recordPendingFix(
+                PendingFix(heard: "etme", written: "Aetme", takeID: take.id, at: Self.day))
+            try store.recordPendingFix(other)
+            try store.delete(id: take.id)
+            #expect(try store.pendingFixes() == [other])
+        }
+    }
+
+    @Test func pendingFixesOfTakesListOnlyThoseTakes() throws {
+        try withStore { store in
+            let one = PendingFix(heard: "etme", written: "Aetme", takeID: UUID(), at: Self.day)
+            let two = PendingFix(heard: "jira", written: "Jira", takeID: UUID(), at: Self.day)
+            let other = PendingFix(
+                heard: "post grass", written: "Postgres", takeID: UUID(), at: Self.day)
+            for fix in [one, two, other] { try store.recordPendingFix(fix) }
+            #expect(try store.pendingFixes(takes: [one.takeID, two.takeID]) == [one, two])
+            #expect(try store.pendingFixes(takes: []).isEmpty)
+        }
+    }
+
     @Test func pendingFixesRecordListAndExpire() throws {
         try withStore { store in
             let old = PendingFix(

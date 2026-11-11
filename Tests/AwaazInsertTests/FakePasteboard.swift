@@ -7,6 +7,7 @@ final class FakePasteboard: PasteboardWriting, Sendable {
         var contents: PasteboardContents
         var changeCount: Int
         var rejectsWrites = false
+        var rejectsNextWrite = false
     }
 
     private let state: Mutex<State>
@@ -35,6 +36,12 @@ final class FakePasteboard: PasteboardWriting, Sendable {
             guard !state.rejectsWrites else {
                 throw PasteFailure.pasteboardRejected(itemCount: contents.items.count)
             }
+            if state.rejectsNextWrite {
+                state.rejectsNextWrite = false
+                state.contents = PasteboardContents(items: [])
+                state.changeCount += 1
+                throw PasteFailure.pasteboardRejected(itemCount: contents.items.count)
+            }
             state.contents = contents
             state.changeCount += 1
             log.record(.write(contents))
@@ -52,5 +59,10 @@ final class FakePasteboard: PasteboardWriting, Sendable {
 
     func rejectWrites() {
         state.withLock { $0.rejectsWrites = true }
+    }
+
+    /// Rejects one write the way the general pasteboard does: cleared first, then refused.
+    func rejectNextWrite() {
+        state.withLock { $0.rejectsNextWrite = true }
     }
 }
