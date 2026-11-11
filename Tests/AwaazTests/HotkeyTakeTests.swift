@@ -15,8 +15,8 @@ import Testing
 /// The tap's and the app's tests each run alone and never saw the two disagree; a burst of
 /// Escape and a double tap once left a locked take that no press could stop (2026-11-11).
 @MainActor @Suite struct HotkeyTakeTests {
-    /// A key neither Awaaz nor Awaaz Dev ships with: the test host runs as Awaaz Dev, which
-    /// ignores its key while Awaaz runs on the same one, and Awaaz may be running here.
+    /// A key neither Awaaz nor Awaaz Dev ships with, so the tests never share a key with a real
+    /// app. The test host runs unbundled, which never yields its key to a running Awaaz.
     static let hotkey = Hotkey.modifierKeys([.rightControl])
 
     struct Rig {

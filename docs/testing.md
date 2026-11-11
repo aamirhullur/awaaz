@@ -8,7 +8,7 @@
 - **Guards** in `AwaazTests` scan the sources: `ConcurrencyEscapesTests` lists every way around the race and isolation checks with why it is sound, and `BlockingCallsTests` every blocking call. A new one fails until it is reviewed there.
 - **End to end** (`Tests/AwaazE2ETests`): drives the real app through Accessibility. See below.
 
-The test host runs as Awaaz Dev, which ignores a hotkey press while Awaaz runs on the same key: a test that posts keys uses a key neither app ships with, as `HotkeyTakeTests` does with Right Control, or it does nothing on a Mac where Awaaz runs.
+The test host has no bundle id, so it runs unbundled and never yields its hotkey to a running Awaaz (`AppFlavor.yieldsHotkey`). A test that posts keys still uses Right Control, a key neither Awaaz nor Awaaz Dev ships with, as `HotkeyTakeTests` does, so it never shares a key with a real app.
 
 `swift test` runs the unit and offscreen UI tests in seconds, and never shows a window, posts an event or takes the focus. `swift test --filter <Target>Tests` runs one module.
 
