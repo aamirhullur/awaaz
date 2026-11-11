@@ -86,6 +86,10 @@ final class TakeCoordinator {
         /// sleep on. Tests pass one they move by hand, so a deadline fires when the test says,
         /// never because a loaded machine ran the real work slowly.
         var clock: any Clock<Duration> = ContinuousClock()
+        /// Watches the push-to-talk key, or nil while Accessibility is not granted.
+        var hotkey: @MainActor (Hotkey, _ toggles: Bool) -> (any HotkeyWatching)? = {
+            AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0, toggles: $1) : nil
+        }
     }
 
     /// One take's place in a line of takes that share one resource: it waits for `previous`,
@@ -306,7 +310,8 @@ final class TakeCoordinator {
     @ObservationIgnored private var recognizerLine: Task<Void, Never>?
     @ObservationIgnored private var insertLine: Task<Void, Never>?
     @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
-    @ObservationIgnored private var hotkey: HotkeyMonitor?
+    @ObservationIgnored private var hotkey: (any HotkeyWatching)?
+    @ObservationIgnored private let makeHotkey: @MainActor (Hotkey, Bool) -> (any HotkeyWatching)?
     @ObservationIgnored private var hotkeyTask: Task<Void, Never>?
     /// Follows the inputs for the ready microphone; nil until the running app starts it.
     @ObservationIgnored private var microphoneWatch: Task<Void, Never>?
@@ -363,6 +368,7 @@ final class TakeCoordinator {
         liveBudgets = parts.liveBudgets
         releaseDeadline = parts.releaseDeadline
         clock = parts.clock
+        makeHotkey = parts.hotkey
         rawShortcutHeld = parts.rawShortcutHeld
         let writes = OwnWriteRelay()
         let paster = parts.paster(writes)
@@ -495,11 +501,10 @@ final class TakeCoordinator {
 
     func startHotkey() {
         stopHotkey()
-        guard AXIsProcessTrusted() else {
+        guard let monitor = makeHotkey(settings.hotkey, tapToggles) else {
             logger.notice("hotkey monitor waiting for the Accessibility grant")
             return
         }
-        let monitor = HotkeyMonitor(hotkey: settings.hotkey, toggles: tapToggles)
         hotkey = monitor
         hotkeyTask = Task { [weak self] in
             for await event in monitor.events() {
