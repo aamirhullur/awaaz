@@ -5,7 +5,7 @@ description: Drive the real Awaaz macOS app (its window, sheets and menu bar men
 
 # Verify Awaaz
 
-Awaaz is a menu bar dictation app with one window (Today, Takes, Dictionary, Apps, Privacy, Settings). Verification drives `Awaaz E2E.app`: a debug Dev build under its own bundle id, `com.razah.awaaz.e2e.dev`, without models. Each launch gets `--e2e <throwaway folder>`, which holds its store, audio and key, and is seeded with `E2EFixture` (Sources/Awaaz/E2E/E2EFixture.swift). That build registers no hotkey, login item or crash helper. It never takes the focus. It cannot touch Awaaz or Awaaz Dev, their data or their settings, so it runs beside them.
+Awaaz is a menu bar dictation app with one window (Today, Takes, Dictionary, Apps, Privacy, Settings). Verification drives `Awaaz E2E.app`: a debug Dev build under its own bundle id, `com.razah.awaaz.e2e.dev`, without models. Each launch gets `--e2e <throwaway folder>`, which holds its store, audio and key, and is seeded with `E2EFixture` (Sources/Awaaz/E2E/E2EFixture.swift). That build registers no hotkey tap, login item or crash helper: its hotkey hears only keys the harness posts to it. It never takes the focus. It cannot touch Awaaz or Awaaz Dev, their data or their settings, so it runs beside them.
 
 The driver is the repo's own harness: Swift Testing tests in `Tests/AwaazE2ETests` drive the app through `AppSession` (Tests/AwaazE2ETests/Harness/AppSession.swift), using AX identifiers set in the views. `script/e2e.sh` builds the app, runs the tests and checks isolation. The helpers below wrap it. Paths are relative to the repo root.
 
@@ -36,7 +36,7 @@ Run an existing journey:
 .claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter 'Dictionary/addAWordThroughTheSheet'
 ```
 
-`--filter` is a Swift Testing regex matched after `AwaazE2ETests`. Use a suite (`Dictionary`, `Takes`, `Today`, `Privacy`, `Shell`, `Apps`, `Navigation`, `Visual`, `Leaks`) or `Suite/testName`. A filter that matches no test exits 3. Run it in the background with Bash `run_in_background`, since a whole suite takes minutes. Each feature file in `features/` lists its tests.
+`--filter` is a Swift Testing regex matched after `AwaazE2ETests`. Use a suite (`Hotkey`, `Dictionary`, `Takes`, `Today`, `Privacy`, `Shell`, `Apps`, `Navigation`, `Visual`, `Leaks`) or `Suite/testName`. A filter that matches no test exits 3. Run it in the background with Bash `run_in_background`, since a whole suite takes minutes. Each feature file in `features/` lists its tests.
 
 To prove a new or changed behavior, write the journey as a test, then drive it. Add an `@Test` inside the matching `extension E2E { @Suite @MainActor struct <Page> { ... } }` in `Tests/AwaazE2ETests/<Page>Tests.swift`. A new page gets a new file with the same shape, and the outer `E2E` suite already carries `.serialized, .e2e`. Use only the harness's user-level calls:
 
@@ -50,7 +50,9 @@ To prove a new or changed behavior, write the journey as a test, then drive it. 
 
 Find handles with `rg -n 'accessibilityIdentifier' Sources/Awaaz`. Prefer an identifier over a label, and a label over position. Never write to app internals, call `@testable` setters or seed rows from the test to reach a state. Reach it through the UI, or add it to `E2EFixture` if a real user would have that data. A new test that covers a mapped feature stays in the suite and goes in that feature's file. A one-off probe gets deleted before committing.
 
-The harness does not drive the core take: the hotkey, microphone, recognition, shaping and paste into another app. E2E registers no hotkey and has no models. See `features/README.md` for what covers that path instead.
+- `app.keys(.doubleTap)`, `app.keys(.tap)`, `app.keys(.escape)` and bursts such as `app.keys(.tap, .press, .otherKey, .release, .doubleTap)` post keys to the launch's own hotkey. `app.pill` reads the pill (caption, hint, lock badge), `app.waitForLock()` and `app.waitForPillGone()` wait on it, and `app.landings` reads what each take pasted.
+
+The harness drives the core take from the key's edges on, through the real decoder, coordinator, shaping, store and pill, on stand-ins for the keyboard, the microphone, the models and the field in front (`features/hotkey.md`). It does not drive the real event tap, the real microphone or models, or a paste into another app. See `features/README.md` for what covers those instead.
 
 ## Evidence
 
