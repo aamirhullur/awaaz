@@ -27,7 +27,7 @@ This folder is the maintained source for verifying what a person sees and does i
 
 ## Not covered by this harness
 
-The core take is not covered: holding the hotkey, recording from the microphone, hearing the words, shaping them, and pasting them into another app. The E2E build has no hotkey and no models. Those parts have unit tests behind fakes (`TakeCoordinator`, the shaper, `AwaazInsert`), and `docs/testing.md` documents `--replay` and `--read-screen` on Awaaz Dev. But `--replay` stores its take in Awaaz Dev's real history, so it is not isolated. Use it only when the person agrees, and say so in the report. A pipeline change verified only here and in unit tests should be reported as not proven live.
+The core take is not covered: holding the hotkey, recording from the microphone, hearing the words, shaping them, and pasting them into another app. The E2E build has no hotkey and no models. Those parts have unit tests behind fakes (`TakeCoordinator`, the shaper, `AwaazInsert`), `HotkeyTakeTests` runs the real hotkey decoder into the real coordinator, and `docs/testing.md` documents `--replay` and `--read-screen` on Awaaz Dev. But `--replay` stores its take in Awaaz Dev's real history, so it is not isolated. Use it only when the person agrees, and say so in the report. A pipeline change verified only here and in unit tests should be reported as not proven live.
 
 ## Feature entry contract
 
