@@ -174,6 +174,9 @@ final class AppState {
         self.router = router
         var parts = TakeCoordinator.Parts()
         parts.recognizer = router
+        if let root = E2EMode.root {
+            parts.e2e(root: root, heard: E2EMode.heard())
+        }
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
@@ -202,9 +205,10 @@ final class AppState {
                 await unified.warmUp()
             }
         }
-        // An E2E run never takes the hotkey or the global shortcuts, and asks for no grant.
-        guard !E2EMode.isActive else { return }
         coordinator.startHotkey()
+        // An E2E run's hotkey hears only its harness; it never takes the global shortcuts, and
+        // asks for no grant.
+        guard !E2EMode.isActive else { return }
         coordinator.startMicrophoneReadiness()
         coordinator.startMutingOtherAudio()
         coordinator.startUndoShortcut()
@@ -386,7 +390,12 @@ final class AppState {
         let pruner = pruner
         pruner.isTakeInFlight = { coordinator.hasTakeInFlight }
         pruner.pruned = { history.reload() }
-        coordinator.stored = { id in pruner.stored(id) }
+        coordinator.stored = { [weak coordinator] id in
+            pruner.stored(id)
+            if let store = coordinator?.store {
+                E2EMode.noteStoredTakes(in: store)
+            }
+        }
     }
 
     private func apply(_ settings: Settings) {
@@ -415,6 +424,7 @@ final class AppState {
                 history.store = opened.store
                 pruner.store = opened.store
                 pruner.prune()
+                E2EMode.noteStoredTakes(in: opened.store)
             } catch {
                 storeError = "History is unavailable: \(error)"
                 Logger.app.error("store failed to open: \(error)")

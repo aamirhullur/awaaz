@@ -44,6 +44,10 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     /// notice of a learned word can name a client. The Privacy page's Screen row reads it too.
     static let capturableForRecording = AppFlavor.current == .dev
 
+    /// The panel's window identifier, which Accessibility reports, so the E2E harness finds the
+    /// pill while the app stays in the background.
+    static let identifier = NSUserInterfaceItemIdentifier("pill")
+
     /// Whether the panel was made capturable for the launch demo.
     private let launchCapturable: Bool
 
@@ -79,6 +83,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         backgroundColor = .clear
         hasShadow = false
         animationBehavior = .none
+        identifier = Self.identifier
         // The live transcript stays out of screenshots, screen recordings and screen sharing,
         // except when the launch demo shows the panel for a screenshot or the temporary
         // recording flag is on.

@@ -10,8 +10,9 @@ stage_unified() {
   mkdir -p "$dest"
   # The decoder, joint and vocabulary. The encoder is the shared file alone: it holds the
   # whole-take pass and the live words at UnifiedLatency.standard (1.12 s) as two functions over
-  # one set of weights, 573 MB where the two published encoders were 1.13 GB, and on 3,947 real
-  # takes it heard exactly what they did (2026-10-29).
+  # one set of weights, 601 MB (601,077,977 bytes, script/unified-shared.manifest) where the
+  # two published encoders were 1.13 GB, and on 3,947 real takes it heard exactly what they did
+  # (2026-10-29).
   local parts="parakeet_unified_decoder.mlmodelc parakeet_unified_joint_decision_single_step.mlmodelc vocab.json metadata.json config.json"
   local part
   for part in $parts; do

@@ -80,7 +80,7 @@ final class FakeCapture: AudioCapturing {
             return false
         }
         if running { throw CaptureError.alreadyRunning }
-        for buffer in Self.tone(seconds: seconds, amplitude: amplitude) {
+        for buffer in ToneCapture.tone(seconds: seconds, amplitude: amplitude) {
             continuation.yield(buffer)
         }
         return stream
@@ -93,28 +93,6 @@ final class FakeCapture: AudioCapturing {
             return state.continuation != nil
         }
         return running ? CaptureSummary(device: device, bridged: bridged) : nil
-    }
-
-    /// A tone in tenths of a second, as capture promises it: one format, back to back.
-    static func tone(seconds: Double, amplitude: Float = 0.3) -> [CapturedBuffer] {
-        let format = CaptureStream.format
-        let frames = AVAudioFrameCount(format.sampleRate / 10)
-        return (0..<Int(seconds * 10)).compactMap { index in
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
-                let data = buffer.floatChannelData
-            else { return nil }
-            buffer.frameLength = frames
-            for frame in 0..<Int(frames) {
-                let time = Double(index * Int(frames) + frame) / format.sampleRate
-                data[0][frame] = amplitude * Float(sin(2 * Double.pi * 440 * time))
-            }
-            return CapturedBuffer(
-                buffer: buffer,
-                time: AVAudioTime(
-                    sampleTime: AVAudioFramePosition(index) * AVAudioFramePosition(frames),
-                    atRate: format.sampleRate),
-                level: AudioLevel(measuring: buffer))
-        }
     }
 }
 

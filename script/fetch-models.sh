@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fetches Parakeet Unified's published CoreML files once into the model folder so build.sh can
-# bundle them; the app itself never downloads anything. Idempotent: a complete copy is left
-# alone without touching the network. Copies from a local cache when it holds the same files
+# bundle them; a bundled app never downloads them, and a build made with AWAAZ_BUNDLE_MODELS=0
+# downloads the archive script/package-model.sh pins instead. Idempotent: a complete copy is
+# left alone without touching the network. Copies from a local cache when it holds the same files
 # (the evaluation's), otherwise downloads each file from Hugging Face with curl, and checks every
 # file's size and, for the large ones, the SHA-256 Hugging Face lists for it.
 #

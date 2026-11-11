@@ -1,6 +1,6 @@
 # Takes
 
-The Takes page is the history: every take by day, newest day first, with an app filter and search. Selecting a take opens it, showing its text, the app it went to, what was heard when that differs, and Copy, Delete, Play (when audio was kept) and Paste again (when it did not land).
+The Takes page is the history: every take by day, newest day first, with an app filter and search. Selecting a take opens it, showing its text, the app it went to, what was heard when that differs, and Copy, Delete, Play (off when no audio was kept) and Paste again (when it did not land).
 
 ## Sub-features
 
@@ -11,7 +11,7 @@ The Takes page is the history: every take by day, newest day first, with an app 
 - `takes-heard` shows What it heard only when the written text differs.
 - `takes-copy` puts the take on the clipboard, and the button reads Copied.
 - `takes-delete-undo` deletes the open take, and Edit > Undo puts it back.
-- `takes-play` is present only for a take with audio.
+- `takes-play` is always there, and off for a take without audio.
 - `takes-paste-again` is offered on a take that did not land.
 
 ## How to get to it (user POV)
@@ -33,7 +33,7 @@ Preconditions:
 - **Days.** Use `theDayGoesBackAndForward`, which goes through `takes.previousDay` and `takes.nextDay`.
 - **Copy.** Use `copyPutsTheTextOnTheClipboard`. Pressing `takes.copy` on `On my way` puts `On my way, see you soon.` on the clipboard, and `takes.copy` reads `Copied`.
 - **Delete and undo.** Use `deleteRemovesATakeAndUndoPutsItBack`. Pressing `takes.delete` changes `page.subtitle` to `5 takes, ...` and leaves 8 listed takes. `pressMenuItem(["Edit", "Undo"], identifier: "undo:")` brings it back to `6 takes, ...`. The Edit > Delete path is `editDeleteDeletesTheOpenTake`.
-- **Heard and play.** Use `aTakeWrittenAsHeardShowsNoWhatItHeard` (no `takes.heard`) and `playIsThereForATakeWithAudioOnly` (`takes.play`).
+- **Heard and play.** Use `aTakeWrittenAsHeardShowsNoWhatItHeard` (no `takes.heard`) and `playIsThereForATakeWithAudioOnly`, where `takes.play` is on for `Could we move the review` and off for `On my way`.
 - **Missed take.** Use `anOpenMissedTakeOffersPasteAgain` (`takes.pasteAgain`).
 - **Proof.** Screenshot the window with the take open, and pair it with the asserted `page.subtitle`.
 
