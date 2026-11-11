@@ -19,6 +19,7 @@ public final class HotkeyMonitor: Sendable {
         var escapeSource: CFRunLoopSource?
         var runLoop: CFRunLoop?
         var continuation: AsyncStream<HotkeyEvent>.Continuation?
+        var reader: KeyEdgeReader
         var decoder: HotkeyDecoder
         /// Reads the key combo's system hotkey, while there is one.
         var comboTask: Task<Void, Never>?
@@ -39,7 +40,8 @@ public final class HotkeyMonitor: Sendable {
     /// With `toggles` a press locks the take and the next press ends it, with no hold.
     public init(hotkey: Hotkey, toggles: Bool = false) {
         self.hotkey = hotkey
-        state = Mutex(State(decoder: HotkeyDecoder(hotkey: hotkey, toggles: toggles)))
+        state = Mutex(
+            State(reader: KeyEdgeReader(hotkey: hotkey), decoder: HotkeyDecoder(toggles: toggles)))
     }
 
     /// True while the tap is installed and delivering events.
@@ -65,7 +67,8 @@ public final class HotkeyMonitor: Sendable {
             state.tap = tap(for: Self.hotkeyMask)
             guard state.tap != nil else { return false }
             state.continuation = continuation
-            state.decoder = HotkeyDecoder(hotkey: hotkey, toggles: state.decoder.toggles)
+            state.reader = KeyEdgeReader(hotkey: hotkey)
+            state.decoder = HotkeyDecoder(toggles: state.decoder.toggles)
             state.stopping = false
             if let shortcut = hotkey.shortcut {
                 state.comboTask = Task { @MainActor [weak self] in
@@ -106,7 +109,8 @@ public final class HotkeyMonitor: Sendable {
             }
             state.tap = nil
             state.runLoop = nil
-            state.decoder = HotkeyDecoder(hotkey: hotkey, toggles: state.decoder.toggles)
+            state.reader = KeyEdgeReader(hotkey: hotkey)
+            state.decoder = HotkeyDecoder(toggles: state.decoder.toggles)
             defer { state.continuation = nil }
             return state.continuation
         }
@@ -171,10 +175,11 @@ public final class HotkeyMonitor: Sendable {
             // The time the callback runs, on the uptime clock: the event's own timestamp is in
             // host ticks, whose length differs between machines.
             let time = ProcessInfo.processInfo.systemUptime
+            let seen = ContinuousClock.now
             state.withLock { state in
-                let hotkey = state.decoder.decode(
-                    keyCode: keyCode, flags: flags, type: type, at: time)
-                deliver(hotkey, &state)
+                let edge = state.reader.edge(
+                    keyCode: keyCode, flags: flags, type: type, at: time, seen: seen)
+                deliver(edge, &state)
             }
         }
     }
@@ -182,14 +187,17 @@ public final class HotkeyMonitor: Sendable {
     /// The key combo's system hotkey went down or up.
     private func comboKey(isDown: Bool) {
         let time = ProcessInfo.processInfo.systemUptime
+        let seen = ContinuousClock.now
         state.withLock { state in
             guard !state.stopping else { return }
-            deliver(state.decoder.comboKey(isDown: isDown, at: time), &state)
+            deliver(state.reader.comboKey(isDown: isDown, at: time, seen: seen), &state)
         }
     }
 
-    /// Notes when `hotkey` happened and streams it, after the Escape tap follows the decoder.
-    private func deliver(_ hotkey: HotkeyEvent?, _ state: inout State) {
+    /// Decodes `edge`, notes when its hotkey event happened and streams it, after the Escape tap
+    /// follows the decoder.
+    private func deliver(_ edge: KeyEdge?, _ state: inout State) {
+        let hotkey = edge.flatMap { state.decoder.decode($0) }
         syncEscapeTap(&state)
         guard let hotkey else { return }
         switch hotkey {
@@ -202,7 +210,8 @@ public final class HotkeyMonitor: Sendable {
 
     /// Installs the Escape tap while the decoder watches Escape and removes it otherwise.
     private func syncEscapeTap(_ state: inout State) {
-        if state.decoder.watchesEscape {
+        state.reader.watched = state.decoder.watchesEscape
+        if state.reader.watchesKeys {
             addEscapeTap(&state)
         } else {
             Self.removeEscapeTap(&state)

@@ -11,6 +11,7 @@ import Synchronization
 /// decoder as the later key events left it.
 final class ScriptedHotkey: HotkeyWatching {
     private struct State {
+        var reader: KeyEdgeReader
         var decoder: HotkeyDecoder
         var continuation: AsyncStream<HotkeyEvent>.Continuation?
     }
@@ -20,7 +21,8 @@ final class ScriptedHotkey: HotkeyWatching {
 
     init(hotkey: Hotkey = .rightOption, toggles: Bool = false) {
         self.hotkey = hotkey
-        state = Mutex(State(decoder: HotkeyDecoder(hotkey: hotkey, toggles: toggles)))
+        state = Mutex(
+            State(reader: KeyEdgeReader(hotkey: hotkey), decoder: HotkeyDecoder(toggles: toggles)))
     }
 
     /// Whether the decoder holds a lock, which must match a locked take recording in the app.
@@ -54,7 +56,8 @@ final class ScriptedHotkey: HotkeyWatching {
             of: HotkeyEvent.self, bufferingPolicy: .unbounded)
         stop()
         state.withLock { state in
-            state.decoder = HotkeyDecoder(hotkey: hotkey, toggles: state.decoder.toggles)
+            state.reader = KeyEdgeReader(hotkey: hotkey)
+            state.decoder = HotkeyDecoder(toggles: state.decoder.toggles)
             state.continuation = continuation
         }
         return stream
@@ -73,7 +76,10 @@ final class ScriptedHotkey: HotkeyWatching {
     }
 
     func unlock() {
-        state.withLock { $0.decoder.unlock() }
+        state.withLock { state in
+            state.decoder.unlock()
+            state.reader.watched = state.decoder.watchesEscape
+        }
     }
 
     func time(of event: HotkeyEvent) -> ContinuousClock.Instant? { nil }
@@ -90,10 +96,11 @@ final class ScriptedHotkey: HotkeyWatching {
     private func post(keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval)
     {
         state.withLock { state in
-            guard
-                let event = state.decoder.decode(
-                    keyCode: keyCode, flags: flags, type: type, at: time)
-            else { return }
+            let edge = state.reader.edge(
+                keyCode: keyCode, flags: flags, type: type, at: time, seen: .now)
+            let event = edge.flatMap { state.decoder.decode($0) }
+            state.reader.watched = state.decoder.watchesEscape
+            guard let event else { return }
             state.continuation?.yield(event)
         }
     }
