@@ -2,8 +2,10 @@
 # Puts the shared Unified encoder into the model folder so build.sh can bundle it: one int8
 # CoreML file with two functions, `offline` (the whole-take pass) and `streaming_<latency>` (the
 # live words at UnifiedLatency.standard, 70_7_7 since 2026-10-22; AWAAZ_UNIFIED_LIVE builds
-# another). The two published encoders hold the same weights, so the
-# shared file is 590 MB where they are 1.13 GB. On 3,443 real takes it matched them.
+# another, which fails the manifest check below until its manifest is committed). The two
+# published encoders hold the same weights, so the shared file is 601 MB (601,077,977 bytes in
+# script/unified-shared.manifest) where they are 1.13 GB. Rebuilt on 2026-10-29 (e206176), on
+# 3,947 real takes it heard exactly what they did.
 #
 # It is built here, not downloaded: Hugging Face publishes the encoders only compiled, and a
 # compiled model cannot be merged. script/unified-shared.manifest pins every file's size and

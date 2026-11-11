@@ -12,7 +12,7 @@ test runs, so several of it can neither overlap nor be cheap. The UI snapshot su
 thread rendering, is split across processes, and is left out of the sanitized runs, where it
 cost minutes and can find no race.
 
-Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force]
+Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
