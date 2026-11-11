@@ -288,7 +288,8 @@ final class FixLearning {
     /// what was heard, or is with a possessive "'s" aside, or else the one rule that writes
     /// `term` when no dictionary word of its own does, since the matcher then knew `term` only
     /// from that rule. It also writes a near miss of the heard words, so the spoken side need not
-    /// match; a near miss of two rules writing the same word is neither's.
+    /// match; a near miss of two rules writing the same word is neither's, and a word only
+    /// recased, heard as it is written, is no rule's.
     static func rule(
         theMatcherWrote term: String, over heard: String, rules: [Replacement], words: [String]
     ) -> Replacement? {
@@ -302,7 +303,10 @@ final class FixLearning {
         {
             return said
         }
-        return words.contains(term) || writing.count != 1 ? nil : writing.first
+        guard !words.contains(term), writing.count == 1, heard != Replacement.key(term) else {
+            return nil
+        }
+        return writing.first
     }
 
     /// Ends every watch and stops the watcher thread; a later paste with learning on starts a
