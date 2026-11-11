@@ -38,7 +38,7 @@ Each app keeps its own settings, grants, keychain items and encrypted history, a
 ## Build and run
 
 - `script/build.sh` builds `dist/Awaaz Dev.app` in release mode, bundles the English model and signs it. `AWAAZ_FLAVOR=prod` builds Awaaz instead, `AWAAZ_BUNDLE_MODELS=0` leaves the model out for an app of about 30 MB that downloads it during onboarding, and `AWAAZ_NO_MODELS=1` skips the model for a quick build that neither bundles nor downloads it, where Apple's recognizer hears every take.
-- `script/run.sh` quits the running Awaaz Dev, prewarms the English model (`--prewarm`) on every run, and opens the new build. The compile itself happens once per model, not once per build, because the app loads the model from its copy in Caches (`ModelHome`), which a new build leaves alone unless the model changed. It never touches Awaaz.
+- `script/run.sh` quits the running Awaaz Dev, prewarms the English model (`--prewarm`) on every run, and opens the new build. It never touches Awaaz. The CoreML compile happens once per model, not once per build, because the app loads the model from its copy in Caches (`ModelHome`), which a new build leaves alone unless the model changed.
 - Every build stamps the commit it came from (`AwaazCommit` in Info.plist, with `-dirty` for uncommitted changes).
 - Each SwiftPM scratch folder holds a full build of every dependency, 2 to 4 GB. `.build-verify`, `.build-tsan` and `.build-asan` (`script/verify.py`) and `.build-e2e` (`script/e2e.sh`) are standing folders: deleting one forces a full rebuild on the next run. Keep other work to `.build`, and delete any other `.build-*` folder you made once you are done with it.
 
