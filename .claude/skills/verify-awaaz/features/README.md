@@ -27,7 +27,7 @@ This folder is the maintained source for verifying what a person sees and does i
 
 ## Not covered by this harness
 
-The core take is not covered: holding the hotkey, recording from the microphone, hearing the words, shaping them, and pasting them into another app. The E2E build has no hotkey and no models. Those parts have unit tests behind fakes (`TakeCoordinator`, the shaper, `AwaazInsert`), `HotkeyTakeTests` runs the real hotkey decoder into the real coordinator, and `docs/testing.md` documents `--replay` and `--read-screen` on Awaaz Dev. But `--replay` stores its take in Awaaz Dev's real history, so it is not isolated. Use it only when the person agrees, and say so in the report. A pipeline change verified only here and in unit tests should be reported as not proven live.
+The core take is covered from the key's edges on ([Hotkey and takes](./hotkey.md)): keys the harness posts go through the real key reader and the app's own decoder, and the take runs through the real coordinator, shaping, store and pill, on a tone, fixed words and a pretend field whose pastes land in a log. So a change to the lock gesture, Escape, a burst of keys, or how a take ends, is stored and shows can be proven live here. What is still not covered: the real event tap and the person's keyboard, recording from the real microphone, the real models hearing real speech, and pasting into another app (its focus, landing and the clipboard round trip). Those have unit tests behind fakes (`HotkeyMonitor` and `KeyEdgeReader`, `TakeCoordinator`, the shaper, `AwaazInsert`), and `docs/testing.md` documents `--replay` and `--read-screen` on Awaaz Dev. But `--replay` stores its take in Awaaz Dev's real history, so it is not isolated. Use it only when the person agrees, and say so in the report. A change to those parts verified only here and in unit tests should be reported as not proven live.
 
 ## Feature entry contract
 
@@ -35,6 +35,7 @@ Each feature file starts with an H1 and one paragraph on what the person sees. T
 
 ## Features
 
+- [Hotkey and takes](./hotkey.md): a double tap locks a take, a tap stops and lands it, Escape keeps nothing, and bursts of keys faster than the app reads them.
 - [Dictionary](./dictionary.md): words, replacements and snippets added by hand, learned rules, undo, never learn, search.
 - [Takes](./takes.md): the history list by day, search, the open take, copy, delete and undo.
 - [Today](./today.md): the day's headline, numbers, trace, recent takes, Paste again, today's learned words.
