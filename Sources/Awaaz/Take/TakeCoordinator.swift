@@ -594,9 +594,16 @@ final class TakeCoordinator {
             }
             return
         }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        do {
+            try paster.copyAsText(text)
+        } catch {
+            // The paster put the old clipboard back, so the take is not on it.
+            logger.error("copying the last take failed: \(error)")
+            if sessions.isEmpty {
+                preview.showAlone(.error(PreviewPhase.notCopiedCaption))
+            }
+            return
+        }
         logger.info("copied the last take, \(text.count) characters")
         if sessions.isEmpty {
             preview.showAlone(.copied)

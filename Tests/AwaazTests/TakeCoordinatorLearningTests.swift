@@ -867,6 +867,19 @@ import Testing
                 == rules[1])
     }
 
+    /// The matcher recases a word heard as written, "kubernetes" for "Kubernetes": a rule that
+    /// writes the word, from words never heard, did not fire.
+    @Test func aRecasedWordIsNoRulesFiring() {
+        let rule = Replacement(spoken: "cube nets", written: "Kubernetes")
+        #expect(
+            DictionaryMatcher(words: [], replacements: [rule]).correct("deploy kubernetes")
+                == "deploy Kubernetes")
+        #expect(
+            FixLearning.rule(
+                theMatcherWrote: "Kubernetes", over: "kubernetes", rules: [rule], words: [])
+                == nil)
+    }
+
     /// A rule whose spoken side ends in "'s" is its own heard words, even when its written side
     /// is also a dictionary word.
     @Test func aRuleSpokenWithItsOwnPossessiveCountsAFiring() {

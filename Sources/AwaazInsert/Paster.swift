@@ -62,6 +62,17 @@ public struct Paster: Sendable {
         Log.insert.info("copied \(text.count) characters to the pasteboard")
     }
 
+    /// Puts the text on the pasteboard as an ordinary copy, which clipboard managers keep. If
+    /// the pasteboard refuses it, the previous contents go back, or nothing if they were
+    /// concealed, and the error is thrown.
+    public func copyAsText(_ text: String) throws {
+        let previous = pasteboard.contents().restorable
+        try write(
+            PasteboardContents(items: [[PasteboardContents.stringType: Data(text.utf8)]]),
+            restoringOnFailure: previous)
+        Log.insert.info("copied \(text.count) characters to the pasteboard as text")
+    }
+
     /// Writes `contents`; a rejected write has already cleared the pasteboard, so `previous` is
     /// put back before the error is thrown.
     @discardableResult

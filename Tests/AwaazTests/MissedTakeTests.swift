@@ -315,6 +315,29 @@ import Testing
         }
     }
 
+    /// Copy Last Take is an ordinary copy, through the paster, so a refused one puts back what
+    /// was copied before and says it could not copy instead of Copied.
+    @Test func copyLastTakeCopiesAndARefusedOneSaysSo() async throws {
+        try await withRig { rig in
+            try rig.store.save(Self.record(), audioData: nil)
+            rig.history.reload()
+            rig.coordinator.copyLastTake()
+            #expect(
+                rig.pastes.contents()
+                    == PasteboardContents(items: [
+                        [PasteboardContents.stringType: Data("Hello, world.".utf8)]
+                    ]))
+            #expect(rig.preview.phase == .copied)
+
+            let before = Self.copiedBefore
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            rig.coordinator.copyLastTake()
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.preview.phase == .error(PreviewPhase.notCopiedCaption))
+        }
+    }
+
     /// A take whose paste the pasteboard refused ends on a failure, not on Copied: the clipboard
     /// holds what it held before, not the take.
     @Test func aRejectedPasteEndsTheTakeOnAFailure() async throws {
