@@ -36,18 +36,16 @@ This file is for anyone changing the code, people and agents alike. The runbooks
 
 Tests sit in `Tests/<Target>Tests`, with shared doubles in `Tests/AwaazTestSupport`.
 
-## Commands
+## Proving a change
 
-- Build and run Awaaz Dev: `script/build.sh && script/run.sh`.
-- Tests: `script/verify.py tests`. All checks, with Thread and Address Sanitizer: `script/verify.py`.
-- Ship the installed app: `script/release.sh`, only when asked.
+`script/can-verify.sh` says which checks this machine can run; the session start hook prints it.
 
-## Before committing
+- Every change is reported as one of: **proven live** (seen in the running app: the `verify-awaaz` skill for the window and menu bar, Awaaz Dev, built with `script/build.sh && script/run.sh`, for the hotkey and take path), **tested** (`script/verify.py` passed), or **not verified** (name the missing check and why). Never more than was seen.
+- A bug fix comes with a test that fails on the old code. Run it red before the fix.
+- Where two parts meet across threads or tasks (the hotkey tap and the take, the recognizer, the store), test the real parts together, with one side running ahead of the other, as `HotkeyTakeTests` does. Tests of each part alone pass while the two disagree.
+- Where nothing can be built (not macOS 27 on Apple Silicon, as in a cloud session), edit only and report not verified.
 
-1. `xcrun swift-format format --configuration .swift-format -i` on the Swift files changed.
-2. `script/verify.py`: the tests, and Thread and Address Sanitizer. Only targets whose inputs changed run again.
-3. After a deliberate change to how a screen looks, re-record its snapshots (`SNAPSHOT_TESTING_RECORD=failed swift test --filter AwaazUITests`) and look at every changed image.
-4. Add a line under Unreleased in `CHANGELOG.md` for anything a user would notice.
+Before committing: `xcrun swift-format format --configuration .swift-format -i` on the Swift files changed; `script/verify.py` (tests, Thread and Address Sanitizer, only targets whose inputs changed); after a deliberate change to a screen's look, `SNAPSHOT_TESTING_RECORD=failed swift test --filter AwaazUITests` and a look at every changed image; a line under Unreleased in `CHANGELOG.md` for anything a user would notice. Ship the installed app (`script/release.sh`) only when asked.
 
 ## Commits
 
