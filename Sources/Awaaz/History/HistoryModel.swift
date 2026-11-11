@@ -352,16 +352,18 @@ final class HistoryModel {
     func restore(_ removed: [RemovedTake]) {
         guard let store else { return }
         do {
-            // A pair learned or put on never learn meanwhile had its pending fixes cleared, so
-            // its fixes stay gone: back, they would teach the pair again.
-            let vocabulary =
-                removed.contains { !$0.pendingFixes.isEmpty } ? try store.vocabulary() : nil
-            let learned = Set(vocabulary?.learned.map(Replacement.key) ?? [])
-            func settled(_ fix: PendingFix) -> Bool {
-                learned.contains(fix.heard)
-                    || vocabulary?.neverLearn.contains {
-                        $0.matches(heard: fix.heard, written: fix.written)
-                    } == true
+            // Learning a rule spends the pending fixes of its heard words made before it, so a
+            // fix older than its heard words' learned rule stays gone: back, it would teach the
+            // rule again. A fix made after the rule, as one spelling it otherwise, comes back.
+            let learnedAt =
+                removed.contains { !$0.pendingFixes.isEmpty }
+                ? Dictionary(
+                    try store.replacementRecords().filter { $0.origin == .learned }.map {
+                        (Replacement.key($0.replacement.spoken), $0.createdAt ?? .distantPast)
+                    },
+                    uniquingKeysWith: max) : [:]
+            func spent(_ fix: PendingFix) -> Bool {
+                learnedAt[fix.heard].map { fix.at < $0 } ?? false
             }
             for take in removed {
                 var record = take.record
@@ -371,7 +373,7 @@ final class HistoryModel {
                 for outcome in take.outcomes {
                     try store.recordFixOutcome(outcome)
                 }
-                for fix in take.pendingFixes where !settled(fix) {
+                for fix in take.pendingFixes where !spent(fix) {
                     try store.recordPendingFix(fix)
                 }
             }

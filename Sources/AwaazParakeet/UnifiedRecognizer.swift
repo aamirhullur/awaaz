@@ -150,6 +150,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     private var session: Session?
     /// The session whose `finish` is in flight, if one is.
     private var finishing: UUID?
+    /// The cancelled session whose models are being put away, and the work doing it.
+    private var puttingAway: (take: UUID, done: Task<Void, Never>)?
     /// For each live word of the last finished take, seconds from spoken to first shown.
     public private(set) var lastWordLags: [Double] = []
     /// Whether a long take is heard whole as it goes (`RollingPass`), so the release hears
@@ -548,18 +550,26 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     /// the finish is left to return on its own and finds the take gone (`owns`).
     public func cancel() async {
         guard let current = session else { return }
-        session?.isCancelled = true
-        // A second cancel only waits, as the first does, for the models to be put away.
-        if !current.isCancelled {
+        // A second cancel only waits, as the first does, for the models to be put away; it never
+        // resets them again, as the next take may be on them by then.
+        if current.isCancelled, let putAway = puttingAway, putAway.take == current.id {
+            await putAway.done.value
+        } else {
+            session?.isCancelled = true
             current.work?.cancel()
             current.continuation.finish()
             // A finish in flight ends the take's interval itself.
             if finishing != current.id {
                 Log.takes.endInterval("unified", current.interval)
             }
+            let done = Task {
+                _ = try? await current.work?.value
+                await recycle(current.engine)
+            }
+            puttingAway = (current.id, done)
+            await done.value
+            if puttingAway?.take == current.id { puttingAway = nil }
         }
-        _ = try? await current.work?.value
-        await recycle(current.engine)
         if session?.id == current.id { session = nil }
     }
 

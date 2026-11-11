@@ -174,6 +174,32 @@ private final class LiveLoads: Sendable {
         #expect(await whole.calls == 1)
     }
 
+    /// A second cancel of a take whose models are still being put away waits for that, as the
+    /// first does, so the next take can start the moment either returns, and hears only its
+    /// own audio.
+    @Test func aSecondCancelWaitsForTheFirstAndTheNextTakeStarts() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = Gate()
+        let recognizer = try await recognizer(
+            encoder: gate, whole: FakeWhole(), loads: LiveLoads(), in: folder)
+
+        let updates = try await recognizer.start(
+            locale: Locale(identifier: "en_US"), vocabulary: [])
+        await recognizer.feed(audio(amplitude: 0.3, seconds: 3))
+        for await _ in gate.firstEntered { break }
+        let first = Task { await recognizer.cancel() }
+        for try await _ in updates {}
+        let second = Task { await recognizer.cancel() }
+        await gate.release()
+        await second.value
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        await first.value
+        await recognizer.feed(audio(amplitude: 0.2))
+        #expect(try await recognizer.finish() == "bravo")
+    }
+
     /// A rolling pass of a cancelled take that lands after the next take started is dropped:
     /// before, it set the next take's commit to its own words, and the next take's whole-take
     /// pass pasted them as its own.
