@@ -128,6 +128,10 @@ final class TakeCoordinator {
         var screenRead: Task<Void, Never>?
         /// Started by a double tap: records hands-free until the next press or the time limit.
         let isLocked: Bool
+        /// Whether the hotkey tap's lock is still this take's, for the app to end when it drops
+        /// the take. Escape and abandon end the lock in the tap, which may by then hold the lock
+        /// of the next press: ending it again once left a take locked that no key could stop.
+        var ownsTapLock: Bool
         let clipboardMark: Int
         /// Where the take records, in the store's scratch folder; nil while the store is not open.
         let audioURL: URL?
@@ -668,6 +672,16 @@ final class TakeCoordinator {
         logger.notice(
             "hotkey \(String(describing: event), privacy: .public) with the current take \(Self.name(of: self.phase), privacy: .public)\(self.isPaused ? ", paused" : "", privacy: .public)"
         )
+        if event == .down || event == .lock, lockedTakeRecords {
+            // The tap lost this take's lock, so it reads the press as a new take; the pill says
+            // a press stops it, and stopping it is what the press means.
+            logger.error(
+                "hotkey \(String(describing: event), privacy: .public) during a locked take the tap no longer knew, stopping it"
+            )
+            hotkey?.unlock()
+            stopLockedTake()
+            return
+        }
         switch event {
         case .down:
             guard !isPaused else { return }
@@ -686,13 +700,38 @@ final class TakeCoordinator {
             }
             lockDown()
         case .up:
+            releaseTapLock()
             handle(.hotkeyUp)
         case .escape:
+            releaseTapLock()
             handle(.escape)
         case .abandon:
             // The hotkey's modifiers were the start of another shortcut: the take goes.
+            releaseTapLock()
             handle(.escape)
         }
+    }
+
+    /// Whether the current take is locked and still recording, so a press can only mean stop.
+    private var lockedTakeRecords: Bool {
+        guard session?.isLocked == true else { return false }
+        switch phase {
+        case .armed, .recording: return true
+        default: return false
+        }
+    }
+
+    /// The tap ended the current take's lock itself, so dropping the take must not end the lock
+    /// the tap may hold by then for the next press.
+    private func releaseTapLock() {
+        guard let currentID else { return }
+        sessions[currentID]?.ownsTapLock = false
+    }
+
+    /// Stops the current locked take as its stopping press would.
+    private func stopLockedTake() {
+        releaseTapLock()
+        handle(.hotkeyUp)
     }
 
     /// A double tap: the take records hands-free until the next press. The first tap's own take,
@@ -779,7 +818,7 @@ final class TakeCoordinator {
                 ? DictionaryMatcher(
                     words: vocabulary.vocabulary.words,
                     replacements: learning.matcherReplacements(vocabulary.vocabulary)) : nil,
-            isLocked: locked, clipboardMark: mark,
+            isLocked: locked, ownsTapLock: locked, clipboardMark: mark,
             audioURL: store.map {
                 StoreOpener.scratchDirectory(in: $0.directory).appending(
                     path: "\(id.uuidString).m4a")
@@ -825,7 +864,7 @@ final class TakeCoordinator {
         guard currentID == id else { return }
         logger.notice("take \(id, privacy: .public) was locked for \(Self.lockLimit), stopping it")
         hotkey?.unlock()
-        handle(.hotkeyUp, take: id)
+        stopLockedTake()
     }
 
     /// Raw while the raw mode shortcut is held, rewrite over a selection, otherwise dictate. A
@@ -1845,7 +1884,7 @@ final class TakeCoordinator {
         session.deadline?.cancel()
         // A locked take that failed or was dropped leaves no lock behind: the next press starts
         // a take rather than stopping this one.
-        if session.isLocked, id == currentID {
+        if session.ownsTapLock, id == currentID {
             hotkey?.unlock()
         }
         let captureStop = releaseCapture(take: id)
