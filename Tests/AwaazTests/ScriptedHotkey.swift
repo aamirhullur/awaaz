@@ -13,6 +13,7 @@ final class ScriptedHotkey: HotkeyWatching {
     private struct State {
         var reader: KeyEdgeReader
         var continuation: AsyncStream<KeyEdge>.Continuation?
+        var readByApp = 0
     }
 
     private let hotkey: Hotkey
@@ -48,6 +49,11 @@ final class ScriptedHotkey: HotkeyWatching {
         release(at: time + held)
     }
 
+    /// Whether the app has said it read every press and release posted since it began reading.
+    var appReadEveryPress: Bool {
+        state.withLock { $0.readByApp == $0.reader.sent }
+    }
+
     var isActive: Bool { state.withLock { $0.continuation != nil } }
 
     func edges() -> AsyncStream<KeyEdge> {
@@ -65,14 +71,18 @@ final class ScriptedHotkey: HotkeyWatching {
             defer {
                 state.continuation = nil
                 state.reader = KeyEdgeReader(hotkey: hotkey)
+                state.readByApp = 0
             }
             return state.continuation
         }
         continuation?.finish()
     }
 
-    func watchKeys(_ watched: Bool) {
-        state.withLock { $0.reader.watched = watched }
+    func watchKeys(_ watched: Bool, read: Int) {
+        state.withLock { state in
+            state.reader.watch(watched, read: read)
+            state.readByApp = read
+        }
     }
 
     private var keys: Set<Hotkey.ModifierKey> {

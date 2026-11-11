@@ -109,11 +109,12 @@ public final class HotkeyMonitor: Sendable {
         continuation?.finish()
     }
 
-    /// Watches keystrokes for Escape while `watched`, as well as while the key is held: the app
-    /// says so after every edge, so a late call is put right by the next.
-    public func watchKeys(_ watched: Bool) {
+    /// Watches keystrokes for Escape while `watched`, as well as while the key is held or a
+    /// press or release is unread: the app says so after every edge, so a late call is put
+    /// right by the next, and a lock the app has yet to read keeps its Escape.
+    public func watchKeys(_ watched: Bool, read: Int) {
         state.withLock { state in
-            state.reader.watched = watched
+            state.reader.watch(watched, read: read)
             syncEscapeTap(&state)
         }
     }
