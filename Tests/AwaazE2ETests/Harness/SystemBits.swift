@@ -96,7 +96,8 @@ nonisolated enum SystemFocus {
 /// window is read whatever covers it, so nothing comes to the front to be captured, and nothing
 /// else on the screen is in the picture.
 nonisolated enum Screenshot {
-    /// The window server's id for the window of `pid` at `frame`.
+    /// The window server's id for the window of `pid` at `frame`, at any level: the pill
+    /// floats above the normal windows.
     static func windowID(pid: pid_t, frame: CGRect) -> CGWindowID? {
         guard
             let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID)
@@ -104,7 +105,6 @@ nonisolated enum Screenshot {
         else { return nil }
         let candidates = list.compactMap { info -> (id: CGWindowID, bounds: CGRect)? in
             guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid,
-                (info[kCGWindowLayer as String] as? Int) == 0,
                 let id = info[kCGWindowNumber as String] as? CGWindowID,
                 let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
                 let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
