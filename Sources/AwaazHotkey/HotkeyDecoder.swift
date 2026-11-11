@@ -7,7 +7,8 @@ import Foundation
 /// press that starts a take locks it, so a tap starts and the next press stops. Escape counts
 /// while the key is held or a take is locked, and ends the lock. Another key while the hotkey's
 /// modifier keys are held means they were the start of some other shortcut, and the take they
-/// started is abandoned. Pure: whoever owns the takes keeps one decoder and hands it each edge.
+/// started is abandoned. Pure: the app keeps one decoder on the main actor, beside the takes it
+/// locks, and hands it each edge from the tap.
 public struct HotkeyDecoder: Sendable, Equatable {
     /// Whether a press locks the take on its own, with no hold and no double tap. Changing it
     /// keeps a locked take locked: its next press still ends it.
@@ -107,6 +108,25 @@ public struct HotkeyDecoder: Sendable, Equatable {
         case .locked: state = .idle
         case .locking: state = .lockEnded
         default: break
+        }
+    }
+
+    /// The tap that saw the key go down stopped, so its release never comes: a take the press
+    /// holds ends as on a release that is no tap, and a lock it made is kept. Returns what the
+    /// take should hear.
+    public mutating func forgetPress() -> HotkeyEvent? {
+        switch state {
+        case .holding, .escaped:
+            state = .idle
+            return .up
+        case .locking:
+            state = .locked
+            return nil
+        case .lockEnded, .spent:
+            state = .idle
+            return nil
+        case .idle, .tapped, .locked:
+            return nil
         }
     }
 

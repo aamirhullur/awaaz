@@ -5,28 +5,27 @@ import Foundation
 import Synchronization
 
 /// The push-to-talk key as `HotkeyMonitor` runs it, with a test in place of the event tap: each
-/// key event goes through a real `HotkeyDecoder` the moment the test posts it, and its hotkey
-/// event is queued for the app, which reads it later on the main actor. So the decoder runs
-/// ahead of the app as it does on the tap's thread, and an `unlock` the app sends meets the
-/// decoder as the later key events left it.
+/// key event goes through a real `KeyEdgeReader` the moment the test posts it, and its edge is
+/// queued for the app, which decodes it later on the main actor. So the tap runs ahead of the
+/// app as it does on its own thread, and a keystroke posted while the key is up and the app
+/// watches none is lost, as the real tap never sees it.
 final class ScriptedHotkey: HotkeyWatching {
     private struct State {
         var reader: KeyEdgeReader
-        var decoder: HotkeyDecoder
-        var continuation: AsyncStream<HotkeyEvent>.Continuation?
+        var continuation: AsyncStream<KeyEdge>.Continuation?
     }
 
     private let hotkey: Hotkey
     private let state: Mutex<State>
 
-    init(hotkey: Hotkey = .rightOption, toggles: Bool = false) {
+    init(hotkey: Hotkey = .rightOption) {
         self.hotkey = hotkey
-        state = Mutex(
-            State(reader: KeyEdgeReader(hotkey: hotkey), decoder: HotkeyDecoder(toggles: toggles)))
+        state = Mutex(State(reader: KeyEdgeReader(hotkey: hotkey)))
     }
 
-    /// Whether the decoder holds a lock, which must match a locked take recording in the app.
-    var isLocked: Bool { state.withLock { $0.decoder.isLocked } }
+    /// Whether keystrokes reach the app now: while the key is held, or while the app watches
+    /// them, as it must for a locked take's Escape.
+    var watchesKeys: Bool { state.withLock { $0.reader.watchesKeys } }
 
     /// The hotkey's modifier keys go down at `time`, in seconds.
     func press(at time: TimeInterval) {
@@ -51,38 +50,30 @@ final class ScriptedHotkey: HotkeyWatching {
 
     var isActive: Bool { state.withLock { $0.continuation != nil } }
 
-    func events() -> AsyncStream<HotkeyEvent> {
+    func edges() -> AsyncStream<KeyEdge> {
         let (stream, continuation) = AsyncStream.makeStream(
-            of: HotkeyEvent.self, bufferingPolicy: .unbounded)
+            of: KeyEdge.self, bufferingPolicy: .unbounded)
         stop()
-        state.withLock { state in
-            state.reader = KeyEdgeReader(hotkey: hotkey)
-            state.decoder = HotkeyDecoder(toggles: state.decoder.toggles)
-            state.continuation = continuation
-        }
+        state.withLock { $0.continuation = continuation }
         return stream
     }
 
+    /// Finishes the stream and forgets the key's press and the app's watch, as a new tap knows
+    /// neither.
     func stop() {
         let continuation = state.withLock { state in
-            defer { state.continuation = nil }
+            defer {
+                state.continuation = nil
+                state.reader = KeyEdgeReader(hotkey: hotkey)
+            }
             return state.continuation
         }
         continuation?.finish()
     }
 
-    func setToggles(_ toggles: Bool) {
-        state.withLock { $0.decoder.toggles = toggles }
+    func watchKeys(_ watched: Bool) {
+        state.withLock { $0.reader.watched = watched }
     }
-
-    func unlock() {
-        state.withLock { state in
-            state.decoder.unlock()
-            state.reader.watched = state.decoder.watchesEscape
-        }
-    }
-
-    func time(of event: HotkeyEvent) -> ContinuousClock.Instant? { nil }
 
     private var keys: Set<Hotkey.ModifierKey> {
         guard case .modifierKeys(let keys) = hotkey else { return [] }
@@ -93,15 +84,15 @@ final class ScriptedHotkey: HotkeyWatching {
 
     private var flag: UInt64 { keys.reduce(0) { $0 | $1.flag } }
 
+    /// A key event reaches the reader only while a tap is installed.
     private func post(keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval)
     {
         state.withLock { state in
-            let edge = state.reader.edge(
-                keyCode: keyCode, flags: flags, type: type, at: time, seen: .now)
-            let event = edge.flatMap { state.decoder.decode($0) }
-            state.reader.watched = state.decoder.watchesEscape
-            guard let event else { return }
-            state.continuation?.yield(event)
+            guard let continuation = state.continuation,
+                let edge = state.reader.edge(
+                    keyCode: keyCode, flags: flags, type: type, at: time, seen: .now)
+            else { return }
+            continuation.yield(edge)
         }
     }
 }
