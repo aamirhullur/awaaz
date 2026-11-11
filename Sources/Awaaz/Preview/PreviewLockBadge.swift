@@ -21,6 +21,8 @@ struct PreviewLockBadge: View {
                 color: .black.opacity(Brand.Panel.contactShadowOpacity(dark: scheme == .dark)),
                 radius: Brand.Panel.contactShadowRadius, y: Brand.Panel.contactShadowOffset
             )
-            .accessibilityHidden(true)
+            .accessibilityElement()
+            .accessibilityLabel("Locked")
+            .accessibilityIdentifier("pill.lockBadge")
     }
 }
