@@ -2,7 +2,7 @@
 
 ## Parakeet Unified 0.6B
 
-The English speech model is NVIDIA's Parakeet Unified 0.6B (https://huggingface.co/nvidia/parakeet-unified-en-0.6b), converted to CoreML by FluidInference (https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml, CC BY 4.0), with its two encoders merged into one file by `script/unified-shared.sh`.
+The English speech model is NVIDIA's Parakeet Unified 0.6B (https://huggingface.co/nvidia/parakeet-unified-en-0.6b). Its decoder, joint and vocabulary come from FluidInference's CoreML conversion (https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml, CC BY 4.0), fetched by `script/fetch-models.sh`. Its encoder is rebuilt from NVIDIA's checkpoint by `script/unified-shared.sh build`, which exports the whole-take and live encoders, quantizes them to int8 and merges them into one CoreML file.
 
 Licensed by NVIDIA Corporation under the NVIDIA Open Model License: https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/
 
@@ -213,3 +213,72 @@ The files in `Sources/AwaazParakeet/FluidAudio` are copied from FluidAudio 0.17.
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+## mobius
+
+The encoder build in `script/unified-shared.sh` follows FluidInference's mobius (https://github.com/FluidInference/mobius, commit 55772002, `models/stt/parakeet-unified-en-0.6b/coreml`). `script/unified-shared/export_encoders.py` mirrors its `convert-coreml.py` and runs its `components.py`, copied verbatim into the build workspace, and `script/unified-shared/quantize.py` uses the int8 recipe of its `quantize_int8.py`. mobius is licensed under the Apache License 2.0, the same text as FluidAudio's above.
+
+## KeyboardShortcuts
+
+The shortcut recorders and the Undo, Copy and raw-mode shortcuts use KeyboardShortcuts 3.1.0 (https://github.com/sindresorhus/KeyboardShortcuts).
+
+```
+MIT License
+
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## GRDB with SQLCipher
+
+The history database uses DuckDuckGo's GRDB.swift fork (https://github.com/duckduckgo/GRDB.swift, release 3.0.0, commit 46098847), a prebuilt framework of GRDB 7.4.1 with SQLCipher 4.7.0 compiled in. GRDB (https://github.com/groue/GRDB.swift) is licensed under the MIT License:
+
+```
+Copyright (C) 2015-2025 Gwendal Roué
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## SQLCipher
+
+SQLCipher Community Edition 4.7.0 (https://github.com/sqlcipher/sqlcipher) encrypts the history database. It is built on SQLite, which is in the public domain.
+
+```
+Copyright (c) 2025, ZETETIC LLC
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the ZETETIC LLC nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY ZETETIC LLC ''AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL ZETETIC LLC BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Test-only packages
+
+swift-snapshot-testing, ViewInspector and the packages they pull in (swift-custom-dump, swift-issue-reporting, swift-syntax) are used only by the test targets and are not part of the app, so they are not listed here.
