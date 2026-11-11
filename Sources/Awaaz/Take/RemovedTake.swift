@@ -8,7 +8,7 @@ struct RemovedTake: Sendable {
     let record: TakeRecord
     let audio: Data?
     /// What fixes to the take's paste did, which go from the store with the take.
-    var outcomes: [FixOutcome] = []
+    let outcomes: [FixOutcome]
     /// The fixes to the take not yet enough to learn from, which go with it too.
-    var pendingFixes: [PendingFix] = []
+    let pendingFixes: [PendingFix]
 }
