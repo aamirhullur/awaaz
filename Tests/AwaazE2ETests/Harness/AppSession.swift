@@ -49,7 +49,10 @@ final class AppSession {
     }
 
     /// Launches a fresh app for the test `name`, seeded with the fixture around now, with its
-    /// window open on Today. `arguments` go to the app after the harness's own.
+    /// window open on Today, or with no window when `opensWindow` is false: such a launch needs
+    /// no Accessibility view of a window, so it runs with a full-screen app in front, and is
+    /// ready once the app has written how many takes it holds. `arguments` go to the app after
+    /// the harness's own.
     static func launch(
         _ name: String, appearance: Appearance = .light, opensWindow: Bool = true,
         arguments: (URL) -> [String] = { _ in [] }
@@ -68,6 +71,8 @@ final class AppSession {
         try await session.start(opensWindow: opensWindow)
         if opensWindow {
             try await session.waitForFixture()
+        } else {
+            try await session.waitForStore()
         }
         return session
     }
@@ -150,6 +155,23 @@ final class AppSession {
         _ = try await element(
             AXQuery.id("today.headline").with(text: .prefix("Today you said")),
             timeout: .seconds(20))
+    }
+
+    /// Waits until the store is open and seeded and the hotkey listens: the app has written how
+    /// many takes it holds.
+    func waitForStore() async throws {
+        try await Wait.until("the app to write its stored takes", timeout: .seconds(20)) {
+            self.storedTakes != nil
+        }
+    }
+
+    /// How many takes the app's store holds, as the app last wrote it; nil before it is ready.
+    var storedTakes: Int? {
+        guard
+            let text = try? String(
+                contentsOf: E2EMode.storedTakesFile(in: root), encoding: .utf8)
+        else { return nil }
+        return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Ends the app gracefully, the way Quit would not: a SIGTERM, which the app does not
