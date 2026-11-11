@@ -390,7 +390,12 @@ final class AppState {
         let pruner = pruner
         pruner.isTakeInFlight = { coordinator.hasTakeInFlight }
         pruner.pruned = { history.reload() }
-        coordinator.stored = { id in pruner.stored(id) }
+        coordinator.stored = { [weak coordinator] id in
+            pruner.stored(id)
+            if let store = coordinator?.store {
+                E2EMode.noteStoredTakes(in: store)
+            }
+        }
     }
 
     private func apply(_ settings: Settings) {
@@ -419,6 +424,7 @@ final class AppState {
                 history.store = opened.store
                 pruner.store = opened.store
                 pruner.prune()
+                E2EMode.noteStoredTakes(in: opened.store)
             } catch {
                 storeError = "History is unavailable: \(error)"
                 Logger.app.error("store failed to open: \(error)")
