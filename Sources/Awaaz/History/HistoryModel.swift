@@ -328,8 +328,7 @@ final class HistoryModel {
             let outcomes = Dictionary(
                 grouping: try store.fixOutcomes(takes: Array(ids)), by: \.takeID)
             let pending = Dictionary(
-                grouping: try store.pendingFixes().filter { ids.contains($0.takeID) },
-                by: \.takeID)
+                grouping: try store.pendingFixes(takes: Array(ids)), by: \.takeID)
             for id in ids {
                 guard let record = try store.take(id: id) else { continue }
                 let audio = record.audioPath == nil ? nil : try store.audio(for: id)
@@ -353,6 +352,17 @@ final class HistoryModel {
     func restore(_ removed: [RemovedTake]) {
         guard let store else { return }
         do {
+            // A pair learned or put on never learn meanwhile had its pending fixes cleared, so
+            // its fixes stay gone: back, they would teach the pair again.
+            let vocabulary =
+                removed.contains { !$0.pendingFixes.isEmpty } ? try store.vocabulary() : nil
+            let learned = Set(vocabulary?.learned.map(Replacement.key) ?? [])
+            func settled(_ fix: PendingFix) -> Bool {
+                learned.contains(fix.heard)
+                    || vocabulary?.neverLearn.contains {
+                        $0.matches(heard: fix.heard, written: fix.written)
+                    } == true
+            }
             for take in removed {
                 var record = take.record
                 record.audioPath = nil
@@ -361,7 +371,7 @@ final class HistoryModel {
                 for outcome in take.outcomes {
                     try store.recordFixOutcome(outcome)
                 }
-                for fix in take.pendingFixes {
+                for fix in take.pendingFixes where !settled(fix) {
                     try store.recordPendingFix(fix)
                 }
             }

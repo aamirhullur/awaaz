@@ -281,17 +281,32 @@ extension TakeStore {
                 } else {
                     try Row.fetchAll(db, sql: "SELECT * FROM pending_fixes ORDER BY at, id")
                 }
-            return try rows.map { row in
-                let id: String = row["takeID"]
-                guard let takeID = UUID(uuidString: id) else {
-                    throw TakeStoreError.corruptRow(id: id, reason: "takeID is not a UUID")
-                }
-                return PendingFix(
-                    heard: row["heard"], written: row["written"], takeID: takeID,
-                    appBundleID: row["appBundleID"], appName: row["appName"],
-                    at: Date(timeIntervalSinceReferenceDate: row["at"]))
-            }
+            return try rows.map(Self.pendingFix)
         }
+    }
+
+    /// The pending fixes made to the takes `ids`, oldest first.
+    public func pendingFixes(takes ids: [UUID]) throws -> [PendingFix] {
+        guard !ids.isEmpty else { return [] }
+        return try queue.read { db in
+            let marks = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+            return try Row.fetchAll(
+                db,
+                sql: "SELECT * FROM pending_fixes WHERE takeID IN (\(marks)) ORDER BY at, id",
+                arguments: StatementArguments(ids.map(\.uuidString))
+            ).map(Self.pendingFix)
+        }
+    }
+
+    private static func pendingFix(_ row: Row) throws -> PendingFix {
+        let id: String = row["takeID"]
+        guard let takeID = UUID(uuidString: id) else {
+            throw TakeStoreError.corruptRow(id: id, reason: "takeID is not a UUID")
+        }
+        return PendingFix(
+            heard: row["heard"], written: row["written"], takeID: takeID,
+            appBundleID: row["appBundleID"], appName: row["appName"],
+            at: Date(timeIntervalSinceReferenceDate: row["at"]))
     }
 
     /// Drops the pending fixes made before `date`, which are too old to count, and returns how
