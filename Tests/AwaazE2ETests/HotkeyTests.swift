@@ -1,0 +1,102 @@
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+extension E2E {
+    /// The core take in the running app: keys posted to its hotkey, a tone for its microphone,
+    /// fixed words for its recognizer, and a pretend field it pastes into, whose landing log
+    /// says what each take would have written. The decoder, the coordinator, shaping, the store
+    /// and the pill are the real ones.
+    @Suite @MainActor struct Hotkey {
+        /// What every take hears.
+        static let heard = "hello there"
+
+        static func withTakes(
+            _ name: String = #function, _ body: (AppSession) async throws -> Void
+        ) async throws {
+            try await withApp(name, arguments: { _ in [E2EMode.heardFlag, heard] }, body)
+        }
+
+        /// The take's text as the Takes page shows it: what landed, without the paste's spacing.
+        static func landed(_ app: AppSession) -> String? {
+            app.landings.first?.trimmingCharacters(in: .whitespaces)
+        }
+
+        /// Locks, stops and lands one take, and waits until it is the only one landed.
+        static func lockedTake(_ app: AppSession) async throws {
+            app.keys(.doubleTap)
+            try await app.waitForLock()
+            app.keys(.tap)
+            try await Wait.until("one take landed", timeout: .seconds(10)) {
+                app.landings.count == 1
+            }
+        }
+
+        @Test func aDoubleTapLocksAndATapStopsAndLands() async throws {
+            try await Self.withTakes { app in
+                app.keys(.doubleTap)
+                try await app.waitForLock()
+                let window = try #require(app.pillWindow)
+                try await app.screenshot(
+                    "hotkey-locked", window: window, comparesWithReference: false)
+                app.keys(.tap)
+                try await Wait.until("the take to land", timeout: .seconds(10)) {
+                    app.landings.count == 1
+                }
+                #expect(app.pill?.showsLockBadge != true)
+                let text = try #require(Self.landed(app))
+                #expect(text.localizedCaseInsensitiveContains(Self.heard))
+                try await app.show(.takes)
+                _ = try await E2E.Takes.row(app, holding: text)
+                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+                try await app.screenshot(
+                    "hotkey-landed-takes", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        /// Escape on a locked take ends it with nothing kept. The take after it lands alone,
+        /// which says the Escape was read and stored nothing.
+        @Test func escapeOnALockedTakeStoresNothing() async throws {
+            try await Self.withTakes { app in
+                app.keys(.doubleTap)
+                try await app.waitForLock()
+                app.keys(.escape)
+                try await Wait.until("the lock badge to go") { app.pill?.showsLockBadge != true }
+                try await app.waitForPillGone()
+                #expect(app.landings.isEmpty)
+                try await Self.lockedTake(app)
+                try await app.show(.takes)
+                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+            }
+        }
+
+        /// The burst that stranded a locked take no press could stop (2026-11-11): a tap, a
+        /// press another key abandons, then a double tap, all before the app reads any of it.
+        @Test func aLockMadeInABurstStillStopsOnTheNextTap() async throws {
+            try await Self.withTakes { app in
+                app.keys(.tap, .press, .otherKey, .release, .doubleTap)
+                try await app.waitForLock()
+                app.keys(.tap)
+                try await Wait.until("the take to land", timeout: .seconds(10)) {
+                    app.landings.count == 1
+                }
+                try await Wait.until("the lock badge to go") { app.pill?.showsLockBadge != true }
+                try await app.show(.takes)
+                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+            }
+        }
+
+        /// A double tap and Escape in one burst: the Escape still reaches the take the double
+        /// tap locked. The take after it lands alone.
+        @Test func escapeInTheSameBurstAsTheDoubleTapStoresNothing() async throws {
+            try await Self.withTakes { app in
+                app.keys(.doubleTap, .escape)
+                try await Self.lockedTake(app)
+                try await app.show(.takes)
+                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+            }
+        }
+    }
+}
