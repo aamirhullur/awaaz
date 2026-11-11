@@ -191,8 +191,34 @@ import Testing
                     stepping: .milliseconds(100)
                 ) { !rig.coordinator.hasTakeInFlight })
             rig.coordinator.hotkeyEvent(.down)
-            try await Task.sleep(for: .milliseconds(500))
+            #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
+            let newest = try rig.store.takes(limit: 1).first
+            #expect(newest?.finalText.contains("hello") == true)
             #expect(rig.recognizer.violations.isEmpty)
+        }
+    }
+
+    /// The abandoned finish returns as soon as its cancel begins, while the engine still holds
+    /// the session it is putting away. The next take waits for the cancel, not the finish: let
+    /// through on the finish, its start met the open session and failed as Recognition failed.
+    @Test func aPressRightAfterAQuietTapWaitsForTheCancel() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1,
+            cancelDelay: .seconds(1))
+        try await withRig(
+            recognizer: recognizer, capture: FakeCapture(amplitude: 0.001), routed: true
+        ) { rig in
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(
+                await rig.clock.run(
+                    budget: TakeCoordinator.quietLiveBudget + .seconds(1),
+                    stepping: .milliseconds(100)
+                ) { !rig.coordinator.hasTakeInFlight })
+            rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
