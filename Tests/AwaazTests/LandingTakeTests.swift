@@ -183,6 +183,29 @@ import Testing
         }
     }
 
+    /// With nothing focused, a copy the pasteboard refused ends the take on a failure, with
+    /// what was copied before put back: no pill says Cmd-V for text that is not there, and
+    /// nothing is carried to a click.
+    @Test(arguments: [false, true])
+    func aRejectedCopyEndsTheTakeOnAFailure(carries: Bool) async throws {
+        var settings = AwaazCore.Settings(
+            locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false)
+        settings.carriesToClick = carries
+        try await withRig(settings: settings) { rig in
+            let before = PasteboardContents(items: [
+                [PasteboardContents.stringType: Data("what was copied before".utf8)]
+            ])
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            await take(rig)
+            #expect(
+                await eventually { rig.preview.phase == .error(PreviewPhase.notCopiedCaption) })
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.pastes.strokes == 0)
+            #expect(!rig.events.isListening)
+        }
+    }
+
     @Test func aTakeLandsInTheAppsUsualBox() async throws {
         try await withRig { rig in
             for _ in 0..<BoxMemory.trustedAfter {

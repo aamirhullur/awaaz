@@ -81,6 +81,9 @@ actor LiveUnifiedEngine {
     /// to the take before it: it is dropped, and its finish stops, rather than decoded into the
     /// state the next take now uses.
     private var generation = 0
+    /// Awaaz: whether the windows run without a decoder, as only the test engine's do; the
+    /// loaded engine refuses to run them until its decoder is there.
+    private let encoderOnly: Bool
 
     // Awaaz: no vocabulary boosting, so none of its retained audio, timings or rescored text.
 
@@ -95,6 +98,7 @@ actor LiveUnifiedEngine {
         self.config = config
         self.encoderPrecision = encoderPrecision
         self.windower = UnifiedStreamingWindower(config: config)
+        self.encoderOnly = false
     }
 
     /// Awaaz: an engine on `encoder` with no decoder, for tests of the windows it runs.
@@ -103,6 +107,7 @@ actor LiveUnifiedEngine {
         self.config = config
         self.encoderPrecision = .int8
         self.windower = UnifiedStreamingWindower(config: config)
+        self.encoderOnly = true
         self.encoder = encoder
         self.tokenizer = try Tokenizer(vocabPath: vocab)
         self.swiftMel = UnifiedMelExtractor(
@@ -275,9 +280,10 @@ actor LiveUnifiedEngine {
     // MARK: - Pipeline
 
     private func processAvailableWindows(isFinal: Bool) async throws {
-        // Awaaz: the decoder is checked where it is used (`processWindow`), so a test can run
-        // the windows on a fake encoder alone.
-        guard swiftMel != nil, encoder != nil else {
+        // Awaaz: a test engine runs the windows on a fake encoder alone.
+        guard swiftMel != nil, encoder != nil,
+            encoderOnly || (decoder != nil && jointDecision != nil)
+        else {
             throw ASRError.notInitialized
         }
 

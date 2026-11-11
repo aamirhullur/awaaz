@@ -13,6 +13,8 @@ import Testing
 /// returns.
 actor FakeWhole: WholeTakeHearing {
     let gate = Gate()
+    /// How many times the pass was asked to hear a stretch.
+    private(set) var calls = 0
     let returned: AsyncStream<Void>
     private let returning: AsyncStream<Void>.Continuation
     private let holdsFirst: Bool
@@ -25,6 +27,7 @@ actor FakeWhole: WholeTakeHearing {
     func transcribeWithTimings(
         _ samples: [Float]
     ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        calls += 1
         if holdsFirst { await gate.enter() }
         defer { returning.yield() }
         let word = (samples.max() ?? 0) > 0.25 ? " alpha" : " bravo"
@@ -136,6 +139,39 @@ private final class LiveLoads: Sendable {
         #expect(try await shown.value.allSatisfy { !$0.contains("alpha") })
         #expect(loads.value == 1)
         #expect(await recognizer.currentReadiness == .ready)
+    }
+
+    /// Audio that arrives while a cancel waits for the take's fed work is dropped, and starts
+    /// no rolling pass: before, it chained work the cancel neither cancelled nor waited for,
+    /// which could put the cancelled take's audio into the models after their reset, under the
+    /// next take, and ran a rolling pass over the cancelled take.
+    @Test func audioFedDuringACancelIsDropped() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = Gate()
+        let whole = FakeWhole()
+        let recognizer = try await recognizer(
+            encoder: gate, whole: whole, loads: LiveLoads(), in: folder)
+        await recognizer.setRollingPass(true)
+
+        let updates = try await recognizer.start(
+            locale: Locale(identifier: "en_US"), vocabulary: [])
+        // More than a first window's chunk and right context, so the fed work is in the encoder.
+        await recognizer.feed(audio(amplitude: 0.3, seconds: 3))
+        for await _ in gate.firstEntered { break }
+        let cancelling = Task { await recognizer.cancel() }
+        // The take's updates end as the cancel begins, before it waits for the fed work.
+        for try await _ in updates {}
+        // Past `RollingPass.cutAfter` with what came before, were it counted.
+        await recognizer.feed(audio(amplitude: 0.3, seconds: 10))
+        await gate.release()
+        await cancelling.value
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        await recognizer.feed(audio(amplitude: 0.2))
+        #expect(try await recognizer.finish() == "bravo")
+        // The next take's whole-take pass alone: no rolling pass over the cancelled take.
+        #expect(await whole.calls == 1)
     }
 
     /// A rolling pass of a cancelled take that lands after the next take started is dropped:

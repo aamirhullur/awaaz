@@ -389,6 +389,23 @@ import Testing
         }
     }
 
+    /// A deleted take's pending fixes hold its words, so they go with it; another take's stay.
+    @Test func deletingATakeDropsItsPendingFixes() throws {
+        try withStore { store in
+            let take = TakeRecord(
+                startedAt: Self.day, durationMs: 1, rawText: "log into etme",
+                finalText: "Log into Etme.", mode: .dictate)
+            try store.save(take, audioData: nil)
+            let other = PendingFix(
+                heard: "post grass", written: "Postgres", takeID: UUID(), at: Self.day)
+            try store.recordPendingFix(
+                PendingFix(heard: "etme", written: "Aetme", takeID: take.id, at: Self.day))
+            try store.recordPendingFix(other)
+            try store.delete(id: take.id)
+            #expect(try store.pendingFixes() == [other])
+        }
+    }
+
     @Test func pendingFixesRecordListAndExpire() throws {
         try withStore { store in
             let old = PendingFix(

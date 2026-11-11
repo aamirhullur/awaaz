@@ -348,7 +348,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     public func feed(_ buffer: CapturedBuffer) async {
-        guard let manager = session?.engine else { return }
+        // A cancel waiting for the fed work neither cancels nor waits for work chained after it,
+        // which would reach the models after their reset, under the next take.
+        guard let manager = session?.engine, session?.isCancelled == false else { return }
         let pcm = buffer.buffer
         guard let channel = pcm.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
