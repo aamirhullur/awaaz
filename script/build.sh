@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds Awaaz in release, assembles it in dist/ and signs it with the Apple Development
-# identity from the keychain so Microphone and Accessibility grants survive rebuilds.
+# Builds Awaaz, in release unless AWAAZ_CONFIG names another configuration, assembles it in
+# dist/ and signs it with the Apple Development identity from the keychain so Microphone and
+# Accessibility grants survive rebuilds.
 # AWAAZ_FLAVOR picks the app: dev (the default) builds dist/Awaaz Dev.app, com.razah.awaaz.dev,
 # with its own grants, settings and data; prod builds dist/Awaaz.app, com.razah.awaaz, which
 # only script/release.sh asks for and then installs in /Applications; e2e builds Awaaz E2E.app,
