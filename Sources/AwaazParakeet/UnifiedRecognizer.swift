@@ -150,8 +150,10 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     private var session: Session?
     /// The session whose `finish` is in flight, if one is.
     private var finishing: UUID?
-    /// The cancelled session whose models are being put away, and the work doing it.
+    /// The session, ended or cancelled, whose models are being put away, and the work doing it.
     private var puttingAway: (take: UUID, done: Task<Void, Never>)?
+    /// How many times `cancel` was called, for tests to know one is under way.
+    private(set) var cancelCalls = 0
     /// For each live word of the last finished take, seconds from spoken to first shown.
     public private(set) var lastWordLags: [Double] = []
     /// Whether a long take is heard whole as it goes (`RollingPass`), so the release hears
@@ -541,20 +543,17 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         guard owns(take) else { return text }
         publish(text)
         session?.continuation.finish()
-        await recycle(take.engine)
-        if session?.id == take.id { session = nil }
+        await putAway(take)
         return text
     }
 
     /// Ends the take without its words. One whose finish is still in flight is cancelled too:
     /// the finish is left to return on its own and finds the take gone (`owns`).
     public func cancel() async {
+        cancelCalls += 1
         guard let current = session else { return }
-        // A second cancel only waits, as the first does, for the models to be put away; it never
-        // resets them again, as the next take may be on them by then.
-        if current.isCancelled, let putAway = puttingAway, putAway.take == current.id {
-            await putAway.done.value
-        } else {
+        // Already being put away, by its end or a first cancel: only wait for that.
+        if !current.isCancelled, puttingAway?.take != current.id {
             session?.isCancelled = true
             current.work?.cancel()
             current.continuation.finish()
@@ -562,15 +561,26 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             if finishing != current.id {
                 Log.takes.endInterval("unified", current.interval)
             }
-            let done = Task {
-                _ = try? await current.work?.value
-                await recycle(current.engine)
-            }
-            puttingAway = (current.id, done)
-            await done.value
-            if puttingAway?.take == current.id { puttingAway = nil }
         }
-        if session?.id == current.id { session = nil }
+        await putAway(current)
+    }
+
+    /// Waits for `take`'s fed work and resets the models once, however many ends and cancels
+    /// ask: a later one only waits for the first. The session ends only after the reset, so a
+    /// next take never starts on models a reset of this take is still to clear.
+    private func putAway(_ take: Session) async {
+        if let putting = puttingAway, putting.take == take.id {
+            await putting.done.value
+        } else {
+            let done = Task {
+                _ = try? await take.work?.value
+                await recycle(take.engine)
+            }
+            puttingAway = (take.id, done)
+            await done.value
+            if puttingAway?.take == take.id { puttingAway = nil }
+        }
+        if session?.id == take.id { session = nil }
     }
 
     /// Loads the current latency's models and the whole-take pass's, so the compile a new model

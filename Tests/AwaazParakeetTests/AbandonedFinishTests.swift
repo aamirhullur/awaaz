@@ -75,7 +75,8 @@ private final class LiveLoads: Sendable {
     /// A recognizer on `encoder` and `whole`, warmed up, with the folder the whole-take pass
     /// needs to be wanted; `loads` counts the streaming loads.
     private func recognizer(
-        encoder gate: Gate, whole: FakeWhole, loads: LiveLoads, in folder: URL
+        encoder gate: Gate, whole: FakeWhole, loads: LiveLoads, in folder: URL,
+        resets: Gate? = nil
     ) async throws -> UnifiedRecognizer {
         let vocab = folder.appending(path: "vocab.json")
         try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
@@ -88,7 +89,8 @@ private final class LiveLoads: Sendable {
             loadLive: { @concurrent _, latency in
                 loads.add()
                 return try LiveUnifiedEngine(
-                    config: latency.config, encoder: HeldEncoder(gate: gate), vocab: vocab)
+                    config: latency.config, encoder: HeldEncoder(gate: gate), vocab: vocab,
+                    onReset: resets.map { resets in { @Sendable in await resets.enter() } })
             },
             loadWhole: { @concurrent _ in whole })
         await recognizer.warmUp()
@@ -174,30 +176,75 @@ private final class LiveLoads: Sendable {
         #expect(await whole.calls == 1)
     }
 
+    /// Waits until `recognizer` has seen `count` cancels: each runs on the actor up to its first
+    /// wait before this read can run there.
+    private func cancels(_ count: Int, in recognizer: UnifiedRecognizer) async -> Bool {
+        for _ in 0..<10_000 {
+            if await recognizer.cancelCalls >= count { return true }
+            await Task.yield()
+        }
+        return false
+    }
+
     /// A second cancel of a take whose models are still being put away waits for that, as the
-    /// first does, so the next take can start the moment either returns, and hears only its
-    /// own audio.
-    @Test func aSecondCancelWaitsForTheFirstAndTheNextTakeStarts() async throws {
+    /// first does, and never resets them again: the next take starts the moment either returns,
+    /// on models reset once, and hears only its own audio.
+    @Test func aSecondCancelWaitsForTheFirstAndResetsNothing() async throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let gate = Gate()
+        let resets = Gate()
+        await resets.release()
         let recognizer = try await recognizer(
-            encoder: gate, whole: FakeWhole(), loads: LiveLoads(), in: folder)
+            encoder: gate, whole: FakeWhole(), loads: LiveLoads(), in: folder, resets: resets)
 
-        let updates = try await recognizer.start(
-            locale: Locale(identifier: "en_US"), vocabulary: [])
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         await recognizer.feed(audio(amplitude: 0.3, seconds: 3))
         for await _ in gate.firstEntered { break }
         let first = Task { await recognizer.cancel() }
-        for try await _ in updates {}
+        try #require(await cancels(1, in: recognizer))
         let second = Task { await recognizer.cancel() }
+        try #require(await cancels(2, in: recognizer))
         await gate.release()
         await second.value
+        #expect(await resets.windows == 1)
 
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         await first.value
+        #expect(await resets.windows == 1)
         await recognizer.feed(audio(amplitude: 0.2))
         #expect(try await recognizer.finish() == "bravo")
+    }
+
+    /// A cancel while a finished take's models are being reset waits for that reset and adds
+    /// none: before, it reset them again, and the next take, started once the finish let the
+    /// session go, could lose its audio to that second reset.
+    @Test func aCancelDuringTheFinishsResetLeavesTheNextTakeAlone() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = Gate()
+        await gate.release()
+        let resets = Gate()
+        let recognizer = try await recognizer(
+            encoder: gate, whole: FakeWhole(), loads: LiveLoads(), in: folder, resets: resets)
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        await recognizer.feed(audio(amplitude: 0.3))
+        let finished = Task { try await recognizer.finish() }
+        // The finish's reset of the models is held.
+        for await _ in resets.firstEntered { break }
+        let cancelling = Task { await recognizer.cancel() }
+        try #require(await cancels(1, in: recognizer))
+        await resets.release()
+        #expect(try await finished.value == "alpha")
+        await cancelling.value
+        #expect(await resets.windows == 1)
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        await recognizer.feed(audio(amplitude: 0.2))
+        #expect(try await recognizer.finish() == "bravo")
+        // The next take's own reset at its end.
+        #expect(await resets.windows == 2)
     }
 
     /// A rolling pass of a cancelled take that lands after the next take started is dropped:
