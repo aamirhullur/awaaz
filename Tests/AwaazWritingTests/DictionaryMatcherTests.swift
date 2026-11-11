@@ -104,6 +104,18 @@ import Testing
         #expect(DictionaryMatcher(words: ["awaaz", "ayvon"]).correct(text) == expected)
     }
 
+    @Test(
+        "a word that starts a line starts a sentence",
+        arguments: [
+            ("ok\nAvas is good", "ok\nAwaaz is good"),
+            ("ok\n  Avas is good", "ok\n  Awaaz is good"),
+            ("ok.\nAvas is good", "ok.\nAwaaz is good"),
+            ("ok Avas is good", "ok awaaz is good"),
+        ])
+    func aLineBreakStartsASentence(text: String, expected: String) {
+        #expect(DictionaryMatcher(words: ["awaaz"]).correct(text) == expected)
+    }
+
     @Test("punctuation, spacing and the neighbouring words are kept byte for byte")
     func keepsEverythingElse() {
         #expect(

@@ -163,12 +163,7 @@ extension TakeStore {
                 ON CONFLICT (heard, written) DO UPDATE SET count = count + 1
                 """,
             arguments: [pair.heard, pair.written])
-        // Never learn matches the change alone, so undos count by it too: "squash march" to
-        // "squash merge" undone once and "please march" to "please merge" once is the same
-        // change undone twice.
-        let undos = try Row.fetchAll(db, sql: "SELECT heard, written, count FROM learn_undos")
-            .filter { pair.matches(heard: $0["heard"], written: $0["written"]) }
-            .reduce(0) { $0 + ($1["count"] as Int) }
+        let undos = try undoRows(of: pair, db).reduce(0) { $0 + ($1["count"] as Int) }
         let neverLearn = undos >= 2
         if neverLearn { try insertNeverLearn(pair, db) }
         try count(.undone, at: date, db)
@@ -226,13 +221,39 @@ extension TakeStore {
         try queue.write { db in try Self.insertNeverLearn(pair, db) }
     }
 
-    /// Lets a pair be learned again; one that is not there is not an error.
+    /// Lets a pair be learned again, its undos forgotten with it; one that is not there is not
+    /// an error.
     public func removeNeverLearn(heard: String, written: String) throws {
-        try queue.write { db in
+        try queue.write { db in try Self.deleteNeverLearn(heard: heard, written: written, db) }
+    }
+
+    /// Lets a pair be learned again with its undos forgotten, so every way out of never learn
+    /// starts the pair from no undos.
+    static func deleteNeverLearn(heard: String, written: String, _ db: Database) throws {
+        try db.execute(
+            sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
+            arguments: [Replacement.key(heard), Replacement.key(written)])
+        try forgetUndos(heard: heard, written: written, db)
+    }
+
+    /// Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo`
+    /// sums them: a pair let back in starts from no undos, or its next single undo would be
+    /// counted as the third and put it straight back on never learn.
+    private static func forgetUndos(heard: String, written: String, _ db: Database) throws {
+        for row in try undoRows(of: NeverLearnPair(heard: heard, written: written), db) {
             try db.execute(
-                sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
-                arguments: [Replacement.key(heard), Replacement.key(written)])
+                sql: "DELETE FROM learn_undos WHERE heard = ? AND written = ?",
+                arguments: [row["heard"] as String, row["written"] as String])
         }
+    }
+
+    /// The undo counts of `pair`'s change in any phrase, which `countUndo` sums and
+    /// `forgetUndos` deletes. Never learn matches the change alone, so undos count by it too:
+    /// "squash march" to "squash merge" undone once and "please march" to "please merge" once
+    /// is the same change undone twice.
+    private static func undoRows(of pair: NeverLearnPair, _ db: Database) throws -> [Row] {
+        try Row.fetchAll(db, sql: "SELECT heard, written, count FROM learn_undos")
+            .filter { pair.matches(heard: $0["heard"], written: $0["written"]) }
     }
 
     // MARK: Pending fixes
@@ -264,17 +285,32 @@ extension TakeStore {
                 } else {
                     try Row.fetchAll(db, sql: "SELECT * FROM pending_fixes ORDER BY at, id")
                 }
-            return try rows.map { row in
-                let id: String = row["takeID"]
-                guard let takeID = UUID(uuidString: id) else {
-                    throw TakeStoreError.corruptRow(id: id, reason: "takeID is not a UUID")
-                }
-                return PendingFix(
-                    heard: row["heard"], written: row["written"], takeID: takeID,
-                    appBundleID: row["appBundleID"], appName: row["appName"],
-                    at: Date(timeIntervalSinceReferenceDate: row["at"]))
-            }
+            return try rows.map(Self.pendingFix)
         }
+    }
+
+    /// The pending fixes made to the takes `ids`, oldest first.
+    public func pendingFixes(takes ids: [UUID]) throws -> [PendingFix] {
+        guard !ids.isEmpty else { return [] }
+        return try queue.read { db in
+            let marks = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+            return try Row.fetchAll(
+                db,
+                sql: "SELECT * FROM pending_fixes WHERE takeID IN (\(marks)) ORDER BY at, id",
+                arguments: StatementArguments(ids.map(\.uuidString))
+            ).map(Self.pendingFix)
+        }
+    }
+
+    private static func pendingFix(_ row: Row) throws -> PendingFix {
+        let id: String = row["takeID"]
+        guard let takeID = UUID(uuidString: id) else {
+            throw TakeStoreError.corruptRow(id: id, reason: "takeID is not a UUID")
+        }
+        return PendingFix(
+            heard: row["heard"], written: row["written"], takeID: takeID,
+            appBundleID: row["appBundleID"], appName: row["appName"],
+            at: Date(timeIntervalSinceReferenceDate: row["at"]))
     }
 
     /// Drops the pending fixes made before `date`, which are too old to count, and returns how
@@ -286,6 +322,13 @@ extension TakeStore {
                 sql: "DELETE FROM pending_fixes WHERE at < ?",
                 arguments: [date.timeIntervalSinceReferenceDate])
             return db.changesCount
+        }
+    }
+
+    /// Drops every pending fix, as Delete All does: each holds words from a take.
+    public func clearPendingFixes() throws {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM pending_fixes")
         }
     }
 

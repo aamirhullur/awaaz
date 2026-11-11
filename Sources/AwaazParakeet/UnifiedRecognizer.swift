@@ -101,6 +101,11 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     private struct Session {
+        /// Tells the take apart from the next: a finish the coordinator abandoned ends only
+        /// its own.
+        let id = UUID()
+        /// Set by `cancel` while the session is still being put away.
+        var isCancelled = false
         let continuation: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation
         let interval: OSSignpostIntervalState
         /// The loaded models the take runs on, held by the take so a release or a latency change
@@ -143,6 +148,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
 
     private let modelsDirectory: URL
     private var session: Session?
+    /// The session whose `finish` is in flight, if one is.
+    private var finishing: UUID?
+    /// The session, ended or cancelled, whose models are being put away, and the work doing it.
+    private var puttingAway: (take: UUID, done: Task<Void, Never>)?
+    /// How many times `cancel` was called, for tests to know one is under way.
+    private(set) var cancelCalls = 0
     /// For each live word of the last finished take, seconds from spoken to first shown.
     public private(set) var lastWordLags: [Double] = []
     /// Whether a long take is heard whole as it goes (`RollingPass`), so the release hears
@@ -156,9 +167,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     private var readiness = Readiness.preparing
     private var readinessWatchers: [UUID: AsyncStream<Readiness>.Continuation] = [:]
     /// The whole-take pass's models, loading or loaded; nil in a build without its encoder.
-    private var wholeLoading: Task<WholeUnifiedEngine, any Error>?
+    private var wholeLoading: Task<any WholeTakeHearing, any Error>?
     /// The whole-take pass once its models are loaded, which is when a take may use it.
-    private var whole: WholeUnifiedEngine?
+    private var whole: (any WholeTakeHearing)?
     /// Whether a take's text is the whole-take pass's; off to compare it with streaming alone.
     private var usesWholeTake = true
     /// How long after capture ends a take waits for the whole-take pass; past it the streaming
@@ -180,7 +191,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         @Sendable @concurrent (URL, UnifiedLatency) async throws -> LiveUnifiedEngine
     private let loadLive: LiveLoad
     /// Loads the whole-take pass's models from the bundled folder.
-    typealias WholeLoad = @Sendable @concurrent (URL) async throws -> WholeUnifiedEngine
+    typealias WholeLoad = @Sendable @concurrent (URL) async throws -> any WholeTakeHearing
     private let loadWhole: WholeLoad
 
     public init(modelsDirectory: URL) {
@@ -286,22 +297,27 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         let slice = Array(current.samples[first..<end])
         rolling.inFlight = true
         let previous = rolling.chain
+        let take = current.id
         rolling.chain = Task {
             await previous?.value
             let started = ContinuousClock.now
             let heard = try? await whole.transcribeWithTimings(slice)
-            self.absorb(heard, windowStart: startSeconds, end: endSeconds, began: started)
+            self.absorb(
+                heard, into: take, windowStart: startSeconds, end: endSeconds, began: started)
         }
         current.rolling = rolling
         session = current
     }
 
-    /// Joins what a rolling pass heard to the take's commit.
+    /// Joins what a rolling pass heard to the commit of `take`. A pass that outlived its take,
+    /// which a cancel does not wait for, is dropped: the session now may be the next take's.
     private func absorb(
-        _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, windowStart: Double, end: Double,
-        began: ContinuousClock.Instant
+        _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, into take: UUID,
+        windowStart: Double, end: Double, began: ContinuousClock.Instant
     ) {
-        guard var current = session, var rolling = current.rolling else { return }
+        guard var current = session, current.id == take, !current.isCancelled,
+            var rolling = current.rolling
+        else { return }
         rolling.inFlight = false
         defer {
             current.rolling = rolling
@@ -336,17 +352,20 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     public func feed(_ buffer: CapturedBuffer) async {
-        guard var current = session else { return }
-        let manager = current.engine
+        // A cancel waiting for the fed work neither cancels nor waits for work chained after it,
+        // which would reach the models after their reset, under the next take.
+        guard let manager = session?.engine, session?.isCancelled == false else { return }
         let pcm = buffer.buffer
         guard let channel = pcm.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
-        current.samples.append(contentsOf: chunk)
-        if current.audioZero == nil {
-            current.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
+        // Through the session itself: appending to a copy of it copies the whole take's samples
+        // for every buffer, 4 ms each ten minutes into a locked take.
+        session?.samples.append(contentsOf: chunk)
+        if session?.audioZero == nil {
+            session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
         }
-        let previous = current.work
-        current.work = Task {
+        let previous = session?.work
+        session?.work = Task {
             try await previous?.value
             guard let audio = Self.buffer(of: chunk) else { return }
             try await manager.appendAudio(audio)
@@ -359,7 +378,6 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 confidence: peeked.confidence,
                 words: spoken.map(\.startTime) + peeked.wordStarts)
         }
-        session = current
         if session?.rolling != nil {
             checkForCut()
         }
@@ -418,9 +436,26 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return loudest < surelyVoice ? .unsure : .clear
     }
 
+    /// Whether `take` is still the session in use and not cancelled. A finish that outlives its
+    /// take, cancelled while it waited, must leave the models and the next take's session alone.
+    private func owns(_ take: Session) -> Bool {
+        session?.id == take.id && session?.isCancelled == false
+    }
+
+    /// Throws when `take` was cancelled under its finish.
+    private func stillOwn(_ take: Session) throws {
+        guard owns(take) else { throw CancellationError() }
+    }
+
     public func finish() async throws -> String {
-        guard let current = session else { throw RecognitionError.notStarted }
-        defer { Log.takes.endInterval("unified", current.interval) }
+        guard let current = session, !current.isCancelled else {
+            throw RecognitionError.notStarted
+        }
+        finishing = current.id
+        defer {
+            if finishing == current.id { finishing = nil }
+            Log.takes.endInterval("unified", current.interval)
+        }
         do {
             let called = ContinuousClock.now
             let voice = Self.voice(in: current.samples)
@@ -429,6 +464,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                     ? $0 : nil
             }
             try await current.work?.value
+            try stillOwn(current)
             // Read now: the words shown live land as the fed work finishes, after `current`.
             let shownLive = !(session?.shownWords.isEmpty ?? true)
             let trusted = voice == .clear || shownLive
@@ -440,11 +476,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 Log.parakeet.notice(
                     "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: current.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
                 )
-                return await end("", manager: manager)
+                return await end("", of: current)
             }
             if trusted, let early,
                 let text = await Self.value(of: early.pass, within: Self.budgetLeft(since: called))
             {
+                try stillOwn(current)
                 // The head start heard every word: nothing waits for the streaming finish.
                 Log.parakeet.notice(
                     "unified whole take: head start used, \(Double(current.samples.count - early.heard) / SpeechAudio.sampleRate * 1000, format: .fixed(precision: 0), privacy: .public) ms of quiet tail, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
@@ -452,15 +489,19 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 lastWordLags = session?.wordLags ?? current.wordLags
                 Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
                 logDrift(text, source: "head start")
-                return await end(text, manager: manager)
+                return await end(text, of: current)
             }
+            try stillOwn(current)
             let caughtUp = ContinuousClock.now
             if let silence = Self.silence(seconds: Self.trailingSilence(for: loadedLatency)) {
                 try await manager.appendAudio(silence)
+                try stillOwn(current)
                 try await manager.processBufferedAudio()
+                try stillOwn(current)
             }
             let padded = ContinuousClock.now
             var text = try await manager.finish().trimmingCharacters(in: .whitespacesAndNewlines)
+            try stillOwn(current)
             Log.parakeet.notice(
                 "unified finish: caught up in \((caughtUp - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, silence in \((padded - caughtUp).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, last window in \((ContinuousClock.now - padded).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
             )
@@ -469,6 +510,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             if let wholeTake {
                 let streamed = ContinuousClock.now
                 let heard = await Self.value(of: wholeTake, within: Self.budgetLeft(since: called))
+                try stillOwn(current)
                 Log.parakeet.notice(
                     "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms past the streaming finish, \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms since release"
                 )
@@ -478,8 +520,14 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                     text = heard
                 }
             }
-            return await end(text, manager: manager)
+            return await end(text, of: current)
         } catch {
+            // Cancelled while it waited: the cancel puts the session and the models away, and
+            // the session here may be the next take's.
+            guard owns(current) else {
+                Log.parakeet.notice("unified finish abandoned: its take was cancelled")
+                throw RecognitionError.analyzerFailed(String(describing: error))
+            }
             current.continuation.finish(throwing: error)
             session = nil
             release()
@@ -489,24 +537,50 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Ends the take with `text`, resetting the models before the session ends, so the next take
-    /// never shares them with it.
-    private func end(_ text: String, manager: LiveUnifiedEngine) async -> String {
+    /// Ends `take` with `text`, resetting the models before the session ends, so the next take
+    /// never shares them with it. A take cancelled meanwhile is left to its cancel.
+    private func end(_ text: String, of take: Session) async -> String {
+        guard owns(take) else { return text }
         publish(text)
         session?.continuation.finish()
-        await recycle(manager)
-        session = nil
+        await putAway(take)
         return text
     }
 
+    /// Ends the take without its words. One whose finish is still in flight is cancelled too:
+    /// the finish is left to return on its own and finds the take gone (`owns`).
     public func cancel() async {
+        cancelCalls += 1
         guard let current = session else { return }
-        current.work?.cancel()
-        current.continuation.finish()
-        Log.takes.endInterval("unified", current.interval)
-        _ = try? await current.work?.value
-        await recycle(current.engine)
-        session = nil
+        // Already being put away, by its end or a first cancel: only wait for that.
+        if !current.isCancelled, puttingAway?.take != current.id {
+            session?.isCancelled = true
+            current.work?.cancel()
+            current.continuation.finish()
+            // A finish in flight ends the take's interval itself.
+            if finishing != current.id {
+                Log.takes.endInterval("unified", current.interval)
+            }
+        }
+        await putAway(current)
+    }
+
+    /// Waits for `take`'s fed work and resets the models once, however many ends and cancels
+    /// ask: a later one only waits for the first. The session ends only after the reset, so a
+    /// next take never starts on models a reset of this take is still to clear.
+    private func putAway(_ take: Session) async {
+        if let putting = puttingAway, putting.take == take.id {
+            await putting.done.value
+        } else {
+            let done = Task {
+                _ = try? await take.work?.value
+                await recycle(take.engine)
+            }
+            puttingAway = (take.id, done)
+            await done.value
+            if puttingAway?.take == take.id { puttingAway = nil }
+        }
+        if session?.id == take.id { session = nil }
     }
 
     /// Loads the current latency's models and the whole-take pass's, so the compile a new model

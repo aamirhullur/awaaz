@@ -83,6 +83,9 @@ final class DeviceInput: Sendable {
         status = AudioDeviceStart(device, procID)
         guard status == noErr else {
             AudioDeviceDestroyIOProcID(device, procID)
+            // The consumer's thread started with it and nothing else holds it: left alone it
+            // would wake on the ring for the life of the process.
+            consumer.finish()
             throw .engineFailed("device \(device) did not start (\(status))")
         }
         let watcher = Watcher(device: device, rate: format.sampleRate, ended: ended)

@@ -90,9 +90,7 @@ extension TakeStore {
                         date.timeIntervalSinceReferenceDate,
                     ])
             }
-            try db.execute(
-                sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
-                arguments: [key, Replacement.key(replacement.written)])
+            try Self.deleteNeverLearn(heard: key, written: replacement.written, db)
         }
     }
 

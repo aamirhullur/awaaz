@@ -160,4 +160,93 @@ import Testing
             #expect(history.filteredRows.map(\.id) == [take.id])
         }
     }
+
+    /// A deleted take's fixes go from the store with it, and come back with it.
+    @Test func undoingADeleteRestoresWhatTheTakesFixesDid() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 3000, rawText: "log into edne",
+                finalText: "log into Edne", mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: nil)
+            let outcome = FixOutcome(
+                takeID: take.id, kind: .learned, pasted: "Edne", typed: "Aedne", spoken: "edne",
+                written: "Aedne", range: 9..<13, noticed: true,
+                at: Date(timeIntervalSinceReferenceDate: 800_000_000))
+            try store.recordFixOutcome(outcome)
+            history.reload()
+            let removed = history.delete(ids: [take.id])
+            #expect(try store.fixOutcomes(takes: [take.id]).isEmpty)
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(try store.fixOutcomes(takes: [take.id]) == [outcome])
+        }
+    }
+
+    /// A deleted take's pending fixes go from the store with it, and come back with an undo.
+    @Test func deletingATakeDropsItsPendingFixesUntilAnUndo() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 3000, rawText: "log into edne",
+                finalText: "log into Edne", mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: nil)
+            let fix = PendingFix(
+                heard: "edne", written: "Aedne", takeID: take.id,
+                at: Date(timeIntervalSinceReferenceDate: 800_000_000))
+            try store.recordPendingFix(fix)
+            history.reload()
+            let removed = history.delete(ids: [take.id])
+            #expect(history.error == nil)
+            #expect(try store.pendingFixes().isEmpty)
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(try store.pendingFixes() == [fix])
+        }
+    }
+
+    /// Undoing a take's delete leaves out only the pending fixes a rule learned since spent,
+    /// as learning it clears them. A fix that conflicts with a rule learned before it, kept
+    /// for a second fix to spell the rule again, comes back, and so does a fix whose pair went
+    /// on never learn, which clears nothing.
+    @Test func undoingADeleteLeavesOutOnlyPendingFixesALaterRuleSpent() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 3000, rawText: "log into edne with post grass",
+                finalText: "log into edne with post grass", mode: .dictate, appBundleID: nil,
+                appName: nil)
+            try store.save(take, audioData: nil)
+            let before = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            try store.learnReplacement(
+                Replacement(spoken: "avas", written: "Awaaz"), at: before)
+            let respelled = PendingFix(
+                heard: "avas", written: "Avaz", takeID: take.id, at: before.addingTimeInterval(1))
+            let spent = PendingFix(
+                heard: "edne", written: "Aedne", takeID: take.id, at: before.addingTimeInterval(2))
+            let refused = PendingFix(
+                heard: "post grass", written: "Postgres", takeID: take.id,
+                at: before.addingTimeInterval(3))
+            let open = PendingFix(
+                heard: "jira", written: "Jira", takeID: take.id, at: before.addingTimeInterval(4))
+            for fix in [respelled, spent, refused, open] { try store.recordPendingFix(fix) }
+            history.reload()
+            let removed = history.delete(ids: [take.id])
+            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.addNeverLearn(NeverLearnPair(heard: "post grass", written: "Postgres"))
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(try store.pendingFixes() == [respelled, refused, open])
+        }
+    }
+
+    @Test func deleteAllDropsThePendingFixes() throws {
+        try withHistory { history, store in
+            try save(2, endingAt: .now, in: store)
+            try store.recordPendingFix(
+                PendingFix(heard: "edne", written: "Aedne", takeID: UUID()))
+            history.reload()
+            history.deleteAll()
+            #expect(history.error == nil)
+            #expect(try store.takes(limit: 10).isEmpty)
+            #expect(try store.pendingFixes().isEmpty)
+        }
+    }
 }

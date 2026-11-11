@@ -18,6 +18,17 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 ### Fixed
 
 - A locked take could keep recording with the hotkey and Escape both ignored, after a take cancelled itself just as the next one locked, or after the hotkey was changed during the take. A locked take now keeps its lock through both: the next press stops it and Escape cancels it.
+- A press right after a take that was given up on while it was still finishing, as after Escape or a quiet tap, now records; before, it could fail with Recognition failed until the old take's finish returned.
+- A long take cancelled while Hear long takes as you go was still hearing it no longer puts its words into the next take's text.
+- Text pasted into an app you clicked into while holding the key is now recorded against that app, so Undo Last Take works there; before, it was refused because the take was recorded against the app the key went down in.
+- A paste or copy the clipboard refused, as with nothing focused, no longer leaves your clipboard empty: what was on it is put back, unless it was a password or other concealed text, which is left off, and the pill and Paste again say the text could not be copied instead of telling you to paste it with Cmd-V.
+- Paste again no longer hides the pill of a take you started while the app was coming back to the front.
+- Changing a learned word back in two places in one message now counts once; before, that one message removed the rule as if it had been changed back in two takes.
+- A pair you take off Never learn, or type a rule for yourself, starts over: undoing it once no longer puts it straight back on Never learn.
+- The Dictionary's count of how often a rule fired, learned or typed, now includes the takes where the dictionary matcher wrote its word first, which for a learned rule is most of them.
+- Fixes that were not yet enough to learn from are now dropped once they are too old to count, and deleting a take, or Delete All in Privacy, removes them with it.
+- Undoing a take's deletion now brings back the line under it that says what its fix did, with its Undo or Add it back.
+- A dictionary word at the start of a new line now gets its capital, as it does after a full stop.
 - A word added to your dictionary from a fix now shows in the pill with Undo, as a learned rule does; before, it was added quietly and could keep a mishearing in every take after it. One fix adds a word only when it sounds like what was heard. Undo it twice and the same fix never adds it again, as with a learned rule.
 - A learned rule now gets its notice in the pill even after three other notices in ten minutes; before, three words added to your dictionary left the next rule learned quietly.
 - A word the pill said was added to your dictionary now gets a one-line note on its take in Takes, still with Always write, instead of the whole explanation again.

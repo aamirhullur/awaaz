@@ -1,13 +1,15 @@
 import AwaazCore
 import AwaazStore
+import AwaazWriting
 import Foundation
 import os
 
 /// Keep takes for, applied: deletes the takes, and their audio, that started before the
 /// setting's window, at launch once the store is open, when the setting changes, after every
 /// stored take, and once more when the oldest kept take comes due. Never while a take is in
-/// flight; the take's own store runs it again once it lands. The dictionary, what it learned,
-/// the pending fixes and the profiles are never touched.
+/// flight; the take's own store runs it again once it lands. The dictionary, what it learned
+/// and the profiles are never touched. The same pass drops the pending fixes too old to count
+/// as evidence, whatever the setting, so they do not pile up for good.
 ///
 /// Don't keep leaves the take this launch stored last, so Copy Last Take, Paste again and Fix a
 /// word still have it, and deletes it when the next take is stored, at quit, or at the next
@@ -48,14 +50,23 @@ final class TakePruner {
     func prune() {
         wake?.cancel()
         wake = nil
-        guard let store, let cutoff = retention.cutoff(now: AppClock.now) else { return }
+        guard let store else { return }
+        let cutoff = retention.cutoff(now: AppClock.now)
         guard !isTakeInFlight() else {
-            logger.info("prune waits for the take in flight")
+            if cutoff != nil { logger.info("prune waits for the take in flight") }
             return
         }
         let retention = retention
         let kept = kept(for: retention)
+        let stale = AppClock.now.addingTimeInterval(-FixLearner.evidenceWindow)
         Task {
+            do {
+                let expired = try await Self.expireFixes(in: store, before: stale)
+                if expired > 0 { logger.info("dropped \(expired) pending fixes too old to count") }
+            } catch {
+                logger.error("old pending fixes not dropped: \(error)")
+            }
+            guard let cutoff else { return }
             do {
                 let removed = try await Self.delete(from: store, before: cutoff, keeping: kept)
                 if removed > 0 {
@@ -104,6 +115,13 @@ final class TakePruner {
         from store: TakeStore, before cutoff: Date, keeping kept: UUID?
     ) async throws -> Int {
         try store.deleteTakes(startedBefore: cutoff, keeping: kept)
+    }
+
+    @concurrent
+    private nonisolated static func expireFixes(
+        in store: TakeStore, before date: Date
+    ) async throws -> Int {
+        try store.expirePendingFixes(before: date)
     }
 
     /// The shortest wait for a take coming due, so a clock that moved never spins.

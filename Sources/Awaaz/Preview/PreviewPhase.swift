@@ -36,6 +36,8 @@ enum PreviewPhase: Equatable {
     static let carryingCaption = "Click a text box to drop this. Esc keeps it copied."
     /// How long a take is carried before it is left on the clipboard.
     static let carryDuration: Duration = .seconds(10)
+    /// The caption when the pasteboard refused the text, so it was neither pasted nor copied.
+    static let notCopiedCaption = "The text could not be copied"
     /// The caption when Copy Last Take has no take to copy.
     static let nothingToCopyCaption = "Nothing to copy"
 
@@ -53,6 +55,7 @@ enum PreviewPhase: Equatable {
     static func delivered(_ delivery: Delivery, writerTimedOut: Bool) -> PreviewPhase {
         switch delivery {
         case .refused: .error(passwordFieldCaption)
+        case .rejected: .error(notCopiedCaption)
         case .clipboard: .clipboardFallback
         case .carried: .carrying
         case .landed(let landing): writerTimedOut ? .writerTimedOut : .landed(landing)

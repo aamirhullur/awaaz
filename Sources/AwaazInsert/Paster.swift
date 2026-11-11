@@ -37,7 +37,7 @@ public struct Paster: Sendable {
         let interval = Log.takes.beginInterval("insert")
         defer { Log.takes.endInterval("insert", interval) }
         let previous = pasteboard.contents().restorable
-        let written = try pasteboard.write(.text(text))
+        let written = try write(.text(text), restoringOnFailure: previous)
         writes?.awaazWillWrite(pid: context.focus?.pid)
         try events.post(.commandV)
         let insertedAt = Date.now
@@ -54,10 +54,41 @@ public struct Paster: Sendable {
 
     /// Leaves the text on the pasteboard for the person to paste themselves, marked transient
     /// and concealed so clipboard managers skip it, and as a take so a later paste puts it back.
-    /// Nothing is restored afterwards.
+    /// Nothing is restored afterwards. If the pasteboard refuses the text, the previous contents
+    /// go back, or nothing if they were concealed, and the error is thrown.
     public func copy(_ text: String) throws {
-        try pasteboard.write(.copiedTake(text))
+        let previous = pasteboard.contents().restorable
+        try write(.copiedTake(text), restoringOnFailure: previous)
         Log.insert.info("copied \(text.count) characters to the pasteboard")
+    }
+
+    /// Puts the text on the pasteboard as an ordinary copy, which clipboard managers keep. If
+    /// the pasteboard refuses it, the previous contents go back, or nothing if they were
+    /// concealed, and the error is thrown.
+    public func copyAsText(_ text: String) throws {
+        let previous = pasteboard.contents().restorable
+        try write(
+            PasteboardContents(items: [[PasteboardContents.stringType: Data(text.utf8)]]),
+            restoringOnFailure: previous)
+        Log.insert.info("copied \(text.count) characters to the pasteboard as text")
+    }
+
+    /// Writes `contents`; a rejected write has already cleared the pasteboard, so `previous` is
+    /// put back before the error is thrown.
+    @discardableResult
+    private func write(
+        _ contents: PasteboardContents, restoringOnFailure previous: PasteboardContents
+    ) throws -> Int {
+        do {
+            return try pasteboard.write(contents)
+        } catch {
+            do {
+                try pasteboard.write(previous)
+            } catch {
+                Log.insert.error("pasteboard not put back after a refused write: \(error)")
+            }
+            throw error
+        }
     }
 
     private func scheduleRestore(of previous: PasteboardContents, unlessMovedFrom written: Int) {

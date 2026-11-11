@@ -10,6 +10,13 @@ import AVFoundation
 import Foundation
 import os  // Awaaz: for the module's log
 
+/// Awaaz: what runs the streaming encoder over one window: the loaded model, or a fake in tests.
+protocol WindowEncoding {
+    func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider
+}
+
+extension MLModel: WindowEncoding {}
+
 /// Streaming ASR manager for Parakeet Unified 0.6B (FastConformer-RNNT).
 ///
 /// Unlike the cache-aware engines (EOU, Nemotron), the unified model's encoder
@@ -26,7 +33,7 @@ actor LiveUnifiedEngine {
     private let logger = Log.parakeet
 
     // Models
-    private var encoder: MLModel?
+    private var encoder: (any WindowEncoding)?
     private var decoder: MLModel?
     private var jointDecision: MLModel?
 
@@ -70,6 +77,15 @@ actor LiveUnifiedEngine {
 
     private var partialCallback: (@Sendable (String) -> Void)?
     private var processedChunks: Int = 0
+    /// Awaaz: bumped by `reset`. A window whose encoder call was in flight across a reset belongs
+    /// to the take before it: it is dropped, and its finish stops, rather than decoded into the
+    /// state the next take now uses.
+    private var generation = 0
+    /// Awaaz: whether the windows run without a decoder, as only the test engine's do; the
+    /// loaded engine refuses to run them until its decoder is there.
+    private let encoderOnly: Bool
+    /// Awaaz: runs as each reset begins, in tests only: they count resets and hold one.
+    private let onReset: (@Sendable () async -> Void)?
 
     // Awaaz: no vocabulary boosting, so none of its retained audio, timings or rescored text.
 
@@ -84,6 +100,26 @@ actor LiveUnifiedEngine {
         self.config = config
         self.encoderPrecision = encoderPrecision
         self.windower = UnifiedStreamingWindower(config: config)
+        self.encoderOnly = false
+        self.onReset = nil
+    }
+
+    /// Awaaz: an engine on `encoder` with no decoder, for tests of the windows it runs;
+    /// `onReset` runs as each reset begins.
+    init(
+        config: UnifiedConfig, encoder: any WindowEncoding, vocab: URL,
+        onReset: (@Sendable () async -> Void)? = nil
+    ) throws {
+        self.mlConfiguration = MLModelConfigurationUtils.defaultConfiguration()
+        self.config = config
+        self.encoderPrecision = .int8
+        self.windower = UnifiedStreamingWindower(config: config)
+        self.encoderOnly = true
+        self.onReset = onReset
+        self.encoder = encoder
+        self.tokenizer = try Tokenizer(vocabPath: vocab)
+        self.swiftMel = UnifiedMelExtractor(
+            windowSamples: config.windowSamples, nMels: config.melFeatures)
     }
 
     // MARK: - Loading
@@ -201,7 +237,10 @@ actor LiveUnifiedEngine {
     /// Flush remaining audio and return the final transcript.
     public func finish() async throws -> String {
         guard tokenizer != nil else { throw ASRError.notInitialized }
+        let generation = generation
         try await processAvailableWindows(isFinal: true)
+        // Awaaz: reset under the flush, the transcript is the next take's.
+        guard generation == self.generation else { throw CancellationError() }
         return currentTranscript()
     }
 
@@ -224,6 +263,8 @@ actor LiveUnifiedEngine {
     // Awaaz: no `consumeWordTimings`, Awaaz reads the token timings.
 
     public func reset() async throws {
+        await onReset?()  // Awaaz
+        generation += 1
         samples.removeAll()
         samplesGlobalStart = 0
         windower.reset()
@@ -248,14 +289,20 @@ actor LiveUnifiedEngine {
     // MARK: - Pipeline
 
     private func processAvailableWindows(isFinal: Bool) async throws {
-        guard swiftMel != nil, encoder != nil, decoder != nil, jointDecision != nil else {
+        // Awaaz: a test engine runs the windows on a fake encoder alone.
+        guard swiftMel != nil, encoder != nil,
+            encoderOnly || (decoder != nil && jointDecision != nil)
+        else {
             throw ASRError.notInitialized
         }
 
+        let generation = generation
         while let plan = windower.nextWindow(
             totalSamples: samplesGlobalStart + samples.count, isFinal: isFinal
         ) {
             try await processWindow(plan)
+            // Awaaz: reset meanwhile, the windows left are the next take's.
+            guard generation == self.generation else { return }
             trimSamples()
         }
     }
@@ -346,9 +393,12 @@ actor LiveUnifiedEngine {
         let (mel, melLength) = try swiftMel.features(window: buffer, validCount: validCount)
 
         // 3. Streaming encoder (chunked attention mask baked in)
+        let generation = generation
         let encoderOutput = try await encoder.prediction(
             from: UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength)
         )
+        // Awaaz: reset while the encoder ran, this window is the last take's.
+        guard generation == self.generation else { return }
         guard let encoded = encoderOutput.featureValue(for: "encoder")?.multiArrayValue,
             let encodedLength = encoderOutput.featureValue(for: "encoder_length")?.multiArrayValue
         else {

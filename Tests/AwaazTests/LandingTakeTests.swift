@@ -107,6 +107,20 @@ import Testing
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
     }
 
+    /// The key went down with Notes in front and came up in another app's field: the receipt
+    /// is that app's, or undo refuses in the app that holds the text.
+    @Test func theReceiptNamesTheAppInFrontAtThePaste() async throws {
+        try await withRig { rig in
+            rig.focus.now = FocusSnapshot(
+                pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
+            await take(rig)
+            #expect(rig.pastes.strokes == 1)
+            let receipt = try #require(try rig.store.takes(limit: 1).first?.receipt)
+            #expect(receipt.bundleID == Self.app.bundleID)
+            #expect(receipt.appName == Self.app.name)
+        }
+    }
+
     @Test func aTakeLandsInTheFieldUnderThePointer() async throws {
         try await withRig { rig in
             rig.landing.pointed = Self.field
@@ -166,6 +180,29 @@ import Testing
             #expect(rig.pastes.strokes == 0)
             #expect(rig.pastes.texts.count == 1)
             #expect(rig.preview.phase == .clipboardFallback)
+        }
+    }
+
+    /// With nothing focused, a copy the pasteboard refused ends the take on a failure, with
+    /// what was copied before put back: no pill says Cmd-V for text that is not there, and
+    /// nothing is carried to a click.
+    @Test(arguments: [false, true])
+    func aRejectedCopyEndsTheTakeOnAFailure(carries: Bool) async throws {
+        var settings = AwaazCore.Settings(
+            locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false)
+        settings.carriesToClick = carries
+        try await withRig(settings: settings) { rig in
+            let before = PasteboardContents(items: [
+                [PasteboardContents.stringType: Data("what was copied before".utf8)]
+            ])
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            await take(rig)
+            #expect(
+                await eventually { rig.preview.phase == .error(PreviewPhase.notCopiedCaption) })
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.pastes.strokes == 0)
+            #expect(!rig.events.isListening)
         }
     }
 

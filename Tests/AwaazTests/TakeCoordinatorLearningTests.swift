@@ -761,6 +761,135 @@ import Testing
         }
     }
 
+    /// One edit that changes a rule's words back in two places is one revert, so a rule never
+    /// changed back before is still there after it.
+    @Test func aRuleChangedBackTwiceInOneEditCountsOneRevert() async throws {
+        let heard = "log into Edne and then ask Edne about the claim"
+        try await withRig(
+            takes: [heard],
+            setUp: { store in
+                try store.learnReplacement(
+                    Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
+            }
+        ) { rig in
+            try await speak(rig)
+            #expect(
+                rig.pastes.texts.last == "log into Aedne and then ask Aedne about the claim ")
+            let take = try #require(rig.watcher?.watched.last?.take)
+            rig.watcher?.deliver(try fixed(rig, to: heard))
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.records.map(\.replacement.spoken) == ["edne"])
+            #expect(rig.records.first?.timesReverted == 1)
+            #expect(try rig.store.fixOutcomes(takes: [take]).isEmpty)
+            #expect(rig.notice?.question == "Your dictionary wrote Aedne. Remove that rule?")
+        }
+    }
+
+    /// A learned rule whose word the matcher wrote first, as it does for most of them, still
+    /// counts as fired.
+    @Test func aLearnedRuleTheMatcherWroteForCountsAFiring() async throws {
+        try await withRig(
+            takes: ["deploy it to versell today"],
+            setUp: { store in
+                try store.learnReplacement(
+                    Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
+            }
+        ) { rig in
+            // The learned rules the matcher may use are read off the main actor.
+            #expect(
+                await eventually {
+                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+                        .isEmpty
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+        }
+    }
+
+    /// A typed rule is given to the matcher too: when the matcher writes its word first, the
+    /// rule still counts as fired.
+    @Test func aTypedRuleTheMatcherWroteForCountsAFiring() async throws {
+        try await withRig(
+            takes: ["deploy it to versell today"],
+            setUp: { store in
+                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+            }
+        ) { rig in
+            #expect(
+                await eventually {
+                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+                        .isEmpty
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+        }
+    }
+
+    /// A rule's word the matcher wrote over the heard words with "'s", or over a near miss of
+    /// them, is the rule firing too: the matcher knew the word only from the rule.
+    @Test(arguments: [
+        ("deploy it to versell's site", "deploy it to Vercel's site "),
+        ("deploy it to versel today", "deploy it to Vercel today "),
+    ])
+    func aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring(
+        heard: String, pasted: String
+    ) async throws {
+        try await withRig(
+            takes: [heard],
+            setUp: { store in
+                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+            }
+        ) { rig in
+            #expect(
+                await eventually {
+                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+                        .isEmpty
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == pasted)
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+        }
+    }
+
+    /// A near miss of two rules that write the same word is neither rule's firing; the one
+    /// heard as said is.
+    @Test func aNearMissOfTwoRulesWritingTheWordCountsForNeither() {
+        let rules = [
+            Replacement(spoken: "cube", written: "Kube"),
+            Replacement(spoken: "coob", written: "Kube"),
+        ]
+        #expect(
+            FixLearning.rule(theMatcherWrote: "Kube", over: "kub", rules: rules, words: []) == nil)
+        #expect(
+            FixLearning.rule(theMatcherWrote: "Kube", over: "coob", rules: rules, words: [])
+                == rules[1])
+    }
+
+    /// The matcher recases a word heard as written, "kubernetes" for "Kubernetes": a rule that
+    /// writes the word, from words never heard, did not fire.
+    @Test func aRecasedWordIsNoRulesFiring() {
+        let rule = Replacement(spoken: "cube nets", written: "Kubernetes")
+        #expect(
+            DictionaryMatcher(words: [], replacements: [rule]).correct("deploy kubernetes")
+                == "deploy Kubernetes")
+        #expect(
+            FixLearning.rule(
+                theMatcherWrote: "Kubernetes", over: "kubernetes", rules: [rule], words: [])
+                == nil)
+    }
+
+    /// A rule whose spoken side ends in "'s" is its own heard words, even when its written side
+    /// is also a dictionary word.
+    @Test func aRuleSpokenWithItsOwnPossessiveCountsAFiring() {
+        let rule = Replacement(spoken: "macy's", written: "Macy's")
+        #expect(
+            FixLearning.rule(
+                theMatcherWrote: "Macy's", over: "macy's", rules: [rule], words: ["Macy's"])
+                == rule)
+    }
+
     /// A stored take keeps what the dictionary changed in it, for the line that traces a word
     /// to its rule.
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {
