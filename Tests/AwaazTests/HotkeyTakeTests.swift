@@ -22,7 +22,7 @@ import Testing
     struct Rig {
         let coordinator: TakeCoordinator
         let preview: PreviewModel
-        let key: ScriptedHotkey
+        let key: PostedHotkey
         let recognizer: FakeRecognizer
         let store: TakeStore
         let clock: TestClock
@@ -53,7 +53,7 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let key = ScriptedHotkey(hotkey: Self.hotkey)
+        let key = PostedHotkey(hotkey: Self.hotkey)
         let recognizer = FakeRecognizer(takes: Array(repeating: "hello there", count: 6))
         let pastes = PasteLog()
         let clock = TestClock()
@@ -93,7 +93,7 @@ import Testing
     }
 
     /// A double tap at `time`: the second press locks, and its release is swallowed.
-    func doubleTap(_ key: ScriptedHotkey, at time: TimeInterval) {
+    func doubleTap(_ key: PostedHotkey, at time: TimeInterval) {
         key.tap(at: time)
         key.tap(at: time + 0.1)
     }
