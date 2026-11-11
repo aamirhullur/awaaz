@@ -17,6 +17,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A locked take could keep recording with the hotkey and Escape both ignored, after a take cancelled itself just as the next one locked; the next press now always stops a locked take.
 - A word added to your dictionary from a fix now shows in the pill with Undo, as a learned rule does; before, it was added quietly and could keep a mishearing in every take after it. One fix adds a word only when it sounds like what was heard. Undo it twice and the same fix never adds it again, as with a learned rule.
 - A learned rule now gets its notice in the pill even after three other notices in ten minutes; before, three words added to your dictionary left the next rule learned quietly.
 - A word the pill said was added to your dictionary now gets a one-line note on its take in Takes, still with Always write, instead of the whole explanation again.
