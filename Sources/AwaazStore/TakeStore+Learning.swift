@@ -224,18 +224,22 @@ extension TakeStore {
     /// Lets a pair be learned again, its undos forgotten with it; one that is not there is not
     /// an error.
     public func removeNeverLearn(heard: String, written: String) throws {
-        try queue.write { db in
-            try db.execute(
-                sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
-                arguments: [Replacement.key(heard), Replacement.key(written)])
-            try Self.forgetUndos(heard: heard, written: written, db)
-        }
+        try queue.write { db in try Self.deleteNeverLearn(heard: heard, written: written, db) }
+    }
+
+    /// Lets a pair be learned again with its undos forgotten, so every way out of never learn
+    /// starts the pair from no undos.
+    static func deleteNeverLearn(heard: String, written: String, _ db: Database) throws {
+        try db.execute(
+            sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
+            arguments: [Replacement.key(heard), Replacement.key(written)])
+        try forgetUndos(heard: heard, written: written, db)
     }
 
     /// Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo`
     /// sums them: a pair let back in starts from no undos, or its next single undo would be
     /// counted as the third and put it straight back on never learn.
-    static func forgetUndos(heard: String, written: String, _ db: Database) throws {
+    private static func forgetUndos(heard: String, written: String, _ db: Database) throws {
         for row in try undoRows(of: NeverLearnPair(heard: heard, written: written), db) {
             try db.execute(
                 sql: "DELETE FROM learn_undos WHERE heard = ? AND written = ?",
