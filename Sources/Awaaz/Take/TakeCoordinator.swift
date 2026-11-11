@@ -872,7 +872,6 @@ final class TakeCoordinator {
     private func lockLimitReached(take id: UUID) {
         guard currentID == id else { return }
         logger.notice("take \(id, privacy: .public) was locked for \(Self.lockLimit), stopping it")
-        endLock()
         handle(.hotkeyUp, take: id)
     }
 
@@ -971,10 +970,23 @@ final class TakeCoordinator {
             )
         }
         if id == currentID {
+            // The decoder's lock ends with its take's recording, however that ends. Ended later,
+            // as the take was dropped, it could meet the lock of the next toggle press instead.
+            if sessions[id]?.isLocked == true, Self.records(before), !Self.records(after) {
+                endLock()
+            }
             reflect(event)
         }
         guard !effects.isEmpty else { return }
         Task { await perform(effects, take: id) }
+    }
+
+    /// Whether a take in `phase` is still recording, as a locked one is until it stops.
+    private static func records(_ phase: TakePhase) -> Bool {
+        switch phase {
+        case .armed, .recording: true
+        default: false
+        }
     }
 
     /// Mirrors the machine's phase into the preview and the menu bar. A failure is shown by
@@ -1891,11 +1903,6 @@ final class TakeCoordinator {
         session.captureOpening?.cancel()
         session.lockLimit?.cancel()
         session.deadline?.cancel()
-        // A locked take that failed or was dropped leaves no lock behind: the next press starts
-        // a take rather than stopping this one.
-        if session.isLocked, id == currentID {
-            endLock()
-        }
         let captureStop = releaseCapture(take: id)
         // A live finish still in flight is abandoned, not awaited: a take dropped behind a slow
         // finish once held the recognizer, and so the next press, until that finish returned.
