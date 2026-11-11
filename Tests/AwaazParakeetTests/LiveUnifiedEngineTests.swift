@@ -6,7 +6,7 @@ import Testing
 @testable import AwaazParakeet
 
 /// Holds the first encoder window until the test lets it go, and counts the windows run.
-private actor Gate {
+actor Gate {
     private(set) var windows = 0
     private var held: CheckedContinuation<Void, Never>?
     private var released = false
@@ -33,7 +33,7 @@ private actor Gate {
 
 /// An encoder that answers every window with eight frames of zeros, the first one only once
 /// its gate opens.
-private final class HeldEncoder: WindowEncoding {
+final class HeldEncoder: WindowEncoding {
     let gate: Gate
 
     init(gate: Gate) {
