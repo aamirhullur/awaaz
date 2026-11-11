@@ -29,6 +29,7 @@ struct PreviewCaptionRow: View {
                         .foregroundStyle(captionColor)
                         .lineLimit(1)
                         .fixedSize()
+                        .accessibilityIdentifier("pill.caption")
                         .id(model.caption)
                         .transition(swap)
                 }
@@ -41,6 +42,7 @@ struct PreviewCaptionRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: rowWidth * Brand.Panel.hintMaxWidthFraction, alignment: .trailing)
+                .accessibilityIdentifier("pill.hint")
                 .opacity(showsHint && !model.hint.isEmpty ? 1 : 0)
                 .animation(Brand.Motion.hintReveal, value: showsHint && !model.hint.isEmpty)
         }
