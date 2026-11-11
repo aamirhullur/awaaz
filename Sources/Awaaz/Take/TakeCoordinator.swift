@@ -1611,7 +1611,11 @@ final class TakeCoordinator {
                     return
                 }
             } catch {
+                // The paster put the old clipboard back, so the text is not on it.
                 logger.error("take \(id, privacy: .public) copy to the clipboard failed: \(error)")
+                sessions[id]?.delivery = .rejected
+                handle(.inserted(nil), take: id)
+                return
             }
         case .refuse(let reason):
             // Whatever was said into a password field stays off the clipboard too.

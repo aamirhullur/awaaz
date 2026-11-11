@@ -161,12 +161,15 @@ public final class TakeStore: Sendable {
         Log.store.info("Recorded a paste of take \(id.uuidString, privacy: .public)")
     }
 
-    /// Removes the row, what fixes to it did, and its sealed audio; an unknown id is not an
-    /// error.
+    /// Removes the row, what fixes to it did, the fixes to it not yet enough to learn from, and
+    /// its sealed audio; an unknown id is not an error.
     public func delete(id: UUID) throws {
         let audioPath = try queue.write { db -> String? in
             try db.execute(
                 sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [id.uuidString])
+            // A pending fix holds the take's heard and written words.
+            try db.execute(
+                sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [id.uuidString])
             guard let row = try TakeRow.fetchOne(db, key: id.uuidString) else {
                 return nil
             }

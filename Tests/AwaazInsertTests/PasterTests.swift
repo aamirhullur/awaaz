@@ -165,7 +165,7 @@ import Testing
         let events = FakeKeyEvents(log: log)
         try paster(pasteboard, events).copy("hello")
         try await Task.sleep(for: .milliseconds(100))
-        #expect(log.actions == [.write(.copiedTake("hello"))])
+        #expect(log.actions == [.snapshot, .write(.copiedTake("hello"))])
         #expect(pasteboard.current == .copiedTake("hello"))
         let item = try #require(pasteboard.current.items.first)
         #expect(item[PasteboardContents.concealedType] != nil)
@@ -173,12 +173,24 @@ import Testing
         #expect(item[PasteboardContents.takeType] != nil)
     }
 
+    @Test func aRejectedCopyLeavesThePreviousContentsOnThePasteboard() throws {
+        let pasteboard = FakePasteboard(contents: previous, changeCount: 5, log: log)
+        let events = FakeKeyEvents(log: log)
+        pasteboard.rejectNextWrite()
+        #expect(throws: PasteFailure.pasteboardRejected(itemCount: 1)) {
+            try paster(pasteboard, events).copy("hello")
+        }
+        #expect(pasteboard.current == previous)
+        #expect(log.actions == [.snapshot, .write(previous)])
+    }
+
     @Test func aCopiedTakeComesBackAfterTheNextPaste() async throws {
         let pasteboard = FakePasteboard(contents: .copiedTake("carried"), changeCount: 5, log: log)
         let events = FakeKeyEvents(log: log)
         _ = try paster(pasteboard, events).paste("hello", context: context)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(pasteboard.current == .copiedTake("carried"))
+        // The restore runs on the main actor, which other suites can hold past a fixed wait.
+        let restored = await eventually { pasteboard.current == .copiedTake("carried") }
+        #expect(restored)
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheKeyStroke() throws {

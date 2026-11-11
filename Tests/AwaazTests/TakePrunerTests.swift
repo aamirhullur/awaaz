@@ -13,7 +13,7 @@ import Testing
     /// Runs `body` with a pruner over a fresh store holding takes 40, 10 and 2 days old and one
     /// from a minute ago, oldest first.
     func withPruner(
-        _ body: (TakePruner, TakeStore, [TakeRecord]) async -> Void
+        _ body: (TakePruner, TakeStore, [TakeRecord]) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-pruner-tests-\(UUID().uuidString)")
@@ -30,8 +30,8 @@ import Testing
         }
         let pruner = TakePruner()
         pruner.store = store
-        await AppClock.freeze(at: Self.now) {
-            await body(pruner, store, takes)
+        try await AppClock.freeze(at: Self.now) {
+            try await body(pruner, store, takes)
         }
     }
 
@@ -68,8 +68,8 @@ import Testing
             let recent = PendingFix(
                 heard: "post grass", written: "Postgres", takeID: UUID(),
                 at: Self.now.addingTimeInterval(-29 * 86_400))
-            try? store.recordPendingFix(old)
-            try? store.recordPendingFix(recent)
+            try store.recordPendingFix(old)
+            try store.recordPendingFix(recent)
             pruner.retention = retention
             pruner.prune()
             #expect(await eventually { (try? store.pendingFixes()) == [recent] })

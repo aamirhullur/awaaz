@@ -182,6 +182,27 @@ import Testing
         }
     }
 
+    /// A deleted take's pending fixes go from the store with it, and come back with an undo.
+    @Test func deletingATakeDropsItsPendingFixesUntilAnUndo() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 3000, rawText: "log into edne",
+                finalText: "log into Edne", mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: nil)
+            let fix = PendingFix(
+                heard: "edne", written: "Aedne", takeID: take.id,
+                at: Date(timeIntervalSinceReferenceDate: 800_000_000))
+            try store.recordPendingFix(fix)
+            history.reload()
+            let removed = history.delete(ids: [take.id])
+            #expect(history.error == nil)
+            #expect(try store.pendingFixes().isEmpty)
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(try store.pendingFixes() == [fix])
+        }
+    }
+
     @Test func deleteAllDropsThePendingFixes() throws {
         try withHistory { history, store in
             try save(2, endingAt: .now, in: store)

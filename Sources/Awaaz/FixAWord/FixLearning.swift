@@ -260,11 +260,10 @@ final class FixLearning {
                 // A rule whose two sides sound alike, as a learned rule's always do, usually has
                 // its word written by the matcher, which runs first and knows the written side,
                 // before the rule can: that is the rule firing all the same.
-                let heard = Replacement.key(shaped.heardText(in: span.heardRange))
                 fired =
-                    matcherRules.first {
-                        $0.written == term && Replacement.key($0.spoken) == heard
-                    }?.spoken
+                    Self.rule(
+                        theMatcherWrote: term, over: shaped.heardText(in: span.heardRange),
+                        rules: matcherRules, words: vocabulary.vocabulary.words)?.spoken
             case .heard, .snippet, .command:
                 fired = nil
             }
@@ -283,6 +282,22 @@ final class FixLearning {
             }
             if spoken.contains(where: learned.contains) { refreshReach() }
         }
+    }
+
+    /// The rule the matcher wrote `term` for over the heard words: the one whose spoken side is
+    /// what was heard, a possessive "'s" aside, or else the first rule that writes `term` when no
+    /// dictionary word of its own does, since the matcher then knew `term` only from the rules.
+    /// It also writes a near miss of the heard words, so the spoken side need not match.
+    static func rule(
+        theMatcherWrote term: String, over heard: String, rules: [Replacement], words: [String]
+    ) -> Replacement? {
+        let writing = rules.filter { $0.written == term }
+        var heard = Replacement.key(heard)
+        if heard.hasSuffix("'s") || heard.hasSuffix("\u{2019}s") { heard.removeLast(2) }
+        if let said = writing.first(where: { Replacement.key($0.spoken) == heard }) {
+            return said
+        }
+        return words.contains(term) ? nil : writing.first
     }
 
     /// Ends every watch and stops the watcher thread; a later paste with learning on starts a

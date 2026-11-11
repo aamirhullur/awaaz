@@ -827,6 +827,32 @@ import Testing
         }
     }
 
+    /// A rule's word the matcher wrote over the heard words with "'s", or over a near miss of
+    /// them, is the rule firing too: the matcher knew the word only from the rule.
+    @Test(arguments: [
+        ("deploy it to versell's site", "deploy it to Vercel's site "),
+        ("deploy it to versel today", "deploy it to Vercel today "),
+    ])
+    func aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring(
+        heard: String, pasted: String
+    ) async throws {
+        try await withRig(
+            takes: [heard],
+            setUp: { store in
+                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+            }
+        ) { rig in
+            #expect(
+                await eventually {
+                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
+                        .isEmpty
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == pasted)
+            #expect(await eventually { rig.records.first?.firedCount == 1 })
+        }
+    }
+
     /// A stored take keeps what the dictionary changed in it, for the line that traces a word
     /// to its rule.
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {

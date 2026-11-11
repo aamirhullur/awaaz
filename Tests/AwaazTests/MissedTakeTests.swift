@@ -270,7 +270,8 @@ import Testing
             let outcome = await rig.coordinator.pasteAgain(take: take.id)
             #expect(outcome == .copied(focusReturned: true))
             #expect(rig.pastes.texts == ["Hello, world."])
-            #expect(rig.preview.phase != .clipboardFallback)
+            // The new take's own pill: armed, or listening once its hold has passed.
+            #expect([.armed, .listening].contains(rig.preview.phase))
             rig.coordinator.hotkeyEvent(.escape)
         }
     }
@@ -295,6 +296,22 @@ import Testing
             #expect(rig.pastes.strokes == 0)
             #expect(rig.preview.phase != .clipboardFallback)
             #expect(try rig.store.take(id: take.id)?.receipt == nil)
+        }
+    }
+
+    /// Without the focus back, a copy the pasteboard refused says so and leaves what was copied
+    /// before on the clipboard.
+    @Test func aRejectedPasteAgainCopySaysItFailed() async throws {
+        try await withRig(returnsFocus: false) { rig in
+            let take = Self.record()
+            try rig.store.save(take, audioData: nil)
+            let before = Self.copiedBefore
+            _ = try rig.pastes.write(before)
+            rig.pastes.rejectNextWrite()
+            let outcome = await rig.coordinator.pasteAgain(take: take.id)
+            #expect(outcome == .failed(PreviewPhase.notCopiedCaption))
+            #expect(rig.pastes.contents() == before)
+            #expect(rig.preview.phase != .clipboardFallback)
         }
     }
 

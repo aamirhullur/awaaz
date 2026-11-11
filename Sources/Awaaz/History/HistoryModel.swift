@@ -324,12 +324,20 @@ final class HistoryModel {
         guard let store else { return [] }
         var removed: [RemovedTake] = []
         do {
+            // One read each for every take's fix outcomes and pending fixes, not one per take.
+            let outcomes = Dictionary(
+                grouping: try store.fixOutcomes(takes: Array(ids)), by: \.takeID)
+            let pending = Dictionary(
+                grouping: try store.pendingFixes().filter { ids.contains($0.takeID) },
+                by: \.takeID)
             for id in ids {
                 guard let record = try store.take(id: id) else { continue }
                 let audio = record.audioPath == nil ? nil : try store.audio(for: id)
-                let outcomes = try store.fixOutcomes(takes: [id])
                 try store.delete(id: id)
-                removed.append(RemovedTake(record: record, audio: audio, outcomes: outcomes))
+                removed.append(
+                    RemovedTake(
+                        record: record, audio: audio, outcomes: outcomes[id] ?? [],
+                        pendingFixes: pending[id] ?? []))
             }
             error = nil
         } catch {
@@ -352,6 +360,9 @@ final class HistoryModel {
                 // The line under the take, and its Undo or Add it back, come back with it.
                 for outcome in take.outcomes {
                     try store.recordFixOutcome(outcome)
+                }
+                for fix in take.pendingFixes {
+                    try store.recordPendingFix(fix)
                 }
             }
             error = nil

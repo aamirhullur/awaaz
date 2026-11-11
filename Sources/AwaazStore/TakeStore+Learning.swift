@@ -163,12 +163,7 @@ extension TakeStore {
                 ON CONFLICT (heard, written) DO UPDATE SET count = count + 1
                 """,
             arguments: [pair.heard, pair.written])
-        // Never learn matches the change alone, so undos count by it too: "squash march" to
-        // "squash merge" undone once and "please march" to "please merge" once is the same
-        // change undone twice.
-        let undos = try Row.fetchAll(db, sql: "SELECT heard, written, count FROM learn_undos")
-            .filter { pair.matches(heard: $0["heard"], written: $0["written"]) }
-            .reduce(0) { $0 + ($1["count"] as Int) }
+        let undos = try undoRows(of: pair, db).reduce(0) { $0 + ($1["count"] as Int) }
         let neverLearn = undos >= 2
         if neverLearn { try insertNeverLearn(pair, db) }
         try count(.undone, at: date, db)
@@ -241,13 +236,20 @@ extension TakeStore {
     /// sums them: a pair let back in starts from no undos, or its next single undo would be
     /// counted as the third and put it straight back on never learn.
     static func forgetUndos(heard: String, written: String, _ db: Database) throws {
-        let pair = NeverLearnPair(heard: heard, written: written)
-        for row in try Row.fetchAll(db, sql: "SELECT heard, written FROM learn_undos")
-        where pair.matches(heard: row["heard"], written: row["written"]) {
+        for row in try undoRows(of: NeverLearnPair(heard: heard, written: written), db) {
             try db.execute(
                 sql: "DELETE FROM learn_undos WHERE heard = ? AND written = ?",
                 arguments: [row["heard"] as String, row["written"] as String])
         }
+    }
+
+    /// The undo counts of `pair`'s change in any phrase, which `countUndo` sums and
+    /// `forgetUndos` deletes. Never learn matches the change alone, so undos count by it too:
+    /// "squash march" to "squash merge" undone once and "please march" to "please merge" once
+    /// is the same change undone twice.
+    private static func undoRows(of pair: NeverLearnPair, _ db: Database) throws -> [Row] {
+        try Row.fetchAll(db, sql: "SELECT heard, written, count FROM learn_undos")
+            .filter { pair.matches(heard: $0["heard"], written: $0["written"]) }
     }
 
     // MARK: Pending fixes
