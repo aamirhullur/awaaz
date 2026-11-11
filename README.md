@@ -66,7 +66,7 @@ script/release.sh
 | Control Option Z | undoes the last take |
 | Control Option C | copies the last take |
 
-The key can be changed in Settings.
+These are the defaults. The dictation key, Undo, Copy and the raw-mode shortcut, which has no default, can all be changed in Settings, Keys.
 
 ## Features
 
@@ -90,9 +90,9 @@ The key can be changed in Settings.
 
 ## Privacy
 
-- Audio and text are processed on your Mac. Awaaz sends nothing anywhere.
+- Audio and text are processed on your Mac and never leave it. Awaaz uploads nothing; its only network use is the model download below.
 - Takes are stored in a SQLCipher database under `~/Library/Application Support/Awaaz`, encrypted with a key held by the Mac's Secure Enclave. Saving the audio of takes can be turned off.
-- The only download is a speech model for a language other than English, which macOS fetches itself.
+- The app `script/release.sh` installs bundles the English model, so its only download is a speech model for a language other than English, which macOS fetches itself. A build made with `AWAAZ_BUNDLE_MODELS=0` also downloads the English model once, from a GitHub release whose SHA-256 the app pins.
 
 ## Requirements
 
