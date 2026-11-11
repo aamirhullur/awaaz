@@ -9,19 +9,24 @@ import Testing
 
 /// A whole-take pass that hears a loud stretch as "alpha" and a quieter one as "bravo", one word
 /// a second from 0.1 s, so a word of one take found in another shows where it came from. With
-/// `holdsFirst` its first call waits for `gate`.
+/// `holdsFirst` its first call waits for `gate`. `returned` gets one element as each call
+/// returns.
 actor FakeWhole: WholeTakeHearing {
     let gate = Gate()
+    let returned: AsyncStream<Void>
+    private let returning: AsyncStream<Void>.Continuation
     private let holdsFirst: Bool
 
     init(holdsFirst: Bool = false) {
         self.holdsFirst = holdsFirst
+        (returned, returning) = AsyncStream<Void>.makeStream()
     }
 
     func transcribeWithTimings(
         _ samples: [Float]
     ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
         if holdsFirst { await gate.enter() }
+        defer { returning.yield() }
         let word = (samples.max() ?? 0) > 0.25 ? " alpha" : " bravo"
         let seconds = Double(samples.count) / 16_000
         var timings: [TokenTiming] = []
@@ -157,9 +162,10 @@ private final class LiveLoads: Sendable {
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         await recognizer.feed(audio(amplitude: 0.2))
         await whole.gate.release()
-        // The held pass returns and is absorbed, or dropped, before the finish below reads the
-        // commit.
-        try await Task.sleep(for: .milliseconds(200))
+        // The held pass has returned, and its absorb, queued on the recognizer before this
+        // call, has run by the time the call comes back: the finish below reads the commit after.
+        for await _ in whole.returned { break }
+        _ = await recognizer.currentReadiness
 
         let text = try await recognizer.finish()
         #expect(text == "bravo")
