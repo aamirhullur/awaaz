@@ -7,7 +7,10 @@ extension E2E {
     /// The core take in the running app: keys posted to its hotkey, a tone for its microphone,
     /// fixed words for its recognizer, and a pretend field it pastes into, whose landing log
     /// says what each take would have written. The decoder, the coordinator, shaping, the store
-    /// and the pill are the real ones.
+    /// and the pill are the real ones. The journeys open no window, so they run with a
+    /// full-screen app in front: they read the pill, which shows over every Space, the landing
+    /// log, and the count of stored takes the app writes. Tap to start and stop is off, so a
+    /// double tap is the lock gesture.
     @Suite @MainActor struct Hotkey {
         /// What every take hears.
         static let heard = "hello there"
@@ -15,12 +18,24 @@ extension E2E {
         static func withTakes(
             _ name: String = #function, _ body: (AppSession) async throws -> Void
         ) async throws {
-            try await withApp(name, arguments: { _ in [E2EMode.heardFlag, heard] }, body)
+            try await withApp(
+                name, opensWindow: false,
+                arguments: { _ in [E2EMode.heardFlag, heard, E2EMode.holdToTalkFlag] }, body)
         }
 
-        /// The take's text as the Takes page shows it: what landed, without the paste's spacing.
+        /// The take's text as it landed, without the paste's spacing.
         static func landed(_ app: AppSession) -> String? {
             app.landings.first?.trimmingCharacters(in: .whitespaces)
+        }
+
+        /// Waits until the store holds the fixture's takes and exactly one more, and says the
+        /// one take landed is still the only one.
+        static func storedOneTake(_ app: AppSession) async throws {
+            let expected = app.fixture.takes.count + 1
+            try await Wait.until("one take stored", timeout: .seconds(10)) {
+                app.storedTakes == expected
+            }
+            #expect(app.landings.count == 1)
         }
 
         /// Locks, stops and lands one take, and waits until it is the only one landed.
@@ -47,17 +62,12 @@ extension E2E {
                 #expect(app.pill?.showsLockBadge != true)
                 let text = try #require(Self.landed(app))
                 #expect(text.localizedCaseInsensitiveContains(Self.heard))
-                try await app.show(.takes)
-                _ = try await E2E.Takes.row(app, holding: text)
-                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
-                try await app.screenshot(
-                    "hotkey-landed-takes", window: try await app.mainWindow(),
-                    comparesWithReference: false)
+                try await Self.storedOneTake(app)
             }
         }
 
-        /// Escape on a locked take ends it with nothing kept. The take after it lands alone,
-        /// which says the Escape was read and stored nothing.
+        /// Escape on a locked take ends it with nothing kept. The take after it lands and is
+        /// stored alone, which says the Escape was read and stored nothing.
         @Test func escapeOnALockedTakeStoresNothing() async throws {
             try await Self.withTakes { app in
                 app.keys(.doubleTap)
@@ -67,8 +77,7 @@ extension E2E {
                 try await app.waitForPillGone()
                 #expect(app.landings.isEmpty)
                 try await Self.lockedTake(app)
-                try await app.show(.takes)
-                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+                try await Self.storedOneTake(app)
             }
         }
 
@@ -83,19 +92,17 @@ extension E2E {
                     app.landings.count == 1
                 }
                 try await Wait.until("the lock badge to go") { app.pill?.showsLockBadge != true }
-                try await app.show(.takes)
-                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+                try await Self.storedOneTake(app)
             }
         }
 
         /// A double tap and Escape in one burst: the Escape still reaches the take the double
-        /// tap locked. The take after it lands alone.
+        /// tap locked. The take after it lands and is stored alone.
         @Test func escapeInTheSameBurstAsTheDoubleTapStoresNothing() async throws {
             try await Self.withTakes { app in
                 app.keys(.doubleTap, .escape)
                 try await Self.lockedTake(app)
-                try await app.show(.takes)
-                #expect(try await E2E.Takes.dayLine(app).hasPrefix("7 takes, "))
+                try await Self.storedOneTake(app)
             }
         }
     }
