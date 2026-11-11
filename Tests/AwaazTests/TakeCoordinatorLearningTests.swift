@@ -853,6 +853,30 @@ import Testing
         }
     }
 
+    /// A near miss of two rules that write the same word is neither rule's firing; the one
+    /// heard as said is.
+    @Test func aNearMissOfTwoRulesWritingTheWordCountsForNeither() {
+        let rules = [
+            Replacement(spoken: "cube", written: "Kube"),
+            Replacement(spoken: "coob", written: "Kube"),
+        ]
+        #expect(
+            FixLearning.rule(theMatcherWrote: "Kube", over: "kub", rules: rules, words: []) == nil)
+        #expect(
+            FixLearning.rule(theMatcherWrote: "Kube", over: "coob", rules: rules, words: [])
+                == rules[1])
+    }
+
+    /// A rule whose spoken side ends in "'s" is its own heard words, even when its written side
+    /// is also a dictionary word.
+    @Test func aRuleSpokenWithItsOwnPossessiveCountsAFiring() {
+        let rule = Replacement(spoken: "macy's", written: "Macy's")
+        #expect(
+            FixLearning.rule(
+                theMatcherWrote: "Macy's", over: "macy's", rules: [rule], words: ["Macy's"])
+                == rule)
+    }
+
     /// A stored take keeps what the dictionary changed in it, for the line that traces a word
     /// to its rule.
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {

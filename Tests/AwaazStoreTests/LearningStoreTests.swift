@@ -406,6 +406,18 @@ import Testing
         }
     }
 
+    @Test func pendingFixesOfTakesListOnlyThoseTakes() throws {
+        try withStore { store in
+            let one = PendingFix(heard: "edne", written: "Aedne", takeID: UUID(), at: Self.day)
+            let two = PendingFix(heard: "jira", written: "Jira", takeID: UUID(), at: Self.day)
+            let other = PendingFix(
+                heard: "post grass", written: "Postgres", takeID: UUID(), at: Self.day)
+            for fix in [one, two, other] { try store.recordPendingFix(fix) }
+            #expect(try store.pendingFixes(takes: [one.takeID, two.takeID]) == [one, two])
+            #expect(try store.pendingFixes(takes: []).isEmpty)
+        }
+    }
+
     @Test func pendingFixesRecordListAndExpire() throws {
         try withStore { store in
             let old = PendingFix(
