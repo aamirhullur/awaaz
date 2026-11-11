@@ -315,6 +315,9 @@ final class TakeCoordinator {
     /// When the tap saw the key event behind the last press and the last release.
     @ObservationIgnored private var pressSeen: ContinuousClock.Instant?
     @ObservationIgnored private var releaseSeen: ContinuousClock.Instant?
+    /// How many presses and releases the decoder has read from the current tap, which keeps
+    /// watching keystrokes until it has read them all.
+    @ObservationIgnored private var edgesRead = 0
     /// Follows the inputs for the ready microphone; nil until the running app starts it.
     @ObservationIgnored private var microphoneWatch: Task<Void, Never>?
     /// Whether the last take is recent enough to keep the microphone ready for the next one.
@@ -509,6 +512,7 @@ final class TakeCoordinator {
         }
         hotkey = monitor
         let edges = monitor.edges()
+        edgesRead = 0
         // The decoder outlives the tap, so a take locked before a hotkey change keeps its Escape.
         watchKeys()
         hotkeyTask = Task { [weak self] in
@@ -682,6 +686,7 @@ final class TakeCoordinator {
     /// One edge from the hotkey tap: the decoder makes it the take's hotkey event, and the tap
     /// hears whether keystrokes still matter.
     private func keyEdge(_ edge: KeyEdge) {
+        if edge.seen != nil { edgesRead += 1 }
         if let event = decoder.decode(edge) {
             switch event {
             case .down, .lock: pressSeen = edge.seen
@@ -727,7 +732,7 @@ final class TakeCoordinator {
 
     /// Tells the tap whether keystrokes matter: while the decoder watches Escape.
     private func watchKeys() {
-        hotkey?.watchKeys(decoder.watchesEscape)
+        hotkey?.watchKeys(decoder.watchesEscape, read: edgesRead)
     }
 
     /// Ends the decoder's lock, which no take records under any more, so the next press starts

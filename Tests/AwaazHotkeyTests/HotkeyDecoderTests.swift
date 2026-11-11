@@ -424,7 +424,7 @@ import Testing
         #expect(key(false, 0.1) == .up)
         #expect(key(true, 0.3) == .lock)
         #expect(key(false, 0.4) == nil)
-        reader.watched = combo.watchesEscape
+        reader.watch(combo.watchesEscape, read: reader.sent)
         let escape = reader.edge(keyCode: 53, flags: [], type: .keyDown, at: 3, seen: .now)
         #expect(escape.flatMap { combo.decode($0) } == .escape)
         #expect(!combo.isLocked)

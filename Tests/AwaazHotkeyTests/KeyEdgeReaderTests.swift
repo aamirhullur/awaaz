@@ -156,11 +156,14 @@ import Testing
         #expect(key(53) == .escape)
         #expect(key(8) == .otherKey)
         _ = command.edge(keyCode: 55, flags: [], type: .flagsChanged, at: 1, seen: Self.seen)
-        command.watched = true
+        command.watch(true, read: 2)
         #expect(command.watchesKeys)
         #expect(key(53) == .escape)
         #expect(key(8) == nil)
-        command.watched = false
+        command.watch(false, read: 1)
+        #expect(command.watchesKeys)
+        #expect(key(53) == .escape)
+        command.watch(false, read: 2)
         #expect(!command.watchesKeys)
         #expect(key(53) == nil)
     }
@@ -193,5 +196,28 @@ import Testing
         for key in Hotkey.ModifierKey.allCases {
             #expect(Hotkey.ModifierKey(keyCode: key.keyCode) == key)
         }
+    }
+
+    /// The tap cannot tell a double tap's second press locked a take, so it keeps hearing
+    /// keystrokes until the app has read every press and release and says whether it watches.
+    @Test func keystrokesCountUntilTheAppHasReadEveryPressAndRelease() {
+        var option = KeyEdgeReader(hotkey: .rightOption)
+        let flag = CGEventFlags(rawValue: Hotkey.ModifierKey.rightOption.flag)
+        for (index, down) in [true, false, true, false].enumerated() {
+            _ = option.edge(
+                keyCode: 61, flags: down ? flag : [], type: .flagsChanged,
+                at: TimeInterval(index) * 0.1, seen: Self.seen)
+        }
+        #expect(option.sent == 4)
+        #expect(option.watchesKeys)
+        #expect(
+            option.edge(keyCode: 53, flags: [], type: .keyDown, at: 1, seen: Self.seen) == .escape)
+        option.watch(false, read: 3)
+        #expect(option.watchesKeys)
+        option.watch(false, read: 4)
+        #expect(!option.watchesKeys)
+        #expect(option.edge(keyCode: 53, flags: [], type: .keyDown, at: 2, seen: Self.seen) == nil)
+        option.watch(true, read: 4)
+        #expect(option.watchesKeys)
     }
 }

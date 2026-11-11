@@ -8,8 +8,9 @@ public protocol HotkeyWatching: Sendable {
     func edges() -> AsyncStream<KeyEdge>
     /// Ends delivery and finishes the stream. Safe to call more than once.
     func stop()
-    /// Watches ordinary keystrokes for Escape while `watched`, as well as while the key is held.
-    func watchKeys(_ watched: Bool)
+    /// Watches ordinary keystrokes for Escape while `watched`, as of the first `read` presses
+    /// and releases since `edges()`, as well as while the key is held or a later one is unread.
+    func watchKeys(_ watched: Bool, read: Int)
 }
 
 extension HotkeyMonitor: HotkeyWatching {}

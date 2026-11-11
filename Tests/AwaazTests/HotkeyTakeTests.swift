@@ -207,6 +207,19 @@ import Testing
         }
     }
 
+    /// A double tap and Escape in one burst the app reads late: the tap cannot know the second
+    /// press locked, so it keeps hearing keystrokes until the app has read both, and the Escape
+    /// still cancels the take it locked.
+    @Test func escapeRightAfterADoubleTapTheAppHasNotReadCancelsTheLockedTake() async throws {
+        try await withRig { rig in
+            doubleTap(rig.key, at: 0)
+            rig.key.key(53, at: 0.3)
+            try #require(await eventually { rig.key.appReadEveryPress })
+            #expect(await eventually { rig.isAtRest })
+            #expect(rig.storedTakes() == 0)
+        }
+    }
+
     /// Toggling, a press locks at once. Escape and that press in one burst the app reads late:
     /// dropping the take Escape ended must not end the lock the press made.
     @Test func togglingALockMadeBeforeTheAppReadsEscapeStillStopsOnTheNextPress() async throws {

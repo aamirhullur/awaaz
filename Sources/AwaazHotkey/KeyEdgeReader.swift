@@ -13,8 +13,12 @@ public struct KeyEdgeReader: Sendable, Equatable {
     public let hotkey: Hotkey
     /// Whether the key is down right now.
     public private(set) var isHeld = false
+    /// How many presses and releases it has made.
+    public private(set) var sent = 0
     /// Whether the app wants keystrokes with the key up, as a locked take's Escape does.
-    public var watched = false
+    private var watched = false
+    /// How many presses and releases the app had read when it last said whether it watches.
+    private var read = 0
 
     static let escapeKeyCode: Int64 = 53
 
@@ -22,9 +26,17 @@ public struct KeyEdgeReader: Sendable, Equatable {
         self.hotkey = hotkey
     }
 
-    /// Whether keystrokes count, which is when the monitor needs to see them at all.
+    /// Whether keystrokes count, which is when the monitor needs to see them at all: also
+    /// while the app has yet to read a press or release, which may have locked a take whose
+    /// Escape it will want.
     public var watchesKeys: Bool {
-        isHeld || watched
+        isHeld || watched || read < sent
+    }
+
+    /// The app watches keystrokes or not, as of the first `read` presses and releases.
+    public mutating func watch(_ watched: Bool, read: Int) {
+        self.watched = watched
+        self.read = read
     }
 
     /// The edge an event makes that arrived at `time`, in seconds on the uptime clock, and was
@@ -66,6 +78,7 @@ public struct KeyEdgeReader: Sendable, Equatable {
     ) -> KeyEdge? {
         guard isDown != isHeld else { return nil }
         isHeld = isDown
+        sent += 1
         return isDown ? .down(at: time, seen: seen) : .up(at: time, seen: seen)
     }
 }
