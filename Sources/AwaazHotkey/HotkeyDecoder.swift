@@ -1,21 +1,14 @@
-import AwaazCore
-import CoreGraphics
 import Foundation
 
-/// Turns the tapped keyboard events of the watched key into hotkey events, with the lock gesture:
-/// a tap is a press released within `tapLimit`, and a press within `lockWindow` of a tap's
-/// release locks the take, reported as `.lock` instead of `.down`. While locked the next press
-/// is reported as `.up` and its release is swallowed, as is the release of the press that
-/// locked. With `toggles` every press that starts a take locks it, so a tap starts and the next
-/// press stops. Escape counts while the key is held or a take is locked, and ends the lock.
-/// Modifier keys alone are pressed when the last of them goes down and released when the first
-/// comes up; an ordinary key pressed while they are held means they were the start of some other
-/// shortcut, and the take they started is abandoned. A key combo's press and release come from
-/// its system hotkey through `comboKey(isDown:at:)`. Pure: the monitor keeps one decoder and
-/// hands it each event with the time it arrived.
+/// Turns the push-to-talk key's edges into hotkey events, with the lock gesture: a tap is a press
+/// released within `tapLimit`, and a press within `lockWindow` of a tap's release locks the take,
+/// reported as `.lock` instead of `.down`. While locked the next press is reported as `.up` and
+/// its release is swallowed, as is the release of the press that locked. With `toggles` every
+/// press that starts a take locks it, so a tap starts and the next press stops. Escape counts
+/// while the key is held or a take is locked, and ends the lock. Another key while the hotkey's
+/// modifier keys are held means they were the start of some other shortcut, and the take they
+/// started is abandoned. Pure: whoever owns the takes keeps one decoder and hands it each edge.
 public struct HotkeyDecoder: Sendable, Equatable {
-    /// The key being watched.
-    public let hotkey: Hotkey
     /// Whether a press locks the take on its own, with no hold and no double tap. Changing it
     /// keeps a locked take locked: its next press still ends it.
     public var toggles: Bool
@@ -69,60 +62,42 @@ public struct HotkeyDecoder: Sendable, Equatable {
         }
     }
 
-    static let escapeKeyCode: Int64 = 53
     /// The longest press that still counts as a tap, in seconds.
     public static let tapLimit: TimeInterval = 0.3
     /// How soon after a tap's release a press locks, in seconds.
     public static let lockWindow: TimeInterval = 0.4
 
-    public init(hotkey: Hotkey, toggles: Bool = false) {
-        self.hotkey = hotkey
+    public init(toggles: Bool = false) {
         self.toggles = toggles
     }
 
-    /// Whether Escape counts, which is when the monitor needs to see keystrokes at all.
+    /// Whether Escape counts, which is when the tap needs to see keystrokes at all.
     public var watchesEscape: Bool {
         isHeld || isLocked
     }
 
-    /// Decodes an event that arrived at `time`, in seconds on any steady clock, or nil when it
-    /// does not change the take.
-    public mutating func decode(
-        keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval
-    ) -> HotkeyEvent? {
-        switch type {
-        case .flagsChanged:
-            // Only a change to one of the hotkey's own keys counts, so a flag another key
-            // reports on its own never presses it.
-            guard case .modifierKeys(let keys) = hotkey,
-                let key = Hotkey.ModifierKey(keyCode: keyCode), keys.contains(key)
-            else { return nil }
-            let allDown = keys.isSubset(of: Hotkey.ModifierKey.down(in: flags.rawValue))
-            return toggle(isDown: allDown, at: time)
-        case .keyDown:
-            if keyCode == Self.escapeKeyCode, watchesEscape {
-                // Escape cancels the take, and a locked take's lock with it. The press it
-                // cancelled is no tap, so its release cannot lock the next press.
-                state =
-                    switch state {
-                    case .holding, .escaped: .escaped
-                    case .locking, .lockEnded, .spent: .spent
-                    case .idle, .tapped, .locked: .idle
-                    }
-                return .escape
-            }
-            guard isHeld, startedTake, case .modifierKeys = hotkey else { return nil }
+    /// Decodes an edge, or nil when it does not change the take.
+    public mutating func decode(_ edge: KeyEdge) -> HotkeyEvent? {
+        switch edge {
+        case .down(let time, _):
+            return toggle(isDown: true, at: time)
+        case .up(let time, _):
+            return toggle(isDown: false, at: time)
+        case .escape:
+            guard watchesEscape else { return nil }
+            // Escape cancels the take, and a locked take's lock with it. The press it cancelled
+            // is no tap, so its release cannot lock the next press.
+            state =
+                switch state {
+                case .holding, .escaped: .escaped
+                case .locking, .lockEnded, .spent: .spent
+                case .idle, .tapped, .locked: .idle
+                }
+            return .escape
+        case .otherKey:
+            guard startedTake else { return nil }
             return abandon()
-        default:
-            return nil
         }
-    }
-
-    /// The key combo's system hotkey went down or up at `time`, or nil when that changes
-    /// nothing. Modifier keys alone never come this way.
-    public mutating func comboKey(isDown: Bool, at time: TimeInterval) -> HotkeyEvent? {
-        guard case .keyCombo = hotkey else { return nil }
-        return toggle(isDown: isDown, at: time)
     }
 
     /// Ends a lock the app ended itself, at its time limit or on a failure, so the next press
