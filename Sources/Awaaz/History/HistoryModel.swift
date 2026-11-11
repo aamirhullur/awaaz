@@ -341,8 +341,7 @@ final class HistoryModel {
     }
 
     /// Puts deleted takes back, audio and what their fixes did included, sealed straight from
-    /// memory, and selects them,
-    /// so the detail shows a restored take again.
+    /// memory, and selects them, so the detail shows a restored take again.
     func restore(_ removed: [RemovedTake]) {
         guard let store else { return }
         do {
