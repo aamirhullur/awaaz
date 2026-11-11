@@ -11,7 +11,7 @@ import Testing
             takeID: UUID(), recognizer: recognizer, audioURL: nil, pressedAt: .now
         ) { _ in }
         let (stream, input) = AsyncStream<CapturedBuffer>.makeStream()
-        for buffer in FakeCapture.tone(seconds: 2) {
+        for buffer in ToneCapture.tone(seconds: 2) {
             input.yield(buffer)
         }
         input.finish()
@@ -33,7 +33,7 @@ import Testing
             pressedAt: .now
         ) { _ in }
         let (stream, input) = AsyncStream<CapturedBuffer>.makeStream()
-        for buffer in FakeCapture.tone(seconds: 1) {
+        for buffer in ToneCapture.tone(seconds: 1) {
             input.yield(buffer)
         }
         input.finish()
