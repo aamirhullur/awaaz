@@ -34,7 +34,7 @@ import ApplicationServices
 import CoreGraphics
 
 // Accessibility lists only the windows on the Space in front, so a full-screen app in front
-// hides every window the run opens and each test fails on its first wait.
+// hides the main window, and every suite but Hotkey, which opens none, fails on its first wait.
 var fullScreen = "unknown"
 var front = "unknown"
 if let app = NSWorkspace.shared.frontmostApplication {
@@ -63,7 +63,7 @@ rm -f "$GRANTS"
   || bad "Screen Recording not granted to this shell's app (screenshots will be blank)"
 case "$FULL" in
   false) ok "the app in front ($FRONT) is not full screen" ;;
-  true) bad "the app in front ($FRONT) is full screen: the E2E window would open on another Space; ask the person to leave full screen" ;;
+  true) warn "the app in front ($FRONT) is full screen: the Hotkey suite opens no window and runs; every other suite needs the main window and fails with 'the main window opened off screen' (ask the person before those, never change their windows)" ;;
   *) warn "could not tell whether the app in front ($FRONT) is full screen" ;;
 esac
 
