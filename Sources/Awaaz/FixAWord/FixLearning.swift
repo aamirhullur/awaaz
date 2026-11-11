@@ -450,9 +450,11 @@ final class FixLearning {
                     // One edit that changes a rule's words back in two places is one revert:
                     // counted twice, a single take removed the rule.
                     guard let record = try Self.record(of: misfire, in: store),
-                        reverted.insert(record.replacement.spoken).inserted
+                        !reverted.contains(record.replacement.spoken)
                     else { break }
                     let reverts = try store.recordRevert(spoken: record.replacement.spoken)
+                    // Only once it is counted: a failed write leaves the next place to count it.
+                    reverted.insert(record.replacement.spoken)
                     if record.origin == .learned, reverts >= Self.revertsBeforeRemoval {
                         try store.removeReplacement(
                             spoken: record.replacement.spoken, neverLearn: false)
