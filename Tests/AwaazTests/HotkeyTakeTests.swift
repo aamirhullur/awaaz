@@ -156,4 +156,69 @@ import Testing
             #expect(rig.storedTakes() == 0)
         }
     }
+
+    /// The lock's time limit stops the take as a press would, and lets the lock go with it: the
+    /// next press starts a take of its own instead of stopping one that is over.
+    @Test func theLockTimeLimitEndsALockedTakeAndTheNextPressStartsANewOne() async throws {
+        try await withRig { rig in
+            doubleTap(rig.key, at: 0)
+            #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.lockLimit + .seconds(1)) {
+                    rig.storedTakes() == 1
+                })
+            #expect(await eventually { !rig.key.watchesKeys })
+            let fed = rig.recognizer.fed
+            rig.key.press(at: 700)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(!rig.showsLockBadge)
+            rig.key.release(at: 702)
+            #expect(await eventually { rig.storedTakes() == 2 })
+        }
+    }
+
+    /// A new hotkey restarts the tap during a locked take. The lock is the app's, so it outlives
+    /// the tap: Escape is still watched, and a press still stops the take.
+    @Test func aHotkeyChangeDuringALockedTakeStillStopsOnTheNextPress() async throws {
+        try await withRig { rig in
+            doubleTap(rig.key, at: 0)
+            #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
+            rig.coordinator.settings.hotkey = .modifierKeys([.rightControl, .rightShift])
+            #expect(rig.key.isActive)
+            #expect(rig.showsLockedTake)
+            rig.key.tap(at: 5)
+            #expect(await eventually { rig.storedTakes() == 1 })
+        }
+    }
+
+    /// Escape, then a double tap, in one burst the app reads late: the lock it makes from them
+    /// still hears the next Escape.
+    @Test func escapeEndsATakeLockedThroughABurst() async throws {
+        try await withRig { rig in
+            doubleTap(rig.key, at: 0)
+            #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
+            rig.key.key(53, at: 5)
+            doubleTap(rig.key, at: 5.05)
+            // A second take is heard, so the app has read the burst through the new lock.
+            try #require(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 20 })
+            rig.key.key(53, at: 10)
+            #expect(await eventually { rig.isAtRest })
+            #expect(rig.storedTakes() == 0)
+        }
+    }
+
+    /// Toggling, a press locks at once. Escape and that press in one burst the app reads late:
+    /// dropping the take Escape ended must not end the lock the press made.
+    @Test func togglingALockMadeBeforeTheAppReadsEscapeStillStopsOnTheNextPress() async throws {
+        try await withRig { rig in
+            rig.coordinator.tapToggles = true
+            rig.key.tap(at: 0)
+            #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
+            rig.key.key(53, at: 5)
+            rig.key.tap(at: 5.05)
+            try #require(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 20 })
+            rig.key.tap(at: 10)
+            #expect(await eventually { rig.storedTakes() == 1 })
+        }
+    }
 }
