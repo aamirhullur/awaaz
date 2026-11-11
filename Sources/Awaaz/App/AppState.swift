@@ -174,6 +174,9 @@ final class AppState {
         self.router = router
         var parts = TakeCoordinator.Parts()
         parts.recognizer = router
+        if let root = E2EMode.root {
+            parts.e2e(root: root, heard: E2EMode.heard())
+        }
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
@@ -202,9 +205,10 @@ final class AppState {
                 await unified.warmUp()
             }
         }
-        // An E2E run never takes the hotkey or the global shortcuts, and asks for no grant.
-        guard !E2EMode.isActive else { return }
         coordinator.startHotkey()
+        // An E2E run's hotkey hears only its harness; it never takes the global shortcuts, and
+        // asks for no grant.
+        guard !E2EMode.isActive else { return }
         coordinator.startMicrophoneReadiness()
         coordinator.startMutingOtherAudio()
         coordinator.startUndoShortcut()

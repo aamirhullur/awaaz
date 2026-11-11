@@ -65,9 +65,10 @@ nonisolated enum AppFlavor: Sendable, Equatable {
     }
 
     /// Whether this build should ignore a press of `hotkey`: it is Dev, and Awaaz is running on
-    /// the same key. Read at every press, so changing either app's key takes effect at once.
+    /// the same key. Read at every press, so changing either app's key takes effect at once. An
+    /// E2E run never yields: its key is posted by its harness, never pressed.
     func yieldsHotkey(_ hotkey: Settings.Hotkey) -> Bool {
-        guard self == .dev,
+        guard self == .dev, !E2EMode.isActive,
             !NSRunningApplication.runningApplications(withBundleIdentifier: Self.prodBundleID)
                 .isEmpty,
             let prodDefaults = UserDefaults(suiteName: Self.prodBundleID)
