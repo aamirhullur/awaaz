@@ -1331,6 +1331,10 @@ final class TakeCoordinator {
             if case .success = await finishing.value {
                 logRelease("live transcript finished", take: id)
             }
+            // A take dropped before its finish returned had its live session cancelled, and
+            // that cancel lets the next take through once the engine has put the session away.
+            // The abandoned finish returns as the cancel begins, with the session still open.
+            guard sessions[id] != nil else { return }
             sessions[id]?.liveEnded = true
             done.finish()
         }
