@@ -192,7 +192,7 @@ actor LiveUnifiedEngine {
 
     /// Awaaz: the int8 streaming encoder for `contextSuffix` in `directory`: its own file when
     /// the folder has one, else the function `streaming_<suffix>` of the offline encoder's file,
-    /// when that file carries it (the shared file, 590 MB where the two files are 1.13 GB). Nil
+    /// when that file carries it (the shared file, 601 MB where the two files are 1.13 GB). Nil
     /// when neither holds it.
     nonisolated static func streamingEncoder(
         in directory: URL, contextSuffix: String

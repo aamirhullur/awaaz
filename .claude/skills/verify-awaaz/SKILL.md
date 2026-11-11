@@ -5,7 +5,7 @@ description: Drive the real Awaaz macOS app (its window, sheets and menu bar men
 
 # Verify Awaaz
 
-Awaaz is a menu bar dictation app with one window (Today, Takes, Dictionary, Apps, Privacy, Settings). Verification drives `Awaaz E2E.app`: a debug Dev build under its own bundle id, `com.razah.awaaz.e2e.dev`, without models. Each launch gets `--e2e <throwaway folder>`, which holds its store, audio and key, and is seeded with `E2EFixture` (Sources/Awaaz/E2E/E2EFixture.swift). That build registers no hotkey, login item or crash helper. It never takes the focus. It cannot touch Awaaz or Awaaz Dev, their data or their settings, so it runs beside them.
+Awaaz is a menu bar dictation app with one window (Today, Takes, Dictionary, Apps, Privacy, Settings). Verification drives `Awaaz E2E.app`: a debug Dev build under its own bundle id, `com.razah.awaaz.e2e.dev`, without models. Each launch gets `--e2e <throwaway folder>`, which holds its store, audio and key, and is seeded with `E2EFixture` (Sources/Awaaz/E2E/E2EFixture.swift). That build registers no hotkey tap, login item or crash helper: its hotkey hears only keys the harness posts to it. It never takes the focus. It cannot touch Awaaz or Awaaz Dev, their data or their settings, so it runs beside them.
 
 The driver is the repo's own harness: Swift Testing tests in `Tests/AwaazE2ETests` drive the app through `AppSession` (Tests/AwaazE2ETests/Harness/AppSession.swift), using AX identifiers set in the views. `script/e2e.sh` builds the app, runs the tests and checks isolation. The helpers below wrap it. Paths are relative to the repo root.
 
@@ -19,14 +19,14 @@ There is no long-lived server. Each test launches its own fresh instance and end
 
 - `AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH="$PWD/.build-e2e" AWAAZ_DIST_DIR="$PWD/.build-e2e/dist" script/build.sh > .build-e2e/build.log 2>&1`. This is the exact build `script/e2e.sh` does. Run it in the background (2 to 10 minutes cold). It is ready when the log ends `==> built .../.build-e2e/dist/Awaaz E2E.app`. It needs no consent: it opens nothing.
 - `drive.sh` rebuilds by itself when any file in Sources, Resources or Package.swift is newer than the app. Pass `--rebuild` to force it.
-- An instance is usable when its menu bar item exists, its main window is open and `today.headline` starts with `Today you said`, which means the fixture is seeded. `AppSession.launch` waits for all three (20 s each) before a test body runs.
-- The build is made from the working tree, including uncommitted changes. `doctor.sh` and `proof.md` mark that as `-dirty`. To prove a commit on its own, run from a clean worktree.
+- An instance is usable when its menu bar item exists, its main window is open and `today.headline` starts with `Today you said`, which means the fixture is seeded. `AppSession.launch` waits for all three (20 s each) before a test body runs. A launch with `opensWindow: false` (the `Hotkey` suite) opens no window and instead waits for `stored-takes.txt` in its throwaway folder, which the app writes once the fixture is seeded and the hotkey listens, so it runs with a full-screen app in front.
+- The build is made from the working tree, including uncommitted changes. When Sources, Resources or Package.swift have uncommitted changes, `doctor.sh` marks the commit `-dirty` and `proof.md` writes `(dirty tree)` after it. To prove a commit on its own, commit first and run with `--rebuild`, or run from a clean worktree.
 
 Teardown: each test ends its own pid (SIGTERM, then SIGKILL). `script/e2e.sh` then ends any E2E instance left over and deletes the E2E defaults domain and saved state. `cleanup.sh` does the same after a crashed or interrupted run.
 
 ## Doctor
 
-`.claude/skills/verify-awaaz/scripts/doctor.sh` is read-only. Run it first, and again whenever something looks off. It checks Apple Silicon, the toolchain, the signing identity, the Accessibility and Screen Recording grants for the app that owns this shell, and that the app in front is not full screen. A full-screen app puts the E2E window on another Space, where Accessibility cannot see it, so every test fails with `the main window opened off screen`. Ask the person to leave full screen, and never change their windows yourself. It also checks the E2E bundle id, and whether the app is fresh against HEAD and the sources. It also checks that no other E2E instance or E2E `swift test` is running. Exit 0 means fit to drive, and WARN lines do not fail it. If it reports an E2E instance or test you did not start, another agent may be driving: stop and ask. Two runs share one screen, pasteboard and bundle id.
+`.claude/skills/verify-awaaz/scripts/doctor.sh` is read-only. Run it first, and again whenever something looks off. It checks Apple Silicon, the toolchain, the signing identity, the Accessibility and Screen Recording grants for the app that owns this shell, and whether the app in front is full screen. A full-screen app puts the E2E main window on another Space, where Accessibility cannot see it, so it WARNs: the `Hotkey` suite opens no window and runs as usual, while every other suite fails with `the main window opened off screen`. Before running those, ask the person to leave full screen, and never change their windows yourself. It also checks the E2E bundle id, and whether the app is fresh against HEAD and the sources. It also checks that no other E2E instance or E2E `swift test` is running. Exit 0 means fit to drive, and WARN lines do not fail it. If it reports an E2E instance or test you did not start, another agent may be driving: stop and ask. Two runs share one screen, pasteboard and bundle id.
 
 ## Drive
 
@@ -36,7 +36,7 @@ Run an existing journey:
 .claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter 'Dictionary/addAWordThroughTheSheet'
 ```
 
-`--filter` is a Swift Testing regex matched after `AwaazE2ETests`. Use a suite (`Dictionary`, `Takes`, `Today`, `Privacy`, `Shell`, `Apps`, `Navigation`, `Visual`, `Leaks`) or `Suite/testName`. A filter that matches no test exits 3. Run it in the background with Bash `run_in_background`, since a whole suite takes minutes. Each feature file in `features/` lists its tests.
+`--filter` is a Swift Testing regex. `script/e2e.sh` passes `AwaazE2ETests.*<filter>`, which is not anchored, so it runs every test whose id contains a match: `Takes` also runs `MenuBar/takesOpensTheWindowOnTakes`, and `Settings` also runs `Navigation/menuSettingsShowsTheSettingsPageInTheSameWindow`. To run one suite, end its name with a slash, as in `'Takes/'`, or name one test with `'Suite/testName'`. The suites are `Hotkey`, `Dictionary`, `Takes`, `Today`, `Privacy`, `Apps`, `Navigation`, `Settings`, `Window`, `Pill`, `MenuBar`, `Visual`, `Isolation` and `Leaks`. A filter that matches no test exits 3. Run it in the background with Bash `run_in_background`, since a whole suite takes minutes. Each feature file in `features/` names the tests for its journeys, not every test. `rg -n '@Test' Tests/AwaazE2ETests` lists them all.
 
 To prove a new or changed behavior, write the journey as a test, then drive it. Add an `@Test` inside the matching `extension E2E { @Suite @MainActor struct <Page> { ... } }` in `Tests/AwaazE2ETests/<Page>Tests.swift`. A new page gets a new file with the same shape, and the outer `E2E` suite already carries `.serialized, .e2e`. Use only the harness's user-level calls:
 
@@ -50,7 +50,9 @@ To prove a new or changed behavior, write the journey as a test, then drive it. 
 
 Find handles with `rg -n 'accessibilityIdentifier' Sources/Awaaz`. Prefer an identifier over a label, and a label over position. Never write to app internals, call `@testable` setters or seed rows from the test to reach a state. Reach it through the UI, or add it to `E2EFixture` if a real user would have that data. A new test that covers a mapped feature stays in the suite and goes in that feature's file. A one-off probe gets deleted before committing.
 
-The harness does not drive the core take: the hotkey, microphone, recognition, shaping and paste into another app. E2E registers no hotkey and has no models. See `features/README.md` for what covers that path instead.
+- `app.keys(.doubleTap)`, `app.keys(.tap)`, `app.keys(.escape)` and bursts such as `app.keys(.tap, .press, .otherKey, .release, .doubleTap)` post keys to the launch's own hotkey. `app.pill` reads the pill (caption, hint, lock badge), `app.waitForLock()` and `app.waitForPillGone()` wait on it, and `app.landings` reads what each take pasted, and `app.storedTakes` how many takes the store holds.
+
+The harness drives the core take from the key's edges on, through the real decoder, coordinator, shaping, store and pill, on stand-ins for the keyboard, the microphone, the models and the field in front (`features/hotkey.md`). It does not drive the real event tap, the real microphone or models, or a paste into another app. See `features/README.md` for what covers those instead.
 
 ## Evidence
 

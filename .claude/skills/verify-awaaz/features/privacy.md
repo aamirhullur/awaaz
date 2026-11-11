@@ -21,9 +21,9 @@ Preconditions:
 - For export, launch with `withApp(arguments: { root in [E2EMode.exportFlag, root.appending(path: "export").path(percentEncoded: false)] })` and create that folder first. Export then writes there with no panel.
 - Suite `E2E.Privacy` in `Tests/AwaazE2ETests/PrivacyTests.swift`.
 
-- **Export.** Run `drive.sh --i-am-away --filter 'Privacy/exportEverythingWritesTakesAudioAndDictionary'`. After `app.show(.privacy)` and pressing `privacy.exportAll`, a folder ending in `-awaaz-export` appears under `roots/<test>/export/`. It holds `takes.json` with as many entries as the fixture has takes, `dictionary.json`, `fixes.json`, and `E2E00000-0000-4000-8000-000000000006.m4a`.
+- **Export.** Run `drive.sh --i-am-away --filter 'Privacy/exportEverythingWritesTakesAudioAndDictionary'`. After `app.show(.privacy)` and pressing `privacy.exportAll`, a folder ending in `-awaaz-export` appears under `roots/<test>-<appearance>-<id>/export/`. It holds `takes.json` with as many entries as the fixture has takes, `dictionary.json`, `fixes.json`, and `E2E00000-0000-4000-8000-000000000006.m4a`.
 - **Read the side effect.** After the run, and before cleanup, list `.build-e2e/artifacts/<stamp>/roots/*/export/*-awaaz-export/` and check `takes.json` with `python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' <path>/takes.json`.
-- **Delete.** Use `deleteEverythingAsksThenEmptiesTheThrowawayStore`. Pressing `privacy.deleteAll` opens `privacy.deleteAll.sheet`. After `privacy.deleteAll.sheet.confirm`, `privacy.deleteAll` and `privacy.exportAll` turn off. Today's `today.headline` reads `Nothing said yet today` with no `today.take` rows, and `roots/<test>/store/takes/` is empty.
+- **Delete.** Use `deleteEverythingAsksThenEmptiesTheThrowawayStore`. Pressing `privacy.deleteAll` opens `privacy.deleteAll.sheet`. After `privacy.deleteAll.sheet.confirm`, `privacy.deleteAll` and `privacy.exportAll` turn off. Today's `today.headline` reads `Nothing said yet today` with no `today.take` rows, and `roots/<test>-<appearance>-<id>/store/takes/` is empty.
 - **Cancel delete.** Use `cancellingDeleteEverythingKeepsTheTakes`.
 - **Facts.** Use `factsArePresentAndPointAtTheThrowawayStore`.
 - **Proof.** Screenshot the Privacy page after the action, and record the listing of the export folder or of the emptied `store/takes/` in the report.
@@ -31,5 +31,5 @@ Preconditions:
 ## Gotchas
 
 - Without `--e2e-export`, Export shows a save panel, which the background harness cannot drive. Always pass the flag.
-- The export folder lives in `roots/`, which cleanup deletes. Read or copy what you need into the evidence folder (for example `tests/<test>/export-listing.txt`) before running `cleanup.sh`.
+- The export folder lives in `roots/`, which cleanup deletes. Read or copy what you need into the evidence folder (for example `tests/<test>-<appearance>/export-listing.txt`) before running `cleanup.sh`.
 - Delete everything acts on the throwaway store only. Never verify it against Awaaz Dev's real store.

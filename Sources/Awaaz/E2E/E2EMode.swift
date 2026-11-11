@@ -1,4 +1,5 @@
 import AppKit
+import AwaazCore
 import AwaazStore
 import CryptoKit
 import Foundation
@@ -10,7 +11,9 @@ import os
 /// the store, the takes' audio and the key, which is a plain file there instead of the Secure
 /// Enclave. Its defaults domain is wiped and seeded with the fixture. It never registers the
 /// hotkey, the global shortcuts, the login item or the crash helper, never asks for a grant and
-/// never touches Awaaz or Awaaz Dev's data. Any other bundle ignores the flag, and the E2E
+/// never touches Awaaz or Awaaz Dev's data. Its takes run on keys the harness posts, a tone,
+/// fixed words and a pretend field (`TakeCoordinator.Parts.e2e`), never on the person's
+/// keyboard, microphone, clipboard or app in front. Any other bundle ignores the flag, and the E2E
 /// bundle refuses to run without it, so a test launch can never land in a real folder.
 nonisolated enum E2EMode {
     /// The E2E bundle's id; it ends in `.dev`, so the build is the Dev flavor.
@@ -24,6 +27,14 @@ nonisolated enum E2EMode {
     static let nowFlag = "--e2e-now"
     /// `--e2e-export <absolute folder>` is where Export writes in an E2E run, with no panel.
     static let exportFlag = "--e2e-export"
+    /// `--e2e-heard <words>` is what every take of an E2E run hears.
+    static let heardFlag = "--e2e-heard"
+    /// `--e2e-hold-to-talk` turns Tap to start and stop off in a fresh run, so a tap is a tap
+    /// and a double tap locks, as the lock gesture's journeys need: it is on by default, and
+    /// then every press locks.
+    static let holdToTalkFlag = "--e2e-hold-to-talk"
+    /// What a take hears without `--e2e-heard`.
+    static let defaultHeard = "hello from the end to end harness"
 
     /// The throwaway folder of this launch, nil for every launch that is not an E2E run.
     static let root: URL? = root(
@@ -70,6 +81,38 @@ nonisolated enum E2EMode {
         root.appending(path: "store", directoryHint: .isDirectory)
     }
 
+    /// Where an E2E run's takes land, one line per paste (`LandingLog`).
+    static func landingLog(in root: URL) -> URL {
+        root.appending(path: "landings.txt")
+    }
+
+    /// Where an E2E run writes how many takes its store holds (`noteStoredTakes`). Its first
+    /// write says the run is ready, which the harness can read with no window on screen.
+    static func storedTakesFile(in root: URL) -> URL {
+        root.appending(path: "stored-takes.txt")
+    }
+
+    /// Writes how many takes `store` holds to `storedTakesFile`: once the fixture is seeded and
+    /// the store handed out, while the hotkey already listens, and after each take is stored.
+    /// Accessibility lists only the windows on the Space in front, so with a full-screen app
+    /// there the harness cannot read the Takes page, and reads this instead.
+    @MainActor static func noteStoredTakes(in store: TakeStore) {
+        guard let root else { return }
+        do {
+            let count = try store.countTakes(startedBefore: .distantFuture)
+            try Data("\(count)\n".utf8).write(to: storedTakesFile(in: root), options: .atomic)
+        } catch {
+            Logger.app.error("E2E stored takes not written: \(error)")
+        }
+    }
+
+    /// The words every take hears: `--e2e-heard`, or `defaultHeard`.
+    static func heard(arguments: [String] = CommandLine.arguments) -> String {
+        guard let index = arguments.firstIndex(of: heardFlag), arguments.indices.contains(index + 1)
+        else { return defaultHeard }
+        return arguments[index + 1]
+    }
+
     /// The fixture's moment: `--e2e-now`, or now.
     static func fixtureNow(arguments: [String] = CommandLine.arguments) -> Date {
         guard let index = arguments.firstIndex(of: nowFlag), arguments.indices.contains(index + 1),
@@ -105,6 +148,11 @@ nonisolated enum E2EMode {
         if !FileManager.default.fileExists(atPath: store.path(percentEncoded: false)) {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
             E2EFixture.seedDefaults(UserDefaults.standard)
+            if CommandLine.arguments.contains(holdToTalkFlag) {
+                var settings = Settings()
+                settings.tapsToToggle = false
+                settings.save(to: .standard)
+            }
             seedsFixture = true
         }
         Logger.app.notice("E2E run in \(root.path(percentEncoded: false), privacy: .public)")
