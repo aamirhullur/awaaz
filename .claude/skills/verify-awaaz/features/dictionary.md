@@ -19,21 +19,21 @@ The Dictionary page lists what Awaaz knows: words to spell right, replacements (
 
 - Choose Dictionary in the window's sidebar.
 - Choose the Dictionary link on Today (`today.link.learned on its own`).
-- Add a word, Add a snippet, and the search field are in the page header. Right-click a row, or use its actions, for Edit, Remove, and Remove and Never Learn.
+- The page header holds the search field and one Add button. It reads Add a snippet (`dictionary.addSnippet`) on the Snippets tab, is off on Never learn, and reads Add a word (`dictionary.addWord`) on the other tabs. Right-click a row, or use its actions, for Edit, Remove, and Remove and Never Learn.
 
 ## Driving it with the E2E harness
 
 Preconditions:
 
-- The fixture dictionary: 6 entries, of which 3 are learned and 1 was put back by the person. Never learn holds 1 pair.
+- The fixture dictionary: 6 entries, which are 2 words, 1 typed replacement (`awaz` written as `awaaz`) and 3 learned replacements. Never learn holds 1 pair, `their` written as `there`, which is the 1 the learn strip counts as put back.
 - Suite `E2E.Dictionary` in `Tests/AwaazE2ETests/DictionaryTests.swift`.
 
 - **Summary.** Run `drive.sh --i-am-away --filter 'Dictionary/summaryStripMatchesTheFixture'`. `page.subtitle` reads `6 words`, and `dictionary.learnStrip.counts` reads `3 learned from your fixes, 1 put back by you`.
 - **Tabs.** Use `tabsShowTheirCountsAndLists`. `dictionary.tab.all` reads `All, 6` and `dictionary.tab.learned` reads `Learned, 3`.
 - **Add a word.** Use `addAWordThroughTheSheet`. `app.press(.id("dictionary.addWord"))` opens `dictionary.addWord.sheet`, where `dictionary.addWord.confirm` is off. Enter `Kubernetes` into `dictionary.addWord.written`, and `dictionary.addWord.preview` reads `Any spelling, written as Kubernetes`. After `confirmSheet`, row `dictionary.replacements.row.word:Kubernetes` exists and the subtitle reads `7 words`.
 - **Add a replacement.** Use `addAReplacementThroughTheSheet` (heard `cube control`, written `kubectl`) and `aTakenHeardSideIsRefused`, where `dictionary.addWord.problem` shows and confirm stays off.
-- **Add a snippet.** Use `addASnippetThroughTheSheet`, which goes through `dictionary.addSnippet`, `dictionary.addSnippet.heard` and `dictionary.addSnippet.written`.
-- **Edit.** Use `editAWordsWrittenSideThroughTheSheet`, which goes through `dictionary.editWord.sheet` and `dictionary.editWord.written`.
+- **Add a snippet.** Use `addASnippetThroughTheSheet`, which presses `dictionary.tab.snippets` first, so the header button becomes `dictionary.addSnippet`, then goes through `dictionary.addSnippet.heard` and `dictionary.addSnippet.written`.
+- **Edit.** Use `editAWordsWrittenSideThroughTheSheet`. It runs Edit on the typed replacement `dictionary.replacements.row.replacement:awaz`, not on a word, and changes `dictionary.editWord.written` from `awaaz` to `Awaaz` in `dictionary.editWord.sheet`.
 - **Search.** Use `searchFiltersTheRowsAndCounts`. Entering `scale` into `dictionary.search` leaves one row starting `tail scale` and `All, 1`. Clearing the field brings back 6 rows.
 - **Undo latest learned.** Use `undoLatestLearnedTakesItOut`. Pressing `dictionary.learnStrip.undo` gives `Learned, 2` and `All, 5`, and the strip moves to `tail scale, written as Tailscale`.
 - **Never learn.** Use `removingALearnedRowPutsItOnNeverLearn`. `perform(named: "Remove and Never Learn")` on `dictionary.replacements.row.replacement:get hub` removes the row, and `dictionary.tab.neverLearn` reads `Never learn, 2`.
