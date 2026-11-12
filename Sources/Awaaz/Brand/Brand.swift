@@ -286,6 +286,8 @@ public enum Brand {
         /// The bar under a carried take: its height and its gap above the card's edge.
         public static let carryMeterHeight: CGFloat = 2
         public static let carryMeterBottom: CGFloat = 5
+        /// The space between the end of the bar and the carried take's esc and Done.
+        public static let carryMeterGap: CGFloat = 10
         /// The card's opacity while it stands aside for the box under it; Done stays solid.
         public static let asideOpacity: Double = 0.18
         /// The room Esc and Done take at the end of a carried take's caption row, with the gap

@@ -13,6 +13,8 @@ struct PreviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
+    /// How wide esc and Done are, so the bar under a carried take stops short of them.
+    @State private var carryActionsWidth: CGFloat = 0
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -44,6 +46,11 @@ struct PreviewView: View {
                 if model.shownPhase.isCarrying, model.shownPhase.notice == nil {
                     CarryActions(model: model)
                         .frame(height: Brand.Panel.captionRowHeight)
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.width
+                        } action: { width in
+                            carryActionsWidth = width
+                        }
                         .padding(.trailing, Brand.Panel.paddingHorizontal)
                 }
             }
@@ -90,7 +97,14 @@ struct PreviewView: View {
                 .overlay(alignment: .bottom) {
                     if model.shownPhase.isCarrying, let start = model.carryStartedAt {
                         CarryMeter(start: start, duration: PreviewPhase.carryDuration.seconds)
-                            .padding(.horizontal, Brand.Panel.paddingHorizontal)
+                            .padding(.leading, Brand.Panel.paddingHorizontal)
+                            // It stops short of esc and Done: run under them, it met Done's
+                            // bottom edge and read as the button sitting on the line (2026-11-12).
+                            .padding(
+                                .trailing,
+                                Brand.Panel.paddingHorizontal + carryActionsWidth
+                                    + Brand.Panel.carryMeterGap
+                            )
                             .padding(.bottom, Brand.Panel.carryMeterBottom)
                     }
                 }
