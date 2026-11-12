@@ -181,6 +181,37 @@ extension OffscreenUI {
             #expect(DrawnLayout([done]) == nil)
         }
 
+        /// Each rule fails just past its stated limit and passes at it.
+        @Test func rulesHoldAtTheirStatedLimits() throws {
+            let card = DrawnLayout.Element(
+                name: "card", frame: CGRect(x: 24, y: 24, width: 480, height: 98))
+            func element(
+                _ name: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat = 50
+            )
+                -> DrawnLayout.Element
+            {
+                DrawnLayout.Element(name: name, frame: CGRect(x: x, y: y, width: width, height: 20))
+            }
+            func problems(_ elements: DrawnLayout.Element...) throws -> Int {
+                try LayoutRules().problems(in: #require(DrawnLayout([card] + elements))).count
+            }
+            let left = element("left", 100, 60)
+
+            #expect(try problems(left, element("right", 150, 60)) == 0, "sharing an edge")
+            #expect(try problems(left, element("right", 149.5, 60)) == 0, "0.5 pt overlap")
+            #expect(try problems(left, element("right", 149.25, 60)) == 1, "0.75 pt overlap")
+
+            #expect(try problems(element("parent", 200, 60), element("parent.child", 200, 60)) == 0)
+            #expect(
+                try problems(element("parent", 200, 60), element("parent.child", 200, 60, 50.25))
+                    == 1, "child 0.25 pt out of its parent")
+
+            #expect(try problems(element("side", 440, 60)) == 0, "14 pt from the trailing edge")
+            #expect(try problems(element("side", 440.25, 60)) == 1, "13.75 pt from it")
+            #expect(try problems(element("low", 100, 98)) == 0, "4 pt from the bottom edge")
+            #expect(try problems(element("low", 100, 98.25)) == 1, "3.75 pt from it")
+        }
+
         private static func card(
             _ name: String, shows: Set<String> = [], _ setUp: @escaping (PreviewModel) -> Void
         ) -> PanelState {
