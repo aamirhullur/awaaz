@@ -75,11 +75,13 @@ struct PreviewView: View {
             PreviewNoticeView(notice: notice, model: model)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: model.cardWidth, alignment: .leading)
+                .layoutProbe("card")
                 .clipShape(shape)
                 .background(Brand.Color.surfaceElevated, in: shape)
         } else {
             content
                 .frame(width: panelWidth, height: panelHeight, alignment: .bottomLeading)
+                .layoutProbe("card")
                 .clipShape(shape)
                 .background(Brand.Color.surfaceElevated, in: shape)
         }
@@ -95,6 +97,7 @@ struct PreviewView: View {
                     model.textHeight = natural
                 }
             }
+            .layoutProbe("text", drawn: model.isCard)
             PreviewCaptionRow(
                 model: model, slotWidth: slotWidth, isRunning: isRunning, rowWidth: rowWidth,
                 showsHint: model.isCard
@@ -192,6 +195,7 @@ struct CarryActions: View {
                     RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
                         .strokeBorder(Brand.Color.separator, lineWidth: 1)
                 }
+                .layoutProbe("done.esc")
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
@@ -201,6 +205,7 @@ struct CarryActions: View {
             Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
+        .layoutProbe("done")
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { frame in

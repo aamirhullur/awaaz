@@ -22,7 +22,9 @@ struct PreviewCaptionRow: View {
                     PreviewIndicatorView(
                         indicator: model.shownPhase.indicator, levels: model.levels,
                         carryStartedAt: model.carryStartedAt, slotWidth: slotWidth,
-                        isRunning: isRunning)
+                        isRunning: isRunning
+                    )
+                    .layoutProbe("indicator")
                 }
                 ZStack(alignment: .leading) {
                     Text(model.caption)
@@ -31,6 +33,7 @@ struct PreviewCaptionRow: View {
                         .foregroundStyle(captionColor)
                         .lineLimit(1)
                         .fixedSize()
+                        .layoutProbe("caption")
                         .accessibilityIdentifier("pill.caption")
                         .id(model.caption)
                         .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
@@ -47,6 +50,7 @@ struct PreviewCaptionRow: View {
                     .foregroundStyle(hintColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .layoutProbe("hint", drawn: showsHint && !model.hint.isEmpty)
                     .frame(
                         maxWidth: rowWidth * Brand.Panel.hintMaxWidthFraction, alignment: .trailing
                     )
