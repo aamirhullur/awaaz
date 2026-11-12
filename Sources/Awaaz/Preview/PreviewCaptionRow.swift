@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// `[indicator][6 pt][caption][spacer][hint]`, 32 pt tall with its content centred. Laid out at
-/// the card's width even in the pill, where the panel clips everything right of the caption.
-/// The caption and indicator swap with stateSwap; old and new overlap so the row never jumps.
+/// `[indicator][6 pt][caption][spacer][hint or Done]`, 32 pt tall with its content centred. Laid
+/// out at the card's width even in the pill, where the panel clips everything right of the
+/// caption; a carried take's row ends at the pill's edge instead. The caption, indicator and Done
+/// swap with stateSwap; old and new overlap so the row never jumps.
 struct PreviewCaptionRow: View {
     let model: PreviewModel
     let slotWidth: CGFloat
@@ -36,16 +37,23 @@ struct PreviewCaptionRow: View {
                 }
             }
             Spacer(minLength: Brand.Spacing.sm)
-            Text(model.hint)
-                .font(Brand.Font.panelHint)
-                .tracking(Brand.Font.Tracking.panelCaption)
-                .foregroundStyle(hintColor)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: rowWidth * Brand.Panel.hintMaxWidthFraction, alignment: .trailing)
-                .accessibilityIdentifier("pill.hint")
-                .opacity(showsHint && !model.hint.isEmpty ? 1 : 0)
-                .animation(Brand.Motion.hintReveal, value: showsHint && !model.hint.isEmpty)
+            if model.shownPhase.isCarrying {
+                CarryActions(model: model)
+                    .transition(swap)
+            } else {
+                Text(model.hint)
+                    .font(Brand.Font.panelHint)
+                    .tracking(Brand.Font.Tracking.panelCaption)
+                    .foregroundStyle(hintColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(
+                        maxWidth: rowWidth * Brand.Panel.hintMaxWidthFraction, alignment: .trailing
+                    )
+                    .accessibilityIdentifier("pill.hint")
+                    .opacity(showsHint && !model.hint.isEmpty ? 1 : 0)
+                    .animation(Brand.Motion.hintReveal, value: showsHint && !model.hint.isEmpty)
+            }
         }
         .frame(height: Brand.Panel.captionRowHeight)
         .animation(
