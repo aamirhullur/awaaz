@@ -139,7 +139,7 @@ struct PrivacyPage: View {
         let detail = "Nothing is captured until you hold the screen key. Not built yet."
         guard PreviewPanel.capturableForRecording || pillCapturable else { return detail }
         return detail
-            + " A capture flag is on, so screenshots and recordings can see the live preview for now."
+            + " Show Pill in Screenshots is on, so screenshots and recordings can see the live preview until you turn it off."
     }
 
     /// What learning from fixes reads and keeps, in the first notice's words.

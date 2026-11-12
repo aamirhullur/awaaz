@@ -37,12 +37,15 @@ final class AppState {
         "lab.unifiedLatencyMoved",
     ]
 
-    /// Whether screenshots and recordings can see the pill, from the menu, to capture a bug.
-    /// Never kept: every launch starts with the pill hidden from them again, since its notices
-    /// can name a client. Awaaz Dev's pill is always capturable.
+    /// Whether screenshots and recordings can see the pill, from the menu, to capture a bug: on
+    /// until turned off, across launches. Awaaz Dev's pill is always capturable.
     var pillInScreenshots = false {
-        didSet { previewPanel?.allowCapture(pillInScreenshots) }
+        didSet {
+            defaults.set(pillInScreenshots, forKey: Self.pillInScreenshotsKey)
+            previewPanel?.allowCapture(pillInScreenshots)
+        }
     }
+    static let pillInScreenshotsKey = "pillInScreenshots"
 
     /// Whether takes paste, from the next take: Awaaz Dev's lab turns it off to run beside
     /// another dictation app on the same shortcut, where that app pastes and both keep their takes.
@@ -205,6 +208,9 @@ final class AppState {
                 await unified.warmUp()
             }
         }
+        pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
+        // Observers do not run in an initializer, so the panel is told here.
+        previewPanel?.allowCapture(pillInScreenshots)
         coordinator.startHotkey()
         // An E2E run's hotkey hears only its harness; it never takes the global shortcuts, and
         // asks for no grant.
@@ -248,6 +254,7 @@ final class AppState {
         profiles.store = store
         history.store = store
         pruner.store = store
+        pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
     }
 
     /// Starts the English model's download, in a build that downloads it and until it is

@@ -15,6 +15,26 @@ extension OffscreenUI {
     @MainActor
     @Suite("Features")
     struct Features {
+        // MARK: Menu
+
+        /// Show Pill in Screenshots stays on across a relaunch until it is turned off; it used
+        /// to switch itself off at every launch, so each release hid the pill again (2026-11-12).
+        @Test func showPillInScreenshotsIsKeptAcrossLaunches() async throws {
+            try await UIWorld.run { world in
+                #expect(!world.appState.pillInScreenshots)
+                world.appState.pillInScreenshots = true
+                let relaunched = AppState(
+                    offscreen: world.store, defaults: world.defaults,
+                    storeDirectory: UIWorld.shownStoreDirectory)
+                #expect(relaunched.pillInScreenshots, "on stays on after a relaunch")
+                relaunched.pillInScreenshots = false
+                let again = AppState(
+                    offscreen: world.store, defaults: world.defaults,
+                    storeDirectory: UIWorld.shownStoreDirectory)
+                #expect(!again.pillInScreenshots, "off stays off after a relaunch")
+            }
+        }
+
         // MARK: Navigation
 
         @Test func allTakesOnTodayOpensTakes() async throws {
