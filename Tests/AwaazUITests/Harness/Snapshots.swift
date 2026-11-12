@@ -8,7 +8,8 @@ import Testing
 /// Compares offscreen renders with the PNGs under `__Snapshots__`, one per test, name and
 /// appearance, at 1x. A missing reference is written and the test fails once, so a new screen is
 /// looked at before it is kept. To rewrite every reference after a deliberate change, run
-/// `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and review the images in git.
+/// `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and review what git shows
+/// changed with `script/snapshot-review.sh`, which also shows a change under the tolerance.
 /// A pixel may drift a little (antialiasing, a font revision); a moved or recoloured element
 /// fails.
 @MainActor

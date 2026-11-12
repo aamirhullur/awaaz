@@ -22,4 +22,4 @@
 
 ## Verification
 
-<!-- Each check run and what it showed: proven live, tested (`script/verify.py`), or not verified with the reason (AGENTS.md, Proving a change). For a bug fix, the test failing without the fix and passing with it. For a change to how a screen looks, before and after screenshots, uploaded to the PR on GitHub, never committed. -->
+<!-- Each check run and what it showed: proven live, tested (`script/verify.py`), or not verified with the reason (AGENTS.md, Proving a change). For a bug fix, the test failing without the fix and passing with it. For a change to how a screen looks or moves, the `script/snapshot-review.sh` sheets and motion strips the design review looked at, and before and after screenshots, uploaded to the PR on GitHub, never committed. -->
