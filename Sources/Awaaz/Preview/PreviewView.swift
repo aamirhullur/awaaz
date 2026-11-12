@@ -38,15 +38,8 @@ struct PreviewView: View {
                 radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset
             )
             // While a take is carried and the pointer is on the card, the card fades and lets
-            // clicks through to the box under it; Done, drawn over it, stays solid.
+            // clicks through to the box under it.
             .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
-            .overlay(alignment: .bottomTrailing) {
-                if model.shownPhase.isCarrying, model.shownPhase.notice == nil {
-                    CarryActions(model: model)
-                        .frame(height: Brand.Panel.captionRowHeight)
-                        .padding(.trailing, Brand.Panel.paddingHorizontal)
-                }
-            }
             .animation(Brand.Motion.standAside, value: model.standsAside)
             .overlay(alignment: .topTrailing) {
                 ZStack {
@@ -104,7 +97,12 @@ struct PreviewView: View {
             }
             PreviewCaptionRow(
                 model: model, slotWidth: slotWidth, isRunning: isRunning, rowWidth: rowWidth,
-                showsHint: model.isCard)
+                showsHint: model.isCard
+            )
+            // A carried take's row ends at the panel's edge, so Done shows in the pill too.
+            .frame(
+                width: model.shownPhase.isCarrying
+                    ? panelWidth - 2 * Brand.Panel.paddingHorizontal : nil, alignment: .leading)
         }
         .padding(.top, Brand.Panel.textTop)
         .padding(.horizontal, Brand.Panel.paddingHorizontal)

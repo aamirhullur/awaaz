@@ -13,11 +13,12 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 ### Changed
 
 - A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size.
-- A take waiting for a click now shows the time left as a small ring where the clipboard icon was, instead of a bar along the bottom, and esc is shown inside the Done button.
+- A take waiting for a click now shows the time left as a small ring where the clipboard icon was, instead of a bar along the bottom, and esc is shown inside the Done button, which now fades with the card and arrives with the caption.
 - The English model is one 601 MB file instead of 1.1 GB: its whole-take pass and its live words share one set of weights, and on 3,947 real takes it heard exactly what the two files did.
 
 ### Fixed
 
+- The pill's caption no longer shows the old and new words on top of each other as it changes state.
 - A take waiting for a click now drops more reliably: a click into a box under the pill goes through to it (the pill fades out of the way), apps that are slow to move the focus are waited for, a second click is no longer ignored, and a click that misses says so. The pill now says the words are already copied, has a Done button, and pressing Cmd-V yourself ends the wait so a later click cannot paste twice.
 - A locked take could keep recording with the hotkey and Escape both ignored, after a take cancelled itself just as the next one locked, or after the hotkey was changed during the take. A locked take now keeps its lock through both: the next press stops it and Escape cancels it.
 - A press right after a take that was given up on while it was still finishing, as after Escape or a quiet tap, now records; before, it could fail with Recognition failed until the old take's finish returned.

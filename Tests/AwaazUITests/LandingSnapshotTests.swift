@@ -25,7 +25,7 @@ extension OffscreenUI {
             try await pill(name: name, phase: phase, aside: false)
         }
 
-        /// A carried take's card standing aside for the box under it: faded, Done solid.
+        /// A carried take's card standing aside for the box under it: faded, Done with it.
         @Test func carryingStandingAside() async throws {
             try await pill(name: "carryingAside", phase: .carrying, aside: true)
         }

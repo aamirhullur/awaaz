@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The caption row's leading slot: the trace, a 14 pt symbol for the outcome states, or a carried
-/// take's countdown, swapped with a 4 pt rise and a fade.
+/// take's countdown, swapped with Brand.Motion.rowSwap.
 struct PreviewIndicatorView: View {
     let indicator: PreviewIndicator
     let levels: LevelHistory
@@ -15,7 +15,7 @@ struct PreviewIndicatorView: View {
         switch indicator {
         case .trace(let style):
             TraceView(levels: levels, style: style, slotWidth: slotWidth, isRunning: isRunning)
-                .transition(swap)
+                .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
         case .inserted:
             symbol(Brand.Symbol.granted, Brand.Color.onAccent, Brand.Color.success)
         case .clipboard:
@@ -24,14 +24,10 @@ struct PreviewIndicatorView: View {
             CarryCountdown(
                 start: carryStartedAt ?? .now, duration: PreviewPhase.carryDuration.seconds
             )
-            .transition(swap)
+            .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
         case .error:
             symbol(Brand.Symbol.error, Brand.Color.onAccent, Brand.Color.danger)
         }
-    }
-
-    private var swap: AnyTransition {
-        reduceMotion ? .opacity : .offset(y: Brand.Spacing.xs).combined(with: .opacity)
     }
 
     private func symbol(_ name: String, _ primary: Color, _ secondary: Color) -> some View {
@@ -40,7 +36,7 @@ struct PreviewIndicatorView: View {
             .foregroundStyle(primary, secondary)
             .font(.system(size: Brand.Panel.indicatorSymbolSize))
             .frame(width: Brand.Panel.indicatorSymbolSize, height: Brand.Panel.indicatorSymbolSize)
-            .transition(swap)
+            .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
     }
 }
 
