@@ -17,6 +17,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A take waiting for a click now drops more reliably: a click into a box under the pill goes through to it (the pill fades out of the way), apps that are slow to move the focus are waited for, a second click is no longer ignored, and a click that misses says so. The pill now says the words are already copied, has a Done button, and pressing Cmd-V yourself ends the wait so a later click cannot paste twice.
 - A locked take could keep recording with the hotkey and Escape both ignored, after a take cancelled itself just as the next one locked, or after the hotkey was changed during the take. A locked take now keeps its lock through both: the next press stops it and Escape cancels it.
 - A press right after a take that was given up on while it was still finishing, as after Escape or a quiet tap, now records; before, it could fail with Recognition failed until the old take's finish returned.
 - A long take cancelled while Hear long takes as you go was still hearing it no longer puts its words into the next take's text.

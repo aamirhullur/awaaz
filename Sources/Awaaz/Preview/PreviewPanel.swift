@@ -24,6 +24,8 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     /// window is not.
     private var drag: Drag?
     private var dispatch: Dispatch?
+    /// The pointer monitors while a take is carried, so the card stands aside under it.
+    private var asideMonitors: [Any] = []
 
     /// One drag of the card, from the button going down to it coming up.
     private struct Drag {
@@ -116,7 +118,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
                 // SwiftUI reports the button's frame from the top left of the content.
                 let point = event.locationInWindow
                 let flipped = CGPoint(x: point.x, y: contentView.bounds.height - point.y)
-                if model.tapNotice(at: flipped) { return }
+                if model.tapNotice(at: flipped) || model.tapCarryDone(at: flipped) { return }
             }
             drag = Drag(pointer: NSEvent.mouseLocation, origin: frame.origin)
         case .leftMouseDragged:
@@ -193,6 +195,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     private func observe() {
         withObservationTracking {
             _ = model.isShown
+            _ = model.phase
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -203,6 +206,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     }
 
     private func sync() {
+        followPointerWhileCarrying(model.isShown && model.phase.isCarrying)
         guard model.isShown != lastShown else { return }
         lastShown = model.isShown
         if model.isShown {
@@ -252,6 +256,67 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
             guard let self, !model.isShown else { return }
             orderOut(nil)
         }
+    }
+
+    // MARK: Standing aside
+
+    /// While a take is carried the card sits where chat boxes do, at the bottom centre, and a
+    /// click on it only dragged it: the box under it could not be clicked (2026-11-11). So
+    /// while a take is carried, the pointer on the card, off Done, fades the card and lets
+    /// clicks through to the box under it. The pointer is followed by its move events, from
+    /// other apps and from this one, only while a take is carried.
+    private func followPointerWhileCarrying(_ on: Bool) {
+        guard on != !asideMonitors.isEmpty else { return }
+        if on {
+            acceptsMouseMovedEvents = true
+            let moved: NSEvent.EventTypeMask = [.mouseMoved]
+            if let global = NSEvent.addGlobalMonitorForEvents(
+                matching: moved,
+                handler: { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateAside() }
+                })
+            {
+                asideMonitors.append(global)
+            }
+            if let local = NSEvent.addLocalMonitorForEvents(
+                matching: moved,
+                handler: { [weak self] event in
+                    self?.updateAside()
+                    return event
+                })
+            {
+                asideMonitors.append(local)
+            }
+            updateAside()
+        } else {
+            asideMonitors.forEach(NSEvent.removeMonitor)
+            asideMonitors = []
+            acceptsMouseMovedEvents = false
+            ignoresMouseEvents = false
+            model.standsAside = false
+        }
+    }
+
+    private func updateAside() {
+        guard model.phase.isCarrying, isVisible, dispatch == nil else { return }
+        let size = model.contentSize
+        let card = CGRect(
+            x: frame.midX - size.width / 2, y: frame.minY + Self.inset, width: size.width,
+            height: size.height)
+        // Done's frame is reported from the top left of the content; the window is borderless,
+        // so the content is the whole window.
+        let reported = model.carryDoneFrame
+        let done =
+            reported.isNull
+            ? CGRect.null
+            : CGRect(
+                x: frame.minX + reported.minX, y: frame.maxY - reported.maxY,
+                width: reported.width, height: reported.height
+            ).insetBy(dx: -Brand.Panel.carryDoneSlop, dy: -Brand.Panel.carryDoneSlop)
+        let aside = PreviewModel.standsAside(
+            pointer: NSEvent.mouseLocation, card: card, done: done)
+        if ignoresMouseEvents != aside { ignoresMouseEvents = aside }
+        if model.standsAside != aside { model.standsAside = aside }
     }
 
     // MARK: Dispatch
