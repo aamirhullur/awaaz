@@ -28,6 +28,9 @@ public final class GlobalCarryEvents: CarryEvents {
         onPaste: @escaping @MainActor () -> Void
     ) {
         stop()
+        // Looked up once per carry, as the paster does for its own Cmd-V: on Dvorak, Paste is
+        // Command with the key that types V, not the ANSI V (2026-11-12).
+        let pasteCode = Self.pasteKeyCode(in: KeyLayout.current())
         monitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .leftMouseUp, .keyDown]
         ) { [weak self] event in
@@ -35,7 +38,8 @@ public final class GlobalCarryEvents: CarryEvents {
             let point = event.cgEvent?.location
             let key: Key? =
                 type == .keyDown
-                ? Self.key(code: event.keyCode, flags: event.modifierFlags) : nil
+                ? Self.key(code: event.keyCode, flags: event.modifierFlags, pasteCode: pasteCode)
+                : nil
             MainActor.assumeIsolated {
                 guard let self else { return }
                 switch type {
@@ -72,17 +76,24 @@ public final class GlobalCarryEvents: CarryEvents {
         case paste
     }
 
-    /// Escape alone, or Command V with no other modifier; nil for every other key.
-    nonisolated static func key(code: UInt16, flags: NSEvent.ModifierFlags) -> Key? {
+    /// Escape, or Command with `pasteCode` and no other modifier; nil for every other key.
+    nonisolated static func key(
+        code: UInt16, flags: NSEvent.ModifierFlags, pasteCode: UInt16
+    )
+        -> Key?
+    {
         let held = flags.intersection([.command, .option, .control, .shift])
         if code == escapeKeyCode { return .escape }
-        if code == vKeyCode, held == .command { return .paste }
+        if code == pasteCode, held == .command { return .paste }
         return nil
     }
 
+    /// The key that pastes with Command in `layout`, found as the paster finds the key it posts.
+    nonisolated static func pasteKeyCode(in layout: KeyLayout?) -> UInt16 {
+        UInt16(SystemKeyEvents.keyCode(for: .commandV, in: layout))
+    }
+
     nonisolated static let escapeKeyCode: UInt16 = 53
-    /// V on an ANSI keyboard, where Command V is Paste on every layout macOS ships.
-    nonisolated static let vKeyCode: UInt16 = 9
 }
 
 /// A take carried on the clipboard until the next click puts the focus in a text field: the
