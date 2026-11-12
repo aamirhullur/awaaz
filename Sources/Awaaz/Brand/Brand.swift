@@ -185,8 +185,16 @@ public enum Brand {
         public static let panelHide: Animation = .spring(response: 0.24, dampingFraction: 1.0)
         /// Pill to card, width and height only, and every height change as lines are added.
         public static let panelGrow: Animation = .spring(response: 0.28, dampingFraction: 1.0)
-        /// Caption and indicator change between states: 4 pt slide plus fade.
-        public static let stateSwap: Animation = .spring(response: 0.22, dampingFraction: 1.0)
+        /// A change between states, and the caption row swap's insertion.
+        public static let stateSwap: Animation = .spring(stateSwapSpring)
+        /// The spring behind stateSwap, for the row swap's insertion.
+        public static let stateSwapSpring = Spring(response: 0.22, dampingRatio: 1.0)
+        /// How one element of the caption row replaces another: the old one fades out with a
+        /// 2 pt blur over 90 ms, and 60 ms in, once it is under 30%, the new one rises 4 pt and
+        /// fades in on stateSwap, unblurring. RowSwapTests holds the two never both legible.
+        public static let rowSwap = RowSwap(
+            removal: .eased(.easeOut, duration: 0.09), insertion: .spring(stateSwapSpring),
+            insertionDelay: 0.06, rise: Brand.Spacing.xs, blur: 2)
         /// The trace scrolls one point per 80 ms bucket, linearly, so sound flows into the caret.
         public static let trace: Animation = .linear(duration: 0.08)
         /// The trace's newest point following the level, slightly under-damped so it feels driven
@@ -227,6 +235,12 @@ public enum Brand {
             public static let panelGrow: Animation = .easeInOut(duration: 0.12)
             /// Crossfade in place of the slide.
             public static let stateSwap: Animation = .easeInOut(duration: 0.15)
+            /// The row swap's fades in the same order, the new one a crossfade's length, with no
+            /// rise or blur.
+            public static let rowSwap = RowSwap(
+                removal: .eased(.easeOut, duration: 0.09),
+                insertion: .eased(.easeInOut, duration: 0.15), insertionDelay: 0.06, rise: 0,
+                blur: 0)
             /// The trace still scrolls linearly; its newest point takes the level without a spring.
             public static let trace: Animation = .linear(duration: 0.08)
             /// A plain crossfade, no stagger.
@@ -248,6 +262,12 @@ public enum Brand {
             public static let permissionGranted: Animation = .easeInOut(duration: 0.15)
             /// The caret does not blink; callers keep it solid in Brand.Color.writing.
             public static let caretBlink: Animation? = nil
+        }
+
+        /// The caption row's swap of one element (indicator, caption, hint or Done) for another,
+        /// standard or reduced.
+        public static func rowTransition(reduceMotion: Bool) -> AnyTransition {
+            (reduceMotion ? Reduced.rowSwap : rowSwap).transition
         }
 
         /// Picks the standard or the reduced animation from the accessibility setting.
