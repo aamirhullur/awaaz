@@ -283,16 +283,11 @@ public enum Brand {
 
     /// Preview panel geometry in points.
     public nonisolated enum Panel {
-        /// The bar under a carried take: its height and its gap above the card's edge.
-        public static let carryMeterHeight: CGFloat = 2
-        public static let carryMeterBottom: CGFloat = 5
-        /// The space between the end of the bar and the carried take's esc and Done.
-        public static let carryMeterGap: CGFloat = 10
         /// The card's opacity while it stands aside for the box under it; Done stays solid.
         public static let asideOpacity: Double = 0.18
-        /// The room Esc and Done take at the end of a carried take's caption row, with the gap
-        /// before them, so the pill is wide enough for both.
-        public static let carryActionsWidth: CGFloat = 100
+        /// The room Done, with esc inside it, takes at the end of a carried take's caption row,
+        /// with the gap before it, so the pill is wide enough for it.
+        public static let carryActionsWidth: CGFloat = 94
         /// How far around Done the pointer still counts as on it.
         public static let carryDoneSlop: CGFloat = 4
         /// The ring around the box a carried take will drop into.

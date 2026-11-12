@@ -13,8 +13,6 @@ struct PreviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
-    /// How wide esc and Done are, so the bar under a carried take stops short of them.
-    @State private var carryActionsWidth: CGFloat = 0
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -46,11 +44,6 @@ struct PreviewView: View {
                 if model.shownPhase.isCarrying, model.shownPhase.notice == nil {
                     CarryActions(model: model)
                         .frame(height: Brand.Panel.captionRowHeight)
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.width
-                        } action: { width in
-                            carryActionsWidth = width
-                        }
                         .padding(.trailing, Brand.Panel.paddingHorizontal)
                 }
             }
@@ -94,20 +87,6 @@ struct PreviewView: View {
         } else {
             content
                 .frame(width: panelWidth, height: panelHeight, alignment: .bottomLeading)
-                .overlay(alignment: .bottom) {
-                    if model.shownPhase.isCarrying, let start = model.carryStartedAt {
-                        CarryMeter(start: start, duration: PreviewPhase.carryDuration.seconds)
-                            .padding(.leading, Brand.Panel.paddingHorizontal)
-                            // It stops short of esc and Done: run under them, it met Done's
-                            // bottom edge and read as the button sitting on the line (2026-11-12).
-                            .padding(
-                                .trailing,
-                                Brand.Panel.paddingHorizontal + carryActionsWidth
-                                    + Brand.Panel.carryMeterGap
-                            )
-                            .padding(.bottom, Brand.Panel.carryMeterBottom)
-                    }
-                }
                 .clipShape(shape)
                 .background(Brand.Color.surfaceElevated, in: shape)
         }
@@ -147,7 +126,7 @@ struct PreviewView: View {
         let indicator: CGFloat =
             switch model.shownPhase.indicator {
             case .trace: slotWidth + Brand.Panel.caretGap + Brand.Panel.caretWidth
-            case .inserted, .clipboard, .error: Brand.Panel.indicatorSymbolSize
+            case .inserted, .clipboard, .countdown, .error: Brand.Panel.indicatorSymbolSize
             }
         let actions = model.shownPhase.isCarrying ? Brand.Panel.carryActionsWidth : 0
         let width =
@@ -194,36 +173,18 @@ struct PreviewView: View {
     }
 }
 
-/// The bar under a carried take: full when the carry starts, empty when it ends and the take is
-/// left on the clipboard. Under Reduce Motion it steps once a second instead of gliding.
-struct CarryMeter: View {
-    let start: Date
-    let duration: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.periodic(from: start, by: reduceMotion ? 1 : 1.0 / 30)) { context in
-            let left = min(1, max(0, 1 - context.date.timeIntervalSince(start) / duration))
-            GeometryReader { proxy in
-                Capsule(style: .continuous)
-                    .fill(Brand.Color.textTertiary)
-                    .frame(width: proxy.size.width * left)
-            }
-        }
-        .frame(height: Brand.Panel.carryMeterHeight)
-        .background(Capsule(style: .continuous).fill(Brand.Color.separator))
-        .accessibilityHidden(true)
-    }
-}
-
-/// Esc and Done at the end of a carried take's caption row. Done is drawn, not a control, as the
-/// notice's button is: it reports its frame and the panel runs it (`PreviewPanel.sendEvent`).
+/// Done at the end of a carried take's caption row, with esc inside it. Drawn, not a control, as
+/// the notice's button is: it reports its frame and the panel runs it (`PreviewPanel.sendEvent`).
 struct CarryActions: View {
     let model: PreviewModel
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
+            Text("Done")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Brand.Color.textPrimary)
+                .lineLimit(1)
             Text("esc")
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(hintColor)
@@ -233,30 +194,25 @@ struct CarryActions: View {
                     RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
                         .strokeBorder(Brand.Color.separator, lineWidth: 1)
                 }
-                .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
-                .accessibilityHidden(true)
-            Text("Done")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Brand.Color.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .frame(height: 22)
-                .background(Brand.Color.surface, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .global)
-                } action: { frame in
-                    model.carryDoneFrame = frame
-                }
-                .accessibilityElement()
-                .accessibilityLabel("Done, keep it copied")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { model.carryDone?() }
-                .accessibilityIdentifier("pill.carryDone")
         }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 22)
+        .background(Brand.Color.surface, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            model.carryDoneFrame = frame
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Done, keep it copied")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.carryDone?() }
+        .accessibilityIdentifier("pill.carryDone")
         .fixedSize()
     }
 

@@ -41,8 +41,8 @@ final class PreviewModel {
     var textHeight: CGFloat = 0
     /// Where the text went, in AppKit screen coordinates, when the focused field reported it.
     var dispatchTarget: CGPoint?
-    /// When the take on the card started being carried, for the bar that runs down under it;
-    /// a snapshot sets it ahead of now to hold the bar full.
+    /// When the take on the card started being carried, for the ring that counts it down;
+    /// a snapshot sets it ahead of now to hold the ring full.
     var carryStartedAt: Date?
 
     /// Whether the panel should be on screen: after the armed delay, or at once with text.
@@ -195,7 +195,7 @@ final class PreviewModel {
         if phase != .idle {
             shownPhase = phase
         }
-        // The bar starts full when the carry starts, and again after a miss, since the
+        // The ring starts full when the carry starts, and again after a miss, since the
         // carrier's clock starts again then too.
         if phase == .carryMissed || (phase == .carrying && previous != .carryMissed) {
             carryStartedAt = .now

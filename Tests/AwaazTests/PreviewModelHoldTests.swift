@@ -29,7 +29,7 @@ import Testing
     }
 
     /// A miss says so for a moment and goes back to carrying, not away: the take is still
-    /// carried, and the bar starts full again with the carrier's clock.
+    /// carried, and the ring starts full again with the carrier's clock.
     @Test func aMissGoesBackToCarrying() async throws {
         let clock = TestClock()
         defer { clock.stop() }
@@ -44,7 +44,7 @@ import Testing
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: PreviewPhase.carryMissedHold)
         #expect(preview.phase == .carrying)
-        #expect(preview.carryStartedAt == restarted, "the bar runs on from the miss")
+        #expect(preview.carryStartedAt == restarted, "the ring runs on from the miss")
     }
 
     /// Done runs only on its frame and only while a take is carried.
