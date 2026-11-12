@@ -116,7 +116,8 @@ enum PreviewPhase: Equatable {
         case .finalizing, .writing: .trace(.draining)
         case .nothingHeard: .trace(.resting)
         case .inserted, .landed, .writerTimedOut, .undone, .notice: .inserted
-        case .clipboardFallback, .copied, .carrying, .carryMissed, .leftOnClipboard: .clipboard
+        case .clipboardFallback, .copied, .leftOnClipboard: .clipboard
+        case .carrying, .carryMissed: .countdown
         case .error: .error
         }
     }

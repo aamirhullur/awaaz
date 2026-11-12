@@ -51,6 +51,14 @@ import Testing
         #expect(phase.announcement == "Copied")
     }
 
+    @Test func aCarriedTakeCountsDownWhereTheClipboardMarkWas() {
+        #expect(PreviewPhase.carrying.indicator == .countdown)
+        #expect(PreviewPhase.carryMissed.indicator == .countdown)
+        #expect(PreviewPhase.copied.indicator == .clipboard)
+        #expect(PreviewPhase.clipboardFallback.indicator == .clipboard)
+        #expect(PreviewPhase.leftOnClipboard.indicator == .clipboard)
+    }
+
     @Test(
         arguments: [
             (UndoOutcome.nothingToUndo, "Nothing to undo"),
