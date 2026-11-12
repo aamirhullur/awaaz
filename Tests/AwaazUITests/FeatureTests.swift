@@ -525,6 +525,33 @@ extension OffscreenUI {
             }
         }
 
+        /// A carried take's Done sits in the caption row in place of the hint, so it fades with
+        /// the card and arrives with the caption; while listening the row shows the hint.
+        @Test func aCarriedTakesDoneIsInTheCaptionRow() async throws {
+            try await UIWorld.run { _ in
+                let model = PreviewModel()
+                model.autoHides = false
+                model.phase = .listening
+                model.setTranscript(committed: "Paste this somewhere", volatile: "")
+                let row = {
+                    PreviewCaptionRow(
+                        model: model, slotWidth: Brand.Panel.traceSlotMaxWidth, isRunning: false,
+                        rowWidth: Brand.Panel.cardWidth, showsHint: true)
+                }
+                let listening = try row().inspect()
+                _ = try listening.find(viewWithAccessibilityIdentifier: "pill.hint")
+                #expect(throws: (any Error).self) {
+                    try listening.find(viewWithAccessibilityIdentifier: "pill.carryDone")
+                }
+                model.phase = .carrying
+                let carrying = try row().inspect()
+                _ = try carrying.find(viewWithAccessibilityIdentifier: "pill.carryDone")
+                #expect(throws: (any Error).self) {
+                    try carrying.find(viewWithAccessibilityIdentifier: "pill.hint")
+                }
+            }
+        }
+
         @Test func saveAudioWritesTheSetting() async throws {
             try await UIWorld.run { world in
                 let section = world.environment(SettingsHistorySection())
