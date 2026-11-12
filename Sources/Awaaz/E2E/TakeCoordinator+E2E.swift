@@ -8,12 +8,12 @@ extension TakeCoordinator.Parts {
     /// posts, a tone for a microphone, fixed words for a recognizer, and `E2EOutside` for the
     /// rest of the Mac, with pastes landing in `E2EMode.landingLog`. The take in between, its
     /// decoder, coordinator, shaping, store and pill, is the real one.
-    mutating func e2e(root: URL, heard: String) {
+    mutating func e2e(root: URL, heard: String, carries: Bool = E2EMode.carries) {
         let outside = E2EOutside()
         // A carry run copies its takes to a clipboard of its own: a carried take goes on the
         // clipboard, and the person's own was overwritten by one (2026-11-12).
         let log =
-            E2EMode.carries
+            carries
             ? LandingLog(file: E2EMode.landingLog(in: root), clipboard: PrivateClipboard())
             : LandingLog(file: E2EMode.landingLog(in: root))
         hotkey = { PostedHotkey(hotkey: $0, listens: true) }
@@ -29,7 +29,7 @@ extension TakeCoordinator.Parts {
         otherAudio = outside
         rawShortcutHeld = { false }
         frontApp = { nil }
-        if E2EMode.carries {
+        if carries {
             focus = AccessibilityFocusReader()
             landing = ClickOnlyLanding()
         }
@@ -47,6 +47,8 @@ nonisolated struct ClickOnlyLanding: LandingFinding {
     func focusedPrint() -> BoxPrint? { nil }
     func site(in pid: pid_t) -> String? { nil }
     func focus(_ field: LandingField) -> Bool { false }
+    /// Called only by a drop, which asks `ownWindowCovers(` first, so the hit test never runs
+    /// over awaaz's own window.
     func clickFocusedField(at point: CGPoint) -> Bool { real.clickFocusedField(at: point) }
 }
 

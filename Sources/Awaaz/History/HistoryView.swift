@@ -281,9 +281,7 @@ struct HistoryView: View {
     /// Copies `text`, and the Copy of `take` reads Copied for a moment, whichever way the copy
     /// was asked for: the symbol replace is a fade, so it plays under Reduce Motion too.
     private func copy(_ text: String, of take: HistoryRow.ID?) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        Clipboard.copy(text)
         withAnimation(Brand.Motion.fade) { copiedTake = take }
         copiedReset?.cancel()
         copiedReset = Task {
