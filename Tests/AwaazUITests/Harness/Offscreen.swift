@@ -86,6 +86,59 @@ enum Offscreen {
         }
     }
 
+    /// One picture of a motion, and how long after the change it was drawn.
+    struct Frame {
+        let elapsed: Duration
+        let image: CGImage
+    }
+
+    /// The view drawn at 1x before `change`, then about every `interval` for `span` after it,
+    /// so a motion can be read frame by frame. The times are wall clock: a frame lands where the
+    /// run loop let it, so what one frame shows mid-flight differs from run to run; only the
+    /// last frame, once the motion has settled, is the same each time.
+    static func frames<V: View>(
+        of view: V, size: Size, appearance: Appearance, change: () -> Void,
+        every interval: Duration = .milliseconds(20), for span: Duration = .milliseconds(300)
+    ) -> [Frame] {
+        host(view, size: size, appearance: appearance) { host in
+            var frames = [frame(of: host, at: .zero)]
+            let clock = ContinuousClock()
+            let start = clock.now
+            change()
+            while clock.now - start < span {
+                pump(interval / .seconds(1))
+                host.layoutSubtreeIfNeeded()
+                frames.append(frame(of: host, at: clock.now - start))
+            }
+            return frames.compactMap(\.self)
+        }
+    }
+
+    private static func frame(of host: NSView, at elapsed: Duration) -> Frame? {
+        draw(host).cgImage(forProposedRect: nil, context: nil, hints: nil).map {
+            Frame(elapsed: elapsed, image: $0)
+        }
+    }
+
+    /// Writes `frames` as a strip to `.build/motion-strip/<name>.png` in the package, the
+    /// format `script/motion-strip.sh` writes, and returns its path.
+    @discardableResult
+    static func writeStrip(_ frames: [Frame], named name: String) throws -> URL {
+        // This file is Tests/AwaazUITests/Harness/Offscreen.swift in the package.
+        let root = URL(filePath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appending(path: ".build/motion-strip/\(name).png")
+        let labelled = frames.map { frame in
+            let ms = Int((frame.elapsed / .milliseconds(1)).rounded())
+            return (label: ms == 0 ? "before" : "\(ms) ms", image: frame.image)
+        }
+        guard let sheet = Sheet.strip(title: name, frames: labelled) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try Sheet.write(sheet, to: url)
+        return url
+    }
+
     /// Fails the running test if any window of this process is visible: the suite must never
     /// put one on screen.
     static func assertNoVisibleWindow(sourceLocation: SourceLocation = #_sourceLocation) {
