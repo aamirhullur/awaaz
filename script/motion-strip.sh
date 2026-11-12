@@ -4,9 +4,9 @@
 # lives between frames and no snapshot holds it (2026-11-12: two captions were drawn over each
 # other for about 100 ms during Writing to Copied, and every test passed).
 #
-# With no --from or --to it finds where the picture changes (ffmpeg scene detection, inside the
-# crop when one is given) and writes one strip per burst of change; with them, one strip of
-# that span. Frames are taken at the recording's own rate, at most 60 a second, unless --fps.
+# With no --from or --to it finds where the picture changes (every frame that differs from the
+# last, inside the crop when one is given) and writes one strip per burst of change; with
+# them, one strip of that span. Frames are taken at the recording's own rate, at most 60 a second, unless --fps.
 #
 # Usage: script/motion-strip.sh <recording> [--crop w:h:x:y] [--from <s>] [--to <s>] [--fps <n>]
 #   [--scale <n>]   (scale 1 by default: a Retina recording is already 2x)
@@ -69,9 +69,13 @@ spans() {
     echo "${FROM:-0} ${TO:-$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$RECORDING")}"
     return
   fi
+  # mpdecimate keeps each frame that differs from the last one kept, so a steady fade or spring
+  # shows end to end; a scene score only catches cuts and kept one frame of a 0.6 s fade. It
+  # always keeps the first frame, which is not a change.
   ffmpeg -nostdin -hide_banner -nostats -i "$RECORDING" -an \
-    -vf "${filter_prefix}select='gt(scene,0.01)',showinfo" -f null - 2>&1 \
+    -vf "${filter_prefix}mpdecimate,showinfo" -f null - 2>&1 \
     | sed -n 's/.*pts_time:\([0-9.]*\).*/\1/p' \
+    | tail -n +2 \
     | awk -v join="$JOIN" -v pad="$PAD" '
         NR == 1 { start = $1; last = $1; next }
         $1 - last > join { print start, last; start = $1 }
