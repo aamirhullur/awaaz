@@ -1,3 +1,4 @@
+import AppKit
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
@@ -378,6 +379,60 @@ import Testing
             #expect(!rig.events.isListening)
             #expect(!rig.outline.isShowing)
             #expect(rig.pastes.strokes == 0)
+        }
+    }
+
+    /// The real card window, off every screen with a pointer the test moves, while a take is
+    /// carried: on the card it stands aside and lets clicks through, on Done it takes them, and
+    /// a click on Done, sent to the window as AppKit would, ends the carry with the words kept.
+    @Test func theCardStandsAsideAndItsDoneEndsTheCarry() async throws {
+        try await withRig { rig in
+            let panel = PreviewPanel(model: rig.preview)
+            defer { panel.orderOut(nil) }
+            let offScreen = CGRect(origin: CGPoint(x: -30_000, y: -30_000), size: panel.frame.size)
+            panel.fixedFrame = offScreen
+            var pointer = CGPoint(x: -60_000, y: -60_000)
+            panel.pointer = { pointer }
+            await take(rig)
+            // The card in the window's content, centred at the bottom above the shadow margin,
+            // reported from the top left. Done is inside it once the show has settled.
+            @MainActor func cardFrame() -> CGRect {
+                let size = rig.preview.contentSize
+                return CGRect(
+                    x: (panel.frame.width - size.width) / 2,
+                    y: panel.frame.height - PreviewPanel.inset - size.height,
+                    width: size.width, height: size.height)
+            }
+            #expect(
+                await eventually {
+                    panel.isVisible && cardFrame().contains(rig.preview.carryDoneFrame)
+                })
+            #expect(NSScreen.screens.allSatisfy { !$0.frame.intersects(panel.frame) })
+            let done = rig.preview.carryDoneFrame
+            // The content is the whole borderless window, reported from its top left.
+            @MainActor func onScreen(_ point: CGPoint) -> CGPoint {
+                CGPoint(x: panel.frame.minX + point.x, y: panel.frame.maxY - point.y)
+            }
+            let onCard = onScreen(CGPoint(x: cardFrame().minX + 40, y: done.midY))
+            pointer = onCard
+            panel.updateAside()
+            #expect(panel.ignoresMouseEvents)
+            #expect(rig.preview.standsAside)
+            pointer = onScreen(CGPoint(x: done.midX, y: done.midY))
+            panel.updateAside()
+            #expect(!panel.ignoresMouseEvents)
+            #expect(!rig.preview.standsAside)
+            let down = try #require(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: CGPoint(x: done.midX, y: panel.frame.height - done.midY),
+                    modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            panel.sendEvent(down)
+            #expect(rig.preview.phase == .leftOnClipboard)
+            #expect(!rig.events.isListening)
+            #expect(rig.pastes.strokes == 0)
+            #expect(await eventually { !panel.ignoresMouseEvents })
         }
     }
 
