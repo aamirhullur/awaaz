@@ -350,8 +350,6 @@ final class TakeCoordinator {
     @ObservationIgnored private let outline: any CarryOutlining
     /// What is carried: the text and every take in it, oldest first.
     @ObservationIgnored private var carried: (text: String, takes: [UUID])?
-    /// Whether a click's drop is being tried, so a second click does not paste twice.
-    @ObservationIgnored private var dropping = false
     /// Watches each paste, learns from the person's fixes to it and shows the notice.
     @ObservationIgnored let learning: FixLearning
     @ObservationIgnored private let writer = PassthroughWriter()
@@ -406,6 +404,7 @@ final class TakeCoordinator {
         history.pasteAgainAction = { [weak self] id in
             await self?.pasteAgain(take: id) ?? .failed("awaaz is not ready to paste")
         }
+        preview.carryDone = { [weak self] in self?.carrier.finish() }
     }
 
     /// The current take.
@@ -1743,13 +1742,18 @@ final class TakeCoordinator {
             attempt: { [weak self] point in
                 await self?.drop(text, mode: mode, takes: takes, at: point) ?? false
             },
-            ended: { [weak self] _ in
+            missed: { [weak self] in
+                guard let self, self.preview.phase.isCarrying else { return }
+                self.logger.notice("carried take not dropped: the click found no text box")
+                self.preview.phase = .carryMissed
+            },
+            ended: { [weak self] ending in
                 guard let self else { return }
                 self.carried = nil
                 self.outline.stop()
-                if self.preview.phase == .carrying {
-                    self.preview.phase = .leftOnClipboard
-                }
+                guard self.preview.phase.isCarrying else { return }
+                // A paste by hand put the words where the person wanted them; the card goes.
+                self.preview.phase = ending == .pastedByHand ? .idle : .leftOnClipboard
             })
     }
 
@@ -1758,7 +1762,7 @@ final class TakeCoordinator {
         carrier.cancel()
         carried = nil
         outline.stop()
-        if preview.phase == .carrying {
+        if preview.phase.isCarrying {
             preview.phase = .leftOnClipboard
         }
     }
@@ -1800,9 +1804,6 @@ final class TakeCoordinator {
     ) async
         -> Bool
     {
-        guard !dropping else { return false }
-        dropping = true
-        defer { dropping = false }
         // A click on awaaz's own window drops nothing, and is never hit tested (`OwnWindows`).
         guard !ownWindowCovers(point) else { return false }
         let landing = landing
@@ -1832,7 +1833,7 @@ final class TakeCoordinator {
             rememberBox(in: front)
             let dropped = Landing.dropped(app: front?.name ?? "the app")
             markDelivered(takes, receipt: receipt, landing: dropped)
-            if preview.phase == .carrying {
+            if preview.phase.isCarrying {
                 preview.dispatchTarget = now?.insertionPoint
                 preview.phase = .landed(dropped)
             }

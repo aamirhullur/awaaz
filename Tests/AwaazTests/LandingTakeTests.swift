@@ -307,6 +307,80 @@ import Testing
         }
     }
 
+    /// Electron moves the focus a moment after the click: the drop waits for it rather than
+    /// looking once and giving up.
+    @Test func aClickWhoseFocusArrivesLateStillDrops() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            rig.landing.focusArrivesOnCheck = 2
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+        }
+    }
+
+    /// A second click while the first is still being checked is the one a person makes when
+    /// the first seemed to do nothing; it is kept, not thrown away.
+    @Test func aClickWhileTheLastIsCheckedIsKept() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            let box = CGPoint(x: 300, y: 500)
+            rig.landing.fieldAt = box
+            rig.landing.checkDelay = 0.03
+            rig.events.click(at: CGPoint(x: 5, y: 5))
+            #expect(await eventually { rig.landing.clickChecks >= 1 })
+            rig.events.click(at: box)
+            #expect(await eventually { rig.pastes.strokes == 1 })
+        }
+    }
+
+    /// The words are on the clipboard while carried: a paste by hand ends the carry, so a later
+    /// click cannot paste them a second time.
+    @Test func aPasteByHandEndsTheCarry() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.events.paste()
+            #expect(!rig.events.isListening)
+            #expect(!rig.outline.isShowing)
+            #expect(rig.preview.phase == .idle)
+            rig.focus.now = FakeFocus.field
+            rig.events.click()
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(rig.pastes.strokes == 0)
+        }
+    }
+
+    /// A click that finds no text box says so, and the take stays carried.
+    @Test func aMissSaysSoAndKeepsCarrying() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.landing.clickInField = false
+            rig.events.click()
+            #expect(await eventually { rig.preview.phase == .carryMissed })
+            #expect(rig.events.isListening)
+            #expect(rig.outline.isShowing)
+            rig.landing.clickInField = true
+            rig.focus.now = FakeFocus.field
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+        }
+    }
+
+    /// The card's Done ends the carry as Escape does, the words kept on the clipboard.
+    @Test func doneLeavesTheTakeOnTheClipboard() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.preview.carryDone?()
+            #expect(rig.preview.phase == .leftOnClipboard)
+            #expect(!rig.events.isListening)
+            #expect(!rig.outline.isShowing)
+            #expect(rig.pastes.strokes == 0)
+        }
+    }
+
     @Test func turningCarryOffEndsItAndSaysSo() async throws {
         try await withRig { rig in
             await take(rig)

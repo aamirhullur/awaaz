@@ -7,7 +7,7 @@ import SwiftUI
 /// Appears with a fade, a scale from 0.96 and a blur, anchored at the bottom; leaves by dispatch
 /// toward where the words went. The panel turns every click into a drag of the card
 /// (`PreviewPanel.sendEvent`), so a button added here would never fire; the notice's one button
-/// is hit-tested by the panel before the drag.
+/// and a carried take's Done are hit-tested by the panel before the drag.
 struct PreviewView: View {
     let model: PreviewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,6 +37,17 @@ struct PreviewView: View {
                 color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
                 radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset
             )
+            // While a take is carried and the pointer is on the card, the card fades and lets
+            // clicks through to the box under it; Done, drawn over it, stays solid.
+            .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
+            .overlay(alignment: .bottomTrailing) {
+                if model.shownPhase.isCarrying, model.shownPhase.notice == nil {
+                    CarryActions(model: model)
+                        .frame(height: Brand.Panel.captionRowHeight)
+                        .padding(.trailing, Brand.Panel.paddingHorizontal)
+                }
+            }
+            .animation(Brand.Motion.standAside, value: model.standsAside)
             .overlay(alignment: .topTrailing) {
                 ZStack {
                     if model.showsLockBadge {
@@ -77,7 +88,7 @@ struct PreviewView: View {
             content
                 .frame(width: panelWidth, height: panelHeight, alignment: .bottomLeading)
                 .overlay(alignment: .bottom) {
-                    if model.shownPhase == .carrying, let start = model.carryStartedAt {
+                    if model.shownPhase.isCarrying, let start = model.carryStartedAt {
                         CarryMeter(start: start, duration: PreviewPhase.carryDuration.seconds)
                             .padding(.horizontal, Brand.Panel.paddingHorizontal)
                             .padding(.bottom, Brand.Panel.carryMeterBottom)
@@ -124,9 +135,10 @@ struct PreviewView: View {
             case .trace: slotWidth + Brand.Panel.caretGap + Brand.Panel.caretWidth
             case .inserted, .clipboard, .error: Brand.Panel.indicatorSymbolSize
             }
+        let actions = model.shownPhase.isCarrying ? Brand.Panel.carryActionsWidth : 0
         let width =
             2 * Brand.Panel.paddingHorizontal + indicator + Brand.Panel.indicatorGap
-            + Self.captionWidth(model.caption)
+            + Self.captionWidth(model.caption) + actions
         return min(width.rounded(.up), model.cardWidth)
     }
 
@@ -187,5 +199,54 @@ struct CarryMeter: View {
         .frame(height: Brand.Panel.carryMeterHeight)
         .background(Capsule(style: .continuous).fill(Brand.Color.separator))
         .accessibilityHidden(true)
+    }
+}
+
+/// Esc and Done at the end of a carried take's caption row. Done is drawn, not a control, as the
+/// notice's button is: it reports its frame and the panel runs it (`PreviewPanel.sendEvent`).
+struct CarryActions: View {
+    let model: PreviewModel
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
+            Text("esc")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(hintColor)
+                .padding(.horizontal, 3)
+                .frame(minWidth: 15, minHeight: 15)
+                .overlay {
+                    RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
+                        .strokeBorder(Brand.Color.separator, lineWidth: 1)
+                }
+                .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
+                .accessibilityHidden(true)
+            Text("Done")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Brand.Color.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .background(Brand.Color.surface, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    model.carryDoneFrame = frame
+                }
+                .accessibilityElement()
+                .accessibilityLabel("Done, keep it copied")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { model.carryDone?() }
+                .accessibilityIdentifier("pill.carryDone")
+        }
+        .fixedSize()
+    }
+
+    private var hintColor: Color {
+        contrast == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
     }
 }
