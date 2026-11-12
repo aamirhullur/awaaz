@@ -33,6 +33,12 @@ When one of these fights the task, say so and ask first.
 
 One line, `type(scope): 3-5 word summary`, no body and no trailers. The scope is the area changed, lowercase: a module (`audio`, `store`, `writing`) or `app`, `build`, `docs`.
 
+## Pull requests
+
+- Open every PR ready, not as a draft. The title follows the commit format, in plain words.
+- The description follows [the PR template](.github/pull_request_template.md), which `gh pr create --body` skips: Why, How it works, What changed, Scope, Blast radius, Verification. Write it for a reviewer who has not seen the work, in plain words before code names.
+- A sequence or flow gets a mermaid diagram. A change to how a screen looks gets before and after screenshots, uploaded to the PR on GitHub, never committed.
+
 ## Documentation
 
 - The code says what it does. A comment says why, where the reason is not plain from the code: a measurement, a past bug, a constraint.
