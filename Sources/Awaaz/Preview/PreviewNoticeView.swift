@@ -27,6 +27,7 @@ struct PreviewNoticeView: View {
                 topLine
                     .font(Brand.Font.previewText)
                     .lineLimit(1)
+                    .layoutProbe("topLine")
                     .padding(.top, Brand.Panel.textTop)
             }
             row
@@ -38,6 +39,7 @@ struct PreviewNoticeView: View {
                 }
                 .font(Brand.Font.panelHint)
                 .foregroundStyle(hintColor)
+                .layoutProbe("lines")
                 .padding(.bottom, Self.linesBottom)
             }
         }
@@ -68,11 +70,13 @@ struct PreviewNoticeView: View {
     private var row: some View {
         HStack(spacing: Brand.Panel.indicatorGap) {
             symbol
+                .layoutProbe("indicator")
             Text(notice.caption)
                 .font(Brand.Font.panelCaption)
                 .tracking(Brand.Font.Tracking.panelCaption)
                 .foregroundStyle(Brand.Color.textSecondary)
                 .lineLimit(1)
+                .layoutProbe("caption")
             if notice.action != nil || notice.showsKeys {
                 Spacer(minLength: Self.actionGap)
             }
@@ -113,6 +117,7 @@ struct PreviewNoticeView: View {
             key(Image(systemName: "option"))
             key(Text("Z"))
         }
+        .layoutProbe("keys")
         .accessibilityHidden(true)
     }
 
@@ -125,6 +130,7 @@ struct PreviewNoticeView: View {
                 RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
                     .strokeBorder(Brand.Color.separator, lineWidth: 1)
             }
+            .layoutProbe("keys.cap")
     }
 
     private func button(_ label: String) -> some View {
@@ -139,6 +145,7 @@ struct PreviewNoticeView: View {
                 Capsule().strokeBorder(Brand.Color.separator, lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.05), radius: 0.5, y: 1)
+            .layoutProbe("button")
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { frame in
