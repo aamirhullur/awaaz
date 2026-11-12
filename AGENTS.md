@@ -12,8 +12,9 @@ This file is for anyone changing the code, people and agents alike.
 - A bug fix comes with a test that fails on the old code. Run it red before the fix.
 - Where two parts meet across threads or tasks (the hotkey tap and the take, the recognizer, the store), test the real parts together with one running ahead of the other, as `HotkeyTakeTests` does. Each part's own tests pass while the two disagree.
 - Off macOS 27 on Apple Silicon, as in a cloud session, nothing builds: edit only and report not verified.
+- A change to how a screen looks or moves gets a design review before the PR opens, by a reviewer who did not make the change, applying the `emil-design-eng` skill to the `script/snapshot-review.sh` sheets and, for motion, a strip from `script/motion-strip.sh` or `Offscreen.frames`; the sheets go in the PR's before and after. On 2026-11-12 Done sat on the countdown bar and two captions overlapped, and both passed every test.
 
-Before committing: `xcrun swift-format format --configuration .swift-format -i` on the Swift files changed; `script/verify.py` (tests and both sanitizers, only targets whose inputs changed); after a deliberate change to a screen's look, `SNAPSHOT_TESTING_RECORD=failed swift test --filter AwaazUITests` and a look at every changed image; a line under Unreleased in `CHANGELOG.md` for anything a user would notice. `script/release.sh` ships the installed app, only when asked.
+Before committing: `xcrun swift-format format --configuration .swift-format -i` on the Swift files changed; `script/verify.py` (tests and both sanitizers, only targets whose inputs changed); after a deliberate change to a screen's look, `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and a look at every image git shows changed (`=failed` keeps a change under the 0.5% tolerance out of git and out of review); a line under Unreleased in `CHANGELOG.md` for anything a user would notice. `script/release.sh` ships the installed app, only when asked.
 
 ## What defines Awaaz
 
