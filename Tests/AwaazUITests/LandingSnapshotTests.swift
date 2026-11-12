@@ -7,7 +7,7 @@ import Testing
 
 extension OffscreenUI {
     /// Smart landing's surfaces: the pill as a take lands with nothing focused, while it is
-    /// carried with its bar full, and once a carry ends; and the take's line in Takes.
+    /// carried with its ring full, after a click missed, standing aside, and once a carry ends; and the take's line in Takes.
     @MainActor
     @Suite("Landing snapshots")
     struct LandingSnapshots {
@@ -18,23 +18,35 @@ extension OffscreenUI {
             ("remembered", .landed(.remembered(app: "T3 Code"))),
             ("dropped", .landed(.dropped(app: "Messages"))),
             ("carrying", .carrying),
+            ("carryMissed", .carryMissed),
             ("leftOnClipboard", .leftOnClipboard),
         ])
         func pill(name: String, phase: PreviewPhase) async throws {
+            try await pill(name: name, phase: phase, aside: false)
+        }
+
+        /// A carried take's card standing aside for the box under it: faded, Done solid.
+        @Test func carryingStandingAside() async throws {
+            try await pill(name: "carryingAside", phase: .carrying, aside: true)
+        }
+
+        private func pill(name: String, phase: PreviewPhase, aside: Bool) async throws {
             try await UIWorld.run { _ in
                 let model = PreviewModel()
                 model.autoHides = false
                 model.phase = .listening
                 model.setTranscript(committed: Self.text, volatile: "")
                 model.phase = phase
-                // Ahead of now, so the carry's bar is held full whenever the render runs.
+                model.standsAside = aside
+                // Ahead of now, so the carry's ring is held full whenever the render runs.
                 model.carryStartedAt = .distantFuture
                 model.isPresented = true
                 // The words arrive with a stagger; the render waits until every one has.
                 try await Task.sleep(for: .seconds(2))
                 Snapshots.assertScreens(
                     PreviewView(model: model).padding(24),
-                    size: .width(Brand.Panel.cardWidth + 48), named: "pill-\(name)")
+                    size: .width(Brand.Panel.cardWidth + 48), named: "pill-\(name)",
+                    testName: "pill(name:phase:)")
             }
         }
 

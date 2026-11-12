@@ -20,7 +20,8 @@ struct PreviewCaptionRow: View {
                 ZStack(alignment: .leading) {
                     PreviewIndicatorView(
                         indicator: model.shownPhase.indicator, levels: model.levels,
-                        slotWidth: slotWidth, isRunning: isRunning)
+                        carryStartedAt: model.carryStartedAt, slotWidth: slotWidth,
+                        isRunning: isRunning)
                 }
                 ZStack(alignment: .leading) {
                     Text(model.caption)
@@ -61,6 +62,7 @@ struct PreviewCaptionRow: View {
     private var captionColor: Color {
         switch model.shownPhase {
         case .error: Brand.Color.danger
+        case .carryMissed: Brand.Color.accent
         case .nothingHeard: hintColor
         default: Brand.Color.textSecondary
         }

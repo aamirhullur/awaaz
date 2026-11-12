@@ -13,6 +13,8 @@ enum PreviewPhase: Equatable {
     case landed(Landing)
     /// The take waits on the clipboard for a click into a text field.
     case carrying
+    /// A click while carrying found no text box; the take is still carried.
+    case carryMissed
     /// A carried take was not dropped: Escape, or its time ran out.
     case leftOnClipboard
     case clipboardFallback
@@ -33,7 +35,11 @@ enum PreviewPhase: Equatable {
     /// The caption when the last paste could not be proven still there, or the field refused.
     static let undoRefusedCaption = "Could not undo. The text has changed."
     /// The caption while a take is carried.
-    static let carryingCaption = "Click a text box to drop this. Esc keeps it copied."
+    static let carryingCaption = "Copied. Click a text box, or press Cmd-V."
+    /// The caption for a moment after a click while carrying found no text box.
+    static let carryMissedCaption = "That was not a text box. Still copied."
+    /// How long the miss caption shows before the carrying caption comes back.
+    static let carryMissedHold: Duration = .milliseconds(1500)
     /// How long a take is carried before it is left on the clipboard.
     static let carryDuration: Duration = .seconds(10)
     /// The caption when the pasteboard refused the text, so it was neither pasted nor copied.
@@ -73,6 +79,7 @@ enum PreviewPhase: Equatable {
         case .inserted: "Inserted"
         case .landed(let landing): landing.caption
         case .carrying: Self.carryingCaption
+        case .carryMissed: Self.carryMissedCaption
         case .leftOnClipboard: "Copied, paste with Cmd-V"
         case .clipboardFallback: "Copied to clipboard. No text field was focused."
         case .writerTimedOut: "Inserted the raw transcript. The writer timed out."
@@ -92,6 +99,11 @@ enum PreviewPhase: Equatable {
         }
     }
 
+    /// Whether a take is carried on the card: waiting for a click, or just after one missed.
+    var isCarrying: Bool {
+        self == .carrying || self == .carryMissed
+    }
+
     /// The notice on screen, if this is one.
     var notice: PreviewNotice? {
         if case .notice(let notice) = self { notice } else { nil }
@@ -104,7 +116,8 @@ enum PreviewPhase: Equatable {
         case .finalizing, .writing: .trace(.draining)
         case .nothingHeard: .trace(.resting)
         case .inserted, .landed, .writerTimedOut, .undone, .notice: .inserted
-        case .clipboardFallback, .copied, .carrying, .leftOnClipboard: .clipboard
+        case .clipboardFallback, .copied, .leftOnClipboard: .clipboard
+        case .carrying, .carryMissed: .countdown
         case .error: .error
         }
     }
@@ -117,6 +130,7 @@ enum PreviewPhase: Equatable {
         case .landed: Brand.Timing.clipboardHold
         // The carry ends the state itself; the hold only outlasts it in case it never does.
         case .carrying: Self.carryDuration + .seconds(1)
+        case .carryMissed: Self.carryMissedHold
         case .clipboardFallback, .writerTimedOut, .leftOnClipboard: Brand.Timing.clipboardHold
         case .nothingHeard: Brand.Timing.nothingHeardHold
         case .error: Brand.Timing.errorHold
@@ -133,7 +147,7 @@ enum PreviewPhase: Equatable {
         case .undone: "Undone"
         case .copied: "Copied"
         case .clipboardFallback: "Copied to clipboard"
-        case .landed, .carrying, .leftOnClipboard, .writerTimedOut, .error:
+        case .landed, .carrying, .carryMissed, .leftOnClipboard, .writerTimedOut, .error:
             caption(rawMode: false)
         case .notice(let notice): notice.announcement
         case .idle, .armed, .finalizing, .writing, .nothingHeard: nil

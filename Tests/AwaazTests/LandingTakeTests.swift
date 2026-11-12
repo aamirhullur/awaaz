@@ -1,3 +1,4 @@
+import AppKit
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
@@ -304,6 +305,176 @@ import Testing
             #expect(await eventually { rig.pastes.strokes >= 1 })
             try await Task.sleep(for: .milliseconds(30))
             #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    /// Electron moves the focus a moment after the click: the drop waits for it rather than
+    /// looking once and giving up.
+    @Test func aClickWhoseFocusArrivesLateStillDrops() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            rig.landing.focusArrivesOnCheck = 2
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+        }
+    }
+
+    /// A second click while the first is still being checked is the one a person makes when
+    /// the first seemed to do nothing; it is kept, not thrown away.
+    @Test func aClickWhileTheLastIsCheckedIsKept() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            let box = CGPoint(x: 300, y: 500)
+            rig.landing.fieldAt = box
+            rig.landing.checkDelay = 0.03
+            rig.events.click(at: CGPoint(x: 5, y: 5))
+            #expect(await eventually { rig.landing.clickChecks >= 1 })
+            rig.events.click(at: box)
+            #expect(await eventually { rig.pastes.strokes == 1 })
+        }
+    }
+
+    /// The words are on the clipboard while carried: a paste by hand ends the carry, so a later
+    /// click cannot paste them a second time.
+    @Test func aPasteByHandEndsTheCarry() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.events.paste()
+            #expect(!rig.events.isListening)
+            #expect(!rig.outline.isShowing)
+            #expect(rig.preview.phase == .idle)
+            rig.focus.now = FakeFocus.field
+            rig.events.click()
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(rig.pastes.strokes == 0)
+        }
+    }
+
+    /// A click that finds no text box says so, and the take stays carried.
+    @Test func aMissSaysSoAndKeepsCarrying() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.landing.clickInField = false
+            rig.events.click()
+            #expect(await eventually { rig.preview.phase == .carryMissed })
+            #expect(rig.events.isListening)
+            #expect(rig.outline.isShowing)
+            rig.landing.clickInField = true
+            rig.focus.now = FakeFocus.field
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+        }
+    }
+
+    /// The card's Done ends the carry as Escape does, the words kept on the clipboard.
+    @Test func doneLeavesTheTakeOnTheClipboard() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.preview.carryDone?()
+            #expect(rig.preview.phase == .leftOnClipboard)
+            #expect(!rig.events.isListening)
+            #expect(!rig.outline.isShowing)
+            #expect(rig.pastes.strokes == 0)
+        }
+    }
+
+    /// The real card window, off every screen with a pointer the test moves, while a take is
+    /// carried: on the card it stands aside and lets clicks through, on Done it takes them, and
+    /// a click on Done, sent to the window as AppKit would, ends the carry with the words kept.
+    @Test func theCardStandsAsideAndItsDoneEndsTheCarry() async throws {
+        try await withRig { rig in
+            let panel = PreviewPanel(model: rig.preview)
+            defer { panel.orderOut(nil) }
+            let offScreen = CGRect(origin: CGPoint(x: -30_000, y: -30_000), size: panel.frame.size)
+            panel.fixedFrame = offScreen
+            var pointer = CGPoint(x: -60_000, y: -60_000)
+            panel.pointer = { pointer }
+            await take(rig)
+            // The card in the window's content, centred at the bottom above the shadow margin,
+            // reported from the top left. Done is inside it once the show has settled.
+            @MainActor func cardFrame() -> CGRect {
+                let size = rig.preview.contentSize
+                return CGRect(
+                    x: (panel.frame.width - size.width) / 2,
+                    y: panel.frame.height - PreviewPanel.inset - size.height,
+                    width: size.width, height: size.height)
+            }
+            #expect(
+                await eventually {
+                    panel.isVisible && cardFrame().contains(rig.preview.carryDoneFrame)
+                })
+            #expect(NSScreen.screens.allSatisfy { !$0.frame.intersects(panel.frame) })
+            let done = rig.preview.carryDoneFrame
+            // The content is the whole borderless window, reported from its top left.
+            @MainActor func onScreen(_ point: CGPoint) -> CGPoint {
+                CGPoint(x: panel.frame.minX + point.x, y: panel.frame.maxY - point.y)
+            }
+            let onCard = onScreen(CGPoint(x: cardFrame().minX + 40, y: done.midY))
+            pointer = onCard
+            panel.updateAside()
+            #expect(panel.ignoresMouseEvents)
+            #expect(rig.preview.standsAside)
+            pointer = onScreen(CGPoint(x: done.midX, y: done.midY))
+            panel.updateAside()
+            #expect(!panel.ignoresMouseEvents)
+            #expect(!rig.preview.standsAside)
+            let down = try #require(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: CGPoint(x: done.midX, y: panel.frame.height - done.midY),
+                    modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            panel.sendEvent(down)
+            #expect(rig.preview.phase == .leftOnClipboard)
+            #expect(!rig.events.isListening)
+            #expect(rig.pastes.strokes == 0)
+            #expect(await eventually { !panel.ignoresMouseEvents })
+        }
+    }
+
+    /// A click into a box, then one on a title bar while the first is still being checked:
+    /// the second is the person's last word, so the first must not paste when its check comes
+    /// back yes.
+    @Test func aCheckOvertakenByANewerClickDoesNotPaste() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            let box = CGPoint(x: 300, y: 500)
+            rig.landing.fieldAt = box
+            rig.landing.checkDelay = 0.05
+            rig.events.click(at: box)
+            #expect(await eventually { rig.landing.clickChecks >= 1 })
+            rig.events.click(at: CGPoint(x: 5, y: 5))
+            #expect(await eventually { rig.preview.phase == .carryMissed })
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.events.isListening)
+        }
+    }
+
+    /// A take said while a click is still being checked replaces the carry with both takes'
+    /// words; the old check coming back yes must not paste the old words alone, nor end the new
+    /// carry.
+    @Test func aCheckFromAReplacedCarryDoesNotPaste() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.landing.checkDelay = 1
+            rig.events.click()
+            #expect(await eventually { rig.landing.clickChecks >= 1 })
+            rig.landing.checkDelay = 0
+            await take(rig, count: 2)
+            #expect(rig.events.isListening)
+            rig.focus.now = FakeFocus.field
+            try await Task.sleep(for: .milliseconds(1200))
+            #expect(rig.pastes.strokes == 0, "the old click is not the new carry's")
+            #expect(rig.events.isListening)
+            #expect(rig.outline.isShowing)
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.pastes.texts.contains { $0.contains("hello there and again") })
         }
     }
 

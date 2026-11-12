@@ -41,8 +41,8 @@ final class PreviewModel {
     var textHeight: CGFloat = 0
     /// Where the text went, in AppKit screen coordinates, when the focused field reported it.
     var dispatchTarget: CGPoint?
-    /// When the take on the card started being carried, for the bar that runs down under it;
-    /// a snapshot sets it ahead of now to hold the bar full.
+    /// When the take on the card started being carried, for the ring that counts it down;
+    /// a snapshot sets it ahead of now to hold the ring full.
     var carryStartedAt: Date?
 
     /// Whether the panel should be on screen: after the armed delay, or at once with text.
@@ -56,6 +56,15 @@ final class PreviewModel {
     /// Where the notice's button is, in the panel's content coordinates with the origin at the
     /// top left; the view reports it so the panel can take a click on it before the drag does.
     @ObservationIgnored var noticeActionFrame = CGRect.null
+    /// What the carried take's Done does: ends the carry with the words kept on the clipboard.
+    @ObservationIgnored var carryDone: (() -> Void)?
+    /// Where Done is, in the panel's content coordinates with the origin at the top left, as for
+    /// the notice's button. Observed: the panel works out again whether the card stands aside
+    /// when Done moves under a pointer that did not.
+    var carryDoneFrame = CGRect.null
+    /// Whether the card stands aside for the box under it: a take is carried and the pointer is
+    /// on the card but not on Done, so the card fades and lets clicks through.
+    var standsAside = false
     /// Whether the pointer is on the card now; the panel answers it. A notice's hold waits while
     /// it is.
     @ObservationIgnored var isPointerOnCard: () -> Bool = { false }
@@ -136,6 +145,22 @@ final class PreviewModel {
         return true
     }
 
+    /// Runs Done when `point`, in the panel's content coordinates, is on it while a take is
+    /// carried; returns whether it did, so the panel drags otherwise.
+    func tapCarryDone(at point: CGPoint) -> Bool {
+        guard shownPhase.isCarrying, phase.isCarrying, carryDoneFrame.contains(point),
+            let carryDone
+        else { return false }
+        carryDone()
+        return true
+    }
+
+    /// Whether the card stands aside with the pointer at `pointer`: on the card, off Done. All
+    /// in one coordinate space.
+    nonisolated static func standsAside(pointer: CGPoint, card: CGRect, done: CGRect) -> Bool {
+        card.contains(pointer) && !done.contains(pointer)
+    }
+
     /// The tick a notice's hold counts down in, skipping the ticks the pointer is on the card.
     static let noticeTick: Duration = .milliseconds(100)
 
@@ -170,8 +195,13 @@ final class PreviewModel {
         if phase != .idle {
             shownPhase = phase
         }
-        if phase == .carrying {
+        // The ring starts full when the carry starts, and again after a miss, since the
+        // carrier's clock starts again then too.
+        if phase == .carryMissed || (phase == .carrying && previous != .carryMissed) {
             carryStartedAt = .now
+        }
+        if !phase.isCarrying {
+            standsAside = false
         }
         if phase.notice?.action == nil {
             noticeAction = nil
@@ -221,18 +251,20 @@ final class PreviewModel {
                     phase = .idle
                 }
             }
-        case .inserted, .landed, .carrying, .leftOnClipboard, .clipboardFallback,
+        case .inserted, .landed, .carrying, .carryMissed, .leftOnClipboard, .clipboardFallback,
             .writerTimedOut, .nothingHeard, .undone, .copied, .error:
             if isShown || phase != .nothingHeard {
                 show()
             }
             if autoHides, let duration = phase.hold {
                 let dispatches = phase.dispatches && dispatchTarget != nil
+                // A miss says so for a moment, then the carry's own caption is back.
+                let next: PreviewPhase = phase == .carryMissed ? .carrying : .idle
                 hold = Task {
                     try? await clock.sleep(for: duration)
                     guard !Task.isCancelled else { return }
                     leavesByDispatch = dispatches
-                    phase = .idle
+                    phase = next
                 }
             }
         }

@@ -504,6 +504,10 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         var focusRequests = 0
         var accepts = true
         var clickInField = true
+        var clickChecks = 0
+        var focusArrivesOnCheck: Int?
+        var fieldAt: CGPoint?
+        var checkDelay: TimeInterval = 0
         var page: String?
         var onFocus: (@Sendable (LandingField) -> Void)?
     }
@@ -541,7 +545,36 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         set { state.withLock { $0.clickInField = newValue } }
     }
 
-    func clickFocusedField(at point: CGPoint) -> Bool { clickInField }
+    /// How many times a click was checked for a focused field.
+    var clickChecks: Int { state.withLock { $0.clickChecks } }
+    /// The check, counted from 1, from which a click is in its field: an app that moves the
+    /// focus a moment after the click, as Electron's do.
+    var focusArrivesOnCheck: Int? {
+        get { state.withLock { $0.focusArrivesOnCheck } }
+        set { state.withLock { $0.focusArrivesOnCheck = newValue } }
+    }
+    /// The only point a click lands in a field at, when set.
+    var fieldAt: CGPoint? {
+        get { state.withLock { $0.fieldAt } }
+        set { state.withLock { $0.fieldAt = newValue } }
+    }
+    /// How long each check takes, as a slow app's answer does.
+    var checkDelay: TimeInterval {
+        get { state.withLock { $0.checkDelay } }
+        set { state.withLock { $0.checkDelay = newValue } }
+    }
+
+    func clickFocusedField(at point: CGPoint) -> Bool {
+        let (delay, inField) = state.withLock { state in
+            state.clickChecks += 1
+            var inField = state.clickInField
+            if let arrives = state.focusArrivesOnCheck { inField = state.clickChecks >= arrives }
+            if let at = state.fieldAt { inField = inField && at == point }
+            return (state.checkDelay, inField)
+        }
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        return inField
+    }
 
     func field(at point: CGPoint, in pid: pid_t) -> LandingField? {
         state.withLock {
@@ -577,30 +610,35 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
     }
 }
 
-/// The clicks and Escape a carried take waits for, fired by the test.
+/// The clicks, Escape and Command V a carried take waits for, fired by the test.
 @MainActor
 final class FakeCarryEvents: CarryEvents {
     private var onClick: (@MainActor (CGPoint) -> Void)?
     private var onEscape: (@MainActor () -> Void)?
+    private var onPaste: (@MainActor () -> Void)?
     private(set) var isListening = false
 
     func start(
         onClick: @escaping @MainActor (CGPoint) -> Void,
-        onEscape: @escaping @MainActor () -> Void
+        onEscape: @escaping @MainActor () -> Void,
+        onPaste: @escaping @MainActor () -> Void
     ) {
         self.onClick = onClick
         self.onEscape = onEscape
+        self.onPaste = onPaste
         isListening = true
     }
 
     func stop() {
         onClick = nil
         onEscape = nil
+        onPaste = nil
         isListening = false
     }
 
     func click(at point: CGPoint = .zero) { onClick?(point) }
     func escape() { onEscape?() }
+    func paste() { onPaste?() }
 }
 
 /// A focus whose snapshot a test changes, as a click or a focus request would.
