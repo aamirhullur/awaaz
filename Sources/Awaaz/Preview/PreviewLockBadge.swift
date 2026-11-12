@@ -12,6 +12,7 @@ struct PreviewLockBadge: View {
             .foregroundStyle(Brand.Color.onAccent)
             .frame(width: Brand.Panel.lockBadgeSize, height: Brand.Panel.lockBadgeSize)
             .background(Brand.Color.listening, in: .circle)
+            .layoutProbe("lockBadge")
             .background {
                 Circle()
                     .fill(Brand.Color.surfaceElevated)

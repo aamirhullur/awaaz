@@ -19,18 +19,22 @@ struct MiniPill: View {
         } label: {
             HStack(spacing: Brand.MiniPill.gap) {
                 trace(status)
+                    .layoutProbe("indicator")
                 VStack(alignment: .leading, spacing: 0) {
                     Text(status.title)
                         .font(Brand.MiniPill.title)
                         .foregroundStyle(Brand.Color.textPrimary)
+                        .layoutProbe("title")
                     Text(hint)
                         .font(Brand.MiniPill.hint)
                         .foregroundStyle(Brand.Color.textTertiary)
+                        .layoutProbe("hint")
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(Brand.MiniPill.padding)
+            .layoutProbe("card")
             .background(Brand.Color.surfaceElevated, in: Capsule())
             .overlay {
                 Capsule().strokeBorder(Brand.Color.separator, lineWidth: Brand.MiniPill.edgeWidth)
