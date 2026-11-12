@@ -59,8 +59,9 @@ final class PreviewModel {
     /// What the carried take's Done does: ends the carry with the words kept on the clipboard.
     @ObservationIgnored var carryDone: (() -> Void)?
     /// Where Done is, in the panel's content coordinates with the origin at the top left, as for
-    /// the notice's button.
-    @ObservationIgnored var carryDoneFrame = CGRect.null
+    /// the notice's button. Observed: the panel works out again whether the card stands aside
+    /// when Done moves under a pointer that did not.
+    var carryDoneFrame = CGRect.null
     /// Whether the card stands aside for the box under it: a take is carried and the pointer is
     /// on the card but not on Done, so the card fades and lets clicks through.
     var standsAside = false

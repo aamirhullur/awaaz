@@ -381,6 +381,48 @@ import Testing
         }
     }
 
+    /// A click into a box, then one on a title bar while the first is still being checked:
+    /// the second is the person's last word, so the first must not paste when its check comes
+    /// back yes.
+    @Test func aCheckOvertakenByANewerClickDoesNotPaste() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            let box = CGPoint(x: 300, y: 500)
+            rig.landing.fieldAt = box
+            rig.landing.checkDelay = 0.05
+            rig.events.click(at: box)
+            #expect(await eventually { rig.landing.clickChecks >= 1 })
+            rig.events.click(at: CGPoint(x: 5, y: 5))
+            #expect(await eventually { rig.preview.phase == .carryMissed })
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.events.isListening)
+        }
+    }
+
+    /// A take said while a click is still being checked replaces the carry with both takes'
+    /// words; the old check coming back yes must not paste the old words alone, nor end the new
+    /// carry.
+    @Test func aCheckFromAReplacedCarryDoesNotPaste() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.landing.checkDelay = 1
+            rig.events.click()
+            #expect(await eventually { rig.landing.clickChecks >= 1 })
+            rig.landing.checkDelay = 0
+            await take(rig, count: 2)
+            #expect(rig.events.isListening)
+            rig.focus.now = FakeFocus.field
+            try await Task.sleep(for: .milliseconds(1200))
+            #expect(rig.pastes.strokes == 0, "the old click is not the new carry's")
+            #expect(rig.events.isListening)
+            #expect(rig.outline.isShowing)
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.pastes.texts.contains { $0.contains("hello there and again") })
+        }
+    }
+
     @Test func turningCarryOffEndsItAndSaysSo() async throws {
         try await withRig { rig in
             await take(rig)
