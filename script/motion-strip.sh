@@ -70,10 +70,11 @@ spans() {
     return
   fi
   # mpdecimate keeps each frame that differs from the last one kept, so a steady fade or spring
-  # shows end to end; a scene score only catches cuts and kept one frame of a 0.6 s fade. It
-  # always keeps the first frame, which is not a change.
+  # shows end to end; a scene score only catches cuts and kept one frame of a 0.6 s fade. Its
+  # default thresholds skip a faint change in a small area (a 32 pt square fading 24 levels lost
+  # both ends), so any changed block counts. It always keeps the first frame, which is not a change.
   ffmpeg -nostdin -hide_banner -nostats -i "$RECORDING" -an \
-    -vf "${filter_prefix}mpdecimate,showinfo" -f null - 2>&1 \
+    -vf "${filter_prefix}mpdecimate=hi=1:lo=1:frac=0,showinfo" -f null - 2>&1 \
     | sed -n 's/.*pts_time:\([0-9.]*\).*/\1/p' \
     | tail -n +2 \
     | awk -v join="$JOIN" -v pad="$PAD" '
