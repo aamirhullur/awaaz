@@ -47,14 +47,12 @@ nonisolated struct LayoutRules {
         }
     }
 
-    /// How far each frame is shrunk before two are compared, so frames that only share an edge,
-    /// or meet in the half point antialiasing blurs, do not count. Half a point, not the 1 pt a
-    /// first draft used: the thinnest element the card ever drew, the 2 pt countdown bar that
-    /// ran under Done (2026-11-12), vanishes under a 1 pt inset on both sides.
-    static let overlapInset: CGFloat = 0.5
+    /// The thickest overlap that does not count, for two frames that meet in the half point
+    /// antialiasing blurs. The 2 pt countdown bar that ran under Done (2026-11-12) is well past it.
+    static let overlapAllowance: CGFloat = 0.5
 
-    /// How much short of the clearance an element may be, for frames SwiftUI rounds to the pixel.
-    static let rounding: CGFloat = 0.5
+    /// Floating point noise in a laid out frame; the containment and clearance rules hold to it.
+    static let noise: CGFloat = 0.01
 
     /// The least room between an element and the card's edge. The sides are the card's own
     /// padding, `Brand.Panel.paddingHorizontal`. Top and bottom are 4 pt: the tallest element
@@ -81,8 +79,8 @@ nonisolated struct LayoutRules {
                 found.append("\(child.name) has no \(parent) to sit in")
                 continue
             }
-            let outside = child.frame.insetBy(dx: Self.rounding, dy: Self.rounding)
-            if !outer.frame.contains(outside) {
+            let inside = child.frame.insetBy(dx: Self.noise, dy: Self.noise)
+            if !outer.frame.contains(inside) {
                 found.append(
                     "\(child.name) \(Self.points(child.frame)) spills out of \(parent) "
                         + Self.points(outer.frame))
@@ -95,9 +93,10 @@ nonisolated struct LayoutRules {
                 {
                     continue
                 }
-                let a = first.frame.insetBy(dx: Self.overlapInset, dy: Self.overlapInset)
-                let b = second.frame.insetBy(dx: Self.overlapInset, dy: Self.overlapInset)
-                guard a.intersects(b) else { continue }
+                let overlap = first.frame.intersection(second.frame)
+                guard !overlap.isNull, overlap.width > Self.overlapAllowance,
+                    overlap.height > Self.overlapAllowance
+                else { continue }
                 found.append(
                     "\(first.name) \(Self.points(first.frame)) and \(second.name) "
                         + "\(Self.points(second.frame)) overlap at "
@@ -113,7 +112,7 @@ nonisolated struct LayoutRules {
                 ("bottom", card.maxY - frame.maxY, edge.bottom),
                 ("trailing", card.maxX - frame.maxX, edge.trailing),
             ]
-            for (side, gap, least) in gaps where gap < least - Self.rounding {
+            for (side, gap, least) in gaps where gap < least - Self.noise {
                 found.append(
                     "\(element.name) \(Self.points(frame)) is \(Self.points(gap)) pt from the "
                         + "card's \(side) edge, under \(Self.points(least)) pt; card "
