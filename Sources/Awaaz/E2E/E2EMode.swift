@@ -33,6 +33,12 @@ nonisolated enum E2EMode {
     /// and a double tap locks, as the lock gesture's journeys need: it is on by default, and
     /// then every press locks.
     static let holdToTalkFlag = "--e2e-hold-to-talk"
+    /// `--e2e-carry` lets a live check carry a take and drop it with real clicks: the focus
+    /// and the click's field are read from the real apps through Accessibility, read only, so a
+    /// take with nothing focused is carried and a click into a real box drops it. The drop still
+    /// pastes only into `landingLog`, and nothing moves the focus. Never used by the E2E tests,
+    /// which keep the pretend field.
+    static let carryFlag = "--e2e-carry"
     /// What a take hears without `--e2e-heard`.
     static let defaultHeard = "hello from the end to end harness"
 
@@ -46,6 +52,9 @@ nonisolated enum E2EMode {
     /// Whether the app must never take the focus or order a window in front of another app's:
     /// every E2E run, which the harness drives in the background while the person works.
     static var staysInBackground: Bool { isActive }
+
+    /// Whether this E2E run reads the real focus to carry and drop takes (`carryFlag`).
+    static var carries: Bool { isActive && CommandLine.arguments.contains(carryFlag) }
 
     /// Whether this process is the E2E bundle, with or without the flag.
     static var isE2EBundle: Bool { Bundle.main.bundleIdentifier == bundleID }
