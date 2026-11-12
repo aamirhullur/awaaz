@@ -1739,8 +1739,9 @@ final class TakeCoordinator {
         outline.start()
         carrier.start(
             settle: landingSettle,
-            attempt: { [weak self] point in
-                await self?.drop(text, mode: mode, takes: takes, at: point) ?? false
+            attempt: { [weak self] point, isCurrent in
+                await self?.drop(text, mode: mode, takes: takes, at: point, isCurrent: isCurrent)
+                    ?? false
             },
             missed: { [weak self] in
                 guard let self, self.preview.phase.isCarrying else { return }
@@ -1798,9 +1799,11 @@ final class TakeCoordinator {
     }
 
     /// Pastes a carried take into the field a click at `point` just focused; false while the
-    /// click was on no text field, left the focus elsewhere, or selected text there.
+    /// click was on no text field, left the focus elsewhere, or selected text there, and false
+    /// when `isCurrent` says a newer click or a new carry came while the click was checked.
     private func drop(
-        _ text: String, mode: TakeMode, takes: [UUID], at point: CGPoint
+        _ text: String, mode: TakeMode, takes: [UUID], at point: CGPoint,
+        isCurrent: @MainActor () -> Bool
     ) async
         -> Bool
     {
@@ -1812,7 +1815,9 @@ final class TakeCoordinator {
             logger.notice("carried take not dropped: the click was not into a text field")
             return false
         }
-        guard carrier.isCarrying else { return false }
+        // The check above awaited; a click made or a take carried since then has the last word.
+        // Nothing below awaits, so the answer holds through the paste.
+        guard isCurrent() else { return false }
         let now = focus.snapshot()
         guard case .paste = InsertionPolicy.decide(now: now) else {
             logger.notice(

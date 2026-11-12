@@ -196,6 +196,10 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         withObservationTracking {
             _ = model.isShown
             _ = model.phase
+            if model.phase.isCarrying {
+                _ = model.contentSize
+                _ = model.carryDoneFrame
+            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -206,7 +210,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     }
 
     private func sync() {
-        followPointerWhileCarrying(model.isShown && model.phase.isCarrying)
+        defer { followPointerWhileCarrying(model.isShown && model.phase.isCarrying) }
         guard model.isShown != lastShown else { return }
         lastShown = model.isShown
         if model.isShown {
@@ -265,8 +269,13 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     /// while a take is carried, the pointer on the card, off Done, fades the card and lets
     /// clicks through to the box under it. The pointer is followed by its move events, from
     /// other apps and from this one, only while a take is carried.
+    /// It is worked out again on every sync while on, after the card is presented and as the
+    /// card or Done move, so a pointer that does not move still gets the right answer.
     private func followPointerWhileCarrying(_ on: Bool) {
-        guard on != !asideMonitors.isEmpty else { return }
+        guard on != !asideMonitors.isEmpty else {
+            if on { updateAside() }
+            return
+        }
         if on {
             acceptsMouseMovedEvents = true
             let moved: NSEvent.EventTypeMask = [.mouseMoved]

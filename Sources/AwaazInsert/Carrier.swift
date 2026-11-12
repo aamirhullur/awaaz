@@ -109,13 +109,16 @@ public final class Carrier {
     private let duration: Duration
     private var deadline: Task<Void, Never>?
     private var isPaused = false
-    private var attempt: (@MainActor (CGPoint) async -> Bool)?
+    private var attempt:
+        (@MainActor (CGPoint, _ isCurrent: @escaping @MainActor () -> Bool) async -> Bool)?
     private var ended: (@MainActor (Ending) -> Void)?
     private var missed: (@MainActor () -> Void)?
     /// The waits before each look at a click, from the click and then from the last look.
     private var retries: [Duration] = []
     /// The click waiting to be checked, the latest.
     private var pending: CGPoint?
+    /// Counts clicks, so a check can tell whether a newer click came while it waited.
+    private var clicks = 0
     /// The loop checking clicks, while one runs.
     private var checking: Task<Void, Never>?
     /// Counts carries, so a click's late attempt never lands a take carried after it.
@@ -136,10 +139,16 @@ public final class Carrier {
     }
 
     /// Carries a take: after each click, over `retries(settle:)`, `attempt` tries the paste at
-    /// the click's point and returns whether it landed, which ends the carry. `missed` hears a
-    /// click that never landed; `ended` hears the carry end without a drop.
+    /// the click's point and returns whether it landed, which ends the carry. `attempt` must
+    /// ask its `isCurrent` after its last wait and paste only when it is still true: a newer
+    /// click, or a carry that replaced this one, makes it false, and nothing awaited may run
+    /// between that answer and the paste. `missed` hears a click that never landed; `ended`
+    /// hears the carry end without a drop.
     public func start(
-        settle: Duration, attempt: @escaping @MainActor (CGPoint) async -> Bool,
+        settle: Duration,
+        attempt:
+            @escaping @MainActor (CGPoint, _ isCurrent: @escaping @MainActor () -> Bool)
+            async -> Bool,
         missed: @escaping @MainActor () -> Void = {},
         ended: @escaping @MainActor (Ending) -> Void
     ) {
@@ -154,6 +163,7 @@ public final class Carrier {
             onClick: { [weak self] point in
                 guard let self, self.generation == current else { return }
                 self.pending = point
+                self.clicks += 1
                 if self.checking == nil {
                     self.checking = Task { await self.check(current) }
                 }
@@ -174,6 +184,11 @@ public final class Carrier {
         defer { if generation == current { checking = nil } }
         while generation == current, let point = pending {
             pending = nil
+            let click = clicks
+            let isCurrent: @MainActor () -> Bool = { [weak self] in
+                guard let self else { return false }
+                return self.generation == current && self.clicks == click
+            }
             var superseded = false
             for wait in retries {
                 try? await Task.sleep(for: wait)
@@ -183,7 +198,7 @@ public final class Carrier {
                     break
                 }
                 guard let attempt else { return }
-                if await attempt(point) {
+                if await attempt(point, isCurrent) {
                     if generation == current { cancel() }
                     return
                 }
