@@ -150,9 +150,7 @@ struct TodayTakeRow: View {
     /// Copies, and Copy reads as done for a moment: the symbol replace is a fade,
     /// so it plays under Reduce Motion too.
     private func copy() {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(row.finalText, forType: .string)
+        Clipboard.copy(row.finalText)
         withAnimation(Brand.Motion.fade) { showsCopied = true }
         copiedReset?.cancel()
         copiedReset = Task {

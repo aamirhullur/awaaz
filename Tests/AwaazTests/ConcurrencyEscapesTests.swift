@@ -22,6 +22,9 @@ import Testing
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
+        "Awaaz/Preview/PreviewPanel.swift": (
+            1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
+        ),
         "AwaazInsert/Carrier.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
@@ -62,6 +65,9 @@ import Testing
     /// A hit test at a point, in the app target: each file holding one must also ask
     /// `OwnWindows` first, as a hit test over awaaz's own window traps off the main thread.
     static let hitTests: Reviewed = [
+        "Awaaz/E2E/TakeCoordinator+E2E.swift": (
+            1, "an --e2e-carry run's click check, called only by a drop after ownWindowCovers"
+        ),
         "Awaaz/Take/CarryOutline.swift": (1, "the carry ring, after OwnWindows.cover"),
         "Awaaz/Take/TakeCoordinator.swift": (
             2, "landing at the pointer and a drop, after ownWindowCovers"

@@ -24,6 +24,13 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     /// window is not.
     private var drag: Drag?
     private var dispatch: Dispatch?
+    /// The pointer monitors while a take is carried, so the card stands aside under it.
+    private var asideMonitors: [Any] = []
+    /// Where the pointer is on screen. A test sets it, with `fixedFrame`, to drive the panel off
+    /// every screen, so a run never shows on or reads the person's.
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    /// Where the window sits whenever it comes home, instead of the active screen; set by tests.
+    var fixedFrame: CGRect?
 
     /// One drag of the card, from the button going down to it coming up.
     private struct Drag {
@@ -116,7 +123,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
                 // SwiftUI reports the button's frame from the top left of the content.
                 let point = event.locationInWindow
                 let flipped = CGPoint(x: point.x, y: contentView.bounds.height - point.y)
-                if model.tapNotice(at: flipped) { return }
+                if model.tapNotice(at: flipped) || model.tapCarryDone(at: flipped) { return }
             }
             drag = Drag(pointer: NSEvent.mouseLocation, origin: frame.origin)
         case .leftMouseDragged:
@@ -156,7 +163,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         let card = CGRect(
             x: frame.midX - size.width / 2, y: frame.minY + Self.inset, width: size.width,
             height: size.height)
-        return card.contains(NSEvent.mouseLocation)
+        return card.contains(pointer())
     }
 
     /// Moves the card back to its remembered place, or home after a reset.
@@ -193,6 +200,11 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     private func observe() {
         withObservationTracking {
             _ = model.isShown
+            _ = model.phase
+            if model.phase.isCarrying {
+                _ = model.contentSize
+                _ = model.carryDoneFrame
+            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -203,6 +215,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     }
 
     private func sync() {
+        defer { followPointerWhileCarrying(model.isShown && model.phase.isCarrying) }
         guard model.isShown != lastShown else { return }
         lastShown = model.isShown
         if model.isShown {
@@ -254,6 +267,74 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    // MARK: Standing aside
+
+    /// While a take is carried the card sits where chat boxes do, at the bottom centre, and a
+    /// click on it only dragged it: the box under it could not be clicked (2026-11-11). So
+    /// while a take is carried, the pointer on the card, off Done, fades the card and lets
+    /// clicks through to the box under it. The pointer is followed by its move events, from
+    /// other apps and from this one, only while a take is carried.
+    /// It is worked out again on every sync while on, after the card is presented and as the
+    /// card or Done move, so a pointer that does not move still gets the right answer.
+    private func followPointerWhileCarrying(_ on: Bool) {
+        guard on != !asideMonitors.isEmpty else {
+            if on { updateAside() }
+            return
+        }
+        if on {
+            acceptsMouseMovedEvents = true
+            let moved: NSEvent.EventTypeMask = [.mouseMoved]
+            if let global = NSEvent.addGlobalMonitorForEvents(
+                matching: moved,
+                handler: { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateAside() }
+                })
+            {
+                asideMonitors.append(global)
+            }
+            if let local = NSEvent.addLocalMonitorForEvents(
+                matching: moved,
+                handler: { [weak self] event in
+                    self?.updateAside()
+                    return event
+                })
+            {
+                asideMonitors.append(local)
+            }
+            updateAside()
+        } else {
+            asideMonitors.forEach(NSEvent.removeMonitor)
+            asideMonitors = []
+            acceptsMouseMovedEvents = false
+            ignoresMouseEvents = false
+            model.standsAside = false
+        }
+    }
+
+    /// Works out again whether the card stands aside, from where the pointer is now: what each
+    /// move of the pointer does while a take is carried.
+    func updateAside() {
+        guard model.phase.isCarrying, isVisible, dispatch == nil else { return }
+        let size = model.contentSize
+        let card = CGRect(
+            x: frame.midX - size.width / 2, y: frame.minY + Self.inset, width: size.width,
+            height: size.height)
+        // Done's frame is reported from the top left of the content; the window is borderless,
+        // so the content is the whole window.
+        let reported = model.carryDoneFrame
+        let done =
+            reported.isNull
+            ? CGRect.null
+            : CGRect(
+                x: frame.minX + reported.minX, y: frame.maxY - reported.maxY,
+                width: reported.width, height: reported.height
+            ).insetBy(dx: -Brand.Panel.carryDoneSlop, dy: -Brand.Panel.carryDoneSlop)
+        let aside = PreviewModel.standsAside(
+            pointer: pointer(), card: card, done: done)
+        if ignoresMouseEvents != aside { ignoresMouseEvents = aside }
+        if model.standsAside != aside { model.standsAside = aside }
+    }
+
     // MARK: Dispatch
 
     /// Sends the card to `target`: the window travels so the card's centre reaches it while the
@@ -303,6 +384,10 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     /// Puts the window where the card lives on the active screen: bottom centre plus the
     /// remembered drag offset, the card's largest size kept inside the visible frame.
     private func placeHome() {
+        if let fixedFrame {
+            if fixedFrame != frame { setFrame(fixedFrame, display: true) }
+            return
+        }
         guard let screen = screenInUse ?? Self.activeScreen() else { return }
         let size = Self.windowSize(cardWidth: model.cardWidth)
         let card = CGSize(width: model.cardWidth, height: Self.maxCardHeight)
