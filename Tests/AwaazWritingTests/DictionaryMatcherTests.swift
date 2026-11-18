@@ -38,6 +38,29 @@ import Testing
         #expect(matcher.correct(text) == expected)
     }
 
+    /// Parakeet wrote Fivetran as "5tran", "5 tran" and "5TRAN" in one day (2026-11-16), after a
+    /// fix had added fivetran to the dictionary, and only "five tran" came out right.
+    @Test(
+        "a digit is read as the word it says, so a run spelled with one becomes the word",
+        arguments: [
+            ("we moved off of 5tran and", "we moved off of fivetran and"),
+            ("This is what our 5tran looks like", "This is what our fivetran looks like"),
+            ("data we get from 5 tran", "data we get from fivetran"),
+            ("5tran is slow", "Fivetran is slow"),
+            ("research into 5TRAN limits", "research into fivetran limits"),
+            ("it pasted five tran", "it pasted fivetran"),
+        ])
+    func readsDigitsAsWords(text: String, expected: String) {
+        #expect(DictionaryMatcher(words: ["fivetran"]).correct(text) == expected)
+    }
+
+    @Test(
+        "a run with a digit that does not say the dictionary word stays",
+        arguments: ["we moved off of 6tran", "it is 5 now", "a 5 run", "5", "5tran5"])
+    func leavesOtherDigitsAlone(text: String) {
+        #expect(DictionaryMatcher(words: ["fivetran", "Aedne"]).correct(text) == text)
+    }
+
     @Test(
         "what is not clearly a dictionary word is left exactly as it is",
         arguments: [
