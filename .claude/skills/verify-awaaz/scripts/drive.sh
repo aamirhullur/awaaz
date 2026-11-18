@@ -51,7 +51,8 @@ TESTLOG="$EVIDENCE/test.log"
   echo
   echo "## Results"
   echo
-  grep -E '(Test|Suite) .* (passed|failed|skipped|recorded an issue)|with [0-9]+ issues?|Test run with' "$TESTLOG" \
+  # Swift Testing reports a skip (Test.cancel) as "was cancelled"; it is not a pass.
+  grep -E '(Test|Suite) .* (passed|failed|skipped|was cancelled|recorded an issue)|with [0-9]+ issues?|Test run with' "$TESTLOG" \
     | sed 's/^/    /' || echo "    (no Swift Testing result lines; read test.log)"
   echo
   echo "## Files"
@@ -63,6 +64,8 @@ if grep -q 'Test run with 0 tests' "$TESTLOG"; then
   echo "error: the filter '$FILTER' matched no test; nothing was verified" >&2
   STATUS=3
 fi
+SKIPPED="$(grep -c 'Test .* was cancelled' "$TESTLOG" || true)"
+[ "$SKIPPED" -gt 0 ] && echo "==> $SKIPPED test(s) skipped, so not verified: see proof.md for why"
 echo "==> proof: $EVIDENCE/proof.md"
 echo "==> evidence: $EVIDENCE"
 exit "$STATUS"

@@ -22,7 +22,7 @@ This folder is the maintained source for verifying what a person sees and does i
 - Cite `proof.md` from the evidence folder, the test names that passed, and the screenshots you opened and checked.
 - UI proof is the visible change (a row, a count, a tab label) plus a screenshot of the window with `comparesWithReference: false`.
 - Mutation proof is a second view: the same state after `app.relaunch()`, or the file the app wrote under `roots/`.
-- A test reported skipped (keys posted to the process, or a menu item a background app ignored) is unverified. Report its reason, and never count it as passing through another path.
+- A test reported skipped (keys posted to the process, a menu item a background app ignored, or a full-screen app in front) is unverified. Report its reason, and never count it as passing through another path.
 - An entry point that has no test is unverified until you write one.
 
 ## Not covered by this harness
