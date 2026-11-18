@@ -19,6 +19,8 @@ enum DictionaryRows {
     enum Edit: Equatable {
         case addWord(String)
         case removeWord(String)
+        /// Removes a word a fix added and puts the pair it was learned from on Never learn.
+        case removeLearnedWord(String)
         /// Saved as typed: a learned replacement changed this way becomes the person's own.
         case setReplacement(spoken: String, written: String)
         case removeReplacement(spoken: String)
@@ -106,25 +108,30 @@ enum DictionaryRows {
     /// The Replacements table: every replacement and every word, sorted by the heard side. A
     /// replacement whose sides match reads as the word it is, and shows once when the same word
     /// is stored as well, so no two rows share an id. A replacement carries its history from
-    /// `records` when they have it; a word has none.
+    /// `records` and a word from `words` when they have it.
     static func replacements(
-        from vocabulary: Vocabulary, records: [ReplacementRecord] = []
+        from vocabulary: Vocabulary, records: [ReplacementRecord] = [], words: [WordRecord] = []
     ) -> [DictionaryRow] {
         let histories = Dictionary(
             records.map { ($0.replacement.spoken, history(of: $0)) },
+            uniquingKeysWith: { first, _ in first })
+        let wordHistories = Dictionary(
+            words.compactMap { record in history(of: record).map { (record.word, $0) } },
             uniquingKeysWith: { first, _ in first })
         let rows =
             vocabulary.replacements.map {
                 DictionaryRow(heard: $0.spoken, written: $0.written, history: histories[$0.spoken])
             }
-            + vocabulary.words.map { DictionaryRow(heard: $0, written: $0) }
+            + vocabulary.words.map {
+                DictionaryRow(heard: $0, written: $0, history: wordHistories[$0])
+            }
         var seen = Set<String>()
         return rows.filter { seen.insert($0.id).inserted }.sorted(by: heardOrder)
     }
 
     /// The Source column: how the row got there and when, "Learned in Slack, today 9:41 AM" or
     /// "Added by you, Sat 3 Oct", the how alone for a row saved before awaaz kept track; nil
-    /// for a word, which leaves it blank.
+    /// for a word saved before then, which leaves it blank.
     static func source(
         _ row: DictionaryRow, now: Date = AppClock.now, calendar: Calendar = AppClock.calendar,
         locale: Locale = .autoupdatingCurrent
@@ -270,13 +277,14 @@ enum DictionaryRows {
     }
 
     /// What removing a stored row takes. A row whose sides match may be a word, a replacement
-    /// saved with both sides the same, or both, so it removes both. With `neverLearn` the
-    /// replacement's pair goes on Never learn.
+    /// saved with both sides the same, or both, so it removes both. With `neverLearn` the pair
+    /// the row was learned from goes on Never learn.
     private static func removal(of row: DictionaryRow, neverLearn: Bool) -> [Edit] {
         let replacement: Edit =
             neverLearn
             ? .removeLearned(spoken: row.heard) : .removeReplacement(spoken: row.heard)
-        return row.isWord ? [.removeWord(row.heard), replacement] : [replacement]
+        let word: Edit = neverLearn ? .removeLearnedWord(row.heard) : .removeWord(row.heard)
+        return row.isWord ? [word, replacement] : [replacement]
     }
 
     /// The history a record gives its row.
@@ -284,6 +292,15 @@ enum DictionaryRows {
         DictionaryRow.History(
             origin: record.origin, createdAt: record.createdAt, appName: record.appName,
             firedCount: record.firedCount)
+    }
+
+    /// The history a word's record gives its row; nil for a word saved before awaaz kept
+    /// track.
+    private static func history(of record: WordRecord) -> DictionaryRow.History? {
+        record.origin.map {
+            DictionaryRow.History(
+                origin: $0, createdAt: record.createdAt, appName: record.appName, firedCount: nil)
+        }
     }
 
     /// "today 9:41 AM" or "yesterday 9:41 AM", and further back the day alone, "Fri 2 Oct".

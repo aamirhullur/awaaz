@@ -5,6 +5,7 @@ extension VocabularyModel {
             switch edit {
             case .addWord(let word): addWord(word)
             case .removeWord(let word): removeWord(word)
+            case .removeLearnedWord(let word): removeLearnedWord(word)
             case .setReplacement(let spoken, let written):
                 setReplacement(spoken: spoken, written: written)
             case .removeReplacement(let spoken): removeReplacement(spoken: spoken)

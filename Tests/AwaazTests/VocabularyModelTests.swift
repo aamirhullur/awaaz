@@ -24,7 +24,7 @@ import os
         try store.learnReplacement(
             Replacement(spoken: "post grass", written: "Postgres"),
             at: Self.day.addingTimeInterval(60))
-        try store.addWord("GRDB")
+        try store.addWord("GRDB", at: Self.day.addingTimeInterval(-60))
         try store.setSnippet(Snippet(trigger: "my email", text: "name@example.com"))
         try store.recordFirings(spoken: ["sequel", "sequel", "post grass"])
         let model = VocabularyModel()

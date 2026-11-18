@@ -11,6 +11,9 @@ public struct FixOutcome: Sendable, Equatable, Codable {
         /// The heard words, `spoken`, are everyday English, so no rule: `written` was added as a
         /// dictionary word.
         case addedWord
+        /// A side has a digit, so no rule: `written` was added as a dictionary word for the
+        /// heard words, `spoken`.
+        case addedDigitWord
         /// Both sides are everyday English, so nothing was learned.
         case everydayWords
         /// The learned rule `spoken` to `written` was changed back `reverts` times, and removed.

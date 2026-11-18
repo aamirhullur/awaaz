@@ -27,8 +27,10 @@ nonisolated struct E2EFixture: Sendable {
     /// The text of the take that did not land.
     static let missedTodayText = "Paste this sentence back where it belongs."
 
-    /// The words the dictionary has as words.
+    /// The words the dictionary has as words: the first typed, the last added by a fix.
     static let words = ["Parakeet", "SwiftUI"]
+    /// What the engine heard where the fix wrote the last word.
+    static let learnedWordHeard = "swift you eye"
     /// The replacement the person typed.
     static let typed = Replacement(spoken: "awaz", written: "awaaz")
     /// The snippets.
@@ -54,6 +56,8 @@ nonisolated struct E2EFixture: Sendable {
     let calendar: Calendar
     let takes: [TakeRecord]
     let learned: [Learned]
+    /// When and where a fix added the last of `words`.
+    let learnedWord: Learned
 
     init(now: Date, calendar: Calendar = .current) {
         self.now = now
@@ -121,6 +125,9 @@ nonisolated struct E2EFixture: Sendable {
                 replacement: Replacement(spoken: "flicker pro", written: "Flickr Pro"),
                 app: Self.notes, at: at(0, 13, 10)),
         ]
+        learnedWord = Learned(
+            replacement: Replacement(spoken: Self.learnedWordHeard, written: "SwiftUI"),
+            app: Self.notes, at: at(-1, 16, 5))
     }
 
     /// The fixture's takes that started today, newest first, as the Today page lists them.
@@ -152,9 +159,13 @@ nonisolated struct E2EFixture: Sendable {
         for take in takes {
             try store.save(take, audioData: take.id == Self.audioTakeID ? audio : nil)
         }
-        for word in Self.words {
-            try store.addWord(word)
+        for word in Self.words.dropLast() {
+            try store.addWord(word, at: now)
         }
+        try store.learnWord(
+            learnedWord.replacement.written, heard: learnedWord.replacement.spoken,
+            appBundleID: learnedWord.app.bundleID, appName: learnedWord.app.name,
+            at: learnedWord.at)
         try store.setReplacement(Self.typed, at: now)
         for learned in learned {
             try store.learnReplacement(
