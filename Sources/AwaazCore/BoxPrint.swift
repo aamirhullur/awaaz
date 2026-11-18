@@ -29,21 +29,47 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         self.domClasses = Array(Set(domClasses.filter { !$0.isEmpty })).sorted()
     }
 
-    /// Whether `other` is the same box: the same role, then the same DOM id, or names alike
-    /// enough, or, for boxes with no name, mostly the same DOM classes. A name that changes
-    /// with the page, such as Slack's "Message #accounts" and "Message #general", still
-    /// matches on the part that stays; classes an editor adds while it has focus (Tiptap's
-    /// ProseMirror-focused) do not stop a match.
+    /// How sure a match is, weakest first: the box's classes alone, its name, its DOM id.
+    public enum Likeness: Int, Sendable, Comparable {
+        case classes
+        case name
+        case id
+
+        public static func < (one: Likeness, other: Likeness) -> Bool {
+            one.rawValue < other.rawValue
+        }
+    }
+
+    /// How `other` is the same box, or nil when it is not: the same role, then the same DOM
+    /// id, or a placeholder or label alike enough, or mostly the same DOM classes. A name that
+    /// changes with the page, such as Slack's "Message #accounts" and "Message #general",
+    /// still matches on the part that stays; a name that changes outright, such as T3 Code's
+    /// suggested next prompt in the placeholder (2026-11-09), leaves the classes to decide.
+    /// Classes an editor adds while it has focus (Tiptap's ProseMirror-focused) do not stop a
+    /// match.
+    public func likeness(to other: BoxPrint) -> Likeness? {
+        guard role == other.role, subrole == other.subrole else { return nil }
+        if let domID, domID == other.domID { return .id }
+        if let placeholder, let theirs = other.placeholder, Self.alike(placeholder, theirs) {
+            return .name
+        }
+        if let label, let theirs = other.label, Self.alike(label, theirs) { return .name }
+        return Self.overlap(domClasses, other.domClasses) >= Self.classOverlap ? .classes : nil
+    }
+
+    /// Whether `other` is the same box, by any likeness.
     public func matches(_ other: BoxPrint) -> Bool {
-        guard role == other.role, subrole == other.subrole else { return false }
-        if let domID, domID == other.domID { return true }
-        if let placeholder, let theirs = other.placeholder {
-            return Self.alike(placeholder, theirs)
-        }
-        if let label, let theirs = other.label {
-            return Self.alike(label, theirs)
-        }
-        return Self.overlap(domClasses, other.domClasses) >= Self.classOverlap
+        likeness(to: other) != nil
+    }
+
+    /// The index of the one candidate most like this box: a box named alike wins over one that
+    /// only shares its classes, so a search field styled like the composer is not taken for it.
+    /// Nil when none is alike, or when two are alike at the best likeness.
+    public func closest(in candidates: [BoxPrint]) -> Int? {
+        let likenesses = candidates.map { likeness(to: $0) }
+        guard let best = likenesses.compactMap(\.self).max() else { return nil }
+        let at = likenesses.indices.filter { likenesses[$0] == best }
+        return at.count == 1 ? at[0] : nil
     }
 
     /// How much of two class lists must be shared, of all the classes in either.

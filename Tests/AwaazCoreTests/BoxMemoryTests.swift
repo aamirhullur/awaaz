@@ -12,10 +12,37 @@ import Testing
         #expect(composer.matches(composer))
     }
 
-    @Test func thePlaceholderDecidesBeforeTheClasses() {
+    @Test func aComposerShowingASuggestedPromptIsStillTheComposer() {
+        // T3 Code shows a suggested next prompt as the placeholder, and the thread's title in
+        // the label (2026-11-09): the box is the same, only its words changed.
+        var suggesting = composer
+        suggesting.placeholder = "draft the reply to Ciara"
+        suggesting.label = "Message Gmail Access Availability"
+        #expect(composer.matches(suggesting))
+    }
+
+    @Test func aBoxAlikeByNameWinsOverOneThatOnlySharesClasses() {
         var other = composer
         other.placeholder = "Search threads"
-        #expect(!composer.matches(other))
+        #expect(composer.closest(in: [other, composer]) == 1)
+    }
+
+    @Test func aRenamedBoxAloneIsFound() {
+        let search = BoxPrint(role: "AXComboBox", placeholder: "Search", domClasses: ["h-8.5"])
+        var renamed = composer
+        renamed.placeholder = "draft the reply to Ciara"
+        #expect(composer.closest(in: [search, renamed]) == 1)
+    }
+
+    @Test func twoBoxesAlikeAtTheBestRankAreNoAnswer() {
+        var renamed = composer
+        renamed.placeholder = "draft the reply to Ciara"
+        #expect(composer.closest(in: [composer, renamed, composer]) == nil)
+    }
+
+    @Test func noBoxAlikeIsNoAnswer() {
+        let search = BoxPrint(role: "AXTextArea", placeholder: "Search threads")
+        #expect(composer.closest(in: [search]) == nil)
     }
 
     @Test func aClassAddedWhileFocusedStillMatchesABoxWithNoName() {
@@ -88,6 +115,17 @@ import Testing
                 at: now)
         }
         #expect(memory.boxes[app]?.count == BoxMemory.perApp)
+    }
+
+    @Test func aBoxThatChangedItsPlaceholderCountsAsTheSameBox() {
+        let classes = ["tiptap", "ProseMirror", "composer-tiptap"]
+        var memory = BoxMemory()
+        for placeholder in ["Ask anything", "draft the reply", "run the tests again"] {
+            memory.record(
+                BoxPrint(role: "AXTextArea", placeholder: placeholder, domClasses: classes),
+                app: app, name: nil, at: now)
+        }
+        #expect(memory.boxes[app]?.map(\.pastes) == [3])
     }
 
     @Test func aBoxWithNothingToSayIsNotRecorded() {
