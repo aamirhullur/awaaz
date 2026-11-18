@@ -222,7 +222,13 @@ public struct DictionaryMatcher: Sendable {
     ) -> [Match] {
         guard !run.isAllNumbers else { return [] }
         var found: [Match] = []
-        for index in byForm[run.joined] ?? [] {
+        // A digit is also read as the word it says, so "5tran" and "5 tran" are spelled like
+        // fivetran: an exact spelling only, never a near miss.
+        var spelled = byForm[run.joined] ?? []
+        if run.spoken != run.joined {
+            spelled += (byForm[run.spoken] ?? []).filter { !spelled.contains($0) }
+        }
+        for index in spelled {
             let term = terms[index]
             let replacement = term.text(replacing: source, startsSentence: startsSentence)
             guard replacement != source else { continue }
@@ -486,6 +492,9 @@ public struct DictionaryMatcher: Sendable {
     private struct Word {
         /// Lowercase, letters and digits only, without a possessive "'s".
         let letters: String
+        /// `letters` with each run of digits written as the number it says: "fivetran" for
+        /// "5tran".
+        let spoken: String
         let isNumber: Bool
         let isCommon: Bool
         /// Ends in "'s", which the engine writes on the word it belongs to, and is no common
@@ -498,8 +507,37 @@ public struct DictionaryMatcher: Sendable {
             isPossessive = text.count > 3 && whole.hasSuffix("'s") && !CommonWords.contains(whole)
             let lowered = isPossessive ? String(whole.dropLast(2)) : whole
             letters = lowered.filter { $0.isLetter || $0.isNumber }
+            spoken = Self.spoken(letters)
             isNumber = lowered.allSatisfy(\.isNumber)
             isCommon = CommonWords.contains(lowered)
+        }
+
+        /// `letters` with each run of ASCII digits spelled out in English, letters only.
+        private static func spoken(_ letters: String) -> String {
+            guard letters.contains(where: { $0.isASCII && $0.isWholeNumber }) else {
+                return letters
+            }
+            let formatter = NumberFormatter()
+            formatter.locale = Locale(identifier: "en_US")
+            formatter.numberStyle = .spellOut
+            var result = ""
+            var digits = ""
+            func flush() {
+                guard !digits.isEmpty else { return }
+                let said = Int(digits).flatMap { formatter.string(from: NSNumber(value: $0)) }
+                result += said.map { $0.filter(\.isLetter) } ?? digits
+                digits = ""
+            }
+            for character in letters {
+                if character.isASCII, character.isWholeNumber {
+                    digits.append(character)
+                } else {
+                    flush()
+                    result.append(character)
+                }
+            }
+            flush()
+            return result
         }
     }
 
@@ -508,6 +546,8 @@ public struct DictionaryMatcher: Sendable {
         var count = 0
         /// The words run together without what separates them, letters and digits only.
         var joined = ""
+        /// `joined` with its digits written as words.
+        var spoken = ""
         var isAllCommon = true
         var isAllNumbers = true
         var hasNumber = false
@@ -518,6 +558,7 @@ public struct DictionaryMatcher: Sendable {
             count += 1
             isPossessive = word.isPossessive
             joined += word.letters
+            spoken += word.spoken
             isAllCommon = isAllCommon && word.isCommon
             isAllNumbers = isAllNumbers && word.isNumber
             hasNumber = hasNumber || word.isNumber
@@ -568,7 +609,11 @@ public struct DictionaryMatcher: Sendable {
         /// the engine capitalises a word it took for a name ("Avas"), which the person writes in
         /// lowercase.
         func text(replacing source: Substring, startsSentence: Bool = true) -> String {
-            guard adaptsCase, source.first?.isUppercase == true else { return text }
+            // A run that opens with a digit has no capital to follow, so the sentence decides.
+            let opensWithDigit = source.first?.isNumber == true && startsSentence
+            guard adaptsCase, source.first?.isUppercase == true || opensWithDigit else {
+                return text
+            }
             let letters = source.filter(\.isLetter)
             if letters.count > 1, letters.allSatisfy(\.isUppercase) { return text.uppercased() }
             guard startsSentence else { return text }
