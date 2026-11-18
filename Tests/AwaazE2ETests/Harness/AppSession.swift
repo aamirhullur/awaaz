@@ -99,6 +99,9 @@ final class AppSession {
         guard FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) else {
             throw E2EError("no app at \(bundle.path(percentEncoded: false)), run script/e2e.sh")
         }
+        if opensWindow, let app = SystemFocus.fullScreenApp {
+            try Test.cancel(Self.fullScreenSkip(app))
+        }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         configuration.activates = false
@@ -209,12 +212,21 @@ final class AppSession {
                 self.mainWindowNow
             }
         } catch  where Screenshot.hasWindowOffScreen(pid: pid) {
-            // Accessibility lists only the windows on the Space in front, so a full-screen app
-            // in front hides every window the run opens.
-            throw E2EError(
-                "the main window opened off screen, on another Space: leave full screen in the"
-                    + " app in front and run again")
+            // The person went full screen after the launch: the window sits on the desktop
+            // Space, where Accessibility cannot see it.
+            try Test.cancel(Self.fullScreenSkip(SystemFocus.fullScreenApp ?? "the app in front"))
         }
+    }
+
+    /// Why a window journey skips while a full-screen app is in front. It never leaves full
+    /// screen for the person and never puts its window on their full-screen Space: macOS shows
+    /// another app's window there only above the full-screen app (tried 2026-11-18).
+    static func fullScreenSkip(_ app: String) -> Comment {
+        Comment(
+            rawValue:
+                "skipped: \(app) is full screen, so the main window would open on another Space where"
+                + " Accessibility cannot see it; run window suites with no full-screen app in front"
+        )
     }
 
     /// The main window once it shows the Settings page.

@@ -90,6 +90,28 @@ nonisolated enum SystemFocus {
         guard AXUIElementGetPid(value as! AXUIElement, &pid) == .success else { return nil }
         return pid
     }
+
+    /// The name of the app in front when its focused window is full screen, nil otherwise.
+    /// Accessibility lists only the windows on the Space in front, and macOS shows another
+    /// app's window on a full-screen app's Space only above it, on the person's screen, so no
+    /// window journey can run then.
+    static var fullScreenApp: String? {
+        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        var window: AnyObject?
+        guard
+            AXUIElementCopyAttributeValue(
+                AXUIElementCreateApplication(front.processIdentifier),
+                kAXFocusedWindowAttribute as CFString, &window) == .success,
+            let window, CFGetTypeID(window) == AXUIElementGetTypeID()
+        else { return nil }
+        var value: AnyObject?
+        guard
+            AXUIElementCopyAttributeValue(
+                window as! AXUIElement, "AXFullScreen" as CFString, &value) == .success,
+            (value as? Bool) == true
+        else { return nil }
+        return front.localizedName ?? "the app in front"
+    }
 }
 
 /// Window screenshots through ScreenCaptureKit, of one window by its window server id: the
