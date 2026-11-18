@@ -153,6 +153,19 @@ enum Migrations {
                 table.add(column: "previousTimesReverted", .integer)
             }
         }
+        // Where each dictionary word came from, as a replacement has: a word a fix added was
+        // indistinguishable from one the person typed ("abaz", "5TRAN", 2026-11-16), so it sat
+        // in the dictionary unseen. Words saved before have none.
+        migrator.registerMigration("v11") { db in
+            try db.alter(table: "vocabulary_words") { table in
+                table.add(column: "origin", .text)
+                table.add(column: "heard", .text)
+                table.add(column: "createdAt", .double)
+                table.add(column: "appBundleID", .text)
+                table.add(column: "appName", .text)
+                table.add(column: "takeID", .text)
+            }
+        }
         return migrator
     }
 }

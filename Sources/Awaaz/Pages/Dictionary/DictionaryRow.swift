@@ -10,13 +10,13 @@ struct DictionaryRow: Identifiable, Hashable {
         let createdAt: Date?
         /// The app the fix that taught a learned row was made in.
         let appName: String?
-        /// How many times it changed a take's text.
-        let firedCount: Int
+        /// How many times it changed a take's text; nil for a word, which keeps no count.
+        let firedCount: Int?
     }
 
     let heard: String
     let written: String
-    /// Nil for a word, a snippet, and a row as edited.
+    /// Nil for a snippet, a row as edited, and a word saved before awaaz kept track.
     var history: History?
 
     /// A word that only needs to be known: a replacement whose two sides match.

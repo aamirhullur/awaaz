@@ -11,6 +11,8 @@ final class VocabularyModel {
     private(set) var vocabulary = Vocabulary()
     /// Every replacement with where it came from and how it has fared, for the Dictionary page.
     private(set) var records: [ReplacementRecord] = []
+    /// Every dictionary word with where it came from, for the Dictionary page.
+    private(set) var wordRecords: [WordRecord] = []
     /// What learning from fixes has done, for the Dictionary page's health line.
     private(set) var health = LearnHealth()
     /// The last store failure, shown under the editor.
@@ -67,6 +69,7 @@ final class VocabularyModel {
         guard let store else {
             vocabulary = Vocabulary()
             records = []
+            wordRecords = []
             health = LearnHealth()
             deriveRows()
             return
@@ -86,6 +89,18 @@ final class VocabularyModel {
 
     func removeWord(_ word: String) {
         change { try $0.removeWord(word) }
+    }
+
+    /// Undoes a word a fix added for `heard`, as the notice's Undo does: the second undo of the
+    /// same pair puts it on never learn.
+    func undoAddedWord(_ word: String, heard: String) {
+        change { try $0.undoAddedWord(word, heard: heard) }
+    }
+
+    /// Removes a word a fix added, as Remove on the Dictionary page does, and puts the pair it
+    /// was learned from on never learn.
+    func removeLearnedWord(_ word: String) {
+        change { try $0.removeLearnedWord(word) }
     }
 
     func setReplacement(spoken: String, written: String) {
@@ -119,8 +134,8 @@ final class VocabularyModel {
         change { try $0.removeNeverLearn(heard: pair.heard, written: pair.written) }
     }
 
-    /// Removes every learned replacement, a clean slate: none goes on never learn, so the same
-    /// fixes can teach them again, and the rules the person typed stay.
+    /// Removes every learned replacement and every word a fix added, a clean slate: none goes on
+    /// never learn, so the same fixes can teach them again, and what the person typed stays.
     func removeAllLearned() {
         change { try $0.removeLearnedReplacements() }
     }
@@ -143,6 +158,7 @@ final class VocabularyModel {
     private func read(_ store: TakeStore) throws {
         vocabulary = try store.vocabulary()
         records = try store.replacementRecords()
+        wordRecords = try store.wordRecords()
         health = try store.learnHealth()
         deriveRows()
     }
@@ -150,7 +166,8 @@ final class VocabularyModel {
     /// Works out the rows as stored, the strip and the counts from what was read, then the
     /// listing, and stores only what came out different.
     private func deriveRows() {
-        let replacements = DictionaryRows.replacements(from: vocabulary, records: records)
+        let replacements = DictionaryRows.replacements(
+            from: vocabulary, records: records, words: wordRecords)
         neverLearnPairs = DictionaryRows.neverLearn(from: vocabulary)
         keep(replacements, in: \.replacementRows)
         keep(DictionaryRows.snippets(from: vocabulary), in: \.snippetRows)

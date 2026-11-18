@@ -53,7 +53,7 @@ extension E2E {
                 #expect(try await app.text(.id("page.subtitle")) == "\(Self.allCount) words")
                 #expect(
                     try await app.text(.id("dictionary.learnStrip.counts"))
-                        == "3 learned from your fixes, 1 put back by you")
+                        == "4 learned from your fixes, 1 put back by you")
                 _ = try await app.element(.containing("flicker pro, written as Flickr Pro"))
             }
         }
@@ -68,7 +68,7 @@ extension E2E {
                     )
                         != nil
                 }
-                #expect(try await Self.tab(app, "learned") == "Learned, 2")
+                #expect(try await Self.tab(app, "learned") == "Learned, 3")
                 #expect(try await Self.tab(app, "all") == "All, \(Self.allCount - 1)")
             }
         }
@@ -77,13 +77,13 @@ extension E2E {
             try await withApp { app in
                 try await app.show(.dictionary)
                 #expect(try await Self.tab(app, "all") == "All, \(Self.allCount)")
-                #expect(try await Self.tab(app, "learned") == "Learned, 3")
+                #expect(try await Self.tab(app, "learned") == "Learned, 4")
                 #expect(try await Self.tab(app, "snippets") == "Snippets, 2")
                 #expect(try await Self.tab(app, "neverLearn") == "Never learn, 1")
                 #expect(Self.rows(app).count == Self.allCount)
 
                 try await app.press(.id("dictionary.tab.learned"))
-                try await Wait.until("three learned rows") { Self.rows(app).count == 3 }
+                try await Wait.until("four learned rows") { Self.rows(app).count == 4 }
                 #expect(try await app.element(.id("dictionary.tab.learned")).isSelected == true)
 
                 try await app.press(.id("dictionary.tab.snippets"))
@@ -254,6 +254,24 @@ extension E2E {
             }
         }
 
+        /// A word a fix added reads where it was learned, and removing it puts its pair on
+        /// Never learn, as a learned rule's does; a word the person typed reads Added by you.
+        @Test func aWordAFixAddedIsLearnedAndGoesOnNeverLearn() async throws {
+            try await withApp { app in
+                try await app.show(.dictionary)
+                let learned = try await Self.row(app, "word:SwiftUI")
+                #expect(learned.label?.contains("Learned in Notes") == true)
+                #expect(
+                    try await Self.row(app, "word:Parakeet").label?.contains("Added by you")
+                        == true)
+                try await learned.perform(named: "Remove and Never Learn")
+                try await app.waitGone(.id("dictionary.replacements.row.word:SwiftUI"))
+                try await Wait.until("two never learn pairs") {
+                    (try? E2E.Dictionary.tabNow(app, "neverLearn")) == "Never learn, 2"
+                }
+            }
+        }
+
         static func tabNow(_ app: AppSession, _ key: String) throws -> String {
             guard let text = app.mainWindowNow?.first(.id("dictionary.tab.\(key)"))?.label else {
                 throw E2EError("no \(key) tab")
@@ -270,7 +288,7 @@ extension E2E {
                 try await Wait.until("no learned rows") {
                     (try? Self.tabNow(app, "learned")) == "Learned, 0"
                 }
-                #expect(try await Self.tab(app, "all") == "All, \(Self.allCount - 3)")
+                #expect(try await Self.tab(app, "all") == "All, \(Self.allCount - 4)")
                 #expect(
                     try await app.element(.id("dictionary.removeAllLearned")).isEnabled == false)
             }
@@ -281,7 +299,7 @@ extension E2E {
                 try await app.show(.dictionary)
                 try await app.press(.id("dictionary.removeAllLearned"))
                 try await app.cancelSheet("dictionary.removeAllLearned.sheet")
-                #expect(try await Self.tab(app, "learned") == "Learned, 3")
+                #expect(try await Self.tab(app, "learned") == "Learned, 4")
             }
         }
 

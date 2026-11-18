@@ -86,6 +86,77 @@ import Testing
         }
     }
 
+    @Test func aWordAFixAddedKeepsWhereItCameFromAcrossAReopen() throws {
+        try withTemporaryDirectory { directory in
+            let custody = InMemoryKeyCustody()
+            do {
+                let store = try TakeStore(directory: directory, custody: custody)
+                #expect(
+                    try store.learnWord(
+                        "5TRAN", heard: "5 tran", appBundleID: "com.example.chat",
+                        appName: "Chat", takeID: Self.take, at: Self.day))
+                try store.addWord("aevon", at: Self.day)
+                // A word already there keeps its history.
+                #expect(try !store.learnWord("aevon", heard: "avvon", at: Self.day))
+            }
+            let reopened = try TakeStore(directory: directory, custody: custody)
+            #expect(
+                try reopened.wordRecords() == [
+                    WordRecord(
+                        word: "5TRAN", origin: .learned, heard: "5 tran", createdAt: Self.day,
+                        appBundleID: "com.example.chat", appName: "Chat", takeID: Self.take),
+                    WordRecord(word: "aevon", origin: .typed, createdAt: Self.day),
+                ])
+            #expect(try reopened.vocabulary().words == ["5TRAN", "aevon"])
+        }
+    }
+
+    @Test func aWordSavedBeforeWordsKeptHistoryHasNone() throws {
+        try withTemporaryDirectory { directory in
+            let custody = InMemoryKeyCustody()
+            let path = directory.appending(path: TakeStore.databaseName).path(
+                percentEncoded: false)
+            do {
+                let queue = try DatabaseQueue(
+                    path: path, configuration: TakeStore.configuration(key: custody.loadOrCreate()))
+                try Migrations.migrator.migrate(queue, upTo: "v10")
+                try queue.write { db in
+                    try db.execute(
+                        sql: "INSERT INTO vocabulary_words (word) VALUES (?)", arguments: ["abaz"])
+                }
+            }
+            let store = try TakeStore(directory: directory, custody: custody)
+            #expect(try store.wordRecords() == [WordRecord(word: "abaz")])
+        }
+    }
+
+    @Test func removingALearnedWordNeverLearnsItsPair() throws {
+        try withStore { store in
+            try store.learnWord("5TRAN", heard: "5 tran", at: Self.day)
+            try store.addWord("aevon")
+            try store.removeLearnedWord("5TRAN", at: Self.day)
+            try store.removeLearnedWord("aevon", at: Self.day)
+            #expect(try store.wordRecords().isEmpty)
+            #expect(
+                try store.neverLearnPairs() == [
+                    NeverLearnPair(
+                        heard: "5 tran", written: "5TRAN", reason: .removed, at: Self.day)
+                ])
+            #expect(try store.learnHealth().removed == 1)
+        }
+    }
+
+    @Test func removingEveryLearnedRuleTakesTheLearnedWordsToo() throws {
+        try withStore { store in
+            try store.learnWord("5TRAN", heard: "5 tran", at: Self.day)
+            try store.addWord("aevon")
+            try store.learnReplacement(Replacement(spoken: "versal", written: "vercel"))
+            #expect(try store.removeLearnedReplacements() == 2)
+            #expect(try store.vocabulary().words == ["aevon"])
+            #expect(try store.neverLearnPairs().isEmpty)
+        }
+    }
+
     @Test func learningNeverOverwritesATypedRuleInAnyCase() throws {
         try withStore { store in
             let typed = Replacement(spoken: "Edne", written: "Mount Edne")

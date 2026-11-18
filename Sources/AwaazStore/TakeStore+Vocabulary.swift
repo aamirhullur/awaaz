@@ -23,12 +23,71 @@ extension TakeStore {
         }
     }
 
-    /// Adds a dictionary word; one that is already there is left alone.
-    public func addWord(_ word: String) throws {
+    /// Adds a dictionary word the person typed; one that is already there is left alone.
+    public func addWord(_ word: String, at date: Date = .now) throws {
         try queue.write { db in
             try db.execute(
-                sql: "INSERT OR IGNORE INTO vocabulary_words (word) VALUES (?)",
+                sql: """
+                    INSERT OR IGNORE INTO vocabulary_words (word, origin, createdAt)
+                    VALUES (?, 'typed', ?)
+                    """,
+                arguments: [word, date.timeIntervalSinceReferenceDate])
+        }
+    }
+
+    /// Adds a dictionary word a fix in `takeID` wrote over `heard`, made in the app
+    /// `appBundleID` and `appName`; one that is already there is left alone. Returns whether
+    /// it was added.
+    @discardableResult
+    public func learnWord(
+        _ word: String, heard: String?, appBundleID: String? = nil, appName: String? = nil,
+        takeID: UUID? = nil, at date: Date = .now
+    ) throws -> Bool {
+        try queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO vocabulary_words
+                        (word, origin, heard, createdAt, appBundleID, appName, takeID)
+                    VALUES (?, 'learned', ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    word, heard, date.timeIntervalSinceReferenceDate, appBundleID, appName,
+                    takeID?.uuidString,
+                ])
+            return db.changesCount > 0
+        }
+    }
+
+    /// Every dictionary word with where it came from, sorted.
+    public func wordRecords() throws -> [WordRecord] {
+        try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM vocabulary_words ORDER BY word").map { row in
+                WordRecord(
+                    word: row["word"],
+                    origin: (row["origin"] as String?).flatMap(ReplacementOrigin.init),
+                    heard: row["heard"],
+                    createdAt: (row["createdAt"] as Double?).map(
+                        Date.init(timeIntervalSinceReferenceDate:)),
+                    appBundleID: row["appBundleID"], appName: row["appName"],
+                    takeID: (row["takeID"] as String?).flatMap(UUID.init(uuidString:)))
+            }
+        }
+    }
+
+    /// Removes a word a fix added, as Remove on the Dictionary page does, and puts the pair
+    /// it was learned from on never learn, so the same fix never adds it again. A word with
+    /// no learned pair is only removed.
+    public func removeLearnedWord(_ word: String, at date: Date = .now) throws {
+        try queue.write { db in
+            let heard = try String.fetchOne(
+                db,
+                sql: "SELECT heard FROM vocabulary_words WHERE word = ? AND origin = 'learned'",
                 arguments: [word])
+            try db.execute(sql: "DELETE FROM vocabulary_words WHERE word = ?", arguments: [word])
+            guard let heard else { return }
+            try Self.insertNeverLearn(
+                NeverLearnPair(heard: heard, written: word, reason: .removed, at: date), db)
+            try Self.count(.removed, at: date, db)
         }
     }
 
