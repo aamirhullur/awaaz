@@ -46,8 +46,8 @@ public struct LandingField: @unchecked Sendable {
 public protocol LandingFinding: Sendable {
     /// The text field at `point`, in Accessibility coordinates, in the app `pid`, or nil.
     func field(at point: CGPoint, in pid: pid_t) -> LandingField?
-    /// The one text field in the front window of `pid` that matches a print, trying `prints` in
-    /// order; nil when none matches, or when two fields match the same print.
+    /// The one text field in the front window of `pid` most like a print, trying `prints` in
+    /// order; nil when none is alike, or when two are alike at the best likeness.
     func field(matching prints: [BoxPrint], in pid: pid_t) -> LandingField?
     /// The print of the focused element, for remembering where a paste went.
     func focusedPrint() -> BoxPrint?
@@ -98,11 +98,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
     public func field(matching prints: [BoxPrint], in pid: pid_t) -> LandingField? {
         guard !prints.isEmpty else { return nil }
         let fields = textFields(inFrontWindowOf: pid)
-        for print in prints {
-            let matching = fields.filter { $0.print.matches(print) }
-            if matching.count == 1 { return matching[0] }
-        }
-        return nil
+        let found = fields.map(\.print)
+        return prints.lazy.compactMap { $0.closest(in: found) }.first.map { fields[$0] }
     }
 
     public func focusedPrint() -> BoxPrint? {
