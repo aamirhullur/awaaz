@@ -66,8 +66,13 @@ TIME_LIMITS = {"tests": 5 * 60, "thread": 15 * 60, "address": 15 * 60}
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
 
 
-def run(args, **kwargs):
-    return subprocess.run(args, cwd=ROOT, text=True, capture_output=True, **kwargs)
+def run(args, check=False, **kwargs):
+    result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, **kwargs)
+    if check and result.returncode:
+        # The error itself, which a CalledProcessError leaves out.
+        say(f"error: {' '.join(map(str, args))}: {result.stderr.strip()}")
+        result.check_returncode()
+    return result
 
 
 def say(text):
@@ -160,7 +165,9 @@ class Bundles:
     def __init__(self, scratch, flags):
         swift = Path(run(["xcrun", "--find", "swift"], check=True).stdout.strip())
         self.helper = swift.parent.parent / "libexec/swift/pm/swiftpm-testing-helper"
-        platform = Path(run(["xcrun", "--show-sdk-platform-path"], check=True).stdout.strip())
+        # The SDK named: the xcode-27 runner image of 2026-11-19 fails the lookup without one.
+        platform = Path(run(["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"],
+                            check=True).stdout.strip())
         self.env = dict(os.environ,
                         DYLD_FRAMEWORK_PATH=str(platform / "Developer/Library/Frameworks"),
                         DYLD_LIBRARY_PATH=str(platform / "Developer/usr/lib"),
