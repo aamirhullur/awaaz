@@ -11,6 +11,8 @@ struct OnboardingGrants: Equatable {
     var globeKey: GlobeKeyUsage?
     /// The speech model for the chosen language; nil until it has been read.
     var speech: SpeechAssetStatus?
+    /// Whether takes in the chosen language go to Apple's recognizer, which needs `speech`.
+    var hearsWithApple = true
 
     /// Whether the Globe key is out of the way: always for Right Option, at Do Nothing for Fn.
     var isGlobeKeyDone: Bool {

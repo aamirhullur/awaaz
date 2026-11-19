@@ -18,6 +18,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Awaaz no longer opens Something changed, or shows a missing setup in the menu, when only Apple's speech model is missing for a language Awaaz hears with its own English model. That model is asked for only where Apple's recognizer hears your takes.
 - A dictionary file name heard wrong in one part, such as cloud.md or clot.md for claude.md, is now written as the dictionary has it. Other file names, and the word cloud on its own, stay as heard.
 - A take with nothing focused lands in your usual box again when the box's grey hint text changed, such as T3 Code's composer showing a suggested next prompt; before, it went to the clipboard with click here to paste.
 - A dictionary word now catches the engine writing part of it as a digit: with fivetran in your dictionary, 5tran and 5 tran become fivetran. Before, fixing a word with a digit said it was saved to the dictionary, but the next takes still pasted the digit.

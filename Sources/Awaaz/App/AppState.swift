@@ -285,6 +285,9 @@ final class AppState {
             unified = loading
             watchEnglishModel(loading)
             englishDownload.loaded()
+            permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
+                permissions.locale, unified: true)
+            await refreshPermissions()
         }
     }
 
@@ -415,6 +418,8 @@ final class AppState {
         }
         permissions.locale = settings.locale ?? .current
         permissions.hotkey = settings.hotkey
+        permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
+            permissions.locale, unified: unified != nil)
     }
 
     /// Opens the store off the main actor, since the keychain can wait at login, then hands it out.

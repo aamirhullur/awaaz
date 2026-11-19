@@ -48,7 +48,8 @@ final class OnboardingModel {
         OnboardingGrants(
             microphone: flow.isSample || permissions.microphone == .granted,
             accessibility: flow.isSample || permissions.accessibility == .granted,
-            hotkey: hotkey, globeKey: permissions.globeKey, speech: permissions.speech)
+            hotkey: hotkey, globeKey: permissions.globeKey, speech: permissions.speech,
+            hearsWithApple: permissions.hearsWithApple)
     }
 
     var canContinue: Bool {
@@ -271,9 +272,11 @@ final class OnboardingModel {
     }
 
     /// Starts the download for the chosen language once, in the background; it carries on
-    /// through the later steps. A sample opening only shows the row.
+    /// through the later steps. A sample opening only shows the row, and Something changed
+    /// downloads only a model whose row it shows, so a failure never shows without the row.
     private func startSpeechDownload() {
-        guard !flow.isSample, !startedSpeechDownload, permissions.speech == .notInstalled
+        guard !flow.isSample, !startedSpeechDownload, permissions.speech == .notInstalled,
+            flow.mode == .firstLaunch || permissions.hearsWithApple
         else { return }
         startedSpeechDownload = true
         Task {

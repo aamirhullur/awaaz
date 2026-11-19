@@ -113,11 +113,14 @@ struct OnboardingFlow: Equatable {
     }
 
     /// The speech model row: always on the permissions step of the full flow, and in Something
-    /// changed while the model is missing, kept once shown, since nothing else leads to it.
+    /// changed while Apple's recognizer hears the language and its model is missing, kept once
+    /// shown, since nothing else leads to it.
     func showsSpeechRow(_ grants: OnboardingGrants) -> Bool {
         switch mode {
         case .firstLaunch: step == .permissions
-        case .somethingChanged: keepsSpeechRow || (grants.speech.map { $0 != .installed } ?? false)
+        case .somethingChanged:
+            keepsSpeechRow
+                || (grants.hearsWithApple && grants.speech.map { $0 != .installed } ?? false)
         }
     }
 

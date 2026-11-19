@@ -24,6 +24,9 @@ final class PermissionsModel {
     var locale: Locale = .current
     /// The push-to-talk key from Settings; AppState keeps it current.
     var hotkey: Settings.Hotkey = .fnGlobe
+    /// Whether takes in `locale` go to Apple's recognizer, which needs `speech`; AppState keeps it
+    /// current. False for English once Parakeet is in.
+    var hearsWithApple = true
 
     private let logger = Logger.app
 
@@ -41,8 +44,15 @@ final class PermissionsModel {
 
     /// Whether every row is done: the Done button, and the menu's status line.
     var allGranted: Bool {
-        microphone == .granted && accessibility == .granted && speech == .installed
+        microphone == .granted && accessibility == .granted
+            && Self.isSpeechDone(speech: speech, hearsWithApple: hearsWithApple)
             && Self.isGlobeKeyDone(hotkey: hotkey, globeKey: globeKey)
+    }
+
+    /// The speech model's share of `allGranted`: installed, or not needed because another
+    /// engine hears the language.
+    static func isSpeechDone(speech: SpeechAssetStatus?, hearsWithApple: Bool) -> Bool {
+        !hearsWithApple || speech == .installed
     }
 
     static func showsGlobeKey(hotkey: Settings.Hotkey) -> Bool {
