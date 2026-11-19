@@ -49,6 +49,10 @@ AGENTS.md asks for a design review of these sheets before a PR that changes how 
 
 `script/crashes.sh [--days <n>]` groups the crash reports of Awaaz and Awaaz Dev by cause: the exception and the app's first frames on the crashed thread, with counts, builds and dates. `--new` lists only causes not seen before and posts a notification for them, for a daily run.
 
+## Dictionary replay
+
+`script/dictionary-replay.py` shows every stored take that a change to the dictionary matcher or the rules writes differently. `export` decrypts the installed Awaaz's takes and dictionary into `~/Library/Caches/awaaz-replay`, outside the repo, and deletes the audio. `baseline` replays each take's raw text through the code as it is and saves the result. Run with no command after the change, and it prints each changed take with what was heard, what the baseline wrote and what the code writes now. It builds only the `DictionaryReplay` product (`script/dictionary-replay/main.swift`, AwaazCore and AwaazWriting) at background priority, never `swift test`, which builds the whole package whatever its filter: a rebuild after a matcher change takes about 20 s on one core, and 4,262 takes replay in under a second. Screen words are not stored with a take, so a rule that reads them cannot be replayed.
+
 ## Screen words
 
 `"dist/Awaaz Dev.app/Contents/MacOS/Awaaz Dev" --read-screen <seconds>` waits, so another app can be brought to the front, reads its front window as a take does, and prints how long the read took, how much text it found and the screen words it keeps. Add `--heard "<text>"` to print that text through the dictionary without and with the screen words, `--screen-out <file>` to save the text read, and `--screen-text <file>` to use a saved text instead of a window. `--replay <file> --screen-text <file>` runs a whole take with that text on screen. Awaaz Dev logs each take's before and after under the app category (`screen words changed`); Awaaz logs only how many words changed.
