@@ -18,6 +18,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A dictionary file name heard wrong in one part, such as cloud.md or clot.md for claude.md, is now written as the dictionary has it. Other file names, and the word cloud on its own, stay as heard.
 - A take with nothing focused lands in your usual box again when the box's grey hint text changed, such as T3 Code's composer showing a suggested next prompt; before, it went to the clipboard with click here to paste.
 - A dictionary word now catches the engine writing part of it as a digit: with fivetran in your dictionary, 5tran and 5 tran become fivetran. Before, fixing a word with a digit said it was saved to the dictionary, but the next takes still pasted the digit.
 - A word awaaz adds to your dictionary from one of your fixes can no longer slip in unseen. It is listed on the Dictionary page's Learned tab as Learned in the app you fixed it in, it keeps a line with Undo under its take, and when the same fix also corrected a dictionary word, the pill tells you about both. Removing such a word puts it on Never learn.

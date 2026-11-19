@@ -127,6 +127,53 @@ import Testing
         #expect(DictionaryMatcher(words: ["awaaz", "ayvon"]).correct(text) == expected)
     }
 
+    /// Parakeet's spellings of "claude.md" in real takes, 2026-11-18: the name misheard, the
+    /// ".md" kept.
+    @Test(
+        "a file name misheard in one part becomes the dictionary's file name",
+        arguments: [
+            ("update the cloud.md file", "update the claude.md file"),
+            ("open clot.md", "open claude.md"),
+            ("and clod.md too", "and claude.md too"),
+            ("Cloud.md first", "Claude.md first"),
+            ("is cloud.md's rule", "is claude.md's rule"),
+            // Other file names, separators and endings stay.
+            ("building.md", "building.md"), ("agents.md", "agents.md"),
+            ("longjobs.md", "longjobs.md"), ("cloud/md", "cloud/md"), ("cloud.mdx", "cloud.mdx"),
+            ("cloud.com", "cloud.com"), ("crowd.md", "crowd.md"),
+            // Spelled as the dictionary has it, in another case, it is what was meant.
+            ("see Claude.md", "see Claude.md"),
+            // Only a dictionary word written with the same punctuation is reached.
+            ("see/mux", "see/mux"), ("see.mux", "see.mux"),
+        ])
+    func gluedNames(text: String, expected: String) {
+        #expect(DictionaryMatcher(words: ["claude.md", "cmux"]).correct(text) == expected)
+    }
+
+    @Test(
+        "a file name needs one part spelled the same, and the rest to sound the same from the same letter, with as many beats",
+        arguments: [
+            "cloud.nodes",  // no part spelled the same
+            "kloud.md",  // another first letter
+            "collude.md",  // another number of beats
+            "www.cloud.md",  // more parts
+        ])
+    func gluedNeedsEvidence(text: String) {
+        #expect(DictionaryMatcher(words: ["claude.md", "claude.notes"]).correct(text) == text)
+    }
+
+    @Test("two glued dictionary words that sound alike never swap")
+    func gluedDictionaryWordsStay() {
+        let matcher = DictionaryMatcher(words: ["claude.md", "cloud.md"])
+        #expect(matcher.correct("cloud.md and claude.md") == "cloud.md and claude.md")
+    }
+
+    @Test("a misheard file name takes the dictionary's case")
+    func gluedNameCase() {
+        #expect(matcher.correct("edit cloud.md now") == "edit CLAUDE.md now")
+        #expect(matcher.correct("Cloud.md first") == "CLAUDE.md first")
+    }
+
     @Test(
         "a word that starts a line starts a sentence",
         arguments: [

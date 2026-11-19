@@ -16,6 +16,13 @@ import Foundation
 /// word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's"
 /// becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen.
 ///
+/// A word glued together by punctuation, as "claude.md" is, is matched only whole and only
+/// against a dictionary word glued by the same punctuation. It becomes that word when at least
+/// one part is spelled the same and every other part sounds the same, with as many beats and
+/// the same first letter: "cloud.md", "clot.md" and "clod.md" become "claude.md", and
+/// "crowd.md", "see/mux" and "building.md" stay. The punctuation and the part spelled the same
+/// are the evidence a common word alone ("cloud") is not.
+///
 /// Words found on screen when the take started (`ScreenWords`) count for that take only, and
 /// only as single words, apart from rejoining a split one ("open usage" for "openusage"). They,
 /// and the dictionary words on screen, may replace a single heard word that sounds the same, even
@@ -60,6 +67,8 @@ public struct DictionaryMatcher: Sendable {
     private let byFoldedSound: [String: [(term: Int, form: String)]]
     /// The dictionary words as written, which the text keeps wherever it already has them.
     private let written: Set<String>
+    /// The dictionary's words glued together by punctuation, as "claude.md" is.
+    private let gluedTerms: [Int]
 
     /// Creates a matcher for the dictionary `words`. A word without letters or digits is ignored.
     public init(words: [String]) {
@@ -114,6 +123,7 @@ public struct DictionaryMatcher: Sendable {
         self.bySound = bySound
         self.byFoldedSound = byFoldedSound
         written = Set(terms.map(\.text))
+        gluedTerms = dictionary.indices.filter { dictionary[$0].glued != nil }
     }
 
     /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`:
@@ -153,10 +163,7 @@ public struct DictionaryMatcher: Sendable {
         let protected = writtenRuns(words, in: tokens)
         // Words glued together by punctuation without a space, as in "claude.md", "executor.sh"
         // or "a/b", are one word to the reader: no run starts or ends inside one.
-        let glued = words.indices.dropLast().map { index in
-            let separator = tokens[words[index] + 1].text
-            return !Self.joins(separator) && !separator.contains(where: \.isWhitespace)
-        }
+        let glued = words.indices.dropLast().map { Self.glues(tokens[words[$0] + 1].text) }
         let compared = words.map { Word(tokens[$0].text) }
         var matches: [Match] = []
         for first in words.indices where first == 0 || !glued[first - 1] {
@@ -179,14 +186,11 @@ public struct DictionaryMatcher: Sendable {
                         $0.overlaps(range) && !(range.count > $0.count && range.contains($0))
                     })
                 else { continue }
-                // A line break is whitespace too, so it is looked for before the rest is skipped.
-                let before = text[..<start].last { $0.isNewline || !$0.isWhitespace }
-                let startsSentence = before.map { $0.isNewline || ".!?".contains($0) } ?? true
                 let source = text[start..<end]
                 let ending = run.isPossessive ? source.suffix(2) : ""
                 matches += self.matches(
                     for: run, source: source.dropLast(ending.count), range: range,
-                    startsSentence: startsSentence,
+                    startsSentence: Self.startsSentence(at: start, in: text),
                     followsName: Self.followsName(first, words: words, tokens: tokens)
                 ).map {
                     Match(
@@ -195,7 +199,69 @@ public struct DictionaryMatcher: Sendable {
                 }
             }
         }
+        var first = 0
+        for last in words.indices where last == glued.count || !glued[last] {
+            if last > first {
+                // A glued word the dictionary has as written stays, even where another glued
+                // dictionary word sounds like it: "cloud.md" and "claude.md" never swap.
+                if !protected.contains(first...last) {
+                    matches += gluedMatches(
+                        first...last, compared, words: words, tokens: tokens, in: text)
+                }
+            }
+            first = last + 1
+        }
         return splice(chosen(matches), into: tokens, words: words)
+    }
+
+    /// Whether the text at `start` begins a sentence. A line break is whitespace too, so it is
+    /// looked for before the rest is skipped.
+    private static func startsSentence(at start: String.Index, in text: String) -> Bool {
+        let before = text[..<start].last { $0.isNewline || !$0.isWhitespace }
+        return before.map { $0.isNewline || ".!?".contains($0) } ?? true
+    }
+
+    /// The glued dictionary words that may replace the words in `range`, glued together.
+    private func gluedMatches(
+        _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken],
+        in text: String
+    ) -> [Match] {
+        let parts = range.map { compared[$0].letters }
+        let separators = range.dropLast().map { String(tokens[words[$0] + 1].text) }
+        let whole = text[
+            tokens[words[range.lowerBound]].text
+                .startIndex..<tokens[words[range.upperBound]].text.endIndex]
+        let ending = compared[range.upperBound].isPossessive ? whole.suffix(2) : ""
+        let source = whole.dropLast(ending.count)
+        var found: [Match] = []
+        for index in gluedTerms {
+            let term = terms[index]
+            guard let glued = term.glued, glued.separators == separators,
+                glued.parts != parts, zip(glued.parts, parts).contains(where: { $0.0 == $0.1 }),
+                zip(glued.parts, parts).allSatisfy({ $0.0 == $0.1 || Self.soundsLike($0.1, $0.0) })
+            else { continue }
+            let replacement = term.text(
+                replacing: source,
+                startsSentence: Self.startsSentence(at: source.startIndex, in: text))
+            guard replacement != source else { continue }
+            let heard = parts.joined()
+            let distance =
+                Double(Self.editDistance(heard, term.forms[0]))
+                / Double(max(heard.count, term.forms[0].count))
+            found.append(
+                Match(
+                    term: index, range: range, replacement: replacement + ending, distance: distance
+                ))
+        }
+        return found
+    }
+
+    /// Whether the heard part of a glued word may stand for the dictionary's: letters only, the
+    /// same sound, beats and first letter. "clot" (KLT) is "claude" (KLT); "crowd" (KRT) is not.
+    private static func soundsLike(_ heard: String, _ part: String) -> Bool {
+        heard.count >= 3 && heard.allSatisfy(\.isLetter) && part.allSatisfy(\.isLetter)
+            && heard.first == part.first && PhoneticKey.of(heard) == PhoneticKey.of(part)
+            && syllables(heard) == syllables(part)
     }
 
     // MARK: Matching
@@ -466,6 +532,12 @@ public struct DictionaryMatcher: Sendable {
         return trimmed.isEmpty || trimmed == "-"
     }
 
+    /// Whether the separator between two words makes them one word to the reader, as the "." in
+    /// "claude.md" does: punctuation other than a hyphen, with no space.
+    private static func glues(_ separator: Substring) -> Bool {
+        !joins(separator) && !separator.contains(where: \.isWhitespace)
+    }
+
     /// The Levenshtein distance between `a` and `b`, in characters.
     static func editDistance(_ a: String, _ b: String) -> Int {
         let a = Array(a)
@@ -587,14 +659,25 @@ public struct DictionaryMatcher: Sendable {
         let isCommon: Bool
         /// An all-lowercase word, which follows the capital of a run at the start of a sentence.
         let adaptsCase: Bool
+        /// For a word glued together by punctuation without spaces, as "claude.md" is: its parts,
+        /// lowercase letters and digits, and what is between them. Nil for any other word.
+        let glued: (parts: [String], separators: [String])?
 
         /// Nil when `word` has no letters or digits.
         init?(_ word: String) {
             let text = word.trimmingCharacters(in: .whitespacesAndNewlines)
-            let words = TextToken.tokenize(text[...]).filter(\.isWord)
-            let written = words.map { $0.text.lowercased().filter { $0.isLetter || $0.isNumber } }
-                .joined()
+            let tokens = TextToken.tokenize(text[...])
+            let words = tokens.filter(\.isWord)
+            let parts = words.map { $0.text.lowercased().filter { $0.isLetter || $0.isNumber } }
+            let written = parts.joined()
             guard !written.isEmpty else { return nil }
+            let separators = tokens.filter { !$0.isWord }.map { String($0.text) }
+            glued =
+                words.count > 1 && tokens.first?.isWord == true && tokens.last?.isWord == true
+                    && separators.allSatisfy({
+                        DictionaryMatcher.glues($0[...])
+                    })
+                ? (parts, separators) : nil
             self.text = text
             wordCount = words.count
             forms = [written] + Self.sounded(written)
