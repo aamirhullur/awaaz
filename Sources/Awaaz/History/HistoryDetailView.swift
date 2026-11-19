@@ -156,6 +156,8 @@ struct HistoryDetailView: View {
             vocabulary.removeReplacement(spoken: spoken)
         case .removeWord(let word):
             vocabulary.removeWord(word)
+        case .undoAddedWord(let word, let heard):
+            vocabulary.undoAddedWord(word, heard: heard)
         }
     }
 

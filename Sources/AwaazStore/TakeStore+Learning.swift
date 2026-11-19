@@ -189,9 +189,10 @@ extension TakeStore {
         }
     }
 
-    /// Removes every learned rule and returns how many went: a clean slate, so none goes on
-    /// never learn and their undos are forgotten, and the same fixes can teach them again.
-    /// Rules the person typed, never learn and the pending fixes stay.
+    /// Removes every learned rule and every word a fix added, and returns how many went: a
+    /// clean slate, so none goes on never learn and their undos are forgotten, and the same
+    /// fixes can teach them again. What the person typed, never learn and the pending fixes
+    /// stay.
     @discardableResult
     public func removeLearnedReplacements() throws -> Int {
         try queue.write { db in
@@ -205,7 +206,16 @@ extension TakeStore {
                     arguments: [Replacement.key(spoken)])
             }
             try db.execute(sql: "DELETE FROM replacements WHERE origin = 'learned'")
-            return learned.count
+            let words = try Row.fetchAll(
+                db, sql: "SELECT heard FROM vocabulary_words WHERE origin = 'learned'")
+            for row in words {
+                guard let heard = row["heard"] as String? else { continue }
+                try db.execute(
+                    sql: "DELETE FROM learn_undos WHERE heard = ?",
+                    arguments: [Replacement.key(heard)])
+            }
+            try db.execute(sql: "DELETE FROM vocabulary_words WHERE origin = 'learned'")
+            return learned.count + words.count
         }
     }
 

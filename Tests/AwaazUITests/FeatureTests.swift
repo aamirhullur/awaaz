@@ -152,7 +152,7 @@ extension OffscreenUI {
         /// their own lists.
         @Test(arguments: [
             (DictionaryRows.Tab.all, "dictionary.replacements", 6),
-            (.learned, "dictionary.replacements", 3),
+            (.learned, "dictionary.replacements", 4),
             (.snippets, "dictionary.snippets", 2),
             (.neverLearn, "dictionary.neverLearn", 1),
         ])
@@ -195,7 +195,7 @@ extension OffscreenUI {
                     return id.hasPrefix("dictionary.replacements.row.") && !id.hasSuffix(".edit")
                         && !id.hasSuffix(".remove")
                 })
-                #expect(rows.count == 2)
+                #expect(rows.count == 3)
                 #expect(
                     try page.find(viewWithAccessibilityIdentifier: "dictionary.tab.learned")
                         .accessibilityLabel().string() == "Learned, \(rows.count)")
@@ -268,8 +268,8 @@ extension OffscreenUI {
             }
         }
 
-        /// The header's sort orders the rows: newest first by when a rule was added, the words,
-        /// which have no date, after them.
+        /// The header's sort orders the rows: newest first by when a row was added, any saved
+        /// before awaaz kept track, which have no date, after them.
         @Test func theSortOrdersTheReplacements() async throws {
             try await UIWorld.run { world in
                 let model = world.appState.vocabulary
@@ -281,7 +281,7 @@ extension OffscreenUI {
                             > ($1.history?.createdAt ?? .distantPast)
                     }
                 let undated = model.replacementRows.filter { $0.history?.createdAt == nil }
-                #expect(!dated.isEmpty && !undated.isEmpty)
+                #expect(!dated.isEmpty)
                 #expect(
                     Self.dictionaryRows(in: page)
                         == (dated + undated).map { "dictionary.replacements.row." + $0.id })

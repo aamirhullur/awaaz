@@ -101,6 +101,21 @@ final class FixLearning {
             }
         }
 
+        /// The notices it makes, in order: the rule in question, then the words added beside
+        /// it, so neither hides the other. A word added beside a rule in question once went
+        /// unsaid ("5TRAN", 2026-11-16). One notice when it has only one of them, or learned a
+        /// rule, which its added notice says.
+        var parts: [Queued] {
+            guard !learnedARule, !words.isEmpty,
+                takes.contains(where: { misfires[$0] != nil })
+            else { return [self] }
+            var asking = self
+            asking.added = [:]
+            var adding = self
+            adding.misfires = [:]
+            return [asking, adding]
+        }
+
         /// The words added in the order they were said, or else the first take's rule in
         /// question. Dictionary words alone never hide a rule in question.
         var subject: Subject? {
@@ -392,8 +407,8 @@ final class FixLearning {
             return
         }
         gathering[message] = nil
-        if gathered.subject != nil {
-            queue(gathered)
+        for part in gathered.parts where part.subject != nil {
+            queue(part)
         }
     }
 
@@ -476,7 +491,9 @@ final class FixLearning {
                     // Said in the pill with Undo, as a learned rule is: a word added unseen
                     // ("abaz", 2026-11-04) kept a mishearing in every take after it.
                     if words.insert(word).inserted {
-                        try store.addWord(word)
+                        try store.learnWord(
+                            word, heard: candidate.heard, appBundleID: result.bundleID,
+                            appName: result.appName, takeID: result.take)
                         changed = true
                         added.append(
                             LearnedChange(
@@ -485,8 +502,12 @@ final class FixLearning {
                                 typed: candidate.typed,
                                 putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
                     }
-                    if cause == .commonHeard, let heard = candidate.heard {
-                        try keep(.addedWord, spoken: heard, written: word)
+                    // The take's line keeps every added word, so one the notice never showed
+                    // ("5TRAN", 2026-11-16) can still be found and undone.
+                    if let heard = candidate.heard {
+                        try keep(
+                            cause == .commonHeard ? .addedWord : .addedDigitWord, spoken: heard,
+                            written: word)
                     }
                 case .reject(.commonHeard):
                     try keep(.everydayWords)
