@@ -11,7 +11,7 @@ History, dictionary, settings and grants carry over: same bundle id, same data f
 
 `AWAAZ_SKIP_SANITIZERS=1` skips the sanitized checks for an urgent fix, never the tests.
 
-`script/install-hooks.sh`, run once in the main checkout, adds a post-commit hook that verifies each commit on main in the background at low priority and logs to `~/Library/Logs/Awaaz/verify.log`, so a release usually finds everything verified.
+`script/install-hooks.sh`, run once in the main checkout, adds a post-commit hook that runs the tests on each commit on main in the background at low priority and logs to `~/Library/Logs/Awaaz/verify.log`. The sanitized builds run on this Mac only here, so a release builds and runs both for whatever changed since they last passed, which can take 20 minutes or more.
 
 ## After a crash
 

@@ -11,9 +11,9 @@ TARGET="/Applications/Awaaz.app"
 # Nothing ships that fails a test, or that Thread or Address Sanitizer finds a race or a memory
 # error in (2026-10-28: a main actor color resolved off the main thread crashed Awaaz twice).
 # script/verify.py keeps each target's result under a hash of what it reads, and the
-# post-commit hook (script/install-hooks.sh) verifies main in the background, so code that
-# already passed ships at once; only what changed since runs here. AWAAZ_SKIP_SANITIZERS=1
-# skips the sanitized checks for an urgent fix, never the tests.
+# post-commit hook (script/install-hooks.sh) runs the tests on main in the background, so only
+# what changed since runs here. The sanitized builds run on this Mac only here, so they can take
+# 20 minutes. AWAAZ_SKIP_SANITIZERS=1 skips them for an urgent fix, never the tests.
 if [ "${AWAAZ_SKIP_SANITIZERS:-0}" = "1" ]; then
   echo "warning: AWAAZ_SKIP_SANITIZERS=1, shipping without the sanitized checks" >&2
   "$ROOT_DIR/script/verify.py" tests

@@ -13,11 +13,14 @@ thread rendering, is split across processes, and is left out of the sanitized ru
 cost minutes and can find no race.
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
+                        [--skip TARGET]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
   --force       runs every target, cached or not.
   --dry-run     says which targets would run, and runs nothing.
+  --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
+                only the Mac that recorded them.
 """
 
 import argparse
@@ -244,7 +247,8 @@ def shards(tests, count):
 def verify(check, args, root_tree, targets, toolchain):
     config = CHECKS[check]
     tests = sorted(name for name, target in targets.items()
-                   if target["type"] == "test" and name not in SKIPPED[check])
+                   if target["type"] == "test" and name not in SKIPPED[check]
+                   and name not in args.skip)
     digests = {name: key(check, name, root_tree, targets, toolchain) for name in tests}
     pending = [name for name in tests if args.force or not passed(check, digests[name])]
     if not pending:
@@ -332,6 +336,7 @@ def main():
     parser.add_argument("--background", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     args = parser.parse_args()
     checks = args.checks or list(CHECKS)
@@ -361,6 +366,10 @@ def main():
     toolchain = str(developer) + (version.read_text() if version.exists() else "")
     root_tree = tree()
     targets = graph(root_tree)
+    unknown = [name for name in args.skip if name not in targets]
+    if unknown:
+        say(f"error: --skip names no target: {', '.join(unknown)}")
+        return 2
     ok = all([verify(check, args, root_tree, targets, toolchain) for check in checks])
     return 0 if ok else 1
 

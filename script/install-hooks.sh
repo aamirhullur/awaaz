@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Installs the post-commit hook that verifies main in the background: each commit on main, in
-# the main checkout, starts script/verify.py --background, which runs the tests and both
-# sanitizers at background priority, one run at a time, and keeps each target's result by
-# content. By the time script/release.sh ships, the code is usually verified already, and the
-# release only looks the results up. Commits on other branches and in worktrees start nothing.
-# Its log is ~/Library/Logs/Awaaz/verify.log. Safe to run again; it replaces only its own hook.
+# the main checkout, starts script/verify.py tests --background, which runs the tests at
+# background priority and keeps each target's result by content. The sanitizers run nightly in
+# CI (.github/workflows/sanitizers.yml) and in script/release.sh; three builds after every
+# commit kept the Mac busy for 20 minutes and more (2026-11-19). Commits on other branches and
+# in worktrees start nothing. Its log is ~/Library/Logs/Awaaz/verify.log. Safe to run again;
+# it replaces only its own hook.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +25,7 @@ $MARK
 [ "\$(git rev-parse --abbrev-ref HEAD)" = main ] || exit 0
 [ "\$(git rev-parse --show-toplevel)" = "$ROOT_DIR" ] || exit 0
 mkdir -p "\$HOME/Library/Logs/Awaaz"
-nohup "$ROOT_DIR/script/verify.py" --background >>"\$HOME/Library/Logs/Awaaz/verify.log" 2>&1 &
+nohup "$ROOT_DIR/script/verify.py" tests --background >>"\$HOME/Library/Logs/Awaaz/verify.log" 2>&1 &
 exit 0
 HOOK
 chmod +x "$HOOK"
