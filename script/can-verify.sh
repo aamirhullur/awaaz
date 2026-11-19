@@ -20,7 +20,7 @@ if [ -n "$reason" ]; then
   exit 0
 fi
 
-echo "Awaaz checks: script/verify.py runs here (tests and sanitizers)."
+echo "Awaaz checks: script/verify.py tests runs here; the sanitizers run nightly in CI and in script/release.sh."
 if [ -n "${SSH_CONNECTION:-}" ]; then
   echo "This is an SSH session: the app's window cannot be driven, so nothing can be proven live."
 else

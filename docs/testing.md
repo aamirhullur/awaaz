@@ -33,7 +33,13 @@ AGENTS.md asks for a design review of these sheets before a PR that changes how 
 - The test bundles run straight from the build, in parallel, and the UI suite is split across 4 processes. The sanitized checks leave out the UI and end to end suites.
 - A bundle that runs past 5 minutes, or 15 under a sanitizer, is stopped and fails the check, naming the tests that started and never ended.
 - Under a sanitizer, its reports fail the check, and so does a process that a signal ended, even when its tests passed. Timing failures there are reported, not counted.
-- `--dry-run` says what would run, `--force` runs everything, `--background` runs at background priority for the post-commit hook.
+- `--dry-run` says what would run, `--force` runs everything, `--skip <target>` leaves a test target out, `--background` runs at background priority for the post-commit hook, which runs `tests` alone.
+
+## CI
+
+`.github/workflows/ci.yml` runs on each PR and push to main once the repo is public, and by hand (`gh workflow run ci.yml --ref <branch>`) until then: the format check, then `script/verify.py tests --skip AwaazUITests`. The UI snapshots stay on the Mac that records their references: on the runner, text and images come out a pixel apart and nearly every one fails. It restores main's last build and verify.py's results from the cache, and `script/restore-mtimes.py` keeps a list in the build folder of each file's content hash and the time it was given: a file with the recorded content gets its recorded time back, any other file the time now, so only what changed compiles again and a changed file can never look unchanged. Only main and runs started by hand save to the cache. PRs that touch only Markdown or `docs/` skip it.
+
+`.github/workflows/sanitizers.yml` runs Thread Sanitizer over main each night once the repo is public, and by hand; a night with nothing new reruns nothing. While the repo is private, a one-minute Linux job each night checks the visibility and starts nothing else. Address Sanitizer runs only in `script/release.sh`, with Thread Sanitizer again for whatever changed since it last passed.
 
 ## End to end
 

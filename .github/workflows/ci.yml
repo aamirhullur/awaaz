@@ -3,35 +3,66 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    # Runs once the repo is public, where macOS minutes are free; a private repo pays ten
-    # times the Linux rate for them.
-    if: ${{ !github.event.repository.private }}
-    # Xcode 27 on macOS 27, in public preview: the package needs both to build and run.
+    # Free and unlimited once the repo is public. A private repo pays ten times the Linux rate
+    # for macOS minutes, so until then only a run started by hand goes.
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    # Xcode 27 on macOS 27: the package needs both to build and run.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Format
         run: |
           xcrun swift-format format --configuration .swift-format -i -r Sources Tests Package.swift
           git diff --exit-code
+      - name: Toolchain
+        id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      # The last build of main, and verify.py's record of which test targets passed on which
+      # inputs: a PR compiles only what it changed and runs only the targets it touched.
+      # v2: a build saved before script/restore-mtimes.py kept its manifest must never restore.
+      - name: Restore build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build-verify
+            ~/Library/Caches/awaaz-verify
+          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        run: script/restore-mtimes.py .build-verify/file-times.json
+      # The UI snapshots match only the Mac that recorded them: text and images come out a
+      # pixel apart on the runner, so they run on the Mac that records them (AGENTS.md).
       - name: Tests
-        run: script/verify.py tests --force
-      - name: Thread Sanitizer
-        run: script/verify.py thread --force
+        run: script/verify.py tests --skip AwaazUITests
+      # Only main and runs started by hand save, so PR builds never crowd main's out of the
+      # repo's 10 GB cache.
+      - name: Save build
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build-verify
+            ~/Library/Caches/awaaz-verify
+          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: verify-logs
-          path: |
-            .build-verify/verify-logs
-            .build-tsan/verify-logs
+          path: .build-verify/verify-logs
