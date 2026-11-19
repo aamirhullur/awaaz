@@ -65,6 +65,10 @@ let package = Package(
             swiftSettings: library + grdbQuiet
         ),
         .target(name: "AwaazWriting", dependencies: ["AwaazCore"], swiftSettings: library),
+        // script/dictionary-replay.py: every stored take's text through the dictionary and the rules.
+        .executableTarget(
+            name: "DictionaryReplay", dependencies: ["AwaazWriting"],
+            path: "script/dictionary-replay", swiftSettings: library),
         .target(
             name: "AwaazParakeet",
             dependencies: ["AwaazSpeech"],
