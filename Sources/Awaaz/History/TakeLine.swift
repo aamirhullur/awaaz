@@ -21,6 +21,8 @@ struct TakeLine: Equatable, Identifiable {
         case removeTyped(spoken: String)
         /// Remove a dictionary word the matcher wrote.
         case removeWord(String)
+        /// Undo a word a fix added for `heard`, as the notice's Undo does.
+        case undoAddedWord(String, heard: String)
     }
 
     let id: Int
@@ -122,6 +124,14 @@ struct TakeLine: Equatable, Identifiable {
             return (
                 "You changed this to \(outcome.typed). \(heard), so awaaz will not change it everywhere. \(written) is in your Dictionary as a word.",
                 always
+            )
+        case .addedDigitWord:
+            guard words.contains(written) else { return nil }
+            let undo = ("Undo", Action.undoAddedWord(written, heard: spoken))
+            if outcome.noticed { return ("\(written) is in your Dictionary as a word.", undo) }
+            return (
+                "You changed this to \(outcome.typed) after it was pasted. \(written) is in your Dictionary as a word.",
+                undo
             )
         case .everydayWords:
             return (

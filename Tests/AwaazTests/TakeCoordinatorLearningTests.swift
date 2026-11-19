@@ -425,6 +425,36 @@ import Testing
             #expect(rig.notice?.question == "Your dictionary wrote Aetme. Remove that rule?")
             #expect(rig.notice?.action == "Remove")
             #expect(rig.vocabulary.vocabulary.words == ["Postgres"])
+            // Then the word it added, which the question once hid (a digit word, 2026-11-16).
+            #expect(
+                await rig.clock.run {
+                    rig.notice?.changes == [
+                        PreviewNotice.Change(old: "post grass", new: "Postgres")
+                    ]
+                })
+            #expect(rig.notice?.caption == "Added to your dictionary")
+            #expect(rig.notice?.action == "Undo")
+        }
+    }
+
+    /// A fix with a digit adds the written word with where it came from, and keeps it on its
+    /// take, so it can be found and undone when no notice showed.
+    @Test func aWordAddedForADigitIsTracedToItsFix() async throws {
+        try await withRig(takes: ["we moved off of 5 trox last quarter for the sync"]) { rig in
+            try await speak(rig)
+            let take = try #require(rig.watcher?.watched.last?.take)
+            rig.watcher?.deliver(
+                try fixed(rig, to: "we moved off of 5TROX last quarter for the sync"))
+            #expect(await eventually { (try? rig.store.fixOutcomes(takes: [take]))?.count == 1 })
+            let outcome = try #require(try rig.store.fixOutcomes(takes: [take]).first)
+            #expect(outcome.kind == .addedDigitWord)
+            #expect(outcome.spoken == "5 trox")
+            #expect(outcome.written == "5TROX")
+            let record = try #require(try rig.store.wordRecords().first)
+            #expect(record.word == "5TROX")
+            #expect(record.origin == .learned)
+            #expect(record.heard == "5 trox")
+            #expect(record.takeID == take)
         }
     }
 

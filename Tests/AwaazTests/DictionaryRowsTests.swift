@@ -306,6 +306,36 @@ import Testing
         #expect(Self.source(DictionaryRow(heard: "GRDB", written: "GRDB")) == nil)
     }
 
+    /// A word a fix added looked exactly like one the person typed, so "abaz" and "5TROX" sat
+    /// in the dictionary unseen (2026-11-16).
+    @Test func aWordAFixAddedSaysSoAndListsAsLearned() throws {
+        let rows = DictionaryRows.replacements(
+            from: Vocabulary(words: ["5TROX", "abaz", "aevon"]),
+            words: [
+                WordRecord(
+                    word: "5TROX", origin: .learned, heard: "5 trox", createdAt: Self.now,
+                    appName: "Tern Pad"),
+                WordRecord(word: "abaz"),
+                WordRecord(word: "aevon", origin: .typed, createdAt: Self.now),
+            ])
+        #expect(rows.map(\.heard) == ["5TROX", "abaz", "aevon"])
+        let fromFix = try #require(Self.source(rows[0]))
+        #expect(fromFix.hasPrefix("Learned in Tern Pad, today "))
+        // A word saved before awaaz kept track stays blank.
+        #expect(Self.source(rows[1]) == nil)
+        #expect(Self.source(rows[2])?.hasPrefix("Added by you, today ") == true)
+        #expect(rows.filter(DictionaryRows.Tab.learned.includes).map(\.heard) == ["5TROX"])
+        // A word keeps no count of the takes it changed.
+        #expect(rows.map(DictionaryRows.fired) == [nil, nil, nil])
+        // Removing it puts its pair on Never learn; a typed word is only removed.
+        #expect(
+            try DictionaryRows.replacementEdits(from: rows[0], to: nil, among: rows)
+                == [.removeLearnedWord("5TROX"), .removeLearned(spoken: "5TROX")])
+        #expect(
+            try DictionaryRows.replacementEdits(from: rows[2], to: nil, among: rows)
+                == [.removeWord("aevon"), .removeReplacement(spoken: "aevon")])
+    }
+
     @Test func firedCountsOneTakeInTheSingular() {
         let once = DictionaryRow(
             heard: "Etme", written: "Aetme",

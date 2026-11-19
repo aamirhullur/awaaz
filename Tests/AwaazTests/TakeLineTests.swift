@@ -93,6 +93,32 @@ import Testing
         #expect(lines(text, outcomes: [word]).isEmpty)
     }
 
+    /// A word added for a digit kept no line, so when its notice never showed it was added
+    /// without a trace ("5TROX", 2026-11-16).
+    @Test func aWordAddedForADigitSaysSoWithUndo() {
+        let text = "So I changed 5 trox to 5 trox"
+        let word = outcome(
+            .addedDigitWord, pasted: "5 trox", typed: "5TROX", spoken: "5 trox",
+            written: "5TROX", range: 13..<19)
+        #expect(
+            lines(text, outcomes: [word], words: ["5TROX"]) == [
+                TakeLine(
+                    id: 0,
+                    text:
+                        "You changed this to 5TROX after it was pasted. 5TROX is in your Dictionary as a word.",
+                    actionTitle: "Undo", action: .undoAddedWord("5TROX", heard: "5 trox"),
+                    underlines: [NSRange(location: 13, length: 6)])
+            ])
+        // The notice said it: the short line, Undo kept. The word removed since: no line.
+        var noticed = word
+        noticed.noticed = true
+        #expect(
+            lines(text, outcomes: [noticed], words: ["5TROX"]).map(\.text) == [
+                "5TROX is in your Dictionary as a word."
+            ])
+        #expect(lines(text, outcomes: [word]).isEmpty)
+    }
+
     @Test func everydayWordsOnBothSidesLearnNothingAndSaySo() {
         let text = "Clear the cash before you deploy."
         let both = outcome(.everydayWords, pasted: "cash", typed: "cache", range: 10..<14)
