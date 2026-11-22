@@ -196,7 +196,7 @@ A password field: nothing is pasted or copied.
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.land(in:))
 
-Looks for a field in the app in front with nothing focused: the one under the pointer, then the app's usual box. A field counts once the app's focus is seen in an editable element after asking it to move.
+Looks for a field in the app in front with nothing focused: the one under the pointer, then the app's usual box. A field counts once the app's focus is seen in an editable element after asking it to move: read at once, again each time the app says its focus changed, and a last time at the deadline, four landing settles after the request, for a web view that moves its focus a few frames later without saying so. It once slept and read the focus up to four times on real time (#39).
 
 ### D33. Landing lookups run off the main thread
 
@@ -1505,3 +1505,9 @@ Where the caret is now does not change the answer: if it has not moved the text 
 Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
 
 selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable. Any failed check touches nothing.
+
+### D251. Focus changes heard for one landing
+
+Where: `Sources/AwaazInsert/FocusChanges.swift` (FocusChanges)
+
+The app's focused-element changes, heard by an observer added to the main run loop before the focus request, so a change that comes before the wait starts is kept. The callback holds its sink unretained: the watch keeps the sink, the stream's end keeps the watch until it stops on the main actor, and the callback runs only on the main run loop, so none comes after the stop.
