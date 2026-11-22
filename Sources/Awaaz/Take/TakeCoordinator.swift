@@ -1419,25 +1419,51 @@ final class TakeCoordinator {
                 continue
             }
             if field.isSecure { return .secure }
+            let changes = landing.focusChanges(in: front.pid)
             guard landing.focus(field) else {
                 logger.notice(
                     "landing: \(way.caption, privacy: .public): the app refused the focus request")
                 continue
             }
-            var now: FocusSnapshot?
-            for _ in 0..<Self.landingChecks {
-                try? await Task.sleep(for: landingSettle)
-                now = focus.snapshot()
-                if let now, now.pid == front.pid, now.isEditable {
-                    logger.info("landed with nothing focused: \(way.caption, privacy: .public)")
-                    return .landed(way, now)
-                }
+            if let now = await editableFocus(in: front.pid, hearing: changes) {
+                logger.info("landed with nothing focused: \(way.caption, privacy: .public)")
+                return .landed(way, now)
             }
             logger.notice(
-                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(now?.role ?? "nothing", privacy: .public)"
+                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(self.focus.snapshot()?.role ?? "nothing", privacy: .public)"
             )
         }
         return .nothing
+    }
+
+    // ADR 0005 D32
+    private func editableFocus(
+        in pid: pid_t, hearing changes: AsyncStream<Void>
+    ) async -> FocusSnapshot? {
+        let editable = { [focus] () -> FocusSnapshot? in
+            guard let now = focus.snapshot(), now.pid == pid, now.isEditable else { return nil }
+            return now
+        }
+        let deadline = landingSettle * Self.landingChecks
+        let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        wake.yield()
+        return await withDiscardingTaskGroup { group in
+            group.addTask {
+                for await _ in changes { wake.yield() }
+            }
+            group.addTask { [clock] in
+                try? await clock.sleep(for: deadline)
+                wake.finish()
+            }
+            for await _ in wakes {
+                if let now = editable() {
+                    group.cancelAll()
+                    return now
+                }
+            }
+            group.cancelAll()
+            return editable()
+        }
     }
 
     private func rememberBox(in front: FrontApp?) {
