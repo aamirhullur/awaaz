@@ -3,31 +3,24 @@ import SwiftUI
 
 @testable import Awaaz
 
-/// Where the named elements of one render sit, read from their `layoutProbe`s after layout, in
-/// the render's points with the origin at the top left: the card and what is drawn on it. A
-/// name with a dot is a child of the name before it: `done.esc` is the esc keycap inside Done.
+// ADR 0013 D257
 nonisolated struct DrawnLayout: Equatable {
-    /// One named element and its frame.
     struct Element: Equatable {
         let name: String
         let frame: CGRect
 
-        /// The element this one is drawn inside by design, from its name.
         var parent: String? {
             name.lastIndex(of: ".").map { String(name[..<$0]) }
         }
 
-        /// Whether `other` is this element's parent, or its parent's parent.
         func isInside(_ other: Element) -> Bool {
             name.hasPrefix(other.name + ".")
         }
     }
 
-    /// The element named `card`, the surface everything else is drawn on.
     let card: CGRect
     let elements: [Element]
 
-    /// The layout of `marks`, or nil when no element is named `card`.
     init?(_ marks: [Element]) {
         guard let card = marks.first(where: { $0.name == "card" }) else { return nil }
         self.card = card.frame
@@ -35,10 +28,7 @@ nonisolated struct DrawnLayout: Equatable {
     }
 }
 
-/// What a drawn layout must hold: no two elements touch, a child stays inside its parent, and
-/// every element keeps clear of the card's edge.
 nonisolated struct LayoutRules {
-    /// Two elements that are meant to sit on each other, named in either order.
     struct Pair: Hashable {
         let names: Set<String>
 
@@ -47,29 +37,21 @@ nonisolated struct LayoutRules {
         }
     }
 
-    /// The thickest overlap that does not count, for two frames that meet in the half point
-    /// antialiasing blurs. The 2 pt countdown bar that ran under Done (2026-11-12) is well past it.
+    // ADR 0013 D258
     static let overlapAllowance: CGFloat = 0.5
 
-    /// Floating point noise in a laid out frame; the containment and clearance rules hold to it.
+    // ADR 0013 D259
     static let noise: CGFloat = 0.01
 
-    /// The least room between an element and the card's edge. The sides are the card's own
-    /// padding, `Brand.Panel.paddingHorizontal`. Top and bottom are 4 pt: the tallest element
-    /// in the caption row, Done at 22 pt in the 32 pt row, leaves 5, and anything taller or
-    /// lower than that reads as resting on the edge.
+    // ADR 0013 D260
     var edge = EdgeInsets(
         top: 4, leading: Brand.Panel.paddingHorizontal, bottom: 4,
         trailing: Brand.Panel.paddingHorizontal)
 
-    /// Elements that sit across the card's edge by design, kept out of the edge check.
     var overhanging: Set<String> = []
 
-    /// Pairs that are meant to stack, kept out of the overlap check. A child and its parent never
-    /// need listing here.
     var stacked: Set<Pair> = []
 
-    /// Each way `layout` breaks the rules, in words that name what touched what and where.
     func problems(in layout: DrawnLayout) -> [String] {
         let elements = layout.elements
         var found: [String] = []
@@ -122,7 +104,6 @@ nonisolated struct LayoutRules {
         return found
     }
 
-    /// A rect as x, y, width and height in points, to a tenth.
     static func points(_ rect: CGRect) -> String {
         "(x \(points(rect.minX)), y \(points(rect.minY)), w \(points(rect.width)), "
             + "h \(points(rect.height)))"
@@ -134,8 +115,6 @@ nonisolated struct LayoutRules {
 }
 
 extension Offscreen {
-    /// The named elements `view` draws, laid out as `host` lays it out, or nil when it names no
-    /// card.
     static func drawnLayout<V: View>(
         _ view: V, size: Size, appearance: Appearance
     )
@@ -156,7 +135,6 @@ extension Offscreen {
     }
 }
 
-/// The marks the last layout reported.
 @MainActor
 private final class SeenMarks {
     var elements: [DrawnLayout.Element] = []

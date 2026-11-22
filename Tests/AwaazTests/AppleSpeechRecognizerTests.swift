@@ -5,11 +5,7 @@ import Foundation
 import Synchronization
 import Testing
 
-/// Live checks against the installed speech model, skipped where it is not installed. A short
-/// tap of the hotkey once hung the app for good: the analyzer's results never end when it was
-/// fed nothing, so `finish` is raced against a deadline here instead of awaited. The deadline
-/// tells a hang from a slow finish, so it is long: a passing finish returns long before it, and
-/// a loaded Mac or a sanitizer run can take many seconds over the model's real work.
+// ADR 0002 D131
 @Suite(.serialized) struct AppleSpeechRecognizerTests {
     static let locale = Locale(identifier: "en-US")
 
@@ -19,12 +15,10 @@ import Testing
         func get() -> String? { value.withLock { $0 } }
     }
 
-    /// The model is installed on the Mac; a test is skipped, visibly, where it is not.
     static func modelInstalled() async -> Bool {
         await SpeechAssets.status(locale: locale) == .installed
     }
 
-    /// The text `finish` returns within `seconds`, "threw" if it threw, nil if it never returned.
     private func finish(
         _ recognizer: AppleSpeechRecognizer, within seconds: Double
     ) async

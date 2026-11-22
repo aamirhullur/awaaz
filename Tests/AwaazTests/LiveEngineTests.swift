@@ -24,8 +24,7 @@ import Testing
         #expect(try await heard(by: router, in: "en_US") == "apple")
     }
 
-    /// A take refused while Unified's models load is refused, not handed to Apple: Apple hears
-    /// English differently, and the app says the model is preparing instead.
+    // ADR 0002 D134
     @Test func aRefusedEnglishTakeIsNotHandedToApple() async throws {
         let apple = FakeRecognizer(takes: ["apple"])
         let router = RoutedRecognizer(

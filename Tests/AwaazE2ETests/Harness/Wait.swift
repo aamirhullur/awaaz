@@ -1,12 +1,10 @@
 import Foundation
 
-/// Waits on a condition by polling it, never on a fixed sleep: the app answers through
-/// Accessibility and the window server, which give no event to wait for from outside.
+// ADR 0013 D175
 enum Wait {
-    /// The poll interval: short, so a test runs about as fast as the app does.
+    // ADR 0013 D176
     static let poll: Duration = .milliseconds(50)
 
-    /// Returns once `condition` holds, or throws after `timeout`.
     static func until(
         _ what: @autoclosure () -> String, timeout: Duration = .seconds(5),
         _ condition: () throws -> Bool
@@ -22,7 +20,6 @@ enum Wait {
         }
     }
 
-    /// Returns the first value `produce` gives, or throws after `timeout`.
     static func value<T>(
         _ what: @autoclosure () -> String, timeout: Duration = .seconds(5),
         _ produce: () throws -> T?

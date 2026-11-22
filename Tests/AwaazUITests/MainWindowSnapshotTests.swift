@@ -5,8 +5,6 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The main window, sidebar and page, for every page and the states that change a page
-    /// most, at the size it opens at and the smallest it allows, in light and dark.
     @MainActor
     @Suite("Main window snapshots")
     struct MainWindowSnapshots {
@@ -17,8 +15,7 @@ extension OffscreenUI {
             }
         }
 
-        /// Today in Awaaz Dev and in Awaaz, at the size the window opens at: DEV beside the
-        /// wordmark in Dev only. The other references render unbundled, which draws as Awaaz.
+        // ADR 0013 D289
         @Test(arguments: [AppFlavor.dev, .prod])
         func todayFlavor(flavor: AppFlavor) async throws {
             try await UIWorld.run { world in
@@ -30,7 +27,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The first launch: no takes, no words.
         @Test func todayEmpty() async throws {
             try await UIWorld.run(seeded: false) { world in
                 world.appState.page = .today
@@ -38,7 +34,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Paste again on today's take that did not land left it on the clipboard.
         @Test func todayPasteAgainCaption() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .today
@@ -49,7 +44,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Takes as the page opens: the journal with no take open.
         @Test func takes() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .takes
@@ -57,8 +51,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Takes with three takes selected, two of them neighbours: the selection joins and
-        /// the bar of commands shows.
         @Test func takesSeveralSelected() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .takes
@@ -68,7 +60,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Takes with a take selected, open in its card.
         @Test func takesSelected() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .takes
@@ -77,8 +68,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Takes on Did not land, with the take that did not land selected and Paste again's
-        /// caption for a password field under it.
         @Test func takesDidNotLand() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .takes
@@ -100,7 +89,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Apps on the TextEdit profile the fixture added, at each level.
         @Test(arguments: AppProfile.RewriteLevel.allCases)
         func apps(level: AppProfile.RewriteLevel) async throws {
             try await UIWorld.run { world in
@@ -114,7 +102,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Apps on the built-in Default, which covers every other app.
         @Test func appsDefault() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .apps

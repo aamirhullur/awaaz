@@ -4,7 +4,6 @@ import Testing
 @testable import AwaazWriting
 
 @Suite struct ShaperTests {
-    /// The bake-off vocabulary as replacement rules, plus a few edge-case rules.
     private let shaper = Shaper(
         replacements: [
             Replacement(spoken: "see mux", written: "cmux"),

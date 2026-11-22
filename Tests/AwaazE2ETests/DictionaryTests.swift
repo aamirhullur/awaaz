@@ -7,21 +7,19 @@ import Testing
 
 extension E2E {
     @Suite @MainActor struct Dictionary {
-        /// The fixture's All tab: four replacements (one typed, three learned) and two words.
+        // ADR 0013 D110
         static let allCount = 6
 
         static func tab(_ app: AppSession, _ key: String) async throws -> String {
             try await app.text(.id("dictionary.tab.\(key)"))
         }
 
-        /// The rows of the list `list` (`replacements`, `snippets`, `neverLearn`) now, top to
-        /// bottom, by their labels: "heard, written as written. source".
+        // ADR 0013 D111
         static func rows(_ app: AppSession, _ list: String = "replacements") -> [String] {
             app.elements(AXQuery.idPrefix("dictionary.\(list).row.").with(role: "AXButton"))
                 .compactMap(\.label)
         }
 
-        /// The row of `list` whose key is `key`, such as `replacement:awaz` or `word:Parakeet`.
         static func row(
             _ app: AppSession, _ key: String, in list: String = "replacements"
         )
@@ -30,18 +28,14 @@ extension E2E {
             try await app.element(.id("dictionary.\(list).row.\(key)"))
         }
 
-        /// Confirms the confirmation sheet `sheet` (an AwaazConfirmSheet) with its destructive
-        /// button, `<sheet>.confirm`.
         static func confirm(_ app: AppSession, _ sheet: String) async throws {
             try await app.confirmSheet(sheet, button: "\(sheet).confirm")
         }
 
-        /// The search field in the page header.
         static func searchField(_ app: AppSession) async throws -> AXElement {
             try await app.element(.id("dictionary.search"), in: try await app.mainWindow())
         }
 
-        /// Opens Add a word and returns its sheet.
         static func openAddWord(_ app: AppSession) async throws -> AXElement {
             try await app.press(.id("dictionary.addWord"))
             return try await app.sheet("dictionary.addWord.sheet")
@@ -115,8 +109,7 @@ extension E2E {
             }
         }
 
-        /// A word to simply know: Written as alone, which reads Any spelling. Return is the
-        /// sheet's primary button, pressed through Accessibility.
+        // ADR 0013 D112
         @Test func addAWordThroughTheSheet() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -161,7 +154,6 @@ extension E2E {
             }
         }
 
-        /// A heard side another row has: the sheet says so and Add stays off.
         @Test func aTakenHeardSideIsRefused() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -178,7 +170,7 @@ extension E2E {
             }
         }
 
-        /// Escape is the sheet's Cancel button, pressed through Accessibility.
+        // ADR 0013 D113
         @Test func cancellingTheSheetAddsNothing() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -254,8 +246,7 @@ extension E2E {
             }
         }
 
-        /// A word a fix added reads where it was learned, and removing it puts its pair on
-        /// Never learn, as a learned rule's does; a word the person typed reads Added by you.
+        // ADR 0009 D101
         @Test func aWordAFixAddedIsLearnedAndGoesOnNeverLearn() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -303,9 +294,6 @@ extension E2E {
             }
         }
 
-        // MARK: Keys
-
-        /// Return on the sheet, as a key: adds the word. Possibly flaky; see `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func returnAddsFromTheSheet() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -323,8 +311,6 @@ extension E2E {
             }
         }
 
-        /// Escape on the sheet, as a key: closes it and adds nothing. Possibly flaky; see
-        /// `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func escapeClosesTheSheet() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -338,8 +324,6 @@ extension E2E {
             }
         }
 
-        /// Tab in Add a word moves from Heard to Written as. Possibly flaky; see
-        /// `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func tabMovesFromHeardToWritten() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -355,8 +339,6 @@ extension E2E {
             }
         }
 
-        /// The arrow keys move the selection through the card list and Return edits the
-        /// selected row. Possibly flaky; see `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func arrowsSelectARowAndReturnEditsIt() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)

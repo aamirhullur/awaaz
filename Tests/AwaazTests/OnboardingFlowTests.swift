@@ -134,7 +134,7 @@ import Testing
         #expect(
             !OnboardingFlow.isNewTake(
                 baseline: old, newestID: nil, newestStartedAt: nil, arrivedAt: arrived))
-        // The store opening late and listing an older take is not a landing.
+        // ADR 0011 D339
         #expect(
             !OnboardingFlow.isNewTake(
                 baseline: nil, newestID: new, newestStartedAt: arrived.addingTimeInterval(-60),
@@ -202,8 +202,6 @@ import Testing
         #expect(!OnboardingFlow(mode: .somethingChanged).showsProgress)
     }
 
-    // MARK: Something changed
-
     @Test("Something changed is the permissions step alone, with no Back, Skip or progress")
     func somethingChangedChrome() {
         var flow = OnboardingFlow(mode: .somethingChanged, step: .done)
@@ -265,8 +263,6 @@ import Testing
         grants.speech = .installed
         #expect(flow.showsSpeechRow(grants))
     }
-
-    // MARK: Starting
 
     @Test("a showing starts from the launch argument, then the defaults flag")
     func start() {

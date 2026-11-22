@@ -5,9 +5,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// Every sheet on its own, at its own width and the height it asks for, in light and dark:
-    /// a sheet is presented by a window, which an offscreen render has none of, so each is
-    /// rendered as the page would present it.
+    // ADR 0013 D297
     @MainActor
     @Suite("Sheet snapshots")
     struct SheetSnapshots {
@@ -26,7 +24,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Heard is the typed replacement's, so the sheet says it is taken and Add stays off.
         @Test func addWordTaken() async throws {
             try await UIWorld.run { world in
                 var draft = DictionaryDraft(kind: .replacement)
@@ -55,7 +52,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Add an app from the Apps page header, TextEdit marked as having a profile.
         @Test func addApp() async throws {
             try await UIWorld.run { _ in
                 let sheet = AppChooserSheet(
@@ -67,7 +63,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Add an app to a profile, the apps it lists already marked Added.
         @Test func addAppToProfile() async throws {
             try await UIWorld.run { _ in
                 let sheet = AppChooserSheet(
@@ -116,7 +111,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Keep takes for, switched to a shorter window that would delete takes.
         @Test func keepTakesConfirm() async throws {
             try await UIWorld.run { _ in
                 let sheet = AwaazConfirmSheet(
@@ -126,7 +120,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Keep takes for, switched to Don't keep.
         @Test func keepTakesDontKeepConfirm() async throws {
             try await UIWorld.run { _ in
                 let sheet = AwaazConfirmSheet(

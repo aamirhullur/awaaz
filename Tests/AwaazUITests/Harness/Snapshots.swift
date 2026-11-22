@@ -5,16 +5,9 @@ import Testing
 
 @testable import Awaaz
 
-/// Compares offscreen renders with the PNGs under `__Snapshots__`, one per test, name and
-/// appearance, at 1x. A missing reference is written and the test fails once, so a new screen is
-/// looked at before it is kept. To rewrite every reference after a deliberate change, run
-/// `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and review what git shows
-/// changed with `script/snapshot-review.sh`, which also shows a change under the tolerance.
-/// A pixel may drift a little (antialiasing, a font revision); a moved or recoloured element
-/// fails.
+// ADR 0013 D276
 @MainActor
 enum Snapshots {
-    /// The window sizes a page is checked at: the size it opens at and the smallest it allows.
     enum WindowSize: String, CaseIterable, Sendable {
         case standard
         case minimum
@@ -27,12 +20,9 @@ enum Snapshots {
         }
     }
 
-    /// The share of pixels that must match, and how close a pixel must be to match.
     static let precision: Float = 0.995
     static let perceptualPrecision: Float = 0.98
 
-    /// Renders `view` in light and dark at `size` and compares each with its reference,
-    /// `<test>.<name>-<appearance>.png`.
     static func assertScreens<V: View>(
         _ view: @autoclosure () -> V, size: Offscreen.Size, named name: String,
         appearances: [Offscreen.Appearance] = Offscreen.Appearance.allCases,
@@ -49,9 +39,7 @@ enum Snapshots {
         }
     }
 
-    /// The main window around the page `appState.page` names, at both sizes in both
-    /// appearances; `prepare` runs before each render, for state a page takes once on its
-    /// way in, such as the profile the Apps page opens on.
+    // ADR 0013 D277
     static func assertWindow(
         _ world: UIWorld, named name: String, prepare: () -> Void = {},
         fileID: StaticString = #fileID,

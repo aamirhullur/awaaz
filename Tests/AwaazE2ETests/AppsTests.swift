@@ -133,9 +133,7 @@ extension E2E {
             }
         }
 
-        /// Picks `bundleID` in the app chooser `prefix` (`apps.addApp` or
-        /// `apps.profileApps.addApp`): the name into its search field, a press on the app's row,
-        /// then Add. Choose Other..., which opens the system's file panel, is never pressed.
+        // ADR 0013 D109
         static func choose(
             _ app: AppSession, _ prefix: String, search name: String, bundleID: String
         ) async throws {
@@ -147,7 +145,6 @@ extension E2E {
             try await app.confirmSheet("\(prefix).sheet", button: "\(prefix).confirm")
         }
 
-        /// Adds Calculator through the Add an app sheet: search, pick its row, Add.
         @Test func addAnApp() async throws {
             try await withApp { app in
                 try await app.show(.apps)
@@ -181,8 +178,6 @@ extension E2E {
             }
         }
 
-        /// Adds Calculator to the TextEdit profile through its own chooser, then removes it
-        /// with the row's Remove.
         @Test func addAndRemoveAnAppOfAProfile() async throws {
             try await withApp { app in
                 try await app.show(.apps)
@@ -222,10 +217,6 @@ extension E2E {
             }
         }
 
-        // MARK: Keys
-
-        /// The arrow keys move the selection through the profile list. Possibly flaky; see
-        /// `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func arrowsMoveThroughTheProfileList() async throws {
             try await withApp { app in
                 try await app.show(.apps)
@@ -240,8 +231,6 @@ extension E2E {
             }
         }
 
-        /// The arrow keys in the chooser's search field move the selection through its rows.
-        /// Possibly flaky; see `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func arrowsMoveThroughTheAppChooser() async throws {
             try await withApp { app in
                 try await app.show(.apps)
@@ -257,8 +246,6 @@ extension E2E {
             }
         }
 
-        /// The arrow keys move the selection through a profile's apps. Possibly flaky; see
-        /// `.keysToProcess`.
         @Test(.tags(.keysToProcess)) func arrowsMoveThroughAProfilesApps() async throws {
             try await withApp { app in
                 try await app.show(.apps)

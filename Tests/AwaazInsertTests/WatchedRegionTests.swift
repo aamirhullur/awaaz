@@ -43,7 +43,6 @@ import Testing
     }
 
     @Test func deletingTheLastWordThenTypingKeepsTheTypingInside() {
-        // "talk to Edne" at 0..<12: Edne backspaced from the end, Aedne typed.
         var region = WatchedRegion(range: 0..<12)
         for location in (8..<12).reversed() {
             #expect(region.apply(edit(location, removing: 1)) == .inside)
@@ -66,7 +65,7 @@ import Testing
     }
 
     @Test func aReplacementReachingTheEndKeepsTheTypingThatFollowsInside() {
-        // The last word selected and typed over: its first letter replaces it, the rest follow.
+        // ADR 0009 D104
         var region = WatchedRegion(range: 0..<12)
         #expect(region.apply(edit(8, removing: 4, inserting: 1)) == .inside)
         #expect(region.apply(edit(9, inserting: 1)) == .inside)

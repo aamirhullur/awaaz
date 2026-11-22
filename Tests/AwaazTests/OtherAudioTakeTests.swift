@@ -7,9 +7,7 @@ import Testing
 
 @testable import Awaaz
 
-/// With other audio muted (the default), a press over playing audio mutes it, the take skips
-/// the ready microphone's audio from before the press (that audio is the video), and the audio
-/// comes back once the take's capture ends, on a release or an Escape alike.
+// ADR 0003 D153
 @Suite struct OtherAudioTakeTests {
     struct Rig {
         let coordinator: TakeCoordinator
@@ -58,12 +56,10 @@ import Testing
             Rig(
                 coordinator: coordinator, capture: capture, recognizer: recognizer,
                 otherAudio: fakeOtherAudio, store: store))
-        // A test may end once the audio is unmuted, with its take still being written and
-        // stored; it waits that out, so the take never outlives it.
+        // ADR 0013 D234
         #expect(await eventually { !coordinator.hasTakeInFlight })
     }
 
-    /// Presses, waits for the recognizer to hear the tone, and returns with the key still held.
     private func press(_ rig: Rig) async {
         let fed = rig.recognizer.fed
         rig.coordinator.hotkeyEvent(.down)
@@ -136,7 +132,7 @@ import Testing
         }
     }
 
-    /// Turning muting on asks for the grant then, not at the next press.
+    // ADR 0003 D154
     @Test func turningMutingOnAsksForTheGrantAtOnce() async throws {
         try await withRig(mutes: false) { rig in
             #expect(rig.otherAudio.prepared == 0)

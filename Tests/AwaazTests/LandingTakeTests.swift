@@ -8,8 +8,7 @@ import Testing
 
 @testable import Awaaz
 
-/// Smart landing: with nothing focused at release, a take lands under the pointer, in the
-/// app's usual box, or waits for a click; a password field gets nothing.
+// ADR 0005 D185
 @MainActor
 @Suite(.serialized) struct LandingTakeTests {
     struct Rig {
@@ -25,12 +24,10 @@ import Testing
         let ownWindow: OwnWindowCover
     }
 
-    /// Whether awaaz's own window is under the pointer, as a test sets it.
     final class OwnWindowCover {
         var covers = false
     }
 
-    /// Where the rig's pointer is.
     static let pointer = CGPoint(x: 120, y: 340)
 
     static let app = FrontApp(pid: 42, bundleID: "com.t3tools.t3code", name: "T3 Code")
@@ -57,7 +54,6 @@ import Testing
         let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
         let focus = MovableFocus()
         let landing = FakeLanding()
-        // A focus request moves the app's focus into the field, as an app that takes it does.
         landing.onFocus = { [focus] field in
             focus.now = FocusSnapshot(
                 pid: field.pid, role: field.print.role, isEditable: true,
@@ -99,7 +95,6 @@ import Testing
                 ownWindow: ownWindow))
     }
 
-    /// Says one take and waits until it is stored, the `count`th.
     private func take(_ rig: Rig, count: Int = 1) async {
         let fed = rig.recognizer.fed
         rig.coordinator.hotkeyEvent(.down)
@@ -108,8 +103,7 @@ import Testing
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
     }
 
-    /// The key went down with Notes in front and came up in another app's field: the receipt
-    /// is that app's, or undo refuses in the app that holds the text.
+    // ADR 0005 D186
     @Test func theReceiptNamesTheAppInFrontAtThePaste() async throws {
         try await withRig { rig in
             rig.focus.now = FocusSnapshot(
@@ -134,8 +128,7 @@ import Testing
         }
     }
 
-    /// The field is looked up at the one point read on the main thread, the point the own
-    /// window check was asked about.
+    // ADR 0005 D187
     @Test func thePointerIsReadOnceAndLookedUpThere() async throws {
         try await withRig { rig in
             rig.landing.pointed = Self.field
@@ -144,9 +137,7 @@ import Testing
         }
     }
 
-    /// Over awaaz's own window the hit test would be answered in this process, off the main
-    /// thread, and trap (2026-10-28): it is never made, and the take carries on as if nothing
-    /// were under the pointer.
+    // ADR 0005 D188
     @Test func aPointerOnAwaazsOwnWindowIsNeverHitTested() async throws {
         try await withRig { rig in
             rig.ownWindow.covers = true
@@ -158,7 +149,6 @@ import Testing
         }
     }
 
-    /// A click on awaaz's own window drops nothing and is never hit tested.
     @Test func aClickOnAwaazsOwnWindowDropsNothing() async throws {
         try await withRig { rig in
             await take(rig)
@@ -184,9 +174,7 @@ import Testing
         }
     }
 
-    /// With nothing focused, a copy the pasteboard refused ends the take on a failure, with
-    /// what was copied before put back: no pill says Cmd-V for text that is not there, and
-    /// nothing is carried to a click.
+    // ADR 0005 D189
     @Test(arguments: [false, true])
     func aRejectedCopyEndsTheTakeOnAFailure(carries: Bool) async throws {
         var settings = AwaazCore.Settings(
@@ -266,7 +254,6 @@ import Testing
             #expect(rig.preview.phase == .carrying)
             #expect(rig.events.isListening)
             #expect(rig.outline.isShowing)
-            // A click on nothing that takes text keeps carrying.
             rig.events.click()
             try await Task.sleep(for: .milliseconds(20))
             #expect(rig.pastes.strokes == 0)
@@ -283,7 +270,7 @@ import Testing
         }
     }
 
-    /// A click on a title bar or plain text brings back an earlier focus; nothing drops there.
+    // ADR 0005 D190
     @Test func aClickOffEveryFieldDropsNothingIntoTheOldFocus() async throws {
         try await withRig { rig in
             await take(rig)
@@ -308,8 +295,7 @@ import Testing
         }
     }
 
-    /// Electron moves the focus a moment after the click: the drop waits for it rather than
-    /// looking once and giving up.
+    // ADR 0005 D191
     @Test func aClickWhoseFocusArrivesLateStillDrops() async throws {
         try await withRig { rig in
             await take(rig)
@@ -321,8 +307,7 @@ import Testing
         }
     }
 
-    /// A second click while the first is still being checked is the one a person makes when
-    /// the first seemed to do nothing; it is kept, not thrown away.
+    // ADR 0005 D192
     @Test func aClickWhileTheLastIsCheckedIsKept() async throws {
         try await withRig { rig in
             await take(rig)
@@ -337,8 +322,7 @@ import Testing
         }
     }
 
-    /// The words are on the clipboard while carried: a paste by hand ends the carry, so a later
-    /// click cannot paste them a second time.
+    // ADR 0005 D193
     @Test func aPasteByHandEndsTheCarry() async throws {
         try await withRig { rig in
             await take(rig)
@@ -353,7 +337,6 @@ import Testing
         }
     }
 
-    /// A click that finds no text box says so, and the take stays carried.
     @Test func aMissSaysSoAndKeepsCarrying() async throws {
         try await withRig { rig in
             await take(rig)
@@ -370,7 +353,6 @@ import Testing
         }
     }
 
-    /// The card's Done ends the carry as Escape does, the words kept on the clipboard.
     @Test func doneLeavesTheTakeOnTheClipboard() async throws {
         try await withRig { rig in
             await take(rig)
@@ -382,9 +364,7 @@ import Testing
         }
     }
 
-    /// The real card window, off every screen with a pointer the test moves, while a take is
-    /// carried: on the card it stands aside and lets clicks through, on Done it takes them, and
-    /// a click on Done, sent to the window as AppKit would, ends the carry with the words kept.
+    // ADR 0005 D194
     @Test func theCardStandsAsideAndItsDoneEndsTheCarry() async throws {
         try await withRig { rig in
             let panel = PreviewPanel(model: rig.preview)
@@ -394,8 +374,6 @@ import Testing
             var pointer = CGPoint(x: -60_000, y: -60_000)
             panel.pointer = { pointer }
             await take(rig)
-            // The card in the window's content, centred at the bottom above the shadow margin,
-            // reported from the top left. Done is inside it once the show has settled.
             @MainActor func cardFrame() -> CGRect {
                 let size = rig.preview.contentSize
                 return CGRect(
@@ -409,7 +387,6 @@ import Testing
                 })
             #expect(NSScreen.screens.allSatisfy { !$0.frame.intersects(panel.frame) })
             let done = rig.preview.carryDoneFrame
-            // The content is the whole borderless window, reported from its top left.
             @MainActor func onScreen(_ point: CGPoint) -> CGPoint {
                 CGPoint(x: panel.frame.minX + point.x, y: panel.frame.maxY - point.y)
             }
@@ -436,9 +413,7 @@ import Testing
         }
     }
 
-    /// A click into a box, then one on a title bar while the first is still being checked:
-    /// the second is the person's last word, so the first must not paste when its check comes
-    /// back yes.
+    // ADR 0005 D195
     @Test func aCheckOvertakenByANewerClickDoesNotPaste() async throws {
         try await withRig { rig in
             await take(rig)
@@ -455,9 +430,7 @@ import Testing
         }
     }
 
-    /// A take said while a click is still being checked replaces the carry with both takes'
-    /// words; the old check coming back yes must not paste the old words alone, nor end the new
-    /// carry.
+    // ADR 0005 D196
     @Test func aCheckFromAReplacedCarryDoesNotPaste() async throws {
         try await withRig { rig in
             await take(rig)
@@ -598,7 +571,7 @@ import Testing
     }
 }
 
-/// Boxes in a browser are remembered per site, so Slack in Arc is not ChatGPT in Arc.
+// ADR 0005 D197
 @MainActor
 @Suite struct BrowserBoxTests {
     @Test func aSiteNameDropsItsWwwAndApp() {
@@ -621,8 +594,7 @@ import Testing
     }
 }
 
-/// Remembered boxes live in the encrypted store, and an earlier build's plain preferences move
-/// into it once and are cleared.
+// ADR 0005 D198
 @MainActor
 @Suite struct BoxStorageTests {
     @Test func boxesMoveOutOfPreferencesIntoTheStore() throws {

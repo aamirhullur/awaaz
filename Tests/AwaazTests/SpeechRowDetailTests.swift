@@ -3,7 +3,6 @@ import Testing
 
 @testable import Awaaz
 
-/// The speech model row's detail matches what the row offers.
 @Suite struct SpeechRowDetailTests {
     @Test func aFailedDownloadNoLongerSaysItIsDownloading() {
         let detail = OnboardingModel.speechRowDetail(.notInstalled, failed: true)

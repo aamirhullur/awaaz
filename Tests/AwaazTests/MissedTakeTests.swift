@@ -21,8 +21,6 @@ import Testing
             mode: mode, appBundleID: "com.apple.Notes", appName: appName, receipt: receipt)
     }
 
-    // MARK: The rule
-
     @Test func aTakeWithoutAReceiptDidNotLand() {
         #expect(MissedTake.didNotLand(Self.record()))
         #expect(HistoryRow(Self.record()).didNotLand)
@@ -58,8 +56,6 @@ import Testing
         #expect(MissedTake.count(in: rows, on: dayBefore, calendar: calendar) == 1)
     }
 
-    // MARK: Paste again's outcome
-
     @Test func onlyAMissedPasteLeavesACaption() {
         #expect(PasteAgainOutcome.pasted.caption == nil)
         #expect(
@@ -77,8 +73,6 @@ import Testing
             PasteAgainOutcome.refused.pill == .error(PreviewPhase.passwordFieldCaption))
         #expect(PasteAgainOutcome.failed("no").pill == nil)
     }
-
-    // MARK: The history model
 
     func withHistory(_ body: (HistoryModel, TakeStore) async throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -141,7 +135,7 @@ import Testing
             #expect(history.missedTodayCount == 0)
             #expect(history.pasteAgainNote == nil)
             #expect(history.pastingAgain == nil)
-            // The chip in force stays, at 0, so the person sees the list emptied.
+            // ADR 0011 D338
             #expect(history.chips.last == HistoryChip(filter: .missed, count: 0))
         }
     }
@@ -159,8 +153,6 @@ import Testing
             #expect(history.rows.first?.didNotLand == true)
         }
     }
-
-    // MARK: The coordinator
 
     struct Rig {
         let coordinator: TakeCoordinator
@@ -185,7 +177,7 @@ import Testing
         let focusReturn = FakeFocusReturn(returns: returnsFocus)
         var parts = TakeCoordinator.Parts()
         parts.quietLanding()
-        // Never the Mac's own audio: muting is on by default.
+        // ADR 0013 D233
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = FakeCapture()
         let recognizer = FakeRecognizer(live: "hello world")
@@ -260,8 +252,7 @@ import Testing
         }
     }
 
-    /// A press while the focus was coming back: the copy still happens, the pill stays the
-    /// new take's.
+    // ADR 0001 D61
     @Test func aTakeStartedWhileTheFocusReturnedKeepsThePill() async throws {
         try await withRig { rig in
             let take = Self.record()
@@ -270,19 +261,16 @@ import Testing
             let outcome = await rig.coordinator.pasteAgain(take: take.id)
             #expect(outcome == .copied(focusReturned: true))
             #expect(rig.pastes.texts == ["Hello, world."])
-            // The new take's own pill: armed, or listening once its hold has passed.
             #expect([.armed, .listening].contains(rig.preview.phase))
             rig.coordinator.hotkeyEvent(.escape)
         }
     }
 
-    /// What the person had copied before a take, plain text with no markers.
     static let copiedBefore = PasteboardContents(items: [
         [PasteboardContents.stringType: Data("what was copied before".utf8)]
     ])
 
-    /// A paste the pasteboard refused leaves what was on it, put back by the paster, alone:
-    /// no copy clears it again and nothing says the text was copied.
+    // ADR 0005 D199
     @Test func aRejectedPasteAgainSaysItFailedAndCopiesNothing() async throws {
         try await withRig { rig in
             let take = Self.record()
@@ -299,8 +287,7 @@ import Testing
         }
     }
 
-    /// Without the focus back, a copy the pasteboard refused says so and leaves what was copied
-    /// before on the clipboard.
+    // ADR 0005 D200
     @Test func aRejectedPasteAgainCopySaysItFailed() async throws {
         try await withRig(returnsFocus: false) { rig in
             let take = Self.record()
@@ -315,8 +302,7 @@ import Testing
         }
     }
 
-    /// Copy Last Take is an ordinary copy, through the paster, so a refused one puts back what
-    /// was copied before and says it could not copy instead of Copied.
+    // ADR 0005 D201
     @Test func copyLastTakeCopiesAndARefusedOneSaysSo() async throws {
         try await withRig { rig in
             try rig.store.save(Self.record(), audioData: nil)
@@ -338,8 +324,7 @@ import Testing
         }
     }
 
-    /// A take whose paste the pasteboard refused ends on a failure, not on Copied: the clipboard
-    /// holds what it held before, not the take.
+    // ADR 0005 D202
     @Test func aRejectedPasteEndsTheTakeOnAFailure() async throws {
         try await withRig { rig in
             let before = Self.copiedBefore
@@ -365,11 +350,10 @@ import Testing
     }
 }
 
-/// A focus return that answers `returns` and counts how often it was asked.
 final class FakeFocusReturn: FocusReturning {
     private let returns: Bool
     private let count = Mutex(0)
-    /// Runs while the focus is on its way back, as a hotkey press in that wait would.
+    // ADR 0005 D203
     var meanwhile: () -> Void = {}
 
     init(returns: Bool) {
@@ -385,7 +369,6 @@ final class FakeFocusReturn: FocusReturning {
     }
 }
 
-/// The focus on a password field in pid 42.
 struct SecureFocus: FocusReading {
     func snapshot() -> FocusSnapshot? {
         FocusSnapshot(pid: 42, role: "AXTextField", isEditable: true, isSecure: true, caret: 0)

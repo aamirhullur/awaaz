@@ -69,7 +69,7 @@ import Testing
 }
 
 @Suite struct E2EFixtureTests {
-    /// A Tuesday afternoon, so the week holds today and yesterday but not three days ago.
+    // ADR 0013 D228
     let now: Date
     let calendar: Calendar
     let fixture: E2EFixture
@@ -139,8 +139,7 @@ import Testing
     }
 
     @Test func freshDefaultsSkipTheFirstLaunchWindow() throws {
-        // A path names a suite in the temporary folder: a plain name left an empty plist in
-        // ~/Library/Preferences for every test, removePersistentDomain or not.
+        // ADR 0013 D107
         let name = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }

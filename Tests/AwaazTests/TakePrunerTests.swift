@@ -5,13 +5,10 @@ import Testing
 
 @testable import Awaaz
 
-/// Keep takes for applied: what a prune deletes, what Don't keep leaves, and that a take in
-/// flight holds every prune off. The clock is frozen, so no wait is scheduled.
+// ADR 0007 D73
 @Suite struct TakePrunerTests {
     static let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// Runs `body` with a pruner over a fresh store holding takes 40, 10 and 2 days old and one
-    /// from a minute ago, oldest first.
     func withPruner(
         _ body: (TakePruner, TakeStore, [TakeRecord]) async throws -> Void
     ) async throws {
@@ -35,7 +32,6 @@ import Testing
         }
     }
 
-    /// The stored takes' ids, newest first; empty when the store cannot be read.
     func ids(in store: TakeStore) -> [UUID] {
         (try? store.takes(limit: 10).map(\.id)) ?? []
     }
@@ -58,7 +54,6 @@ import Testing
         }
     }
 
-    /// Pending fixes older than the learner counts go with a prune, whatever the setting.
     @Test(arguments: [TakeRetention.forever, .sevenDays])
     func aPruneDropsThePendingFixesTooOldToCount(retention: TakeRetention) async throws {
         try await withPruner { pruner, store, _ in

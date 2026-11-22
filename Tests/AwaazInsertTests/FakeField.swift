@@ -4,8 +4,7 @@ import Synchronization
 
 @testable import AwaazInsert
 
-/// A text field in memory, edited by UTF-16 offsets the way Accessibility counts them. Every edit
-/// leaves the caret after the inserted text, as typing does.
+// ADR 0013 D199
 final class FakeField: WatchableField, Sendable {
     struct State {
         var units: [UInt16]
@@ -44,7 +43,6 @@ final class FakeField: WatchableField, Sendable {
         state.withLock { change(&$0) }
     }
 
-    /// Replaces `range` with `text` and leaves the caret after it.
     func replace(_ range: Range<Int>, with text: String) {
         state.withLock { state in
             let inserted = Array(text.utf16)
@@ -61,7 +59,6 @@ final class FakeField: WatchableField, Sendable {
         replace(range, with: "")
     }
 
-    /// The UTF-16 range of the first `text` in the field.
     func range(of text: String) -> Range<Int>? {
         let wanted = Array(text.utf16)
         let units = state.withLock { $0.units }
@@ -122,7 +119,6 @@ final class FakeField: WatchableField, Sendable {
     }
 }
 
-/// The focus and notifications as a test sets them; it never sends a notification by itself.
 final class FakeWatchSystem: FieldWatchSystem {
     var focused: FakeField?
     var frontmost: pid_t? = 42
@@ -152,8 +148,7 @@ final class FakeWatchSystem: FieldWatchSystem {
     }
 }
 
-/// A clock the test moves, with the time of the last key or mouse down and a key down counter.
-/// A live clock reads the uptime clock instead.
+// ADR 0005 D168
 final class FakeInputClock: InputClock, Sendable {
     private struct State {
         var now: Double
@@ -177,7 +172,6 @@ final class FakeInputClock: InputClock, Sendable {
         state.withLock { $0.now += seconds }
     }
 
-    /// A key down now.
     func press() {
         let now = now
         state.withLock {
@@ -186,7 +180,6 @@ final class FakeInputClock: InputClock, Sendable {
         }
     }
 
-    /// A mouse down now.
     func click() {
         let now = now
         state.withLock { $0.lastInput = now }

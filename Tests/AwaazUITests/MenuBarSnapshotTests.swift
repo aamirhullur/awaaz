@@ -4,9 +4,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The menu bar icon in every status side by side, then Awaaz Dev's idle icon with DEV, in
-    /// light and dark: the template images drawn in the label's colour, as the menu bar tints
-    /// them.
+    // ADR 0013 D290
     @MainActor
     @Suite("Menu bar snapshots")
     struct MenuBarSnapshots {

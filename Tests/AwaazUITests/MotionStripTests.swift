@@ -4,10 +4,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// Motion a snapshot cannot hold, rendered frame by frame into a strip under
-    /// .build/motion-strip for a reviewer (2026-11-12: two captions overlapped for about 100 ms
-    /// during Writing to Copied while every snapshot passed). The frames mid-flight depend on
-    /// wall-clock timing, so only the settled end is checked.
+    // ADR 0013 D291
     @MainActor
     @Suite("Motion strips")
     struct MotionStrips {
@@ -19,7 +16,6 @@ extension OffscreenUI {
                 model.setTranscript(committed: "Look at the done button", volatile: "")
                 model.phase = .writing
                 model.isPresented = true
-                // The words arrive with a stagger; the change waits until every one has.
                 try await Task.sleep(for: .seconds(2))
                 let pill = PreviewView(model: model).padding(24)
                 let size = Offscreen.Size.width(Brand.Panel.cardWidth + 48)
@@ -27,7 +23,7 @@ extension OffscreenUI {
                     of: pill, size: size, appearance: .dark,
                     change: {
                         model.phase = .carrying
-                        // Ahead of now, so the carry's ring is held full in every frame.
+                        // ADR 0013 D292
                         model.carryStartedAt = .distantFuture
                     }, for: .milliseconds(600))
                 try Offscreen.writeStrip(frames, named: "pill-writing-to-copied")

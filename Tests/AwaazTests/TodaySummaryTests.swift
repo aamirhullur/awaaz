@@ -14,7 +14,6 @@ import Testing
     }()
     let locale = Locale(identifier: "en_US")
 
-    /// Sunday 5 October 2025, midnight UTC.
     var day: Date {
         calendar.date(from: DateComponents(year: 2025, month: 10, day: 5))!
     }
@@ -45,7 +44,6 @@ import Testing
             weekStats: weekStats, now: now ?? at(23, 50), calendar: calendar, locale: locale)
     }
 
-    /// Stats over the day or the week holding `day`, as the store reads them.
     func stats(
         _ component: Calendar.Component, takes: Int, words: Int, seconds: Int = 0,
         busiest hour: Int = 0, notLanded: Int = 0, daysLater: Int = 0
@@ -57,8 +55,6 @@ import Testing
             from: interval.start, to: interval.end, takes: takes, words: words,
             durationMs: seconds * 1000, takesByHour: byHour, notLanded: notLanded)
     }
-
-    // MARK: The sentence
 
     @Test func aDayWithNothingSaidSaysSo() {
         let summary = summary([row("Earlier.", at: at(10, daysLater: -1))])
@@ -118,8 +114,6 @@ import Testing
         #expect(summary.topApp == "Notes")
     }
 
-    // MARK: The numbers
-
     @Test func theNumbersLineCountsTakesSpeedMissesAndWordsLearned() {
         let missed = row("four five six", at: at(21), seconds: 30, landed: false)
         let summary = summary(
@@ -139,7 +133,6 @@ import Testing
     }
 
     @Test func theDaysNumbersComeFromTheStatsWhenTheListIsShort() {
-        // 300 takes today, of which the history lists only the newest.
         let summary = summary(
             [row("one two", at: at(22), seconds: 60), row("three", at: at(21), landed: false)],
             todayStats: stats(.day, takes: 300, words: 1500, seconds: 600, notLanded: 4))
@@ -172,8 +165,6 @@ import Testing
         #expect(row("a", at: at(1), landed: false).didNotLand)
         #expect(!row("a", at: at(1)).didNotLand)
     }
-
-    // MARK: Learning
 
     @Test func onlyRulesLearnedTodayAreListedNewestFirst() {
         let records = [
@@ -213,15 +204,11 @@ import Testing
         #expect(!summary.taughtAWord(plain))
     }
 
-    // MARK: The list
-
     @Test func theListHoldsEveryTakeOfTheDayAndNoneOfAnother() {
         let today = (0..<12).map { row("take \($0)", at: at(22 - $0)) }
         let yesterday = row("older", at: at(20, daysLater: -1))
         #expect(summary(today + [yesterday]).takes.map(\.id) == today.map(\.id))
     }
-
-    // MARK: The trace
 
     @Test func theTraceRunsFromNineToOneAndMarksEveryFourHours() {
         let span = TodaySpan(rows: [row("a", at: at(12))], now: at(23, 50), calendar: calendar)
@@ -238,10 +225,7 @@ import Testing
         #expect(span.marks.count <= TodaySpan.labelGaps + 1)
     }
 
-    // MARK: The week
-
     @Test func theWeekCountsFromMonday() {
-        // Sunday's week runs from Monday 29 September.
         let rows = [
             row("one two", at: at(0, 30), seconds: 6),
             row("one two three", at: at(0, 10, daysLater: -2), seconds: 6),
@@ -251,7 +235,7 @@ import Testing
         #expect(week.map(\.label) == ["Words", "Takes", "Busiest hour"])
         #expect(week[0].value == "5")
         #expect(week[1].value == "2")
-        // The locale puts a narrow no-break space before AM.
+        // ADR 0013 D251
         #expect(week[2].value.replacing("\u{202F}", with: " ") == "12 AM")
     }
 

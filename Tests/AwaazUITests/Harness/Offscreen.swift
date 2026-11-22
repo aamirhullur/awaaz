@@ -4,17 +4,9 @@ import Testing
 
 @testable import Awaaz
 
-/// Renders a SwiftUI view without ever putting a window on screen: the view is hosted in an
-/// NSHostingView inside a borderless window that is never ordered in (so Lists, which need a
-/// window to lay out their rows, draw, and there is no title bar to offset the content), laid
-/// out, given a few turns of the main run loop for its tasks and appear actions, and drawn with
-/// `cacheDisplay(in:to:)` into a bitmap at 1x. The window draws as the key window of an active
-/// app, as the person sees it (see `ActiveWindow`). Nothing here activates the process, makes a
-/// window key in the app's eyes or orders one front, and every render checks that no window of
-/// the process is visible afterwards.
+// ADR 0013 D263
 @MainActor
 enum Offscreen {
-    /// Light or dark, set on the window, the hosting view and SwiftUI's color scheme.
     enum Appearance: String, CaseIterable, Sendable {
         case light
         case dark
@@ -28,23 +20,18 @@ enum Offscreen {
         }
     }
 
-    /// How big the render is: a fixed size, as a window is, or a fixed width and the view's own
-    /// height, as a sheet or the Settings window is.
     enum Size: Sendable {
         case fixed(CGSize)
         case width(CGFloat)
     }
 
-    /// The locale every render uses, whatever the Mac's, for the parts SwiftUI formats.
+    // ADR 0013 D264
     static let locale = Locale(identifier: "en_US")
 
-    /// How many layout passes and run loop turns a render gets before it is drawn: enough for
-    /// `.task` and `.onAppear` work and the List rows they fill.
+    // ADR 0013 D265
     private static let settleTurns = 6
     private static let turn: TimeInterval = 0.005
 
-    /// The view hosted and laid out, for a render or an accessibility walk; `body` runs while
-    /// it is up, then the window is closed and released.
     static func host<V: View, Result>(
         _ view: V, size: Size, appearance: Appearance,
         _ body: (NSHostingView<AnyView>) throws -> Result
@@ -55,13 +42,11 @@ enum Offscreen {
                 .environment(\.calendar, AppClock.calendar)
                 .environment(\.timeZone, AppClock.calendar.timeZone)
                 .environment(\.colorScheme, appearance.colorScheme)
-                // The paper a window's container background paints; a borderless window has
-                // none of its own.
+                // ADR 0013 D266
                 .background(Brand.Color.background))
         let host = NSHostingView(rootView: root)
         host.appearance = appearance.appearance
         let frame = CGRect(origin: .zero, size: initialSize(size))
-        // Borderless and deferred: never ordered in, never on screen.
         let window = ActiveWindow(
             contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -79,23 +64,18 @@ enum Offscreen {
         return try body(host)
     }
 
-    /// The view drawn at 1x.
     static func image<V: View>(_ view: V, size: Size, appearance: Appearance) -> NSImage {
         host(view, size: size, appearance: appearance) { host in
             draw(host)
         }
     }
 
-    /// One picture of a motion, and how long after the change it was drawn.
     struct Frame {
         let elapsed: Duration
         let image: CGImage
     }
 
-    /// The view drawn at 1x before `change`, then about every `interval` for `span` after it,
-    /// so a motion can be read frame by frame. The times are wall clock: a frame lands where the
-    /// run loop let it, so what one frame shows mid-flight differs from run to run; only the
-    /// last frame, once the motion has settled, is the same each time.
+    // ADR 0013 D267
     static func frames<V: View>(
         of view: V, size: Size, appearance: Appearance, change: () -> Void,
         every interval: Duration = .milliseconds(20), for span: Duration = .milliseconds(300)
@@ -120,11 +100,9 @@ enum Offscreen {
         }
     }
 
-    /// Writes `frames` as a strip to `.build/motion-strip/<name>.png` in the package, the
-    /// format `script/motion-strip.sh` writes, and returns its path.
+    // ADR 0013 D268
     @discardableResult
     static func writeStrip(_ frames: [Frame], named name: String) throws -> URL {
-        // This file is Tests/AwaazUITests/Harness/Offscreen.swift in the package.
         let root = URL(filePath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let url = root.appending(path: ".build/motion-strip/\(name).png")
@@ -139,8 +117,7 @@ enum Offscreen {
         return url
     }
 
-    /// Fails the running test if any window of this process is visible: the suite must never
-    /// put one on screen.
+    // ADR 0013 D269
     static func assertNoVisibleWindow(sourceLocation: SourceLocation = #_sourceLocation) {
         let visible = NSApplication.shared.windows.filter(\.isVisible)
         #expect(
@@ -155,8 +132,6 @@ enum Offscreen {
         }
     }
 
-    /// Lays the view out and turns the run loop until its tasks have run, sizing a width-only
-    /// render to the height the view asks for.
     private static func settle(_ host: NSHostingView<AnyView>, size: Size, window: NSWindow) {
         for _ in 0..<settleTurns {
             if case .width(let width) = size {
@@ -175,10 +150,7 @@ enum Offscreen {
         host.displayIfNeeded()
     }
 
-    /// `cacheDisplay` cannot draw a visual effect view, which comes out black, so each one is
-    /// hidden: a selection material, a List's selected row, gets a plain rounded fill in the
-    /// colour AppKit gives it, the accent while the list has the focus and the quiet grey
-    /// otherwise; any other material lets what is behind it show.
+    // ADR 0013 D270
     private static func standInForMaterials(in view: NSView, appearance: NSAppearance) {
         for subview in view.subviews {
             if let effect = subview as? NSVisualEffectView, !effect.isHidden {
@@ -203,16 +175,13 @@ enum Offscreen {
         }
     }
 
-    /// The corner radius of a sidebar List's selected row.
     private static let selectionRadius: CGFloat = 5
 
-    /// One turn of the main run loop, so SwiftUI's tasks and transactions run. Synchronous on
-    /// purpose: a render is one piece of main actor work.
+    // ADR 0013 D271
     private static func pump(_ seconds: TimeInterval) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    /// The hosting view's pixels at one pixel a point.
     private static func draw(_ host: NSView) -> NSImage {
         let bounds = host.bounds
         let width = Int(bounds.width.rounded())
@@ -231,19 +200,14 @@ enum Offscreen {
     }
 }
 
-/// The offscreen window, drawn as the key and main window of an active app, so switches,
-/// segmented controls, sliders and the default button show the accent rather than the grey of
-/// a window behind another app. AppKit and SwiftUI read that state from `isKeyWindow` and
-/// `isMainWindow` and from the key and main notifications, so the window answers yes and is
-/// told it became key and main. Neither touches the app: `NSApplication.keyWindow` and
-/// `mainWindow` stay nil, the process stays inactive, and nothing is ordered in.
+// ADR 0013 D272
 private final class ActiveWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
-    /// Tells the window and its views it is key and main, without asking the app to make it so.
+    // ADR 0013 D273
     func drawAsKey() {
         becomeKey()
         becomeMain()

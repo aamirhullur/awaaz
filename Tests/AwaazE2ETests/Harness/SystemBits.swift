@@ -5,10 +5,7 @@ import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
-/// The general pasteboard as it was before the app under test copied something, put back
-/// afterwards: the pasteboard is the person's, not the test's. The tests only read it; the one
-/// write is the restore, and only while the pasteboard still holds what the app copied, so
-/// anything the person copied meanwhile stays.
+// ADR 0013 D166
 @MainActor
 struct ClipboardGuard {
     private let items: [[NSPasteboard.PasteboardType: Data]]
@@ -23,18 +20,16 @@ struct ClipboardGuard {
         }
     }
 
-    /// The plain text on the pasteboard now.
     static var string: String? {
         NSPasteboard.general.string(forType: .string)
     }
 
-    /// The pasteboard's change count, which moves on every write.
+    // ADR 0013 D167
     static var changeCount: Int {
         NSPasteboard.general.changeCount
     }
 
-    /// Puts the saved items back, only while the pasteboard holds `copied`, the text the app
-    /// under test put there.
+    // ADR 0013 D168
     func restore(ifHolding copied: String) {
         let pasteboard = NSPasteboard.general
         guard pasteboard.string(forType: .string) == copied else { return }
@@ -52,10 +47,7 @@ struct ClipboardGuard {
     }
 }
 
-/// Key presses posted straight to one process with `CGEvent.postToPid`, so they reach the app
-/// under test and nothing else, whatever is in front. Nothing here posts to the HID or session
-/// event tap. A process that is not the active app may drop them (it has no key window), so
-/// every test that uses them carries `.keysToProcess` and skips when they do not arrive.
+// ADR 0013 D169
 nonisolated enum Keyboard {
     static let returnKey: CGKeyCode = 36
     static let tab: CGKeyCode = 48
@@ -74,10 +66,8 @@ nonisolated enum Keyboard {
     }
 }
 
-/// The app with the keyboard focus, asked of Accessibility's system-wide element, which reads
-/// the window server live rather than a cached notification.
+// ADR 0013 D170
 nonisolated enum SystemFocus {
-    /// The process id of the app in front, nil when Accessibility does not say.
     static var frontPID: pid_t? {
         var value: AnyObject?
         guard
@@ -91,10 +81,7 @@ nonisolated enum SystemFocus {
         return pid
     }
 
-    /// The name of the app in front when its focused window is full screen, nil otherwise.
-    /// Accessibility lists only the windows on the Space in front, and macOS shows another
-    /// app's window on a full-screen app's Space only above it, on the person's screen, so no
-    /// window journey can run then.
+    // ADR 0013 D171
     static var fullScreenApp: String? {
         guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
         var window: AnyObject?
@@ -114,12 +101,9 @@ nonisolated enum SystemFocus {
     }
 }
 
-/// Window screenshots through ScreenCaptureKit, of one window by its window server id: the
-/// window is read whatever covers it, so nothing comes to the front to be captured, and nothing
-/// else on the screen is in the picture.
+// ADR 0013 D172
 nonisolated enum Screenshot {
-    /// The window server's id for the window of `pid` at `frame`, at any level: the pill
-    /// floats above the normal windows.
+    // ADR 0013 D173
     static func windowID(pid: pid_t, frame: CGRect) -> CGWindowID? {
         guard
             let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID)
@@ -140,8 +124,7 @@ nonisolated enum Screenshot {
         return close.first?.id
     }
 
-    /// Whether `pid` has a window the window server knows but is not showing, as it does for
-    /// a window opened on a desktop Space while a full-screen app's Space is in front.
+    // ADR 0013 D174
     static func hasWindowOffScreen(pid: pid_t) -> Bool {
         guard
             let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID)
@@ -154,8 +137,6 @@ nonisolated enum Screenshot {
         }
     }
 
-    /// Captures window `id` into a PNG at `url`, at the screen's pixel scale, without its
-    /// shadow or the pointer.
     static func capture(windowID id: CGWindowID, to url: URL) async throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

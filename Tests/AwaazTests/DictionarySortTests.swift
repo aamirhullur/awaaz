@@ -8,7 +8,6 @@ import Testing
 @Suite struct DictionarySortTests {
     private static let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// A Replacements row added `days` after the first, fired `fired` times.
     private func rule(_ heard: String, days: Double? = nil, fired: Int = 0) -> DictionaryRow {
         DictionaryRow(
             heard: heard, written: heard.uppercased(),
@@ -68,8 +67,7 @@ import Testing
     }
 
     @Test func theSortIsRememberedAndAnUnknownOneReadsAToZ() throws {
-        // A path names a suite in the temporary folder: a plain name left an empty plist in
-        // ~/Library/Preferences for every test, removePersistentDomain or not.
+        // ADR 0013 D107
         let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }

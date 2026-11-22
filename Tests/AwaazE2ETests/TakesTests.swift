@@ -8,12 +8,10 @@ import Testing
 
 extension E2E {
     @Suite @MainActor struct Takes {
-        /// The row in the Takes list holding `text`, and its selectable outline row.
         static func row(_ app: AppSession, holding text: String) async throws -> AXElement {
             let label = try await app.element(
                 AXQuery.id("takes.row").with(text: .contains(text)))
-            // SwiftUI's parent links can name the day header's row for the first take, so the
-            // row is the one whose frame holds the text.
+            // ADR 0013 D186
             let list = try await app.element(.id("takes.list"))
             let middle = try #require(label.frame.map { CGPoint(x: $0.midX, y: $0.midY) })
             return try #require(
@@ -21,16 +19,13 @@ extension E2E {
                 "the row of \(text)")
         }
 
-        /// Makes the take holding `text` the only selection, as a click does, which opens it
-        /// in its row, and waits for the open take.
+        // ADR 0011 D330
         static func select(_ app: AppSession, holding text: String) async throws {
             let row = try await row(app, holding: text)
             let list = try await app.element(.id("takes.list"))
             func shown() -> Bool {
                 app.mainWindowNow?.first(.id("takes.detail"))?.first(.containing(text)) != nil
             }
-            // The page scrolls to the newest day as it opens; a selection made in that same
-            // moment may not hold, so it is made again until it does.
             try await Wait.until("the detail of \(text)", timeout: .seconds(8)) {
                 if shown() { return true }
                 try list.set("AXSelectedRows", [row.raw] as CFArray)
@@ -38,9 +33,7 @@ extension E2E {
             }
         }
 
-        /// How many takes the list holds: its rows, less the day headers and the quiet rules
-        /// between takes. A row scrolled out of sight can lack its text, so the rows are
-        /// counted, not the texts.
+        // ADR 0013 D187
         static func listedTakes(_ app: AppSession) -> Int {
             guard let list = app.mainWindowNow?.first(.id("takes.list")) else { return 0 }
             return list.children.filter { row in
@@ -48,10 +41,9 @@ extension E2E {
             }.count
         }
 
-        /// The day headings' rows and the quiet rules are shorter than any take's.
+        // ADR 0013 D188
         static let dayHeaderHeight: CGFloat = 40
 
-        /// The line under the day: its take count leads it.
         static func dayLine(_ app: AppSession) async throws -> String {
             try await app.text(.id("page.subtitle"))
         }
@@ -90,9 +82,7 @@ extension E2E {
             }
         }
 
-        /// The filter is a pop-up, whose menu a background app cannot be made to open through
-        /// Accessibility; what it lists and how it narrows the list are the model's, covered
-        /// by `MissedTakeTests`. Here: it is there, on All apps, over every take.
+        // ADR 0013 D189
         @Test func theFilterStartsOnAllApps() async throws {
             try await withApp { app in
                 try await app.show(.takes)
@@ -113,8 +103,7 @@ extension E2E {
                 }
                 #expect(try await app.text(.id("page.subtitle")) == "1 result")
                 try app.enter("", into: field)
-                // Rows the list puts back below the window keep an estimated height until
-                // they scroll in, so only the day in view can be counted by height here.
+                // ADR 0013 D190
                 try await Wait.until("the day's takes back") {
                     Self.listedTakes(app) >= 6
                 }
@@ -135,9 +124,7 @@ extension E2E {
             }
         }
 
-        /// What it heard shows only where the words differ from what was written; this take
-        /// was written as heard, so the open take has none. The words struck through for a
-        /// take that differs are `HistoryHeard`'s, covered offscreen.
+        // ADR 0011 D331
         @Test func aTakeWrittenAsHeardShowsNoWhatItHeard() async throws {
             try await withApp { app in
                 try await app.show(.takes)
@@ -161,9 +148,7 @@ extension E2E {
             }
         }
 
-        /// Delete on the open take removes it at once; Undo (Cmd-Z) is the Edit menu's item,
-        /// pressed through Accessibility. Undo acts on the key window, which an app in the background may not
-        /// have, so that half skips when the take does not come back.
+        // ADR 0013 D191
         @Test func deleteRemovesATakeAndUndoPutsItBack() async throws {
             try await withApp { app in
                 try await app.show(.takes)
@@ -187,9 +172,7 @@ extension E2E {
             }
         }
 
-        /// The Delete key is the Edit menu's Delete, which reaches the list's delete command when
-        /// the list is the key window's focus, and deletes the open take at once. Skips when an
-        /// app in the background does not route it there.
+        // ADR 0013 D192
         @Test func editDeleteDeletesTheOpenTake() async throws {
             try await withApp { app in
                 try await app.show(.takes)
@@ -218,11 +201,7 @@ extension E2E {
             }
         }
 
-        /// Fix a word on the open take: select the heard words, press Return for the Always
-        /// write as popover, write them as they should be, and press Always. The take's text
-        /// changes and the Dictionary gains the rule as one the person typed, not a learned one:
-        /// learning weighs only edits made to pasted text in another app. Possibly flaky; see
-        /// `.keysToProcess`.
+        // ADR 0009 D102
         @Test(.tags(.keysToProcess)) func alwaysWriteAsFixesTheTakeAndSavesTheRule() async throws {
             let before = "Buy oat milk, coffee beans and a new notebook."
             let after = "Buy Oatly, coffee beans and a new notebook."

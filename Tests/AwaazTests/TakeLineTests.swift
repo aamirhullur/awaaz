@@ -5,11 +5,10 @@ import Testing
 
 @testable import Awaaz
 
-/// The lines under a take's text: what its fixes did and what the dictionary changed in it,
-/// weighed against the dictionary as it is now.
+// ADR 0009 D159
 @Suite struct TakeLineTests {
     private static let take = UUID()
-    /// 2 October, noon here, so the line's day reads "2 Oct" in any time zone.
+    // ADR 0013 D250
     private static let october2 =
         Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 2, hour: 12))
         ?? .now
@@ -35,8 +34,6 @@ import Testing
             written: written, range: range, reverts: reverts, noticed: noticed)
     }
 
-    // MARK: 2A Learned quietly
-
     @Test func aWordLearnedWithNoNoticeSaysSoWithUndo() {
         let text = "I will send the Edne renewal draft by Friday."
         let learned = outcome(
@@ -51,7 +48,6 @@ import Testing
                     actionTitle: "Undo", action: .undoLearned(spoken: "edne"),
                     underlines: [NSRange(location: 16, length: 4)])
             ])
-        // The notice said it, or the word has gone since: no line.
         var noticed = learned
         noticed.noticed = true
         #expect(lines(text, outcomes: [noticed], records: [Self.edneRule]).isEmpty)
@@ -60,8 +56,6 @@ import Testing
         respelled.replacement.written = "Aidne"
         #expect(lines(text, outcomes: [learned], records: [respelled]).isEmpty)
     }
-
-    // MARK: 2B An everyday word
 
     @Test func anEverydayHeardWordSaysTheWordWasAddedWithAlwaysWrite() {
         let text = "Thanks Mark, I will send it tonight."
@@ -76,7 +70,6 @@ import Testing
             action: .setReplacement(Replacement(spoken: "Mark", written: "Marc")),
             underlines: [NSRange(location: 7, length: 4)])
         #expect(lines(text, outcomes: [word], words: ["Marc"]) == [expected])
-        // The notice already said it: the line keeps only what is new, and Always write.
         var noticed = word
         noticed.noticed = true
         #expect(
@@ -86,15 +79,13 @@ import Testing
                     actionTitle: expected.actionTitle, action: expected.action,
                     underlines: expected.underlines)
             ])
-        // Always write made the rule, or the word was removed: no line.
         let rule = ReplacementRecord(
             replacement: Replacement(spoken: "mark", written: "Marc"), origin: .typed)
         #expect(lines(text, outcomes: [word], records: [rule], words: ["Marc"]).isEmpty)
         #expect(lines(text, outcomes: [word]).isEmpty)
     }
 
-    /// A word added for a digit kept no line, so when its notice never showed it was added
-    /// without a trace ("5TRAN", 2026-11-16).
+    // ADR 0009 D160
     @Test func aWordAddedForADigitSaysSoWithUndo() {
         let text = "So I changed 5 tran to 5 tran"
         let word = outcome(
@@ -109,7 +100,6 @@ import Testing
                     actionTitle: "Undo", action: .undoAddedWord("5TRAN", heard: "5 tran"),
                     underlines: [NSRange(location: 13, length: 6)])
             ])
-        // The notice said it: the short line, Undo kept. The word removed since: no line.
         var noticed = word
         noticed.noticed = true
         #expect(
@@ -140,8 +130,6 @@ import Testing
         #expect(line?.text.contains("a mirror are everyday words, so") == true)
         #expect(line?.underlines == [NSRange(location: 4, length: 8)])
     }
-
-    // MARK: 2C Changed by your dictionary
 
     @Test func eachRuleOrWordThatChangedTheTakeHasALineWithRemove() {
         let text = "The Aedne eruption is all over the news, see cmux and Postgres."
@@ -189,7 +177,6 @@ import Testing
                 "Changed by your dictionary: Edne to Aedne, no longer in your Dictionary"
             ])
         #expect(gone.first?.action == nil)
-        // A rule that writes something else now did not write this.
         var respelled = Self.edneRule
         respelled.replacement.written = "Aidne"
         #expect(
@@ -213,8 +200,6 @@ import Testing
             ])
     }
 
-    // MARK: 2D A rule you kept reverting
-
     @Test func aRuleRemovedForBeingChangedBackSaysSoWithAddItBack() {
         let text = "The Aedne eruption is all over the news."
         let removed = outcome(
@@ -223,7 +208,6 @@ import Testing
         let change = DictionaryChange(
             heard: "Edne", written: "Aedne", range: 4..<9,
             origin: .replacement(Replacement(spoken: "edne", written: "Aedne")))
-        // The rule's own line stands in for the line about its change.
         #expect(
             lines(text, changes: [change], outcomes: [removed]) == [
                 TakeLine(
@@ -234,17 +218,13 @@ import Testing
                     action: .setReplacement(Replacement(spoken: "edne", written: "Aedne")),
                     underlines: [NSRange(location: 4, length: 5)])
             ])
-        // Added back: the person's own rule now, so no line says it is out.
         let added = ReplacementRecord(
             replacement: Replacement(spoken: "edne", written: "Aedne"), origin: .typed)
         #expect(lines(text, changes: [change], outcomes: [removed], records: [added]).isEmpty)
     }
 
-    // MARK: Underlines
-
     @Test func wordsMovedSinceAreFoundOnceOrNotAtAll() {
         #expect(TakeLine.place("Edne", at: 0..<4, in: "Edne") == NSRange(location: 0, length: 4))
-        // The take's text was fixed since, so the words moved: found where they are now.
         #expect(
             TakeLine.place("Edne", at: 0..<4, in: "So, Edne") == NSRange(location: 4, length: 4))
         #expect(TakeLine.place("Edne", at: nil, in: "Edne and Edne") == nil)

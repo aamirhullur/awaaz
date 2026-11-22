@@ -11,10 +11,7 @@ import Synchronization
 
 @testable import Awaaz
 
-/// Polls a condition on the main actor until it holds or the timeout passes; returns whether
-/// it held. For waits on real work only: a wait on a deadline or a hold moves a `TestClock`.
-/// The timeout is long since only a failing test reaches it, and a sanitizer run is many times
-/// slower than a plain one.
+// ADR 0013 D239
 func eventually(timeout: Duration = .seconds(30), _ condition: () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now + timeout
@@ -25,9 +22,7 @@ func eventually(timeout: Duration = .seconds(30), _ condition: () -> Bool) async
     return condition()
 }
 
-/// A microphone that hands over `seconds` of a 16 kHz tone at once and then stays open until
-/// `stop`, as a held key would. It is one device, as the real one is: a start while it runs
-/// throws, and is counted, and every take runs on it whatever device was asked for.
+// ADR 0013 D240
 final class FakeCapture: AudioCapturing {
     private struct State {
         var continuation: AsyncStream<CapturedBuffer>.Continuation?
@@ -45,8 +40,7 @@ final class FakeCapture: AudioCapturing {
     private let device: AudioDevice
     private let bridged: Duration?
 
-    /// A tone of `seconds` at `amplitude`; 0.001 is under the speech floor, a tap's room noise.
-    /// A stop reports `device`, with `bridged` as the bridge's share of the take.
+    // ADR 0013 D241
     init(
         seconds: Double = 1, amplitude: Float = 0.3, device: AudioDevice = FakeCapture.builtIn,
         bridged: Duration? = nil
@@ -57,9 +51,7 @@ final class FakeCapture: AudioCapturing {
         self.bridged = bridged
     }
 
-    /// Starts that came while a stream was still open.
     var overlaps: Int { state.withLock { $0.overlaps } }
-    /// Whether each take asked for the ready microphone's audio from before its press.
     var preRolls: [Bool] { state.withLock { $0.preRolls } }
 
     func start(
@@ -96,47 +88,34 @@ final class FakeCapture: AudioCapturing {
     }
 }
 
-/// A live recognizer that commits its take's text as soon as it starts and returns it from
-/// `finish`: `live` for every take, or the next of `takes` for each. Strict as the real one is
-/// about what the stream promises: a start while a session is open throws, and a buffer fed
-/// before a session started, after it finished, or in another format than the session's first
-/// is counted. Buffers after a cancel are not: Escape races the pump by design.
+// ADR 0013 D242
 final class FakeRecognizer: SpeechRecognizing {
     private struct State {
         var output: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation?
         var text = ""
         var started = 0
-        /// Starts refused so far, as Unified refuses a take while its models load.
+        // ADR 0002 D138
         var refused = 0
         var fed = 0
         var format: AVAudioFormat?
         var cancelled = false
         var violations: [String] = []
-        /// Whether the test is over, so a slow finish still waiting returns now.
         var slowFinishesEnded = false
-        /// Whether a cancel is putting the session away, with `cancelDelay`.
         var cancelling = false
     }
 
     private let state = Mutex(State())
     private let takes: [String]
-    /// How long `finish` takes, as the real analyzer's finalizing does on a long take.
+    // ADR 0002 D139
     private let finishDelay: Duration
-    /// Whether every finish says its words came from a fallback engine, as Unified's do when
-    /// Parakeet v3 heard a take it heard nothing in.
+    // ADR 0002 D140
     private let fallback: Bool
-    /// Whether `finish` behaves as Unified's does: it yields the finished words as one last
-    /// update before it returns, and asking whether a fallback heard the take suspends, as the
-    /// real hop to the recognizer's actor does.
+    // ADR 0013 D243
     private let publishesAtFinish: Bool
-    /// How many starts are refused with `modelsPreparing` before the first take, as Unified
-    /// refuses takes while its models load.
+    // ADR 0002 D141
     private let refusals: Int
-    /// How many takes, from the first, finish after `finishDelay`; the rest finish at once.
     private let slowFinishes: Int
-    /// How long `cancel` takes to put an open session away, as Unified's waits for the fed work
-    /// and resets the models. Meanwhile a finish in flight throws at once, as Unified's does
-    /// once it finds its take cancelled, and the session stays open, so a start throws.
+    // ADR 0013 D244
     private let cancelDelay: Duration
 
     init(live: String) {
@@ -163,8 +142,7 @@ final class FakeRecognizer: SpeechRecognizing {
         self.cancelDelay = cancelDelay
     }
 
-    /// What `finish` returns and, publishing at finish, yields last: the take's words with an
-    /// ending long enough that the string lives on the heap.
+    // ADR 0013 D245
     static let finishedEnding = " and the last words the live engine heard after the release"
 
     var lastFinishUsedFallback: Bool {
@@ -174,9 +152,7 @@ final class FakeRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Buffers fed so far, over every take.
     var fed: Int { state.withLock { $0.fed } }
-    /// What broke the recognizer's contract, empty when nothing did.
     var violations: [String] { state.withLock { $0.violations } }
 
     func start(
@@ -190,8 +166,7 @@ final class FakeRecognizer: SpeechRecognizing {
             }
             if state.refused < refusals {
                 state.refused += 1
-                // The pump may still feed the refused take's audio; it is dropped, as Unified
-                // drops audio without a session.
+                // ADR 0002 D142
                 state.cancelled = true
                 throw RecognitionError.modelsPreparing
             }
@@ -221,8 +196,7 @@ final class FakeRecognizer: SpeechRecognizing {
     }
 
     func finish() async throws -> String {
-        // The session this finish belongs to: a take dropped during a slow finish is cancelled,
-        // and the finish must not end the session the next take opened meanwhile.
+        // ADR 0002 D143
         let (own, text, take) = state.withLock { ($0.output, $0.text, $0.started) }
         if finishDelay > .zero, take <= slowFinishes {
             let until = ContinuousClock.now + finishDelay
@@ -264,20 +238,16 @@ final class FakeRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Returns every slow finish still waiting. A take dropped behind one abandons it, as the
-    /// coordinator does a real stuck finish, and it would otherwise hold the coordinator and
-    /// its store for its whole delay, past the test and into the process's exit.
+    // ADR 0013 D246
     func endSlowFinishes() {
         state.withLock { $0.slowFinishesEnded = true }
     }
 }
 
-/// The focus on one ordinary text field in pid 42, now and at every read.
 struct FakeFocus: FocusReading {
     static let field = FocusSnapshot(
         pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
 
-    /// What the field holds on each side of its caret; nil for a field that cannot be read.
     var around: CaretSurroundings?
 
     func snapshot() -> FocusSnapshot? { Self.field }
@@ -285,7 +255,6 @@ struct FakeFocus: FocusReading {
     func surroundings() -> CaretSurroundings? { around }
 }
 
-/// Notes in front, with nothing selected, its window showing `screen`.
 struct FakeAccessibility: AccessibilityReading {
     var screen = ""
 
@@ -300,13 +269,11 @@ struct FakeAccessibility: AccessibilityReading {
     func focusedText() -> FocusedText { FocusedText() }
 }
 
-/// A pasteboard that never changes, for the clipboard watcher.
 struct QuietPasteboard: PasteboardReading {
     var changeCount: Int { 1 }
     func string() -> String? { nil }
 }
 
-/// Every pasteboard write and key stroke of the paster, in memory.
 final class PasteLog: PasteboardWriting, KeyEventPosting {
     private struct State {
         var contents = PasteboardContents(items: [])
@@ -318,14 +285,12 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
 
     private let state = Mutex(State())
 
-    /// Refuses the next write as a full pasteboard does, clearing it first.
+    // ADR 0005 D204
     func rejectNextWrite() {
         state.withLock { $0.rejectsNextWrite = true }
     }
 
-    /// The texts written to the pasteboard, oldest first.
     var texts: [String] { state.withLock { $0.texts } }
-    /// How many Cmd+V strokes were posted.
     var strokes: Int { state.withLock { $0.strokes } }
 
     var changeCount: Int { state.withLock { $0.changeCount } }
@@ -354,8 +319,7 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
     }
 }
 
-/// A field watcher that watches nothing: it notes what it was asked, and a test hands the
-/// coordinator a watch's result through `deliver`, as the watcher thread would.
+// ADR 0013 D247
 final class FakeWatcher: FieldWatching {
     private struct State {
         var watched: [(receipt: Receipt, take: UUID)] = []
@@ -367,19 +331,16 @@ final class FakeWatcher: FieldWatching {
 
     private let state = Mutex(State())
 
-    /// The pastes it was asked to watch, oldest first.
     var watched: [(receipt: Receipt, take: UUID)] { state.withLock { $0.watched } }
     var takeWillStarts: Int { state.withLock { $0.takeWillStarts } }
     var ownWrites: Int { state.withLock { $0.ownWrites } }
     var stopped: Bool { state.withLock { $0.stopped } }
 
-    /// Takes the coordinator's result handler, as the real watcher's init does.
     func attach(_ onResult: @escaping @MainActor @Sendable (FieldWatchResult) -> Void) -> Self {
         state.withLock { $0.onResult = onResult }
         return self
     }
 
-    /// Reports a watch's result to the coordinator.
     @MainActor func deliver(_ result: FieldWatchResult) {
         state.withLock { $0.onResult }?(result)
     }
@@ -401,8 +362,6 @@ final class FakeWatcher: FieldWatching {
     }
 }
 
-/// One text field in Notes, in front, holding `value`: what Put back reads, selects and
-/// deletes in.
 final class FakeFieldEditor: FieldEditing {
     private struct State {
         var value: String
@@ -415,7 +374,6 @@ final class FakeFieldEditor: FieldEditing {
         state = Mutex(State(value: value))
     }
 
-    /// The field's text now.
     var value: String {
         get { state.withLock { $0.value } }
         set { state.withLock { $0.value = newValue } }
@@ -445,15 +403,12 @@ final class FakeFieldEditor: FieldEditing {
     }
 }
 
-/// A spell checker that flags no word as misspelled and counts no heard word as real English.
 struct KnowingSpellChecker: SpellChecking {
     func guesses(forMisspelled word: String) -> [String]? { nil }
-    /// No heard word is real English to it, so one fix of an uncommon word is enough.
+    // ADR 0013 D248
     func knows(_ word: String) -> Bool { false }
 }
 
-/// Other audio for a take to mute: `audible` says whether the speakers are playing any. Counts
-/// the mutes and unmutes, with whether the capture was still running at each unmute.
 final class FakeOtherAudio: OtherAudioMuting {
     private struct State {
         var audible: Bool
@@ -472,7 +427,6 @@ final class FakeOtherAudio: OtherAudioMuting {
     var mutes: Int { state.withLock { $0.mutes } }
     var unmutes: Int { state.withLock { $0.unmutes } }
     var prepared: Int { state.withLock { $0.prepared } }
-    /// The apps each press asked to keep playing.
     var exceptions: [Set<String>] { state.withLock { $0.exceptions } }
 
     func muteIfAudible(sparing exceptions: Set<String>) -> Bool {
@@ -493,8 +447,6 @@ final class FakeOtherAudio: OtherAudioMuting {
     }
 }
 
-/// A landing finder with nothing under the pointer and no boxes unless a test sets them; a
-/// focus request runs `onFocus`, which a test points at its focus fake.
 final class FakeLanding: LandingFinding, @unchecked Sendable {
     private struct State {
         var pointed: LandingField?
@@ -518,13 +470,11 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         get { state.withLock { $0.pointed } }
         set { state.withLock { $0.pointed = newValue } }
     }
-    /// Every point the pointer's field was looked up at.
     var pointedAt: [CGPoint] { state.withLock { $0.pointedAt } }
     var remembered: LandingField? {
         get { state.withLock { $0.remembered } }
         set { state.withLock { $0.remembered = newValue } }
     }
-    /// The print of the focused element, as a paste's box is remembered.
     var focused: BoxPrint? {
         get { state.withLock { $0.focused } }
         set { state.withLock { $0.focused = newValue } }
@@ -538,27 +488,22 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         set { state.withLock { $0.onFocus = newValue } }
     }
     var focusRequests: Int { state.withLock { $0.focusRequests } }
-    /// Whether a click lands in the text field it focused; false for a click on a title bar or
-    /// plain text that leaves an earlier focus where it was.
+    // ADR 0005 D205
     var clickInField: Bool {
         get { state.withLock { $0.clickInField } }
         set { state.withLock { $0.clickInField = newValue } }
     }
 
-    /// How many times a click was checked for a focused field.
     var clickChecks: Int { state.withLock { $0.clickChecks } }
-    /// The check, counted from 1, from which a click is in its field: an app that moves the
-    /// focus a moment after the click, as Electron's do.
+    // ADR 0013 D249
     var focusArrivesOnCheck: Int? {
         get { state.withLock { $0.focusArrivesOnCheck } }
         set { state.withLock { $0.focusArrivesOnCheck = newValue } }
     }
-    /// The only point a click lands in a field at, when set.
     var fieldAt: CGPoint? {
         get { state.withLock { $0.fieldAt } }
         set { state.withLock { $0.fieldAt = newValue } }
     }
-    /// How long each check takes, as a slow app's answer does.
     var checkDelay: TimeInterval {
         get { state.withLock { $0.checkDelay } }
         set { state.withLock { $0.checkDelay = newValue } }
@@ -592,7 +537,6 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
 
     func focusedPrint() -> BoxPrint? { focused }
 
-    /// The page's host in a browser, which a test sets.
     var page: String? {
         get { state.withLock { $0.page } }
         set { state.withLock { $0.page = newValue } }
@@ -610,7 +554,6 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
     }
 }
 
-/// The clicks, Escape and Command V a carried take waits for, fired by the test.
 @MainActor
 final class FakeCarryEvents: CarryEvents {
     private var onClick: (@MainActor (CGPoint) -> Void)?
@@ -641,7 +584,6 @@ final class FakeCarryEvents: CarryEvents {
     func paste() { onPaste?() }
 }
 
-/// A focus whose snapshot a test changes, as a click or a focus request would.
 final class MovableFocus: FocusReading, @unchecked Sendable {
     private let state = Mutex<FocusSnapshot?>(nil)
 
@@ -654,7 +596,6 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
 }
 
 extension TakeCoordinator.Parts {
-    /// Landing that never looks at the real screen or listens to real clicks: no app in front.
     mutating func quietLanding() {
         landing = FakeLanding()
         frontApp = { nil }
@@ -663,7 +604,6 @@ extension TakeCoordinator.Parts {
     }
 }
 
-/// An outline that draws nothing and counts how often it was shown and hidden.
 @MainActor
 final class FakeOutline: CarryOutlining {
     private(set) var starts = 0

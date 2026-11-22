@@ -6,9 +6,6 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The English model in a build that downloads it: onboarding's permissions step and
-    /// Settings, Models while it downloads, after a failure, and once it is ready, in light and
-    /// dark.
     @MainActor
     @Suite("English model snapshots")
     struct EnglishModelSnapshots {
@@ -26,8 +23,7 @@ extension OffscreenUI {
                 let model = OnboardingModel(appState: world.appState)
                 model.flow = OnboardingFlow(
                     mode: .firstLaunch, step: .permissions, isSample: true)
-                // Pinned to the window's size, as OnboardingWindow's hosting view is: unpinned,
-                // the view's open height grows the render past it.
+                // ADR 0013 D255
                 Snapshots.assertScreens(
                     world.environment(
                         OnboardingView(model: model)

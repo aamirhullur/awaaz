@@ -5,7 +5,7 @@ import Testing
 @testable import AwaazWriting
 
 @Suite struct DictionaryMatcherTests {
-    /// Words from real takes the live engine got wrong, plus a few that look like common words.
+    // ADR 0008 D96
     private let matcher = DictionaryMatcher(words: [
         "T3 Code", "Aedne", "cmux", "Claude", "ChatGPT", "CLAUDE.md", "Tailscale", "worktree",
         "Hertz", "Xcode", "Unified", "Costco", "Gabcorp", "Codex", "Parakeet", "Claude Code",
@@ -38,8 +38,7 @@ import Testing
         #expect(matcher.correct(text) == expected)
     }
 
-    /// Parakeet wrote Fivetran as "5tran", "5 tran" and "5TRAN" in one day (2026-11-16), after a
-    /// fix had added fivetran to the dictionary, and only "five tran" came out right.
+    // ADR 0008 D97
     @Test(
         "a digit is read as the word it says, so a run spelled with one becomes the word",
         arguments: [
@@ -64,25 +63,15 @@ import Testing
     @Test(
         "what is not clearly a dictionary word is left exactly as it is",
         arguments: [
-            // Numbers are never a dictionary word, however close they sound.
             "It is 8 now", "Okay, I opened the 8 now.", "Eight now", "I opened the 8NA tab.",
-            // Common words are never pulled to a similar dictionary word.
             "Is it in the cloud?", "I had a cold code review", "the codecs and the code",
             "Here comes the heroes", "my labor costs", "a gap corp test", "it's a parade",
-            // A single common word is never recased, even when it is a dictionary word.
             "the unified plan", "go to costco", "Unified is the engine", "the listening cursor",
-            // Frequent names are in the common words too, so they are left as written, and a
-            // dictionary word that is a common word has no near misses.
             "ping hertz", "ask Claud", "chroma near zero",
-            // A near miss never adds or drops a digit.
             "Qwen3 4B is the slowest",
-            // Possessives and longer words around a dictionary word stay.
             "claude's reply", "Aednes and Hertzes",
-            // Words split by punctuation are not one run.
             "see, mux", "T3. Code", "see\nmux",
-            // A sounded-out letter that leaves only common words is ordinary English.
             "open it in ex code",
-            // Already right, or inside a longer word such as a file name or an address.
             "CLAUDE.md and claude.md", "hertz.local", "see/mux",
             "T3 Code, Aedne, cmux and CLAUDE.md", "",
         ])
@@ -90,8 +79,7 @@ import Testing
         #expect(matcher.correct(text) == text)
     }
 
-    /// The Dictionary page keeps words as replacements: what they write is matched too, here
-    /// from a real dictionary on 2026-10-04.
+    // ADR 0008 D98
     @Test(
         "a replacement's written side is a dictionary word",
         arguments: [
@@ -111,7 +99,7 @@ import Testing
         #expect(matcher.correct(text) == expected)
     }
 
-    /// Parakeet's spellings of "awaaz" in real takes, 2026-10-04: a "v" for the "w".
+    // ADR 0008 D99
     @Test(
         "an accent's merged sounds reach a single uncommon dictionary word",
         arguments: [
@@ -127,8 +115,7 @@ import Testing
         #expect(DictionaryMatcher(words: ["awaaz", "ayvon"]).correct(text) == expected)
     }
 
-    /// Parakeet's spellings of "claude.md" in real takes, 2026-11-18: the name misheard, the
-    /// ".md" kept.
+    // ADR 0008 D100
     @Test(
         "a file name misheard in one part becomes the dictionary's file name",
         arguments: [
@@ -137,13 +124,10 @@ import Testing
             ("and clod.md too", "and claude.md too"),
             ("Cloud.md first", "Claude.md first"),
             ("is cloud.md's rule", "is claude.md's rule"),
-            // Other file names, separators and endings stay.
             ("building.md", "building.md"), ("agents.md", "agents.md"),
             ("longjobs.md", "longjobs.md"), ("cloud/md", "cloud/md"), ("cloud.mdx", "cloud.mdx"),
             ("cloud.com", "cloud.com"), ("crowd.md", "crowd.md"),
-            // Spelled as the dictionary has it, in another case, it is what was meant.
             ("see Claude.md", "see Claude.md"),
-            // Only a dictionary word written with the same punctuation is reached.
             ("see/mux", "see/mux"), ("see.mux", "see.mux"),
         ])
     func gluedNames(text: String, expected: String) {
@@ -153,10 +137,10 @@ import Testing
     @Test(
         "a file name needs one part spelled the same, and the rest to sound the same from the same letter, with as many beats",
         arguments: [
-            "cloud.nodes",  // no part spelled the same
-            "kloud.md",  // another first letter
-            "collude.md",  // another number of beats
-            "www.cloud.md",  // more parts
+            "cloud.nodes",
+            "kloud.md",
+            "collude.md",
+            "www.cloud.md",
         ])
     func gluedNeedsEvidence(text: String) {
         #expect(DictionaryMatcher(words: ["claude.md", "claude.notes"]).correct(text) == text)
@@ -248,12 +232,7 @@ import Testing
         #expect(PhoneticKey.of(lhs) != PhoneticKey.of(rhs))
     }
 
-    /// `AWAAZ_DICTIONARY_CHECK=<folder> AWAAZ_DICTIONARY_WORDS=<file> swift test --filter
-    /// DictionaryMatcherTests` runs the matcher over real transcripts and prints every change it
-    /// makes, to judge by eye, with its time per transcript. The folder holds manifest.jsonl,
-    /// each take's live transcript as `live`, and hyp/*.jsonl, engine transcripts as `text`; the
-    /// file is a vocabulary as --export-vocabulary writes it. Neither is in the repo: they are the
-    /// person's own.
+    // ADR 0013 D300
     @Test(
         "real transcripts, judged by eye",
         .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_DICTIONARY_CHECK"] != nil))

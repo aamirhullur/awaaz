@@ -6,7 +6,6 @@ import Testing
 @testable import Awaaz
 
 @Suite struct HistoryModelTests {
-    /// Runs `body` with a history model over a fresh store in a temporary directory.
     func withHistory(_ body: (HistoryModel, TakeStore) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-history-tests-\(UUID().uuidString)")
@@ -18,7 +17,6 @@ import Testing
         try body(history, store)
     }
 
-    /// Saves `count` takes a minute apart, the newest at `newest`.
     func save(_ count: Int, endingAt newest: Date, in store: TakeStore) throws {
         for index in 0..<count {
             try store.save(
@@ -90,7 +88,6 @@ import Testing
             history.reload()
             #expect(history.selected?.id == old.id)
 
-            // A percent sign is a character to find, not a wildcard.
             history.query = "100%"
             #expect(history.filteredRows.map(\.id) == [old.id])
             history.query = "1%d"
@@ -161,7 +158,7 @@ import Testing
         }
     }
 
-    /// A deleted take's fixes go from the store with it, and come back with it.
+    // ADR 0009 D122
     @Test func undoingADeleteRestoresWhatTheTakesFixesDid() throws {
         try withHistory { history, store in
             let take = TakeRecord(
@@ -182,7 +179,6 @@ import Testing
         }
     }
 
-    /// A deleted take's pending fixes go from the store with it, and come back with an undo.
     @Test func deletingATakeDropsItsPendingFixesUntilAnUndo() throws {
         try withHistory { history, store in
             let take = TakeRecord(
@@ -203,10 +199,7 @@ import Testing
         }
     }
 
-    /// Undoing a take's delete leaves out only the pending fixes a rule learned since spent,
-    /// as learning it clears them. A fix that conflicts with a rule learned before it, kept
-    /// for a second fix to spell the rule again, comes back, and so does a fix whose pair went
-    /// on never learn, which clears nothing.
+    // ADR 0009 D123
     @Test func undoingADeleteLeavesOutOnlyPendingFixesALaterRuleSpent() throws {
         try withHistory { history, store in
             let take = TakeRecord(

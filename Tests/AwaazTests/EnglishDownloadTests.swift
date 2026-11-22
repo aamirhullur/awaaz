@@ -16,7 +16,7 @@ import Testing
                 folder: URL(filePath: "/nowhere")))
     }
 
-    /// The bundle's model wins: nothing to download or show, whatever the build says.
+    // ADR 0002 D132
     @Test func aBundledModelNeedsNoDownload() {
         #expect(download(.bundled(model), downloads: true).phase == .notNeeded)
         #expect(download(.bundled(model), downloads: false).phase == .notNeeded)
@@ -28,7 +28,7 @@ import Testing
 
     @Test func aMissingModelWaitsOnlyInABuildThatDownloads() {
         #expect(download(.missing, downloads: true).phase == .waiting)
-        // AWAAZ_NO_MODELS=1: Apple's recognizer hears every take, and nothing is fetched.
+        // ADR 0002 D133
         #expect(download(.missing, downloads: false).phase == .notNeeded)
         #expect(!download(.missing, downloads: false).downloads)
     }

@@ -7,8 +7,7 @@ import Testing
 @Suite struct LoadRetryTests {
     private struct Failed: Error {}
 
-    /// A load that fails while the Mac is busy is tried again after each wait, and the attempt
-    /// that works is the result.
+    // ADR 0002 D121
     @Test func aFailedLoadIsTriedAgainAfterEachWait() async throws {
         let clock = TestClock()
         let attempts = Atomic<Int>(0)
@@ -31,7 +30,6 @@ import Testing
         #expect(try await load.value == 3)
     }
 
-    /// Once the waits run out, the last failure is thrown.
     @Test func theLastFailureIsThrownWhenTheWaitsRunOut() async throws {
         let clock = TestClock()
         let attempts = Atomic<Int>(0)
@@ -47,7 +45,6 @@ import Testing
         await #expect(throws: Failed.self) { try await load.value }
     }
 
-    /// A cancelled load is not tried again.
     @Test func aCancelledLoadIsNotTriedAgain() async {
         let attempts = Atomic<Int>(0)
         await #expect(throws: CancellationError.self) {

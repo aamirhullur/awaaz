@@ -4,7 +4,7 @@ import Testing
 
 @testable import AwaazInsert
 
-/// Real system layouts loaded by input source id; the selected input source is never changed.
+// ADR 0013 D201
 @MainActor @Suite struct KeyLayoutTests {
     func pasteKey(_ id: String) throws -> CGKeyCode {
         let layout = try #require(KeyLayout.named("com.apple.keylayout." + id))
@@ -27,15 +27,14 @@ import Testing
         #expect(dvorak.character(at: 9, modifiers: 0) == "k")
     }
 
-    /// Dvorak - QWERTY Command types Dvorak but switches to QWERTY while Command is held, so
-    /// the shortcut stays on 9 though plain V is on 47.
+    // ADR 0005 D179
     @Test func dvorakQwertyCommandKeepsTheQwertyShortcut() throws {
         let layout = try #require(KeyLayout.named("com.apple.keylayout.DVORAK-QWERTYCMD"))
         #expect(layout.character(at: 47, modifiers: 0) == "v")
         #expect(try pasteKey("DVORAK-QWERTYCMD") == 9)
     }
 
-    /// No key types a plain v on Russian, Greek or Hebrew; with Command they type Latin.
+    // ADR 0005 D180
     @Test func nonLatinLayoutsFindVWithCommand() throws {
         for id in ["Russian", "Greek", "Hebrew"] {
             let layout = try #require(KeyLayout.named("com.apple.keylayout." + id))

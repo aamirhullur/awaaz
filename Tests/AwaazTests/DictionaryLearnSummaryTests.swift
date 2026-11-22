@@ -6,7 +6,7 @@ import Testing
 @testable import Awaaz
 
 @Suite struct DictionaryLearnSummaryTests {
-    /// 9:41 on Sunday 4 October 2026, UTC.
+    // ADR 0013 D225
     private static let now = Date(timeIntervalSince1970: 1_791_106_860)
     private static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -26,13 +26,10 @@ import Testing
     private static let records = [
         record("flicker", "Flickr", .learned, at: now.addingTimeInterval(-2 * 3600)),
         record("see mux", "cmux", .learned, at: now.addingTimeInterval(-3 * 86_400)),
-        // Typed after the newest learned rule, so not the latest learned.
         record("T three", "T3", .typed, at: now.addingTimeInterval(-60)),
-        // Learned before awaaz kept the date.
         record("Marjet", "merge it", .learned, at: nil),
     ]
 
-    /// The page's lists for `records` and `neverLearn`, as the Dictionary page reads them.
     private static func lists(
         _ records: [ReplacementRecord], neverLearn: [NeverLearnPair]
     ) -> (replacements: [DictionaryRow], neverLearn: [NeverLearnPair]) {
@@ -44,7 +41,6 @@ import Testing
         )
     }
 
-    /// The strip over those lists.
     private static func make(
         health: LearnHealth, records: [ReplacementRecord], neverLearn: [NeverLearnPair] = []
     ) -> DictionaryLearnSummary {
@@ -63,9 +59,7 @@ import Testing
         #expect(DictionaryLearnSummary.latest(in: []) == nil)
     }
 
-    /// Learning learned four words and the person put one back, which left Learned for Never
-    /// learn: the strip counts the three rows Learned lists and the one put back, not the four
-    /// the health counts have seen.
+    // ADR 0009 D110
     @Test func theStripCountsWhatTheLearnedTabLists() {
         let health = LearnHealth(learned: 4, removed: 1, fired: 9)
         let putBack = [NeverLearnPair(heard: "tech tips", written: "tech debt")]
@@ -99,7 +93,7 @@ import Testing
     }
 
     @Test func aLearnedRuleShowsTheStripBeforeAnyCount() {
-        // An imported learned rule is not in the health counts, but it is still learned.
+        // ADR 0009 D111
         let summary = Self.make(health: LearnHealth(), records: Self.records)
         #expect(summary.latest?.written == "Flickr")
         #expect(summary.countPhrases?.learned == "3 learned")

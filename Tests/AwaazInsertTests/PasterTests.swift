@@ -188,7 +188,7 @@ import Testing
         let pasteboard = FakePasteboard(contents: .copiedTake("carried"), changeCount: 5, log: log)
         let events = FakeKeyEvents(log: log)
         _ = try paster(pasteboard, events).paste("hello", context: context)
-        // The restore runs on the main actor, which other suites can hold past a fixed wait.
+        // ADR 0013 D202
         let restored = await eventually { pasteboard.current == .copiedTake("carried") }
         #expect(restored)
     }

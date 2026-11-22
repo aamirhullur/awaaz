@@ -12,7 +12,6 @@ import Testing
         let first = bucketer.add(buffer)
         #expect(first.count == 1)
         #expect(abs(first[0] - sineRMS) < 0.01)
-        // 4800 frames make 1.25 buckets; four buffers make exactly five.
         let rest = bucketer.add(buffer) + bucketer.add(buffer) + bucketer.add(buffer)
         #expect(rest.count == 4)
     }

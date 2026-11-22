@@ -4,7 +4,7 @@ import Testing
 
 @testable import AwaazStore
 
-/// The store folder made owner only, in a temporary folder: nothing here touches a real one.
+// ADR 0013 D215
 @Suite struct FolderLockTests {
     func write(_ name: String, in directory: URL, mode: Int) throws -> URL {
         let url = directory.appending(path: name)
@@ -42,7 +42,7 @@ import Testing
         }
     }
 
-    /// A file locked tighter than 0600 is set to 0600, which the database needs to be written.
+    // ADR 0007 D68
     @Test func setsTheExactModes() throws {
         try withTemporaryDirectory { directory in
             let store = directory.appending(path: "Awaaz")
@@ -53,7 +53,7 @@ import Testing
         }
     }
 
-    /// A link in the folder is skipped, so what it points to outside keeps its mode.
+    // ADR 0007 D69
     @Test func neverFollowsALink() throws {
         try withTemporaryDirectory { directory in
             let store = directory.appending(path: "Awaaz")
@@ -77,8 +77,7 @@ import Testing
         }
     }
 
-    /// Opening a store an older build left readable by others puts it right, and a take's
-    /// sealed audio is owner only from the start.
+    // ADR 0007 D70
     @Test func openingAStoreLocksIt() throws {
         try withTemporaryDirectory { directory in
             let root = directory.appending(path: "store")

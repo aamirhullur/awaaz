@@ -1,13 +1,11 @@
 import AppKit
 import ApplicationServices
 
-/// One element of another app's Accessibility tree. Every read goes to the app, so a value read
-/// twice can differ; `snapshot` reads the attributes the queries use at once.
+// ADR 0013 D115
 nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
     let raw: AXUIElement
 
-    /// The application element of `pid`, with a short messaging timeout so a busy app fails a
-    /// read instead of hanging the test.
+    // ADR 0013 D116
     static func application(_ pid: pid_t) -> AXElement {
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 4)
@@ -34,13 +32,13 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
     var subrole: String? { string("AXSubrole") }
     var identifier: String? { string("AXIdentifier") }
     var title: String? { string("AXTitle") }
-    /// AXDescription, which SwiftUI's accessibilityLabel sets.
+    // ADR 0013 D117
     var label: String? { string("AXDescription") }
     var value: String? { string("AXValue") }
     var isSelected: Bool? { bool("AXSelected") }
     var isEnabled: Bool? { bool("AXEnabled") }
 
-    /// The frame in screen points, origin at the top left of the main screen.
+    // ADR 0013 D118
     var frame: CGRect? {
         Self.frame(position: attribute("AXPosition"), size: attribute("AXSize"))
     }
@@ -55,19 +53,17 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         return AXElement(raw: value as! AXUIElement)
     }
 
-    /// The windows of an application element.
     var windows: [AXElement] {
         (attribute("AXWindows") as? [AXUIElement] ?? []).map(AXElement.init)
     }
 
-    /// The action names, the custom ones as SwiftUI reports them (`Name:Copy` and more lines).
+    // ADR 0013 D119
     var actions: [String] {
         var names: CFArray?
         guard AXUIElementCopyActionNames(raw, &names) == .success else { return [] }
         return names as? [String] ?? []
     }
 
-    /// The custom action names, `Copy` for `Name:Copy`.
     var customActions: [String] {
         actions.compactMap { action in
             let first = action.split(separator: "\n").first.map(String.init) ?? action
@@ -75,7 +71,7 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         }
     }
 
-    /// The attributes a query reads, in one round trip to the app.
+    // ADR 0013 D120
     var snapshot: AXSnapshot {
         let names = [
             "AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXDescription", "AXValue",
@@ -96,7 +92,6 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
             isEnabled: (read[9] as? NSNumber)?.boolValue)
     }
 
-    /// A value from a multiple read, nil where the app answered with an error.
     private static func present(_ value: AnyObject) -> AnyObject? {
         if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError {
             return nil
@@ -124,7 +119,6 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         return CGRect(origin: point, size: extent)
     }
 
-    /// Every element under this one, breadth first.
     func descendants(maxDepth: Int = 64) -> [AXElement] {
         var found: [AXElement] = []
         var level = [self]
@@ -154,8 +148,7 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         return nil
     }
 
-    /// Runs an action: AXPress, AXConfirm, AXCancel, AXIncrement and the rest. The harness never
-    /// runs AXRaise, which would order a window in front of the person's.
+    // ADR 0013 D121
     func perform(_ action: String) throws {
         let result = AXUIElementPerformAction(raw, action as CFString)
         guard result == .success else {
@@ -163,14 +156,11 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         }
     }
 
-    /// The errors a press that worked can still return: the action closed or replaced the
-    /// element (a confirmation's button, a link to another page), or the reply waited past the
-    /// timeout. The caller waits for the press's effect instead.
+    // ADR 0013 D122
     static let settledPressErrors: Set<AXError> = [
         .failure, .cannotComplete, .attributeUnsupported, .invalidUIElement,
     ]
 
-    /// Presses the element, as a click would; see `settledPressErrors`.
     func press() throws {
         let result = AXUIElementPerformAction(raw, "AXPress" as CFString)
         guard result == .success || Self.settledPressErrors.contains(result) else {
@@ -178,7 +168,6 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         }
     }
 
-    /// Runs a custom action by its name, `Paste again` for SwiftUI's `Name:Paste again`.
     func perform(named name: String) throws {
         guard
             let action = actions.first(where: {
@@ -199,8 +188,7 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         try set("AXValue", value as NSString)
     }
 
-    /// Selects a row, as a click would. A selection that swaps the page in front can answer
-    /// with an error though it worked, so the caller waits for its effect.
+    // ADR 0013 D123
     func setSelected(_ selected: Bool = true) throws {
         let result = AXUIElementSetAttributeValue(
             raw, "AXSelected" as CFString, selected ? kCFBooleanTrue : kCFBooleanFalse)
@@ -213,7 +201,6 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         try set("AXFocused", focused ? kCFBooleanTrue : kCFBooleanFalse)
     }
 
-    /// The closest ancestor with `role`, this element included.
     func ancestor(role wanted: String) -> AXElement? {
         var current: AXElement? = self
         var steps = 0
@@ -233,7 +220,6 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         return parts.joined(separator: " ")
     }
 
-    /// A readable dump of the tree under this element, for a failure's attachment.
     func dump(maxDepth: Int = 40) -> String {
         var lines: [String] = []
         func walk(_ element: AXElement, _ depth: Int) {

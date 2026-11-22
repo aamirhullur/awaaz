@@ -10,14 +10,11 @@ import Testing
 
 @testable import Awaaz
 
-/// Learning from fixes through the coordinator: whole takes with a fake microphone, recognizer,
-/// focus and pasteboard, and a fake field watcher whose results the tests hand over as the
-/// watcher thread would, so nothing touches Accessibility.
+// ADR 0009 D124
 @Suite(.serialized) struct TakeCoordinatorLearningTests {
     static let edne = "log into Edne and check the claim"
     static let aedne = "log into Aedne and check the claim"
 
-    /// One coordinator over fakes and a fresh store, and what it pasted.
     struct Rig {
         let coordinator: TakeCoordinator
         let preview: PreviewModel
@@ -26,26 +23,20 @@ import Testing
         let recognizer: FakeRecognizer
         let pastes: PasteLog
         let field: FakeFieldEditor
-        /// The clock the coordinator's holds and the notice queue sleep on.
         let clock: TestClock
-        /// Every watcher the coordinator made, newest last.
         let watchers: () -> [FakeWatcher]
 
         var watcher: FakeWatcher? { watchers().last }
 
-        /// The learned and typed rules in the store.
         var records: [ReplacementRecord] {
             (try? store.replacementRecords()) ?? []
         }
 
-        /// The notice on screen, if one is.
         var notice: PreviewNotice? {
             preview.phase.notice
         }
     }
 
-    /// Runs `body` with a rig whose takes hear the next of `takes`, the last repeating; `setUp`
-    /// fills the store first.
     func withRig(
         takes: [String] = [edne], learn: Bool = true, fallback: Bool = false,
         setUp: (TakeStore) throws -> Void = { _ in }, _ body: (Rig) async throws -> Void
@@ -54,8 +45,7 @@ import Testing
             path: "awaaz-learning-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        // A path names a suite in the temporary folder: a plain name left an empty plist in
-        // ~/Library/Preferences for every test, removePersistentDomain or not.
+        // ADR 0013 D107
         let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -70,7 +60,7 @@ import Testing
         var parts = TakeCoordinator.Parts()
         parts.clock = clock
         parts.quietLanding()
-        // Never the Mac's own audio: muting is on by default.
+        // ADR 0013 D233
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = FakeCapture()
         parts.recognizer = recognizer
@@ -105,7 +95,6 @@ import Testing
         #expect(recognizer.violations.isEmpty)
     }
 
-    /// The watchers a rig's coordinator made.
     final class MadeWatchers {
         private(set) var all: [FakeWatcher] = []
 
@@ -118,8 +107,6 @@ import Testing
         }
     }
 
-    /// Holds the key until the recognizer has heard the whole tone, then releases it, and waits
-    /// for the take to be stored and the pill to go.
     func speak(_ rig: Rig) async throws {
         let fed = rig.recognizer.fed
         let stored = try rig.store.takes(limit: 100).count
@@ -129,17 +116,12 @@ import Testing
         await finish(rig, stored: stored + 1)
     }
 
-    /// Waits for the released take to be the `stored`th in the store, then moves the clock
-    /// through the pill's hold until it goes. The clock stays put until the take is stored, so
-    /// no deadline of the take's can fire while the fakes are still at work.
+    // ADR 0013 D237
     func finish(_ rig: Rig, stored: Int) async {
         #expect(await eventually { (try? rig.store.takes(limit: 100).count) == stored })
         #expect(await rig.clock.run { rig.preview.phase == .idle })
     }
 
-    /// The watch's result for the newest watched paste, or the one at `index`: the person
-    /// changed it to `final`, by hand, and sent it a second after the paste, which was `ago`
-    /// seconds before now. Results of one message share `message`.
     func fixed(
         _ rig: Rig, to final: String, ending: FieldWatchResult.Ending = .fieldEmptied,
         watched index: Int? = nil, message: UUID = UUID(), ago: TimeInterval = 0
@@ -153,11 +135,7 @@ import Testing
             range: ending == .fieldEmptied ? nil : 0..<final.utf16.count)
     }
 
-    // MARK: Learning
-
-    /// The person fixes one uncommon word where it was pasted and sends it: the rule is saved
-    /// as learned, from the app the fix was made in, and the pill says so with the keys, and
-    /// with the one-time lines since it is the first notice ever.
+    // ADR 0009 D125
     @Test func aFixedWordIsLearnedAndAnnounced() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -181,7 +159,7 @@ import Testing
         }
     }
 
-    /// A case-only fix of words one fix is not enough for is kept as evidence, quietly.
+    // ADR 0009 D126
     @Test func aFirstFixThatIsNotEnoughIsKeptQuietly() async throws {
         let heard = "open the claude md file in the repo"
         try await withRig(takes: [heard]) { rig in
@@ -198,8 +176,7 @@ import Testing
         }
     }
 
-    /// Changing what a rule wrote back counts against the rule and asks whether to remove it;
-    /// the reverse is never learned. Remove takes it out and puts the pair on never learn.
+    // ADR 0009 D127
     @Test func correctingARuleIsAMisfire() async throws {
         try await withRig(setUp: { store in
             try store.learnReplacement(
@@ -214,7 +191,6 @@ import Testing
             #expect(notice.question == "Your dictionary wrote Aedne. Remove that rule?")
             #expect(notice.caption.hasPrefix("edne to Aedne, learned in Slack, "))
             #expect(notice.action == "Remove")
-            // Removing a rule is never one keystroke away.
             #expect(!notice.showsKeys)
             #expect(!rig.coordinator.learning.undoKeyPressed())
             rig.preview.noticeActionFrame = CGRect(x: 0, y: 0, width: 10, height: 10)
@@ -225,8 +201,7 @@ import Testing
         }
     }
 
-    /// An everyday heard word never becomes a rule; the written word joins the dictionary as a
-    /// word, and the pill says so with Undo, which takes it out again.
+    // ADR 0009 D128
     @Test func aFixOfACommonWordAddsTheWrittenWord() async throws {
         try await withRig(takes: ["the post grass server is down again today"]) { rig in
             try await speak(rig)
@@ -243,9 +218,7 @@ import Testing
         }
     }
 
-    /// A word undone from its notice twice goes on never learn, as a rule undone twice does:
-    /// the same fix a third time adds nothing. A word added for common heard words and one
-    /// added for a fix with digits are undone alike.
+    // ADR 0009 D129
     @Test(arguments: [
         (
             "the post grass server is down again today", "the Postgres server is down again today",
@@ -282,8 +255,6 @@ import Testing
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(try fixed(rig, to: written))
-            // A pair on never learn leaves no trace to wait for, so a wrong add gets a second to
-            // show up.
             _ = await eventually(timeout: .seconds(1)) {
                 !rig.vocabulary.vocabulary.words.isEmpty || rig.notice != nil
             }
@@ -294,13 +265,12 @@ import Testing
         }
     }
 
-    /// A rule learned from common words with the word beside them, undone twice, is never
-    /// learned again: not the same phrase, and not the same change beside another word.
+    // ADR 0009 D130
     @Test func aPhraseUndoneTwiceIsNeverLearned() async throws {
         let squash = ("you can squash march now", "you can squash merge now")
         let please = ("please march it now", "please merge it now")
         try await withRig(takes: [squash.0, squash.0, squash.0, please.0]) { rig in
-            /// Fixes from other takes, enough that this one is the fix made again and again.
+            // ADR 0009 D131
             func madeBefore(_ heard: String, _ written: String) throws {
                 for _ in 0..<20 {
                     try rig.store.recordPendingFix(
@@ -337,8 +307,7 @@ import Testing
         }
     }
 
-    /// The same change learned in two phrases and undone once in each is the change undone
-    /// twice: the second undo says so, and a third phrase with the change is not learned.
+    // ADR 0009 D132
     @Test func aChangeUndoneOnceInEachOfTwoPhrasesIsNeverLearned() async throws {
         let fixes = [
             (
@@ -387,8 +356,7 @@ import Testing
         }
     }
 
-    /// One word fixed twice in one edit is one word added: the pill says one word, and Undo
-    /// takes it out once.
+    // ADR 0009 D133
     @Test func theSameWordFixedTwiceInOneEditIsAddedOnce() async throws {
         try await withRig(takes: ["the post grass server and the post grass client are down"]) {
             rig in
@@ -406,8 +374,7 @@ import Testing
         }
     }
 
-    /// A message that changes a learned rule back and adds a word still asks about the rule:
-    /// the word is no reason to keep a wrong rule unquestioned.
+    // ADR 0009 D134
     @Test func aWordAddedBesideAMisfireStillAsksAboutTheRule() async throws {
         try await withRig(
             takes: ["log into edne and check the post grass server"],
@@ -425,7 +392,7 @@ import Testing
             #expect(rig.notice?.question == "Your dictionary wrote Aedne. Remove that rule?")
             #expect(rig.notice?.action == "Remove")
             #expect(rig.vocabulary.vocabulary.words == ["Postgres"])
-            // Then the word it added, which the question once hid ("5TRAN", 2026-11-16).
+            // ADR 0009 D135
             #expect(
                 await rig.clock.run {
                     rig.notice?.changes == [
@@ -437,8 +404,7 @@ import Testing
         }
     }
 
-    /// A fix with a digit adds the written word with where it came from, and keeps it on its
-    /// take, so it can be found and undone when no notice showed.
+    // ADR 0009 D136
     @Test func aWordAddedForADigitIsTracedToItsFix() async throws {
         try await withRig(takes: ["we moved off of 5 tran last quarter for the sync"]) { rig in
             try await speak(rig)
@@ -458,8 +424,6 @@ import Testing
         }
     }
 
-    /// Off, the watcher is stopped and no paste is watched; on again, the next paste starts a
-    /// new one.
     @Test func turningLearningOffStopsTheWatcher() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -483,8 +447,7 @@ import Testing
         }
     }
 
-    /// Words Parakeet v3 heard after Unified heard nothing never teach, so their paste is not
-    /// watched.
+    // ADR 0009 D137
     @Test func aTakeTheFallbackHeardIsNotWatched() async throws {
         try await withRig(fallback: true) { rig in
             try await speak(rig)
@@ -493,9 +456,7 @@ import Testing
         }
     }
 
-    // MARK: The notice
-
-    /// A fix judged while a take runs waits for the take and the pill, then shows.
+    // ADR 0009 D138
     @Test func theNoticeWaitsThroughTheNextTakeAndShowsAfter() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -512,13 +473,12 @@ import Testing
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 2 })
             #expect(await rig.clock.run { rig.notice != nil })
             #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
-            // The newer take pasted, so Control Option Z stays Undo Last Take.
+            // ADR 0009 D139
             #expect(rig.notice?.showsKeys == false)
         }
     }
 
-    /// A take that starts while the notice shows puts it back in the queue: it shows again once
-    /// the take is done, and the word stays learned throughout.
+    // ADR 0009 D140
     @Test func aTakeStartedOverTheNoticeShowsItAgainAfter() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -541,8 +501,7 @@ import Testing
         }
     }
 
-    /// One message dictated in two takes, a word fixed in each, then sent: one notice for both
-    /// words, Control Option Z undoes them since no paste is newer, and Undo removes both.
+    // ADR 0009 D141
     @Test func twoWordsFromOneMessageMakeOneNotice() async throws {
         let cubectl = "the cubectl config is wrong again today"
         try await withRig(takes: [Self.edne, cubectl]) { rig in
@@ -574,8 +533,7 @@ import Testing
         }
     }
 
-    /// The notice counts from the send, not the fix: a word fixed long before the message went
-    /// still gets one, and a message sent long ago is learned quietly.
+    // ADR 0009 D142
     @Test func theNoticeIsFreshFromTheSend() async throws {
         try await withRig(takes: [Self.edne, "the cubectl config is wrong again today"]) { rig in
             try await speak(rig)
@@ -594,8 +552,7 @@ import Testing
         }
     }
 
-    /// Control Option Z belongs to the notice while its paste is the newest: the press undoes
-    /// the word, not the paste, and a second press puts the old word back where it is.
+    // ADR 0009 D143
     @Test func theUndoKeyIsTheNoticesWhileItsPasteIsTheNewest() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -618,7 +575,7 @@ import Testing
         }
     }
 
-    /// With a newer paste, Control Option Z undoes that paste and leaves the word learned.
+    // ADR 0009 D144
     @Test func theUndoKeyStaysUndoLastTakeWhenANewerPasteExists() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -633,12 +590,10 @@ import Testing
         }
     }
 
-    /// Undo of a rule that replaced a learned one puts the earlier rule back and says which.
+    // ADR 0009 D145
     @Test func undoPutsBackTheLearnedRuleItReplaced() async throws {
         try await withRig { rig in
             try await speak(rig)
-            // Since the paste, an earlier fix taught another spelling, and another take was
-            // fixed the same way as this one: this fix is the second.
             try rig.store.learnReplacement(Replacement(spoken: "edne", written: "Aidne"))
             try rig.store.recordPendingFix(
                 PendingFix(heard: "edne", written: "Aedne", takeID: UUID()))
@@ -652,7 +607,7 @@ import Testing
         }
     }
 
-    /// One notice per paste, and only the first notice ever carries the one-time lines.
+    // ADR 0009 D146
     @Test func theOneTimeLinesShowOnce() async throws {
         try await withRig(takes: [Self.edne, "the cubectl config is wrong again today"]) { rig in
             try await speak(rig)
@@ -666,8 +621,7 @@ import Testing
         }
     }
 
-    /// After three notices in ten minutes a fourth word is added quietly, but a learned rule
-    /// still gets its notice.
+    // ADR 0009 D147
     @Test func aLearnedRuleIsAnnouncedAfterNoticesGoQuiet() async throws {
         let words = [
             ("this is thick enough for now", "this is theek enough for now", "theek"),
@@ -699,10 +653,7 @@ import Testing
         }
     }
 
-    // MARK: The Takes line
-
-    /// What a fix did is kept on its take: a word learned with a notice is noted as said, and
-    /// one learned quietly, its message sent long ago, is not, so its take's line says it.
+    // ADR 0009 D148
     @Test func whatAFixLearnedIsKeptOnItsTake() async throws {
         try await withRig(takes: [Self.edne, "the cubectl config is wrong again today"]) { rig in
             try await speak(rig)
@@ -731,15 +682,13 @@ import Testing
             let quiet = try rig.store.fixOutcomes(takes: [second])
             #expect(quiet.map(\.kind) == [.learned])
             #expect(quiet.map(\.noticed) == [false])
-            // Undo on the take's line takes the word out, as the notice's Undo does.
             rig.coordinator.learning.undoLearned(spoken: "cubectl")
             #expect(rig.records.map(\.replacement.spoken) == ["edne"])
             #expect(rig.vocabulary.vocabulary.learned == ["edne"])
         }
     }
 
-    /// An everyday heard word is kept on its take with the word added, for its line's Always
-    /// write; everyday words on both sides are kept as nothing learned.
+    // ADR 0009 D149
     @Test func anEverydayWordIsKeptOnItsTake() async throws {
         try await withRig(takes: [
             "the post grass server is down again today", "clear the cash before you deploy",
@@ -753,7 +702,6 @@ import Testing
             #expect(word.spoken == "post grass")
             #expect(word.written == "Postgres")
             #expect(word.range == 4..<14)
-            // The pill said it, so its line is the short one.
             #expect(await eventually { rig.notice != nil })
             #expect(
                 await eventually {
@@ -769,8 +717,7 @@ import Testing
         }
     }
 
-    /// A learned rule changed back a second time is removed, and kept on the take that changed
-    /// it back, for its line's Add it back.
+    // ADR 0009 D150
     @Test func aRuleRemovedForRevertsIsKeptOnTheTake() async throws {
         try await withRig(setUp: { store in
             try store.learnReplacement(
@@ -791,8 +738,7 @@ import Testing
         }
     }
 
-    /// One edit that changes a rule's words back in two places is one revert, so a rule never
-    /// changed back before is still there after it.
+    // ADR 0009 D151
     @Test func aRuleChangedBackTwiceInOneEditCountsOneRevert() async throws {
         let heard = "log into Edne and then ask Edne about the claim"
         try await withRig(
@@ -815,8 +761,7 @@ import Testing
         }
     }
 
-    /// A learned rule whose word the matcher wrote first, as it does for most of them, still
-    /// counts as fired.
+    // ADR 0009 D152
     @Test func aLearnedRuleTheMatcherWroteForCountsAFiring() async throws {
         try await withRig(
             takes: ["deploy it to versell today"],
@@ -825,7 +770,7 @@ import Testing
                     Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
             }
         ) { rig in
-            // The learned rules the matcher may use are read off the main actor.
+            // ADR 0009 D153
             #expect(
                 await eventually {
                     !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
@@ -837,8 +782,7 @@ import Testing
         }
     }
 
-    /// A typed rule is given to the matcher too: when the matcher writes its word first, the
-    /// rule still counts as fired.
+    // ADR 0008 D94
     @Test func aTypedRuleTheMatcherWroteForCountsAFiring() async throws {
         try await withRig(
             takes: ["deploy it to versell today"],
@@ -857,8 +801,7 @@ import Testing
         }
     }
 
-    /// A rule's word the matcher wrote over the heard words with "'s", or over a near miss of
-    /// them, is the rule firing too: the matcher knew the word only from the rule.
+    // ADR 0009 D154
     @Test(arguments: [
         ("deploy it to versell's site", "deploy it to Vercel's site "),
         ("deploy it to versel today", "deploy it to Vercel today "),
@@ -883,8 +826,7 @@ import Testing
         }
     }
 
-    /// A near miss of two rules that write the same word is neither rule's firing; the one
-    /// heard as said is.
+    // ADR 0009 D155
     @Test func aNearMissOfTwoRulesWritingTheWordCountsForNeither() {
         let rules = [
             Replacement(spoken: "cube", written: "Kube"),
@@ -897,8 +839,7 @@ import Testing
                 == rules[1])
     }
 
-    /// The matcher recases a word heard as written, "kubernetes" for "Kubernetes": a rule that
-    /// writes the word, from words never heard, did not fire.
+    // ADR 0009 D156
     @Test func aRecasedWordIsNoRulesFiring() {
         let rule = Replacement(spoken: "cube nets", written: "Kubernetes")
         #expect(
@@ -910,8 +851,7 @@ import Testing
                 == nil)
     }
 
-    /// A rule whose spoken side ends in "'s" is its own heard words, even when its written side
-    /// is also a dictionary word.
+    // ADR 0009 D157
     @Test func aRuleSpokenWithItsOwnPossessiveCountsAFiring() {
         let rule = Replacement(spoken: "macy's", written: "Macy's")
         #expect(
@@ -920,8 +860,7 @@ import Testing
                 == rule)
     }
 
-    /// A stored take keeps what the dictionary changed in it, for the line that traces a word
-    /// to its rule.
+    // ADR 0009 D158
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {
         try await withRig(setUp: { store in
             try store.setReplacement(Replacement(spoken: "edne", written: "Aedne"))
@@ -929,7 +868,6 @@ import Testing
             try await speak(rig)
             let take = try #require(try rig.store.takes(limit: 1).first)
             #expect(take.finalText == Self.aedne)
-            // The matcher or the rule wrote it, whichever reached it first.
             #expect(take.dictionaryChanges.count == 1)
             let change = try #require(take.dictionaryChanges.first)
             #expect(change.heard == "Edne")
@@ -938,9 +876,7 @@ import Testing
         }
     }
 
-    // MARK: Shaping
-
-    /// The provenance path pastes byte for byte what the dictionary and the shaper always did.
+    // ADR 0008 D95
     @Test func provenanceLeavesThePastedTextAlone() async throws {
         let heard = "so the tail scale thing new line Done um ok"
         try await withRig(
@@ -960,7 +896,6 @@ import Testing
             #expect(rig.pastes.texts.last == expected + " ")
             #expect(expected.contains("Tailscale"))
             #expect(expected.contains("THING"))
-            // The rule that changed the take counts a firing.
             #expect(
                 await eventually {
                     rig.records.first { $0.replacement.spoken == "thing" }?.firedCount == 1

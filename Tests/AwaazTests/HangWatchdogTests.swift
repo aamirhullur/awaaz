@@ -4,17 +4,13 @@ import Testing
 
 @testable import Awaaz
 
-/// The watchdog over a private queue standing in for the main one: blocking the real main
-/// thread here would stall every other suite running beside it. Its time is a `StepTime` the
-/// test moves, so a stall is a reading moved past the limit, not seconds of a blocked queue.
+// ADR 0013 D229
 @Suite struct HangWatchdogTests {
-    /// The watchdog's uptime and pause, both in the test's hands: the uptime moves only when
-    /// the test moves it, and each pause holds the watchdog's thread until the test lets one
-    /// check through.
+    // ADR 0012 D52
     nonisolated final class StepTime: Sendable {
         private let uptime = Atomic<UInt64>(1_000_000_000)
         private let pauses = Atomic<Int>(0)
-        /// The uptime the Mac last woke at, below zero when it has not slept.
+        // ADR 0012 D53
         private let woke = Atomic<Int64>(-1)
         private let gate = DispatchSemaphore(value: 0)
 
@@ -33,37 +29,31 @@ import Testing
                 })
         }
 
-        /// The Mac wakes now.
         func wake() {
             woke.store(Int64(uptime.load(ordering: .acquiring)), ordering: .releasing)
         }
 
-        /// How many times the watchdog has paused so far.
         var paused: Int { pauses.load(ordering: .acquiring) }
 
         func advance(by duration: Duration) {
             uptime.add(duration.nanoseconds, ordering: .releasing)
         }
 
-        /// Lets the paused watchdog make its check, and waits until it has paused again.
         func check() async -> Bool {
             let paused = paused
             gate.signal()
             return await eventually { self.paused == paused + 1 }
         }
 
-        /// Lets a stopped watchdog's thread make its last check and end.
         func release() {
             gate.signal()
         }
     }
 
-    /// Waits until `queue` has run everything sent to it so far, the watchdog's ping included.
     private func drain(_ queue: DispatchQueue) async {
         await withCheckedContinuation { done in queue.async { done.resume() } }
     }
 
-    /// A queue blocked past the limit makes the watchdog act; the app restarts there.
     @Test func aBlockedMainThreadTriggersTheRestart() async throws {
         let fired = Atomic<Bool>(false)
         let queue = DispatchQueue(label: "watched")
@@ -90,8 +80,7 @@ import Testing
         steps.release()
     }
 
-    /// A silence the Mac woke inside is the sleep, not a freeze; a queue still blocked once
-    /// the limit has passed again after the wake triggers the restart.
+    // ADR 0012 D54
     @Test func aSilenceAcrossAWakeWaitsAgainFromTheWake() async throws {
         let fired = Atomic<Bool>(false)
         let queue = DispatchQueue(label: "watched")
@@ -119,8 +108,7 @@ import Testing
         steps.release()
     }
 
-    /// A wake is excused only when it falls inside the silence, a second either way, and only
-    /// once.
+    // ADR 0012 D55
     @Test func aWakeIsExcusedOnlyInsideTheSilenceAndOnce() {
         let second: UInt64 = 1_000_000_000
         let silent = 10 * second
@@ -145,14 +133,13 @@ import Testing
         #expect(again == nil)
     }
 
-    /// The kernel's wake time reads as a time in the past, on a Mac that has slept.
+    // ADR 0012 D56
     @Test func theLastWakeIsInThePast() {
         if let sinceWake = HangWatchdog.sinceLastWake() {
             #expect(sinceWake >= .zero)
         }
     }
 
-    /// A queue that answers never triggers it.
     @Test func anAnsweringMainThreadNeverTriggersIt() async throws {
         let fired = Atomic<Bool>(false)
         let queue = DispatchQueue(label: "watched")
@@ -174,8 +161,7 @@ import Testing
         steps.release()
     }
 
-    /// An answer later than the check's clock reading counts as no silence; it once trapped
-    /// on an unsigned subtraction and crashed the app (2026-10-22).
+    // ADR 0012 D57
     @Test func anAnswerAfterTheClockReadingIsNoSilence() {
         let now = DispatchTime(uptimeNanoseconds: 1_000_000_000)
         let later = DispatchTime(uptimeNanoseconds: 1_000_000_500)
@@ -185,8 +171,7 @@ import Testing
     }
 }
 
-/// The watchdog's quieter reports: a hitch line at most every few seconds, the footprint in
-/// the log once an hour, and a leak reported once in six hours.
+// ADR 0012 D58
 @Suite struct WatchdogReportTests {
     private let second: UInt64 = 1_000_000_000
 

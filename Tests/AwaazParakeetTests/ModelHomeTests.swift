@@ -25,8 +25,7 @@ import Testing
                 .systemFileNumber] as? Int)
     }
 
-    /// The point of the home: a rebuild that copies the same models leaves the settled files
-    /// untouched, so CoreML's compiled programs for them still apply.
+    // ADR 0014 D39
     @Test func aRebuildWithTheSameModelsLeavesTheSettledFilesAlone() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")
@@ -49,8 +48,7 @@ import Testing
         #expect(text == "{\"a\": 1}")
     }
 
-    /// A model converted again to the same size, as a requantized encoder is, must replace the
-    /// settled copy too: a size alone let it through, and the app loaded the old weights.
+    // ADR 0014 D40
     @Test func changedBytesOfTheSameSizeReplaceTheSettledCopy() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")
@@ -60,8 +58,7 @@ import Testing
         #expect(text == "{\"a\": 2}")
     }
 
-    /// The bytes sampled are the first and last 64 KB: a change in the middle of a big weights
-    /// file is not seen, by design, and a change at either end is.
+    // ADR 0014 D41
     @Test func theFingerprintSamplesBothEndsOfABigFile() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let big = String(repeating: "w", count: ModelHome.sampleBytes * 3)
@@ -75,8 +72,7 @@ import Testing
         #expect(first == (try ModelHome.fingerprint(of: try bundle(["weights.bin": big]))))
     }
 
-    /// A process that died mid-settle leaves a staging folder behind; the next settle clears it
-    /// and still lands the models.
+    // ADR 0014 D42
     @Test func aStaleStagingFolderIsClearedAndTheModelsStillSettle() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")
@@ -87,8 +83,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 
-    /// A model a newer build stopped shipping leaves its settled copy and fingerprint behind;
-    /// the next settle removes them and keeps every model the bundle still carries.
+    // ADR 0014 D43
     @Test func aModelTheBundleNoLongerShipsIsRemoved() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = FileManager.default

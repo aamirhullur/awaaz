@@ -6,7 +6,6 @@ import Testing
 
 @testable import AwaazParakeet
 
-/// How many loads ran.
 private final class Loads: Sendable {
     private let count = Mutex(0)
     var value: Int { count.withLock { $0 } }
@@ -16,7 +15,7 @@ private final class Loads: Sendable {
 @Suite struct UnifiedRecognizerLoadTests {
     private struct Failed: Error {}
 
-    /// Engines that were never given models: a take on one fails at its finish.
+    // ADR 0002 D127
     private static func unloaded(loads: Loads) -> UnifiedRecognizer.LiveLoad {
         { @concurrent _, latency in
             loads.add()
@@ -24,7 +23,7 @@ private final class Loads: Sendable {
         }
     }
 
-    /// Half a second of a loud 200 Hz tone, so the take holds a voice.
+    // ADR 0002 D128
     private func voice() -> CapturedBuffer {
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000)!
@@ -38,7 +37,6 @@ private final class Loads: Sendable {
             level: AudioLevel(measuring: buffer))
     }
 
-    /// Waits up to a second for the streaming models to be ready.
     private func becomesReady(_ recognizer: UnifiedRecognizer) async -> Bool {
         for _ in 0..<1_000 {
             if await recognizer.currentReadiness == .ready { return true }
@@ -47,8 +45,7 @@ private final class Loads: Sendable {
         return false
     }
 
-    /// A failed take drops its models and loads them again at once, so the next press is not
-    /// refused as preparing behind a load nothing started.
+    // ADR 0002 D129
     @Test func aFailedTakeLoadsTheModelsAgain() async throws {
         let loads = Loads()
         let recognizer = UnifiedRecognizer(
@@ -66,8 +63,7 @@ private final class Loads: Sendable {
         #expect(loads.value == 2)
     }
 
-    /// A whole-take load that failed is tried again the next time the pass is wanted, instead of
-    /// leaving it off until the app restarts.
+    // ADR 0002 D130
     @Test func aFailedWholeTakeLoadIsTriedAgain() async throws {
         let models = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: models) }

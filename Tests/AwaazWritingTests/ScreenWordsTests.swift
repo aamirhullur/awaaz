@@ -3,7 +3,6 @@ import Testing
 @testable import AwaazWriting
 
 @Suite struct ScreenWordsTests {
-    // MARK: What counts
 
     @Test func uncommonWordsCountWhereverTheyStand() {
         let screen = ScreenWords(text: "Grok\nopen the mobbin page for the aevon repo")
@@ -50,8 +49,6 @@ import Testing
         #expect(ScreenWords(text: text).names.count <= ScreenWords.mostWords)
     }
 
-    // MARK: What the matcher does with them
-
     private func corrected(
         _ heard: String, screen: String, words: [String] = []
     ) -> String {
@@ -95,7 +92,6 @@ import Testing
     }
 
     @Test func aContractionIsNeverAScreenWord() {
-        // Slack's board message names the Leads page.
         let screen = "across surfaces (Leads, Greenfield, People)\nopen the new Leads page"
         #expect(ScreenWords(text: screen).names.contains("Leads"))
         #expect(

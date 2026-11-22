@@ -5,7 +5,6 @@ import Testing
 
 @testable import AwaazInsert
 
-/// Results the watcher delivered on the main actor.
 @MainActor final class DeliveredResults: Sendable {
     private let results = Mutex<[FieldWatchResult]>([])
 
@@ -47,13 +46,12 @@ import Testing
         let take = UUID()
         field.insert("Hello there.", at: 4)
         watcher.watch(receipt(), take: take)
-        // The read-back waits half a second for an app that sends nothing.
         try await Task.sleep(for: .milliseconds(700))
         clock.press()
         field.replace(10..<15, with: "there")
         field.replace(4..<5, with: "J")
         try await Task.sleep(for: .milliseconds(100))
-        // The next take's hotkey in the same field leaves the watch going; the send ends it.
+        // ADR 0005 D178
         watcher.takeWillStart()
         try await Task.sleep(for: .milliseconds(100))
         #expect(delivered.all.isEmpty)

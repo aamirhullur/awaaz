@@ -1,15 +1,8 @@
 import Foundation
 import Testing
 
-/// Every call in the app that blocks a thread, reviewed. A blocked main thread is a frozen app,
-/// and a wait inside a cancellation or termination handler can never finish (2026-10-02: Awaaz
-/// froze for good when a cancel's handler waited for the microphone thread). So a new wait,
-/// sleep or synchronous dispatch fails this test until it is reviewed and listed here with why
-/// it can never run on the main thread or inside a handler.
-/// Off the main actor, as every scan of the sources: one takes many seconds in a debug build on
-/// a loaded Mac, and every main actor test beside it would wait that long.
+// ADR 0012 D43
 @Suite nonisolated struct BlockingCallsTests {
-    /// File, relative to Sources, and how many blocking calls it may hold, with the reason.
     static let reviewed: [String: (count: Int, why: String)] = [
         "AwaazAudio/DeviceInput.swift": (
             3,
@@ -33,7 +26,7 @@ import Testing
         ),
     ]
 
-    /// Made at each use: a regex is not Sendable, so a nonisolated suite cannot keep one.
+    // ADR 0013 D222
     static var pattern: Regex<AnyRegexOutput> {
         try! Regex(
             #"\.wait\(|Thread\.sleep|usleep\(|[^.\w]sleep\(|\.sync[ ({]|waitUntilExit|\.lock\(\)"#)

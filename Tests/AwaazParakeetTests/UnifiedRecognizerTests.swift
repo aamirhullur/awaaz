@@ -4,7 +4,6 @@ import Testing
 @testable import AwaazParakeet
 
 @Suite struct UnifiedVoiceTests {
-    /// A 200 Hz tone of `seconds` whose RMS is `decibels` dBFS, after `lead` seconds of quiet.
     private func tone(_ decibels: Float, seconds: Double = 0.4, lead: Double = 0.3) -> [Float] {
         let rate = 16_000.0
         let amplitude = powf(10, decibels / 20) * Float(2).squareRoot()

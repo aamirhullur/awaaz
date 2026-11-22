@@ -4,13 +4,11 @@ import Testing
 
 @testable import Awaaz
 
-/// Every offscreen UI test, one at a time: a render turns the main run loop, and two renders
-/// interleaving there would lay each other's views out. The suites are nested in this one.
+// ADR 0013 D293
 @MainActor
 @Suite("Offscreen UI", .serialized)
 struct OffscreenUI {
-    /// The process never becomes an app with a Dock icon or a menu bar, never takes the focus,
-    /// and never shows a window, after a render of the busiest screen in both appearances.
+    // ADR 0013 D294
     @Test func neverShowsAWindowOrTakesFocus() async throws {
         try await UIWorld.run { world in
             world.appState.page = .takes
@@ -28,8 +26,7 @@ struct OffscreenUI {
         #expect(application.mainWindow == nil)
     }
 
-    /// The journal draws its own selection: its table's highlight is off, turned off once
-    /// from behind the list rather than by every row.
+    // ADR 0011 D353
     @Test func theTakesListDrawsNoSelectionHighlightOfItsOwn() async throws {
         try await UIWorld.run { world in
             world.appState.page = .takes
@@ -48,8 +45,7 @@ struct OffscreenUI {
         }
     }
 
-    /// A render draws as the key window of an active app, so controls show their active
-    /// colours, while the app itself still has no key window.
+    // ADR 0013 D295
     @Test func rendersAsTheKeyWindow() {
         let seen = SeenState()
         _ = Offscreen.image(
@@ -60,7 +56,6 @@ struct OffscreenUI {
     }
 }
 
-/// The control state the probe's body last read.
 @MainActor
 private final class SeenState {
     var state: ControlActiveState?

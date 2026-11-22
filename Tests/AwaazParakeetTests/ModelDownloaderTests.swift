@@ -10,13 +10,13 @@ import Testing
 
     var folder: URL { root.appending(path: "models") }
 
-    /// A small model packed as script/package-model.sh packs one, and its pin.
+    // ADR 0013 D210
     private func packed() async throws -> (archive: ModelArchive, bytes: Data) {
         let model = root.appending(path: "source/model")
         let weights = model.appending(path: "Encoder.mlmodelc/weights.bin")
         try FileManager.default.createDirectory(
             at: weights.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Random, so the archive is as large as the weights and arrives in many pieces.
+        // ADR 0013 D211
         var noise = Data(count: 256 * 1024)
         noise.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, $0.count) }
         try noise.write(to: weights)
@@ -28,7 +28,7 @@ import Testing
             "archive", "-d", model.path(percentEncoded: false), "-o",
             file.path(percentEncoded: false),
         ]
-        // Waited for without blocking a thread: tests beside this one time real work.
+        // ADR 0013 D212
         let status = try await withCheckedThrowingContinuation { continuation in
             aa.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
             do { try aa.run() } catch { continuation.resume(throwing: error) }
@@ -48,13 +48,12 @@ import Testing
             configuration: FakeServer.configuration, resumeDelay: .zero)
     }
 
-    /// Runs a download to its end and returns every state it passed through.
     private func states(of downloader: ModelDownloader) async -> [ModelDownloader.State] {
         let updates = await downloader.updates()
         await downloader.start()
         await downloader.finished()
         var seen: [ModelDownloader.State] = []
-        // The first is the state before the start, which may be the last run's failure.
+        // ADR 0013 D213
         for await state in updates.dropFirst() {
             seen.append(state)
             if case .ready = state { break }
@@ -108,7 +107,7 @@ import Testing
         #expect(requests.last?.value(forHTTPHeaderField: "Range") == "bytes=\(half)-")
     }
 
-    /// A quit mid-download leaves the part file; the next launch's download asks for the rest.
+    // ADR 0014 D35
     @Test func aPartLeftByAQuitIsResumed() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, bytes) = try await packed()
@@ -117,7 +116,6 @@ import Testing
         let source = FakeServer.serve { request, _ in .serving(bytes, to: request) }
         let seen = await states(of: downloader(archive, from: source))
         #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
-        // Progress picks up from what the part held.
         #expect(seen.first == .downloading(1000 / Double(bytes.count)))
         let requests = FakeServer.requests(to: source)
         #expect(requests.map { $0.value(forHTTPHeaderField: "Range") } == ["bytes=1000-"])
@@ -134,7 +132,7 @@ import Testing
         #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
         let requests = FakeServer.requests(to: source)
         #expect(requests.count == 2)
-        // From zero: the damaged bytes were dropped, not resumed from.
+        // ADR 0014 D36
         #expect(requests.last?.value(forHTTPHeaderField: "Range") == nil)
     }
 
@@ -162,7 +160,7 @@ import Testing
         #expect(FakeServer.requests(to: source).count == 1)
     }
 
-    /// A server that sends more than the pinned size is cut off at it, never filling the disk.
+    // ADR 0014 D37
     @Test func aBodyLongerThanThePinIsCutOff() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, bytes) = try await packed()
@@ -173,7 +171,6 @@ import Testing
         let part = folder.appending(path: archive.partName).path(percentEncoded: false)
         let size = (try? FileManager.default.attributesOfItem(atPath: part))?[.size] as? Int64
         #expect((size ?? 0) <= archive.byteCount)
-        // Not fetched again: a source that overruns the pin would do it again.
         #expect(FakeServer.requests(to: source).count == 1)
     }
 
@@ -184,8 +181,7 @@ import Testing
         #expect(await states(of: downloader(archive, from: source)).last == .failed(.server(404)))
     }
 
-    /// A connection that keeps dropping is resumed a few times, then the download fails with
-    /// the bytes so far kept for the next try.
+    // ADR 0014 D38
     @Test func aConnectionThatKeepsDroppingFailsAsInterrupted() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, bytes) = try await packed()
@@ -219,8 +215,6 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: shared.path(percentEncoded: false)))
     }
 
-    // MARK: Precedence
-
     @Test func theBundledModelWinsOverADownloadedOne() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, bytes) = try await packed()
@@ -243,7 +237,6 @@ import Testing
             sha256: String(repeating: "a", count: 64),
             byteCount: 1, url: URL(string: "https://example.invalid/m.aar")!)
         #expect(ModelLocation.locate(bundled: nil, downloads: folder, archive: archive) == .missing)
-        // Half unpacked, or another pin's: no marker naming this archive.
         let unpacked = folder.appending(path: archive.folderName)
         try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
         try Data("b".utf8).write(to: unpacked.appending(path: ModelDownloader.markerName))
@@ -260,13 +253,10 @@ import Testing
         #expect(archive.isRetired("parakeet-unified-en-0.6b-0123456789ab.unpacking-12"))
         #expect(!archive.isRetired(archive.folderName))
         #expect(!archive.isRetired(archive.partName))
-        // The build's own model folder and shared encoder, in Awaaz's data folder.
         #expect(!archive.isRetired("parakeet-unified-en-0.6b"))
         #expect(!archive.isRetired("parakeet-unified-en-0.6b-shared"))
         #expect(!archive.isRetired("parakeet-unified-en-0.6b.manifest"))
     }
-
-    // MARK: Source
 
     @Test func theEnvironmentThenTheDefaultsOverrideThePinnedURL() throws {
         let suite = NSTemporaryDirectory() + "awaaz-model-source-\(UUID().uuidString)"

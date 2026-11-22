@@ -4,7 +4,7 @@ import Testing
 
 @testable import Awaaz
 
-/// The harness's own pieces, which run in every `swift test` without launching anything.
+// ADR 0013 D177
 @Suite struct AXQueryTests {
     let button = AXSnapshot(
         role: "AXButton", identifier: "takes.chip.missed", label: "Did not land, 1 take")

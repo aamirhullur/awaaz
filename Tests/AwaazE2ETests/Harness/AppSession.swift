@@ -5,12 +5,9 @@ import Testing
 
 @testable import Awaaz
 
-/// One launch of Awaaz E2E.app on a throwaway folder: the store, the takes' audio and the key
-/// live in `root`, the settings in the E2E bundle's own defaults domain, which the app wipes
-/// for a fresh folder. The session tracks its own process id and only ever ends that process.
+// ADR 0013 D132
 @MainActor
 final class AppSession {
-    /// The appearance the app is pinned to.
     enum Appearance: String, Sendable {
         case light
         case dark
@@ -18,20 +15,16 @@ final class AppSession {
 
     let name: String
     let root: URL
-    /// This test's folder for screenshots and dumps.
     let artifacts: URL
     let now: Date
     let fixture: E2EFixture
     let appearance: Appearance
-    /// Launch arguments beyond the folder, the moment and the appearance, such as
-    /// `--e2e-export <folder>`; kept for a relaunch.
     let arguments: [String]
     private(set) var pid: pid_t = 0
 
     var app: AXElement { .application(pid) }
     var running: NSRunningApplication? { NSRunningApplication(processIdentifier: pid) }
-    /// Whether the process is alive, asked of the kernel: NSRunningApplication's view of it
-    /// trails, and once said a live app had ended, which left it running after its test.
+    // ADR 0013 D133
     var isRunning: Bool { pid > 0 && kill(pid, 0) == 0 }
     var activationPolicy: NSApplication.ActivationPolicy? { running?.activationPolicy }
 
@@ -48,11 +41,7 @@ final class AppSession {
         fixture = E2EFixture(now: now)
     }
 
-    /// Launches a fresh app for the test `name`, seeded with the fixture around now, with its
-    /// window open on Today, or with no window when `opensWindow` is false: such a launch needs
-    /// no Accessibility view of a window, so it runs with a full-screen app in front, and is
-    /// ready once the app has written how many takes it holds. `arguments` go to the app after
-    /// the harness's own.
+    // ADR 0013 D134
     static func launch(
         _ name: String, appearance: Appearance = .light, opensWindow: Bool = true,
         arguments: (URL) -> [String] = { _ in [] }
@@ -77,7 +66,7 @@ final class AppSession {
         return session
     }
 
-    /// Ends any E2E app a crashed run left behind: only the E2E bundle, never Awaaz or Dev.
+    // ADR 0013 D135
     static func endStrays() async {
         for app in NSRunningApplication.runningApplications(
             withBundleIdentifier: E2EEnvironment.bundleID)
@@ -91,9 +80,7 @@ final class AppSession {
         }
     }
 
-    /// Launches the bundle through Launch Services without activating it: its windows open
-    /// behind the app in front and never take the focus. Nothing in the harness activates it
-    /// later, raises its windows or brings another app forward.
+    // ADR 0013 D136
     private func start(opensWindow: Bool) async throws {
         let bundle = E2EEnvironment.appBundle
         guard FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) else {
@@ -131,8 +118,7 @@ final class AppSession {
         expectInBackground("after launch")
     }
 
-    /// Records an issue when the app under test has the keyboard focus: the run drives it in
-    /// the background, so the person's app must keep the focus throughout.
+    // ADR 0013 D137
     func expectInBackground(
         _ moment: String, sourceLocation: SourceLocation = #_sourceLocation
     ) {
@@ -142,8 +128,7 @@ final class AppSession {
             sourceLocation: sourceLocation)
     }
 
-    /// Opens the app again as Finder or Spotlight would, without activating it: Launch Services
-    /// hands the running instance a reopen event.
+    // ADR 0013 D138
     func reopen() async throws {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
@@ -153,22 +138,19 @@ final class AppSession {
             at: E2EEnvironment.appBundle, configuration: configuration)
     }
 
-    /// Waits until the fixture is on screen: the headline counts the seeded words.
     func waitForFixture() async throws {
         _ = try await element(
             AXQuery.id("today.headline").with(text: .prefix("Today you said")),
             timeout: .seconds(20))
     }
 
-    /// Waits until the store is open and seeded and the hotkey listens: the app has written how
-    /// many takes it holds.
+    // ADR 0013 D139
     func waitForStore() async throws {
         try await Wait.until("the app to write its stored takes", timeout: .seconds(20)) {
             self.storedTakes != nil
         }
     }
 
-    /// How many takes the app's store holds, as the app last wrote it; nil before it is ready.
     var storedTakes: Int? {
         guard
             let text = try? String(
@@ -177,8 +159,7 @@ final class AppSession {
         return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Ends the app gracefully, the way Quit would not: a SIGTERM, which the app does not
-    /// handle, then a SIGKILL if it lingers. Only this session's process is touched.
+    // ADR 0013 D140
     func terminate() async {
         guard pid > 0, isRunning else { return }
         kill(pid, SIGTERM)
@@ -192,13 +173,11 @@ final class AppSession {
         }
     }
 
-    /// Ends the app and starts it again on the same folder, which keeps the store and settings.
+    // ADR 0013 D141
     func relaunch() async throws {
         await terminate()
         try await start(opensWindow: true)
     }
-
-    // MARK: Windows
 
     var windows: [AXElement] { app.windows }
 
@@ -212,15 +191,12 @@ final class AppSession {
                 self.mainWindowNow
             }
         } catch  where Screenshot.hasWindowOffScreen(pid: pid) {
-            // The person went full screen after the launch: the window sits on the desktop
-            // Space, where Accessibility cannot see it.
+            // ADR 0013 D142
             try Test.cancel(Self.fullScreenSkip(SystemFocus.fullScreenApp ?? "the app in front"))
         }
     }
 
-    /// Why a window journey skips while a full-screen app is in front. It never leaves full
-    /// screen for the person and never puts its window on their full-screen Space: macOS shows
-    /// another app's window there only above the full-screen app (tried 2026-11-18).
+    // ADR 0013 D143
     static func fullScreenSkip(_ app: String) -> Comment {
         Comment(
             rawValue:
@@ -229,16 +205,12 @@ final class AppSession {
         )
     }
 
-    /// The main window once it shows the Settings page.
     func settingsPage(timeout: Duration = .seconds(5)) async throws -> AXElement {
         let window = try await mainWindow(timeout: timeout)
         _ = try await element(.idPrefix("settings.tab."), in: window, timeout: timeout)
         return window
     }
 
-    // MARK: Elements
-
-    /// The first element matching `query` in `scope` (the main window by default), once there.
     func element(
         _ query: AXQuery, in scope: AXElement? = nil, timeout: Duration = .seconds(5)
     ) async throws -> AXElement {
@@ -248,12 +220,10 @@ final class AppSession {
         }
     }
 
-    /// Every element matching `query` now.
     func elements(_ query: AXQuery, in scope: AXElement? = nil) -> [AXElement] {
         (scope ?? mainWindowNow ?? app).all(query)
     }
 
-    /// Waits until nothing matches `query`.
     func waitGone(
         _ query: AXQuery, in scope: AXElement? = nil, timeout: Duration = .seconds(5)
     ) async throws {
@@ -262,22 +232,16 @@ final class AppSession {
         }
     }
 
-    /// Presses the first element matching `query`.
     func press(_ query: AXQuery, in scope: AXElement? = nil) async throws {
         try await element(query, in: scope).press()
     }
 
-    /// The text of the first element matching `query`, once one is there.
     func text(_ query: AXQuery, in scope: AXElement? = nil) async throws -> String {
         let element = try await element(query, in: scope)
         return element.snapshot.text ?? ""
     }
 
-    /// Writes `text` into `field` through Accessibility, replacing what it holds, without a
-    /// key. The field is focused and its whole text selected, then the selection is replaced,
-    /// which goes through the field editor, so a SwiftUI binding hears it as it hears typing;
-    /// a field that takes no selected-text write gets its AXValue set instead. Focusing a field
-    /// makes it the first responder of its window; it does not bring the app in front.
+    // ADR 0013 D144
     func enter(_ text: String, into field: AXElement) throws {
         let replaced: Bool = {
             guard (try? field.setFocused()) != nil else { return false }
@@ -292,10 +256,7 @@ final class AppSession {
         }
     }
 
-    /// Presses the main menu's item at `path` through Accessibility, as its shortcut would,
-    /// without bringing the app in front. An item that acts on the key window (Undo, Delete)
-    /// may do nothing while the app is in the background, so the caller waits for its effect
-    /// with `waitOrSkip`.
+    // ADR 0013 D145
     func pressMenuItem(_ path: [String], identifier: String? = nil) async throws {
         let item = try await Wait.value("the menu item \(path.joined(separator: " > "))") {
             try self.mainMenuItem(path, identifier: identifier)
@@ -303,9 +264,7 @@ final class AppSession {
         try item.press()
     }
 
-    /// Waits for `effect`, and when it does not come within `timeout`, cancels the test, which
-    /// reports it skipped with `reason`, instead of failing it. For steps a background app may
-    /// not answer: keys posted to its process, and menu items that act on its key window.
+    // ADR 0013 D146
     func waitOrSkip(
         _ what: String, because reason: String, timeout: Duration = .seconds(3),
         _ effect: () throws -> Bool
@@ -317,10 +276,7 @@ final class AppSession {
         }
     }
 
-    /// Posts `keys` to the app's process only (`CGEvent.postToPid`, never the HID or session
-    /// event tap), after focusing `element` through Accessibility when one is given, and waits
-    /// for `effect`. A process that is not the active app may drop keys, so the test skips
-    /// rather than fails when the effect does not come; such tests carry `.keysToProcess`.
+    // ADR 0013 D147
     func keysToProcess(
         _ keys: [CGKeyCode], flags: CGEventFlags = [], focusing element: AXElement? = nil,
         expecting what: String, timeout: Duration = .seconds(3), _ effect: () throws -> Bool
@@ -338,16 +294,12 @@ final class AppSession {
             timeout: timeout, effect)
     }
 
-    // MARK: Sheets
-
-    /// The sheet `id` (an AwaazSheet's identifier, such as `dictionary.addWord.sheet`), which
-    /// sits in a sheet window of its own, so it is looked for across the app.
+    // ADR 0013 D148
     func sheet(_ id: String, timeout: Duration = .seconds(5)) async throws -> AXElement {
         try await element(.id(id), in: app, timeout: timeout)
     }
 
-    /// Return on a sheet: presses its primary button `button` once it is on, and waits for
-    /// the sheet `id` to go.
+    // ADR 0013 D149
     func confirmSheet(_ id: String, button: String) async throws {
         let sheet = try await sheet(id)
         let confirm = try await Wait.value("\(button) to turn on") {
@@ -357,16 +309,13 @@ final class AppSession {
         try await waitGone(.id(id), in: app)
     }
 
-    /// Escape on a sheet, through its Cancel button, `<id>.cancel`; waits for it to go.
+    // ADR 0013 D150
     func cancelSheet(_ id: String) async throws {
         let sheet = try await sheet(id)
         try await element(.id("\(id).cancel"), in: sheet).press()
         try await waitGone(.id(id), in: app)
     }
 
-    // MARK: Navigation
-
-    /// The element that shows `page` is in front.
     static func marker(of page: Page) -> AXQuery {
         switch page {
         case .today: .id("today.headline")
@@ -378,7 +327,6 @@ final class AppSession {
         }
     }
 
-    /// The sidebar row of `page`.
     func sidebarRow(_ page: Page) async throws -> AXElement {
         let label = try await element(.id("sidebar.\(page.rawValue)"))
         guard let row = label.ancestor(role: "AXRow") else {
@@ -387,15 +335,11 @@ final class AppSession {
         return row
     }
 
-    /// Selects `page` in the sidebar, as a click would, and waits for it.
     func show(_ page: Page) async throws {
         try await sidebarRow(page).setSelected()
         _ = try await element(Self.marker(of: page))
     }
 
-    // MARK: Menus
-
-    /// The menu bar item, nil while Show in menu bar is off.
     var statusItem: AXElement? {
         guard let value = app.attribute("AXExtrasMenuBar"),
             CFGetTypeID(value) == AXUIElementGetTypeID()
@@ -405,12 +349,11 @@ final class AppSession {
         }
     }
 
-    /// The items of the menu bar item's menu, read without opening it.
+    // ADR 0013 D151
     var statusMenuItems: [AXElement] {
         statusItem?.children.first { $0.role == "AXMenu" }?.children ?? []
     }
 
-    /// Presses the menu bar menu's item titled `title`.
     func pressStatusMenuItem(_ title: String) async throws {
         let item = try await Wait.value("the menu bar item \(title)") {
             self.statusMenuItems.first { $0.title == title }
@@ -418,9 +361,7 @@ final class AppSession {
         try item.press()
     }
 
-    /// The main menu's item at `path`, by titles from the menu bar down; the last step also
-    /// matches `identifier`, the item's action such as `undo:`, when one is given. Read from the
-    /// app's AXMenuBar, which answers whether or not the app is in front.
+    // ADR 0013 D152
     func mainMenuItem(_ path: [String], identifier: String? = nil) throws -> AXElement {
         guard let value = app.attribute("AXMenuBar"), CFGetTypeID(value) == AXUIElementGetTypeID()
         else { throw E2EError("the app has no menu bar") }
@@ -441,11 +382,7 @@ final class AppSession {
         return current
     }
 
-    // MARK: Screenshots
-
-    /// Captures `window` as `<name>-<appearance>.png` in the test's folder, once two captures
-    /// in a row agree, compares it with the reference (or records it under
-    /// AWAAZ_E2E_RECORD=1), and returns the full size file.
+    // ADR 0013 D153
     @discardableResult
     func screenshot(
         _ screen: String, window: AXElement, comparesWithReference: Bool = true,
@@ -454,8 +391,7 @@ final class AppSession {
         let file = "\(screen)-\(appearance.rawValue)"
         let url = artifacts.appending(path: "\(file).png")
         let collected = E2EEnvironment.artifacts.appending(path: "screens/\(file).png")
-        // A window that just changed size settles before its frame and
-        // the window server's agree.
+        // ADR 0013 D154
         let id = try await Wait.value("the window server's id for \(window)") {
             window.frame.flatMap { Screenshot.windowID(pid: self.pid, frame: $0) }
         }
@@ -504,7 +440,6 @@ final class AppSession {
         return url
     }
 
-    /// Writes the window's Accessibility tree next to the screenshots, for a failure.
     func dumpTree(_ name: String, of element: AXElement? = nil) {
         let tree = (element ?? mainWindowNow ?? app).dump()
         try? tree.write(
@@ -512,9 +447,7 @@ final class AppSession {
     }
 }
 
-/// Runs `body` against a fresh app and ends it whatever happens, dumping the window's tree when
-/// the body throws, and records an issue when the app ends the test with the focus. `arguments`
-/// gives extra launch arguments from the throwaway folder.
+// ADR 0013 D155
 @MainActor
 func withApp(
     _ name: String = #function, appearance: AppSession.Appearance = .light,

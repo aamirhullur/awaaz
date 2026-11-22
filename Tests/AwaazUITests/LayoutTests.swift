@@ -7,9 +7,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// "The UI is fine" beyond the pixels: no label is cut short with an ellipsis on any page at
-    /// the size the window opens at or the smallest it allows, on any Settings tab, or in any
-    /// sheet. Read from the renders with Vision; light only, as dark lays out the same.
+    // ADR 0013 D288
     @MainActor
     @Suite("Layout")
     struct Layout {

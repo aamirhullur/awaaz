@@ -13,8 +13,7 @@ import Testing
     }
 
     @Test func aComposerShowingASuggestedPromptIsStillTheComposer() {
-        // T3 Code shows a suggested next prompt as the placeholder, and the thread's title in
-        // the label (2026-11-09): the box is the same, only its words changed.
+        // ADR 0013 D106
         var suggesting = composer
         suggesting.placeholder = "draft the reply to Ciara"
         suggesting.label = "Message Gmail Access Availability"

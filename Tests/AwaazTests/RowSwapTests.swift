@@ -3,10 +3,9 @@ import Testing
 
 @testable import Awaaz
 
-/// The caption row's swap must never show two captions legibly at once: a symmetric crossfade
-/// drew "Copied." over "Writing" for about 100 ms in a 60 fps recording (2026-11-12).
+// ADR 0011 D342
 @Suite nonisolated struct RowSwapTests {
-    /// Above this opacity a caption reads as a word.
+    // ADR 0011 D343
     static let legible = 0.3
 
     @Test(arguments: [
@@ -26,8 +25,7 @@ import Testing
         #expect(swap.incomingOpacity(elapsed: 1) > 0.99)
     }
 
-    /// Every swap in the caption row and its indicator comes from Brand.Motion.rowSwap, so no
-    /// file builds its own crossfade that lets old and new overlap.
+    // ADR 0011 D344
     @Test(arguments: [
         "Awaaz/Preview/PreviewCaptionRow.swift", "Awaaz/Preview/PreviewIndicatorView.swift",
     ])

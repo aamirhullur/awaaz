@@ -4,19 +4,10 @@ import Testing
 @testable import Awaaz
 
 extension E2E {
-    /// The core take in the running app: keys posted to its hotkey, a tone for its microphone,
-    /// fixed words for its recognizer, and a pretend field it pastes into, whose landing log
-    /// says what each take would have written. The decoder, the coordinator, shaping, the store
-    /// and the pill are the real ones. The journeys open no window, so they run with a
-    /// full-screen app in front: they read the pill, which shows over every Space, the landing
-    /// log, and the count of stored takes the app writes. Most journeys turn Tap to start and
-    /// stop off, so a double tap is the lock gesture; the `aTap` and `aToggled` ones keep it on,
-    /// as it is by default, so a tap locks a take and the next tap stops it.
+    // ADR 0013 D178
     @Suite @MainActor struct Hotkey {
-        /// What every take hears.
         static let heard = "hello there"
 
-        /// Launches with hold to talk, or with Tap to start and stop on when `tapsToToggle`.
         static func withTakes(
             _ name: String = #function, tapsToToggle: Bool = false,
             _ body: (AppSession) async throws -> Void
@@ -28,13 +19,10 @@ extension E2E {
                 }, body)
         }
 
-        /// The take's text as it landed, without the paste's spacing.
         static func landed(_ app: AppSession) -> String? {
             app.landings.first?.trimmingCharacters(in: .whitespaces)
         }
 
-        /// Waits until the store holds the fixture's takes and exactly one more, and says the
-        /// one take landed is still the only one.
         static func storedOneTake(_ app: AppSession) async throws {
             let expected = app.fixture.takes.count + 1
             try await Wait.until("one take stored", timeout: .seconds(10)) {
@@ -43,8 +31,6 @@ extension E2E {
             #expect(app.landings.count == 1)
         }
 
-        /// Locks with `gesture`, stops and lands one take, and waits until it is the only one
-        /// landed.
         static func lockedTake(
             _ app: AppSession, lockingWith gesture: KeyStep = .doubleTap
         )
@@ -76,8 +62,7 @@ extension E2E {
             }
         }
 
-        /// Escape on a locked take ends it with nothing kept. The take after it lands and is
-        /// stored alone, which says the Escape was read and stored nothing.
+        // ADR 0004 D46
         @Test func escapeOnALockedTakeStoresNothing() async throws {
             try await Self.withTakes { app in
                 app.keys(.doubleTap)
@@ -91,8 +76,7 @@ extension E2E {
             }
         }
 
-        /// The burst that stranded a locked take no press could stop (2026-11-11): a tap, a
-        /// press another key abandons, then a double tap, all before the app reads any of it.
+        // ADR 0004 D47
         @Test func aLockMadeInABurstStillStopsOnTheNextTap() async throws {
             try await Self.withTakes { app in
                 app.keys(.tap, .press, .otherKey, .release, .doubleTap)
@@ -106,8 +90,7 @@ extension E2E {
             }
         }
 
-        /// A double tap and Escape in one burst: the Escape still reaches the take the double
-        /// tap locked. The take after it lands and is stored alone.
+        // ADR 0004 D48
         @Test func escapeInTheSameBurstAsTheDoubleTapStoresNothing() async throws {
             try await Self.withTakes { app in
                 app.keys(.doubleTap, .escape)
@@ -134,8 +117,7 @@ extension E2E {
             }
         }
 
-        /// Escape on a take a tap locked ends it with nothing kept. The tapped take after it
-        /// lands and is stored alone, which says the Escape was read and stored nothing.
+        // ADR 0004 D49
         @Test func escapeOnATappedTakeStoresNothing() async throws {
             try await Self.withTakes(tapsToToggle: true) { app in
                 app.keys(.tap)
@@ -149,11 +131,7 @@ extension E2E {
             }
         }
 
-        /// Escape and a tap in one burst on a tapped take, before the app reads either: the
-        /// Escape ends that take, and the tap locks a new one, as the key is up and the decoder
-        /// idle after Escape. The next tap stops and lands the new take, and the pill then
-        /// goes: had the Escape been lost, the burst's tap would have stopped the first take and
-        /// the next tap left a new one locked.
+        // ADR 0004 D50
         @Test func aToggledEscapeAndTapInOneBurstStartANewTake() async throws {
             try await Self.withTakes(tapsToToggle: true) { app in
                 app.keys(.tap)
@@ -169,12 +147,7 @@ extension E2E {
             }
         }
 
-        /// Another key while the key is still down on the tap that locked, as for Command C,
-        /// abandons that take: nothing lands or is stored. With the key up a locked take hears
-        /// no other key, so this is the only way to abandon one. The tapped take after it lands
-        /// and is stored alone, and the pill then goes: had the other key been lost, the first
-        /// take would have stayed locked, its tap would have landed it, and the next tap left a
-        /// new one locked.
+        // ADR 0004 D51
         @Test func anotherKeyOnATappingPressStoresNothing() async throws {
             try await Self.withTakes(tapsToToggle: true) { app in
                 app.keys(.press, .otherKey, .release)

@@ -17,7 +17,7 @@ extension E2E {
 
         @Test func numbersLineMatchesTheFixture() async throws {
             try await withApp { app in
-                // 52 words over 66 s of speech is 47 a minute.
+                // ADR 0013 D193
                 let figures = try await app.text(.id("page.subtitle"))
                 #expect(figures == "6 takes, 47 wpm, 1 did not land, 2 words learned")
             }
@@ -65,11 +65,7 @@ extension E2E {
             }
         }
 
-        /// The E2E bundle has no Accessibility grant of its own (it is a new bundle id, and a
-        /// grant needs a person in System Settings), so Paste again cannot read a focused field
-        /// and takes its clipboard fallback: the take's text on the general pasteboard, which
-        /// the test only reads, and the caption under the take. No other app is opened or
-        /// brought forward to paste into.
+        // ADR 0013 D194
         @Test func pasteAgainFallsBackToTheClipboard() async throws {
             let clipboard = ClipboardGuard()
             defer { clipboard.restore(ifHolding: E2EFixture.missedTodayText) }

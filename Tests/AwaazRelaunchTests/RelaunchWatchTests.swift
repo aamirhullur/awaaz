@@ -5,11 +5,9 @@ import os
 
 @testable import AwaazRelaunch
 
-/// The helper's decisions with the app's ending, the clock and the relaunch faked: no process
-/// is spawned and nothing is opened, and the history lives in a throwaway defaults suite.
+// ADR 0013 D214
 @Suite struct RelaunchWatchTests {
-    // A path names a suite in the temporary folder: a plain name left an empty plist in
-    // ~/Library/Preferences for every test, removePersistentDomain or not.
+    // ADR 0013 D107
     private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
@@ -25,9 +23,6 @@ import os
         CrashRecord(defaults: try #require(UserDefaults(suiteName: suite)))
     }
 
-    /// One watch over an app that ends with `ending` `seconds` after `start`: the verdict, and
-    /// whether the app was opened again. `opens` is whether opening it works; `alerts` collects
-    /// what the person was shown.
     private func watch(
         _ ending: Ending?, after seconds: TimeInterval = 0, history: RelaunchHistory,
         opens: Bool = true, alerts: Alerts = Alerts()
@@ -57,7 +52,7 @@ import os
         var shown: [String] = []
     }
 
-    /// A Quit, a logout, a restart and a shutdown all end in exit status 0.
+    // ADR 0010 D84
     @Test func aCleanExitStaysClosed() throws {
         defer { removeSuite() }
         let history = try history()
@@ -66,8 +61,7 @@ import os
         #expect(history.load().isEmpty)
     }
 
-    /// SIGTERM is the scripts' pkill before they open a new build; the others come from a
-    /// terminal.
+    // ADR 0010 D85
     @Test(arguments: [SIGTERM, SIGINT, SIGHUP])
     func aStopSignalStaysClosed(signal: Int32) throws {
         defer { removeSuite() }
@@ -76,7 +70,7 @@ import os
         #expect(history.load().isEmpty)
     }
 
-    /// SIGKILL included: the kernel's kill when memory runs out is a crash to the person.
+    // ADR 0010 D86
     @Test(arguments: [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGKILL])
     func aCrashRelaunches(signal: Int32) throws {
         defer { removeSuite() }
@@ -90,7 +84,7 @@ import os
         #expect(try watch(.exited(1), history: try history()) == (.relaunch, true))
     }
 
-    /// The app gone before the helper could watch it: never taken for a crash.
+    // ADR 0010 D87
     @Test func anUnreadableEndingStaysClosed() throws {
         defer { removeSuite() }
         let history = try history()
@@ -109,8 +103,6 @@ import os
         #expect(history.load().count == 3)
     }
 
-    /// The guard forgets: a relaunch two minutes old no longer counts, and drops out of the
-    /// history.
     @Test func relaunchesOlderThanTwoMinutesNoLongerCount() throws {
         defer { removeSuite() }
         let history = try history()
@@ -121,7 +113,7 @@ import os
         #expect(history.load() == [10.0, 20, 120].map { start.addingTimeInterval($0) })
     }
 
-    /// A clean exit between crashes neither counts nor clears the guard.
+    // ADR 0010 D88
     @Test func aCleanExitLeavesTheGuardAsItWas() throws {
         defer { removeSuite() }
         let history = try history()
@@ -130,8 +122,7 @@ import os
         #expect(history.load() == [start])
     }
 
-    /// Every crash is recorded for the app to tell at its next launch, the crash loop's last
-    /// included; an ending on purpose is not.
+    // ADR 0010 D89
     @Test func everyCrashIsRecordedAndNothingElse() throws {
         defer { removeSuite() }
         let history = try history()
@@ -155,7 +146,7 @@ import os
         #expect(record.load().first?.at == start.addingTimeInterval(5))
     }
 
-    /// A relaunch that fails leaves no app to tell the crash, so the helper says so itself.
+    // ADR 0010 D90
     @Test func aFailedRelaunchAlerts() throws {
         defer { removeSuite() }
         let alerts = Alerts()
@@ -190,8 +181,7 @@ import os
         #expect(verdict == .relaunch)
     }
 
-    /// Wait statuses as the kernel reported them for a process watched by another (2026-10-04):
-    /// a SIGSEGV, an abort, a SIGTERM and exit(7).
+    // ADR 0010 D91
     @Test func aWaitStatusReadsAsTheEnding() {
         #expect(Ending(waitStatus: 11) == .signaled(SIGSEGV))
         #expect(Ending(waitStatus: 6) == .signaled(SIGABRT))

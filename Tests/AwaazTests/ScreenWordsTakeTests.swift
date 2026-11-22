@@ -7,10 +7,8 @@ import Testing
 
 @testable import Awaaz
 
-/// A take reads the names in the front window at the press and writes them over the sound-alike
-/// words it heard; the stored transcript stays as heard, and off reads nothing.
+// ADR 0006 D39
 @Suite struct ScreenWordsTakeTests {
-    /// Takes one take that hears `heard` with `screen` in the front window, and returns it.
     private func take(
         hearing heard: String, screen: String, usesScreenWords: Bool = true
     ) async throws -> TakeRecord? {

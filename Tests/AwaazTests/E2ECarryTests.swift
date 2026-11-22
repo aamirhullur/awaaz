@@ -6,8 +6,7 @@ import Testing
 
 @testable import Awaaz
 
-/// An `--e2e-carry` run is driven live on the person's Mac, so nothing it copies or pastes may
-/// reach their clipboard, and it lands takes only by a click.
+// ADR 0013 D226
 @MainActor
 @Suite(.serialized) struct E2ECarryTests {
     private static func root() throws -> URL {
@@ -48,8 +47,7 @@ import Testing
         #expect(!landing.focus(field))
     }
 
-    /// The window's Copy buttons go through `Clipboard`, which writes a plain copy to the
-    /// clipboard it is given; outside a carry run that is the person's.
+    // ADR 0013 D227
     @Test func copyWritesAPlainCopyToItsClipboard() throws {
         let clipboard = PrivateClipboard()
         Clipboard.copy("hello", to: clipboard)

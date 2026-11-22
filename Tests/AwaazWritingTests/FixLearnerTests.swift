@@ -4,10 +4,9 @@ import Testing
 
 @testable import AwaazWriting
 
-/// A spell checker that knows only the misspellings it is given.
 private struct FakeSpellChecker: SpellChecking {
     var misspelled: [String: [String]] = [:]
-    /// The words it knows; none by default, so a heard word counts as a mishearing.
+    // ADR 0009 D162
     var known: Set<String> = []
 
     func guesses(forMisspelled word: String) -> [String]? {
@@ -24,7 +23,6 @@ private struct FakeSpellChecker: SpellChecking {
     private static let take = UUID()
     private static let english = Locale(identifier: "en_US")
 
-    /// What a take that heard `transcript` pastes, with `knowledge`'s rules and words.
     private static func shaped(_ transcript: String, _ knowledge: FixKnowledge) -> ShapedText {
         Shaper(replacements: knowledge.typed + knowledge.learned, snippets: knowledge.snippets)
             .shapedWithProvenance(
@@ -33,7 +31,6 @@ private struct FakeSpellChecker: SpellChecking {
                     words: knowledge.words, replacements: knowledge.typed + knowledge.learned))
     }
 
-    /// The decisions for the person changing what `heard` pasted into `after`.
     private func decide(
         _ heard: String, _ after: String, knowing knowledge: FixKnowledge = FixKnowledge(),
         locale: Locale = english, fromFallback: Bool = false, fromWritingMode: Bool = false,
@@ -59,36 +56,31 @@ private struct FakeSpellChecker: SpellChecking {
             at: now.addingTimeInterval(-daysAgo * 86_400))
     }
 
-    // MARK: Learning
-
     @Test func oneFixOfAnUncommonHeardWordLearns() {
         #expect(
             decide("log into Edne and check the claim", "log into Aedne and check the claim")
                 == [.learn(heard: "edne", written: "Aedne", kind: .oneFix)])
     }
 
-    /// Real fixes, 2026-10-04: the engine hears "awaaz" with a "v".
+    // ADR 0009 D163
     @Test func realFixesOfAwaazFromTheFirstTry() {
         #expect(
             decide(
                 "So you're saying now this should work with Avas",
                 "So you're saying now this should work with awaaz?")
                 == [.learn(heard: "avas", written: "awaaz", kind: .oneFix)])
-        // The real spell checker flags awaaz and suggests far common words: not a typo.
         #expect(
             decide(
                 "So you're saying now this should work with Avas",
                 "So you're saying now this should work with awaaz?",
                 spelling: FakeSpellChecker(misspelled: ["awaaz": ["awaits", "away"]]))
                 == [.learn(heard: "avas", written: "awaaz", kind: .oneFix)])
-        // codec is a real word, an audio format: one fix to Codex is not enough.
         #expect(
             decide(
                 "the only reason is the codec computer use",
                 "the only reason is the codex computer use",
                 spelling: FakeSpellChecker(known: ["codec"]))
                 == [.pending(heard: "codec", written: "codex", reason: .needsSecondFix)])
-        // Abbas is a common name: no rule that rewrites every Abbas, awaaz joins as a word.
         #expect(
             decide(
                 "I am trying to reword the word Abbas but I don't think anything is happening",
@@ -159,15 +151,11 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.reject(.notHeardTogether)])
     }
 
-    // MARK: Heard side
-
     @Test func aWordThatSoundsDifferentIsNotAdded() {
-        // A rewrite, not a mishearing: the typed word is nothing like what was heard.
         #expect(
             decide(
                 "tell a mirror the build is ready now", "tell Grafana the build is ready now")
                 == [.reject(.soundsDifferent)])
-        // A pair the person put on never learn is not added as a word either.
         let never = FixKnowledge(
             neverLearn: [NeverLearnPair(heard: "a mirror", written: "Amire", reason: .undoneTwice)])
         #expect(
@@ -235,12 +223,10 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     @Test func aCommonWordAloneNeverBecomesARule() {
-        // Punctuation on both sides: no word heard with it, so nothing to learn it with.
         #expect(
             decide(
                 "check the logs, cash. Then rebuild it", "check the logs, cache. Then rebuild it")
                 == [.reject(.commonHeard)])
-        // The word beside it came from a rule, so was not heard with it.
         let knowledge = FixKnowledge(typed: [Replacement(spoken: "clean", written: "purge")])
         #expect(
             decide(
@@ -253,9 +239,7 @@ private struct FakeSpellChecker: SpellChecking {
                 knowing: knowledge) == [.reject(.commonHeard)])
     }
 
-    /// A real fix, 2026-10-07: the engine ran an "and" into the next word, and
-    /// the fix was learned as a rule and shown as "Added to your dictionary". Now it only waits,
-    /// with a word beside it, for the engine to write the same run of sounds the same way again.
+    // ADR 0009 D164
     @Test func wordsRunTogetherTeachNothingFromOneFix() {
         #expect(
             decide(
@@ -266,8 +250,6 @@ private struct FakeSpellChecker: SpellChecking {
                         heard: "this unproductionalizing", written: "this and productionalizing",
                         reason: .needsRepeatedFix)
                 ])
-        // At a sentence start the everyday word only takes over the pasted word's capital, and
-        // a word across a full stop is no neighbour.
         #expect(
             decide(
                 "we could package this. Unproductionalizing it comes after that though",
@@ -282,7 +264,6 @@ private struct FakeSpellChecker: SpellChecking {
                 "we could package this. Unproductionalizing, it comes after that though",
                 "we could package this. And productionalizing, it comes after that though")
                 == [.reject(.everydayWritten)])
-        // An everyday word that was heard is part of the spelling.
         #expect(
             decide(
                 "ask in the clawd code channel about the build",
@@ -293,7 +274,6 @@ private struct FakeSpellChecker: SpellChecking {
                 "ask in the clawd code channel about the build",
                 "ask in the Clawde code. channel about the build")
                 == [.learn(heard: "clawd", written: "Clawde", kind: .oneFix)])
-        // A name of two words keeps its everyday word, which has a capital of its own.
         #expect(
             decide(
                 "ask in the claud coad channel about the build",
@@ -312,10 +292,7 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.pending(heard: "the cash", written: "the cache", reason: .needsRepeatedFix)])
     }
 
-    // MARK: Repeated fixes of common words
-
-    /// Real takes, 2026-10-19: "squash merge it" comes up all the time, and the
-    /// engine hears "merge" as words common English is full of.
+    // ADR 0009 D165
     @Test func squashMergeIsLearnedInTheThirdTake() {
         let first = decide(
             "Yes, you can squash more jet now", "Yes, you can squash merge now")
@@ -339,7 +316,6 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide("fine then squash more jet it", "fine then squash merge it", knowing: twice)
                 == [.learn(heard: "squash more jet", written: "squash merge", kind: .repeatedFix)])
-        // Two fixes in the same take are one.
         let sameTake = FixKnowledge(pending: [
             Self.pending("squash more jet", "squash merge", take: Self.take),
             Self.pending("squash more jet", "squash merge"),
@@ -360,8 +336,7 @@ private struct FakeSpellChecker: SpellChecking {
                 "you can squash march. Then ship it", "you can squash merge. Then ship it",
                 knowing: march)
                 == [.learn(heard: "squash march", written: "squash merge", kind: .repeatedFix)])
-        // Real fixes, 2026-10-21 and 2026-10-22: the "it" the engine ran into
-        // the mishearing goes back too.
+        // ADR 0009 D166
         let mergeIt = FixKnowledge(pending: [
             Self.pending("squash more jet", "squash merge it", daysAgo: 4),
             Self.pending("squash more jet", "squash merge it", daysAgo: 2),
@@ -380,15 +355,12 @@ private struct FakeSpellChecker: SpellChecking {
                         heard: "squash merchet", written: "squash merge it",
                         reason: .needsRepeatedFix)
                 ])
-        // One sound apart is close enough when the fix repeats; two is another word.
         #expect(
             decide("you can squash mode now", "you can squash merge now")
                 == [.reject(.soundsDifferent)])
     }
 
-    /// Real takes, 2026-10-12 to 2026-10-26: the engine hears "ayvon" as the name Evan, the
-    /// matcher never rewrites a common word, and each fix only offered "ayvon", already a
-    /// dictionary word, so seventeen fixes taught nothing.
+    // ADR 0009 D167
     @Test func aCommonWordFixedIntoADictionaryWordIsLearnedInTheThirdTake() {
         let words = ["ayvon"]
         let first = decide(
@@ -410,7 +382,6 @@ private struct FakeSpellChecker: SpellChecking {
                 "are there any worktrees in my evan notes",
                 "are there any worktrees in my ayvon notes", knowing: twice)
                 == [.learn(heard: "my evan", written: "my ayvon", kind: .repeatedFix)])
-        // Not yet a dictionary word: the first fix still offers it.
         #expect(
             decide(
                 "check the git status of my evan notes please",
@@ -430,14 +401,12 @@ private struct FakeSpellChecker: SpellChecking {
         let fixes = (1...3).map {
             Self.pending("squash march", "squash merge", daysAgo: Double($0))
         }
-        // Three fixes and one take left as heard: three in four is short of four in five.
         let left = FixKnowledge(
             pending: Array(fixes.prefix(2)),
             transcripts: [Self.transcript("then squash march it", daysAgo: 5)])
         #expect(
             decide("you can squash march now", "you can squash merge now", knowing: left)
                 == [.pending(heard: "squash march", written: "squash merge", reason: .fixRatio)])
-        // Eight fixes outweigh one.
         var many = left
         many.pending += (4...8).map {
             Self.pending("squash march", "squash merge", daysAgo: Double($0))
@@ -445,8 +414,6 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide("you can squash march now", "you can squash merge now", knowing: many)
                 == [.learn(heard: "squash march", written: "squash merge", kind: .repeatedFix)])
-        // Past the window, takes that would change still count against the rule: two do not
-        // stop it, three do, where an uncommon word allows ten.
         let old = (0..<3).map { Self.transcript("squash march it", daysAgo: 40 + Double($0)) }
         #expect(
             decide(
@@ -460,8 +427,7 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.reject(.blastRadius(3))])
     }
 
-    /// The case the gate is for: "read" fixed to "reed" a few times, and "read" said and meant
-    /// in takes all around them.
+    // ADR 0009 D168
     @Test func readIsNeverRewrittenToReed() {
         let fixes = (1...5).map { Self.pending("to read", "to reed", daysAgo: Double($0)) }
         let said = (0..<4).map { Self.transcript("I want to read it first", daysAgo: Double($0)) }
@@ -470,8 +436,6 @@ private struct FakeSpellChecker: SpellChecking {
                 "I want to read the review today", "I want to reed the review today",
                 knowing: FixKnowledge(pending: fixes, transcripts: said))
                 == [.reject(.blastRadius(4))])
-        // "read" said in other phrases counts too: six fixes of "to read" and two takes of
-        // "read" left as heard is short of four in five.
         let elsewhere = [
             Self.transcript("I read it already", daysAgo: 2),
             Self.transcript("did you read the doc", daysAgo: 6),
@@ -494,13 +458,10 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(FixLearner.soundAlike("Edne", "Aedne") == true)
         #expect(FixLearner.soundAlike("post grass", "Postgres") == true)
         #expect(FixLearner.soundAlike("Zorbo", "Pleffin") == false)
-        // An empty key never matches, even another empty key.
         #expect(
             FixLearner.soundAlike("\u{0920}\u{0940}\u{0915}", "\u{0920}\u{0940}\u{0915}") == nil)
         #expect(FixLearner.soundAlike("15", "50") == nil)
     }
-
-    // MARK: Digits, script, language
 
     @Test func digitsNeverTeachARule() {
         #expect(
@@ -532,18 +493,15 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     @Test func hinglishIsNeverLearned() {
-        // A take heard in Hindi.
         #expect(
             decide(
                 "log into Edne and check the claim", "log into Aedne and check the claim",
                 locale: Locale(identifier: "hi_IN")) == [.reject(.notEnglish)])
-        // Across scripts.
         #expect(
             decide(
                 "please book the Edne room for today",
                 "please book the \u{090F}\u{091F}\u{0928}\u{093E} room for today")
                 == [.reject(.otherScript)])
-        // A Hindi word heard as a common English one.
         #expect(
             decide("haan this is thick for me now", "haan this is theek for me now")
                 == [.reject(.addWrittenAsWord("theek", because: .commonHeard))])
@@ -559,8 +517,6 @@ private struct FakeSpellChecker: SpellChecking {
                 "log into Edne and check the claim", "log into Aedne and check the claim",
                 fromWritingMode: true) == [.reject(.writingMode)])
     }
-
-    // MARK: Sound and typos
 
     @Test func wordsThatSoundDifferentAreAnEdit() {
         #expect(
@@ -593,7 +549,6 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     @Test func aMisspellingOfADictionaryWordIsATypo() {
-        // The word joined the dictionary after the take, so the matcher did not write it.
         let shaped = Self.shaped("run kubctl on the cluster now", FixKnowledge())
         let fix = ObservedFix(
             before: shaped.text, after: "run Kubectll on the cluster now", shaped: shaped,
@@ -607,8 +562,6 @@ private struct FakeSpellChecker: SpellChecking {
             learner.decide(fix, knowing: FixKnowledge()).map(\.decision)
                 == [.learn(heard: "kubctl", written: "Kubectll", kind: .oneFix)])
     }
-
-    // MARK: Case
 
     @Test func caseOnlyCountsForAnUncommonOrInnerCapitalForm() {
         #expect(
@@ -655,7 +608,6 @@ private struct FakeSpellChecker: SpellChecking {
             transcripts: [
                 HeardTranscript(takeID: fixed.takeID, startedAt: fixed.at, text: "the claude md"),
                 Self.transcript("edit claude md again", daysAgo: 3),
-                // Older than the window: not an exposure, only part of the blast radius.
                 Self.transcript("the claude md file", daysAgo: 60),
             ])
         #expect(
@@ -671,8 +623,6 @@ private struct FakeSpellChecker: SpellChecking {
                 knowing: more)
                 == [.learn(heard: "claude md", written: "Claude MD", kind: .secondFix)])
     }
-
-    // MARK: Conflicts
 
     @Test func anotherSpellingResetsToTwoFixes() {
         let other = FixKnowledge(pending: [Self.pending("edne", "Aidne")])
@@ -714,7 +664,6 @@ private struct FakeSpellChecker: SpellChecking {
             ),
         ])
     func conflictsReject(knowledge: FixKnowledge, rejection: FixRejection) {
-        // The rules arrived after the take, so its text was shaped without them.
         let shaped = Self.shaped("log into Edne and check the claim", FixKnowledge())
         let fix = ObservedFix(
             before: shaped.text, after: "log into Aedne and check the claim", shaped: shaped,
@@ -748,8 +697,6 @@ private struct FakeSpellChecker: SpellChecking {
                 knowing: FixKnowledge(transcripts: Array(past.prefix(10))))
                 == [.learn(heard: "edne", written: "Aedne", kind: .oneFix)])
     }
-
-    // MARK: Shape
 
     @Test(
         "edits that are not one mishearing are rejected",
@@ -790,7 +737,6 @@ private struct FakeSpellChecker: SpellChecking {
     func shapeGates(heard: String, after: String, rejection: FixRejection) {
         let decisions = decide(heard, after)
         if case .tooMuchChanged = rejection {
-            // Two of five words is the limit; three is past it.
             #expect(decide(heard, "sign into Aedne and check").count == 2)
             #expect(
                 decide(heard, "sign onto Aedne and check") == [
@@ -826,8 +772,7 @@ private struct FakeSpellChecker: SpellChecking {
                 ])
     }
 
-    /// A candidate knows where its words were pasted and what was heard there: without a
-    /// possessive, and not at all when a rule wrote them.
+    // ADR 0009 D169
     @Test func aCandidateKnowsWhereItsWordsWerePastedAndHeard() {
         let knowledge = FixKnowledge(typed: [Replacement(spoken: "edne", written: "Aedne")])
         let shaped = Self.shaped("thanks Mark's team, log into edne today", knowledge)

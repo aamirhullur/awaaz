@@ -4,7 +4,7 @@ import Testing
 @testable import Awaaz
 
 @Suite struct HotkeyCaptureTests {
-    /// Right Option's and Left Command's side bits, as AppKit reports them.
+    // ADR 0004 D58
     static let rightOption: UInt64 = 0x80040
     static let leftCommand: UInt64 = 0x100008
     static let fn: UInt64 = 0x800000

@@ -30,8 +30,7 @@ extension E2E {
             }
         }
 
-        /// Export All writes into the folder `--e2e-export` names, which the app takes in place
-        /// of its folder panel, so no system panel is shown or driven.
+        // ADR 0013 D182
         @Test func exportEverythingWritesTakesAudioAndDictionary() async throws {
             try await withApp(arguments: { root in
                 [E2EMode.exportFlag, root.appending(path: "export").path(percentEncoded: false)]

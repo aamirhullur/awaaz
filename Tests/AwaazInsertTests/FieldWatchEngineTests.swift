@@ -39,7 +39,7 @@ import Testing
         let watch = WatchHarness(text: "Hi. ")
         let receipt = watch.receipt("Hello there.", at: 4)
         watch.engine.begin(receipt, take: watch.take, at: watch.clock.now)
-        // The app reports a first change before the paste itself lands.
+        // ADR 0005 D173
         watch.engine.handle(.valueChanged(watch.field))
         #expect(watch.engine.pendingCount == 1)
         watch.field.insert("Hello there.", at: 4)
@@ -139,7 +139,6 @@ import Testing
         watch.userReplaces(edne, with: "A")
         watch.userTypes("edne", at: edne.lowerBound + 1)
         watch.wait(0.5)
-        // Enter sends and the field empties.
         watch.clock.press()
         watch.field.delete(0..<watch.field.text.utf16.count)
         watch.notify()
@@ -153,7 +152,7 @@ import Testing
         #expect(watch.engine.watchCount == 0)
     }
 
-    /// T3 Code's tiptap composer: emptied on send, it still reports a lone line break.
+    // ADR 0005 D174
     @Test func aComposerLeftWithALineBreakCountsAsEmptied() throws {
         let watch = WatchHarness()
         watch.paste("this should work with Avas")
@@ -202,7 +201,7 @@ import Testing
         let watch = WatchHarness(notifies: notifies)
         watch.paste("meet at the cafe")
         watch.wait(3)
-        // Same length: only the window read sees it.
+        // ADR 0005 D175
         watch.appReplaces(watch.range(of: "cafe"), with: "caf\u{E9}")
         watch.wait(0.25)
         watch.takeStartsElsewhere()
@@ -213,7 +212,7 @@ import Testing
 
     @Test func awaazsOwnPasteKeyStrokeIsNotThePersonsInput() throws {
         let watch = WatchHarness()
-        // The synthesized Cmd+V is the latest key down when the app reformats the paste.
+        // ADR 0005 D176
         watch.clock.press()
         watch.paste("Hello :smile:")
         watch.clock.advance(by: 0.3)
@@ -345,8 +344,7 @@ import Testing
         #expect(watch.results.map(\.isEdited) == [true, false])
     }
 
-    /// One message dictated in three takes, each pasted after the last, a word in the first
-    /// fixed after the third landed, then sent: every take reports, the first with the fix.
+    // ADR 0009 D103
     @Test(arguments: [true, false])
     func threeTakesInOneFieldReportTogetherWhenSent(notifies: Bool) throws {
         let watch = WatchHarness(notifies: notifies)
@@ -613,7 +611,7 @@ import Testing
         watch.paste("hello there")
         watch.field.update { $0.isFocused = false }
         watch.wait(14)
-        // An edit while focus is elsewhere does not extend the watch, but is not judged mid-word.
+        // ADR 0005 D177
         watch.userReplaces(0..<1, with: "H")
         watch.wait(1.5)
         #expect(watch.results.isEmpty)

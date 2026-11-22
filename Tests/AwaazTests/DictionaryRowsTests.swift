@@ -60,7 +60,7 @@ import Testing
     @Test(
         "saving a Replacements row",
         arguments: [
-            // New rows: equal or empty Written as saves a word.
+            // ADR 0009 D113
             (nil, DictionaryRow(heard: "Claude", written: "Claude"), [.addWord("Claude")]),
             (nil, DictionaryRow(heard: " Claude ", written: ""), [.addWord("Claude")]),
             (
@@ -68,13 +68,11 @@ import Testing
                 [.setReplacement(spoken: "gee are dee bee", written: "GRDB")]
             ),
             (nil, DictionaryRow(heard: "  ", written: "x"), []),
-            // A replacement keeping its heard side changes in place.
             (
                 DictionaryRow(heard: "tech tips", written: "tech debt"),
                 DictionaryRow(heard: "tech tips", written: "tech-debt"),
                 [.setReplacement(spoken: "tech tips", written: "tech-debt")]
             ),
-            // A new heard side removes the old one.
             (
                 DictionaryRow(heard: "tech tips", written: "tech debt"),
                 DictionaryRow(heard: "tech dips", written: "tech debt"),
@@ -83,13 +81,12 @@ import Testing
                     .setReplacement(spoken: "tech dips", written: "tech debt"),
                 ]
             ),
-            // A replacement whose sides come to match becomes a word.
+            // ADR 0009 D114
             (
                 DictionaryRow(heard: "tech tips", written: "tech debt"),
                 DictionaryRow(heard: "tech tips", written: "tech tips"),
                 [.removeReplacement(spoken: "tech tips"), .addWord("tech tips")]
             ),
-            // A word given another written side becomes a replacement.
             (
                 DictionaryRow(heard: "grdb", written: "grdb"),
                 DictionaryRow(heard: "grdb", written: "GRDB"),
@@ -98,13 +95,11 @@ import Testing
                     .setReplacement(spoken: "grdb", written: "GRDB"),
                 ]
             ),
-            // A renamed word.
             (
                 DictionaryRow(heard: "grdb", written: "grdb"),
                 DictionaryRow(heard: "GRDB", written: "GRDB"),
                 [.removeWord("grdb"), .removeReplacement(spoken: "grdb"), .addWord("GRDB")]
             ),
-            // Nothing changed, or the heard side emptied: nothing is saved.
             (
                 DictionaryRow(heard: "grdb", written: "grdb"),
                 DictionaryRow(heard: "grdb", written: " grdb "), []
@@ -113,8 +108,7 @@ import Testing
                 DictionaryRow(heard: "tech tips", written: "tech debt"),
                 DictionaryRow(heard: "", written: "tech debt"), []
             ),
-            // Removal.
-            // A word row removes a replacement saved with matching sides as well.
+            // ADR 0009 D115
             (
                 DictionaryRow(heard: "grdb", written: "grdb"), nil,
                 [.removeWord("grdb"), .removeReplacement(spoken: "grdb")]
@@ -156,7 +150,7 @@ import Testing
     }
 
     @Test func keepingTheHeardSideIsNeverRefused() throws {
-        // A word and a replacement may share a heard side; editing either keeps it.
+        // ADR 0009 D116
         let word = DictionaryRow(heard: "grdb", written: "grdb")
         let replacement = DictionaryRow(heard: "grdb", written: "GRDB")
         let edits = try DictionaryRows.replacementEdits(
@@ -219,9 +213,7 @@ import Testing
         }
     }
 
-    // MARK: Learned rows
-
-    /// 9:41 on Sunday 4 October 2026, UTC.
+    // ADR 0013 D225
     private static let now = Date(timeIntervalSince1970: 1_791_106_860)
     private static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -274,7 +266,6 @@ import Testing
                 == ["Changed 31 takes", "Changed 6 takes", nil, "Changed 2 takes"])
         #expect(rows[1] == Self.learned)
         #expect(rows[3] == Self.typed)
-        // A word has no history.
         #expect(rows[2].history == nil)
     }
 
@@ -288,7 +279,6 @@ import Testing
                 history: DictionaryRow.History(
                     origin: origin, createdAt: at, appName: app, firedCount: 0))
         }
-        // Today and yesterday read with the time, in the Mac's own 12 or 24 hour clock.
         let today = try #require(Self.source(Self.learned))
         #expect(today.hasPrefix("Learned in Slack, today "))
         #expect(today.contains("9:41"))
@@ -297,17 +287,14 @@ import Testing
         #expect(recent.contains("8:41"))
         #expect(Self.source(row(.learned, yesterday, app: ""))?.hasPrefix("Learned, ") == true)
         #expect(Self.source(Self.typed)?.hasPrefix("Added by you, today ") == true)
-        // Further back, the day alone, with the year when it is not this one.
         #expect(Self.source(row(.typed, twoDaysAgo)) == "Added by you, Fri 2 Oct")
         #expect(Self.source(row(.typed, lastYear)) == "Added by you, Sat, 4 Oct 2025")
-        // A row saved before awaaz kept track says how alone; a word leaves it blank.
         #expect(Self.source(row(.typed, nil)) == "Added by you")
         #expect(Self.source(row(.learned, nil, app: "Slack")) == "Learned in Slack")
         #expect(Self.source(DictionaryRow(heard: "GRDB", written: "GRDB")) == nil)
     }
 
-    /// A word a fix added looked exactly like one the person typed, so "abaz" and "5TRAN" sat
-    /// in the dictionary unseen (2026-11-16).
+    // ADR 0009 D117
     @Test func aWordAFixAddedSaysSoAndListsAsLearned() throws {
         let rows = DictionaryRows.replacements(
             from: Vocabulary(words: ["5TRAN", "abaz", "aevon"]),
@@ -321,13 +308,11 @@ import Testing
         #expect(rows.map(\.heard) == ["5TRAN", "abaz", "aevon"])
         let fromFix = try #require(Self.source(rows[0]))
         #expect(fromFix.hasPrefix("Learned in T3 Code, today "))
-        // A word saved before awaaz kept track stays blank.
         #expect(Self.source(rows[1]) == nil)
         #expect(Self.source(rows[2])?.hasPrefix("Added by you, today ") == true)
         #expect(rows.filter(DictionaryRows.Tab.learned.includes).map(\.heard) == ["5TRAN"])
-        // A word keeps no count of the takes it changed.
         #expect(rows.map(DictionaryRows.fired) == [nil, nil, nil])
-        // Removing it puts its pair on Never learn; a typed word is only removed.
+        // ADR 0009 D118
         #expect(
             try DictionaryRows.replacementEdits(from: rows[0], to: nil, among: rows)
                 == [.removeLearnedWord("5TRAN"), .removeLearned(spoken: "5TRAN")])
@@ -381,7 +366,6 @@ import Testing
         #expect(
             try DictionaryRows.replacementEdits(from: Self.learned, to: nil, among: rows)
                 == [.removeLearned(spoken: "Edne")])
-        // A typed row is removed as it always was.
         #expect(
             try DictionaryRows.replacementEdits(from: Self.typed, to: nil, among: rows)
                 == [.removeReplacement(spoken: "tech tips")])
@@ -389,12 +373,11 @@ import Testing
 
     @Test func editingALearnedRowMakesItTyped() throws {
         let rows = [Self.learned, Self.typed]
-        // A new written side saves in place as typed, which keeps the rule's history.
+        // ADR 0009 D119
         #expect(
             try DictionaryRows.replacementEdits(
                 from: Self.learned, to: DictionaryRow(heard: "Edne", written: "Aedne Inc"),
                 among: rows) == [.setReplacement(spoken: "Edne", written: "Aedne Inc")])
-        // A new heard side replaces the rule, and the old pair does not go on Never learn.
         #expect(
             try DictionaryRows.replacementEdits(
                 from: Self.learned, to: DictionaryRow(heard: "Edna", written: "Aedne"),
@@ -403,7 +386,7 @@ import Testing
                     .removeReplacement(spoken: "Edne"),
                     .setReplacement(spoken: "Edna", written: "Aedne"),
                 ])
-        // The same sides, as a cell gives them back without the history, save nothing.
+        // ADR 0009 D120
         #expect(
             try DictionaryRows.replacementEdits(
                 from: Self.learned, to: DictionaryRow(heard: "Edne", written: " Aedne "),
@@ -446,12 +429,11 @@ import Testing
         #expect(try row("post grass").history?.origin == .typed)
         #expect(try row("post grass").written == "PostgreSQL")
 
-        // Remove all learned words is a clean slate: kubectl goes, nothing joins Never learn.
+        // ADR 0009 D121
         model.removeAllLearned()
         #expect(rows().map(\.heard) == ["post grass", "sequel"])
         #expect(model.vocabulary.neverLearn.map(\.heard) == ["edne"])
 
-        // Taking a pair off Never learn lets it be learned again.
         model.removeNeverLearn(try #require(model.vocabulary.neverLearn.first))
         #expect(model.vocabulary.neverLearn.isEmpty)
         #expect(model.error == nil)
@@ -478,7 +460,6 @@ import Testing
         let health = LearnHealth(
             learned: 6, undone: 2, removed: 1, putBack: 1, fired: 17, reverted: 1,
             since: Self.now.addingTimeInterval(-3 * 86_400))
-        // Learned and put back read in the strip at the top; the line has the rest.
         #expect(
             DictionaryLearnSummary.otherCounts(health).map { "\($0.count) \($0.label)" }
                 == ["2 undone", "1 removed", "17 fired", "1 reverted"])

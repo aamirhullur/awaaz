@@ -1,4 +1,3 @@
-/// Polls a condition until it holds or the timeout passes; returns whether it held.
 func eventually(
     timeout: Duration = .seconds(2), _ condition: @Sendable () -> Bool
 ) async -> Bool {

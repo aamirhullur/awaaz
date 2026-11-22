@@ -7,7 +7,6 @@ import Testing
 @Suite struct FixAWordTests {
     static let text = "It has a lot of tech tips, and the tech tips are everywhere."
 
-    /// The NSRange of the `occurrence`th (from 0) appearance of `words` in `text`.
     static func selection(of words: String, occurrence: Int = 0, in text: String = text) -> NSRange
     {
         var start = text.startIndex

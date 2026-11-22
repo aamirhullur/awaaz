@@ -51,7 +51,6 @@ import Testing
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"), at: Self.day)
             try store.recordFirings(spoken: ["sequel"], at: Self.day)
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQLite"))
-            // Changing a typed rule keeps its history.
             #expect(
                 try store.replacementRecords() == [
                     ReplacementRecord(
@@ -80,7 +79,6 @@ import Testing
             #expect(try store.vocabulary().learned == ["edne"])
             #expect(try store.vocabulary().learnedReplacements == [rule])
             #expect(try store.vocabulary().typedReplacements.isEmpty)
-            // The evidence for the heard words is spent; other heard words keep theirs.
             #expect(try store.pendingFixes().map(\.heard) == ["other"])
             #expect(try store.learnReplacement(rule) == .unchanged)
         }
@@ -96,7 +94,6 @@ import Testing
                         "5TRAN", heard: "5 tran", appBundleID: "com.example.chat",
                         appName: "Chat", takeID: Self.take, at: Self.day))
                 try store.addWord("aevon", at: Self.day)
-                // A word already there keeps its history.
                 #expect(try !store.learnWord("aevon", heard: "avvon", at: Self.day))
             }
             let reopened = try TakeStore(directory: directory, custody: custody)
@@ -233,8 +230,7 @@ import Testing
         }
     }
 
-    /// Undos count by the change: one phrase undone once and another with the same change
-    /// undone once is the change undone twice.
+    // ADR 0009 D105
     @Test func theSameChangeUndoneInTwoPhrasesIsNeverLearned() throws {
         try withStore { store in
             let squash = Replacement(spoken: "squash march", written: "squash merge")
@@ -280,8 +276,7 @@ import Testing
         }
     }
 
-    /// Its firings and reverts stay; where and from which take it was learned go, since the
-    /// person typed it now.
+    // ADR 0009 D106
     @Test func editingALearnedRuleMakesItTypedAndKeepsItsHistory() throws {
         try withStore { store in
             try store.learnReplacement(
@@ -314,8 +309,7 @@ import Testing
             try store.addNeverLearn(NeverLearnPair(heard: "cash", written: "cache"))
             #expect(try store.removeLearnedReplacements() == 2)
             #expect(try store.vocabulary().replacements.map(\.spoken) == ["sequel"])
-            // Nothing goes on never learn, and the earlier undo is forgotten: one more undo of
-            // the same rule, learned again, does not never learn it.
+            // ADR 0009 D107
             #expect(try store.neverLearnPairs().map(\.heard) == ["cash"])
             try store.learnReplacement(rule)
             #expect(
@@ -330,8 +324,6 @@ import Testing
             let second = Replacement(spoken: "edne", written: "Edne")
             try store.learnReplacement(first)
             try store.learnReplacement(second)
-            // Undoing the second spelling puts the first back, so the rule removed below is
-            // the first one, not the spelling that was undone.
             try store.undoLearned(spoken: "edne")
             #expect(try store.removeLearnedReplacements() == 1)
             try store.learnReplacement(second)
@@ -349,16 +341,13 @@ import Testing
             try store.learnReplacement(
                 Replacement(spoken: "post grass", written: "Postgres"), at: Self.day)
             try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"), at: later)
-            // The same rule again is not learned again.
             try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"), at: later)
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
-            // Only a learned rule's firings and reverts count.
             try store.recordFirings(spoken: ["edne", "sequel", "edne"], at: later)
             try store.recordRevert(spoken: "edne", at: later)
             try store.recordRevert(spoken: "sequel", at: later)
             try store.undoLearned(spoken: "post grass", at: later)
             try store.recordPutBack(at: later)
-            // Removing a typed rule, or a learned one without never learn, is not counted.
             try store.removeReplacement(spoken: "sequel", neverLearn: true, at: later)
             try store.learnReplacement(Replacement(spoken: "cube cuddle", written: "kubectl"))
             try store.removeReplacement(spoken: "cube cuddle", neverLearn: false)
@@ -411,8 +400,7 @@ import Testing
         }
     }
 
-    /// A pair taken off never learn starts over: its next single undo is one undo, not the
-    /// third.
+    // ADR 0009 D108
     @Test func aPairLetBackInStartsFromNoUndos() throws {
         try withStore { store in
             let rule = Replacement(spoken: "edne", written: "Aedne")
@@ -430,7 +418,6 @@ import Testing
         }
     }
 
-    /// The same for a rule the person typed over the pair and later removed.
     @Test func aTypedRuleForgetsThePairsUndos() throws {
         try withStore { store in
             let rule = Replacement(spoken: "edne", written: "Aedne")
@@ -460,7 +447,7 @@ import Testing
         }
     }
 
-    /// A deleted take's pending fixes hold its words, so they go with it; another take's stay.
+    // ADR 0009 D109
     @Test func deletingATakeDropsItsPendingFixes() throws {
         try withStore { store in
             let take = TakeRecord(
@@ -559,7 +546,6 @@ import Testing
             #expect(try store.fixOutcomes(takes: [other]) == [removed])
             #expect(try store.fixOutcomes(takes: []).isEmpty)
 
-            // Only a learned rule or an added word is said by the notice.
             try store.setFixOutcomesNoticed(true, takes: [take.id, other])
             #expect(try store.fixOutcomes(takes: [take.id]).map(\.noticed) == [true, true])
             #expect(try store.fixOutcomes(takes: [other]).map(\.noticed) == [false])

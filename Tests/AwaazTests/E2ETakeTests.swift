@@ -10,8 +10,6 @@ import Testing
 
 @testable import Awaaz
 
-/// The parts an E2E run takes with: the keys its harness posts, the tone, the fixed words and
-/// the landing log, alone and together in the real coordinator.
 @MainActor @Suite struct E2ETakeTests {
     @Test func aBurstSurvivesTheNotificationPayload() {
         let keys = PostedKeys([

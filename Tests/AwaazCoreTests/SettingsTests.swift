@@ -4,8 +4,7 @@ import Testing
 @testable import AwaazCore
 
 @Suite struct SettingsTests {
-    // A path names a suite in the temporary folder: a plain name left an empty plist in
-    // ~/Library/Preferences for every test, removePersistentDomain or not.
+    // ADR 0013 D107
     private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
 
     private func defaults() throws -> UserDefaults {

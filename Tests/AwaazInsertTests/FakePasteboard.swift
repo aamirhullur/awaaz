@@ -1,7 +1,6 @@
 import AwaazInsert
 import Synchronization
 
-/// A pasteboard in memory that logs every read and write.
 final class FakePasteboard: PasteboardWriting, Sendable {
     private struct State {
         var contents: PasteboardContents
@@ -49,7 +48,6 @@ final class FakePasteboard: PasteboardWriting, Sendable {
         }
     }
 
-    /// Pretends another app wrote to the pasteboard.
     func writeFromElsewhere(_ contents: PasteboardContents) {
         state.withLock { state in
             state.contents = contents
@@ -61,7 +59,7 @@ final class FakePasteboard: PasteboardWriting, Sendable {
         state.withLock { $0.rejectsWrites = true }
     }
 
-    /// Rejects one write the way the general pasteboard does: cleared first, then refused.
+    // ADR 0013 D200
     func rejectNextWrite() {
         state.withLock { $0.rejectsNextWrite = true }
     }

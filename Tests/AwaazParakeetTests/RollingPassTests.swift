@@ -6,7 +6,6 @@ import Testing
 @Suite struct RollingPassTests {
     typealias Token = RollingPass.Token
 
-    /// "we use it. And then" with a period, then "And then" after a pause at 2.0 s.
     private let tokens = [
         Token(text: " we", start: 0.4, end: 0.6), Token(text: " use", start: 0.6, end: 0.9),
         Token(text: " it", start: 0.9, end: 1.2), Token(text: ".", start: 1.2, end: 1.3),
@@ -24,7 +23,7 @@ import Testing
     }
 
     @Test func aCommittedWordEmittedLaterInTheNextWindowIsNotKeptAgain() {
-        // "the" was committed at 3.28; the next window emits it at 3.36, inside the pause.
+        // ADR 0002 D122
         let window = [
             Token(text: " once", start: 2.1, end: 2.2), Token(text: ",", start: 3.12, end: 3.2),
             Token(text: " the", start: 3.36, end: 3.44),
@@ -33,7 +32,7 @@ import Testing
         let commit = RollingPass.Commit(
             text: "once, the", until: 3.56, boundary: 3.28, tail: ["once", "the"])
         #expect(RollingPass.keep(window, after: commit).words == "icon")
-        // Heard differently, the seam falls back to time: a frame past the committed word.
+        // ADR 0002 D123
         let other = RollingPass.Commit(
             text: "once, a", until: 3.56, boundary: 3.28, tail: ["once", "a"])
         #expect(RollingPass.keep(window, after: other).words == "icon")
@@ -110,8 +109,7 @@ import Testing
     }
 
     @Test func theWindowIsOneEncoderRunExactly() {
-        // 187 frames of 1280 samples: 640 samples more and the whole-take pass lays out a 2 s
-        // fragment as a second window, which `WholeUnifiedEngine` refuses.
+        // ADR 0002 D124
         #expect(RollingPass.windowSamples == 187 * 1280)
         #expect(RollingPass.window == 14.96)
         let layout = UnifiedBatchLayout(config: UnifiedConfig())
@@ -119,7 +117,7 @@ import Testing
         #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples + 640).count == 2)
     }
 
-    /// A word of letters only, as the seam finds words by their letters: 0 is "ba", 27 "bbb".
+    // ADR 0002 D125
     private func name(_ index: Int) -> String {
         var letters = ""
         var rest = index
@@ -130,8 +128,7 @@ import Testing
         return "b" + letters
     }
 
-    /// A take of `count` words, one every `every` seconds, each 0.3 s long, and a model that
-    /// hears a word only when the window holds all of it.
+    // ADR 0002 D126
     private func take(
         _ count: Int, every: Double = 0.5, pause: (at: Int, seconds: Double)? = nil
     ) -> [Token] {
@@ -179,7 +176,6 @@ import Testing
         let heard = try await hear(words, total: total)
         #expect(heard.windows.allSatisfy { $0.count <= RollingPass.windowSamples })
         #expect(heard.windows.last?.upperBound == total)
-        // Every window but the first starts with context before the words it adds.
         #expect(
             heard.text
                 == words.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
@@ -187,7 +183,6 @@ import Testing
     }
 
     @Test func aLongPauseLosesNoWord() async throws {
-        // 10 s of words, 20 s of quiet, 10 s of words: the quiet holds no gap between words.
         let words = take(40, pause: (20, 20))
         let heard = try await hear(words, total: 40 * 16_000)
         #expect(heard.windows.allSatisfy { $0.count <= RollingPass.windowSamples })
@@ -198,7 +193,6 @@ import Testing
     }
 
     @Test func wordsWithNoGapAreCommittedWhole() async throws {
-        // Words back to back, 0.3 s each with no gap: no cut, so a forced one.
         var start = 0.0
         let words = (0..<100).map { index in
             defer { start += 0.3 }

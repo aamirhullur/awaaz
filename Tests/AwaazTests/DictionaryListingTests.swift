@@ -19,7 +19,7 @@ import Testing
                 firedCount: fired))
     }
 
-    /// A to Z, as the model keeps them: two learned rules, a typed one and two words.
+    // ADR 0011 D335
     private let replacements = [
         rule("awaz", "awaaz", .typed, minutes: 1, fired: 4),
         rule("get hub", "GitHub", .learned, minutes: 3),
@@ -71,7 +71,7 @@ import Testing
         let listing = listing(filter: filter)
         #expect(listing.replacements.map(\.heard) == heard)
         #expect(listing.counts[.all] == heard.count)
-        // Snippets and Never learn are not the filter's to narrow.
+        // ADR 0009 D112
         #expect(listing.counts[.snippets] == 2)
         #expect(listing.counts[.neverLearn] == 2)
     }
@@ -102,7 +102,6 @@ import Testing
                 == ["tail scale", "awaz", "get hub", "Parakeet", "SwiftUI"])
         #expect(listing(sort: .newest).neverLearn.map(\.heard) == ["two", "their"])
         #expect(listing(sort: .mostUsed).neverLearn == neverLearn)
-        // A snippet has nothing to sort by but what is said.
         #expect(listing(sort: .newest).snippets == snippets)
     }
 

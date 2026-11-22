@@ -63,9 +63,7 @@ import Testing
     @Test func tracePointsFollowTheBrandCurve() {
         #expect(abs(Brand.Panel.tracePoint(rms: 0) - LevelHistory.silence) < 1e-9)
         #expect(abs(Brand.Panel.tracePoint(rms: 0.316227766) - 1) < 1e-4)
-        // -20 dB: 2 + 10 x 0.75 = 9.5 of 12 pt.
         #expect(abs(Brand.Panel.tracePoint(rms: 0.1) - 9.5 / 12) < 1e-4)
-        // -30 dB sits halfway up the curve: 2 + 10 x 0.5 = 7 of 12 pt.
         #expect(abs(Brand.Panel.tracePoint(rms: 0.0316227766) - 7.0 / 12) < 1e-4)
     }
 }

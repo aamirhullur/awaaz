@@ -1,13 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// What one Accessibility element reports, read once, so queries and layout checks are pure.
+// ADR 0013 D124
 nonisolated struct AXSnapshot: Equatable, Sendable {
     var role: String?
     var subrole: String?
     var identifier: String?
     var title: String?
-    /// AXDescription, the label SwiftUI's accessibilityLabel sets.
+    // ADR 0013 D125
     var label: String?
     var value: String?
     var frame: CGRect?
@@ -30,20 +30,16 @@ nonisolated struct AXSnapshot: Equatable, Sendable {
         self.isEnabled = isEnabled
     }
 
-    /// The text a person would read: the title, else the label, else the value.
     var text: String? {
         [title, label, value].compactMap { $0 }.first { !$0.isEmpty }
     }
 
-    /// Every text the element carries, for a match on any of them.
     var texts: [String] {
         [title, label, value].compactMap { $0 }.filter { !$0.isEmpty }
     }
 }
 
-/// Finds elements by identifier, role and text, as the tests name them.
 nonisolated struct AXQuery: Sendable, Equatable, CustomStringConvertible {
-    /// How a text is matched.
     enum Match: Sendable, Equatable {
         case exact(String)
         case contains(String)
@@ -64,39 +60,32 @@ nonisolated struct AXQuery: Sendable, Equatable, CustomStringConvertible {
     var subrole: String?
     var text: Match?
 
-    /// The element with this accessibility identifier.
     static func id(_ identifier: String) -> AXQuery {
         AXQuery(identifier: identifier)
     }
 
-    /// Elements whose identifier starts with `prefix`.
     static func idPrefix(_ prefix: String) -> AXQuery {
         AXQuery(identifierPrefix: prefix)
     }
 
-    /// An element of `role` whose title, label or value is exactly `text`, or any of the role.
     static func role(_ role: String, _ text: String? = nil) -> AXQuery {
         AXQuery(role: role, text: text.map(Match.exact))
     }
 
-    /// A button titled or labelled `title`.
     static func button(_ title: String) -> AXQuery {
         role("AXButton", title)
     }
 
-    /// Any element whose title, label or value contains `text`.
     static func containing(_ text: String) -> AXQuery {
         AXQuery(text: .contains(text))
     }
 
-    /// The same query, limited to `role`.
     func with(role: String) -> AXQuery {
         var query = self
         query.role = role
         return query
     }
 
-    /// The same query, limited to a text match.
     func with(text: Match) -> AXQuery {
         var query = self
         query.text = text
@@ -125,31 +114,25 @@ nonisolated struct AXQuery: Sendable, Equatable, CustomStringConvertible {
     }
 }
 
-/// The layout rules the screenshots are checked by, on frames in screen points with the origin
-/// at the top left, as Accessibility reports them.
+// ADR 0013 D126
 nonisolated enum Layout {
-    /// Whether `inner` lies within `outer`, allowing `slack` points for hairlines and shadows.
+    // ADR 0013 D127
     static func contains(_ outer: CGRect, _ inner: CGRect, slack: CGFloat = 1) -> Bool {
         outer.insetBy(dx: -slack, dy: -slack).contains(inner)
     }
 
-    /// The part of a window below its title bar, where content must sit: the window's frame
-    /// less `titlebarHeight` at the top.
     static func contentRect(window: CGRect, titlebarHeight: CGFloat) -> CGRect {
         CGRect(
             x: window.minX, y: window.minY + titlebarHeight, width: window.width,
             height: max(0, window.height - titlebarHeight))
     }
 
-    /// Whether two frames overlap by more than `slack` points in both directions.
     static func overlaps(_ a: CGRect, _ b: CGRect, slack: CGFloat = 1) -> Bool {
         let shared = a.intersection(b)
         return !shared.isNull && shared.width > slack && shared.height > slack
     }
 
-    /// The texts among `texts` broken a few letters to a line: a sliver narrower than
-    /// `narrowest` points and taller than `lines` lines, inside `content` (text scrolled out of
-    /// sight has no frame worth judging).
+    // ADR 0013 D128
     static func squeezed(
         _ texts: [(text: String, frame: CGRect)], within content: CGRect,
         narrowest: CGFloat = 48, lines: Int = 3, lineHeight: CGFloat = 20
@@ -163,8 +146,6 @@ nonisolated enum Layout {
         }
     }
 
-    /// The frames among `frames` that break the rules: outside `content`, or over any of
-    /// `chrome` (the traffic lights).
     static func misplaced(
         _ frames: [(name: String, frame: CGRect)], content: CGRect, chrome: [CGRect]
     ) -> [String] {

@@ -6,7 +6,6 @@ import Testing
 @Suite struct ChunkAssemblerTests {
     private static let rate: Double = 48_000
 
-    /// One I/O cycle of `frames` interleaved frames whose samples count up from `first`.
     private func cycle(frames: Int, channels: Int, first: Int) -> [Float] {
         (0..<frames * channels).map { Float(first * channels + $0) }
     }
@@ -42,14 +41,13 @@ import Testing
         #expect(none == nil)
     }
 
-    /// A chunk that starts mid-cycle carries the host time of that frame, not the cycle's.
+    // ADR 0003 D127
     @Test func aBufferStartingMidCycleIsStampedAtItsFirstFrame() throws {
         let format = try #require(
             AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 1))
         var assembler = ChunkAssembler(format: format)
         let origin = AVAudioTime.hostTime(forSeconds: 100)
         var chunks: [ChunkAssembler.Chunk] = []
-        // Cycles of 700 frames: the second buffer starts 260 frames into the second cycle.
         for index in 0..<3 {
             let start = index * 700
             chunks += append(
@@ -68,7 +66,6 @@ import Testing
         var assembler = ChunkAssembler(format: format)
         var chunks = append(&assembler, frames: 240, sampleTime: 0)
         chunks += append(&assembler, frames: 240, sampleTime: 240)
-        // The HAL skipped the cycle at 480.
         chunks += append(&assembler, frames: 240, sampleTime: 720)
         #expect(chunks.count == 1)
         #expect(chunks.first?.buffer.frameLength == 480)

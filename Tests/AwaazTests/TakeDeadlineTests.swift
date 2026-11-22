@@ -8,16 +8,13 @@ import Testing
 
 @testable import Awaaz
 
-/// A take never waits for the engine without end: one pressed while the models load is refused
-/// and says so, one whose live finish never comes fails at the live limit, and one still running
-/// long after its release is dropped by its own deadline. Each leaves the next press free.
+// ADR 0001 D62
 @Suite struct TakeDeadlineTests {
     struct Rig {
         let coordinator: TakeCoordinator
         let preview: PreviewModel
         let recognizer: FakeRecognizer
         let store: TakeStore
-        /// The clock the take's deadlines sleep on, which only the test moves.
         let clock: TestClock
     }
 
@@ -39,10 +36,10 @@ import Testing
         let pastes = PasteLog()
         var parts = TakeCoordinator.Parts()
         parts.quietLanding()
-        // Never the Mac's own audio: muting is on by default.
+        // ADR 0013 D233
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = capture
-        // Behind the router the app uses, which has its own idea of the engine in use.
+        // ADR 0013 D238
         parts.recognizer =
             routed ? RoutedRecognizer(apple: recognizer, unified: nil) : recognizer
         parts.focus = FakeFocus()
@@ -75,8 +72,6 @@ import Testing
                 clock: clock))
     }
 
-    /// Holds the key until the recognizer heard the tone, lets go, and waits for the take to
-    /// be stored.
     private func speak(_ rig: Rig) async throws {
         let fed = rig.recognizer.fed
         let stored = try rig.store.takes(limit: 100).count
@@ -103,8 +98,6 @@ import Testing
         }
     }
 
-    /// The live finish's wait reads the clock as it polls, so the clock moves in steps here,
-    /// and the take fails once a whole live limit of it has passed, never before.
     @Test func aVoicedTakeWhoseFinishNeverComesFailsAtTheLiveLimit() async throws {
         let recognizer = FakeRecognizer(takes: ["", "hello"], finishDelay: .seconds(30))
         try await withRig(recognizer: recognizer) { rig in
@@ -125,7 +118,6 @@ import Testing
     @Test func aTakeStillRunningAtTheDeadlineIsDroppedAndTheNextOneRecords() async throws {
         let recognizer = FakeRecognizer(
             takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
-        // Live budgets past the release deadline, so the deadline is what ends the take.
         try await withRig(
             recognizer: recognizer,
             liveBudgets: (quiet: .seconds(60), words: .seconds(60), limit: .seconds(60))
@@ -147,8 +139,7 @@ import Testing
         }
     }
 
-    /// A quiet tap ends with nothing heard once its slow finish passes the quiet budget. The next
-    /// press must neither start over that finish nor wait for it: the finish is abandoned.
+    // ADR 0001 D63
     @Test func aPressRightAfterAQuietTapWithASlowFinishRecords() async throws {
         let recognizer = FakeRecognizer(
             takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
@@ -162,10 +153,8 @@ import Testing
                     stepping: .milliseconds(100)
                 ) { !rig.coordinator.hasTakeInFlight })
             rig.coordinator.hotkeyEvent(.down)
-            // Room for the next take to reach the recognizer, if its turn was let go early.
             try await Task.sleep(for: .milliseconds(500))
             #expect(rig.recognizer.violations.isEmpty)
-            // Well inside the stuck finish's 30 s, so a take waiting for that finish fails here.
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
@@ -175,7 +164,7 @@ import Testing
         }
     }
 
-    /// The same through the router: the abandoned finish's engine must still hear the cancel.
+    // ADR 0001 D64
     @Test func aPressRightAfterAQuietTapRecordsBehindTheRouter() async throws {
         let recognizer = FakeRecognizer(
             takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
@@ -200,9 +189,7 @@ import Testing
         }
     }
 
-    /// The abandoned finish returns as soon as its cancel begins, while the engine still holds
-    /// the session it is putting away. The next take waits for the cancel, not the finish: let
-    /// through on the finish, its start met the open session and failed as Recognition failed.
+    // ADR 0001 D65
     @Test func aPressRightAfterAQuietTapWaitsForTheCancel() async throws {
         let recognizer = FakeRecognizer(
             takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1,

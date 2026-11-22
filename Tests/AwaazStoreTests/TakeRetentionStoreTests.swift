@@ -5,8 +5,7 @@ import Testing
 
 @testable import AwaazStore
 
-/// Keep takes for in the store: counting and removing the takes that started before a moment,
-/// with their audio and what fixes to them did, and nothing the dictionary learned.
+// ADR 0007 D71
 @Suite struct TakeRetentionStoreTests {
     static let now = Date(timeIntervalSinceReferenceDate: 780_000_000)
 
@@ -16,8 +15,6 @@ import Testing
         return (record, audio ? randomBytes(200) : nil)
     }
 
-    /// A store holding takes 10, 3 and 1 days old and one from an hour ago, the oldest two with
-    /// audio.
     static func seeded(in directory: URL) throws -> (TakeStore, [TakeRecord]) {
         let store = try TakeStore(
             directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
@@ -46,7 +43,6 @@ import Testing
             #expect(try store.countTakes(startedBefore: Self.now, keeping: takes[3].id) == 3)
             #expect(
                 try store.countTakes(startedBefore: Self.now.addingTimeInterval(-30 * 86_400)) == 0)
-            // Counting removes nothing.
             #expect(try store.takes(limit: 10).count == 4)
         }
     }
@@ -81,9 +77,7 @@ import Testing
         }
     }
 
-    /// What fixes to a removed take did goes with it, and so does an outcome whose take was
-    /// already gone; the replacement learned from the take, the dictionary and the pending fixes
-    /// stay.
+    // ADR 0007 D72
     @Test func deletingKeepsWhatWasLearned() throws {
         try withTemporaryDirectory { directory in
             let (store, takes) = try Self.seeded(in: directory)
