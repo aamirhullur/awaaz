@@ -1,0 +1,901 @@
+# ADR 0002: Recognition
+
+Status: accepted.
+
+Context: How speech becomes words: Parakeet Unified on CoreML in AwaazParakeet, Apple's recognizer in AwaazSpeech, and how a take's live and final passes meet. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0002 Dn`, where the comment was.
+
+## Decisions
+
+### D1. English take refused while model prepares
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.englishModel)
+
+Whether the English model is loaded, for the menu's status line; nil in a build without it. An English take pressed while it prepares is refused and says so.
+
+### D2. Router joins downloaded model after load
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.router)
+
+Routes each take to Unified or Apple's recognizer; a downloaded model joins it once it has loaded.
+
+### D3. Unified hears English, Apple the rest
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.init)
+
+A build with Unified's models (both apps, unless built without models) hears English with it, preview and paste from one model, and every other language with Apple's. A build that downloads the model hears English with Apple's until it has loaded.
+
+### D4. Model compile at userInitiated priority
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.init)
+
+User-initiated: the Neural Engine compiles a new model at its client's priority, and a first compile at utility took minutes under load (2026-10-20).
+
+### D5. Downloaded model loads behind Apple's recognizer
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.loadDownloadedModel)
+
+Loads the model just downloaded, then hands English takes to it. Until it is ready they stay with Apple's recognizer rather than being refused through its first compile, which can take a minute.
+
+### D6. Downloaded model compiles at userInitiated
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.loadDownloadedModel)
+
+User-initiated, as at launch: the Neural Engine compiles at its client's priority.
+
+### D7. English download starts at welcome step
+
+Where: `Sources/Awaaz/App/EnglishDownload.swift` (EnglishDownload)
+
+The English model's download, for onboarding and Settings, Models: nothing to do in a build that carries it, else its progress, the model's first load, ready, or failed with a retry. Started at onboarding's welcome step, so it runs while the person grants permissions, or at launch once onboarding is done. `installed` hands the unpacked model to the app, which says when it has loaded.
+
+### D8. Unpacked model kept for load retry
+
+Where: `Sources/Awaaz/App/EnglishDownload.swift` (EnglishDownload.unpacked)
+
+The unpacked model, kept so a retry after a failed load loads it again.
+
+### D9. Apple recognizer not used for English with Parakeet
+
+Where: `Sources/Awaaz/Permissions/PermissionsModel.swift` (PermissionsModel.hearsWithApple)
+
+Whether takes in `locale` go to Apple's recognizer, which needs `speech`; AppState keeps it current. False for English once Parakeet is in.
+
+### D10. Engine picked per take, kept to its end
+
+Where: `Sources/Awaaz/Take/LiveEngine.swift` (RoutedRecognizer)
+
+Which engine hears a take live, chosen at each take's start by its language: Parakeet Unified for English when the build carries its models (both apps) or has downloaded them, Apple's SpeechTranscriber for every other take and in a build without them. The engine a take starts on hears it to the end, whatever the next take picks.
+
+### D11. Track the engine whose finish is in flight
+
+Where: `Sources/Awaaz/Take/LiveEngine.swift` (RoutedRecognizer.finishing)
+
+The engine whose finish is still in flight, and which finish it is: a take the coordinator gives up on is cancelled there, or the engine keeps its session open and refuses the next take.
+
+### D12. Apple hears every language but loaded English
+
+Where: `Sources/Awaaz/Take/LiveEngine.swift` (LiveEngine.hearsWithApple)
+
+Whether a take in `locale` goes to Apple's recognizer: every language but English, and English too in a build without Unified's models or before a downloaded one has loaded.
+
+### D13. Unified takes over from the next take
+
+Where: `Sources/Awaaz/Take/LiveEngine.swift` (LiveEngine.use)
+
+Hears English with `unified` from the next take: a downloaded model, once it has loaded.
+
+### D14. No silent fallback to Apple for English
+
+Where: `Sources/Awaaz/Take/LiveEngine.swift` (RoutedRecognizer.start)
+
+An English take refused while Unified's models load stays refused: Apple's recognizer hears English differently, and a quiet swap would surprise.
+
+### D15. Live text keeps updating after release
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.liveSoFar)
+
+Everything the live recognizer has heard so far, its volatile tail included; it keeps updating after the release while the recognizer hears the take's last audio.
+
+### D16. Release the recognizer only once its session is up
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.stopCapture)
+
+The recognizer begins its last work now, beside the tail capture still hears. Only once this take's own session is up: before that the recognizer holds the take before.
+
+### D17. Recognition waits for the previous session
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startRecognition)
+
+The take before may still be finishing its live session.
+
+### D18. Refuse takes while models prepare
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startRecognition)
+
+The models are loading or compiling: the take is refused now, with a caption saying so, rather than held open until they are ready.
+
+### D19. Short taps wait for the analyzer
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finishRecognition)
+
+A very short tap releases before the analyzer is up; wait for it either way.
+
+### D20. Dropped take's cancel frees the recognizer
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finishRecognition)
+
+A take dropped before its finish returned had its live session cancelled, and that cancel lets the next take through once the engine has put the session away. The abandoned finish returns as the cancel begins, with the session still open.
+
+### D21. Silent takes wait 1.5s for the finish
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.quietLiveBudget)
+
+How long a take with no voice in it waits for the live recognizer's finish before it ends with nothing heard. A finish takes 0.3 to 1.2 s; one stuck behind a model compile took 20 s with the pill on Writing (2026-10-04).
+
+### D22. Takes with words wait 8s for the finish
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.liveBudget)
+
+How long a take waits for the live recognizer's finish before it settles on the words heard so far. A take with a voice but no words yet waits on, so no speech is lost, until `liveLimit`.
+
+### D23. Live finish fails after 20s
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.liveLimit)
+
+The longest any take waits for the live recognizer's finish; past it the take fails and says so. A finish takes a second or two on a loaded engine; a longer one is stuck.
+
+### D24. Slow live finish settles but keeps running
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.liveFinish)
+
+The live recognizer's finish, or, when it is slow, what the take settles on without it: nothing for a take with no voice in it, the words so far for one with words. Nil when the take ended meanwhile or the recognizer never started. The finish keeps running either way and the next take waits for it.
+
+### D25. Abandon a live finish on cancel
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.cancelSession)
+
+A live finish still in flight is abandoned, not awaited: a take dropped behind a slow finish once held the recognizer, and so the next press, until that finish returned.
+
+### D26. Cancel recognizer only after it started
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.cancelRecognizer)
+
+Cancels the take's live session once it has started, so a recognizer still starting does not stay open into the next take.
+
+### D27. Settled takes abandon their slow finish
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finishSession)
+
+A take that settled without its slow live finish still holds the recognizer: the finish is abandoned, as cancelSession does, and the next take waits only for that. A press right after a quiet tap once started over the finish and failed.
+
+### D28. 200 or no status restarts the file
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
+
+A whole body: a server that ignores Range, or a file:// source.
+
+### D29. Unexpected range restarts the download
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
+
+A range other than the one asked for: start over from zero.
+
+### D30. Short body is an interruption
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
+
+A body that ended short of the pin; one past it stopped above.
+
+### D31. Retry failed model loads at 10 s and 30 s
+
+Where: `Sources/AwaazParakeet/LoadRetry.swift` (LoadRetry)
+
+How a model load that failed is tried again. CoreML can fail to build the encoder's plan while the Mac is busy: both apps restarted on a wake from hibernate, at a load average of 55, failed to load, and the same load took 14 s at the next press (2026-11-06). Without a retry the models stayed unloaded until that press, which was refused while they loaded.
+
+### D32. Retry skips cancelled loads
+
+Where: `Sources/AwaazParakeet/LoadRetry.swift` (run)
+
+Runs `load` until it succeeds or the waits run out, sleeping on `clock` between attempts, and throws the last failure; `failed` hears each failure that is tried again. A cancelled load is not tried again.
+
+### D33. Recheck after cloning models
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome)
+
+Another process may have settled the same models while this one cloned.
+
+### D34. Rolling word keeps key for rematch
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (Word)
+
+A word of a window: its tokens' text with the punctuation after it, when it was emitted, and its letters alone for finding it again in another window.
+
+### D35. Pieces before first word start
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (isWord)
+
+False for the pieces before a window's first word start: no word of their own.
+
+### D36. Empty window carries only its last stretch
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass)
+
+A window that committed nothing past its own context carries only its last stretch, where any word it left uncommitted is.
+
+### D37. Trailing silence padded after each take
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.trailingSilence(for:))
+
+Seconds of silence after the take so the decoder hears its last word out, each 160 ms of it one more encoder step at release. On 99 takes cut where the release now ends them, the fastest encoder kept every word of every take of more than one word with 0.16 s and 0.24 s, and lost the end of a last word with 0.08 s ("work tree" as "work t") and with none ("Merge it" as "Merge"); 0.24 s keeps a margin. The slower encoders hold more look-ahead back for the last window and keep the 0.5 s they were measured with.
+
+### D38. Whole-take pass hears 0.3 s of padding
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.wholeTakeSilence)
+
+Seconds of silence after the audio the whole-take pass hears, for the same reason: with none it dropped a short last word ending right at the release ("Catch me up" as "Catch me", 4 of 8 takes on 2026-10-27), and 0.3 s heard it on all 6 recordings that lost it.
+
+### D39. Session id scopes an abandoned finish
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Session.id)
+
+Tells the take apart from the next: a finish the coordinator abandoned ends only its own.
+
+### D40. Cancel flag while putting away
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (isCancelled)
+
+Set by `cancel` while the session is still being put away.
+
+### D41. Take holds its own engine reference
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Session.engine)
+
+The loaded models the take runs on, held by the take so a release or a latency change meanwhile never pulls them from under it.
+
+### D42. Fed buffers are chained in order
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Session.work)
+
+The work fed so far, chained so buffers reach the engine in the order they came.
+
+### D43. Stall detection from last change
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (lastChange)
+
+When the shown words last changed, and how much of the take had been fed then: a long gap with a voice in it is the live words stalling.
+
+### D44. Audio zero is first buffer minus length
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (audioZero)
+
+When the take's first audio was spoken: its first buffer's arrival less its length.
+
+### D45. Word lag spoken to shown
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (wordLags)
+
+For each word shown live, seconds from when it was spoken to when it was first shown, greyed or committed.
+
+### D46. Shown words keyed by 80 ms frame
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (shownWords)
+
+The words already counted in `wordLags`, by their start in 80 ms frames.
+
+### D47. Head start pass begun at release
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (headStart)
+
+The whole-take pass begun at the release, and how many samples it heard.
+
+### D48. Rolling passes are chained
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Rolling.chain)
+
+The passes so far, chained so each window joins the commit of the one before.
+
+### D49. One rolling pass at a time
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (inFlight)
+
+Whether a pass is running: one at a time.
+
+### D50. Rolling failure falls back at release
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (failed)
+
+Whether a pass failed: the take then falls back to the whole-take pass at release.
+
+### D51. Rolling checks in take seconds
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (checkedAt)
+
+Seconds into the take the cut check last ran, and the last pass began.
+
+### D52. Cancel count for tests
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (cancelCalls)
+
+How many times `cancel` was called, for tests to know one is under way.
+
+### D53. Rolling pass setting
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (usesRollingPass)
+
+Whether a long take is heard whole as it goes (`RollingPass`), so the release hears only its last stretch; the app turns it on from Settings.
+
+### D54. Take starts once engine loaded
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (engine)
+
+The streaming models once `loading` finished, which is when a take may start.
+
+### D55. Whole-take models may be absent
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (wholeLoading)
+
+The whole-take pass's models, loading or loaded; nil in a build without its encoder.
+
+### D56. Whole-take usable once loaded
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (whole)
+
+The whole-take pass once its models are loaded, which is when a take may use it.
+
+### D57. Whole-take toggle for comparison
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (usesWholeTake)
+
+Whether a take's text is the whole-take pass's; off to compare it with streaming alone.
+
+### D58. Whole-take pass waits up to 1500 ms
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.wholeTakeBudget)
+
+How long after capture ends a take waits for the whole-take pass; past it the streaming text is pasted. At 250 ms most takes over 15 s pasted streaming's text, 4.3 percent of words wrong to the pass's 2.8 on real takes (2026-10-18), so a long take waits longer.
+
+### D59. Silent tail thresholds
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (overNoise)
+
+A tail no louder than this many dB over the take's room noise holds no voice, when it is also `underVoice` dB under the take's voice.
+
+### D60. Sure voice level
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (surelyVoice)
+
+A take whose loudest tenth of a second reaches this, in dBFS, held a voice for certain; under `AudioLevel.tapCeiling` it held none.
+
+### D61. Rolling cut check cadence
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (checkForCut)
+
+Every 100 ms of a rolling take: starts a pass once the uncommitted stretch has run `RollingPass.cutAfter` seconds, and again `cutRetry` seconds later when it found no gap to cut at. Nothing starts once the key is released or a pass is running or failed.
+
+### D62. Rolling pass commits up to a gap
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (startRolling)
+
+Hears the window ending at sample `end` whole, after the passes before it, and commits its words up to a gap.
+
+### D63. Rolling pass runs one encoder window
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.startRolling(end:))
+
+One encoder run: a stretch longer than the window is cut in its first window, and the next pass hears on from there.
+
+### D64. Drop rolling passes that outlive their take
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.absorb(_:into:windowStart:end:began:))
+
+Joins what a rolling pass heard to the commit of `take`. A pass that outlived its take, which a cancel does not wait for, is dropped: the session now may be the next take's.
+
+### D65. Rolling debug for replay
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (debug)
+
+Writes `line` to standard error when AWAAZ_ROLLING_DEBUG is set, for a replay: the windows of the rolling pass and what each heard.
+
+### D66. Cancelled session takes no more audio
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed(_:))
+
+A cancel waiting for the fed work neither cancels nor waits for work chained after it, which would reach the models after their reset, under the next take.
+
+### D67. Append samples through the session in place
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed(_:))
+
+Through the session itself: appending to a copy of it copies the whole take's samples for every buffer, 4 ms each ten minutes into a locked take.
+
+### D68. released() stays async for overload resolution
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.released())
+
+Async as the protocol asks, or a caller holding the actor itself gets the protocol's empty default: Swift prefers an async overload in an async context.
+
+### D69. Quiet tail judged against the take itself
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.isQuiet(_:after:))
+
+Whether `tail`, the audio a take heard after its head start began, holds no voice, so the head start heard every word of `body`. Its loudest tenth of a second is under the speech floor, or close to the room noise under the take and well under its voice: the Mac's microphone in a quiet room sits near the speech floor, where the floor alone called 66 of 120 quiet tails quiet and the take's own levels 90.
+
+### D70. Skip exact-zero frames when measuring noise
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.isQuiet(_:after:))
+
+The take's 20 ms frames, without the exact zeros a microphone waking up delivers.
+
+### D71. Faint takes keep words only if shown live
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Voice.faint)
+
+As quiet as a tap, or a whisper: its words stand only when streaming showed some live. A whispered sentence at -47 dBFS showed 7 words live; the taps around it showed none.
+
+### D72. Unsure voice keeps words conditionally
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (unsure)
+
+Quiet enough to be a tap in a noisy room: its words stand when streaming showed some live or heard some at its finish.
+
+### D73. A late finish leaves the next take alone
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.owns(_:))
+
+Whether `take` is still the session in use and not cancelled. A finish that outlives its take, cancelled while it waited, must leave the models and the next take's session alone.
+
+### D74. Finish checks take still owned
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (stillOwn)
+
+Throws when `take` was cancelled under its finish.
+
+### D75. Read live words after fed work finishes
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.finish())
+
+Read now: the words shown live land as the fed work finishes, after `current`.
+
+### D76. Head start skips the streaming finish
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer)
+
+The head start heard every word: nothing waits for the streaming finish.
+
+### D77. Unsure take nobody heard live is a tap
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer)
+
+An unsure take nobody heard live is a tap, unless streaming heard words too.
+
+### D78. Abandoned finish does not touch the session
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.finish())
+
+Cancelled while it waited: the cancel puts the session and the models away, and the session here may be the next take's.
+
+### D79. Reset models before the session ends
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.end(_:of:))
+
+Ends `take` with `text`, resetting the models before the session ends, so the next take never shares them with it. A take cancelled meanwhile is left to its cancel.
+
+### D80. Cancel waits on an in-flight put-away
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel)
+
+Already being put away, by its end or a first cancel: only wait for that.
+
+### D81. Finish in flight ends its own interval
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel())
+
+A finish in flight ends the take's interval itself.
+
+### D82. Put a take away exactly once
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.putAway(_:))
+
+Waits for `take`'s fed work and resets the models once, however many ends and cancels ask: a later one only waits for the first. The session ends only after the reset, so a next take never starts on models a reset of this take is still to clear.
+
+### D83. Warm-up adopts the engine itself
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.warmUp())
+
+The engine is taken here, not left to beginLoad's own task: that task resumes after this one, so a take started right after warming up found no engine and was refused as still preparing, one cold start in fifteen (2026-10-29).
+
+### D84. Whole-take models load after streaming ones
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.beginWholeLoad())
+
+Loads the whole-take pass's models once, after the streaming ones: both settle the same folder, and a take waits only for the streaming load. A load that failed is tried again the next time the pass is wanted.
+
+### D85. Whole-take pass beside streaming finish
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (wholeTakePass)
+
+The whole-take pass over `samples`, started now so it runs beside the streaming finish; nil when it is off or not loaded. Its value is nil when it failed or heard nothing.
+
+### D86. Rolling take hears only after its cut
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer)
+
+A rolling take hears only the stretch after its last cut, joined to the words committed before it; one whose pass failed is heard whole.
+
+### D87. Whole take heard in Awaaz windows
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.wholeTakePass(over:))
+
+Heard in windows Awaaz lays out, never FluidAudio's grid (`RollingPass.windowSamples`).
+
+### D88. Budget wait not built on a task group
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.value(of:within:))
+
+`task`'s value, or nil when it takes longer than `budget`; the task runs on either way. Not a task group: one waits for every child, and a child awaiting `task` ignores the cancel, so the budget held nothing back. What is left of `wholeTakeBudget` since capture ended at `called`, so the head start's wait and the wait past the streaming finish share one budget.
+
+### D89. Load models at user-initiated priority
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.beginLoad(_:))
+
+Begins loading `latency`'s models, at user-initiated priority: the Neural Engine compiler runs at its client's priority, and a first compile at utility took 5m39s where the same one took 20 to 30 s at user-initiated (2026-10-20). `engine` is set once they are loaded, unless they were released meanwhile.
+
+### D90. Adopt only the wanted load
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (adopt)
+
+Takes `loaded` as the engine when `task` is still the load the recognizer wants.
+
+### D91. Publish notes word lag by start
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (publish)
+
+Sends the committed transcript and its greyed `tail` to the take when they changed, noting how long after it was spoken each new word (by its start in the audio, in seconds) was first shown.
+
+### D92. Log live versus final drift, counts only
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.logDrift)
+
+Logs how far `final` strays from the words shown live, by `source`, so a word the pill showed and the paste lost can be found afterwards. Counts only, never the words.
+
+### D93. Greyed tail is Dev lab
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (showsTail)
+
+Whether the not yet committed words show greyed after the committed ones: Dev's lab.
+
+### D94. Recycle falls back to fresh load
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (recycle)
+
+Clears what the take left in the loaded models for the next take, or loads them fresh when that fails.
+
+### D95. Model cleanup runs detached
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.release())
+
+Drops the models: after a failed take, or to load another latency's. The cleanup runs on its own: a take that switches latency while the launch warm-up is still compiling another must not wait for that compile to end.
+
+### D96. Buffer owned by caller
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (buffer)
+
+A fresh buffer in the capture format holding `samples`, owned by its caller alone.
+
+### D97. Whole models from settled copy
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (loadWhole)
+
+Loads the whole-take pass's models from the settled copy of `bundled`, off the actor.
+
+### D98. Warm whole-take encoder with one second of silence
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.loadWhole(from:))
+
+The first run specializes the encoder for the Neural Engine and would hold the streaming engine up while it does: on a replay the first take waited 9.6 s (2026-10-08). A second of silence pays that here, at launch or in the prewarm.
+
+### D99. Models from settled copy
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (load)
+
+Loads the models from the settled copy of `bundled`, off the actor.
+
+### D100. Committed text kept outside the results sequence
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer.Committed)
+
+The committed text so far, written by the drain and read by `finish`, so `finish` never depends on a results sequence ending to return what it has.
+
+### D101. Latch for racing tasks
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (Latch)
+
+A one-shot gate for the first of two racing tasks.
+
+### D102. Count inputs fed to the analyzer
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer.Session.fed)
+
+How many inputs reached the analyzer. With none, its results never end, not even after a cancel.
+
+### D103. Three second grace for results to end
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer.drainGrace)
+
+How long `finish` waits for the results to end once the analyzer has finished them; they end within a fraction of a second when they end at all.
+
+### D104. Buffers without sample time are placed after the last
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer.feed(_:))
+
+The analyzer traps on a time without a sample position; such a buffer is placed right after the last one instead.
+
+### D105. Wait for whichever ends first
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer.ended(_:within:))
+
+Whether `drain` completes within `grace`. Waits for the first of the two, never for a drain that does not end.
+
+### D106. Dictation model fetched by the OS once
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer)
+
+The dictation model is a system asset like the transcriber's: fetched by the OS on request, once.
+
+### D107. Unknown asset status treated as not installed
+
+Where: `Sources/AwaazSpeech/SpeechAssetStatus.swift` (SpeechAssetStatus.init)
+
+A status this build does not know is treated as something an install can fix.
+
+### D108. Reserve the speech locale even when installed
+
+Where: `Sources/AwaazSpeech/SpeechAssets.swift` (SpeechAssets.ensureReserved(_:))
+
+Reserves `resolved` for this app when the app has not yet: `status` counts a model macOS already has as installed, but a session on a locale the app never reserved fails with "Cannot use modules with unallocated locales". Awaaz Dev hit it on 2026-10-02: its first launch found the model on the Mac, so the guided take never ran `install`. No download; a no-op once reserved.
+
+### D109. One transcriber configuration for every session
+
+Where: `Sources/AwaazSpeech/SpeechAssets.swift` (SpeechAssets.transcriber(for:fastResults:))
+
+The transcriber configuration every session uses, so asset status matches what `start` needs. `fastResults` false drops the option that trades accuracy for latency, for comparing the two on the same audio.
+
+### D110. Abandoned finish tests use real recognizer
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests)
+
+The real recognizer and engine together, on an encoder and a whole-take pass the test holds: a take the app gives up on while work of it is still running, then the next take on the same models, which must hear only its own audio.
+
+### D111. Whole-take pass needs its folder
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (recognizer)
+
+A recognizer on `encoder` and `whole`, warmed up, with the folder the whole-take pass needs to be wanted; `loads` counts the streaming loads.
+
+### D112. Cancelled finish must not end next session
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aCancelledFinishLeavesTheNextTakeAlone)
+
+The finish of a cancelled take, still in the encoder when the next take starts, ends without touching that take: the next take keeps its session and finishes on its own voiced audio through the whole finish, with none of the cancelled take's words in its text or its live words, and the models are not dropped and loaded again. Before, the stale finish ended the next take's session, so its finish failed and the press after an Escape during Finalizing showed Recognition failed.
+
+### D113. Audio fed during a cancel is dropped
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.audioFedDuringACancelIsDropped)
+
+Audio that arrives while a cancel waits for the take's fed work is dropped, and starts no rolling pass: before, it chained work the cancel neither cancelled nor waited for, which could put the cancelled take's audio into the models after their reset, under the next take, and ran a rolling pass over the cancelled take.
+
+### D114. Updates end before cancel waits
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.audioFedDuringACancelIsDropped)
+
+The take's updates end as the cancel begins, before it waits for the fed work.
+
+### D115. Second cancel waits, never resets again
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aSecondCancelWaitsForTheFirstAndResetsNothing)
+
+A second cancel of a take whose models are still being put away waits for that, as the first does, and never resets them again: the next take starts the moment either returns, on models reset once, and hears only its own audio.
+
+### D116. Cancel during finish reset adds none
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aCancelDuringTheFinishsResetLeavesTheNextTakeAlone)
+
+A cancel while a finished take's models are being reset waits for that reset and adds none: before, it reset them again, and the next take, started once the finish let the session go, could lose its audio to that second reset.
+
+### D117. Late rolling pass of cancelled take dropped
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aCancelledTakesRollingPassLeavesTheNextTakeAlone)
+
+A rolling pass of a cancelled take that lands after the next take started is dropped: before, it set the next take's commit to its own words, and the next take's whole-take pass pasted them as its own.
+
+### D118. Absorb is queued before the readiness call
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aCancelledTakesRollingPassLeavesTheNextTakeAlone)
+
+The held pass has returned, and its absorb, queued on the recognizer before this call, has run by the time the call comes back: the finish below reads the commit after.
+
+### D119. Reset under a finish leaves next take
+
+Where: `Tests/AwaazParakeetTests/LiveUnifiedEngineTests.swift` (LiveUnifiedEngineTests.aResetUnderAFinishLeavesTheNextTakeAlone)
+
+A finish cancelled while its last window was in the encoder, the engine reset under it for the next take, leaves that take's audio and windows alone: it neither runs the next take's audio as its own final flush nor finishes with the next take's transcript.
+
+### D120. First window needs 2.08 s of audio
+
+Where: `Tests/AwaazParakeetTests/LiveUnifiedEngineTests.swift` (LiveUnifiedEngineTests)
+
+The next take: more than a first window's chunk and right context (2.08 s).
+
+### D121. Failed model load retried after waits
+
+Where: `Tests/AwaazParakeetTests/LoadRetryTests.swift` (LoadRetryTests.aFailedLoadIsTriedAgainAfterEachWait)
+
+A load that fails while the Mac is busy is tried again after each wait, and the attempt that works is the result.
+
+### D122. Rolling pass seam inside a pause
+
+Where: `Tests/AwaazParakeetTests/RollingPassTests.swift` (RollingPassTests)
+
+"the" was committed at 3.28; the next window emits it at 3.36, inside the pause.
+
+### D123. Seam falls back to time
+
+Where: `Tests/AwaazParakeetTests/RollingPassTests.swift` (RollingPassTests)
+
+Heard differently, the seam falls back to time: a frame past the committed word.
+
+### D124. Rolling window is 187 frames of 1280
+
+Where: `Tests/AwaazParakeetTests/RollingPassTests.swift` (RollingPass.windowSamples)
+
+187 frames of 1280 samples: 640 samples more and the whole-take pass lays out a 2 s fragment as a second window, which `WholeUnifiedEngine` refuses.
+
+### D125. Test words are letters only
+
+Where: `Tests/AwaazParakeetTests/RollingPassTests.swift` (name)
+
+A word of letters only, as the seam finds words by their letters: 0 is "ba", 27 "bbb".
+
+### D126. Fake model hears only whole words
+
+Where: `Tests/AwaazParakeetTests/RollingPassTests.swift` (take)
+
+A take of `count` words, one every `every` seconds, each 0.3 s long, and a model that hears a word only when the window holds all of it.
+
+### D127. Unloaded engines fail at finish
+
+Where: `Tests/AwaazParakeetTests/UnifiedRecognizerLoadTests.swift` (unloaded)
+
+Engines that were never given models: a take on one fails at its finish.
+
+### D128. Loud tone so the take holds a voice
+
+Where: `Tests/AwaazParakeetTests/UnifiedRecognizerLoadTests.swift` (voice)
+
+Half a second of a loud 200 Hz tone, so the take holds a voice.
+
+### D129. Failed take reloads models at once
+
+Where: `Tests/AwaazParakeetTests/UnifiedRecognizerLoadTests.swift` (UnifiedRecognizerLoadTests.aFailedTakeLoadsTheModelsAgain)
+
+A failed take drops its models and loads them again at once, so the next press is not refused as preparing behind a load nothing started.
+
+### D130. Failed whole-take load retried when wanted
+
+Where: `Tests/AwaazParakeetTests/UnifiedRecognizerLoadTests.swift` (UnifiedRecognizerLoadTests.aFailedWholeTakeLoadIsTriedAgain)
+
+A whole-take load that failed is tried again the next time the pass is wanted, instead of leaving it off until the app restarts.
+
+### D131. Speech finish raced against long deadline
+
+Where: `Tests/AwaazTests/AppleSpeechRecognizerTests.swift` (AppleSpeechRecognizerTests)
+
+Live checks against the installed speech model, skipped where it is not installed. A short tap of the hotkey once hung the app for good: the analyzer's results never end when it was fed nothing, so `finish` is raced against a deadline here instead of awaited. The deadline tells a hang from a slow finish, so it is long: a passing finish returns long before it, and a loaded Mac or a sanitizer run can take many seconds over the model's real work.
+
+### D132. Bundled model needs no download
+
+Where: `Tests/AwaazTests/EnglishDownloadTests.swift` (EnglishDownloadTests.aBundledModelNeedsNoDownload)
+
+The bundle's model wins: nothing to download or show, whatever the build says.
+
+### D133. AWAAZ_NO_MODELS uses Apple recognizer
+
+Where: `Tests/AwaazTests/EnglishDownloadTests.swift` (EnglishDownloadTests)
+
+AWAAZ_NO_MODELS=1: Apple's recognizer hears every take, and nothing is fetched.
+
+### D134. Refused English take not sent to Apple
+
+Where: `Tests/AwaazTests/LiveEngineTests.swift` (LiveEngineTests.aRefusedEnglishTakeIsNotHandedToApple)
+
+A take refused while Unified's models load is refused, not handed to Apple: Apple hears English differently, and the app says the model is preparing instead.
+
+### D135. Router supplies the live engine
+
+Where: `Tests/AwaazTests/RoutedRecognizerTests.swift` (RoutedRecognizerTests)
+
+The router the app takes its live engine from, over the real Unified recognizer and engine.
+
+### D136. Cancel during finish reaches Unified
+
+Where: `Tests/AwaazTests/RoutedRecognizerTests.swift` (RoutedRecognizerTests.aCancelDuringTheFinishReachesUnified)
+
+A take cancelled while its finish is in Unified's encoder is cancelled there, though the router already handed the finish on: the next English take then starts on Unified and hears only its own words. Before, the cancel reached no engine, and Unified refused the next take as already running.
+
+### D137. Live text kept over whole-take pass
+
+Where: `Tests/AwaazTests/TakeCoordinatorTests.swift` (TakeCoordinatorTests.theLiveTextIsKeptWhenTheWholeTakePassHeardOtherwise)
+
+A take, 2026-10-26: streaming showed "Avvon", the dictionary made it ayvon in the preview, and the whole-take pass pasted "evan".
+
+### D138. Unified refuses takes while models load
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (refused)
+
+Starts refused so far, as Unified refuses a take while its models load.
+
+### D139. Finish delay mirrors analyzer finalizing
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (finishDelay)
+
+How long `finish` takes, as the real analyzer's finalizing does on a long take.
+
+### D140. Fallback words after empty Parakeet take
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (fallback)
+
+Whether every finish says its words came from a fallback engine, as Unified's do when Parakeet v3 heard a take it heard nothing in.
+
+### D141. Refusals before first take
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (refusals)
+
+How many starts are refused with `modelsPreparing` before the first take, as Unified refuses takes while its models load.
+
+### D142. Refused take's audio is dropped
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.start)
+
+The pump may still feed the refused take's audio; it is dropped, as Unified drops audio without a session.
+
+### D143. Slow finish never ends next session
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.finish)
+
+The session this finish belongs to: a take dropped during a slow finish is cancelled, and the finish must not end the session the next take opened meanwhile.
+
+### D144. Encoder comes from shared file
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh unified case)
+
+The decoder, joint and vocabulary. The encoder comes from the shared file, script/unified-shared.sh, which holds the whole-take and live functions over one set of weights.
+
+### D145. Single shared encoder for both passes
+
+Where: `script/model-layout.sh` (stage_unified)
+
+The decoder, joint and vocabulary. The encoder is the shared file alone: it holds the whole-take pass and the live words at UnifiedLatency.standard (1.12 s) as two functions over one set of weights, 601 MB (601,077,977 bytes, script/unified-shared.manifest) where the two published encoders were 1.13 GB, and on 3,947 real takes it heard exactly what they did (2026-10-29).
+
+### D146. Shared encoder uses offline encoder name
+
+Where: `script/model-layout.sh` (stage_unified)
+
+The shared encoder under the offline encoder's name, so the whole-take pass loads its default function unchanged; the live engine asks for streaming_70_7_7 by name.
+
+### D147. Prewarm models before first open
+
+Where: `script/release.sh` (script/release.sh prewarm)
+
+Compile the English models before the app opens, so the first takes after a release never meet a Neural Engine compile; the app refuses English takes until the models are ready.
+
+### D148. Prewarm models before Dev opens
+
+Where: `script/run.sh` (script/run.sh prewarm)
+
+Compile the English models before the app opens, so the first takes after a rebuild never meet a Neural Engine compile; the app refuses English takes until the models are ready.
+
+### D149. Shared Unified encoder built locally
+
+Where: `script/unified-shared.sh` (script/unified-shared.sh)
+
+Puts the shared Unified encoder into the model folder so build.sh can bundle it: one int8 CoreML file with two functions, `offline` (the whole-take pass) and `streaming_<latency>` (the live words at UnifiedLatency.standard, 70_7_7 since 2026-10-22; AWAAZ_UNIFIED_LIVE builds another, which fails the manifest check below until its manifest is committed). The two published encoders hold the same weights, so the shared file is 601 MB (601,077,977 bytes in script/unified-shared.manifest) where they are 1.13 GB. Rebuilt on 2026-10-29 (e206176), on 3,947 real takes it heard exactly what they did. It is built here, not downloaded: Hugging Face publishes the encoders only compiled, and a compiled model cannot be merged. script/unified-shared.manifest pins every file's size and SHA-256, and no copy settles in the model folder without matching it. script/unified-shared.sh          checks the model folder's copy, or installs the built one script/unified-shared.sh build    rebuilds it from NVIDIA's checkpoint, then installs it A build needs a workspace (AWAAZ_CONVERT_DIR, default ~/Library/Caches/awaaz/eval/convert) holding .venv (Python 3.11 with coremltools 9.0, nemo_toolkit 3.1.0, torch 2.7.0), third_party/nemo-ckpt/parakeet-unified-en-0.6b.nemo (from nvidia/parakeet-unified-en-0.6b), third_party/mobius-unified/components.py (FluidInference/mobius, commit 55772002, models/stt/parakeet-unified-en-0.6b/coreml) and a 15 s 16 kHz wav to trace with (AWAAZ_TRACE_AUDIO, default audio/yc_15s.wav). It writes about 5 GB into the workspace's build folder. A rebuild whose hashes differ from the manifest stops and prints the new manifest: commit it only after the evaluation shows the new file hears as well.

@@ -1,0 +1,241 @@
+# ADR 0006: Context and app profiles
+
+Status: accepted.
+
+Context: What Awaaz knows about the app in front, its window, selection and field text, and the built-in app profiles. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0006 Dn`, where the comment was.
+
+## Decisions
+
+### D1. Running apps means Dock apps only
+
+Where: `Sources/Awaaz/Pages/Apps/AppCatalog.swift` (AppCatalog.runningApps)
+
+The regular apps open now, the Dock's apps, not agents or helpers.
+
+### D2. Profiles model is read at every take
+
+Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel)
+
+The writing profiles: the built-in five as saved over their defaults, then the person's own, edited on the Apps page and read by the coordinator at every take.
+
+### D3. Adding a listed app returns its profile
+
+Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel.add(app:name:))
+
+Gives an app a profile of its own and returns its id. An app a profile already lists by its exact id gets that profile's id back instead, since that profile already decides how it reads. Nil when the store is not open.
+
+### D4. New app profile copies its current profile
+
+Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel.newProfile(app:name:from:existing:))
+
+A profile for one app, named after it and reading the way `base`, the profile the app falls under today, reads, so adding it changes nothing until it is edited. Its id is the name in lowercase with hyphens, made unique among `existing`.
+
+### D5. Screen words empty until screen read done
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.screen)
+
+The words in the front window as the take started, which shaping adds to `dictionary` for this take; none until `screenRead` is done.
+
+### D6. Shaping waits for the screen read
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.screenRead)
+
+Reads `screen`; shaping waits for it. Nil when screen words are off or the take has no dictionary.
+
+### D7. No screen words beside a password field
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown)
+
+Never beside a password field: what is around it may be as private.
+
+### D8. Screen words live only for one take
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.readScreen)
+
+Reads the words in the front window off the main thread and adds them to the take's dictionary for this take only. Nothing read is kept past the take.
+
+### D9. Screen word changes logged in full only in Dev
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.logScreenWords)
+
+Logs what the screen words changed in the take, the text corrected without them and with them, so a wrong change can be traced: the text in Awaaz Dev, which logs field text for learning too, only how many words changed in Awaaz, which keeps what is said private.
+
+### D10. Clipboard context skipped beside secure fields
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startWriting)
+
+Text copied during the take is context the writer may need, unless it was copied beside a secure field.
+
+### D11. Secure fields skip text and clipboard
+
+Where: `Sources/AwaazContext/ContextCapture.swift` (ContextCapture)
+
+A password field's selection and value are the secret, and the clipboard beside one is likely the password just pasted into it.
+
+### D12. Secure field rechecked when reading text
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility)
+
+Checked here too, for when the focus reader could not say: a secure field's text is the secret itself.
+
+### D13. Window text walk bounded to 0.25 s
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility.walkBudget)
+
+Bounds on the walk of a window for its text, so a huge web page or a terminal's long scrollback costs at most `walkBudget`.
+
+### D14. Element text keeps its last 20000 characters
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility.elementLimit)
+
+The most characters one element gives, the end of it kept: a terminal's scrollback is one text area, and its latest lines are what is on screen.
+
+### D15. Children pushed reversed for document order
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility walk)
+
+Reversed onto the stack, so the first child is walked first.
+
+### D16. Type id check guards unsafeDowncast
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility element attribute)
+
+The type id check above is the invariant the downcast relies on.
+
+### D17. Bundle id com.apple.Terminal verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+verified locally, 2026-09-22
+
+### D18. Bundle id com.googlecode.iterm2 verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+iTerm2, verified from iTerm2 3.7.3's published Info.plist, 2026-09-24
+
+### D19. Bundle id com.cmuxterm.app verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+verified locally from CMUX_BUNDLE_ID and cmux.app, 2026-09-22
+
+### D20. Bundle id dev.warp.Warp-Stable verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Warp, verified from Warp's Known issues help article, 2026-10-04; the prefix catches its Preview build.
+
+### D21. Bundle id net.kovidgoyal.kitty verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+kitty, verified from kitty's setup.py, 2026-10-04; the prefix catches its quick access terminal (net.kovidgoyal.kitty-quick-access).
+
+### D22. Bundle id org.alacritty verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Alacritty, verified from Alacritty's published Info.plist, 2026-10-04
+
+### D23. Bundle id com.github.wez.wezterm verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+WezTerm, verified from WezTerm's published Info.plist, 2026-10-04
+
+### D24. Bundle id com.tinyspeck.slackmacgap verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Slack, verified from Slack's Manage desktop app configurations help article, 2026-09-24; the prefix catches its other builds.
+
+### D25. Bundle id com.apple.MobileSMS verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Messages, verified locally, 2026-09-22
+
+### D26. Bundle id ru.keepcoder.Telegram verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Telegram for macOS, verified from Telegram 12.10's published Info.plist, 2026-09-24
+
+### D27. Bundle id org.telegram.desktop verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Telegram Desktop from the Mac App Store (Telegram Lite), verified from its Mac App Store listing, 2026-09-24
+
+### D28. Bundle id com.tdesktop.Telegram verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Telegram Desktop downloaded from telegram.org, verified from tdesktop's Telegram/CMakeLists.txt, 2026-09-24
+
+### D29. Bundle id com.readdle.SparkDesktop verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Spark, verified from Spark 3.31.1's published Info.plist, 2026-09-24; the prefix catches the Mac App Store build (com.readdle.SparkDesktop.appstore) and Spark Classic (com.readdle.smartemail-Mac), verified from their listings, 2026-09-24.
+
+### D30. Bundle id com.superhuman.electron verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Superhuman, verified from Superhuman 1041.0.61's published Info.plist, 2026-09-24
+
+### D31. Bundle id com.mimestream.Mimestream verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Mimestream, verified from Mimestream 1.10.8's published Info.plist, 2026-09-24
+
+### D32. Bundle id md.obsidian verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Obsidian, verified from Obsidian 1.13.7's published Info.plist, 2026-09-24
+
+### D33. Bundle id com.lukilabs.lukiapp verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Craft, verified from Craft 3.6.8's published Info.plist, 2026-09-24
+
+### D34. Bundle id net.shinyfrog.bear verified
+
+Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
+
+Bear, verified from its Mac App Store listing, 2026-09-24
+
+### D35. Class list overlap threshold
+
+Where: `Sources/AwaazCore/BoxPrint.swift` (classOverlap)
+
+How much of two class lists must be shared, of all the classes in either.
+
+### D36. Name likeness rule
+
+Where: `Sources/AwaazCore/BoxPrint.swift` (alike)
+
+Two names are alike when they share their first word and the words they share from the start are at least half of the longer one.
+
+### D37. Built-in profile edit is not deletable
+
+Where: `Tests/AwaazTests/ProfilesModelTests.swift` (ProfilesModelTests)
+
+An edit saved over the built-in Terminal: a delete that went through would drop it and Terminal would read as its default again.
+
+### D38. Prefix-only match allows own profile
+
+Where: `Tests/AwaazTests/ProfilesModelTests.swift` (ProfilesModelTests)
+
+Slack Beta falls under Chat by its prefix only, so it may get a profile of its own.
+
+### D39. Screen words fix sound-alikes
+
+Where: `Tests/AwaazTests/ScreenWordsTakeTests.swift` (ScreenWordsTakeTests)
+
+A take reads the names in the front window at the press and writes them over the sound-alike words it heard; the stored transcript stays as heard, and off reads nothing.

@@ -1,0 +1,1873 @@
+# ADR 0013: Testing
+
+Status: accepted.
+
+Context: Test doubles, the injected clock, the E2E harness, snapshot and UI tests, and why each fixture is shaped as it is. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0013 Dn`, where the comment was.
+
+## Decisions
+
+### D1. E2E cleanup removes run state, keeps evidence
+
+Where: `.claude/skills/verify-awaaz/scripts/cleanup.sh` (cleanup.sh)
+
+Tears down what a verification run left: any Awaaz E2E process (matched by the E2E bundle's own executable path, never Awaaz or Awaaz Dev), the E2E bundle's defaults domain and saved window state, and every throwaway store folder (roots/) under the evidence folders. Keeps the evidence: test.log, proof.md, isolation files, tests/ and screens/. Usage: .claude/skills/verify-awaaz/scripts/cleanup.sh [--all-evidence] --all-evidence  also delete every evidence folder (only when the person asks)
+
+### D2. Evidence folders share artifacts with SwiftPM
+
+Where: `.claude/skills/verify-awaaz/scripts/cleanup.sh` (cleanup.sh)
+
+Evidence folders are named for the run's moment (20261107-101500); SwiftPM keeps its binary artifacts (grdb.swift and the like) in the same folder, which this never touches.
+
+### D3. E2E doctor is read-only fitness check
+
+Where: `.claude/skills/verify-awaaz/scripts/doctor.sh` (doctor.sh)
+
+Read-only: says whether this Mac and checkout are fit to drive Awaaz E2E.app right now. Changes nothing: builds nothing, launches nothing, kills nothing. Usage: .claude/skills/verify-awaaz/scripts/doctor.sh Exit 0 when every check passes, 1 when one fails. WARN lines do not fail it.
+
+### D4. Grants checked by a Swift script
+
+Where: `.claude/skills/verify-awaaz/scripts/doctor.sh` (doctor.sh)
+
+The grants belong to the app that owns this shell (Terminal, T3, an IDE), which every process it starts inherits, so a tiny Swift script asks on its behalf.
+
+### D5. Latest evidence folder found by timestamp glob
+
+Where: `.claude/skills/verify-awaaz/scripts/doctor.sh` (doctor.sh)
+
+Evidence folders are named for the run's moment; SwiftPM keeps its binary artifacts beside them.
+
+### D6. drive.sh runs E2E and writes proof
+
+Where: `.claude/skills/verify-awaaz/scripts/drive.sh` (drive.sh)
+
+Drives the real Awaaz E2E app through script/e2e.sh for the tests matching a filter, keeps the throwaway folders, and writes proof.md beside the evidence: which tests ran, passed, failed or skipped, and every screenshot and Accessibility dump the run left. Usage: .claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter \<regex> [--rebuild] --i-am-away  pass it only once the person said they are away or approved windows on screen --filter     Swift Testing filter under AwaazE2ETests, e.g. 'Dictionary' or 'Dictionary/addAWordThroughTheSheet' --rebuild    rebuild Awaaz E2E.app even when it looks fresh Prints the evidence folder last. Exit status is the test run's.
+
+### D7. Cancelled Swift Testing test is a skip
+
+Where: `.claude/skills/verify-awaaz/scripts/drive.sh` (drive.sh)
+
+Swift Testing reports a skip (Test.cancel) as "was cancelled"; it is not a pass.
+
+### D8. UI snapshots skipped on CI runner
+
+Where: `.github/workflows/ci.yml` (ci.yml Tests step)
+
+The UI snapshots match only the Mac that recorded them: text and images come out a pixel apart on the runner, so they run on the Mac that records them (AGENTS.md).
+
+### D9. UI tests render offscreen in NSHostingView
+
+Where: `Package.swift` (AwaazUITests target)
+
+Renders the windows' views offscreen in an NSHostingView, never in a window on screen, and compares them with the images in __Snapshots__; drives the views' buttons with ViewInspector. Part of every `swift test`.
+
+### D10. E2E tests gated by AWAAZ_E2E
+
+Where: `Package.swift` (AwaazE2ETests target)
+
+End-to-end tests that drive the real Awaaz E2E app through Accessibility, in the background: launched without activation, driven only by AX actions and attribute writes on its own elements, and keys posted to its process alone. Every test that launches it is skipped unless AWAAZ_E2E=1, which only `script/e2e.sh --i-am-away` sets; a plain `swift test` runs the harness's own unit tests here and opens no window. AwaazUITests is the everyday UI coverage.
+
+### D11. Clock freeze is a task local
+
+Where: `Sources/Awaaz/App/AppClock.swift` (AppClock)
+
+The moment and calendar the windows' pages read the day from: now and the current calendar, unless a test froze both for the work it runs. The freeze is a task local, so it reaches the views a test renders and the models it builds inside `freeze(at:calendar:_:)`, and nothing else running in the same process, such as another suite's tests.
+
+### D12. E2E build shows as Awaaz
+
+Where: `Sources/Awaaz/App/AppFlavor.swift` (AppFlavor.shown)
+
+The flavor the windows show. Awaaz E2E is a Dev build under its own id; its icon names it, and its windows read as Awaaz's so the E2E suite's titles and references hold.
+
+### D13. Offscreen state touches nothing of the person's
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.isOffscreen)
+
+Whether this state only renders views for the offscreen UI tests: no store of the person's, no grants read, no hotkey, no panel.
+
+### D14. E2E run takes no global shortcuts
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.init)
+
+An E2E run's hotkey hears only its harness; it never takes the global shortcuts, and asks for no grant.
+
+### D15. Offscreen AppState starts nothing
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.init(offscreen:))
+
+A state for the offscreen UI tests: `settings` kept in `defaults`, the models reading `store`, a Privacy page that names `storeDirectory` and `custody`, the English model's download showing `englishDownload`, and nothing started: no hotkey, shortcut, grant check, preview panel, watchdog or store of the person's. The presence keeps its settings in `defaults` and never changes the activation policy.
+
+### D16. Offscreen renders keep the grants the test set
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.refreshPermissions)
+
+Offscreen, the test sets the grants it renders.
+
+### D17. E2E bundle never arms the hotkey
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.refreshPermissions)
+
+The E2E bundle has no grants of its own and never arms the hotkey.
+
+### D18. E2E carry run uses private clipboard
+
+Where: `Sources/Awaaz/App/Clipboard.swift` (Clipboard)
+
+Where the window's Copy buttons put a take's text: the person's clipboard, or in an `--e2e-carry` run a clipboard of its own, since that run is driven live on the person's Mac and must never overwrite what they copied (2026-11-12).
+
+### D19. E2E never registers a login item
+
+Where: `Sources/Awaaz/App/LaunchAtLogin.swift` (LaunchAtLogin.setEnabled)
+
+An E2E run only remembers the choice; it never registers a login item.
+
+### D20. Offscreen tests never change activation policy
+
+Where: `Sources/Awaaz/App/Presence.swift` (Presence.appliesPolicy)
+
+Whether the settings move the activation policy; off for the offscreen UI tests, whose process must never become an app with a Dock icon or take the focus.
+
+### D21. E2E windows stay behind and never activate
+
+Where: `Sources/Awaaz/App/Presence.swift` (Presence.bringForward)
+
+An E2E run keeps its windows behind the person's apps and never activates.
+
+### D22. E2E skips the Dock hop
+
+Where: `Sources/Awaaz/App/Presence.swift` (Presence.activateAsRegular)
+
+An E2E run takes its Dock icon without the Dock hop or any activation.
+
+### D23. Ephemeral key only for E2E stores
+
+Where: `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.Custody.ephemeral)
+
+A throwaway key in a plain file, for an E2E run's throwaway store only.
+
+### D24. E2E opens window behind, never activates
+
+Where: `Sources/Awaaz/App/WindowFront.swift` (WindowFront.open)
+
+An E2E run opens the window behind whatever the person is using, and never activates.
+
+### D25. LayoutProbe is a preference nothing reads
+
+Where: `Sources/Awaaz/Components/LayoutProbe.swift` (LayoutProbe)
+
+The bounds of the named elements a view draws, for the layout tests that fail when two of them touch or one crowds its card's edge. A preference nothing in the app reads, so the app pays no layout pass, state or timer for it.
+
+### D26. LayoutProbe transforms rather than sets anchor
+
+Where: `Sources/Awaaz/Components/LayoutProbe.swift` (View.layoutProbe)
+
+Transform, not set: a plain anchor preference would drop the marks of the views inside.
+
+### D27. E2E fixture laid out around one moment
+
+Where: `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture)
+
+The data an E2E run starts with, laid out around one moment so the app that seeds it and the test that checks it compute the same thing: takes today and on two earlier days in four apps, one of today's that did not land and one with audio, learned and typed replacements, words, snippets, a never learn pair and an added app profile. Today's takes sit at fixed clock times, so screenshots of the same day look the same whatever time the run starts.
+
+### D28. Fixture words: first typed, last from a fix
+
+Where: `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture.words)
+
+The words the dictionary has as words: the first typed, the last added by a fix.
+
+### D29. E2E bundle runs only in a throwaway folder
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode)
+
+The end-to-end test launch: the Awaaz E2E bundle (script/build.sh with AWAAZ_FLAVOR=e2e, its own bundle id, so its own defaults domain, grants and instance) started with `--e2e <dir>` by Tests/AwaazE2ETests. Everything it keeps goes under that throwaway folder: the store, the takes' audio and the key, which is a plain file there instead of the Secure Enclave. Its defaults domain is wiped and seeded with the fixture. It never registers the hotkey, the global shortcuts, the login item or the crash helper, never asks for a grant and never touches Awaaz or Awaaz Dev's data. Its takes run on keys the harness posts, a tone, fixed words and a pretend field (`TakeCoordinator.Parts.e2e`), never on the person's keyboard, microphone, clipboard or app in front. Any other bundle ignores the flag, and the E2E bundle refuses to run without it, so a test launch can never land in a real folder.
+
+### D30. E2E bundle id ends in .dev
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.bundleID)
+
+The E2E bundle's id; it ends in `.dev`, so the build is the Dev flavor.
+
+### D31. Fixture moment passed by launch flag
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.nowFlag)
+
+`--e2e-now <seconds since 1970>` is the moment the fixture is laid out around, so the test computes the same fixture the app seeds.
+
+### D32. E2E export writes without a panel
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.exportFlag)
+
+`--e2e-export <absolute folder>` is where Export writes in an E2E run, with no panel.
+
+### D33. E2E hold-to-talk flag for lock journeys
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.holdToTalkFlag)
+
+`--e2e-hold-to-talk` turns Tap to start and stop off in a fresh run, so a tap is a tap and a double tap locks, as the lock gesture's journeys need: it is on by default, and then every press locks.
+
+### D34. E2E carry flag reads real focus read only
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.carryFlag)
+
+`--e2e-carry` lets a live check carry a take and drop it with real clicks: the focus and the click's field are read from the real apps through Accessibility, read only, so a take with nothing focused is carried and a click into a real box drops it. The drop still pastes only into `landingLog`, and nothing moves the focus. Never used by the E2E tests, which keep the pretend field.
+
+### D35. E2E runs never take the focus
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.staysInBackground)
+
+Whether the app must never take the focus or order a window in front of another app's: every E2E run, which the harness drives in the background while the person works.
+
+### D36. Stored takes file signals E2E readiness
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.storedTakesFile)
+
+Where an E2E run writes how many takes its store holds (`noteStoredTakes`). Its first write says the run is ready, which the harness can read with no window on screen.
+
+### D37. Harness reads take count from a file
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.noteStoredTakes)
+
+Writes how many takes `store` holds to `storedTakesFile`: once the fixture is seeded and the store handed out, while the hotkey already listens, and after each take is stored. Accessibility lists only the windows on the Space in front, so with a full-screen app there the harness cannot read the Takes page, and reads this instead.
+
+### D38. E2E store key kept as a plain file
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.custody)
+
+The key that seals the throwaway store: random, kept in a plain file beside it so a relaunch on the same folder opens it again. Test data only.
+
+### D39. E2E launch preparation runs first in main
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.prepareLaunch)
+
+Run first thing in `main`: refuses an E2E bundle started without a folder, and gives a fresh run (no store yet) an empty defaults domain with the fixture's settings.
+
+### D40. Pin E2E appearance only after AppKit is up
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.applyAppearance)
+
+Pins the appearance `--e2e-appearance` asks for, once AppKit is up.
+
+### D41. E2E never registers a real login item
+
+Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.launchAtLogin)
+
+Whether the login item stands registered in this E2E run: never really, only here.
+
+### D42. E2E outside world reads nothing of the person's
+
+Where: `Sources/Awaaz/E2E/E2EOutside.swift` (E2EOutside)
+
+Everything outside the app as an E2E run's takes see it, so a take reads and changes nothing of the person's: one empty text field, focused in a pretend app in front, which a take pastes into through `LandingLog`; a clipboard that never changes; no other audio to mute; no fixes to watch and no field to undo in. The field belongs to the E2E app's own process, which nothing here reads through Accessibility.
+
+### D43. E2E field refuses Undo Last Take
+
+Where: `Sources/Awaaz/E2E/E2EOutside.swift` (E2EOutside.focusedField)
+
+No field can be edited, so Undo Last Take refuses before it would select or delete.
+
+### D44. Fixed recognizer allows one session at a time
+
+Where: `Sources/Awaaz/E2E/FixedRecognizer.swift` (FixedRecognizer)
+
+The recognizer of an E2E run, which has no models: every take hears `words`, committed as its session starts and returned by `finish`, whatever audio it was fed. One session at a time, as the real ones: a start while one is open throws.
+
+### D45. E2E pastes append to a landing log
+
+Where: `Sources/Awaaz/E2E/LandingLog.swift` (LandingLog)
+
+Where an E2E run's takes land in place of another app: the paste's text goes on a pasteboard of its own, and its Cmd+V appends that text to `file`, one line per paste, a line break in it written as `\n`. So a take never posts a key or touches the person's clipboard. A take left on the clipboard, as Paste again's fallback leaves one, still goes to the general pasteboard, which the harness reads and puts back as it did before.
+
+### D46. Posted hotkey runs ahead like the real tap
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey)
+
+The push-to-talk key as `HotkeyMonitor` runs it, with posted keys in place of the event tap: each key goes through a real `KeyEdgeReader` the moment it is posted, and its edge is queued for the app, which decodes it later on the main actor. So the tap runs ahead of the app as it does on its own thread, and a keystroke posted while the key is up and the app watches none is lost, as the real tap never sees it. Tests post keys by calling it; an E2E run's harness posts `PostedKeys` notifications, which it hears only while it delivers edges.
+
+### D47. Key code 8 is C
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey.otherKeyCode)
+
+C, the other key a posted `otherKey` presses.
+
+### D48. PostedHotkey can hear the harness's notifications
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey.init)
+
+A key for `hotkey`; `listens` hears the E2E harness's `PostedKeys` notifications.
+
+### D49. Posted key times use the uptime clock
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey.press)
+
+The hotkey goes down at `time`, in seconds on the uptime clock.
+
+### D50. E2E key notifications deliver immediately
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey)
+
+An app in the background has its distributed notifications held until it is active again, and the E2E app never is.
+
+### D51. Stop forgets press and watch, like new tap
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey.stop)
+
+Finishes the stream and forgets the key's press and the app's watch, as a new tap knows neither.
+
+### D52. Posted keys reach the reader only while tapped
+
+Where: `Sources/Awaaz/E2E/PostedHotkey.swift` (PostedHotkey.post)
+
+A key event reaches the reader only while edges are delivered, as only an installed tap sees one.
+
+### D53. One notification carries a whole key burst
+
+Where: `Sources/Awaaz/E2E/PostedKeys.swift` (PostedKeys)
+
+What the end-to-end harness did with the push-to-talk key, in order: one distributed notification carries a whole burst, so its keys reach the app's key reader together and in the order they were posted, as a burst of real keys reaches the tap. Only an E2E run listens.
+
+### D54. otherKey is C after the hotkey modifiers
+
+Where: `Sources/Awaaz/E2E/PostedKeys.swift` (PostedKeys.Key.otherKey)
+
+An ordinary key, C, as a shortcut that starts with the hotkey's modifiers would press.
+
+### D55. Stroke times are uptime seconds
+
+Where: `Sources/Awaaz/E2E/PostedKeys.swift` (PostedKeys.Stroke)
+
+A key at `time`, in seconds on the uptime clock, which the tap and lock windows measure.
+
+### D56. Keys notification named under the E2E bundle id
+
+Where: `Sources/Awaaz/E2E/PostedKeys.swift` (PostedKeys.name)
+
+The notification, under the E2E bundle's id so no other app hears it.
+
+### D57. PostedKeys payload uses property list types
+
+Where: `Sources/Awaaz/E2E/PostedKeys.swift` (PostedKeys.userInfo)
+
+The notification's payload: property list types only, as distributed notifications carry nothing else.
+
+### D58. E2E replaces only the edges of a take
+
+Where: `Sources/Awaaz/E2E/TakeCoordinator+E2E.swift` (TakeCoordinator.Parts.e2e)
+
+The parts of an E2E run in `root`, where every take hears `heard`: keys the harness posts, a tone for a microphone, fixed words for a recognizer, and `E2EOutside` for the rest of the Mac, with pastes landing in `E2EMode.landingLog`. The take in between, its decoder, coordinator, shaping, store and pill, is the real one.
+
+### D59. Carry run uses a private clipboard
+
+Where: `Sources/Awaaz/E2E/TakeCoordinator+E2E.swift` (TakeCoordinator.Parts.e2e)
+
+A carry run copies its takes to a clipboard of its own: a carried take goes on the clipboard, and the person's own was overwritten by one (2026-11-12).
+
+### D60. Carry run lands only by a click
+
+Where: `Sources/Awaaz/E2E/TakeCoordinator+E2E.swift` (ClickOnlyLanding)
+
+Landing for an `--e2e-carry` run: a click's field is checked in the real app, read only, and nothing else is found or focused, so a take lands only by a click and never moves the person's focus.
+
+### D61. Drop checks own window before hit test
+
+Where: `Sources/Awaaz/E2E/TakeCoordinator+E2E.swift` (ClickOnlyLanding.clickFocusedField)
+
+Called only by a drop, which asks `ownWindowCovers(` first, so the hit test never runs over awaaz's own window.
+
+### D62. E2E carry runs use a private clipboard
+
+Where: `Sources/Awaaz/E2E/TakeCoordinator+E2E.swift` (PrivateClipboard)
+
+A clipboard held in memory, for an `--e2e-carry` run, so its takes never reach the person's.
+
+### D63. Tone capture mimics a held key microphone
+
+Where: `Sources/Awaaz/E2E/ToneCapture.swift` (ToneCapture)
+
+The microphone of an E2E run, which never opens a real one: each take gets `seconds` of a 440 Hz tone at once, then the stream stays open until `stop`, as a held key's microphone would. One device, as the real one is: a start while it runs throws.
+
+### D64. Tone amplitude 0.001 is below speech floor
+
+Where: `Sources/Awaaz/E2E/ToneCapture.swift` (ToneCapture.tone)
+
+A tone in tenths of a second, as capture promises it: one format, back to back. An `amplitude` of 0.001 is under the speech floor, a tap's room noise.
+
+### D65. E2E export skips the system panel
+
+Where: `Sources/Awaaz/History/ExportPanel.swift` (ExportPanel.chooseFolder)
+
+Asks for a folder; nil when the person cancels. An E2E run started with `--e2e-export` gets that folder without a panel, so the test drives no system panel.
+
+### D66. Sample onboarding fakes grants
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.isSample)
+
+Opened by `--onboarding-step`: the grants read as granted and Done marks nothing.
+
+### D67. E2E runs keep windows in the background
+
+Where: `Sources/Awaaz/Onboarding/OnboardingWindow.swift` (OnboardingWindow.show)
+
+An E2E run never activates or puts a window over the person's apps.
+
+### D68. App chooser source is a test seam
+
+Where: `Sources/Awaaz/Pages/Apps/AppChooserSheet.swift` (AppChooserSheet.catalog)
+
+The apps to offer, read from this Mac unless the offscreen UI tests hand in their own.
+
+### D69. AppsPage deleting argument for UI tests
+
+Where: `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.init)
+
+The page on the profile `selection` names; `deleting`, for the offscreen UI tests, starts it asking whether to delete that profile.
+
+### D70. Word sheet draft argument for UI tests
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryWordSheet.swift` (DictionaryWordSheet.init)
+
+A sheet for `request`; `draft`, for the offscreen UI tests, starts it with the fields already typed.
+
+### D71. PermissionsModel.show for offscreen UI tests
+
+Where: `Sources/Awaaz/Permissions/PermissionsModel.swift` (PermissionsModel.show)
+
+Sets every grant and reading at once, for a state the offscreen UI tests render without asking the system.
+
+### D72. Demo take level is seeded
+
+Where: `Sources/Awaaz/Preview/PreviewDemoTake.swift` (PreviewDemoTake.Level)
+
+A syllable-shaped level: a few bursts per word at the word's time, a noise floor between. Seeded, so every run draws the same trace.
+
+### D73. Snapshot holds carry ring full via future date
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.carryStartedAt)
+
+When the take on the card started being carried, for the ring that counts it down; a snapshot sets it ahead of now to hold the ring full.
+
+### D74. Preview holds sleep on an injected clock
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.clock)
+
+What the holds and the armed delay sleep on: real time in the app, a clock a test moves by hand in the coordinator's tests.
+
+### D75. Tests drive the panel off every screen
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.pointer)
+
+Where the pointer is on screen. A test sets it, with `fixedFrame`, to drive the panel off every screen, so a run never shows on or reads the person's.
+
+### D76. Pill has a fixed window identifier
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.identifier)
+
+The panel's window identifier, which Accessibility reports, so the E2E harness finds the pill while the app stays in the background.
+
+### D77. Watchdog time is a plain injected pair
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.Time)
+
+The watchdog's time: the uptime a stall is measured on and the pause between checks. Its thread is outside Swift concurrency, so this is a plain pair of calls rather than a `Clock`. Tests pass their own, so a stall is a moved reading, not seconds of a blocked queue.
+
+### D78. FieldWatching is the seam for fix tests
+
+Where: `Sources/Awaaz/Take/FieldWatching.swift` (FieldWatching)
+
+What learning from fixes asks of the field watcher, one seam so tests drive a whole fix with a fake and never touch Accessibility. `FieldWatcher` is the real one.
+
+### D79. E2E runs never move the focus
+
+Where: `Sources/Awaaz/Take/FocusReturn.swift` (PreviousAppFocus.returnFocus)
+
+An E2E run never moves the focus: the app in front is the person's, not the test's.
+
+### D80. Every system part is a seam in Parts
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Parts)
+
+The system the coordinator drives, one seam each so tests can drive a whole take with fakes: the microphone, the live recognizer, the focus, the frontmost app, the pasteboard, the paster and the undoer, the field watcher and the raw mode shortcut. The defaults are the real ones.
+
+### D81. Deadlines sleep on an injected clock
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Parts.clock)
+
+The clock the take's deadlines, the error caption's hold and the notice queue's tick sleep on. Tests pass one they move by hand, so a deadline fires when the test says, never because a loaded machine ran the real work slowly.
+
+### D82. Tests feed hotkey events past the gesture
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyEvent)
+
+One event the decoder made from the key; tests call it to skip the gesture.
+
+### D83. ListenCheck exercises the mic path headless
+
+Where: `Sources/Awaaz/Tools/ListenCheck.swift` (ListenCheck)
+
+`--listen <seconds>`: the microphone path end to end, with no hotkey, preview or paste. It opens the microphone a take would use (a Bluetooth headset with its bridge), records for that long, and prints how fast capture started, what the recognizer a take in its language uses heard, and where the recording went when `--listen-save <m4a>` asks for one. `--listen-takes <n>` listens that many times, three seconds apart, each saved with its number: a headset starts differently in a process that has opened it before, as every take but an app's first does. Nothing is stored, so it can run beside the app, on any microphone, AirPods included: `open -n -W --stdout /tmp/listen.txt dist/Awaaz.app --args --listen 5`.
+
+### D84. Check tools wait for loaded models
+
+Where: `Sources/Awaaz/Tools/ListenCheck.swift` (ListenCheck.run)
+
+A take starts only on loaded models: the check waits for them, as the app does.
+
+### D85. Replay runs the whole pipeline on a file
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay)
+
+`--replay <audio file>`: the whole pipeline on a file with no microphone, hotkey or paste. Transcribes with the engine a live take in its language uses, shapes, writes, prints the final text to stdout and stores the take with the audio re-encoded by the same recorder a live take uses, and its level trace, so the pipeline can be checked headlessly and models compared on the same audio. `--replay-app <bundle id>` writes as if into that app, with its profile; `--screen-text <file>` gives the take that file as the text on screen, for its screen words.
+
+### D86. Replay routes English to Unified like a take
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.run)
+
+Runs the pipeline and returns the process exit code. An English file is heard by Unified as a take is, when the build has its models; any other by Apple's recognizer.
+
+### D87. Transcribe prints the raw transcript only
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.transcribe)
+
+`--transcribe <audio file>`: the raw transcript of the file, nothing shaped, written or stored, through the chosen engine, locale and vocabulary hints, for comparing what the writer would receive from the same speech.
+
+### D88. Transcribe list reuses one recognizer
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.transcribeUnifiedList)
+
+`--transcribe-list <file>`: each audio file named in `list`, one path a line, through one Unified recognizer in turn, as the takes of a session reuse its loaded models. Prints one JSON line per file with its path, text and timings: the take's length in seconds, the finish after its last buffer in ms, the wait since its release (with `--release-tail`) and the median lag of its live words, for the hold bench.
+
+### D89. Transcribe list flushes each row
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.transcribeUnifiedList)
+
+Each row reaches a file as it is made, so a run cut short keeps its takes.
+
+### D90. Streaming-only flag and first file warm up
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+`--streaming-only` leaves the whole-take pass out, to compare a take with and without it. A take starts only on loaded models: the first file waits for them, as a session has them.
+
+### D91. Rolling flag mirrors Dev's lab setting
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+`--rolling` hears a long take whole as it goes, Dev's lab setting.
+
+### D92. Updates file logs every preview update
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+`--updates <file>`: every preview update as a JSON line, seconds since the first buffer with the committed words and the greyed tail, for tuning the early words.
+
+### D93. Release tail simulates hearing past release
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+`--release-tail <ms>` lets the key go that long before the audio ends, as a take hears on past its release, and reports the wait from there; `--no-head-start` keeps the recognizer from being told, to compare.
+
+### D94. Replay feeds 20 ms buffers like capture
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+20 ms buffers, as capture delivers them.
+
+### D95. Realtime flag paces buffers like a mic
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+`--realtime` paces the buffers as a microphone does, so the finish measured is the one a person waits for after release.
+
+### D96. Release tail 0 releases with the last buffer
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+
+`--release-tail 0`: the key goes with the last buffer, as capture ends at the release when the voice settled before it.
+
+### D97. Export takes decrypts like the Takes page
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.exportTakes)
+
+`--export-takes <folder>`: every take decrypted into `folder` as the Takes page's Export writes them, for checking the engines on real speech without the window. Prints the folder written.
+
+### D98. Replay stores audio as a live take does
+
+Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.transcode)
+
+Re-encodes the file to the history format with the recorder a live take uses, into `scratch`, cuts its level into the 80 ms buckets a live take stores, and keeps its samples. A failure part way removes the partial recording.
+
+### D99. Read screen check measures the screen read
+
+Where: `Sources/Awaaz/Tools/ScreenCheck.swift` (ScreenCheck)
+
+`--read-screen <seconds>`: waits, so another app can be brought to the front, then reads the front window as a take does and prints how long the read took, how much text it found and the screen words it keeps. With `--heard "<text>"` it also prints that text through the dictionary without and with the screen words, the before and after of one take. `--screen-text <file>` takes the screen's text from a file instead of a window; `--screen-out <file>` saves the text read, to replay it later.
+
+### D100. Capture deadlines read an injected clock
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.clock)
+
+What a stop waits out its tail on, and the host time a press, a stop and the ready microphone's staleness are read at: real time but in tests, where a loaded machine running the test slowly would otherwise pass a deadline or find the ready microphone stale.
+
+### D101. Threaded fake stops by waiting for its thread
+
+Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (ThreadedSource)
+
+A microphone that delivers from a thread of its own as fast as it can, and whose stop waits for that thread to exit, as `DeviceInput` waits for its consumer's last buffer.
+
+### D102. Capture fixture pins host time
+
+Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (MicrophoneCaptureTests.capture(_:now:))
+
+A capture whose devices are `sources` by id, bridged to the built-in microphone for Bluetooth, and authorized; at host time `now` when given, so a test that places audio against the present never finds it gone stale on a loaded machine.
+
+### D103. Keep the stream alive in the refusal test
+
+Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (MicrophoneCaptureTests.aSecondStartWhileRunningIsRefused())
+
+Dropping a take's stream ends the take, so this one is kept until the end.
+
+### D104. Stop tests drive their own clock
+
+Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (MicrophoneCaptureTests.capture(on:tail:clock:release:))
+
+A capture on `microphone` whose stop waits out `tail` on `clock`, released at host time `release`: the test places its audio against the release and moves the time on itself, so a loaded machine running it slowly never passes the stop's deadline.
+
+### D105. Real HAL test needs runner microphone grant
+
+Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (theDefaultInputCapturesInTheTakesFormat)
+
+The real HAL path on the default input, where the test runner holds the microphone grant: a take of half a second streams buffers in the take's format.
+
+### D106. Placeholder and label changes keep the box
+
+Where: `Tests/AwaazCoreTests/BoxMemoryTests.swift` (BoxMemoryTests)
+
+T3 Code shows a suggested next prompt as the placeholder, and the thread's title in the label (2026-11-09): the box is the same, only its words changed.
+
+### D107. Test defaults suites live in the temp folder
+
+Where: `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.suite); `Tests/AwaazRelaunchTests/RelaunchWatchTests.swift` (RelaunchWatchTests.suite); `Tests/AwaazTests/DictionarySortTests.swift` (DictionarySortTests); `Tests/AwaazTests/E2EModeTests.swift` (E2EModeTests); `Tests/AwaazTests/PageTests.swift` (PageTests.suite); `Tests/AwaazTests/PresencePolicyTests.swift` (PresencePolicyTests.suite); `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.withRig); `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.init)
+
+A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not.
+
+### D108. Raw take driven by hand past shaping
+
+Where: `Tests/AwaazCoreTests/TakeMachineTests.swift` (machine)
+
+A machine driven to `stage` along a dictate or rewrite take; a raw take follows the same path only as far as shaping, and is driven by hand after that.
+
+### D109. Never press Choose Other in the app chooser
+
+Where: `Tests/AwaazE2ETests/AppsTests.swift` (AppsTests.choose(_:_:search:bundleID:))
+
+Picks `bundleID` in the app chooser `prefix` (`apps.addApp` or `apps.profileApps.addApp`): the name into its search field, a press on the app's row, then Add. Choose Other..., which opens the system's file panel, is never pressed.
+
+### D110. Dictionary All tab fixture count
+
+Where: `Tests/AwaazE2ETests/DictionaryTests.swift` (allCount)
+
+The fixture's All tab: four replacements (one typed, three learned) and two words.
+
+### D111. Dictionary row label format
+
+Where: `Tests/AwaazE2ETests/DictionaryTests.swift` (rows)
+
+The rows of the list `list` (`replacements`, `snippets`, `neverLearn`) now, top to bottom, by their labels: "heard, written as written. source".
+
+### D112. Return emulated by pressing primary button
+
+Where: `Tests/AwaazE2ETests/DictionaryTests.swift` (addAWordThroughTheSheet)
+
+A word to simply know: Written as alone, which reads Any spelling. Return is the sheet's primary button, pressed through Accessibility.
+
+### D113. Escape emulated by pressing Cancel
+
+Where: `Tests/AwaazE2ETests/DictionaryTests.swift` (cancellingTheSheetAddsNothing)
+
+Escape is the sheet's Cancel button, pressed through Accessibility.
+
+### D114. E2E tests run serialized
+
+Where: `Tests/AwaazE2ETests/E2ESuite.swift` (E2E)
+
+Every test that drives the app, one at a time: they share the screen, the pasteboard and the E2E bundle id. Each nested suite is a screen or a feature; each test launches its own app on its own throwaway folder and ends it.
+
+### D115. Accessibility reads go live to the app
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (AXElement)
+
+One element of another app's Accessibility tree. Every read goes to the app, so a value read twice can differ; `snapshot` reads the attributes the queries use at once.
+
+### D116. Short Accessibility messaging timeout
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (AXElement.application(_:))
+
+The application element of `pid`, with a short messaging timeout so a busy app fails a read instead of hanging the test.
+
+### D117. label maps to AXDescription
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (label)
+
+AXDescription, which SwiftUI's accessibilityLabel sets.
+
+### D118. AX frames use top left origin
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (frame)
+
+The frame in screen points, origin at the top left of the main screen.
+
+### D119. SwiftUI custom action name format
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (actions)
+
+The action names, the custom ones as SwiftUI reports them (`Name:Copy` and more lines).
+
+### D120. Snapshot reads attributes in one round trip
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (snapshot)
+
+The attributes a query reads, in one round trip to the app.
+
+### D121. The harness never runs AXRaise
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (AXElement.perform(_:))
+
+Runs an action: AXPress, AXConfirm, AXCancel, AXIncrement and the rest. The harness never runs AXRaise, which would order a window in front of the person's.
+
+### D122. Some press errors mean the press worked
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (AXElement.settledPressErrors)
+
+The errors a press that worked can still return: the action closed or replaced the element (a confirmation's button, a link to another page), or the reply waited past the timeout. The caller waits for the press's effect instead.
+
+### D123. Row selection tolerates settled errors
+
+Where: `Tests/AwaazE2ETests/Harness/AXElement.swift` (AXElement.setSelected(_:))
+
+Selects a row, as a click would. A selection that swaps the page in front can answer with an error though it worked, so the caller waits for its effect.
+
+### D124. AXSnapshot read once for pure queries
+
+Where: `Tests/AwaazE2ETests/Harness/AXQuery.swift` (AXSnapshot)
+
+What one Accessibility element reports, read once, so queries and layout checks are pure.
+
+### D125. label maps to AXDescription
+
+Where: `Tests/AwaazE2ETests/Harness/AXQuery.swift` (label)
+
+AXDescription, the label SwiftUI's accessibilityLabel sets.
+
+### D126. Layout rules use AX coordinates
+
+Where: `Tests/AwaazE2ETests/Harness/AXQuery.swift` (Layout)
+
+The layout rules the screenshots are checked by, on frames in screen points with the origin at the top left, as Accessibility reports them.
+
+### D127. Containment slack for hairlines and shadows
+
+Where: `Tests/AwaazE2ETests/Harness/AXQuery.swift` (contains)
+
+Whether `inner` lies within `outer`, allowing `slack` points for hairlines and shadows.
+
+### D128. Squeezed text heuristic
+
+Where: `Tests/AwaazE2ETests/Harness/AXQuery.swift` (squeezed)
+
+The texts among `texts` broken a few letters to a line: a sliver narrower than `narrowest` points and taller than `lines` lines, inside `content` (text scrolled out of sight has no frame worth judging).
+
+### D129. Key gap inside tap and lock windows
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession+Hotkey.swift` (keyGap)
+
+The gap between two keys of a burst: well inside a tap and a lock window, as a quick hand makes them.
+
+### D130. Key bursts are timed ahead in order
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession+Hotkey.swift` (AppSession.nextKeyTime)
+
+When the next key may go down: a burst's keys are timed ahead of now, and the next burst starts after them, as the decoder reads the times in order.
+
+### D131. Posted keys reach only the E2E app
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession+Hotkey.swift` (AppSession.keys(_:))
+
+Posts `steps` to this launch's hotkey as one burst, a key every `keyGap` from now on the uptime clock, so they reach the app's key reader together and in order, ahead of the app, as a burst of real keys reaches the tap. Only the E2E app listens; nothing reaches the keyboard, the event stream or another app.
+
+### D132. E2E session runs on a throwaway folder
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession)
+
+One launch of Awaaz E2E.app on a throwaway folder: the store, the takes' audio and the key live in `root`, the settings in the E2E bundle's own defaults domain, which the app wipes for a fresh folder. The session tracks its own process id and only ever ends that process.
+
+### D133. Process liveness asked of the kernel
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.isRunning)
+
+Whether the process is alive, asked of the kernel: NSRunningApplication's view of it trails, and once said a live app had ended, which left it running after its test.
+
+### D134. Windowless launches tolerate a full-screen app
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.launch(_:appearance:opensWindow:arguments:))
+
+Launches a fresh app for the test `name`, seeded with the fixture around now, with its window open on Today, or with no window when `opensWindow` is false: such a launch needs no Accessibility view of a window, so it runs with a full-screen app in front, and is ready once the app has written how many takes it holds. `arguments` go to the app after the harness's own.
+
+### D135. Stray cleanup ends only the E2E bundle
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (endStrays)
+
+Ends any E2E app a crashed run left behind: only the E2E bundle, never Awaaz or Dev.
+
+### D136. Launch the E2E app without activating it
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.start(opensWindow:))
+
+Launches the bundle through Launch Services without activating it: its windows open behind the app in front and never take the focus. Nothing in the harness activates it later, raises its windows or brings another app forward.
+
+### D137. E2E app must never take the focus
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.expectInBackground(_:sourceLocation:))
+
+Records an issue when the app under test has the keyboard focus: the run drives it in the background, so the person's app must keep the focus throughout.
+
+### D138. Reopen through Launch Services
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (reopen)
+
+Opens the app again as Finder or Spotlight would, without activating it: Launch Services hands the running instance a reopen event.
+
+### D139. Store readiness signalled by takes file
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (waitForStore)
+
+Waits until the store is open and seeded and the hotkey listens: the app has written how many takes it holds.
+
+### D140. Terminate with SIGTERM then SIGKILL
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (terminate)
+
+Ends the app gracefully, the way Quit would not: a SIGTERM, which the app does not handle, then a SIGKILL if it lingers. Only this session's process is touched.
+
+### D141. Relaunch keeps store and settings
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (relaunch)
+
+Ends the app and starts it again on the same folder, which keeps the store and settings.
+
+### D142. Skip when the window lands on another Space
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.mainWindow(timeout:))
+
+The person went full screen after the launch: the window sits on the desktop Space, where Accessibility cannot see it.
+
+### D143. Window journeys skip behind full-screen apps
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.fullScreenSkip(_:))
+
+Why a window journey skips while a full-screen app is in front. It never leaves full screen for the person and never puts its window on their full-screen Space: macOS shows another app's window there only above the full-screen app (tried 2026-11-18).
+
+### D144. Enter text through the field editor
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.enter(_:into:))
+
+Writes `text` into `field` through Accessibility, replacing what it holds, without a key. The field is focused and its whole text selected, then the selection is replaced, which goes through the field editor, so a SwiftUI binding hears it as it hears typing; a field that takes no selected-text write gets its AXValue set instead. Focusing a field makes it the first responder of its window; it does not bring the app in front.
+
+### D145. Menu items pressed through Accessibility
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.pressMenuItem(_:identifier:))
+
+Presses the main menu's item at `path` through Accessibility, as its shortcut would, without bringing the app in front. An item that acts on the key window (Undo, Delete) may do nothing while the app is in the background, so the caller waits for its effect with `waitOrSkip`.
+
+### D146. Background-only steps skip instead of fail
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.waitOrSkip(_:because:timeout:_:))
+
+Waits for `effect`, and when it does not come within `timeout`, cancels the test, which reports it skipped with `reason`, instead of failing it. For steps a background app may not answer: keys posted to its process, and menu items that act on its key window.
+
+### D147. Keys posted to the process only
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.keysToProcess(_:flags:focusing:expecting:timeout:_:))
+
+Posts `keys` to the app's process only (`CGEvent.postToPid`, never the HID or session event tap), after focusing `element` through Accessibility when one is given, and waits for `effect`. A process that is not the active app may drop keys, so the test skips rather than fails when the effect does not come; such tests carry `.keysToProcess`.
+
+### D148. Sheets are searched across the app
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.sheet(_:timeout:))
+
+The sheet `id` (an AwaazSheet's identifier, such as `dictionary.addWord.sheet`), which sits in a sheet window of its own, so it is looked for across the app.
+
+### D149. Return emulated by pressing primary button
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (confirmSheet)
+
+Return on a sheet: presses its primary button `button` once it is on, and waits for the sheet `id` to go.
+
+### D150. Escape emulated by pressing Cancel
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (cancelSheet)
+
+Escape on a sheet, through its Cancel button, `<id>.cancel`; waits for it to go.
+
+### D151. Status menu read without opening
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (statusMenuItems)
+
+The items of the menu bar item's menu, read without opening it.
+
+### D152. Main menu read from AXMenuBar
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.mainMenuItem(_:identifier:))
+
+The main menu's item at `path`, by titles from the menu bar down; the last step also matches `identifier`, the item's action such as `undo:`, when one is given. Read from the app's AXMenuBar, which answers whether or not the app is in front.
+
+### D153. Screenshot waits for two agreeing captures
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (screenshot)
+
+Captures `window` as `<name>-<appearance>.png` in the test's folder, once two captures in a row agree, compares it with the reference (or records it under AWAAZ_E2E_RECORD=1), and returns the full size file.
+
+### D154. Wait for window frame and server to agree
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.screenshot(_:window:comparesWithReference:sourceLocation:))
+
+A window that just changed size settles before its frame and the window server's agree.
+
+### D155. withApp contract
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (withApp)
+
+Runs `body` against a fresh app and ends it whatever happens, dumping the window's tree when the body throws, and records an issue when the app ends the test with the focus. `arguments` gives extra launch arguments from the throwaway folder.
+
+### D156. E2E runs drive the app in background
+
+Where: `Tests/AwaazE2ETests/Harness/E2EEnvironment.swift` (E2EEnvironment)
+
+How an end-to-end run is set up, from the environment script/e2e.sh exports. Every test that launches the app carries `.e2e`, so a plain `swift test` skips them and never opens a window. An E2E run drives the app in the background: it is launched without activation and driven only through Accessibility actions and attribute writes on its own elements, and through keys posted to its process alone, never through the keyboard or mouse event stream.
+
+### D157. E2E bundle id only the harness launches
+
+Where: `Tests/AwaazE2ETests/Harness/E2EEnvironment.swift` (E2EEnvironment.bundleID)
+
+The E2E bundle's id, which only this harness launches.
+
+### D158. Process-posted keys may drop, tests skip
+
+Where: `Tests/AwaazE2ETests/Harness/E2EEnvironment.swift` (Tag.keysToProcess)
+
+A test of behaviour that exists only as keys (arrow keys in a list, Return on a row, Escape and Tab in a sheet), posted to the app's process with `CGEvent.postToPid`. It may be flaky: an app in the background can drop such keys, and the test then skips.
+
+### D159. PixelImage pixel format
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (PixelImage)
+
+An image as 8-bit RGBA pixels in sRGB, row by row from the top.
+
+### D160. Screenshots scaled to a fixed width
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (PixelImage.init(_:width:))
+
+`image` drawn at `width` pixels wide, its aspect kept, so screenshots from any display compare and the references stay small.
+
+### D161. Image diff compares small scaled copies
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (ImageDiff)
+
+Compares a screenshot with its reference. Both are scaled to the same small width first, so one pixel of text moving is noise and a page laid out differently is not.
+
+### D162. meanDifference range 0 to 1
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (meanDifference)
+
+The mean difference of every colour channel, 0 for the same image, 1 for black against white.
+
+### D163. Different size fails on its own
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (sameSize)
+
+Whether the two had the same size; a different size is a failure on its own.
+
+### D164. Screenshot tolerance covers run-to-run noise
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (ImageDiff.Tolerance)
+
+How much two screenshots of the same screen may differ: the date line, the blinking caret, the now marker and antialiasing move a little between runs.
+
+### D165. Changed threshold is out of 1
+
+Where: `Tests/AwaazE2ETests/Harness/ImageDiff.swift` (changedThreshold)
+
+How far apart a channel must be for its pixel to count as changed, out of 1.
+
+### D166. Pasteboard restored only if unchanged
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (ClipboardGuard)
+
+The general pasteboard as it was before the app under test copied something, put back afterwards: the pasteboard is the person's, not the test's. The tests only read it; the one write is the restore, and only while the pasteboard still holds what the app copied, so anything the person copied meanwhile stays.
+
+### D167. changeCount moves on every write
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (changeCount)
+
+The pasteboard's change count, which moves on every write.
+
+### D168. Restore pasteboard only if still ours
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (restore)
+
+Puts the saved items back, only while the pasteboard holds `copied`, the text the app under test put there.
+
+### D169. Test keys posted only to the app
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (Keyboard)
+
+Key presses posted straight to one process with `CGEvent.postToPid`, so they reach the app under test and nothing else, whatever is in front. Nothing here posts to the HID or session event tap. A process that is not the active app may drop them (it has no key window), so every test that uses them carries `.keysToProcess` and skips when they do not arrive.
+
+### D170. Front app read from system-wide AX element
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (SystemFocus)
+
+The app with the keyboard focus, asked of Accessibility's system-wide element, which reads the window server live rather than a cached notification.
+
+### D171. No window journey over full-screen apps
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (SystemFocus.fullScreenApp)
+
+The name of the app in front when its focused window is full screen, nil otherwise. Accessibility lists only the windows on the Space in front, and macOS shows another app's window on a full-screen app's Space only above it, on the person's screen, so no window journey can run then.
+
+### D172. Window screenshots via ScreenCaptureKit by id
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (Screenshot)
+
+Window screenshots through ScreenCaptureKit, of one window by its window server id: the window is read whatever covers it, so nothing comes to the front to be captured, and nothing else on the screen is in the picture.
+
+### D173. Window lookup at any level for pill
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (Screenshot.windowID(pid:frame:))
+
+The window server's id for the window of `pid` at `frame`, at any level: the pill floats above the normal windows.
+
+### D174. Detect windows opened on another Space
+
+Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (Screenshot.hasWindowOffScreen(pid:))
+
+Whether `pid` has a window the window server knows but is not showing, as it does for a window opened on a desktop Space while a full-screen app's Space is in front.
+
+### D175. E2E waits poll, never fixed sleep
+
+Where: `Tests/AwaazE2ETests/Harness/Wait.swift` (Wait)
+
+Waits on a condition by polling it, never on a fixed sleep: the app answers through Accessibility and the window server, which give no event to wait for from outside.
+
+### D176. 50 ms poll interval
+
+Where: `Tests/AwaazE2ETests/Harness/Wait.swift` (poll)
+
+The poll interval: short, so a test runs about as fast as the app does.
+
+### D177. Harness tests run in every swift test
+
+Where: `Tests/AwaazE2ETests/HarnessTests.swift` (AXQueryTests)
+
+The harness's own pieces, which run in every `swift test` without launching anything.
+
+### D178. Hotkey E2E uses real core with fakes
+
+Where: `Tests/AwaazE2ETests/HotkeyTests.swift` (Hotkey suite)
+
+The core take in the running app: keys posted to its hotkey, a tone for its microphone, fixed words for its recognizer, and a pretend field it pastes into, whose landing log says what each take would have written. The decoder, the coordinator, shaping, the store and the pill are the real ones. The journeys open no window, so they run with a full-screen app in front: they read the pill, which shows over every Space, the landing log, and the count of stored takes the app writes. Most journeys turn Tap to start and stop off, so a double tap is the lock gesture; the `aTap` and `aToggled` ones keep it on, as it is by default, so a tap locks a take and the next tap stops it.
+
+### D179. Leaks scan only the E2E app
+
+Where: `Tests/AwaazE2ETests/LeaksTests.swift` (Leaks)
+
+No memory leaks after the window has shown every page, twice: `leaks` scans the live app's heap for blocks nothing points to any more. The E2E app is signed to let it attach (script/build.sh); Awaaz and Awaaz Dev are not, and are never scanned, as the scan suspends the app and its watchdog would take that for a freeze.
+
+### D180. leaks exit 1 means leaks found
+
+Where: `Tests/AwaazE2ETests/LeaksTests.swift` (Leaks.everyPageTwiceLeaksNothing)
+
+1 is leaks found; anything else is leaks failing to scan, which is no pass.
+
+### D181. leaks exit status meaning
+
+Where: `Tests/AwaazE2ETests/LeaksTests.swift` (leaks)
+
+Runs `leaks` on `pid`: its exit status, 0 for none and 1 for some, and its report.
+
+### D182. Export uses --e2e-export not panel
+
+Where: `Tests/AwaazE2ETests/PrivacyTests.swift` (Privacy.exportEverythingWritesTakesAudioAndDictionary)
+
+Export All writes into the folder `--e2e-export` names, which the app takes in place of its folder panel, so no system panel is shown or driven.
+
+### D183. Cmd-comma emulated through app menu
+
+Where: `Tests/AwaazE2ETests/ShellTests.swift` (opensFromTheAppMenu)
+
+Cmd-comma is the app menu's Settings item, pressed through Accessibility: the main window on the Settings page, its sidebar row selected.
+
+### D184. Settings tabs pressed through Accessibility
+
+Where: `Tests/AwaazE2ETests/ShellTests.swift` (Shell.everyTabRenders)
+
+Cmd-1 to Cmd-6 are the tab buttons' own shortcuts, so each tab is pressed through Accessibility instead.
+
+### D185. E2E launch at login only remembered
+
+Where: `Tests/AwaazE2ETests/ShellTests.swift` (Shell launch at login test)
+
+E2E mode only remembers the choice: a real registration would show its error. System Events is not asked for the login items: that would put an Automation consent dialog in front of the person.
+
+### D186. Takes row found by frame
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (Takes.row(_:holding:))
+
+SwiftUI's parent links can name the day header's row for the first take, so the row is the one whose frame holds the text.
+
+### D187. Takes counted by rows not texts
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (Takes.listedTakes(_:))
+
+How many takes the list holds: its rows, less the day headers and the quiet rules between takes. A row scrolled out of sight can lack its text, so the rows are counted, not the texts.
+
+### D188. Day header height threshold
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (dayHeaderHeight)
+
+The day headings' rows and the quiet rules are shorter than any take's.
+
+### D189. Filter pop-up not driven in E2E
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (Takes.theFilterStartsOnAllApps)
+
+The filter is a pop-up, whose menu a background app cannot be made to open through Accessibility; what it lists and how it narrows the list are the model's, covered by `MissedTakeTests`. Here: it is there, on All apps, over every take.
+
+### D190. Only the day in view counted
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (Takes list count test)
+
+Rows the list puts back below the window keep an estimated height until they scroll in, so only the day in view can be counted by height here.
+
+### D191. Undo half skips without key window
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (Takes.deleteRemovesATakeAndUndoPutsItBack)
+
+Delete on the open take removes it at once; Undo (Cmd-Z) is the Edit menu's item, pressed through Accessibility. Undo acts on the key window, which an app in the background may not have, so that half skips when the take does not come back.
+
+### D192. Edit Delete test skips if unrouted
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (Takes.editDeleteDeletesTheOpenTake)
+
+The Delete key is the Edit menu's Delete, which reaches the list's delete command when the list is the key window's focus, and deletes the open take at once. Skips when an app in the background does not route it there.
+
+### D193. Today fixture words per minute
+
+Where: `Tests/AwaazE2ETests/TodayTests.swift` (Today figures test)
+
+52 words over 66 s of speech is 47 a minute.
+
+### D194. Paste again falls back without AX grant
+
+Where: `Tests/AwaazE2ETests/TodayTests.swift` (Today.pasteAgainFallsBackToTheClipboard)
+
+The E2E bundle has no Accessibility grant of its own (it is a new bundle id, and a grant needs a person in System Settings), so Paste again cannot read a focused field and takes its clipboard fallback: the take's text on the general pasteboard, which the test only reads, and the caption under the take. No other app is opened or brought forward to paste into.
+
+### D195. Automated layout checks of every page
+
+Where: `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks)
+
+The automated half of "the UI is fine": every primary control of a page sits inside the window, under the toolbar, clear of the traffic lights and of each other, with the label it should have; and every screen is captured and compared with its reference.
+
+### D196. Primary controls visible at every size
+
+Where: `Tests/AwaazE2ETests/VisualTests.swift` (primaryControls)
+
+The controls a page cannot do without, which must be fully visible at any window size.
+
+### D197. Microphone settings captured, not compared
+
+Where: `Tests/AwaazE2ETests/VisualTests.swift` (Visual settings screenshots)
+
+Microphone lists this Mac's inputs, which come and go (AirPods), so its height is the Mac's, not the app's: captured, never compared.
+
+### D198. Fixed throwaway home for E2E app
+
+Where: `Tests/AwaazE2ETests/VisualTests.swift` (Visual launch)
+
+Belt and braces: were the guard ever broken, the app would still only see a throwaway home.
+
+### D199. Fake field uses UTF-16 offsets
+
+Where: `Tests/AwaazInsertTests/FakeField.swift` (FakeField)
+
+A text field in memory, edited by UTF-16 offsets the way Accessibility counts them. Every edit leaves the caret after the inserted text, as typing does.
+
+### D200. Rejected write clears pasteboard first
+
+Where: `Tests/AwaazInsertTests/FakePasteboard.swift` (FakePasteboard.rejectNextWrite)
+
+Rejects one write the way the general pasteboard does: cleared first, then refused.
+
+### D201. Layout tests never change input source
+
+Where: `Tests/AwaazInsertTests/KeyLayoutTests.swift` (KeyLayoutTests)
+
+Real system layouts loaded by input source id; the selected input source is never changed.
+
+### D202. Pasteboard restore awaited by polling
+
+Where: `Tests/AwaazInsertTests/PasterTests.swift` (PasterTests.aCopiedTakeComesBackAfterTheNextPaste)
+
+The restore runs on the main actor, which other suites can hold past a fixed wait.
+
+### D203. Harness paste mirrors the app's order
+
+Where: `Tests/AwaazInsertTests/WatchHarness.swift` (WatchHarness.paste)
+
+Pastes as Awaaz does: the own write is announced, Cmd+V lands, the watch begins and the field reports the change.
+
+### D204. Send modeled as key down and empty field
+
+Where: `Tests/AwaazInsertTests/WatchHarness.swift` (send)
+
+Enter sends the message: a key down, and the field empties.
+
+### D205. Fake app edits have no key or mouse
+
+Where: `Tests/AwaazInsertTests/WatchHarness.swift` (WatchHarness.appReplaces)
+
+Other software replaces `range` with `text`, with no key or mouse down.
+
+### D206. FakeWhole words show their source take
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (FakeWhole)
+
+A whole-take pass that hears a loud stretch as "alpha" and a quieter one as "bravo", one word a second from 0.1 s, so a word of one take found in another shows where it came from. With `holdsFirst` its first call waits for `gate`. `returned` gets one element as each call returns.
+
+### D207. Cancel count read runs after cancel
+
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.cancels(_:in:))
+
+Waits until `recognizer` has seen `count` cancels: each runs on the actor up to its first wait before this read can run there.
+
+### D208. FakeServer answers in process per host
+
+Where: `Tests/AwaazParakeetTests/FakeServer.swift` (FakeServer)
+
+A web server inside the test process: a URLProtocol that answers every request of a session configured with it, from the replies a test registers for a host of its own, so tests run side by side without network.
+
+### D209. FakeServer sends body in spaced pieces
+
+Where: `Tests/AwaazParakeetTests/FakeServer.swift` (FakeServer.startLoading)
+
+In pieces a little apart, as a network delivers them, so progress has steps to show: pieces sent at once reach the session as one. This is the loading thread the protocol was started on, not the main thread or a test's.
+
+### D210. Fixture packed like package-model.sh
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (packed)
+
+A small model packed as script/package-model.sh packs one, and its pin.
+
+### D211. Random weights make a large archive
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.packed)
+
+Random, so the archive is as large as the weights and arrives in many pieces.
+
+### D212. Archive tool awaited without blocking
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.packed)
+
+Waited for without blocking a thread: tests beside this one time real work.
+
+### D213. First download state may be stale
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.states(of:))
+
+The first is the state before the start, which may be the last run's failure.
+
+### D214. Relaunch tests fake every side effect
+
+Where: `Tests/AwaazRelaunchTests/RelaunchWatchTests.swift` (RelaunchWatchTests)
+
+The helper's decisions with the app's ending, the clock and the relaunch faked: no process is spawned and nothing is opened, and the history lives in a throwaway defaults suite.
+
+### D215. Folder lock tests never touch a real store
+
+Where: `Tests/AwaazStoreTests/FolderLockTests.swift` (FolderLockTests)
+
+The store folder made owner only, in a temporary folder: nothing here touches a real one.
+
+### D216. Fixture week starts Monday 29 September 2025
+
+Where: `Tests/AwaazStoreTests/TakeStatsTests.swift` (monday)
+
+Monday 29 September 2025, midnight UTC: the start of a week.
+
+### D217. TestClock written in house
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock)
+
+A clock that moves only when a test moves it, for the coordinator's deadlines, the pill's holds and the microphone's release tail: a sleep on it waits until `advance` or `run` reaches its deadline, so a test never waits on real time for a hold to pass, and a deadline never fires because a loaded machine (or a sanitizer) ran the real work slowly. Written here rather than taken from swift-clocks: its TestClock finds new sleepers by yielding a fixed number of times, where `run` here waits for a due sleeper on real time, which holds up under a 15 times slower sanitizer run, and it brings two more packages for one small type.
+
+### D218. Cancel before register sets flag first
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.register)
+
+A cancel that came first found no sleeper to end, and it sets the flag before it runs.
+
+### D219. Advance lets main actor run per wake
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:))
+
+Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is woken too.
+
+### D220. TestClock.run never jumps during real work
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.run)
+
+Moves the clock on from one sleep's deadline to the next, at most `budget` in all, until `condition` holds; returns whether it held. When no sleep is due within the budget, the awaited work is real, so it waits on real time, up to `timeout`, for the condition or a new sleep; with `stepping`, it moves the clock on by that step instead, for code that reads the clock while it polls on real time. The clock never jumps while real work could still change what is due.
+
+### D221. Stop ends sleeps to free captures
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.stop)
+
+Ends every sleep still waiting, as cancelled, for a test that is over: a task asleep on a clock no test will move again would hold what it captured, a coordinator and its store, until the process exits.
+
+### D222. Regex made at each use
+
+Where: `Tests/AwaazTests/AwaitInWriteTests.swift` (AwaitInWriteTests.pattern); `Tests/AwaazTests/BlockingCallsTests.swift` (BlockingCallsTests.pattern)
+
+Made at each use: a regex is not Sendable, so a nonisolated suite cannot keep one.
+
+### D223. Source scan skips files and splits fast
+
+Where: `Tests/AwaazTests/AwaitInWriteTests.swift` (AwaitInWriteTests)
+
+A file with no match anywhere is passed over in one search, and lines are split by Foundation: line by line with Swift's own split, the scan took 30 s.
+
+### D224. say awaited without blocking
+
+Where: `Tests/AwaazTests/BluetoothTakeTests.swift` (BluetoothTakeTests.speech(at:))
+
+The sentence spoken by `say`, as mono Float32 at `rate`. `say` runs once and is awaited without blocking a thread, since the final pass's timing tests share the pool.
+
+### D225. Fixture now is 9:41 Sunday 4 October 2026
+
+Where: `Tests/AwaazTests/DictionaryLearnSummaryTests.swift` (now); `Tests/AwaazTests/DictionaryRowsTests.swift` (now)
+
+9:41 on Sunday 4 October 2026, UTC.
+
+### D226. Carry run never touches clipboard
+
+Where: `Tests/AwaazTests/E2ECarryTests.swift` (E2ECarryTests)
+
+An `--e2e-carry` run is driven live on the person's Mac, so nothing it copies or pastes may reach their clipboard, and it lands takes only by a click.
+
+### D227. Copy writes to the given clipboard
+
+Where: `Tests/AwaazTests/E2ECarryTests.swift` (copyWritesAPlainCopyToItsClipboard)
+
+The window's Copy buttons go through `Clipboard`, which writes a plain copy to the clipboard it is given; outside a carry run that is the person's.
+
+### D228. Tuesday fixture spans week edges
+
+Where: `Tests/AwaazTests/E2EModeTests.swift` (E2EModeTests.now)
+
+A Tuesday afternoon, so the week holds today and yesterday but not three days ago.
+
+### D229. Watchdog tested on a private queue
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (HangWatchdogTests)
+
+The watchdog over a private queue standing in for the main one: blocking the real main thread here would stall every other suite running beside it. Its time is a `StepTime` the test moves, so a stall is a reading moved past the limit, not seconds of a blocked queue.
+
+### D230. Fixture at noon avoids midnight
+
+Where: `Tests/AwaazTests/HistoryQuietGapTests.swift` (HistoryQuietGapTests.noon)
+
+Noon of a fixed day, so no pair below crosses midnight.
+
+### D231. Test hotkey shipped by no app
+
+Where: `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.hotkey)
+
+A key neither Awaaz nor Awaaz Dev ships with, so the tests never share a key with a real app. The test host runs unbundled, which never yields its key to a running Awaaz.
+
+### D232. Characters stand in for menu font points
+
+Where: `Tests/AwaazTests/LastTakeSummaryTests.swift` (fits)
+
+A width in characters stands in for the menu font's points.
+
+### D233. Fake other audio silent by default
+
+Where: `Tests/AwaazTests/MissedTakeTests.swift` (MissedTakeTests.Rig); `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.withRig); `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.Rig)
+
+Never the Mac's own audio: muting is on by default.
+
+### D234. Test waits until take is stored
+
+Where: `Tests/AwaazTests/OtherAudioTakeTests.swift` (OtherAudioTakeTests)
+
+A test may end once the audio is unmuted, with its take still being written and stored; it waits that out, so the take never outlives it.
+
+### D235. Source scan skips comments, off main
+
+Where: `Tests/AwaazTests/SourceScan.swift` (SourceScan)
+
+Counts lines of code under Sources that match a pattern, by file relative to Sources, for the tests that make every risky call a reviewed one. Comment lines never count. Off the main actor, so a scan never holds up the main actor tests running beside it.
+
+### D236. Source scan uses Foundation line split
+
+Where: `Tests/AwaazTests/SourceScan.swift` (SourceScan.count)
+
+A file with no match anywhere is passed over in one search, and lines are split by Foundation, many times faster than Swift's own split in a debug build.
+
+### D237. Clock holds until take stored
+
+Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.finish)
+
+Waits for the released take to be the `stored`th in the store, then moves the clock through the pill's hold until it goes. The clock stays put until the take is stored, so no deadline of the take's can fire while the fakes are still at work.
+
+### D238. Deadline tests run behind the router
+
+Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.Rig)
+
+Behind the router the app uses, which has its own idea of the engine in use.
+
+### D239. eventually only for real work
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (eventually)
+
+Polls a condition on the main actor until it holds or the timeout passes; returns whether it held. For waits on real work only: a wait on a deadline or a hold moves a `TestClock`. The timeout is long since only a failing test reaches it, and a sanitizer run is many times slower than a plain one.
+
+### D240. FakeCapture is one device
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeCapture)
+
+A microphone that hands over `seconds` of a 16 kHz tone at once and then stays open until `stop`, as a held key would. It is one device, as the real one is: a start while it runs throws, and is counted, and every take runs on it whatever device was asked for.
+
+### D241. Amplitude 0.001 is below speech floor
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeCapture.init)
+
+A tone of `seconds` at `amplitude`; 0.001 is under the speech floor, a tap's room noise. A stop reports `device`, with `bridged` as the bridge's share of the take.
+
+### D242. FakeRecognizer strict as the real one
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer)
+
+A live recognizer that commits its take's text as soon as it starts and returns it from `finish`: `live` for every take, or the next of `takes` for each. Strict as the real one is about what the stream promises: a start while a session is open throws, and a buffer fed before a session started, after it finished, or in another format than the session's first is counted. Buffers after a cancel are not: Escape races the pump by design.
+
+### D243. Fake finish mirrors Unified's suspension
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.publishesAtFinish)
+
+Whether `finish` behaves as Unified's does: it yields the finished words as one last update before it returns, and asking whether a fallback heard the take suspends, as the real hop to the recognizer's actor does.
+
+### D244. Fake cancel mirrors Unified's reset
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.cancelDelay)
+
+How long `cancel` takes to put an open session away, as Unified's waits for the fed work and resets the models. Meanwhile a finish in flight throws at once, as Unified's does once it finds its take cancelled, and the session stays open, so a start throws.
+
+### D245. Finished ending lives on the heap
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.finishedEnding)
+
+What `finish` returns and, publishing at finish, yields last: the take's words with an ending long enough that the string lives on the heap.
+
+### D246. Slow finishes ended at test end
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.endSlowFinishes)
+
+Returns every slow finish still waiting. A take dropped behind one abandons it, as the coordinator does a real stuck finish, and it would otherwise hold the coordinator and its store for its whole delay, past the test and into the process's exit.
+
+### D247. FakeWatcher delivers like the watcher thread
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeWatcher)
+
+A field watcher that watches nothing: it notes what it was asked, and a test hands the coordinator a watch's result through `deliver`, as the watcher thread would.
+
+### D248. Spell checker knows no word
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (KnowingSpellChecker.knows)
+
+No heard word is real English to it, so one fix of an uncommon word is enough.
+
+### D249. Late focus modeled on Electron
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeLanding.focusArrivesOnCheck)
+
+The check, counted from 1, from which a click is in its field: an app that moves the focus a moment after the click, as Electron's do.
+
+### D250. Fixture dates sit at local noon
+
+Where: `Tests/AwaazTests/TakeLineTests.swift` (TakeLineTests.october2)
+
+2 October, noon here, so the line's day reads "2 Oct" in any time zone.
+
+### D251. Locale uses narrow no-break space
+
+Where: `Tests/AwaazTests/TodaySummaryTests.swift` (TodaySummaryTests week test)
+
+The locale puts a narrow no-break space before AM.
+
+### D252. Dictionary benchmark is read by hand
+
+Where: `Tests/AwaazUITests/DictionaryBenchmark.swift` (DictionaryBenchmark)
+
+What the Dictionary page costs with a long list, offscreen: opening it, scrolling it top to bottom and back, and typing a search. Prints its numbers; run it with `AWAAZ_BENCH=1 swift test --filter DictionaryBenchmark` before and after a change. It asserts nothing about cost, which is read and compared by hand.
+
+### D253. Benchmark turns the run loop
+
+Where: `Tests/AwaazUITests/DictionaryBenchmark.swift` (DictionaryBenchmark.turn); `Tests/AwaazUITests/TakesBenchmark.swift` (TakesBenchmark.turn)
+
+One layout pass and one turn of the run loop, so SwiftUI's updates run.
+
+### D254. Benchmark counts instructions not time
+
+Where: `Tests/AwaazUITests/DictionaryBenchmark.swift` (DictionaryBenchmark.cost)
+
+The instructions `body` cost this process: unlike time, a busy Mac does not change it.
+
+### D255. Onboarding snapshot pinned to window size
+
+Where: `Tests/AwaazUITests/EnglishModelSnapshotTests.swift` (EnglishModelSnapshots)
+
+Pinned to the window's size, as OnboardingWindow's hosting view is: unpinned, the view's open height grows the render past it.
+
+### D256. Feature tests drive views with ViewInspector
+
+Where: `Tests/AwaazUITests/FeatureTests.swift` (Features)
+
+The windows' controls driven through their views with ViewInspector, which reads a view's body without rendering it: find a button by identifier or title, tap it, and check what the models and the store did. Nothing that copies to the clipboard, opens a window or a panel, or registers a login item is tapped.
+
+### D257. Dotted names mark drawn children
+
+Where: `Tests/AwaazUITests/Harness/DrawnLayout.swift` (DrawnLayout)
+
+Where the named elements of one render sit, read from their `layoutProbe`s after layout, in the render's points with the origin at the top left: the card and what is drawn on it. A name with a dot is a child of the name before it: `done.esc` is the esc keycap inside Done.
+
+### D258. Overlap allowance is half a point
+
+Where: `Tests/AwaazUITests/Harness/DrawnLayout.swift` (LayoutRules.overlapAllowance)
+
+The thickest overlap that does not count, for two frames that meet in the half point antialiasing blurs. The 2 pt countdown bar that ran under Done (2026-11-12) is well past it.
+
+### D259. Layout noise of 0.01 points
+
+Where: `Tests/AwaazUITests/Harness/DrawnLayout.swift` (noise)
+
+Floating point noise in a laid out frame; the containment and clearance rules hold to it.
+
+### D260. Card edge clearance is 4 pt
+
+Where: `Tests/AwaazUITests/Harness/DrawnLayout.swift` (LayoutRules.edge)
+
+The least room between an element and the card's edge. The sides are the card's own padding, `Brand.Panel.paddingHorizontal`. Top and bottom are 4 pt: the tallest element in the caption row, Done at 22 pt in the 32 pt row, leaves 5, and anything taller or lower than that reads as resting on the edge.
+
+### D261. Read keyboard shortcuts from modifiers
+
+Where: `Tests/AwaazUITests/Harness/Inspection.swift` (InspectableView.keyboardShortcut)
+
+What ViewInspector does not read on its own: the keyboard shortcut a view carries. SwiftUI writes it as an environment value on the button, which ViewInspector keeps with the view's other modifiers.
+
+### D262. Detect searchable via SearchModifier
+
+Where: `Tests/AwaazUITests/Harness/Inspection.swift` (InspectableView.hasSearchable)
+
+Whether this view or any under it carries `.searchable`, the window toolbar's search field: SwiftUI's SearchModifier, which ViewInspector keeps with the view's other modifiers.
+
+### D263. Offscreen renders never show a window
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen)
+
+Renders a SwiftUI view without ever putting a window on screen: the view is hosted in an NSHostingView inside a borderless window that is never ordered in (so Lists, which need a window to lay out their rows, draw, and there is no title bar to offset the content), laid out, given a few turns of the main run loop for its tasks and appear actions, and drawn with `cacheDisplay(in:to:)` into a bitmap at 1x. The window draws as the key window of an active app, as the person sees it (see `ActiveWindow`). Nothing here activates the process, makes a window key in the app's eyes or orders one front, and every render checks that no window of the process is visible afterwards.
+
+### D264. Renders use en_US locale
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (locale)
+
+The locale every render uses, whatever the Mac's, for the parts SwiftUI formats.
+
+### D265. Renders settle for six run loop turns
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen.settleTurns)
+
+How many layout passes and run loop turns a render gets before it is drawn: enough for `.task` and `.onAppear` work and the List rows they fill.
+
+### D266. Offscreen root paints the window paper
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen.host)
+
+The paper a window's container background paints; a borderless window has none of its own.
+
+### D267. Motion frames are wall clock timed
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen.frames)
+
+The view drawn at 1x before `change`, then about every `interval` for `span` after it, so a motion can be read frame by frame. The times are wall clock: a frame lands where the run loop let it, so what one frame shows mid-flight differs from run to run; only the last frame, once the motion has settled, is the same each time.
+
+### D268. Offscreen strips match motion-strip.sh output
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen.writeStrip)
+
+Writes `frames` as a strip to `.build/motion-strip/<name>.png` in the package, the format `script/motion-strip.sh` writes, and returns its path.
+
+### D269. Suite never shows a window
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (assertNoVisibleWindow)
+
+Fails the running test if any window of this process is visible: the suite must never put one on screen.
+
+### D270. Stand in for visual effect views
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen.standInForMaterials)
+
+`cacheDisplay` cannot draw a visual effect view, which comes out black, so each one is hidden: a selection material, a List's selected row, gets a plain rounded fill in the colour AppKit gives it, the accent while the list has the focus and the quiet grey otherwise; any other material lets what is behind it show.
+
+### D271. Run loop pump is synchronous
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (Offscreen.pump)
+
+One turn of the main run loop, so SwiftUI's tasks and transactions run. Synchronous on purpose: a render is one piece of main actor work.
+
+### D272. Offscreen window draws as key
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (ActiveWindow)
+
+The offscreen window, drawn as the key and main window of an active app, so switches, segmented controls, sliders and the default button show the accent rather than the grey of a window behind another app. AppKit and SwiftUI read that state from `isKeyWindow` and `isMainWindow` and from the key and main notifications, so the window answers yes and is told it became key and main. Neither touches the app: `NSApplication.keyWindow` and `mainWindow` stay nil, the process stays inactive, and nothing is ordered in.
+
+### D273. Draw as key without activating
+
+Where: `Tests/AwaazUITests/Harness/Offscreen.swift` (drawAsKey)
+
+Tells the window and its views it is key and main, without asking the app to make it so.
+
+### D274. Review sheets scale with nearest neighbour
+
+Where: `Tests/AwaazUITests/Harness/Sheet.swift` (Sheet)
+
+Review sheets for a person to look at: a snapshot's before, after and diff side by side, and a strip of numbered, timed frames of a motion. Every image is scaled up with nearest neighbour sampling, so a 1 or 2 pixel change is a block a reviewer sees rather than a blur. `script/snapshot-review.sh` and `script/motion-strip.sh` compile this file with `script/sheet/main.swift`; the UI tests' `Offscreen.frames` writes its strips through it.
+
+### D275. Sheet pixel format
+
+Where: `Tests/AwaazUITests/Harness/Sheet.swift` (Pixels)
+
+A picture in 8 bit RGBA, premultiplied, sRGB, rows top to bottom.
+
+### D276. Snapshot references and record workflow
+
+Where: `Tests/AwaazUITests/Harness/Snapshots.swift` (Snapshots)
+
+Compares offscreen renders with the PNGs under `__Snapshots__`, one per test, name and appearance, at 1x. A missing reference is written and the test fails once, so a new screen is looked at before it is kept. To rewrite every reference after a deliberate change, run `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and review what git shows changed with `script/snapshot-review.sh`, which also shows a change under the tolerance. A pixel may drift a little (antialiasing, a font revision); a moved or recoloured element fails.
+
+### D277. prepare runs before each render
+
+Where: `Tests/AwaazUITests/Harness/Snapshots.swift` (assertWindow)
+
+The main window around the page `appState.page` names, at both sizes in both appearances; `prepare` runs before each render, for state a page takes once on its way in, such as the profile the Apps page opens on.
+
+### D278. Truncation read with Vision, not accessibility
+
+Where: `Tests/AwaazUITests/Harness/TextCheck.swift` (TextCheck)
+
+Reads the text of an offscreen render with Vision, on this Mac, and finds the lines SwiftUI cut short: a line that ends in an ellipsis and is not one of the titles that end in one by design, such as Export All... An accessibility walk would be the natural probe, but SwiftUI builds no accessibility tree for a view in a window that was never on screen.
+
+### D279. Vision ellipsis reads as dots
+
+Where: `Tests/AwaazUITests/Harness/TextCheck.swift` (TextCheck.isTruncated)
+
+Vision reads an ellipsis as two to four dots; all of them go.
+
+### D280. UIWorld isolates each test app
+
+Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld)
+
+One test's app, offscreen: a store in a temporary folder sealed with a key held in memory, seeded with the E2E fixture (takes over three days in four apps, two that did not land, one with audio, learned and typed words, snippets, a never learn pair and a TextEdit profile), a defaults suite of its own, and an `AppState` made with `init(offscreen:)` that starts nothing. The grants, the speech model, the Globe key and the microphones are fixed, so nothing on this Mac shows through. Made and used inside `UIWorld.run`, which freezes the clock.
+
+### D281. Fixture clock fixed on local time
+
+Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.now)
+
+The moment every test runs at: Tuesday 6 October 2026, 6:30 PM on this Mac's clock, so the fixture's takes sit at the same clock times in any time zone.
+
+### D282. App catalog uses system apps
+
+Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.catalog)
+
+The apps the Add an app chooser offers, system apps whose icons every Mac has.
+
+### D283. Keyboard tests post no key events
+
+Where: `Tests/AwaazUITests/KeyboardTests.swift` (Keyboard)
+
+The keys, offscreen: no key event is posted. Each check reads the shortcut a control carries, or calls the command handler a key would reach (Escape, the arrow keys), as ViewInspector finds them on the view.
+
+### D284. Carry start in the future holds ring
+
+Where: `Tests/AwaazUITests/LandingSnapshotTests.swift` (LandingSnapshots)
+
+Ahead of now, so the carry's ring is held full whenever the render runs.
+
+### D285. Layout collisions catch point shifts
+
+Where: `Tests/AwaazUITests/LayoutCollisionTests.swift` (LayoutCollisions)
+
+The pill, the card and the notice in every state they are drawn in, light and dark: no two drawn elements touch and none crowds the card's edge, as each element's `layoutProbe` reports its frame. Snapshots let a shift of a point or two through; this fails on it, naming the two elements and where they meet.
+
+### D286. Carry start in the future holds ring
+
+Where: `Tests/AwaazUITests/LayoutCollisionTests.swift` (LandingSnapshots)
+
+Ahead of now, so a carry's ring is held full whenever the render runs.
+
+### D287. Hand drawn frames reproduce 2026-11-12 bug
+
+Where: `Tests/AwaazUITests/LayoutCollisionTests.swift` (LayoutCollisions.rulesNameWhatTouchedWhat)
+
+The rules on frames drawn by hand, among them the carried card of 2026-11-12, whose 2 pt countdown bar ran under Done's bottom edge.
+
+### D288. Truncation checked in light only
+
+Where: `Tests/AwaazUITests/LayoutTests.swift` (Layout)
+
+"The UI is fine" beyond the pixels: no label is cut short with an ellipsis on any page at the size the window opens at or the smallest it allows, on any Settings tab, or in any sheet. Read from the renders with Vision; light only, as dark lays out the same.
+
+### D289. Unbundled renders draw as Awaaz
+
+Where: `Tests/AwaazUITests/MainWindowSnapshotTests.swift` (MainWindowSnapshots.todayFlavor)
+
+Today in Awaaz Dev and in Awaaz, at the size the window opens at: DEV beside the wordmark in Dev only. The other references render unbundled, which draws as Awaaz.
+
+### D290. Menu bar icons tinted like the bar
+
+Where: `Tests/AwaazUITests/MenuBarSnapshotTests.swift` (MenuBarSnapshots)
+
+The menu bar icon in every status side by side, then Awaaz Dev's idle icon with DEV, in light and dark: the template images drawn in the label's colour, as the menu bar tints them.
+
+### D291. Motion strips check only settled end
+
+Where: `Tests/AwaazUITests/MotionStripTests.swift` (MotionStrips)
+
+Motion a snapshot cannot hold, rendered frame by frame into a strip under .build/motion-strip for a reviewer (2026-11-12: two captions overlapped for about 100 ms during Writing to Copied while every snapshot passed). The frames mid-flight depend on wall-clock timing, so only the settled end is checked.
+
+### D292. Carry start in the future holds ring
+
+Where: `Tests/AwaazUITests/MotionStripTests.swift` (LandingSnapshots)
+
+Ahead of now, so the carry's ring is held full in every frame.
+
+### D293. Offscreen UI tests run serialized
+
+Where: `Tests/AwaazUITests/OffscreenUI.swift` (OffscreenUI)
+
+Every offscreen UI test, one at a time: a render turns the main run loop, and two renders interleaving there would lay each other's views out. The suites are nested in this one.
+
+### D294. Offscreen renders never take focus
+
+Where: `Tests/AwaazUITests/OffscreenUI.swift` (neverShowsAWindowOrTakesFocus)
+
+The process never becomes an app with a Dock icon or a menu bar, never takes the focus, and never shows a window, after a render of the busiest screen in both appearances.
+
+### D295. Render as key window without activation
+
+Where: `Tests/AwaazUITests/OffscreenUI.swift` (rendersAsTheKeyWindow)
+
+A render draws as the key window of an active app, so controls show their active colours, while the app itself still has no key window.
+
+### D296. Never mute fixture uses Apple apps
+
+Where: `Tests/AwaazUITests/SettingsSnapshotTests.swift` (SettingsSnapshots.microphoneNeverMute)
+
+Microphone with apps that never mute: a system app, a browser with its note, and an app no longer on this Mac. Apple's own apps, so every Mac draws the same icons.
+
+### D297. Sheets rendered on their own
+
+Where: `Tests/AwaazUITests/SheetSnapshotTests.swift` (SheetSnapshots)
+
+Every sheet on its own, at its own width and the height it asks for, in light and dark: a sheet is presented by a window, which an offscreen render has none of, so each is rendered as the page would present it.
+
+### D298. Takes benchmark is read by hand
+
+Where: `Tests/AwaazUITests/TakesBenchmark.swift` (TakesBenchmark)
+
+How long the Takes page takes with a full list, offscreen: opening it, scrolling it top to bottom, opening takes, and the list's own derivations. Prints its numbers; run it with `AWAAZ_BENCH=1 swift test --filter TakesBenchmark` before and after a change. It asserts nothing about time, which depends on the Mac.
+
+### D299. Benchmark counts instructions not time
+
+Where: `Tests/AwaazUITests/TakesBenchmark.swift` (TakesBenchmark.cost)
+
+The instructions `body` cost this process, in millions: unlike time, even CPU time, a busy Mac or a move to an efficiency core does not change it.
+
+### D300. Real transcript check is opt in
+
+Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests real transcripts test)
+
+`AWAAZ_DICTIONARY_CHECK=<folder> AWAAZ_DICTIONARY_WORDS=<file> swift test --filter DictionaryMatcherTests` runs the matcher over real transcripts and prints every change it makes, to judge by eye, with its time per transcript. The folder holds manifest.jsonl, each take's live transcript as `live`, and hyp/*.jsonl, engine transcripts as `text`; the file is a vocabulary as --export-vocabulary writes it. Neither is in the repo: they are the person's own.
+
+### D301. Added or dropped takes are not changes
+
+Where: `script/dictionary-replay.py` (script/dictionary-replay.py compare)
+
+A take exported after the baseline, or one the replay no longer reads, is no change.
+
+### D302. E2E runs only when away, isolated
+
+Where: `script/e2e.sh` (script/e2e.sh)
+
+Runs the end-to-end tests: Tests/AwaazE2ETests drives the real Awaaz E2E app through the Accessibility API, screen by screen, and screenshots every screen in light and dark. Only for when you are away from the Mac: it refuses to run without --i-am-away. The default `swift test` already covers the UI offscreen and never opens a window. The app runs in the background: it is launched without activation, its windows appear on screen behind your apps, and it is driven only through Accessibility actions and attribute writes on its own elements. Nothing posts to the keyboard or mouse event stream, activates an app, raises a window or opens another app. The few behaviours that exist only as keys (arrow keys in a list, Return on a row, Escape and Tab in a sheet) are posted to the app's process alone; those tests are tagged keysToProcess and skip when a background app drops the keys. Export writes to a folder named by --e2e-export instead of showing a panel. It never uses script/run.sh (which ends every Awaaz Dev) and never touches Awaaz, Awaaz Dev, their data or their settings. It builds Awaaz E2E.app (AWAAZ_FLAVOR=e2e, bundle id com.razah.awaaz.e2e.dev, no models, debug) into .build-e2e/dist, so it runs beside a running Awaaz Dev without the two being taken for one app. Every test launches that bundle with --e2e \<throwaway folder>: the store, audio, key and seeded fixture live there, the settings in the E2E bundle's own defaults domain, and the app registers no hotkey, shortcut, login item or crash helper. Each test ends only the process it started. Needs the Accessibility and Screen Recording grants for the terminal it runs in. Usage: script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--filter \<regex>] --i-am-away  required: you are away, and the app's windows may appear on screen --rebuild    build the app even when .build-e2e/dist is newer than the sources --record     rewrite the reference screenshots in Tests/AwaazE2ETests/References --keep       keep the throwaway folders under the artifacts folder --filter     run only the tests matching the regex, e.g. --filter Dictionary Prints the artifacts folder at the end: screens/ holds every screenshot.
+
+### D303. E2E snapshots real app data for isolation
+
+Where: `script/e2e.sh` (script/e2e.sh snapshot)
+
+What the run must not change: the real apps' data folders, their settings and the installed app. Snapshotted before and after; the two are compared at the end.
+
+### D304. Record running apps in the isolation snapshot
+
+Where: `script/e2e.sh` (script/e2e.sh snapshot)
+
+Which Awaaz and Awaaz Dev were running, so a change above can be put down to them.
+
+### D305. E2E cleans only its own bundle
+
+Where: `script/e2e.sh` (script/e2e.sh cleanup)
+
+The E2E bundle's own leftovers: any instance a failed test left running (only this bundle, never Awaaz or Awaaz Dev), its settings, window state and, unless kept, the folders.
+
+### D306. Motion strips from screen recordings
+
+Where: `script/motion-strip.sh` (script/motion-strip.sh)
+
+Turns a screen recording into frame strips: numbered frames left to right, top to bottom, each labelled with its time in the recording, so a motion can be read frame by frame. A motion bug lives between frames and no snapshot holds it (2026-11-12: two captions were drawn over each other for about 100 ms during Writing to Copied, and every test passed). With no --from or --to it finds where the picture changes (every frame that differs from the last, inside the crop when one is given) and writes one strip per burst of change; with them, one strip of that span. Frames are taken at the recording's own rate, at most 60 a second, unless --fps. Usage: script/motion-strip.sh \<recording> [--crop w:h:x:y] [--from \<s>] [--to \<s>] [--fps \<n>] [--scale \<n>]   (scale 1 by default: a Retina recording is already 2x) Strips go to .build/motion-strip/, one path printed per strip. Needs ffmpeg.
+
+### D307. Motion strip join and pad windows
+
+Where: `script/motion-strip.sh` (script/motion-strip.sh JOIN PAD)
+
+Bursts closer than this are one; each strip starts and ends this far outside its burst, so the still frames on either side of the change are in it.
+
+### D308. Motion strips split at 48 frames
+
+Where: `script/motion-strip.sh` (script/motion-strip.sh PER_STRIP)
+
+A strip longer than this many frames is split, so each stays readable.
+
+### D309. mpdecimate with tight thresholds finds bursts
+
+Where: `script/motion-strip.sh` (script/motion-strip.sh change detection)
+
+mpdecimate keeps each frame that differs from the last one kept, so a steady fade or spring shows end to end; a scene score only catches cuts and kept one frame of a 0.6 s fade. Its default thresholds skip a faint change in a small area (a 32 pt square fading 24 levels lost both ends), so any changed block counts. It always keeps the first frame, which is not a change.
+
+### D310. copyts keeps recording times
+
+Where: `script/motion-strip.sh` (script/motion-strip.sh frame extraction)
+
+-copyts keeps each frame's time in the recording, which showinfo prints in output order.
+
+### D311. Snapshot review sheets before PR
+
+Where: `script/snapshot-review.sh` (script/snapshot-review.sh)
+
+Writes one review sheet for every snapshot under Tests/AwaazUITests/__Snapshots__ that differs between two versions: before | after | diff, each at 3x with nearest neighbour sampling, the changed pixels' box outlined on all three. A new image shows after only. Snapshots are 1x and the comparison forgives 0.5% of pixels, so a 2 pt change passes the tests and is invisible at a normal size (2026-11-12: Done sat on the countdown bar); the sheets are what a reviewer looks at before the PR opens. Usage: script/snapshot-review.sh [\<base ref>] [\<head ref>] base defaults to origin/main; with no head the working tree is the after side. Sheets go to .build/snapshot-review/, one path printed per sheet.

@@ -42,8 +42,10 @@ One line, `type(scope): 3-5 word summary`, no body and no trailers. The scope is
 
 ## Documentation
 
-- The code says what it does. A comment says why, where the reason is not plain from the code: a measurement, a past bug, a constraint.
-- [docs/](docs/) holds how to build, test and release. Keep it in step with the scripts.
+- The code says what it does, without comments. The only comments are the one-line doc comment on public API, the notice on copied code (which keeps its upstream comments), tool directives, and ADR pointers.
+- A reason the code cannot show (a measurement, a past bug, a constraint, an ordering between threads or tasks) is a decision in its area's record in [docs/adr/](docs/adr/README.md), with a pointer such as `// ADR 0002 D9` beside the code it governs. A change that makes a decision untrue edits or removes the decision and its pointer with it.
+- A comment that defends a workaround is an issue to fix the workaround, not a comment.
+- [docs/](docs/) holds how to build, test and release, and the decision records. Keep it in step with the scripts.
 - Plans, research, eval results and design explorations stay out of this repo.
 
 ## Read when relevant

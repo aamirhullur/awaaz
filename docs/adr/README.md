@@ -1,0 +1,22 @@
+# Architecture decision records
+
+Why the code is the way it is, where the reason is not plain from the code: a measurement, a past bug, a constraint from a platform or a tool, an ordering between threads or tasks. One record per area. Each decision names the file and symbol it governs, and the code there carries a pointer such as `// ADR 0002 D9`; `git grep "ADR 0002 D9"` finds it.
+
+When you change code that has a pointer, read the decision first. If the change makes the decision untrue, edit or remove the decision and its pointer in the same change. A new decision gets the next number in its area's record and a pointer beside the code.
+
+| Record | Area | Decisions |
+|---|---|---|
+| [0001](0001-take-pipeline.md) | Take pipeline | 65 |
+| [0002](0002-recognition.md) | Recognition | 149 |
+| [0003](0003-audio.md) | Audio capture | 154 |
+| [0004](0004-hotkey.md) | Hotkey | 68 |
+| [0005](0005-landing.md) | Landing | 205 |
+| [0006](0006-context.md) | Context and app profiles | 39 |
+| [0007](0007-store.md) | Store | 76 |
+| [0008](0008-writing.md) | Writing | 101 |
+| [0009](0009-fix-learning.md) | Learning from fixes | 169 |
+| [0010](0010-app-shell.md) | App shell | 97 |
+| [0011](0011-interface.md) | Interface | 354 |
+| [0012](0012-reliability.md) | Reliability | 60 |
+| [0013](0013-testing.md) | Testing | 311 |
+| [0014](0014-build.md) | Build and release | 97 |

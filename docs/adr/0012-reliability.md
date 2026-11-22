@@ -1,0 +1,367 @@
+# ADR 0012: Reliability
+
+Status: accepted.
+
+Context: Logs, signposts, traces, the hang watchdog and crash handling. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0012 Dn`, where the comment was.
+
+## Decisions
+
+### D1. Batch runs launch headless
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.isHeadlessLaunch)
+
+A batch run (--transcribe-list) loads the models on the main thread, which the hang watchdog of a full launch took for a freeze and restarted (2026-10-29).
+
+### D2. No watchdog or crash helper in E2E
+
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AppDelegate.applicationDidFinishLaunching)
+
+An E2E run keeps no watchdog or crash helper: the test owns the process.
+
+### D3. Freeze drill proves the watchdog
+
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AppDelegate.applicationDidFinishLaunching)
+
+The freeze drill, Dev only: the main thread blocks for good five seconds after launch, and the watchdog must sample, relaunch Dev without the flag, and exit.
+
+### D4. Crash drill proves the relaunch helper
+
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AppDelegate.applicationDidFinishLaunching)
+
+The crash drill, Dev only: the app traps five seconds after launch, and the crash helper must open Dev again without the flag.
+
+### D5. Crash helper stands down at terminate
+
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AppDelegate.applicationWillTerminate)
+
+A Quit, a logout, a restart or a shutdown: the crash helper goes first, so even a crash on the way out never opens the app again.
+
+### D6. Log subsystem is the bundle id
+
+Where: `Sources/Awaaz/App/Logger+Awaaz.swift` (Logger.subsystem)
+
+The unified log subsystem shared by every module: the bundle id, so Awaaz logs under com.razah.awaaz and Awaaz Dev under com.razah.awaaz.dev.
+
+### D7. Tell the person a crash happened
+
+Where: `Sources/Awaaz/Reliability/CrashNotice.swift` (CrashNotice)
+
+Tells the person that awaaz crashed. The crash helper opens the app again in under a second and records the crash in the app's defaults (`CrashRecord`, in AwaazRelaunch, writes the same key and shape); at the next launch this posts a notification with what crashed, read from the report macOS wrote, and logs it as a fault. A menu bar app gets no "quit unexpectedly" dialog, so without this a crash goes unseen (2026-10-28: Awaaz crashed twice, and only its missing icon said so).
+
+### D8. Crash records written by the helper process
+
+Where: `Sources/Awaaz/Reliability/CrashNotice.swift` (CrashNotice.recordKey)
+
+The key and entry fields the helper writes.
+
+### D9. Only crashes from the last 15 minutes
+
+Where: `Sources/Awaaz/Reliability/CrashNotice.swift` (CrashNotice.freshFor)
+
+How old a crash may be and still be told: an old one is news to no one.
+
+### D10. Wait up to 30s for the crash report
+
+Where: `Sources/Awaaz/Reliability/CrashNotice.swift` (CrashNotice.reportWait)
+
+How long the report is waited for: macOS writes it a moment after the helper has already opened the app again.
+
+### D11. Crash report found by macOS ips naming
+
+Where: `Sources/Awaaz/Reliability/CrashNotice.swift` (CrashNotice.report(near:executable:))
+
+The report macOS wrote for the crash at `date`, waiting `reportWait` at most for it: the newest `<executable>-<date>.ips` written from a few seconds before the crash.
+
+### D12. ips report is a header line then JSON
+
+Where: `Sources/Awaaz/Reliability/CrashNotice.swift` (CrashNotice.cause)
+
+What crashed, from a report's text: the signal and the first frame of awaaz's own on the crashed thread, `SIGTRAP in Brand.Color.dynamic(light:dark:) (Brand.swift:43).`; nil when the report cannot be read. A report is a line of JSON, its header, then the body.
+
+### D13. Separate helper process relaunches after a crash
+
+Where: `Sources/Awaaz/Reliability/CrashRelaunch.swift` (CrashRelaunch)
+
+A crash costs seconds, not the app. At launch the app starts AwaazRelaunch from Contents/Helpers, a process of its own that waits for this one to end and reads its exit status from the kernel: a crash (SIGSEGV, SIGABRT from an uncaught exception, SIGTRAP from a Swift trap, a SIGKILL, a nonzero exit) opens the app again, at most three times in two minutes; an exit status of 0 (a Quit, a logout, a restart, a shutdown) and a SIGTERM (the scripts' pkill, launchd at logout) never do (2026-10-04: Awaaz Dev crashed several times in an evening and stayed gone until the missing menu bar icon gave it away). Nothing changes inside the app: no signal handler, so a crash crashes exactly as before and macOS writes its report. The helper rather than a LaunchAgent with KeepAlive, which would start the binary outside Launch Services, restart it after every pkill and throttle it to a start every 10 s.
+
+### D14. Helper spawned in its own session
+
+Where: `Sources/Awaaz/Reliability/CrashRelaunch.swift` (CrashRelaunch.start)
+
+A session of its own, out of the app's process group; no descriptor of the app's; and default signal handling, so the SIGTERM that stands it down always ends it.
+
+### D15. Stand the helper down before a deliberate exit
+
+Where: `Sources/Awaaz/Reliability/CrashRelaunch.swift` (CrashRelaunch.standDown)
+
+Sends the helper away, so the end that follows is never taken for a crash: a Quit, which can still crash on its way out, and the watchdog's freeze restart, which opens the app itself. Lock free, for the watchdog calls it with the main thread stuck.
+
+### D16. Watchdog thread restarts the app on a freeze
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog)
+
+The last line of defence against a freeze: a thread of its own, outside Swift concurrency, asks the main queue to answer every half second. When the main thread has not answered for `stallLimit`, it writes `sample` of every thread to ~/Library/Logs/\<app>/ for the diagnosis, relaunches the app and exits, so a deadlock costs a few seconds, never the app until someone force quits it (2026-10-02: Awaaz sat frozen on a deadlocked cancel until killed). It stands the crash helper down first (`CrashRelaunch`), so the exit opens one app, not two. It also watches the app's own CPU: a minute above `busyShare` of one core logs a fault and a sample, once an hour at most, so a spike never goes unseen. Dictation, even a long locked take, stays well under it. Below a freeze, it logs every main thread answer later than `hitchLimit` as an error, at most one each `hitchQuiet`, so a stutter the person feels leaves a line in the log. And it reads the app's memory footprint each `memoryInterval`: the log gets it once an hour, and one above `memoryCeiling` logs a fault and a `footprint` report, once in `memoryQuiet`, so a leak is seen long before macOS kills the app for it. A fixed ceiling, not growth since launch: the English models alone are over a gigabyte and load and unload with the settings. Time is the uptime clock, which stops while the Mac sleeps. It still ran for 47.6 s that Awaaz and Awaaz Dev did not, on a wake from hibernate with the battery run flat, and both restarted at once with their main threads idle (2026-11-06). So a silence the last wake falls inside is the sleep, not a freeze: it is logged and measured again from then, once a wake.
+
+### D17. Stall limit is 5 seconds
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.stallLimit)
+
+How long the main thread may go without answering before the app restarts. Nothing on the main thread may legitimately take a fraction of this.
+
+### D18. Hitch lines at most every 5 seconds
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.hitchQuiet)
+
+The least time between two hitch lines: a long hitch answers several pings late at once.
+
+### D19. Memory ceiling is 3 GB
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.memoryCeiling)
+
+The footprint that counts as a leak: over twice the most seen in use, models loaded (2026-10-28: 1.4 GB for Awaaz Dev, 1.2 GB of it the models).
+
+### D20. Silence never goes below zero
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.silentNanoseconds)
+
+The nanoseconds from the last answer to `now`, never below zero. The main thread can answer between the two reads, leaving an answer later than `now`; the plain unsigned subtraction trapped there and crashed the app (2026-10-22, twice).
+
+### D21. One second slack when matching wakes
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.wakeToExcuse)
+
+The uptime of the wake `sinceWake` ago when it happened during a silence of `silent` nanoseconds and is not the `excused` one, else nil. A second either way allows for the wake being read on the wall clock and the silence on uptime, so the same wake read again is matched within a second too.
+
+### D22. Relaunch shell waits for this process to end
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.restartAfterStall)
+
+The shell outlives this process and opens the app once this one is gone, never two.
+
+### D23. Relaunch shell detached from app pipes
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.restartAfterStall)
+
+Detached from this process's pipes: a tool reading the app's output waits for every holder of them to close, and the shell, waiting in turn for this process to be reaped, held them for good (2026-10-29).
+
+### D24. Freeze restart exits without exit handlers
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.restartAfterStall)
+
+No exit handlers: one might wait on the very lock the app is stuck on.
+
+### D25. Leak check reads the physical footprint
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.footprintBytes)
+
+The process's physical footprint in bytes, what Activity Monitor shows as Memory and what macOS weighs when memory runs short; nil when it cannot be read.
+
+### D26. Stacks sampled with /usr/bin/sample
+
+Where: `Sources/Awaaz/Reliability/HangWatchdog.swift` (HangWatchdog.sample)
+
+A second of every thread's stack, by /usr/bin/sample, which needs no grant for its own user's process; attaching takes a few seconds more.
+
+### D27. Log phase names without spoken words
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.name(of: TakePhase))
+
+A phase's name for the log, without the words it holds.
+
+### D28. Log event names without spoken words
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.name(of: TakeEvent))
+
+An event's name for the log, without the words it carries.
+
+### D29. Log subsystem is bundle id
+
+Where: `Sources/AwaazAudio/Log.swift` (subsystem); `Sources/AwaazContext/Log.swift` (subsystem); `Sources/AwaazCore/Log.swift` (subsystem); `Sources/AwaazHotkey/Log.swift` (subsystem); `Sources/AwaazInsert/Log.swift` (subsystem); `Sources/AwaazParakeet/Log.swift` (subsystem); `Sources/AwaazSpeech/Log.swift` (subsystem); `Sources/AwaazStore/Log.swift` (subsystem); `Sources/AwaazWriting/Log.swift` (subsystem)
+
+The bundle id, so Awaaz and Awaaz Dev log apart: com.razah.awaaz, or .dev for Dev.
+
+### D30. Crashes recorded for the app to tell
+
+Where: `Sources/AwaazRelaunch/CrashRecord.swift` (CrashRecord)
+
+Every crash the helper saw, newest last, kept in the app's own defaults for the app to read at its next launch and tell the person (`CrashNotice`, in the Awaaz target, reads the same key and shape): a crash relaunches the app in under a second, so without it no one would know (2026-10-28: Awaaz crashed twice and nothing said so). Each entry is the wall clock time and how the app ended, as plain property list values the app can read without this module.
+
+### D31. Which signals count as a request to stop
+
+Where: `Sources/AwaazRelaunch/Ending.swift` (Ending.stopSignals)
+
+The signals a person or a script sends to stop the app: SIGTERM is what script/run.sh and script/release.sh send with pkill before they open a new build, and what launchd sends at logout; SIGINT and SIGHUP come from a terminal.
+
+### D32. Wait status decoded by hand
+
+Where: `Sources/AwaazRelaunch/Ending.swift` (Ending.init(waitStatus:))
+
+The ending a wait status describes, decoded as the \<sys/wait.h> macros do, which Swift does not import.
+
+### D33. A kernel SIGKILL is a crash
+
+Where: `Sources/AwaazRelaunch/Ending.swift` (Ending.isIntentional)
+
+Whether it ended on purpose: a clean exit, or a signal sent to stop it. Anything else, a SIGKILL from the kernel short of memory included, is a crash.
+
+### D34. Relaunch times kept in the app defaults
+
+Where: `Sources/AwaazRelaunch/RelaunchHistory.swift` (RelaunchHistory)
+
+The times of the recent relaunches, kept in the app's own defaults: each launch starts a new helper, so the crash loop guard needs a memory that outlives every one of them. Wall clock time, since it is read across processes.
+
+### D35. Crash loop guard: three relaunches in 120 s
+
+Where: `Sources/AwaazRelaunch/RelaunchPolicy.swift` (RelaunchPolicy)
+
+The decision, pure. A crash relaunches the app; an ending on purpose never does; and the crash loop guard allows at most `limit` relaunches inside `window`, so an app that crashes at every launch opens three times, not forever.
+
+### D36. Relaunch watch records crashes and alerts on loops
+
+Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch)
+
+One watch over one run of the app: waits for it to end, decides, and opens it again or not. Every crash is recorded for the app to tell the person at its next launch; a crash the app does not come back from (a crash loop, or an open that fails) is told at once, in an alert, since no app is left to tell it. The app's ending, the clock, the history, the relaunch and the alert are seams, so the tests run every decision with no process spawned and nothing launched or shown.
+
+### D37. Read the parent pid first
+
+Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch.live(bundle:))
+
+The parent is read first thing: once the app is gone, it is launchd.
+
+### D38. Wait for exit with kqueue as any process
+
+Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch.waitForExit(of:))
+
+Blocks until `pid` exits and returns its wait status, which the kernel hands to any process of the same user watching for the exit, not only the parent; nil when `pid` is already gone or the status is withheld.
+
+### D39. Retry opening the app with delays
+
+Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch.openDelays)
+
+How long to wait before each try at opening the app: Launch Services can still take the crashed app for running for a moment after it is reaped, and then opens nothing (2026-10-28: open exited 1 at once after a second crash, and Awaaz stayed gone).
+
+### D40. Alerts shown from a detached AppleScript
+
+Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch.show(_:title:logger:))
+
+Shows `message` in an alert of its own, from AppleScript, as the helper has no window: started and left, so the helper can end while the alert waits for the person.
+
+### D41. Relaunch helper runs beside the app
+
+Where: `Sources/AwaazRelaunch/main.swift` (AwaazRelaunch main)
+
+AwaazRelaunch \<app bundle>: started by the app at launch (CrashRelaunch, in the Awaaz target) from Contents/Helpers, it waits for the app, its parent, to end and opens the bundle again if it crashed. See RelaunchWatch and RelaunchPolicy.
+
+### D42. No write that awaits mid-assignment
+
+Where: `Tests/AwaazTests/AwaitInWriteTests.swift` (AwaitInWriteTests)
+
+No write that awaits in the middle. `sessions[id]?.flag = await value` opens the session's dictionary entry, then suspends with it open; anything the main actor runs meanwhile that writes the same entry is overwritten by a stale copy when the await returns, and a string or array that copy holds may already be freed. That crashed Awaaz Dev every 10 to 20 takes on 2026-10-04. Await into a local, then write. Off the main actor, as every scan of the sources: one takes many seconds in a debug build on a loaded Mac, and every main actor test beside it would wait that long.
+
+### D43. Every blocking call reviewed and listed
+
+Where: `Tests/AwaazTests/BlockingCallsTests.swift` (BlockingCallsTests)
+
+Every call in the app that blocks a thread, reviewed. A blocked main thread is a frozen app, and a wait inside a cancellation or termination handler can never finish (2026-10-02: Awaaz froze for good when a cancel's handler waited for the microphone thread). So a new wait, sleep or synchronous dispatch fails this test until it is reviewed and listed here with why it can never run on the main thread or inside a handler. Off the main actor, as every scan of the sources: one takes many seconds in a debug build on a loaded Mac, and every main actor test beside it would wait that long.
+
+### D44. Every concurrency escape reviewed
+
+Where: `Tests/AwaazTests/ConcurrencyEscapesTests.swift` (ConcurrencyEscapesTests)
+
+Every way around Swift's data race and isolation checks, reviewed. The checks hold only where the code lets them: an `assumeIsolated` off the main thread, an `@unchecked Sendable` shared without its lock, or main actor code reached from a detached task traps or races at run time, where no compiler sees it (2026-10-28: Awaaz crashed twice when a detached landing hit test ran its own window's SwiftUI off the main thread). So a new one fails this test until it is reviewed and listed here with why it is sound. Off the main actor, as every scan of the sources: one takes many seconds in a debug build on a loaded Mac, and every main actor test beside it would wait that long.
+
+### D45. assumeIsolated only where main is certain
+
+Where: `Tests/AwaazTests/ConcurrencyEscapesTests.swift` (ConcurrencyEscapesTests.assumeIsolated)
+
+`MainActor.assumeIsolated` traps when it is wrong, so each must run where the main thread is certain.
+
+### D46. Unchecked Sendable says what keeps it safe
+
+Where: `Tests/AwaazTests/ConcurrencyEscapesTests.swift` (ConcurrencyEscapesTests.uncheckedSendable)
+
+`@unchecked Sendable` and `nonisolated(unsafe)` turn the race checks off for a type or a value, so each must say what keeps it safe; every one here does at its declaration.
+
+### D47. Detached tasks touch no main state
+
+Where: `Tests/AwaazTests/ConcurrencyEscapesTests.swift` (ConcurrencyEscapesTests.detachedInApp)
+
+`Task.detached` in the app target leaves the main actor its code defaults to, so the work must touch no AppKit, SwiftUI or main actor state, and never Accessibility over awaaz's own windows (`hitTests` below).
+
+### D48. Hit tests ask OwnWindows first
+
+Where: `Tests/AwaazTests/ConcurrencyEscapesTests.swift` (ConcurrencyEscapesTests.hitTests)
+
+A hit test at a point, in the app target: each file holding one must also ask `OwnWindows` first, as a hit test over awaaz's own window traps off the main thread.
+
+### D49. CrashSafetyTests guard past crashes
+
+Where: `Tests/AwaazTests/CrashSafetyTests.swift` (CrashSafetyTests)
+
+The crashes awaaz had, each kept from coming back, and how the next one is told.
+
+### D50. Crash report fixture shape
+
+Where: `Tests/AwaazTests/CrashSafetyTests.swift` (report)
+
+The real report's shape, cut down: its header line, then the body with the crashed thread's frames and the images they are in.
+
+### D51. Crash report frames matched to own executable
+
+Where: `Tests/AwaazTests/CrashSafetyTests.swift` (CrashSafetyTests.aReportWithNoFrameOfTheAppsSaysOnlyTheSignal)
+
+Awaaz Dev's report names its own executable; another's frames are never taken for it.
+
+### D52. Watchdog time and pauses held by test
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (StepTime)
+
+The watchdog's uptime and pause, both in the test's hands: the uptime moves only when the test moves it, and each pause holds the watchdog's thread until the test lets one check through.
+
+### D53. Negative wake means never slept
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (woke)
+
+The uptime the Mac last woke at, below zero when it has not slept.
+
+### D54. Silence across a wake is sleep
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (HangWatchdogTests.aSilenceAcrossAWakeWaitsAgainFromTheWake)
+
+A silence the Mac woke inside is the sleep, not a freeze; a queue still blocked once the limit has passed again after the wake triggers the restart.
+
+### D55. Wake excused only inside silence once
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (HangWatchdogTests.aWakeIsExcusedOnlyInsideTheSilenceAndOnce)
+
+A wake is excused only when it falls inside the silence, a second either way, and only once.
+
+### D56. Kernel wake time is in the past
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (theLastWakeIsInThePast)
+
+The kernel's wake time reads as a time in the past, on a Mac that has slept.
+
+### D57. Late answer is no silence
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (HangWatchdogTests.anAnswerAfterTheClockReadingIsNoSilence)
+
+An answer later than the check's clock reading counts as no silence; it once trapped on an unsigned subtraction and crashed the app (2026-10-22).
+
+### D58. Watchdog quieter report cadence
+
+Where: `Tests/AwaazTests/HangWatchdogTests.swift` (WatchdogReportTests)
+
+The watchdog's quieter reports: a hitch line at most every few seconds, the footprint in the log once an hour, and a leak reported once in six hours.
+
+### D59. Crash reports grouped by cause
+
+Where: `script/crashes.sh` (script/crashes.sh)
+
+Groups the crash reports macOS wrote for Awaaz and Awaaz Dev by cause: the exception and the first frames of the app's own on the crashed thread. Each cause is one line with how often it crashed, when first and last, and in which builds, so a crash that keeps coming back reads as one problem, not twenty reports (2026-10-28: 21 reports in a week, of five causes). With --new it says only causes it has not seen before, posts a notification for them and remembers them: for a daily run. Without it nothing is remembered. The causes seen are kept in ~/Library/Logs/Awaaz/crash-causes.txt. Usage: script/crashes.sh [--days \<n>] [--new]   (7 days by default)
+
+### D60. Daily crash digest agent
+
+Where: `script/install-crash-digest.sh` (script/install-crash-digest.sh)
+
+Installs a launchd agent that runs script/crashes.sh --new every morning at 9: a crash cause not seen before posts a notification, so a crash that comes back is noticed the day it does. Run again after moving the checkout. `--remove` uninstalls it.

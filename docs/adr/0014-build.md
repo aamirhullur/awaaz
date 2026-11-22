@@ -1,0 +1,589 @@
+# ADR 0014: Build and release
+
+Status: accepted.
+
+Context: Scripts, CI, signing, models on disk and release. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0014 Dn`, where the comment was.
+
+## Decisions
+
+### D1. CI runs by hand while repo private
+
+Where: `.github/workflows/ci.yml` (ci.yml build job)
+
+Free and unlimited once the repo is public. A private repo pays ten times the Linux rate for macOS minutes, so until then only a run started by hand goes.
+
+### D2. CI needs Xcode 27 on macOS 27
+
+Where: `.github/workflows/ci.yml` (ci.yml runs-on)
+
+Xcode 27 on macOS 27: the package needs both to build and run.
+
+### D3. CI restores main's build and test record
+
+Where: `.github/workflows/ci.yml` (ci.yml Restore build step)
+
+The last build of main, and verify.py's record of which test targets passed on which inputs: a PR compiles only what it changed and runs only the targets it touched. v2: a build saved before script/restore-mtimes.py kept its manifest must never restore.
+
+### D4. Only main and manual runs save cache
+
+Where: `.github/workflows/ci.yml` (ci.yml Save build step)
+
+Only main and runs started by hand save, so PR builds never crowd main's out of the repo's 10 GB cache.
+
+### D5. Thread Sanitizer nightly, not per PR
+
+Where: `.github/workflows/sanitizers.yml` (sanitizers.yml)
+
+Thread Sanitizer over main once a night, and by hand. It needs a build of its own and runs the suite 5 to 15 times slower, so it stays off each PR; Swift 6 already refuses most data races at compile time. script/release.sh runs it, and Address Sanitizer, before anything ships. A night with nothing new costs little: verify.py runs only targets whose inputs changed.
+
+### D6. Visibility gate asks GitHub on Linux
+
+Where: `.github/workflows/sanitizers.yml` (sanitizers.yml gate job)
+
+A scheduled event may carry no repository in its payload, so the visibility is asked for, on Linux, where a minute costs a tenth of a macOS one. While the repo is private this is the one automatic run: about a Linux minute a night, inside the included minutes.
+
+### D7. Approachable concurrency features listed one by one
+
+Where: `Package.swift` (concurrency settings)
+
+The individual upcoming features behind Xcode's SWIFT_APPROACHABLE_CONCURRENCY setting that are not already on in Swift 6 language mode, plus MemberImportVisibility.
+
+### D8. Silence GRDB incomplete umbrella warning
+
+Where: `Package.swift` (grdbQuiet)
+
+The prebuilt GRDB framework's umbrella header omits sqlite3.h, which clang reports once per target that loads the module. Silence that one third-party diagnostic so builds stay clean.
+
+### D9. English model location precedence
+
+Where: `Sources/Awaaz/App/EnglishModels.swift` (EnglishModels)
+
+Where this build's English model is, and where a download puts it. The bundle's copy wins; else the one downloaded into the data folder's models folder; else, in a build made to download it (script/build.sh with AWAAZ_BUNDLE_MODELS=0), the app downloads it and Apple's recognizer hears English until it is ready.
+
+### D10. Downloads key set by build.sh
+
+Where: `Sources/Awaaz/App/EnglishModels.swift` (EnglishModels.downloadsKey)
+
+The Info.plist key script/build.sh sets in a build that downloads the model.
+
+### D11. No-models build uses Apple's recognizer
+
+Where: `Sources/Awaaz/App/EnglishModels.swift` (EnglishModels.downloads)
+
+Whether this build gets its English model by download rather than in the bundle. A build made with AWAAZ_NO_MODELS=1 does neither, and Apple's recognizer hears every take.
+
+### D12. Models stored in data folder, not Caches
+
+Where: `Sources/Awaaz/App/EnglishModels.swift` (EnglishModels.folder)
+
+The models folder in the flavor's data folder, never Caches, which macOS purges; an E2E run's lives in its throwaway folder.
+
+### D13. Provisioning profile found by path
+
+Where: `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.hasProvisioningProfile)
+
+Whether the bundle embeds the provisioning profile that grants the keychain access group. build.sh puts it in Contents/, beside Resources/, which is why this is a path check.
+
+### D14. Prewarm compiles models before the app opens
+
+Where: `Sources/Awaaz/Tools/Prewarm.swift` (Prewarm)
+
+`--prewarm`: loads the English models as a launch does and quits, so the Neural Engine compiles a new model before the app opens rather than on the first takes after it. The build scripts run it from the installed bundle (script/run.sh, script/release.sh); the same bundle id means the same settled model folder and the same compile cache the app reads. Prints how long each load took; exit 0 when the streaming models are ready.
+
+### D15. Model download part file survives quits
+
+Where: `Sources/AwaazParakeet/Download/ModelArchive.swift` (ModelArchive.partName)
+
+The download in progress, kept across launches so a quit resumes where it stopped.
+
+### D16. Retired model entries naming
+
+Where: `Sources/AwaazParakeet/Download/ModelArchive.swift` (isRetired)
+
+Whether `entry`, a name in the models folder, is this model's under another pin, or a part or staging folder left by one: the model's name, a hyphen, then a digest prefix.
+
+### D17. Archive marker written last in an unpacked model
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.markerName)
+
+The file inside an unpacked model that names the archive it came from, written last.
+
+### D18. Damaged archive refetched from zero
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
+
+A resume that stitched the wrong bytes, or a bad copy on the server: dropped, and fetched once more from zero.
+
+### D19. Never write more than the pinned size
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.fetch)
+
+More than the pin is never written: a server that keeps sending would fill the disk. Leaving the loop ends the stream, which cancels the transfer.
+
+### D20. Download progress steps once per percent
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.fetch)
+
+A step per percent: a 600 MB archive arrives in tens of thousands of pieces.
+
+### D21. Model install unpacks beside then moves
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.install)
+
+Unpacks the verified archive beside its final folder, marks it as this archive's and moves it into place, then drops the archive and every older model's leftovers.
+
+### D22. PinnedModel is generated by package-model.sh
+
+Where: `Sources/AwaazParakeet/Download/PinnedModel.swift` (PinnedModel)
+
+Written by script/package-model.sh from the archive it packed; run it again rather than editing this by hand.
+
+### D23. Transfer stream contract
+
+Where: `Sources/AwaazParakeet/Download/Transfer.swift` (Transfer)
+
+One HTTP or file transfer as a stream of what arrives: the response's status and the start of the range it carries, then the body in the pieces URLSession hands over. The stream ends with the transfer, throwing its error; ending the stream early cancels the transfer.
+
+### D24. Response status nil for file URLs
+
+Where: `Sources/AwaazParakeet/Download/Transfer.swift` (response)
+
+The status, nil for a source that is not HTTP (file://), and the first byte of a 206's Content-Range.
+
+### D25. Relay holds only the continuation
+
+Where: `Sources/AwaazParakeet/Download/Transfer.swift` (Relay)
+
+The session's delegate, handing each callback to the stream; it holds nothing else.
+
+### D26. Bundled models settle outside the app bundle
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome)
+
+Keeps the bundled models in one folder outside the app bundle, which a new build leaves alone unless the models themselves changed, so CoreML compiles them once per model rather than once per build. CoreML keys what it compiles to the model files themselves, and every build copies fresh ones into the bundle: each install then spent about a minute of full CPU and Neural Engine compiling on its first load, and the compile cache grew by tens of MB each time (203 entries, 774 MB on 2026-10-02).
+
+### D27. Settled models live in per-app Caches
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.home(for:))
+
+The folder `bundled` settles into: Caches/\<bundle id>/Models/\<model>, so Awaaz and Awaaz Dev each keep their own and the system may purge it, costing one copy and one compile.
+
+### D28. Concurrent settles use private staging folders
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:))
+
+The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Two processes may settle the same folder at once (script/run.sh prewarms the models in one process and the app loads them in the next; a crash relaunch overlaps the old process): each clones into a staging folder of its own, and the one that finds the home already settled by the other keeps it and drops its clone.
+
+### D29. Downloaded models are not settled
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:))
+
+A downloaded model already sits outside the bundle, in a folder no build replaces.
+
+### D30. Settle by APFS clone
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:into:))
+
+A clone on APFS: no extra disk, and done in milliseconds.
+
+### D31. Remove settled copies of retired models
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.removeRetired(beside:keeping:))
+
+Drops the settled copies, fingerprints and staging folders beside `home` of models the bundle in `bundledModels` no longer carries: a model a newer build stopped shipping stayed in Caches for good, its blocks no longer shared with any bundle (461 MB of an old engine on 2026-10-28).
+
+### D32. Match model files by name prefix and dot
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.removeRetired(beside:keeping:))
+
+"name", "name.fingerprint" and "name.partial-\<pid>" all belong to model "name", and a name may hold dots of its own ("parakeet-unified-en-0.6b").
+
+### D33. Remove staging left by dead process
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (removeStaleStaging)
+
+Drops the staging folders a process that died mid-settle left beside `home`.
+
+### D34. Fingerprint by size and sampled bytes
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.fingerprint(of:))
+
+Every file under `directory` as its relative path, size and a digest of its first and last `sampleBytes`, one per line, sorted. The sample catches a model converted again to the same size, which a size alone let through; hashing whole files would read 600 MB at every launch.
+
+### D35. Download resumes after a quit
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (aPartLeftByAQuitIsResumed)
+
+A quit mid-download leaves the part file; the next launch's download asks for the rest.
+
+### D36. Damaged part not resumed
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests)
+
+From zero: the damaged bytes were dropped, not resumed from.
+
+### D37. Download cut off at pinned size
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.aBodyLongerThanThePinIsCutOff)
+
+A server that sends more than the pinned size is cut off at it, never filling the disk.
+
+### D38. Dropping connection resumes then fails
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.aConnectionThatKeepsDroppingFailsAsInterrupted)
+
+A connection that keeps dropping is resumed a few times, then the download fails with the bytes so far kept for the next try.
+
+### D39. Model rebuild leaves settled files alone
+
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.aRebuildWithTheSameModelsLeavesTheSettledFilesAlone)
+
+The point of the home: a rebuild that copies the same models leaves the settled files untouched, so CoreML's compiled programs for them still apply.
+
+### D40. Same-size changed model replaces copy
+
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.changedBytesOfTheSameSizeReplaceTheSettledCopy)
+
+A model converted again to the same size, as a requantized encoder is, must replace the settled copy too: a size alone let it through, and the app loaded the old weights.
+
+### D41. Fingerprint samples first and last 64 KB
+
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.theFingerprintSamplesBothEndsOfABigFile)
+
+The bytes sampled are the first and last 64 KB: a change in the middle of a big weights file is not seen, by design, and a change at either end is.
+
+### D42. Stale staging folder cleared on settle
+
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aStaleStagingFolderIsClearedAndTheModelsStillSettle)
+
+A process that died mid-settle leaves a staging folder behind; the next settle clears it and still lands the models.
+
+### D43. Dropped models removed on settle
+
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aModelTheBundleNoLongerShipsIsRemoved)
+
+A model a newer build stopped shipping leaves its settled copy and fingerprint behind; the next settle removes them and keeps every model the bundle still carries.
+
+### D44. Build flavors and signing identity
+
+Where: `script/build.sh` (script/build.sh header)
+
+Builds Awaaz, in release unless AWAAZ_CONFIG names another configuration, assembles it in dist/ and signs it with the Apple Development identity from the keychain so Microphone and Accessibility grants survive rebuilds. AWAAZ_FLAVOR picks the app: dev (the default) builds dist/Awaaz Dev.app, com.razah.awaaz.dev, with its own grants, settings and data; prod builds dist/Awaaz.app, com.razah.awaaz, which only script/release.sh asks for and then installs in /Applications; e2e builds Awaaz E2E.app, com.razah.awaaz.e2e.dev, a Dev build under its own id that only runs with --e2e \<folder>, for script/e2e.sh. AWAAZ_DIST_DIR puts the app in another folder than dist/, and AWAAZ_SCRATCH_PATH gives swift build its own scratch path.
+
+### D45. Relaunch helper lives in Contents/Helpers
+
+Where: `script/build.sh` (script/build.sh HELPER)
+
+The crash relaunch helper, in Contents/Helpers; the app starts it at launch.
+
+### D46. English model bundled by default
+
+Where: `script/build.sh` (script/build.sh models section)
+
+Parakeet Unified, the engine for English in both apps, put once into the model folder on this Mac and copied into the bundle below: the published decoder, joint and vocabulary, and the shared encoder (script/unified-shared.sh). Every other language is Apple's. AWAAZ_BUNDLE_MODELS=0 leaves the model out for an app of about 30 MB that downloads it once, during onboarding, from the release archive script/package-model.sh pinned; 1, the default, bundles it and the app never downloads. AWAAZ_NO_MODELS=1 skips it for a quick build that neither bundles nor downloads: Apple's recognizer hears every take.
+
+### D47. Sanitizer builds for memory bugs
+
+Where: `script/build.sh` (script/build.sh AWAAZ_SANITIZE)
+
+AWAAZ_SANITIZE=address (or thread) builds Dev with that sanitizer, to catch a memory bug where it happens rather than where it crashes; script/run.sh sends the sanitizer's report to ~/Library/Logs/awaaz-dev-sanitizer.
+
+### D48. Sanitizer runtime ships in Frameworks
+
+Where: `script/build.sh` (script/build.sh sanitizer runtime copy)
+
+A sanitizer build links the sanitizer's runtime from the toolchain; it ships in Frameworks like the rest, since the absolute paths are dropped below.
+
+### D49. Drop absolute rpaths from binaries
+
+Where: `script/build.sh` (script/build.sh rpath loop)
+
+Drop the absolute rpaths SwiftPM baked in (they point into .build and would let the app load an unsigned copy under library validation) and resolve through the bundle instead. The helper too: a sanitizer build links the runtime into it as well.
+
+### D50. Strip frameworks to what runs
+
+Where: `script/build.sh` (script/build.sh framework thinning)
+
+Only what runs goes in the bundle. A prebuilt framework ships for Intel as well and with what only a compiler reads (headers, module interfaces, docs): GRDB was 24 MB, 4 of them used. The executables lose their debug info but keep their function names, from which a crash report names its cause (CrashNotice, script/crashes.sh); stripping those as well saved 11 MB more.
+
+### D51. Build stamps its commit
+
+Where: `script/build.sh` (script/build.sh AwaazCommit)
+
+The commit the build came from, marked dirty when the tree had changes, so the installed app can always be traced back.
+
+### D52. Download flag only for unbundled builds
+
+Where: `script/build.sh` (script/build.sh AwaazDownloadsModels)
+
+Tells the app its English model comes by download (ModelLocation), so a build made without models at all never starts one.
+
+### D53. Each flavor has its own icon
+
+Where: `script/build.sh` (script/build.sh icon copy)
+
+Each app has its own icon (Awaaz Dev.icns, Awaaz E2E.icns), so neither passes for Awaaz in the Dock or Finder.
+
+### D54. Secure Enclave key custody by default
+
+Where: `script/build.sh` (script/build.sh entitlements)
+
+Key custody defaults to the Secure Enclave, which needs no profile. AWAAZ_KEYCHAIN=1 opts in to keychain custody; its access group entitlement only signs when a provisioning profile grants it.
+
+### D55. Only E2E app allows task_for_pid
+
+Where: `script/build.sh` (script/build.sh E2E entitlements)
+
+The E2E app, and only it, lets a debugger or `leaks` attach, for the E2E leak check: the hardened runtime refuses task_for_pid otherwise, even to its own user.
+
+### D56. Session start reports provable checks
+
+Where: `script/can-verify.sh` (script/can-verify.sh)
+
+Says which of Awaaz's checks this machine can run, so a session knows what it can prove before it changes anything. The session start hook in .claude/settings.json runs it. Awaaz builds only on macOS 27 on Apple Silicon with Xcode 27; a cloud or Linux session can edit but prove nothing.
+
+### D57. Read crash reports with python -I
+
+Where: `script/crashes.sh` (script/crashes.sh python call)
+
+-I: the reports are data, read with no module from the working folder.
+
+### D58. Dev sync is one way
+
+Where: `script/dev-sync.sh` (script/dev-sync.sh)
+
+Copies Awaaz's dictionary, replacements and snippets into Awaaz Dev, adding and updating, and deleting only the rules for pairs Awaaz never learns. Dev's own rules never go to Awaaz, and history is never copied: each app keeps its own takes.
+
+### D59. Restart Dev after sync
+
+Where: `script/dev-sync.sh` (script/dev-sync.sh restart)
+
+A running Dev read its dictionary at launch; restart it to pick up the import.
+
+### D60. Chmod data folder after mkdir
+
+Where: `script/dictionary-replay.py` (script/dictionary-replay.py DATA.chmod)
+
+mkdir leaves the mode of a folder that already exists as it was.
+
+### D61. Replay builds one product in background
+
+Where: `script/dictionary-replay.py` (script/dictionary-replay.py swift build)
+
+Only this product and the two modules it needs, at background priority, so the build stays off the cores the person is using: `swift test` would build the whole package with every dependency, whatever its filter (a fresh worktree took the machine for 6 minutes).
+
+### D62. Models fetched once into Application Support
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh)
+
+Fetches Parakeet Unified's published CoreML files once into the model folder so build.sh can bundle them; a bundled app never downloads them, and a build made with AWAAZ_BUNDLE_MODELS=0 downloads the archive script/package-model.sh pins instead. Idempotent: a complete copy is left alone without touching the network. Copies from a local cache when it holds the same files (the evaluation's), otherwise downloads each file from Hugging Face with curl, and checks every file's size and, for the large ones, the SHA-256 Hugging Face lists for it. The model folder is ~/Library/Application Support/awaaz/models (AWAAZ_MODELS_DIR), which macOS never purges, unlike Caches: one copy on the Mac that every build and the evaluation read, so nothing is downloaded twice. A copy left in the old ~/Library/Caches/awaaz/models moves in on the first run.
+
+### D63. Model manifest written only when complete
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh MANIFEST)
+
+One line per file: path, size and, where Hugging Face lists one, SHA-256, separated by tabs; written only once DEST is complete.
+
+### D64. Hashes checked on a copy before settling
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh hashes_match)
+
+Succeeds when every file in the manifest $2 with a SHA-256 has it in directory $1: run on a copy before it settles, so a corrupt download or a changed cache never reaches a build.
+
+### D65. Longer model list refetches the rest
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh lists_all)
+
+Succeeds when the manifest $1 lists every model and file wanted now, so a longer list than the cached copy was made for fetches the rest.
+
+### D66. Old Caches copy moves by rename
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh)
+
+The old Caches folder's copy moves in, on the same volume a rename: no copy, no download.
+
+### D67. Clone with cp -c on APFS
+
+Where: `script/fetch-models.sh` (script/fetch-models.sh staging copy); `script/unified-shared.sh` (script/unified-shared.sh)
+
+A clone on APFS, so the second copy costs no disk; a plain copy elsewhere.
+
+### D68. Post-commit verifies main tests only
+
+Where: `script/install-hooks.sh` (script/install-hooks.sh)
+
+Installs the post-commit hook that verifies main in the background: each commit on main, in the main checkout, starts script/verify.py tests --background, which runs the tests at background priority and keeps each target's result by content. The sanitizers run nightly in CI (.github/workflows/sanitizers.yml) and in script/release.sh; three builds after every commit kept the Mac busy for 20 minutes and more (2026-11-19). Commits on other branches and in worktrees start nothing. Its log is ~/Library/Logs/Awaaz/verify.log. Safe to run again; it replaces only its own hook.
+
+### D69. One model layout for bundle and archive
+
+Where: `script/model-layout.sh` (script/model-layout.sh)
+
+Lays out Parakeet Unified as the app loads it, for script/build.sh (into the bundle) and script/package-model.sh (into the release archive), so both carry the same files. Sourced, not run: defines UNIFIED and stage_unified.
+
+### D70. Clone with cp -Rc on APFS
+
+Where: `script/model-layout.sh` (script/model-layout.sh stage_unified)
+
+A clone on APFS, so the copy costs no extra disk; a plain copy elsewhere.
+
+### D71. Model archive pinned in source
+
+Where: `script/package-model.sh` (script/package-model.sh)
+
+Packs the English model, the same files script/build.sh bundles, into one Apple Archive for a build that downloads it (AWAAZ_BUNDLE_MODELS=0), and pins the archive's SHA-256, size and release URL in Sources/AwaazParakeet/Download/PinnedModel.swift, which the app compiles in. The archive keeps only paths, modes and data, so the same model packs to the same bytes. script/package-model.sh       writes dist/models/parakeet-unified-en-0.6b.aar and the pin AWAAZ_MODEL_OUT puts the archive in another folder, AWAAZ_MODEL_REPO names the GitHub repo whose release carries it (default: the origin remote's). Commit the pin, then upload the archive with the gh commands printed at the end; the app rejects any other bytes.
+
+### D72. Provisioning profile without Xcode GUI
+
+Where: `script/profile-probe.sh` (script/profile-probe.sh)
+
+Tries to obtain a Mac Development provisioning profile for com.razah.awaaz with the keychain access group entitlement, without the Xcode GUI. Needs the Apple ID for the certificate's team signed in under Xcode, Settings, Accounts. Copies the profile to Resources/embedded.provisionprofile.
+
+### D73. Release is the only way to ship
+
+Where: `script/release.sh` (script/release.sh)
+
+Builds Awaaz (the prod flavor) and installs it as /Applications/Awaaz.app, replacing the running copy. The only way the app you dictate with changes; run it only to ship. History, dictionary, settings and grants carry over: same bundle id, same data folder.
+
+### D74. Nothing ships past tests or sanitizers
+
+Where: `script/release.sh` (script/release.sh check gate)
+
+Nothing ships that fails a test, or that Thread or Address Sanitizer finds a race or a memory error in (2026-10-28: a main actor color resolved off the main thread crashed Awaaz twice). script/verify.py keeps each target's result under a hash of what it reads, and the post-commit hook (script/install-hooks.sh) runs the tests on main in the background, so only what changed since runs here. The sanitized builds run on this Mac only here, so they can take 20 minutes. AWAAZ_SKIP_SANITIZERS=1 skips them for an urgent fix, never the tests.
+
+### D75. Quit Awaaz by exact name
+
+Where: `script/release.sh` (script/release.sh quit step)
+
+Quit Awaaz wherever it runs from and wait for it to go, so the copy below replaces nothing in use. The exact name leaves Awaaz Dev alone.
+
+### D76. One copy of the prod bundle on disk
+
+Where: `script/release.sh` (script/release.sh)
+
+One copy of com.razah.awaaz on disk, so Launch Services and the login item find this one.
+
+### D77. Restored mtimes never repeat
+
+Where: `script/restore-mtimes.py` (script/restore-mtimes.py)
+
+The highest time any run of this cache gave out, kept even for files since deleted, so a clock that repeats or runs behind can never hand out a time a build already saw. Whole seconds, a second apart, in case a tool compares times to the second.
+
+### D78. Only regular files get mtimes
+
+Where: `script/restore-mtimes.py` (script/restore-mtimes.py)
+
+Only regular files: a submodule or link has no content of its own to stamp.
+
+### D79. run.sh never touches installed Awaaz
+
+Where: `script/run.sh` (script/run.sh)
+
+Replaces the running Awaaz Dev with the one in dist/. Never touches Awaaz, the installed app.
+
+### D80. Sanitizer log path has no spaces
+
+Where: `script/run.sh` (script/run.sh LOGS)
+
+A sanitizer build (script/build.sh with AWAAZ_SANITIZE) writes its report here. The sanitizers split their options at spaces, so the path has none.
+
+### D81. Sheet tool built on demand for review scripts
+
+Where: `script/sheet/build.sh` (script/sheet/build.sh)
+
+Compiles the review sheet tool (Sheet.swift from the UI test harness, with main.swift here) into .build/sheet-tool/sheet when either source is newer than it, and prints its path. script/snapshot-review.sh and script/motion-strip.sh call it.
+
+### D82. Team id is the certificate OU
+
+Where: `script/signing.sh` (script/signing.sh)
+
+Sourced by the other scripts. Resolves the Apple Development identity and the team it belongs to. The team id is the certificate's OU; the bracketed id in the certificate name is not it. Override with AWAAZ_SIGN_IDENTITY when more than one identity is installed.
+
+### D83. Verify uses its own build folder
+
+Where: `script/verify.py` (script/verify.py tests scratch)
+
+AWAAZ_SCRATCH_PATH, as script/build.sh reads it, for a worktree's own build folder. Its own build folder by default, so a background run never holds the lock on .build that script/run.sh builds in.
+
+### D84. Sanitizers skip UI and E2E suites
+
+Where: `script/verify.py` (script/verify.py SKIPPED)
+
+The sanitizers see only code that runs on several threads; the UI suite renders on the main thread alone, and E2E drives the real app and runs only from script/e2e.sh.
+
+### D85. AwaazTests hashes all of Sources
+
+Where: `script/verify.py` (script/verify.py EXTRA_TREES)
+
+Inputs a target reads beyond its own tests and the sources it depends on: AwaazTests holds the guards that scan every file under Sources.
+
+### D86. Per bundle time limits
+
+Where: `script/verify.py` (script/verify.py TIME_LIMITS)
+
+How long one bundle may run, in seconds, before it is taken for hung and stopped. The slowest bundle takes about 2 minutes plain and under 2 sanitized; a sanitizer runs 5 to 15 times slower, so its limit is wider. Without one, a test awaiting a sleep its clock never reached held a run for 30 minutes with no line saying which test it was (2026-11-06).
+
+### D87. Sanitizer markers fail the check
+
+Where: `script/verify.py` (script/verify.py MARKERS)
+
+A sanitizer's reports, which fail its check whatever the tests say.
+
+### D88. Print stderr on a failed command
+
+Where: `script/verify.py` (script/verify.py run)
+
+The error itself, which a CalledProcessError leaves out.
+
+### D89. One git ls-tree for all hashes
+
+Where: `script/verify.py` (script/verify.py tree)
+
+One listing of every folder and file, rather than a git call per path.
+
+### D90. Runner itself is in the cache key
+
+Where: `script/verify.py` (script/verify.py digest)
+
+This runner too: what it skips and counts decides what a pass means.
+
+### D91. Name the SDK for xcrun
+
+Where: `script/verify.py` (script/verify.py platform lookup)
+
+The SDK named: the xcode-27 runner image of 2026-11-19 fails the lookup without one.
+
+### D92. Skip the Test run started line
+
+Where: `script/verify.py` (script/verify.py open tests)
+
+"Test run started." opens the whole run, not a test.
+
+### D93. Test filters anchored at start only
+
+Where: `script/verify.py` (script/verify.py shard filters)
+
+Anchored at the start only: the ID a filter is matched against runs on past the name, and no ID is a prefix of another, as each ends in its closing parenthesis.
+
+### D94. A signal ending a run is a crash
+
+Where: `script/verify.py` (script/verify.py result check)
+
+A process a signal ended crashed, which no slow machine excuses, even once its tests have all passed (2026-10-28: under TSan, which waits a second at exit, a store a test left open closed after SQLCipher's exit teardown and crashed every run, taken for a pass).
+
+### D95. A run counts only if tests ran
+
+Where: `script/verify.py` (script/verify.py result check)
+
+A run counts only once its tests ran: a bundle that could not start reports no race and must never pass for it (2026-10-28: TSan bundles started without their runtime ran nothing and were taken for clean).
+
+### D96. Background verify runs throttled
+
+Where: `script/verify.py` (script/verify.py background run)
+
+Background priority: throttled CPU and disk, so it never competes with dictation.
+
+### D97. Toolchain read from version.plist
+
+Where: `script/verify.py` (script/verify.py toolchain)
+
+The toolchain is the Xcode in use and its build, read from a file rather than by running the compiler, which costs seconds.
