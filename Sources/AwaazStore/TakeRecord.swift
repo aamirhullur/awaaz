@@ -1,12 +1,8 @@
 import AwaazCore
 import Foundation
 
-/// One saved take: what was said, what was inserted, where it went, which microphone heard it,
-/// and where its audio is.
-///
-/// Encodes `mode` as `{"kind": "dictate" | "raw" | "rewrite", "selection": ...}` so exports
-/// stay readable whatever shape TakeMode takes in Swift, and `levels` as base64 so a long take
-/// does not become hundreds of numbers.
+// ADR 0007 D90
+/// One saved take: what was said, what was inserted, where it went, which microphone heard it, and where its audio is.
 public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     public var id: UUID
     /// When the hotkey went down.
@@ -15,10 +11,8 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     public var durationMs: Int
     /// The transcript the writer received, before shaping and writing.
     public var rawText: String
-    /// The live transcript when another pass replaced it: Parakeet v3's final pass until
-    /// 2026-10-19, and from 2026-10-26 Unified's whole-take pass, whose text is `rawText` while
-    /// the preview showed this (with the dictionary put back). Nil when the two agree or on
-    /// takes saved between those dates.
+    // ADR 0007 D89
+    /// The live transcript when another pass replaced it; nil when the two agree.
     public var liveText: String?
     /// The text that was inserted, or left on the clipboard.
     public var finalText: String
@@ -29,23 +23,19 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     /// The sealed audio's path relative to the store, `takes/<id>.m4a.enc`; nil without audio.
     public var audioPath: String?
     public var receipt: Receipt?
-    /// The level trace: one byte per 80 ms of audio, the drawn point's height as a fraction of
-    /// the slot times 255. Empty for takes saved before levels were kept.
+    // ADR 0007 D88
+    /// The level trace: one byte per 80 ms of audio; empty for takes saved before levels were kept.
     public var levels: [UInt8]
-    /// The microphone the take was heard on, by the name System Settings shows; nil for takes
-    /// saved before the microphone was kept.
+    /// The microphone the take was heard on, by the name System Settings shows; nil for takes saved before the microphone was kept.
     public var microphone: String?
-    /// How that microphone was connected: `builtIn`, `usb`, `bluetooth`, `continuity`,
-    /// `virtual` or `other`, the transport kinds AwaazAudio names.
+    /// How that microphone was connected: `builtIn`, `usb`, `bluetooth`, `continuity`, `virtual` or `other`, as AwaazAudio names them.
     public var microphoneTransport: String?
-    /// The milliseconds at the start of a Bluetooth take that the Mac's own microphone carried
-    /// while the headset switched to its call profile; nil when no bridge ran.
+    // ADR 0003 D182
+    /// The milliseconds at the start of a Bluetooth take that the Mac's own microphone carried; nil when no bridge ran.
     public var bridgedMs: Int?
-    /// What the dictionary changed as the take was shaped, each with where it sits in the shaped
-    /// text; empty when it changed nothing, and for takes saved before the changes were kept.
+    /// What the dictionary changed as the take was shaped, with where each sits; empty when nothing changed or for older takes.
     public var dictionaryChanges: [DictionaryChange]
-    /// How the take found its field when nothing had focus at release; nil for a paste into the
-    /// focused field, a take that never landed, and takes saved before landing was kept.
+    /// How the take found its field when nothing had focus at release; nil for a focused paste, a take that never landed, or an older take.
     public var landing: Landing?
 
     /// Creates a record; `save` fills `audioPath` when audio is given.

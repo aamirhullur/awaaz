@@ -4,11 +4,8 @@ import Foundation
 import Synchronization
 import os
 
-/// Watches each paste's region in the field it landed in until the person is done with it, then
-/// reports what the region became. Everything runs on its own thread and run loop, like the
-/// hotkey tap: one Accessibility call can block for 0.2 s and the main thread never makes one.
-/// Calls from the app only queue a command and return. A watch per paste: a message dictated in
-/// several takes has one for each take in its element, and they end together when it is sent.
+// ADR 0005 D230
+/// Watches each paste's region in the field it landed in until the person is done with it, then reports what it became.
 public final class FieldWatcher: OwnWriteObserving, Sendable {
     private enum Command: Sendable {
         case watch(Receipt, take: UUID, at: Double)
@@ -65,9 +62,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
     private let onResult: @MainActor @Sendable (FieldWatchResult) -> Void
     private let workspaceObservers = Mutex<[any NSObjectProtocol]>([])
 
-    /// The production watcher: the Accessibility API, the session's input state, and the
-    /// workspace's sleep, lock and quit notifications. `onResult` gets each result on the main
-    /// actor.
+    /// The production watcher; onResult gets each result on the main actor.
     public convenience init(onResult: @escaping @MainActor @Sendable (FieldWatchResult) -> Void) {
         self.init(
             system: { AccessibilityWatchSystem() }, clock: SystemInputClock(),
@@ -90,22 +85,20 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         thread.start()
     }
 
-    /// Starts watching the paste `receipt` records; call right after the paste, from any thread.
-    /// The element focused now is held, read back once the paste shows, and watched only if the
-    /// text is found where it should be.
+    // ADR 0005 D229
+    /// Starts watching the paste receipt records; call right after the paste, from any thread.
     public func watch(_ receipt: Receipt, take: UUID) {
         send(.watch(receipt, take: take, at: clock.now))
     }
 
-    /// The next take's hotkey went down: before that take's paste lands, the watches in the
-    /// focused element read their regions once more and go on, and every other watch ends with
-    /// what its region holds now.
+    // ADR 0005 D228
+    /// The next take's hotkey went down: watches in the focused element re-read and go on, every other watch ends.
     public func takeWillStart() {
         send(.takeWillStart)
     }
 
-    /// Awaaz is about to write into `pid`'s focused element: a paste, a rewrite over a selection,
-    /// Undo Last Take or Put back. The paster and the undoer call it when given the watcher.
+    // ADR 0005 D227
+    /// Awaaz is about to write into pid's focused element: a paste, a rewrite, Undo Last Take or Put back.
     public func awaazWillWrite(pid: pid_t?) {
         send(.ownWrite(pid, at: clock.now))
     }

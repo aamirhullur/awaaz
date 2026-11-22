@@ -1,8 +1,7 @@
 import Foundation
 
-/// A heard and written pair that learning from fixes never turns into a rule again: the person
-/// removed the learned rule on the Dictionary page, or undid it twice. A replacement they add by
-/// hand for the same pair clears it. Both sides are stored as `Replacement.key` gives them.
+// ADR 0009 D171
+/// A heard and written pair that learning from fixes never turns into a rule again: the person removed the learned rule, or undid it twice.
 public struct NeverLearnPair: Sendable, Hashable, Codable {
     /// The heard side, normalised.
     public var heard: String
@@ -22,9 +21,8 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
         self.at = at
     }
 
-    /// Whether a candidate rule from `heard` to `written` is this pair, as the change alone: a
-    /// pair undone as the phrase "squash march" to "squash merge" is also "please march" to
-    /// "please merge", and a pair kept as the change is also the change in any phrase.
+    // ADR 0009 D170
+    /// Whether a candidate rule from `heard` to `written` is this pair, as the change alone.
     public func matches(heard: String, written: String) -> Bool {
         let pair = Self.change(self.heard, self.written)
         let candidate = Self.change(Replacement.key(heard), Replacement.key(written))
@@ -55,8 +53,8 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
         case at
     }
 
-    /// Decodes a pair; a missing or unknown reason reads as `removed`, so a file from a newer
-    /// build still imports.
+    // ADR 0007 D77
+    /// Decodes a pair; a missing or unknown reason reads as `removed`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(

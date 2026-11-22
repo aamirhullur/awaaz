@@ -2,8 +2,8 @@ import CoreAudio
 
 /// An input device as the CoreAudio HAL reports it.
 public struct AudioDevice: Sendable, Equatable, Hashable, Identifiable {
-    /// How the device is connected, from the HAL's transport type. The raw value is what a
-    /// stored take keeps.
+    // ADR 0003 D158
+    /// How the device is connected, from the HAL's transport type.
     public enum Transport: String, Sendable, Equatable, Hashable {
         case builtIn
         case usb

@@ -18,8 +18,8 @@ public enum RecognitionError: Error, Sendable, Equatable, CustomStringConvertibl
     case fileUnreadable(URL, String)
     /// The asset download or install failed.
     case installFailed(Locale, String)
-    /// The engine's models are still loading or compiling; a take started now would wait for
-    /// them, so it is refused instead and the next press tries again.
+    // ADR 0002 D173
+    /// The engine's models are still loading or compiling, so the take is refused and the next press tries again.
     case modelsPreparing
 
     public var description: String {

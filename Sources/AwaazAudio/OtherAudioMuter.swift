@@ -3,23 +3,15 @@ import Foundation
 import Synchronization
 import os
 
-/// Silences what other apps play while a take records, so a video on the speakers is not heard
-/// as dictation.
-///
-/// The speaker bleed bench (2026-10-26) found nothing else holds up: a Twitch stream
-/// at 69% volume reached the MacBook mic as loud as the voice and the take typed the stream (164%
-/// WER over 31 real takes); WebRTC's echo canceller removed the stream but deleted most of the
-/// voice with it (69%); muting kept the voice (12%, 7.7% with no video) and typed no word of
-/// the stream, live and on the bench.
+// ADR 0003 D176
+/// Silences what other apps play while a take records, so a video on the speakers is not heard as dictation.
 public protocol OtherAudioMuting: Sendable {
-    /// Mutes the other apps' audio when the speakers are playing some, and says whether it did;
-    /// the apps in `exceptions` (main bundle ids) keep playing. Returns at once: the mute itself
-    /// takes hold about 100 ms later. Every true needs one `unmute`.
+    // ADR 0003 D175
+    /// Mutes the other apps' audio when the speakers are playing some, and says whether it did; the apps in `exceptions` keep playing.
     func muteIfAudible(sparing exceptions: Set<String>) -> Bool
     /// Ends one `muteIfAudible` that returned true; the audio comes back once none is left.
     func unmute()
-    /// Asks for the system audio recording grant now, without muting, so its prompt comes when
-    /// the person turns the feature on and not in the middle of a take.
+    /// Asks for the system audio recording grant now, without muting, so its prompt comes when the person turns the feature on.
     func prepare()
 }
 
@@ -27,8 +19,8 @@ public protocol OtherAudioMuting: Sendable {
 public enum OutputRoute: Equatable, Sendable {
     /// The built-in speakers, or a display, TV or AirPlay speaker: the room hears it.
     case speakers
-    /// Headphones, a Bluetooth or USB device, or a virtual one: assumed not to reach the mic,
-    /// since AirPods and USB headsets are the common case and a wrong mute is worse than a miss.
+    // ADR 0003 D174
+    /// Headphones, a Bluetooth or USB device, or a virtual one: assumed not to reach the mic.
     case headphones
 }
 
@@ -37,9 +29,7 @@ public struct AudioProcess: Equatable, Sendable {
     public let object: AudioObjectID
     public let pid: pid_t
     public let bundleID: String
-    /// The bundle id of the app the process runs from, its own for an app and the enclosing
-    /// app's for a helper (Chrome's renderers, an Electron app's helpers); empty when it runs
-    /// from no app bundle.
+    /// The bundle id of the app the process runs from, its own for an app and the enclosing app's for a helper; empty outside an app.
     public let app: String
     public let isPlaying: Bool
 
@@ -53,10 +43,8 @@ public struct AudioProcess: Equatable, Sendable {
         self.isPlaying = isPlaying
     }
 
-    /// Whether the person's exception for the app `bundleID` covers this process: through the
-    /// app it runs from, or its own id, exactly or as that id's child ("id.helper"). Safari
-    /// plays through WebKit's shared GPU process, which runs from no app, so Safari's
-    /// exception covers it (and with it any other app's web views).
+    // ADR 0003 D173
+    /// Whether the person's exception for the app `bundleID` covers this process: through the app it runs from, its own id or a child id.
     public func belongs(to bundleID: String) -> Bool {
         guard !bundleID.isEmpty else { return false }
         return app == bundleID || self.bundleID == bundleID
@@ -85,14 +73,12 @@ public enum MuteDecision: Equatable, Sendable {
         case nothingPlaying
     }
 
-    /// Never muted and never listed: VoiceOver and spoken content, which a person may be
-    /// relying on to dictate. Apple's own services, matched as prefixes.
+    /// Never muted and never listed: VoiceOver and spoken content, which a person may be relying on to dictate.
     public static let spared = [
         "com.apple.VoiceOver", "com.apple.speech", "com.apple.accessibility",
     ]
 
-    /// Mute when the room can hear the output and something other than awaaz, the spared
-    /// services and the person's `exceptions` is playing; those are left out of the tap.
+    /// Mute when the room can hear the output and something other than awaaz, the spared services and the person's `exceptions` is playing.
     public static func decide(
         route: OutputRoute, processes: [AudioProcess], ownPID: pid_t, exceptions: Set<String>
     ) -> MuteDecision {
@@ -109,11 +95,8 @@ public enum MuteDecision: Equatable, Sendable {
     }
 }
 
+// ADR 0003 D172
 /// `OtherAudioMuting` through a Core Audio process tap whose mute behavior silences what it taps.
-/// A tap only mutes while something reads it (a tap alone left a test tone at full level), so
-/// each mute also makes a private aggregate device on the tap with an IO proc that reads and
-/// drops it. Made in 78 ms, lets go in 9 ms (bleedrec, 2026-10-26). The tap belongs to this
-/// process, so a crash or quit brings the audio back.
 public final class OtherAudioMuter: OtherAudioMuting {
     private struct Active {
         var tap = AudioObjectID(kAudioObjectUnknown)
@@ -133,9 +116,8 @@ public final class OtherAudioMuter: OtherAudioMuting {
 
     public init() {}
 
-    /// Decides at the press from two quick reads, the output's route and whether anything
-    /// is using it (about 1 ms), and leaves the per-process scan to the queue: asking the HAL
-    /// about every process took 40 to 220 ms, too long on the main actor at a press.
+    // ADR 0003 D171
+    /// Decides at the press from two quick reads, the output's route and whether anything is using it; the per-process scan is left to the queue.
     public func muteIfAudible(sparing exceptions: Set<String>) -> Bool {
         let route = Self.route()
         guard route == .speakers, Self.outputInUse() else {

@@ -1,7 +1,6 @@
 import Foundation
 
-/// Where the English model comes from in this build: the bundle's copy wins, then the one
-/// downloaded into the app's data folder, else it is missing and the app downloads it.
+/// Where the English model comes from: the bundle's copy, then the downloaded one, else missing and downloaded.
 public enum ModelLocation: Equatable, Sendable {
     /// Carried in the app bundle; nothing is ever downloaded.
     case bundled(URL)
@@ -29,8 +28,7 @@ public enum ModelLocation: Equatable, Sendable {
         return .missing
     }
 
-    /// The bundle's copy of the model named `name`, in Resources/Models, nil in a build
-    /// without it.
+    /// The bundle's copy of the model named name, in Resources/Models, nil in a build without it.
     public static func bundledDirectory(
         named name: String = UnifiedRecognizer.folderName, in bundle: Bundle = .main
     ) -> URL? {

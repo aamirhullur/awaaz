@@ -3,8 +3,7 @@ import GRDB
 import os
 
 extension TakeStore {
-    /// How many takes started before `date`, leaving out `kept`: what `deleteTakes(startedBefore:
-    /// keeping:)` would remove now, for the question asked before it runs.
+    /// How many takes started before `date`, leaving out `kept`: what `deleteTakes(startedBefore:keeping:)` would remove now.
     public func countTakes(startedBefore date: Date, keeping kept: UUID? = nil) throws -> Int {
         try queue.read { db in
             try Int.fetchOne(
@@ -14,11 +13,8 @@ extension TakeStore {
         }
     }
 
-    /// Removes every take that started before `date` but `kept`, with what fixes to them did and
-    /// their sealed audio, as Keep takes for does. Fix outcomes left by takes already gone and
-    /// noted before `date` go too, since they hold the pasted and typed text. The dictionary,
-    /// the replacements learned from these takes, the pending fixes and the profiles stay.
-    /// Returns how many takes it removed.
+    // ADR 0007 D96
+    /// Removes every take that started before `date` but `kept`, with its fix outcomes and sealed audio, and returns how many it removed.
     @discardableResult
     public func deleteTakes(startedBefore date: Date, keeping kept: UUID? = nil) throws -> Int {
         let cutoff = date.timeIntervalSinceReferenceDate
@@ -53,8 +49,8 @@ extension TakeStore {
         return audioPaths.count
     }
 
-    /// When the oldest stored take started, nil with none: the next moment Keep takes for has
-    /// anything to remove is this plus its window.
+    // ADR 0007 D95
+    /// When the oldest stored take started, nil with none.
     public func oldestTakeStart() throws -> Date? {
         try queue.read { db in
             try Double.fetchOne(db, sql: "SELECT MIN(startedAt) FROM takes")

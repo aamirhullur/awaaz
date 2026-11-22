@@ -1,8 +1,7 @@
 import CoreGraphics
 
-/// A key press to synthesize: a virtual key code and the modifiers held with it. A letter
-/// shortcut also names its letter, and is posted on whichever key types that letter in the
-/// current layout; the key code is then the US position, used when the layout has none.
+// ADR 0005 D233
+/// A key press to synthesize: a virtual key code and the modifiers held with it.
 public struct KeyStroke: Sendable, Equatable {
     public var keyCode: CGKeyCode
     public var flags: CGEventFlags

@@ -2,8 +2,9 @@ import Foundation
 
 // ADR 0013 D235
 nonisolated enum SourceScan {
-    static let sources = URL(filePath: #filePath).deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Sources")
+    static let root = URL(filePath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    static let sources = root.appending(path: "Sources")
 
     static func count(
         _ pattern: Regex<AnyRegexOutput>, in folder: String = "",

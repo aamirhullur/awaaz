@@ -1,9 +1,5 @@
-/// Text the shaping passes made from what the engine heard, with where each part of it came from:
-/// the heard words themselves, a dictionary word the matcher wrote, a replacement, a snippet or a
-/// spoken command. Learning from a fix reads it so that only words pasted as heard teach a rule,
-/// with the heard words, not the pasted ones, as the rule's spoken side.
-///
-/// Every range counts UTF-16 code units, as Accessibility and NSRange do.
+// ADR 0009 D172
+/// Text the shaping passes made from what the engine heard, with where each part of it came from.
 public struct ShapedText: Sendable, Hashable, Codable {
     /// The engine's transcript, before any pass.
     public let heard: String
@@ -29,8 +25,7 @@ public struct ShapedText: Sendable, Hashable, Codable {
         self.spans = spans
     }
 
-    /// The spans that share at least one code unit with `range`, or the one that holds an empty
-    /// `range`.
+    /// The spans that share at least one code unit with `range`, or the one that holds an empty `range`.
     public func spans(overlapping range: Range<Int>) -> [ShapedSpan] {
         spans.filter { span in
             range.isEmpty
@@ -39,9 +34,7 @@ public struct ShapedText: Sendable, Hashable, Codable {
         }
     }
 
-    /// Where the text in `range` was heard, when every part of it went in as heard: the range of
-    /// the transcript it was copied from. Nil when any part of it came from a pass, or when
-    /// `range` is not wholly inside the text.
+    /// The transcript range the text in `range` was copied from; nil when any part came from a pass, or `range` is not wholly inside the text.
     public func heardRange(of range: Range<Int>) -> Range<Int>? {
         guard range.lowerBound >= 0, range.upperBound <= text.utf16.count else { return nil }
         let covering = spans(overlapping: range)
@@ -89,8 +82,7 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
     public enum Origin: Sendable, Hashable, Codable {
         /// Copied from the transcript as the engine heard it.
         case heard
-        /// A dictionary word the matcher wrote over a run of heard words; `term` is the word as
-        /// the person wrote it in their dictionary or a replacement's written side.
+        /// A dictionary word the matcher wrote over heard words; `term` is as the person wrote it in their dictionary or a replacement.
         case matcher(term: String)
         /// A replacement's written side, over the words its spoken side matched.
         case replacement(Replacement)
@@ -103,8 +95,7 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
     /// Where the span sits in the shaped text.
     public let range: Range<Int>
     public let origin: Origin
-    /// The part of the transcript the span came from: for a heard span the same text, for the
-    /// rest the heard words the pass wrote over. Empty when the span stands in for nothing heard.
+    /// The transcript part the span came from: the same text for a heard span, else the words the pass wrote over; empty when none.
     public let heardRange: Range<Int>
 
     /// Creates a span.

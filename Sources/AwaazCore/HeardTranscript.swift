@@ -1,7 +1,6 @@
 import Foundation
 
-/// A stored take's transcript as the engine heard it, before any pass: what learning from fixes
-/// replays a candidate rule over, and counts the heard words in.
+/// A stored take's transcript as the engine heard it, before any pass: what learning from fixes replays a candidate rule over.
 public struct HeardTranscript: Sendable, Hashable {
     public var takeID: UUID
     public var startedAt: Date

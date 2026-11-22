@@ -2,19 +2,8 @@ import AVFAudio
 import Synchronization
 import os
 
-/// The one way a take's audio leaves capture: as `format`, on one continuous timeline, whatever
-/// microphone or pair of microphones it came from.
-///
-/// Every consumer works at 16 kHz mono (the live recognizer, the take's samples, the recording), so
-/// the take is converted once, here, each source through its own resampler kept across its
-/// buffers. Every buffer out is stamped with the exact frames sent before it: SpeechAnalyzer
-/// fails a session whose audio goes back in time (SFSpeechErrorDomain 17, audioDisordered),
-/// which the first bridge's rounded stamps did at the handover. A bridged take runs its buffers through `BridgeHandover`
-/// first. Thread safe: the two inputs deliver on their own threads. Buffers are stamped and
-/// queued under one lock, so the order the handover chose holds, and handed to the stream
-/// outside it: a yield resumes the consumer's task and can wait on that task's own lock, so a
-/// yield under `state` made every reader of `sentThrough` wait on the consumer too (Awaaz froze
-/// for good on 2026-10-02, a cancel holding the task's lock while the stop read `sentThrough`).
+// ADR 0003 D163
+/// The one way a take's audio leaves capture: as `format`, on one continuous timeline, whatever microphone it came from.
 public final class CaptureStream: Sendable {
     /// What every buffer out is: Float32, deinterleaved, mono, 16 kHz.
     public static let format: AVAudioFormat = {

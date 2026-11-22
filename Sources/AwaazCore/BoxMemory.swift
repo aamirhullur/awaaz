@@ -1,8 +1,7 @@
 import Foundation
 
-/// The text box each app's takes go into, learned from successful pastes: per app, up to
-/// `perApp` boxes with how often a take landed in each. A box is trusted once it has
-/// `trustedAfter` pastes, so one stray paste into a search field teaches nothing.
+// ADR 0005 D206
+/// The text box each app's takes go into, learned from successful pastes: per app, up to `perApp` boxes with how often a take landed in each.
 public struct BoxMemory: Sendable, Equatable, Codable {
     /// One remembered box of one app.
     public struct Box: Sendable, Equatable, Codable {
@@ -56,8 +55,7 @@ public struct BoxMemory: Sendable, Equatable, Codable {
         (boxes[bundleID] ?? []).filter { $0.pastes >= Self.trustedAfter }.map(\.print)
     }
 
-    /// The apps with a trusted box, for the Settings list: the app, its name and its most used
-    /// box, the apps with the most pastes first.
+    /// The apps with a trusted box, for the Settings list: the app, its name and its most used box, the apps with the most pastes first.
     public var trustedApps: [(bundleID: String, name: String, box: Box)] {
         boxes.compactMap { bundleID, list in
             guard let top = list.first, top.pastes >= Self.trustedAfter else { return nil }

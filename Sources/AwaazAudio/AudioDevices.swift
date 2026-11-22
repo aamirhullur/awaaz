@@ -27,12 +27,8 @@ public struct AudioDevices: Sendable {
         pick(priority: priority, from: inputs(), lidClosed: isLidClosed)
     }
 
-    /// The device `pick(priority:)` would choose from `devices`, for callers that already hold
-    /// the list. A Bluetooth headset that is only the system default gives way to the Mac's own
-    /// microphone while the lid is open: recording switches a headset to its call profile, which
-    /// costs half a second at every take's start and hears at phone quality. On five sentences
-    /// read both ways AirPods got 9.6 percent of words wrong to the Mac's 5.8, and lost a take's
-    /// first two words (2026-10-20). A headset named in `priority` is still used.
+    // ADR 0003 D160
+    /// The device `pick(priority:)` would choose from `devices`, for callers that already hold the list.
     public static func pick(
         priority: [String], from devices: [AudioDevice], lidClosed: Bool = false
     ) -> AudioDevice? {
@@ -50,9 +46,8 @@ public struct AudioDevices: Sendable {
         return fallback
     }
 
-    /// The Mac's own microphone to bridge the start of a take on `device`, for a Bluetooth
-    /// headset only: opening its microphone switches it to the call profile, which delivers
-    /// about half a second of silence first. Nil while the lid is closed.
+    // ADR 0003 D159
+    /// The Mac's own microphone to bridge the start of a take on `device`, for a Bluetooth headset only. Nil while the lid is closed.
     public static func bridge(for device: AudioDevice?) -> AudioDevice? {
         guard device?.transport == .bluetooth else { return nil }
         return bridge(for: device, from: inputs(), lidClosed: isLidClosed)
@@ -66,8 +61,7 @@ public struct AudioDevices: Sendable {
         return devices.first { $0.transport == .builtIn }
     }
 
-    /// Whether a laptop's lid is shut, which disconnects its built-in microphone in hardware.
-    /// False on a Mac without a lid, or when IOKit does not say.
+    /// Whether a laptop's lid is shut, which disconnects its built-in microphone. False without a lid or when IOKit does not say.
     public static var isLidClosed: Bool {
         let root = IOServiceGetMatchingService(
             kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))

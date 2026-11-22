@@ -1,6 +1,5 @@
-/// A deterministic "say X, write Y" rule applied before any rewriting: the spoken form is matched
-/// whole and case-insensitively, and an all-lowercase written form follows the spoken word's
-/// capitalization.
+// ADR 0008 D109
+/// A deterministic "say X, write Y" rule applied before any rewriting.
 public struct Replacement: Sendable, Hashable, Codable {
     /// The form the recognizer produces.
     public var spoken: String
@@ -13,9 +12,8 @@ public struct Replacement: Sendable, Hashable, Codable {
         self.written = written
     }
 
-    /// One side of a rule as rules are told apart: lowercase, each run of whitespace one space,
-    /// none at either end. The shaper matches the spoken side case-insensitively, so two spoken
-    /// forms with the same key are the same rule.
+    // ADR 0008 D108
+    /// One side of a rule as rules are told apart: lowercase, each run of whitespace one space, none at either end.
     public static func key(_ side: String) -> String {
         side.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }

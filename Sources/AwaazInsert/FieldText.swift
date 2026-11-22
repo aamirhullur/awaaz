@@ -1,13 +1,11 @@
-/// Field text compared the way a paste read-back needs it: whitespace ignored, and the stand-ins
-/// Chromium and typographic apps put in place of plain characters folded back. Offsets are UTF-16
-/// units, as Accessibility counts them.
+// ADR 0005 D224
+/// Field text compared the way a paste read-back needs it.
 public enum FieldText {
-    /// How far from the anchor the read-back accepts the pasted text's end, in UTF-16 units.
+    // ADR 0005 D223
     static let anchorSlack = 2
 
-    /// The text with stand-ins folded: no-break and other fixed-width spaces become a space, dash
-    /// variants a hyphen, curly quotes straight ones and the ellipsis three periods. The object
-    /// replacement character, which stands in for a mention or an emoji, stays as it is.
+    // ADR 0005 D222
+    /// The text with stand-ins folded to plain characters; the object replacement character stays as it is.
     public static func normalized(_ text: String) -> String {
         var folded = ""
         for character in text {
@@ -22,12 +20,8 @@ public enum FieldText {
         return folded
     }
 
-    /// The UTF-16 range of `pasted` in `value` whose end lies within two units of one of
-    /// `anchors`, comparing everything but whitespace after folding. An object replacement
-    /// character in the field matches any one pasted character, since Chromium writes it for an
-    /// emoji. Leading and trailing whitespace in `pasted` is part of the range where the field has
-    /// whitespace there too. Nil when nothing matches, or when two different ranges match equally
-    /// well.
+    // ADR 0005 D221
+    /// The UTF-16 range of pasted in value whose end lies within two units of one of anchors, ignoring whitespace after folding.
     public static func locate(
         _ pasted: String, in value: String, near anchors: [Int]
     ) -> Range<Int>? {
@@ -69,11 +63,10 @@ public enum FieldText {
         var range: Range<Int>
     }
 
-    /// Chromium's stand-in for an embedded object: a mention, an emoji, an image.
+    // ADR 0005 D220
     static let objectReplacement: Character = "\u{FFFC}"
 
-    /// The folded characters of `text`, whitespace dropped. An ellipsis gives three periods that
-    /// share its range.
+    // ADR 0005 D219
     static func marks(_ text: String) -> [Mark] {
         var marks: [Mark] = []
         var offset = 0

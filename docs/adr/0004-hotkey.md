@@ -413,3 +413,105 @@ A double tap and Escape in one burst the app reads late: the tap cannot know the
 Where: `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.togglingALockMadeBeforeTheAppReadsEscapeStillStopsOnTheNextPress)
 
 Toggling, a press locks at once. Escape and that press in one burst the app reads late: dropping the take Escape ended must not end the lock the press made.
+
+### D69. Modifier keys are sided
+
+Where: `Sources/AwaazCore/Hotkey.swift` (Hotkey.modifierKeys)
+
+Modifier keys alone, all down together. Each key is one side of the keyboard, so Right Option leaves Left Option to the app in front.
+
+### D70. Tap to toggle is on by default
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.tapsToToggle)
+
+On by default: Awaaz Dev ran it for weeks and it stayed (2026-10-27).
+
+### D71. Key combo registers as a system hotkey
+
+Where: `Sources/AwaazHotkey/Hotkey+Tap.swift` (Hotkey.shortcut)
+
+The system hotkey a key combo registers, which delivers its press and release without the app seeing any other keystroke, and keeps the combo from reaching the app in front.
+
+### D72. Key combos ignore the Fn flag
+
+Where: `Sources/AwaazHotkey/Hotkey+Tap.swift` (Hotkey.Modifier.held(in:))
+
+arrows and function keys report Fn on their own, and a key combo never needs it.
+
+### D73. Stopped tap ends a held take, keeps locks
+
+Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.forgetPress())
+
+The tap that saw the key go down stopped, so its release never comes: a take the press holds ends as on a release that is no tap, and a lock it made is kept. Returns what the take should hear.
+
+### D74. Changing toggles keeps a locked take locked
+
+Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.toggles)
+
+Changing it keeps a locked take locked: its next press still ends it.
+
+### D75. Lock gesture, toggles, Escape and abandon rules
+
+Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder)
+
+a tap is a press released within `tapLimit`, and a press within `lockWindow` of a tap's release locks the take, reported as `.lock` instead of `.down`. While locked the next press is reported as `.up` and its release is swallowed, as is the release of the press that locked. With `toggles` every press that starts a take locks it, so a tap starts and the next press stops. Escape counts while the key is held or a take is locked, and ends the lock. Another key while the hotkey's modifier keys are held means they were the start of some other shortcut, and the take they started is abandoned. Pure: the app keeps one decoder on the main actor, beside the takes it locks, and hands it each edge from the tap.
+
+### D76. Escape watch outlives unread edges
+
+Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor.watchKeys)
+
+the app says so after every edge, so a late call is put right by the next, and a lock the app has yet to read keeps its Escape.
+
+### D77. Stop drops the held press and watch
+
+Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor.stop)
+
+The key's press, if any, and the app's watch go with it.
+
+### D78. Monitor finishes untrusted, one consumer
+
+Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor.edges())
+
+Finishes at once when the process is not trusted for Accessibility or the tap cannot be created; `isActive` is then false. One consumer at a time: a second call finishes the first stream.
+
+### D79. Tap threads, Escape tap lifetime, system combos
+
+Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor)
+
+Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, so the main thread never sees the tap, and streams what the key did as edges. Ordinary keystrokes reach the process only while the key is held or the app watches them: a second listen-only keyDown tap, for Escape, lives exactly that long. A key combo is registered as a system hotkey instead, whose press and release arrive on the main thread; the modifier tap still runs, for the Escape tap's run loop.
+
+### D80. Key edge times on the uptime clock
+
+Where: `Sources/AwaazHotkey/KeyEdge.swift` (KeyEdge.down)
+
+in seconds on the uptime clock, which the tap and lock windows measure; the tap saw it at `seen`, for the take's timings.
+
+### D81. Lock gesture decoded on the main actor
+
+Where: `Sources/AwaazHotkey/KeyEdge.swift` (KeyEdge)
+
+The lock gesture is decoded from these on the main actor, beside the takes it locks. Which ordinary key went down never crosses.
+
+### D82. Keystrokes count while an edge is unread
+
+Where: `Sources/AwaazHotkey/KeyEdgeReader.swift` (KeyEdgeReader.watchesKeys)
+
+also while the app has yet to read a press or release, which may have locked a take whose Escape it will want.
+
+### D83. Edge reader knows no lock gesture
+
+Where: `Sources/AwaazHotkey/KeyEdgeReader.swift` (KeyEdgeReader)
+
+It knows only whether the key is held and whether the app watches keystrokes, never the lock gesture, which the app decodes from the edges. Modifier keys alone are pressed when the last of them goes down and released when the first comes up. A key combo's press and release come from its system hotkey through `comboKey(isDown:at:seen:)`. Pure: the monitor keeps one reader and hands it each event with the times it arrived.
+
+### D84. Dev copy shortcut adds Shift
+
+Where: `Sources/AwaazHotkey/KeyboardShortcuts.Name+Awaaz.swift` (KeyboardShortcuts.Name.copyLastTake)
+
+Control Option C by default; Control Option Shift C in Awaaz Dev, so one press never copies from both apps.
+
+### D85. Dev shortcuts add Shift, never both apps
+
+Where: `Sources/AwaazHotkey/KeyboardShortcuts.Name+Awaaz.swift` (KeyboardShortcuts.Name.undoLastTake)
+
+Control Option Z by default; Control Option Shift Z in Awaaz Dev, so one press never undoes in both apps.

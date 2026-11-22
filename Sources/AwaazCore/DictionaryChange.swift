@@ -1,7 +1,5 @@
-/// One change the dictionary made to a take's text as it was shaped: a replacement's written
-/// side, or a dictionary word the matcher wrote over a near miss. A take keeps its changes so a
-/// word that looks wrong weeks later can be traced to the rule that wrote it, and removed from
-/// the take itself.
+// ADR 0008 D107
+/// One change the dictionary made to a take's text as it was shaped: a replacement's written side, or a dictionary word the matcher wrote.
 public struct DictionaryChange: Sendable, Hashable, Codable {
     /// The heard words it wrote over.
     public var heard: String
@@ -22,9 +20,8 @@ public struct DictionaryChange: Sendable, Hashable, Codable {
 }
 
 extension ShapedText {
-    /// What the dictionary changed, in order: one change per replacement or matcher span, the
-    /// parts of one a later pass split rejoined, and none where it wrote back the heard words
-    /// exactly. A rule that took words out leaves no span, so no change.
+    // ADR 0008 D106
+    /// What the dictionary changed, in order: one change per replacement or matcher span.
     public var dictionaryChanges: [DictionaryChange] {
         var parts: [ShapedSpan] = []
         for span in spans {

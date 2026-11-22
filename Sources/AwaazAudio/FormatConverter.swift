@@ -1,8 +1,7 @@
 import AVFAudio
 
+// ADR 0003 D165
 /// Resamples buffers to 16 kHz mono, keeping the resampler's state between calls so consecutive buffers join seamlessly.
-///
-/// Wraps one stateful `AVAudioConverter`, so use one converter per stream rather than sharing a copy between two.
 public struct FormatConverter {
     /// The sample rate every converted buffer has.
     public static let sampleRate: Double = 16_000

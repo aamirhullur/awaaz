@@ -2,8 +2,7 @@ import AppKit
 
 /// Checks the spelling of one English word, for telling a typo from a mishearing.
 public protocol SpellChecking: Sendable {
-    /// The spellings suggested for `word` when it is misspelled in English, best first, or nil
-    /// when it is spelled right.
+    /// The spellings suggested for `word` when it is misspelled in English, best first, or nil when it is spelled right.
     func guesses(forMisspelled word: String) -> [String]?
     /// Whether `word` is an English word the checker knows.
     func knows(_ word: String) -> Bool
@@ -15,8 +14,8 @@ extension SpellChecking {
     }
 }
 
-/// The system spell checker, in English whatever the person's checking language is. It uses the
-/// shared NSSpellChecker, which answers from any thread.
+// ADR 0008 D120
+/// The system spell checker, in English whatever the person's checking language is.
 public struct SystemSpellChecker: SpellChecking {
     /// Creates the checker.
     public init() {}

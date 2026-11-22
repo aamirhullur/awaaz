@@ -899,3 +899,171 @@ Compile the English models before the app opens, so the first takes after a rebu
 Where: `script/unified-shared.sh` (script/unified-shared.sh)
 
 Puts the shared Unified encoder into the model folder so build.sh can bundle it: one int8 CoreML file with two functions, `offline` (the whole-take pass) and `streaming_<latency>` (the live words at UnifiedLatency.standard, 70_7_7 since 2026-10-22; AWAAZ_UNIFIED_LIVE builds another, which fails the manifest check below until its manifest is committed). The two published encoders hold the same weights, so the shared file is 601 MB (601,077,977 bytes in script/unified-shared.manifest) where they are 1.13 GB. Rebuilt on 2026-10-29 (e206176), on 3,947 real takes it heard exactly what they did. It is built here, not downloaded: Hugging Face publishes the encoders only compiled, and a compiled model cannot be merged. script/unified-shared.manifest pins every file's size and SHA-256, and no copy settles in the model folder without matching it. script/unified-shared.sh          checks the model folder's copy, or installs the built one script/unified-shared.sh build    rebuilds it from NVIDIA's checkpoint, then installs it A build needs a workspace (AWAAZ_CONVERT_DIR, default ~/Library/Caches/awaaz/eval/convert) holding .venv (Python 3.11 with coremltools 9.0, nemo_toolkit 3.1.0, torch 2.7.0), third_party/nemo-ckpt/parakeet-unified-en-0.6b.nemo (from nvidia/parakeet-unified-en-0.6b), third_party/mobius-unified/components.py (FluidInference/mobius, commit 55772002, models/stt/parakeet-unified-en-0.6b/coreml) and a 15 s 16 kHz wav to trace with (AWAAZ_TRACE_AUDIO, default audio/yc_15s.wav). It writes about 5 GB into the workspace's build folder. A rebuild whose hashes differ from the manifest stops and prints the new manifest: commit it only after the evaluation shows the new file hears as well.
+
+### D150. Model folder named by digest
+
+Where: `Sources/AwaazParakeet/Download/ModelArchive.swift` (ModelArchive.folderName)
+
+a newer pin never takes an older model for its own, and the name never meets the build's own model folder (Application Support/awaaz/models is Awaaz's data folder on a case-insensitive disk).
+
+### D151. Resumable model download in Application Support
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
+
+for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again a few times on its own; no connection at all, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
+
+### D152. Tokens before first word never kept
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.words(of:))
+
+The window's words: each starts at a word-start token and carries the tokens up to the next, punctuation included. Tokens before the first word start make a word with no letters, which is never kept.
+
+### D153. Long slices heard in committing windows
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.hear)
+
+by `hear` (tokens in seconds into the take). Every window but the last commits its words up to a gap, as a rolling pass does, and the next starts `context` before the last committed word, so every word is heard with context and in one window, and none is a fragment.
+
+### D154. Forced cut when no gap exists
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.forcedCut)
+
+The commit of every word after the committed ones that ended `forcedCutMargin` before `end`, for a window with no gap between them to cut at; `commit` itself when none did.
+
+### D155. Clear gap for latest cuts
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.clearGap)
+
+A gap between words a cut takes over a wider one earlier, with `latest`.
+
+### D156. Later window punctuation wins at seam
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.join)
+
+The window that heard `words` heard the committed words before them with what followed, so its punctuation after them wins when it has any; a sentence's first word is capitalised.
+
+### D157. Seam found by text, then by time
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.keep)
+
+found by the last committed words' text near where they were committed, as the seam between two windows is found, or failing that by time, from `jitter` after the last committed word's emission.
+
+### D158. Late words heard with too little after
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.forcedCutMargin)
+
+they were heard with too little after them.
+
+### D159. Cut after 12 s keeps context in window
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.cutAfter)
+
+so the next window still holds every uncommitted word with context.
+
+### D160. Commit search reach by word count
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.reachOneWord)
+
+How far from where it was committed the last committed word is looked for in the next window, by its text, with one word and with more.
+
+### D161. Jitter fallback when text match fails
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.jitter)
+
+when the committed words are not found in the next window by their text, its words are kept from this long after the last committed word's start.
+
+### D162. Window never longer than one encoder run
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.windowSamples)
+
+FluidAudio hears anything longer on a fixed grid whose last window can be a 2 s fragment with no context, and merges it in where it emitted more tokens. A rolling window of 15.0 s, 640 samples over, did exactly that: "what the response should have been", heard right by the full window, was pasted as "what the this one should have been", the fragment's words (2026-10-22). So no slice handed to the pass is ever longer than this, and the copy of that pass, `WholeUnifiedEngine`, refuses one that is.
+
+### D163. Rolling pass commits by text, cut every 12 s
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass)
+
+every `cutAfter` seconds the last 15 s are heard and the words up to a gap between words committed, so the release hears one encoder window whatever the take's length. Pure, so they are tested without the models. The offline encoder hears a fixed 15 s window for the same cost whatever it holds, so each pass hears the last 15 s and keeps only the words after the last commit, with everything before them as context. The next window finds the committed words again by their text, as the seam between two windows is found, since a word's emission moves a frame or two between windows: cut by time alone, "the" at a pause was kept by both (2026-10-08). A take under `cutAfter` seconds is heard exactly as the whole-take pass hears it. Hearing the take at every pause instead (one seam per phrase) was measured first, on 120 of Real takes against Whisper large v3: 4.4 percent of words wrong to the whole-take pass's 3.9, and no faster, since one window at the release costs the same whatever was heard before; cutting every 12 s got 3.9 percent, the same words on every take under 12 s, and on takes over 20 s a wait after the release of at most 202 ms to the whole-take pass's 349.
+
+### D164. Default latency 1.12 s over 0.64 s
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedLatency.standard)
+
+0.64 s was, on its accuracy over 118 takes (3.5 percent wrong to 3.7 at 1.12 s, 2026-10-03), but its 80 ms of look-ahead hears nothing of many a phrase that follows a pause of a few seconds: the live words stopped mid-speech 512 times in a day, and a 119 s take lost two whole phrases. The same encoder steps with 1.12 s, which looks 0.56 s ahead, kept both, and so did 2.08 s (2026-10-22). The half second more was worth live words that do not drop.
+
+### D165. Latency accuracy on 537 takes
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedLatency)
+
+each is its own streaming encoder, chunk and look-ahead in 80 ms frames. Accuracy on 537 real takes (words missed, all takes and takes of 3 s or less): 4.0 and 12.6 percent at 2.08 s, 4.2 and 12.6 at 1.12 s, 5.5 and 15.4 at 0.64 s, 6.2 and 14.9 at 0.32 s.
+
+### D166. Latency swap loads models between takes
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.setLatency)
+
+Between takes the loaded models are swapped for the new latency's right away.
+
+### D167. Prewarm compiles models at launch
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.warmUp)
+
+so the compile a new model needs happens at launch (or in `--prewarm`, before the app opens), not on a take, and waits for both. A take that starts meanwhile is refused until the streaming models are loaded. Only the models a take uses: Dev's other latencies load when the menu picks one.
+
+### D168. Cancelled finish returns and finds take gone
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel)
+
+the finish is left to return on its own and finds the take gone (`owns`).
+
+### D169. Unified streaming plus whole-take pass
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer)
+
+hearing the take as capture delivers it, so the preview and the pasted text come from one model. On 537 real takes it missed 4.2 percent of words to the shipped pipeline's 5.5, and 12.6 percent on takes of 3 s or less to 27.3. Words are committed `latency` behind the voice, 1.12 s by default; the menu switches it for the next take. At release it pads a little silence (`trailingSilence(for:)`) and finishes the last window, about 60 ms at real time pace whatever the take's length. English only. A take with no voice in it ends with nothing: both passes hear a word or two in a silent take, "Yeah." or "Uh", and that was pasted. How loud a take got (`voice(in:)`) and whether streaming showed words live decide: a whisper is as quiet as a tap, but shows its words. At release the whole take is heard once more, by the same model's full-attention encoder, and that is the take's text: streaming hears each word with the 80 ms after it at the standard latency, the whole-take pass with all the take around it. On 120 real takes (2026-10-07, against Whisper large v3) it got 4.0 percent of words wrong to streaming's 5.0, and wrote "and productionalizing" where streaming wrote "unproductionalizing". It runs beside the streaming finish, and the streaming text stands when the pass is not loaded yet, fails, hears nothing or is not done `wholeTakeBudget` after capture ends. The pass starts at the release, on what was heard by then, while capture still hears the take's tail. When that tail turns out quiet, as it is when the voice stopped before the key did, the early pass heard every word and is the take's text the moment capture ends, with no streaming finish to wait for. Quiet is judged against the take itself (`isQuiet`): on the same 120 takes, cut 190 ms short, that held for 90 of them and got the same 4.0 percent of words wrong. A tail with a voice in it is heard again whole. The "Hear long takes as you go" setting hears a long take whole as it goes instead (`RollingPass`): every 12 s the last 15 s are heard and the words up to a gap committed, so the release hears one window whatever the take's length. On the same 120 takes, released at the last buffer as a settled voice is, it got the same 3.9 percent wrong, the same words on every take under 12 s, and on takes over 20 s waited at most 202 ms after the release to the whole-take pass's 349 (2026-10-08). On by default since 2026-10-27, after weeks of it in Awaaz Dev. The models stay loaded between takes, reset after each, and load again only when the latency changes or a take failed. Loading them for every take, as v3's final pass did, cost 0.2 s when the system kept their compiled form, but macOS purges that cache when the disk runs low, and then the press that loads them waits 8 to 20 s for the Neural Engine to compile the encoder again (2026-10-04, with 16 GB free). Loaded, they cost the app little memory: the weights are mapped from disk. A take starts only on loaded models. One that arrives while they load is refused with `RecognitionError.modelsPreparing`, and the app says so, rather than waiting: ten takes once waited up to six minutes on a first compile of new models (2026-10-20, the pill stuck on Writing, every word lost). `readinessUpdates()` tells the app when the models are ready, and script/run.sh and script/release.sh prewarm them (`--prewarm`) before the app opens, so the wait is seen only after a macOS update or a purge of the compile cache.
+
+### D170. File pass vocabulary goes as contextual strings
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer.transcribe(file:locale:engine:))
+
+`vocabulary` goes to the analyzer as contextual strings, as a live take's dictionary does.
+
+### D171. File pass mirrors live or Dictation engine
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (FilePassEngine)
+
+the SpeechTranscriber every live session uses, with or without its fast results option, or the older DictationTranscriber, with or without its hint for a heavy accent.
+
+### D172. Each buffer converted from its own format
+
+Where: `Sources/AwaazSpeech/AppleSpeechRecognizer.swift` (AppleSpeechRecognizer)
+
+The analyzer format is chosen at `start` from `preferredFormat` when one was given; each fed buffer is then converted from its own format, so a capture format that differs from the preference still works.
+
+### D173. Refuse takes while models prepare
+
+Where: `Sources/AwaazSpeech/RecognitionError.swift` (RecognitionError.modelsPreparing)
+
+a take started now would wait for them, so it is refused instead and the next press tries again.
+
+### D174. Installed includes models macOS already has
+
+Where: `Sources/AwaazSpeech/SpeechAssets.swift` (SpeechAssets.status(locale:))
+
+`AssetInventory` reports `.installed` only for locales this app has reserved, so a model macOS already has (one in `installedLocales`) counts as installed here too; `install` reserves it.
+
+### D175. Release comes while the tail is captured
+
+Where: `Sources/AwaazSpeech/SpeechRecognizing.swift` (SpeechRecognizing.released())
+
+while capture still hears the take's tail, so a recognizer may begin its last work on what it has; `finish` still follows.
+
+### D176. Only Unified early words carry confidence
+
+Where: `Sources/AwaazSpeech/TranscriptUpdate.swift` (TranscriptUpdate.volatileConfidence)
+
+when the engine reports one (Unified's early words); empty otherwise.
+
+### D177. A long stretch is heard in several windows
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.windowStart)
+
+Where a window ending at `end` starts: `window` back, or further when the uncommitted stretch and its context need more (`hear` then hears it in more than one window).

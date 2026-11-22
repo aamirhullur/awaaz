@@ -611,3 +611,105 @@ Parakeet's spellings of "claude.md" in real takes, 2026-11-18: the name misheard
 Where: `script/dictionary-replay/main.swift` (Take)
 
 A stored take as `--export-takes` writes it, with only what the replay reads.
+
+### D106. Dictionary changes rejoin splits, skip exact rewrites
+
+Where: `Sources/AwaazCore/DictionaryChange.swift` (ShapedText.dictionaryChanges)
+
+the parts of one a later pass split rejoined, and none where it wrote back the heard words exactly. A rule that took words out leaves no span, so no change.
+
+### D107. Takes keep dictionary changes for tracing
+
+Where: `Sources/AwaazCore/DictionaryChange.swift` (DictionaryChange)
+
+One change the dictionary made to a take's text as it was shaped: a replacement's written side, or a dictionary word the matcher wrote over a near miss. A take keeps its changes so a word that looks wrong weeks later can be traced to the rule that wrote it, and removed from the take itself.
+
+### D108. Rule key folds case and whitespace
+
+Where: `Sources/AwaazCore/Replacement.swift` (Replacement.key(_:))
+
+The shaper matches the spoken side case-insensitively, so two spoken forms with the same key are the same rule.
+
+### D109. Replacement matching and capitalization rules
+
+Where: `Sources/AwaazCore/Replacement.swift` (Replacement)
+
+the spoken form is matched whole and case-insensitively, and an all-lowercase written form follows the spoken word's capitalization.
+
+### D110. Dictionary matcher runs on English only
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.applies(to:))
+
+its common words and its sense of how a word sounds are English, so it runs on English takes only.
+
+### D111. Replacement written sides join the matcher
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:replacements:screen:))
+
+the Dictionary page keeps a word to know as a replacement, its two sides matching or its heard side a way the engine gets it wrong ("Evon" written as "ayvon"), so what a replacement writes is a word the person wants in their text.
+
+### D112. Dictionary matcher near miss and screen rules
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher)
+
+Parakeet Unified hears English with no bias, so a dictionary word comes out as the sounds it is made of: "T3 code" for "T3 Code", "Edne" for "Aedne", "see mux" for "cmux". The matcher looks at every run of one to three words joined by spaces or hyphens and writes the dictionary word over it when the run spells the word apart from case, spaces and hyphens, or misses it by a letter or two while sounding the same. Everything outside a replaced run is kept byte for byte, punctuation and spacing included. A wrong change is worse than a missed one. A near miss never replaces a run made only of common English words or one with a number in it, never adds or drops a digit, never reaches a dictionary word that is itself a common word, and needs four letters on both sides. A single common word is never recased, and text that already is a dictionary word stays. A run's last word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's" becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen. A word glued together by punctuation, as "claude.md" is, is matched only whole and only against a dictionary word glued by the same punctuation. It becomes that word when at least one part is spelled the same and every other part sounds the same, with as many beats and the same first letter: "cloud.md", "clot.md" and "clod.md" become "claude.md", and "crowd.md", "see/mux" and "building.md" stay. The punctuation and the part spelled the same are the evidence a common word alone ("cloud") is not. Words found on screen when the take started (`ScreenWords`) count for that take only, and only as single words, apart from rejoining a split one ("open usage" for "openusage"). They, and the dictionary words on screen, may replace a single heard word that sounds the same, even a common one ("cloud" for "Claude" while the chat shows Claude), unless the screen shows the heard word about as often, which then was likely meant: at least half as often as the word that would replace it. Less is most likely the same mishearing pasted before, in the thread the take answers. Measured on 2,314 real takes against a real window (2026-11-03): looser rules turned "worked" into "workday" and "dots" into "TODOs", so a common word becomes only a dictionary word or a capitalised name with its first letter, and where a screen word and the dictionary both match, the dictionary wins.
+
+### D113. Prompt is the bake-off prompt per profile
+
+Where: `Sources/AwaazWriting/PromptBuilder.swift` (PromptBuilder)
+
+the bake-off prompt extended per profile, swapped for a rewrite task in rewrite mode, plus the vocabulary, context and text.
+
+### D114. Screen words capped, matcher reach grows
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.mostWords)
+
+a long chat holds thousands, and the matcher's reach grows with every one.
+
+### D115. Which screen words count and why
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords)
+
+for that take only. The right spelling of a misheard name is usually already on screen ("Claude" in the chat the take answers), and the engine has no dictionary of its own (vocabulary boosting was dropped on 2026-10-22: it swapped far more words wrongly than it fixed). Nothing here is stored; it lives as long as the take. A word counts when it is not common English ("Grok", "mobbin"), or when the screen writes a common word as a name more often than as an ordinary word: "Claude" capitalised inside a sentence more often than "claude" in lowercase. Only a capital right after a lowercase word says so ("I asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals, says nothing, so labels and titles ("Settings", "New Thread", "Claude Code") never make one count, and a label read beside another ("3 unread Done") rarely does twice. A word in capitals is a heading or an acronym, never kept.
+
+### D116. Dictionary matcher runs before shaping
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.shapedWithProvenance)
+
+`transcript` as the engine heard it, with the dictionary's words put in by `dictionary` when the take has one, then shaped. Its text is what `dictionary.correct` then `shape(_:mode:)` give.
+
+### D117. Shaped spans cover the words they replaced
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.shape(_:mode:) for ShapedText)
+
+the words a replacement or snippet wrote are one span over the words it matched, and the line breaks a spoken command put in are one span over the command.
+
+### D118. Raw mode applies spoken commands only
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.shape(_:mode:))
+
+Raw mode gets the commands only: its text is otherwise pasted as heard.
+
+### D119. Shaper rules are whole word, longest first
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper)
+
+whole-word, case-insensitive replacements and snippet expansion, longest trigger first, with the punctuation around a trigger kept.
+
+### D120. Shared NSSpellChecker answers from any thread
+
+Where: `Sources/AwaazWriting/SpellChecking.swift` (SystemSpellChecker)
+
+It uses the shared NSSpellChecker, which answers from any thread.
+
+### D121. Spoken commands and the whole phrase rule
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (SpokenCommands)
+
+"new line" (or "newline") becomes a newline, "new paragraph" a blank line, and "scratch that" removes the sentence before it. Case-insensitive. A command is a whole phrase: it follows the start of the text or a character that is not a letter or digit, and is followed by the end of the text, by punctuation the transcriber added (dropped with the command), or by whitespace then a capital or the end of the text, so "scratch that idea" and "a new line of code" stay as spoken.
+
+### D122. Shaped pieces count UTF-16 input units
+
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (ShapedPiece)
+
+One part of what a shaping pass wrote: text copied from its input, or text it wrote over part of its input. Ranges count UTF-16 code units of the pass's input.

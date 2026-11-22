@@ -1,7 +1,6 @@
 import AwaazCore
 
-/// One part of what a shaping pass wrote: text copied from its input, or text it wrote over part
-/// of its input. Ranges count UTF-16 code units of the pass's input.
+// ADR 0008 D122
 enum ShapedPiece: Equatable {
     case copied(Range<Int>)
     case written(String, over: Range<Int>, origin: ShapedSpan.Origin)

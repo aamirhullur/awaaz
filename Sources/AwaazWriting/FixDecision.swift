@@ -2,16 +2,15 @@ import AwaazCore
 
 /// One change the person made to pasted words, and what learning makes of it.
 public struct FixCandidate: Sendable, Equatable {
-    /// The pasted words the person changed; the whole region when the fix as a whole was
-    /// turned down.
+    /// The pasted words the person changed; the whole region when the fix as a whole was turned down.
     public let pasted: String
     /// What they changed them to.
     public let typed: String
     public let decision: FixDecision
     /// Where the pasted words sit in the take's shaped text; nil for the whole region.
     public let range: Range<Int>?
-    /// The words as heard, without a possessive, when every pasted word went in as heard; the
-    /// rule a person makes from an everyday word starts from them.
+    // ADR 0009 D193
+    /// The words as heard, without a possessive, when every pasted word went in as heard.
     public let heard: String?
 
     /// Creates a candidate.
@@ -33,8 +32,8 @@ public enum FixDecision: Sendable, Equatable {
     case learn(heard: String, written: String, kind: FixLearnKind)
     /// Not yet: keep the fix as evidence for a later one.
     case pending(heard: String, written: String, reason: FixPendingReason)
-    /// The changed words came from a rule or the dictionary matcher: the person corrected what
-    /// the dictionary wrote, which counts against that rule and never teaches the inverse.
+    // ADR 0009 D192
+    /// The changed words came from a rule or the dictionary matcher: the person corrected what the dictionary wrote.
     case misfire(FixMisfire, typed: String)
     /// Nothing to learn.
     case reject(FixRejection)
@@ -57,8 +56,8 @@ public enum FixLearnKind: String, Sendable, Equatable {
     case oneFix = "one-fix"
     /// Fixes in two or more takes, and the heard words seldom left as they were.
     case secondFix = "second-fix"
-    /// Fixes of common heard words, or of words run together or split, with a heard word beside
-    /// them, in three or more takes, and the words almost never left as they were.
+    // ADR 0009 D191
+    /// Fixes of common heard words, or of words run together or split, with a heard word beside them, in three or more takes.
     case repeatedFix = "repeated-fix"
 }
 
@@ -66,11 +65,9 @@ public enum FixLearnKind: String, Sendable, Equatable {
 public enum FixPendingReason: String, Sendable, Equatable {
     /// The first fix of words one fix is not enough for.
     case needsSecondFix = "needs-second-fix"
-    /// A fix of common heard words, or of words run together or split, kept with a heard word
-    /// beside them, before it is made in three takes.
+    /// A fix of common heard words, or of words run together or split, kept with a heard word beside them, before it is made in three takes.
     case needsRepeatedFix = "needs-repeated-fix"
-    /// Another spelling was fixed in for the same heard words, or a learned rule writes another:
-    /// this spelling needs fixes of its own in two takes.
+    /// Another spelling was fixed in for the same heard words, or a learned rule writes another: this spelling needs fixes in two takes.
     case conflictingSpelling = "conflicting-spelling"
     /// Fixed in more than one take, but left as heard in too many others.
     case fixRatio = "fix-ratio"
@@ -110,25 +107,21 @@ public enum FixRejection: Sendable, Equatable {
     case snippet
     /// The words ran across text a pass removed, so they were not heard together.
     case notHeardTogether
-    /// Only the case of what a rule or the matcher wrote changed, as at a sentence start:
-    /// neither a mishearing nor a misfire.
+    /// Only the case of what a rule or the matcher wrote changed, as at a sentence start: neither a mishearing nor a misfire.
     case ruleCaseOnly
     /// A side has letters outside the Latin script.
     case otherScript
-    /// The heard side is common English, or a side has a digit, so no rule; the written side may
-    /// be added as a dictionary word instead, which the matcher only recases or rejoins. Common
-    /// heard words add one only when they sound like it; the pill says so, with Undo.
+    // ADR 0009 D190
+    /// The heard side is common English, or a side has a digit, so no rule; the written side may be added as a dictionary word instead.
     case addWrittenAsWord(String, because: FixAddWordCause)
-    /// The heard side is common English, the written side is not worth a dictionary word, and
-    /// no unchanged heard word beside it could make a phrase to learn from repeated fixes.
+    /// The heard side is common English, the written side is not worth a dictionary word, and no unchanged heard word beside it makes a phrase.
     case commonHeard
     /// A side has a digit and the written side is not worth a dictionary word.
     case digits
     /// Only the case of common words changed.
     case caseOnlyCommon
-    /// The written side is several words, one an everyday word that was not heard: words run
-    /// together or split, not a spelling, and no unchanged heard word beside it could make a
-    /// phrase to learn from repeated fixes.
+    // ADR 0009 D189
+    /// The written side is several words, one an everyday word that was not heard: words run together or split, not a spelling.
     case everydayWritten
     /// The sides do not sound alike.
     case soundsDifferent

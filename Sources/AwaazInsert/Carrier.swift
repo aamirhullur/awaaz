@@ -1,9 +1,7 @@
 import AppKit
 
-/// Hears the clicks, the Escape and the Command V that end a carried take, in any app. A global
-/// monitor only listens: the click still reaches the app, and the keys still do what they do
-/// there. A click is reported with where it was let go, in Quartz coordinates; a drag is no
-/// click.
+// ADR 0005 D218
+/// Hears the clicks, the Escape and the Command V that end a carried take, in any app.
 @MainActor
 public protocol CarryEvents: AnyObject {
     func start(
@@ -93,16 +91,8 @@ public final class GlobalCarryEvents: CarryEvents {
     nonisolated static let escapeKeyCode: UInt16 = 53
 }
 
-/// A take carried on the clipboard until the next click puts the focus in a text field: the
-/// click's field gets the paste. Escape, a paste by hand, `duration` running out, `finish` (the
-/// card's Done) or `cancel` (a new take) ends it with the text still on the clipboard. One take
-/// is carried at a time; a new carry ends the last.
-///
-/// Clicks are checked one at a time, the latest kept: a click made while the last is still
-/// being checked replaces it rather than being thrown away. Each click is looked at again over
-/// `retries` after it, since an app can move the focus well after the click that asked for it
-/// (Electron, a web view, an app the click brought forward). A click that never lands is a miss:
-/// the clock starts again and `missed` hears it.
+// ADR 0005 D217
+/// A take carried on the clipboard until the next click puts the focus in a text field.
 @MainActor
 public final class Carrier {
     /// How a carry ended without a drop.
@@ -138,18 +128,14 @@ public final class Carrier {
         self.duration = duration
     }
 
-    /// The waits before each look at a click: `settle`, then again, then twice and four times
-    /// it, which at the app's 80 ms covers about 0.6 s after the click.
+    // ADR 0005 D216
+    /// The waits before each look at a click: settle, then again, then twice and four times it.
     public static func retries(settle: Duration) -> [Duration] {
         [settle, settle, settle * 2, settle * 4]
     }
 
-    /// Carries a take: after each click, over `retries(settle:)`, `attempt` tries the paste at
-    /// the click's point and returns whether it landed, which ends the carry. `attempt` must
-    /// ask its `isCurrent` after its last wait and paste only when it is still true: a newer
-    /// click, or a carry that replaced this one, makes it false, and nothing awaited may run
-    /// between that answer and the paste. `missed` hears a click that never landed; `ended`
-    /// hears the carry end without a drop.
+    // ADR 0005 D215
+    /// Carries a take, trying the paste at each click's point until one lands.
     public func start(
         settle: Duration,
         attempt:

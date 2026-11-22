@@ -1,7 +1,6 @@
 import Foundation
 
-/// One fix the person made to pasted words that was not yet enough to learn a rule from: the
-/// evidence a second fix in another take adds to.
+/// One fix the person made to pasted words that was not yet enough to learn a rule from: the evidence a second fix in another take adds to.
 public struct PendingFix: Sendable, Hashable, Codable {
     /// The heard side, as `Replacement.key` gives it.
     public var heard: String

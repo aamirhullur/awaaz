@@ -25,8 +25,7 @@ public struct ReplacementRecord: Sendable, Equatable, Codable {
     public var lastFiredAt: Date?
     /// How many times the person changed what the rule wrote back.
     public var timesReverted: Int
-    /// What a learned rule wrote before a later fix taught it another spelling, which undo puts
-    /// back.
+    /// What a learned rule wrote before a later fix taught it another spelling, which undo puts back.
     public var previousWritten: String?
 
     /// Creates a record.
@@ -48,11 +47,8 @@ public struct ReplacementRecord: Sendable, Equatable, Codable {
         self.previousWritten = previousWritten
     }
 
-    /// Whether the dictionary matcher may use the rule's written side for near misses: always
-    /// for a typed rule, and for a learned one until the person has changed its output back. A
-    /// learned word reaching near misses at once is the point of learning it: Parakeet wrote
-    /// Vercel as "vercell", "versell" and "versal" in three takes (2026-10-04), and a rule per
-    /// spelling fixed none of the next. Common words like "Edna" stay out of its reach anyway.
+    // ADR 0009 D177
+    /// Whether the dictionary matcher may use the rule's written side for near misses: always for a typed rule, a learned one until reverted.
     public var feedsMatcher: Bool {
         origin == .typed || timesReverted == 0
     }

@@ -1,7 +1,7 @@
 import Foundation
 
-/// One model packed as a release carries it: one Apple Archive file, its SHA-256 and its size,
-/// pinned by script/package-model.sh so the app knows exactly what to expect.
+// ADR 0014 D98
+/// One model packed as a release carries it: one Apple Archive file, its SHA-256 and its size.
 public struct ModelArchive: Equatable, Sendable {
     /// The model's folder name, as the bundle carries it.
     public let name: String
@@ -22,9 +22,8 @@ public struct ModelArchive: Equatable, Sendable {
         self.url = url
     }
 
-    /// The folder the model unpacks into, named after the archive's digest: a newer pin never
-    /// takes an older model for its own, and the name never meets the build's own model folder
-    /// (Application Support/awaaz/models is Awaaz's data folder on a case-insensitive disk).
+    // ADR 0002 D150
+    /// The folder the model unpacks into, named after the archive's digest.
     public var folderName: String {
         "\(name)-\(sha256.prefix(Self.digestPrefix))"
     }

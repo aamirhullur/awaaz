@@ -102,9 +102,7 @@ extension RelaunchWatch {
     // ADR 0012 D39
     static let openDelays: [TimeInterval] = [0, 1, 2, 4]
 
-    /// Opens the bundle the normal way, through Launch Services, so the app keeps its own
-    /// grants, as the watchdog's freeze restart does. It first waits, 5 s at most, for the
-    /// crashed process to be reaped, then tries `openDelays` times; true once open succeeds.
+    // ADR 0012 D61
     static func open(_ bundle: URL, after pid: pid_t, logger: Logger) -> Bool {
         var waited = 0
         while kill(pid, 0) == 0, waited < 50 {

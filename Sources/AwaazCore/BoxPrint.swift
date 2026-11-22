@@ -1,7 +1,7 @@
 import Foundation
 
-/// What a text box is remembered by, as Accessibility describes it: never its text. A box in a
-/// web view usually has a DOM id or classes; a native one a placeholder or description.
+// ADR 0005 D209
+/// What a text box is remembered by, as Accessibility describes it: never its text.
 public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
     /// The element's role, such as AXTextArea.
     public var role: String
@@ -40,13 +40,8 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         }
     }
 
-    /// How `other` is the same box, or nil when it is not: the same role, then the same DOM
-    /// id, or a placeholder or label alike enough, or mostly the same DOM classes. A name that
-    /// changes with the page, such as Slack's "Message #accounts" and "Message #general",
-    /// still matches on the part that stays; a name that changes outright, such as T3 Code's
-    /// suggested next prompt in the placeholder (2026-11-09), leaves the classes to decide.
-    /// Classes an editor adds while it has focus (Tiptap's ProseMirror-focused) do not stop a
-    /// match.
+    // ADR 0005 D208
+    /// How `other` is the same box, or nil: same role, then same DOM id, a placeholder or label alike enough, or mostly the same DOM classes.
     public func likeness(to other: BoxPrint) -> Likeness? {
         guard role == other.role, subrole == other.subrole else { return nil }
         if let domID, domID == other.domID { return .id }
@@ -62,9 +57,8 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         likeness(to: other) != nil
     }
 
-    /// The index of the one candidate most like this box: a box named alike wins over one that
-    /// only shares its classes, so a search field styled like the composer is not taken for it.
-    /// Nil when none is alike, or when two are alike at the best likeness.
+    // ADR 0005 D207
+    /// The index of the one candidate most like this box; nil when none is alike, or when two are alike at the best likeness.
     public func closest(in candidates: [BoxPrint]) -> Int? {
         let likenesses = candidates.map { likeness(to: $0) }
         guard let best = likenesses.compactMap(\.self).max() else { return nil }

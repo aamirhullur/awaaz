@@ -66,37 +66,30 @@ public struct FixKnowledge: Sendable {
     }
 }
 
-/// Decides whether the person's edit to pasted text corrected a mishearing, and so teaches a
-/// replacement from the heard words to what they typed. When in doubt it learns nothing: a wrong rule rewrites the person's
-/// text in every app from then on, while a missed one only costs another fix.
-///
-/// It is pure: the field watcher supplies the text before and after, the take its provenance,
-/// and the store the dictionary and the evidence; the spell checker is the one outside party.
+// ADR 0009 D200
+/// Decides whether an edit to pasted text corrected a mishearing, and so teaches a replacement from the heard words to what was typed.
 public struct FixLearner: Sendable {
-    /// The most words either side of one change may have: a mishearing spans a word or a short
-    /// phrase ("a mirror" for "Amire"), never a clause.
+    // ADR 0009 D199
+    /// The most words either side of one change may have.
     public static let mostWords = 3
     /// The most separate changes one edit may make: past that the person was rewriting.
     public static let mostChanges = 3
+    // ADR 0009 D198
     /// The most of the region's words that may change, as a share of its words before the edit.
-    /// A single-word paste changes all of itself, so it never teaches: too little context to
-    /// tell a fix from a rewrite.
     public static let mostChanged = 0.4
-    /// How far apart two spellings may be and still sound alike when their phonetic keys
-    /// differ: letter edits per letter of the longer one. One in three lets name variants
-    /// through, Rita and Ritha, and little else.
+    // ADR 0009 D197
+    /// How far apart two spellings may be and still sound alike when their phonetic keys differ: letter edits per letter of the longer one.
     public static let closeSpelling = 0.34
     /// How long a fix counts as evidence, and how far back untouched exposures are counted.
     public static let evidenceWindow: TimeInterval = 30 * 24 * 60 * 60
-    /// The share of exposures, fixed and untouched, that must have been fixed before fixes in
-    /// two or more takes teach a rule: two fixes and one take left as heard is not enough.
+    // ADR 0009 D196
+    /// The share of exposures, fixed and untouched, that must have been fixed before fixes in two or more takes teach a rule.
     public static let fixShare = 0.8
-    /// The most past takes outside the evidence a new rule may change. Heard words already in
-    /// more takes than this are more likely words the person says than a mishearing.
+    // ADR 0009 D195
+    /// The most past takes outside the evidence a new rule may change.
     public static let blastRadiusLimit = 10
-    /// The takes a fix of common heard words must be made in before it teaches. Such a fix is
-    /// learned with an unchanged heard word beside it, "squash march" for "squash merge", never
-    /// as the common words alone, which the person says and means far more often than not.
+    // ADR 0009 D194
+    /// The takes a fix of common heard words must be made in before it teaches.
     public static let repeatedFixes = 3
     /// The most past takes outside the evidence a rule from common heard words may change.
     public static let repeatedBlastRadiusLimit = 2
@@ -108,8 +101,7 @@ public struct FixLearner: Sendable {
         self.spellChecker = spellChecker
     }
 
-    /// What to make of each change in `fix`: one candidate per change, or one rejection for the
-    /// whole edit when it is not a fix at all.
+    /// What to make of each change in `fix`: one candidate per change, or one rejection for the whole edit when it is not a fix at all.
     public func decide(_ fix: ObservedFix, knowing knowledge: FixKnowledge) -> [FixCandidate] {
         let before = Self.normalized(fix.before)
         let after = Self.normalized(fix.after)

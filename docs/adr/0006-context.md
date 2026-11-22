@@ -239,3 +239,39 @@ Slack Beta falls under Chat by its prefix only, so it may get a profile of its o
 Where: `Tests/AwaazTests/ScreenWordsTakeTests.swift` (ScreenWordsTakeTests)
 
 A take reads the names in the front window at the press and writes them over the sound-alike words it heard; the stored transcript stays as heard, and off reads nothing.
+
+### D40. Window text read stays off the main thread
+
+Where: `Sources/AwaazContext/AccessibilityReading.swift` (AccessibilityReading.windowText(pid:))
+
+It may take a few hundred milliseconds, so never on the main thread.
+
+### D41. Clipboard change count marked at arm
+
+Where: `Sources/AwaazContext/ClipboardWatcher.swift` (ClipboardWatcher)
+
+the mark is a change count taken when a take is armed and compared once when the context is captured.
+
+### D42. Secure focus reads no text at all
+
+Where: `Sources/AwaazContext/ContextCapture.swift` (ContextCapture.snapshot(clipboardSince:))
+
+A secure focus yields no selection, field text or clipboard: none of them is even read.
+
+### D43. Window text joins siblings, skips own windows
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility.windowText(pid:))
+
+Texts with the same parent, such as the runs of one paragraph split by a link, are joined by a space, others by a line break. Never this app's own windows: the system answers that walk inside this process, on the calling thread (2026-10-28, the hit test crash).
+
+### D44. 0.2 s timeout keeps stalled apps from blocking
+
+Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility)
+
+so a stalled app cannot block the take.
+
+### D45. Screen words are never kept past the take
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.usesScreenWords)
+
+Nothing read is kept past the take.

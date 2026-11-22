@@ -2,10 +2,8 @@ import ApplicationServices
 import AwaazCore
 import os
 
-/// Reads the focused element through the Accessibility API. Every query carries a 0.2 s
-/// messaging timeout so a stalled app cannot block the take. The first time a process is
-/// seen its AXManualAccessibility attribute is set, which switches on the tree in Electron and
-/// Chromium apps; other apps ignore the attribute.
+// ADR 0005 D213
+/// Reads the focused element through the Accessibility API.
 public struct AccessibilityFocusReader: FocusReading {
     static let messagingTimeout: Float = 0.2
     static let manualAccessibility = "AXManualAccessibility"

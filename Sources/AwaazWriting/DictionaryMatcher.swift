@@ -1,38 +1,8 @@
 import AwaazCore
 import Foundation
 
+// ADR 0008 D112
 /// Puts the person's dictionary words into a transcript from an engine that never saw them.
-/// Parakeet Unified hears English with no bias, so a dictionary word comes out as the sounds it
-/// is made of: "T3 code" for "T3 Code", "Edne" for "Aedne", "see mux" for "cmux". The matcher
-/// looks at every run of one to three words joined by spaces or hyphens and writes the dictionary
-/// word over it when the run spells the word apart from case, spaces and hyphens, or misses it by
-/// a letter or two while sounding the same. Everything outside a replaced run is kept byte for
-/// byte, punctuation and spacing included.
-///
-/// A wrong change is worse than a missed one. A near miss never replaces a run made only of common
-/// English words or one with a number in it, never adds or drops a digit, never reaches a
-/// dictionary word that is itself a common word, and needs four letters on both sides. A single
-/// common word is never recased, and text that already is a dictionary word stays. A run's last
-/// word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's"
-/// becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen.
-///
-/// A word glued together by punctuation, as "claude.md" is, is matched only whole and only
-/// against a dictionary word glued by the same punctuation. It becomes that word when at least
-/// one part is spelled the same and every other part sounds the same, with as many beats and
-/// the same first letter: "cloud.md", "clot.md" and "clod.md" become "claude.md", and
-/// "crowd.md", "see/mux" and "building.md" stay. The punctuation and the part spelled the same
-/// are the evidence a common word alone ("cloud") is not.
-///
-/// Words found on screen when the take started (`ScreenWords`) count for that take only, and
-/// only as single words, apart from rejoining a split one ("open usage" for "openusage"). They,
-/// and the dictionary words on screen, may replace a single heard word that sounds the same, even
-/// a common one ("cloud" for "Claude" while the chat shows Claude), unless the screen shows the
-/// heard word about as often, which then was likely meant: at least half as often as the word
-/// that would replace it. Less is most likely the same mishearing pasted before, in the thread the
-/// take answers. Measured on 2,314 real takes against a real
-/// window (2026-11-03): looser rules turned "worked" into "workday" and "dots" into "TODOs", so a
-/// common word becomes only a dictionary word or a capitalised name with its first letter, and
-/// where a screen word and the dictionary both match, the dictionary wins.
 public struct DictionaryMatcher: Sendable {
     static let longestRun = 3
     // ADR 0008 D19
@@ -50,8 +20,7 @@ public struct DictionaryMatcher: Sendable {
     // ADR 0008 D23
     private let screenBySound: [String: [(term: Int, form: String)]]
     private let screenSeen: [String: Int]
-    /// The words this matcher took from the screen, as it writes them: a span the matcher wrote
-    /// with one of these came from the screen, not the dictionary.
+    /// The words this matcher took from the screen, as it writes them: a span written with one came from the screen.
     public let screenTerms: Set<String>
     // ADR 0008 D24
     private let byForm: [String: [Int]]
@@ -68,8 +37,7 @@ public struct DictionaryMatcher: Sendable {
         self.init(words: words, screen: ScreenWords())
     }
 
-    /// Creates a matcher for the dictionary `words` and the words on screen. A screen word the
-    /// dictionary already has, in any case, is the dictionary's.
+    /// Creates a matcher for the dictionary `words` and the words on screen; a screen word the dictionary has, in any case, is the dictionary's.
     public init(words: [String], screen: ScreenWords) {
         let dictionary = words.compactMap(Term.init)
         var known: [String: Int] = [:]
@@ -118,10 +86,8 @@ public struct DictionaryMatcher: Sendable {
         gluedTerms = dictionary.indices.filter { dictionary[$0].glued != nil }
     }
 
-    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`:
-    /// the Dictionary page keeps a word to know as a replacement, its two sides matching or its
-    /// heard side a way the engine gets it wrong ("Evon" written as "ayvon"), so what a
-    /// replacement writes is a word the person wants in their text.
+    // ADR 0008 D111
+    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`.
     public init(words: [String], replacements: [Replacement], screen: ScreenWords = ScreenWords()) {
         var seen = Set<String>()
         self.init(
@@ -129,8 +95,8 @@ public struct DictionaryMatcher: Sendable {
             screen: screen)
     }
 
-    /// Whether the matcher suits a take in `locale`: its common words and its sense of how a
-    /// word sounds are English, so it runs on English takes only.
+    // ADR 0008 D110
+    /// Whether the matcher suits a take in `locale`: it runs on English takes only.
     public static func applies(to locale: Locale) -> Bool {
         locale.language.languageCode?.identifier == "en"
     }
@@ -141,8 +107,7 @@ public struct DictionaryMatcher: Sendable {
         return corrected(text).text
     }
 
-    /// `correct(_:)` as a pass over shaped text: each dictionary word it writes is one span over
-    /// the words it replaced.
+    /// `correct(_:)` as a pass over shaped text: each dictionary word it writes is one span over the words it replaced.
     public func correct(_ text: ShapedText) -> ShapedText {
         guard !terms.isEmpty, !text.text.isEmpty else { return text }
         return text.passed(through: corrected(text.text).pieces)

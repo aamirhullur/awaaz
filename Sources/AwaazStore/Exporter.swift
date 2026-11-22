@@ -2,9 +2,7 @@ import AwaazCore
 import Foundation
 import os
 
-/// Decrypts takes into a plain folder: `takes.json` plus one m4a per take that has audio, and
-/// for Export All the dictionary and the fixes it learned from. The sanctioned way history
-/// leaves the app.
+/// Decrypts takes into a plain folder, the sanctioned way history leaves the app.
 public struct Exporter: Sendable {
     struct Fixes: Codable, Equatable {
         var replacements: [ReplacementRecord]
@@ -19,12 +17,8 @@ public struct Exporter: Sendable {
         self.store = store
     }
 
-    /// Writes `<folder>/<yyyy-MM-dd>-awaaz-export/` for the local day of `date`, holding
-    /// `takes.json` (an array of TakeRecord with ISO 8601 dates) and `<uuid>.m4a` for every take
-    /// with audio, each file written atomically. With `includingDictionary`, as Export All asks,
-    /// it also holds `dictionary.json`, the vocabulary as `--export-vocabulary` writes it, and
-    /// `fixes.json`. Returns that folder. An unknown id throws `TakeStoreError.notFound` before
-    /// anything is written.
+    // ADR 0007 D82
+    /// Writes `<folder>/<yyyy-MM-dd>-awaaz-export/` for the local day of `date` and returns that folder.
     @discardableResult
     public func export(
         ids: [UUID], to folder: URL, includingDictionary: Bool = false, date: Date = .now

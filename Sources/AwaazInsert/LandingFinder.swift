@@ -10,14 +10,13 @@ public struct LandingField: @unchecked Sendable {
     public let print: BoxPrint
     /// Whether the field hides its contents, such as a password field.
     public let isSecure: Bool
-    /// The field's frame in Accessibility coordinates (the top left of the primary display,
-    /// y down), when it reports one.
+    /// The field's frame in Accessibility coordinates (the top left of the primary display, y down), when it reports one.
     public let frame: CGRect?
     // ADR 0005 D123
     let element: AXUIElement?
 
-    /// The smallest box a take lands in by itself, in points: a page can hide a box that size
-    /// or smaller under the pointer, and no one dictates into a box they cannot see.
+    // ADR 0005 D241
+    /// The smallest box a take lands in by itself, in points.
     public static let smallest = CGSize(width: 24, height: 12)
 
     /// Whether a take may land here without a click: a box with a frame at least `smallest`.
@@ -41,30 +40,26 @@ public struct LandingField: @unchecked Sendable {
 
 }
 
-/// Finds a text field for a take when nothing has focus, and moves the focus to it; the real
-/// finder asks the Accessibility API.
+/// Finds a text field for a take when nothing has focus, and moves the focus to it.
 public protocol LandingFinding: Sendable {
     /// The text field at `point`, in Accessibility coordinates, in the app `pid`, or nil.
     func field(at point: CGPoint, in pid: pid_t) -> LandingField?
-    /// The one text field in the front window of `pid` most like a print, trying `prints` in
-    /// order; nil when none is alike, or when two are alike at the best likeness.
+    /// The one text field in the front window of pid most like a print, trying prints in order; nil when none or a tie.
     func field(matching prints: [BoxPrint], in pid: pid_t) -> LandingField?
     /// The print of the focused element, for remembering where a paste went.
     func focusedPrint() -> BoxPrint?
     /// The host of the page in the front window of a browser `pid`, nil when none.
     func site(in pid: pid_t) -> String?
-    /// Asks the field's app to focus it; true when the app took the request. Whether the focus
-    /// moved is read afterwards, as for any paste.
+    // ADR 0005 D240
+    /// Asks the field's app to focus it; true when the app took the request.
     func focus(_ field: LandingField) -> Bool
-    /// Whether a click at `point` (Accessibility coordinates) put the focus in the text field
-    /// there with nothing selected: a carried take drops only then, never into a field that kept
-    /// its focus from before, and never over a selection the click or a drag made.
+    // ADR 0005 D239
+    /// Whether a click at point (Accessibility coordinates) put the focus in the text field there with nothing selected.
     func clickFocusedField(at point: CGPoint) -> Bool
 }
 
-/// `LandingFinding` over the Accessibility API, every query with the focus reader's 0.2 s
-/// messaging timeout. The walk of a window is bounded in depth, size and time, so a huge web
-/// page costs at most `walkBudget`.
+// ADR 0005 D238
+/// LandingFinding over the Accessibility API.
 public struct AccessibilityLandingFinder: LandingFinding {
     // ADR 0005 D124
     static let parentSteps = 8
@@ -76,10 +71,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
 
     public init() {}
 
-    /// The text field at `point`, in Accessibility coordinates, in the app `pid`, or nil. The
-    /// hit test is system wide, so it answers with what is visible there: a window of another
-    /// app over the point finds nothing. Electron answers an app-level hit test with its menu
-    /// bar, so the app's own element cannot be asked.
+    // ADR 0005 D237
+    /// The text field at point, in Accessibility coordinates, in the app pid, or nil.
     public func field(at point: CGPoint, in pid: pid_t) -> LandingField? {
         guard var element = Self.element(at: point), Self.owner(of: element) == pid else {
             return nil
@@ -147,10 +140,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
             == .success
     }
 
-    /// The visible element at `point`, in Accessibility coordinates, whichever app owns it.
-    /// Never at a point one of this process's own windows covers, off the main thread: the
-    /// system answers that hit test in this process, on the calling thread, and the window's
-    /// SwiftUI accessibility traps there. The app checks first (`OwnWindows`).
+    // ADR 0005 D236
+    /// The visible element at point, in Accessibility coordinates, whichever app owns it.
     public static func element(at point: CGPoint) -> AXUIElement? {
         var hit: AXUIElement?
         guard
@@ -161,9 +152,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return hit
     }
 
-    /// The text box at `point` (Accessibility coordinates) in whichever app shows it there,
-    /// other than `excluding`, and its frame in AppKit screen coordinates: what a carried
-    /// take's ring is drawn around. Nil for no box, a password box, or one with no frame.
+    // ADR 0005 D235
+    /// The text box at point in whichever app shows it there, other than excluding, and its AppKit frame; nil for none or a password box.
     public func ringFrame(at point: CGPoint, excluding: pid_t) -> CGRect? {
         guard let element = Self.element(at: point), let owner = Self.owner(of: element),
             owner != excluding, let field = field(at: point, in: owner), !field.isSecure,
@@ -173,8 +163,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return FocusedElement.appKitRect(fromAccessibility: frame, primaryHeight: primaryHeight)
     }
 
-    /// The host of the page in the front window of `pid`, for a browser: what boxes are
-    /// remembered by there, since one browser shows every site. Nil when it reports none.
+    // ADR 0005 D234
+    /// The host of the page in the front window of pid, for a browser; nil when it reports none.
     public func site(in pid: pid_t) -> String? {
         guard let window = Self.frontWindow(of: pid) else { return nil }
         var level = [window]

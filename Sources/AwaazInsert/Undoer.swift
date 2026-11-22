@@ -1,16 +1,14 @@
 import AwaazCore
 import os
 
-/// Removes the last paste, and only when `UndoPolicy` proves it is still there: selects exactly
-/// the pasted range, then deletes it by setting the selected text to nothing, or with one Delete
-/// key stroke where that attribute is not settable. Any failed check touches nothing.
+// ADR 0005 D250
+/// Removes the last paste, and only when UndoPolicy proves it is still there.
 public struct Undoer: Sendable {
     private let field: any FieldEditing
     private let events: any KeyEventPosting
     private let writes: (any OwnWriteObserving)?
 
-    /// The production undoer: the Accessibility API and CGEvent key strokes. `writes` hears of
-    /// each deletion just before it is made.
+    /// The production undoer: the Accessibility API and CGEvent key strokes; writes hears of each deletion before it.
     public init(writes: (any OwnWriteObserving)? = nil) {
         self.init(field: AccessibilityFieldEditor(), events: SystemKeyEvents(), writes: writes)
     }

@@ -6,12 +6,8 @@ import KeyboardShortcuts
 import Synchronization
 import os
 
-/// Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs
-/// on its own thread, so the main thread never sees the tap, and streams what the key did as
-/// edges. Ordinary keystrokes reach the process only while the key is held or the app watches
-/// them: a second listen-only keyDown tap, for Escape, lives exactly that long. A key combo is
-/// registered as a system hotkey instead, whose press and release arrive on the main thread; the
-/// modifier tap still runs, for the Escape tap's run loop.
+// ADR 0004 D79
+/// Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, and streams its edges.
 public final class HotkeyMonitor: Sendable {
     private struct State {
         var tap: CFMachPort?
@@ -41,9 +37,8 @@ public final class HotkeyMonitor: Sendable {
         state.withLock { $0.tap != nil }
     }
 
-    /// Installs the tap and streams its edges. Finishes at once when the process is not trusted
-    /// for Accessibility or the tap cannot be created; `isActive` is then false. One consumer at a
-    /// time: a second call finishes the first stream.
+    // ADR 0004 D78
+    /// Installs the tap and streams its edges.
     public func edges() -> AsyncStream<KeyEdge> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: KeyEdge.self, bufferingPolicy: .unbounded)
@@ -82,8 +77,8 @@ public final class HotkeyMonitor: Sendable {
         return stream
     }
 
-    /// Removes the tap and finishes the stream. Safe to call more than once. The key's press, if
-    /// any, and the app's watch go with it.
+    // ADR 0004 D77
+    /// Removes the tap and finishes the stream; safe to call more than once.
     public func stop() {
         let continuation: AsyncStream<KeyEdge>.Continuation? = state.withLock { state in
             state.stopping = true
@@ -106,9 +101,8 @@ public final class HotkeyMonitor: Sendable {
         continuation?.finish()
     }
 
-    /// Watches keystrokes for Escape while `watched`, as well as while the key is held or a
-    /// press or release is unread: the app says so after every edge, so a late call is put
-    /// right by the next, and a lock the app has yet to read keeps its Escape.
+    // ADR 0004 D76
+    /// Watches keystrokes for Escape while watched, held, or a press or release is unread.
     public func watchKeys(_ watched: Bool, read: Int) {
         state.withLock { state in
             state.reader.watch(watched, read: read)

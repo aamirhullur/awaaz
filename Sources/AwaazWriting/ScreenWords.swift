@@ -1,21 +1,10 @@
 import Foundation
 
-/// The words a take may write that it found on screen: the names and uncommon words in the front
-/// window when the take started, for that take only. The right spelling of a misheard name is
-/// usually already on screen ("Claude" in the chat the take answers), and the engine has no
-/// dictionary of its own (vocabulary boosting was dropped on 2026-10-22: it swapped far more words
-/// wrongly than it fixed). Nothing here is stored; it lives as long as the take.
-///
-/// A word counts when it is not common English ("Grok", "mobbin"), or when the screen writes a
-/// common word as a name more often than as an ordinary word: "Claude" capitalised inside a
-/// sentence more often than "claude" in lowercase. Only a capital right after a
-/// lowercase word says so ("I asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals,
-/// says nothing, so labels and titles ("Settings", "New Thread", "Claude Code") never make one
-/// count, and a label read beside another ("3 unread Done") rarely does twice.
-/// A word in capitals is a heading or an acronym, never kept.
+// ADR 0008 D115
+/// The words a take may write that it found on screen: the names and uncommon words in the front window when the take started.
 public struct ScreenWords: Sendable, Equatable {
-    /// The most words kept, the most frequent first: a long chat holds thousands, and the
-    /// matcher's reach grows with every one.
+    // ADR 0008 D114
+    /// The most words kept, the most frequent first.
     public static let mostWords = 300
     // ADR 0008 D69
     static let fewestLetters = 4
@@ -33,8 +22,7 @@ public struct ScreenWords: Sendable, Equatable {
         seen = [:]
     }
 
-    /// The words worth keeping from `text`, the front window's text with a line break between
-    /// separate pieces of it.
+    /// The words worth keeping from `text`, the front window's text with a line break between separate pieces of it.
     public init(text: String) {
         var seen: [String: Int] = [:]
         var counts: [String: Int] = [:]

@@ -1019,3 +1019,189 @@ The case the gate is for: "read" fixed to "reed" a few times, and "read" said an
 Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (aCandidateKnowsWhereItsWordsWerePastedAndHeard)
 
 A candidate knows where its words were pasted and what was heard there: without a possessive, and not at all when a rule wrote them.
+
+### D170. Never-learn pairs match by the change alone
+
+Where: `Sources/AwaazCore/NeverLearnPair.swift` (NeverLearnPair.matches(heard:written:))
+
+a pair undone as the phrase "squash march" to "squash merge" is also "please march" to "please merge", and a pair kept as the change is also the change in any phrase.
+
+### D171. Never-learn pairs: cleared by hand, stored keyed
+
+Where: `Sources/AwaazCore/NeverLearnPair.swift` (NeverLearnPair)
+
+A heard and written pair that learning from fixes never turns into a rule again: the person removed the learned rule on the Dictionary page, or undid it twice. A replacement they add by hand for the same pair clears it. Both sides are stored as `Replacement.key` gives them.
+
+### D172. Shaped text origins, ranges in UTF-16 units
+
+Where: `Sources/AwaazCore/ShapedText.swift` (ShapedText)
+
+the heard words themselves, a dictionary word the matcher wrote, a replacement, a snippet or a spoken command. Learning from a fix reads it so that only words pasted as heard teach a rule, with the heard words, not the pasted ones, as the rule's spoken side. Every range counts UTF-16 code units, as Accessibility and NSRange do.
+
+### D173. Edits without own input rule out learning
+
+Where: `Sources/AwaazInsert/FieldWatchResult.swift` (FieldWatchResult.isAllUser)
+
+False means other software touched it, which rules out learning.
+
+### D174. One message id across its takes
+
+Where: `Sources/AwaazInsert/FieldWatchResult.swift` (FieldWatchResult.message)
+
+one message dictated in several takes.
+
+### D175. Fallback engine words never teach rules
+
+Where: `Sources/AwaazSpeech/SpeechRecognizing.swift` (SpeechRecognizing.lastFinishUsedFallback)
+
+learning from fixes never learns from them.
+
+### D176. Undos nearing learns means learning guesses
+
+Where: `Sources/AwaazStore/LearnHealth.swift` (LearnHealth)
+
+if undone, removed and reverted climb toward learned, it is guessing.
+
+### D177. Learned words reach near misses at once
+
+Where: `Sources/AwaazStore/ReplacementRecord.swift` (ReplacementRecord.feedsMatcher)
+
+and for a learned one until the person has changed its output back. A learned word reaching near misses at once is the point of learning it: Parakeet wrote Vercel as "vercell", "versell" and "versal" in three takes (2026-10-04), and a rule per spelling fixed none of the next. Common words like "Edna" stay out of its reach anyway.
+
+### D178. Learned rule reverts feed the health line
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.recordRevert)
+
+the person changing what it wrote back. A learned rule's revert counts toward the health line too.
+
+### D179. Learned rule firings feed the health line
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.recordFirings)
+
+a learned rule's firing counts toward the health line too.
+
+### D180. Noticed outcomes get shorter Takes lines
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.setFixOutcomesNoticed)
+
+a learned rule or added word the notice showed gets a shorter line or none, and one whose notice never showed after all gets its full line.
+
+### D181. Clearing learned rules is a clean slate
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.removeLearnedReplacements)
+
+a clean slate, so none goes on never learn and their undos are forgotten, and the same fixes can teach them again. What the person typed, never learn and the pending fixes stay.
+
+### D182. Removing a learned rule counts toward health
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.removeReplacement)
+
+so a fix never teaches it again. Removing a learned rule that way counts toward the health line.
+
+### D183. Added word undos count like rule undos
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.undoAddedWord)
+
+removes it, and counts the undo against the pair as `undoLearned` does.
+
+### D184. Second undo, not first, adds never learn
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.undoLearned)
+
+The second undo of the same pair adds it to never learn; one undo alone does not.
+
+### D185. Typed rules never overwritten, evidence spent
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.learnReplacement)
+
+A typed rule for the same heard words, in any case, is never overwritten; a learned one is replaced, keeping its written side for undo. The pending fixes for the heard words were the evidence and are spent.
+
+### D186. Second undo of a pair adds never learn
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (LearnUndoOutcome.undone)
+
+`neverLearn` is true when this was the second undo of the same pair, which adds it to never learn.
+
+### D187. Typed rules always win over learned ones
+
+Where: `Sources/AwaazStore/TakeStore+Vocabulary.swift` (TakeStore.setReplacement)
+
+Fix a word, the Dictionary page and an import all save this way. A typed rule always wins: it replaces a learned rule whose spoken form differs only in case, and clears the pair from never learn. Changing a typed rule keeps its history; changing a learned rule with the same spoken form makes it typed, added now, and keeps its firings and reverts; what only a learned rule has, the app and take it was learned from, goes.
+
+### D188. Removing an added word blocks relearning
+
+Where: `Sources/AwaazStore/TakeStore+Vocabulary.swift` (TakeStore.removeLearnedWord)
+
+so the same fix never adds it again. A word with no learned pair is only removed.
+
+### D189. Run together fixes need a heard neighbour
+
+Where: `Sources/AwaazWriting/FixDecision.swift` (everydayWritten)
+
+and no unchanged heard word beside it could make a phrase to learn from repeated fixes.
+
+### D190. Added words: matcher only recases or rejoins
+
+Where: `Sources/AwaazWriting/FixDecision.swift` (addWrittenAsWord)
+
+which the matcher only recases or rejoins. Common heard words add one only when they sound like it; the pill says so, with Undo.
+
+### D191. Repeated fix needs words rarely left as heard
+
+Where: `Sources/AwaazWriting/FixDecision.swift` (repeatedFix)
+
+and the words almost never left as they were.
+
+### D192. Correcting a rule never teaches its inverse
+
+Where: `Sources/AwaazWriting/FixDecision.swift` (FixCandidate.misfire)
+
+which counts against that rule and never teaches the inverse.
+
+### D193. Everyday word rules start from heard words
+
+Where: `Sources/AwaazWriting/FixDecision.swift` (FixChange.heard)
+
+the rule a person makes from an everyday word starts from them.
+
+### D194. Common words learn only with a neighbour
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.repeatedFixes)
+
+Such a fix is learned with an unchanged heard word beside it, "squash march" for "squash merge", never as the common words alone, which the person says and means far more often than not.
+
+### D195. Words in many takes are said, not misheard
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.blastRadiusLimit)
+
+Heard words already in more takes than this are more likely words the person says than a mishearing.
+
+### D196. Two fixes and one untouched take fall short
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.fixShare)
+
+two fixes and one take left as heard is not enough.
+
+### D197. One edit in three admits name variants
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.closeSpelling)
+
+One in three lets name variants through, Rita and Ritha, and little else.
+
+### D198. Single word pastes never teach
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.mostChanged)
+
+A single-word paste changes all of itself, so it never teaches: too little context to tell a fix from a rewrite.
+
+### D199. A mishearing spans at most a short phrase
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.mostWords)
+
+a mishearing spans a word or a short phrase ("a mirror" for "Amire"), never a clause.
+
+### D200. Learner errs toward learning nothing, stays pure
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner)
+
+When in doubt it learns nothing: a wrong rule rewrites the person's text in every app from then on, while a missed one only costs another fix. It is pure: the field watcher supplies the text before and after, the take its provenance, and the store the dictionary and the evidence; the spell checker is the one outside party.

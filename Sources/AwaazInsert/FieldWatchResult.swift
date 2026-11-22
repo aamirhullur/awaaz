@@ -1,7 +1,7 @@
 import Foundation
 
-/// What a watch on a pasted region saw by the time the person was done with it. It carries the
-/// region's text before and after, and nothing else from the field; it lives in memory only.
+// ADR 0005 D226
+/// What a watch on a pasted region saw by the time the person was done with it.
 public struct FieldWatchResult: Sendable, Equatable {
     /// What told the watcher the person was done.
     public enum Ending: String, Sendable, Equatable {
@@ -17,20 +17,20 @@ public struct FieldWatchResult: Sendable, Equatable {
 
     /// The take whose paste was watched.
     public var take: UUID
-    /// Shared by the results of every take pasted into the same element, which end together:
-    /// one message dictated in several takes.
+    // ADR 0009 D174
+    /// Shared by the results of every take pasted into the same element, which end together.
     public var message: UUID
     /// The bundle identifier of the app the text went to.
     public var bundleID: String?
     /// The display name of that app.
     public var appName: String?
-    /// The region as read back right after the paste. It can differ from the receipt's text in
-    /// whitespace the app added and in the stand-ins `FieldText.normalized` folds.
+    // ADR 0005 D225
+    /// The region as read back right after the paste.
     public var pasted: String
     /// The region's last-known text.
     public var final: String
-    /// Whether every edit inside the region came with the person's own key or mouse input in the
-    /// second before it. False means other software touched it, which rules out learning.
+    // ADR 0009 D173
+    /// Whether every edit inside the region came with the person's own key or mouse input in the second before it.
     public var isAllUser: Bool
     /// What ended the watch.
     public var ending: Ending
@@ -40,8 +40,7 @@ public struct FieldWatchResult: Sendable, Equatable {
     public var lastEditAfter: TimeInterval?
     /// How long after the paste the watch ended.
     public var endedAfter: TimeInterval
-    /// The region's UTF-16 range in the field when the watch ended, so a word in it can be put
-    /// back where it is; nil when the field emptied or the element went away.
+    /// The region's UTF-16 range in the field when the watch ended; nil when the field emptied or the element went away.
     public var range: Range<Int>?
 
     /// Whether anything inside the region changed.

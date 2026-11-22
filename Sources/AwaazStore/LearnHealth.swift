@@ -1,7 +1,7 @@
 import Foundation
 
-/// What learning from fixes has done since it first did anything, for the Dictionary page's
-/// health line: if undone, removed and reverted climb toward learned, it is guessing.
+// ADR 0009 D176
+/// What learning from fixes has done since it first did anything, for the Dictionary page's health line.
 public struct LearnHealth: Sendable, Equatable {
     /// Rules learned, a new spelling of a learned rule's heard words included.
     public var learned = 0

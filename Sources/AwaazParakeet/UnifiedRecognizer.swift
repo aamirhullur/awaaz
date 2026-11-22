@@ -10,55 +10,8 @@ extension Duration {
     }
 }
 
-/// The live engine for English in both apps: Parakeet Unified 0.6B streaming on CoreML,
-/// hearing the take as capture delivers it, so the preview and the pasted text come from one
-/// model. On 537 real takes it missed 4.2 percent of words to the shipped pipeline's 5.5, and
-/// 12.6 percent on takes of 3 s or less to 27.3.
-///
-/// Words are committed `latency` behind the voice, 1.12 s by default; the menu switches it
-/// for the next take. At release it pads a little silence (`trailingSilence(for:)`) and finishes
-/// the last window, about 60 ms at real time pace whatever the take's length. English only.
-///
-/// A take with no voice in it ends with nothing: both passes hear a word or two in a silent
-/// take, "Yeah." or "Uh", and that was pasted. How loud a take got (`voice(in:)`) and whether
-/// streaming showed words live decide: a whisper is as quiet as a tap, but shows its words.
-///
-/// At release the whole take is heard once more, by the same model's full-attention encoder,
-/// and that is the take's text: streaming hears each word with the 80 ms after it at the
-/// standard latency, the whole-take pass with all the take around it. On 120 real takes
-/// (2026-10-07, against Whisper large v3) it got 4.0 percent of words wrong to streaming's
-/// 5.0, and wrote "and productionalizing" where streaming wrote "unproductionalizing". It runs
-/// beside the streaming finish, and the streaming text stands when the pass is not loaded yet,
-/// fails, hears nothing or is not done `wholeTakeBudget` after capture ends.
-///
-/// The pass starts at the release, on what was heard by then, while capture still hears the
-/// take's tail. When that tail turns out quiet, as it is when the voice stopped before the key
-/// did, the early pass heard every word and is the take's text the moment capture ends, with no
-/// streaming finish to wait for. Quiet is judged against the take itself (`isQuiet`): on the
-/// same 120 takes, cut 190 ms short, that held for 90 of them and got the same 4.0 percent of
-/// words wrong. A tail with a voice in it is heard again whole.
-///
-/// The "Hear long takes as you go" setting hears a long take whole as it goes instead
-/// (`RollingPass`): every 12 s the last 15 s are heard and the words up to a gap committed, so
-/// the release hears one window whatever the take's length. On the same 120 takes, released at
-/// the last buffer as a settled voice is, it got the same 3.9 percent wrong, the same words on
-/// every take under 12 s, and on takes over 20 s waited at most 202 ms after the release to the
-/// whole-take pass's 349 (2026-10-08). On by default since 2026-10-27,
-/// after weeks of it in Awaaz Dev.
-///
-/// The models stay loaded between takes, reset after each, and load again only when the latency
-/// changes or a take failed. Loading them for every take, as v3's final pass did, cost 0.2 s when
-/// the system kept their compiled form, but macOS purges that cache when the disk runs low, and
-/// then the press that loads them waits 8 to 20 s for the Neural Engine to compile the encoder
-/// again (2026-10-04, with 16 GB free). Loaded, they cost the app little memory: the weights are
-/// mapped from disk.
-///
-/// A take starts only on loaded models. One that arrives while they load is refused with
-/// `RecognitionError.modelsPreparing`, and the app says so, rather than waiting: ten takes once
-/// waited up to six minutes on a first compile of new models (2026-10-20, the pill stuck on
-/// Writing, every word lost). `readinessUpdates()` tells the app when the models are ready, and
-/// script/run.sh and script/release.sh prewarm them (`--prewarm`) before the app opens, so the
-/// wait is seen only after a macOS update or a purge of the compile cache.
+// ADR 0002 D169
+/// The live engine for English in both apps: Parakeet Unified 0.6B streaming on CoreML.
 public actor UnifiedRecognizer: SpeechRecognizing {
     /// Whether the streaming models are loaded: a take may start only when `ready`.
     public enum Readiness: Equatable, Sendable {
@@ -77,8 +30,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     // ADR 0002 D38
     static let wholeTakeSilence = 0.3
 
-    /// The recognizer for the models built into the app, or nil when the build has no Unified
-    /// models (a build made with AWAAZ_NO_MODELS=1).
+    // ADR 0014 D100
+    /// The recognizer for the models built into the app, or nil when the build has no Unified models.
     public static let bundled: UnifiedRecognizer? = {
         guard let resources = Bundle.main.resourceURL else { return nil }
         let directory = resources.appending(path: "Models").appending(path: folderName)
@@ -211,8 +164,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     /// The streaming models' state now.
     public var currentReadiness: Readiness { readiness }
 
-    /// The streaming models' state now and at every change, for the app to say when a take
-    /// would be refused.
+    /// The streaming models' state now and at every change, for the app to say when a take would be refused.
     public func readinessUpdates() -> AsyncStream<Readiness> {
         let (stream, continuation) = AsyncStream<Readiness>.makeStream()
         let id = UUID()
@@ -503,8 +455,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return text
     }
 
-    /// Ends the take without its words. One whose finish is still in flight is cancelled too:
-    /// the finish is left to return on its own and finds the take gone (`owns`).
+    // ADR 0002 D168
+    /// Ends the take without its words, cancelling a finish still in flight.
     public func cancel() async {
         cancelCalls += 1
         guard let current = session else { return }
@@ -537,10 +489,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         if session?.id == take.id { session = nil }
     }
 
-    /// Loads the current latency's models and the whole-take pass's, so the compile a new model
-    /// needs happens at launch (or in `--prewarm`, before the app opens), not on a take, and
-    /// waits for both. A take that starts meanwhile is refused until the streaming models are
-    /// loaded. Only the models a take uses: Dev's other latencies load when the menu picks one.
+    // ADR 0002 D167
+    /// Loads the current latency's models and the whole-take pass's, and waits for both.
     public func warmUp() async {
         if loading == nil {
             beginLoad(latency)
@@ -672,8 +622,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Sets the latency the next take starts with; a take in progress keeps its own. Between
-    /// takes the loaded models are swapped for the new latency's right away.
+    // ADR 0002 D166
+    /// Sets the latency the next take starts with; a take in progress keeps its own.
     public func setLatency(_ latency: UnifiedLatency) {
         guard hasModels(for: latency) else { return }
         self.latency = latency
@@ -894,22 +844,16 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 }
 
-/// How far behind the voice Unified commits words: each is its own streaming encoder, chunk and
-/// look-ahead in 80 ms frames. Accuracy on 537 real takes (words missed, all takes and takes
-/// of 3 s or less): 4.0 and 12.6 percent at 2.08 s, 4.2 and 12.6 at 1.12 s, 5.5 and 15.4 at
-/// 0.64 s, 6.2 and 14.9 at 0.32 s.
+// ADR 0002 D165
+/// How far behind the voice Unified commits words.
 public enum UnifiedLatency: String, CaseIterable, Sendable {
     case seconds2 = "70_13_13"
     case seconds1 = "70_7_7"
     case millis640 = "70_7_1"
     case millis320 = "70_2_2"
 
-    /// The default. 0.64 s was, on its accuracy over 118 takes (3.5 percent wrong to 3.7 at
-    /// 1.12 s, 2026-10-03), but its 80 ms of look-ahead hears nothing of many a phrase that
-    /// follows a pause of a few seconds: the live words stopped mid-speech 512 times in a day,
-    /// and a 119 s take lost two whole phrases. The same encoder steps with 1.12 s, which looks
-    /// 0.56 s ahead, kept both, and so did 2.08 s (2026-10-22). The half second more was worth
-    /// live words that do not drop.
+    // ADR 0002 D164
+    /// The default latency.
     public static let standard = UnifiedLatency.seconds1
 
     var config: UnifiedConfig {
