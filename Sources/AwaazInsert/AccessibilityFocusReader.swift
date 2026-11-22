@@ -29,21 +29,19 @@ public struct AccessibilityFocusReader: FocusReading {
         return Self.focusedUIElement(system).flatMap(Self.describe)
     }
 
-    /// The element with keyboard focus, its messaging timeout set.
     static func focusedUIElement(_ system: AXUIElement = systemWide()) -> AXUIElement? {
         guard let element = Self.element(system, kAXFocusedUIElementAttribute) else { return nil }
         AXUIElementSetMessagingTimeout(element, messagingTimeout)
         return element
     }
 
-    /// The system-wide element with the messaging timeout set.
     static func systemWide() -> AXUIElement {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, messagingTimeout)
         return system
     }
 
-    /// What `element` reports about itself, before any judgement.
+    // ADR 0005 D43
     static func describe(_ element: AXUIElement) -> FocusedElement? {
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success else { return nil }
@@ -98,7 +96,7 @@ public struct AccessibilityFocusReader: FocusReading {
     static func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         guard let value = attribute(element, name), CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
-        // The type id check above is the invariant the downcast relies on.
+        // ADR 0005 D44
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
@@ -108,7 +106,7 @@ public struct AccessibilityFocusReader: FocusReading {
         return result == .success && settable.boolValue
     }
 
-    /// The element's position and size, in Accessibility coordinates.
+    // ADR 0005 D45
     static func frame(_ element: AXUIElement) -> CGRect? {
         guard let position = axValue(attribute(element, kAXPositionAttribute), .cgPoint),
             let size = axValue(attribute(element, kAXSizeAttribute), .cgSize)
@@ -120,8 +118,7 @@ public struct AccessibilityFocusReader: FocusReading {
         return CGRect(origin: origin, size: extent)
     }
 
-    /// The bounds of the empty range at `caret`, in Accessibility coordinates. Many text views
-    /// answer with the insertion point's rectangle; the rest fail and the frame stands in.
+    // ADR 0005 D46
     static func bounds(_ element: AXUIElement, at caret: Int) -> CGRect? {
         var range = CFRange(location: caret, length: 0)
         guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
@@ -137,10 +134,9 @@ public struct AccessibilityFocusReader: FocusReading {
         return rect
     }
 
-    /// The value as an AXValue holding `type`, or nil.
     private static func axValue(_ value: CFTypeRef?, _ type: AXValueType) -> AXValue? {
         guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        // The type id check above is the invariant the downcast relies on.
+        // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
         return AXValueGetType(axValue) == type ? axValue : nil
     }
@@ -149,7 +145,7 @@ public struct AccessibilityFocusReader: FocusReading {
         guard let value = attribute(element, kAXSelectedTextRangeAttribute),
             CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
-        // The type id check above is the invariant the downcast relies on.
+        // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
         var range = CFRange()
         guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range)

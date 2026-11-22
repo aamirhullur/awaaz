@@ -3,25 +3,16 @@ import AwaazCore
 import AwaazStore
 import SwiftUI
 
-/// The open take, inside its row's card: the final
-/// text, selectable so words can be fixed, with a line under it for each thing learning from
-/// fixes or the dictionary did to it; the same line the closed take has, app, length and Did
-/// not land; what it heard, where that differs in its words; the player; and the take's
-/// actions, Paste again (primary when it did not land), Copy, Fix a word and Delete. Opened
-/// by the menu's Fix a Word, and until the first fix is made, a hint under the text says what
-/// to do.
+// ADR 0011 D128
 struct HistoryDetailView: View {
     let row: HistoryRow
     let model: HistoryModel
     let playback: AudioPlayback
-    /// Whether Copy reads Copied, for `Brand.Timing.copiedHold` after a copy.
     var showsCopied = false
     var copy: () -> Void = {}
     var delete: () -> Void = {}
     @State private var playbackError: String?
-    /// The take the menu's Fix a Word opened, which shows the hint under its text.
     @State private var hintTake: HistoryRow.ID?
-    /// Whether a fix has ever been made; the hint goes for good after the first.
     @AppStorage(SettingsKey.fixCompleted) private var fixCompleted = false
     @Environment(AppState.self) private var appState
 
@@ -60,8 +51,7 @@ struct HistoryDetailView: View {
                 heard
             }
             audioBar
-            // In a row too narrow for them, the buttons drop their symbols rather than cut
-            // their titles short.
+            // ADR 0011 D129
             ViewThatFits(in: .horizontal) {
                 actions(showingSymbols: true)
                 actions(showingSymbols: false)
@@ -80,8 +70,6 @@ struct HistoryDetailView: View {
         }
     }
 
-    /// The take's actions: Paste again first, primary when the take did not land, then Copy
-    /// and Fix a word, and Delete at the far end.
     private func actions(showingSymbols: Bool) -> some View {
         HStack(spacing: Brand.Spacing.sm) {
             Button {
@@ -99,8 +87,7 @@ struct HistoryDetailView: View {
                     showsCopied ? Brand.Symbol.copied : Brand.Symbol.copy, showingSymbols)
             }
             .buttonStyle(.awaaz)
-            // A crossfade on the fade motion, 160 ms ease-out, not the symbol's own replace
-            // choreography, which takes three times that and read as slow.
+            // ADR 0011 D130
             .contentTransition(.opacity)
             .keyboardShortcut("c")
             .accessibilityIdentifier("takes.copy")
@@ -119,7 +106,6 @@ struct HistoryDetailView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A button's title, with its symbol while there is room for it.
     @ViewBuilder
     private func title(_ title: String, _ symbol: String, _ showingSymbol: Bool) -> some View {
         if showingSymbol {
@@ -131,8 +117,6 @@ struct HistoryDetailView: View {
         }
     }
 
-    /// The lines under the take's text: what fixes to it taught and what the dictionary changed
-    /// in it.
     private var lines: [TakeLine] {
         let vocabulary = appState.vocabulary
         return TakeLine.lines(
@@ -141,8 +125,6 @@ struct HistoryDetailView: View {
             words: vocabulary.vocabulary.words)
     }
 
-    /// A line's action: the notice's Undo through learning, the rest as the Dictionary page and
-    /// Fix a word make them.
     private func perform(_ action: TakeLine.Action) {
         let vocabulary = appState.vocabulary
         switch action {
@@ -161,8 +143,6 @@ struct HistoryDetailView: View {
         }
     }
 
-    /// Writes the fixed text to this take; Always also saves the replacement, so later takes
-    /// come out right.
     private func fix(_ fix: FixAWord, always: Bool) {
         if always, let replacement = fix.replacement {
             appState.vocabulary.setReplacement(
@@ -174,7 +154,6 @@ struct HistoryDetailView: View {
         }
     }
 
-    /// Whether the loaded audio is this take's.
     private var isLoaded: Bool {
         playback.takeID == row.id
     }
@@ -183,8 +162,6 @@ struct HistoryDetailView: View {
         isLoaded && playback.isPlaying
     }
 
-    /// The player: a disc to play or pause, the take's waveform with the playhead, and the
-    /// elapsed and total time.
     private var audioBar: some View {
         HStack(spacing: Brand.Spacing.md) {
             Button {
@@ -224,14 +201,11 @@ struct HistoryDetailView: View {
         }
     }
 
-    /// The file's length once it is loaded, the record's before that.
     private var total: TimeInterval {
         isLoaded ? playback.duration : row.duration.seconds
     }
 
-    /// Plays or pauses the selected take, read from the model now rather than from `row`: the
-    /// space shortcut's action can be the one SwiftUI installed for an earlier selection, which
-    /// played the first take shown whatever was selected (seen 2026-09-24).
+    // ADR 0011 D131
     private func toggle() {
         let take = model.selected ?? row
         do {

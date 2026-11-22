@@ -154,31 +154,20 @@ public struct FixLearner: Sendable {
         }
     }
 
-    // MARK: One change
-
-    /// One run of changed words.
     private struct Change {
-        /// The words before and after.
         let before: [String]
         let after: [String]
-        /// What the person typed, from its first word to its last.
         let typed: String
-        /// Where the words before sit in the shaped text; nil when there are none.
         let shaped: Range<Int>?
-        /// The change with an unchanged word beside it, the one before first.
         let neighbours: [Neighbour]
     }
 
-    /// The change and an unchanged word beside it, with only a space between them.
+    // ADR 0009 D82
     private struct Neighbour {
-        /// Where the word and the words before sit in the shaped text.
         let shaped: Range<Int>
-        /// The word and what the person typed, as they stand in the field.
         let written: String
     }
 
-    /// The unchanged words right beside `hunk` that are not part of another change, each with
-    /// the change, the one before first.
     private static func neighbours(
         of hunk: FixAlignment.Hunk, among hunks: [FixAlignment.Hunk],
         before: [FixAlignment.Word], after: [FixAlignment.Word], shaped: String, final: String
@@ -202,7 +191,7 @@ public struct FixLearner: Sendable {
                         typed, hunk.after.upperBound - 1)]
             guard let shapedRange = range(of: shapedWords), let typedRange = range(of: typedWords)
             else { return nil }
-            // A word across punctuation belongs to another phrase.
+            // ADR 0009 D83
             let between =
                 word < hunk.before.lowerBound
                 ? before[word].range.upperBound..<before[hunk.before.lowerBound].range.lowerBound
@@ -229,7 +218,7 @@ public struct FixLearner: Sendable {
         }
         let caseOnly = FixAlignment.caseOnly(change.before, change.after)
 
-        // Provenance: only words pasted as heard teach, with the heard words as the heard side.
+        // ADR 0009 D84
         let spans = fix.shaped.spans(overlapping: shapedRange)
         if spans.contains(where: { if case .snippet = $0.origin { true } else { false } }) {
             return .reject(.snippet)
@@ -257,8 +246,7 @@ public struct FixLearner: Sendable {
             return .reject(.otherScript)
         }
         if (heard + written).contains(where: \.isNumber) {
-            // Digits have no sound to compare, but a word added on never learn, or a typo, is
-            // as stray as a common one.
+            // ADR 0009 D85
             guard Self.worthAWord(writtenWords) else { return .reject(.digits) }
             if Self.isNeverLearned(heard: heard, written: written, knowing: knowledge) {
                 return .reject(.neverLearn)
@@ -271,16 +259,10 @@ public struct FixLearner: Sendable {
         let heardIsCommon = heardWords.allSatisfy { CommonWords.contains($0.lowercased()) }
         var oneFixEnough = !heardIsCommon
         if caseOnly {
-            // A case-only change is a rule only for a written form that is not ordinary
-            // English, or that has capitals inside a word: "Claude MD", not "Mark".
+            // ADR 0009 D86
             guard Self.worthAWord(writtenWords) else { return .reject(.caseOnlyCommon) }
         } else {
-            // Adding the written word is the answer once. When it already is a dictionary word,
-            // the matcher has had its chance and never rewrites common words ("Evan" for
-            // "ayvon"), so the fix counts toward a rule as other common heard words do. The
-            // word must sound like what was heard, at most one sound apart ("Abbas" for awaaz),
-            // and not be a typo: a dictionary word is kept wherever the engine writes it, so a
-            // stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
+            // ADR 0009 D87
             let sound = Self.soundAlike(heard, written)
             let oneSoundApart = Self.oneSoundApart(heard, written)
             lazy var typo = isTypo(writtenWords, heard: heardWords, knowing: knowledge)
@@ -291,27 +273,22 @@ public struct FixLearner: Sendable {
             {
                 return .reject(.addWrittenAsWord(written, because: .commonHeard))
             }
-            // Words run together or split differently each time, and common heard words, teach
-            // only when the same fix is made again and again.
+            // ADR 0009 D88
             let resplits = Self.resplitsEverydayWords(
                 writtenWords, heard: heardWords, pasted: change.before)
             let repeated = heardIsCommon || resplits
             switch sound {
             case nil: return .reject(.noSound)
-            // Fixes made again and again may be one sound apart: "march" for "merge".
+            // ADR 0009 D89
             case false where !(repeated && oneSoundApart):
                 return .reject(.soundsDifferent)
             default: break
             }
             if typo { return .reject(.typo) }
-            // A heard word that is real English, if not a common one, may have been meant:
-            // "codec" is the word for an audio format as often as a mishearing of "Codex". Only
-            // a heard word the spell checker does not know ("Avas", "Versell") learns at once.
+            // ADR 0009 D90
             if heardWords.allSatisfy(spellChecker.knows) { oneFixEnough = false }
             if repeated {
-                // They teach only with a heard word beside them, and only once fixed again and
-                // again: "read" for "reed" would rewrite every "read", and "more jet" for
-                // "merge it" is a mishearing only after "squash".
+                // ADR 0009 D91
                 guard let phrase = Self.phrase(of: change, in: fix.shaped) else {
                     return .reject(resplits ? .everydayWritten : .commonHeard)
                 }
@@ -327,9 +304,7 @@ public struct FixLearner: Sendable {
             oneFixEnough: oneFixEnough, repeated: nil, in: fix, knowing: knowledge)
     }
 
-    /// The change with the first unchanged neighbour heard together with it, as heard and as
-    /// written: "squash march" and "squash merge". A capital the rule brings back, as at a
-    /// sentence start, is lowered on the written side, so the rule follows the words' case.
+    // ADR 0009 D92
     private static func phrase(
         of change: Change, in shaped: ShapedText
     ) -> (heard: String, written: String)? {
@@ -345,11 +320,7 @@ public struct FixLearner: Sendable {
         return nil
     }
 
-    /// The conflicts, the blast radius and the evidence, for a candidate that passed every gate
-    /// about its words. `oneFixEnough` says one fix is enough when nothing conflicts. `repeated`
-    /// is the change alone when the candidate is common heard words with a word beside them,
-    /// which need more fixes, a smaller radius, and their share against every take with the
-    /// common words in it, in any phrase: "read" left as heard most of the time is never learned.
+    // ADR 0009 D93
     private func weigh(
         heard: String, written: String, oneFixEnough: Bool, repeated: Replacement?,
         in fix: ObservedFix,
@@ -417,14 +388,7 @@ public struct FixLearner: Sendable {
             heard: heard, written: written, kind: repeated == nil ? .secondFix : .repeatedFix)
     }
 
-    // MARK: Gates
-
-    /// Whether the written side looks like a typo the person made while fixing. The spell
-    /// checker flags a word, then suggests the heard word, or a common word one letter away, for
-    /// a word without a capital (a lowercase name such as "awaaz" draws far suggestions, "awaits",
-    /// which are no sign of a typo); a capitalised word it does not know is most often a name, which is what a fix
-    /// teaches, so it is a typo only when a suggestion is a dictionary word or the same word with
-    /// two neighbouring letters swapped, as "Aeden" is for "Aedne".
+    // ADR 0009 D94
     private func isTypo(
         _ written: [String], heard: [String], knowing knowledge: FixKnowledge
     ) -> Bool {
@@ -451,8 +415,7 @@ public struct FixLearner: Sendable {
         return false
     }
 
-    /// Whether `a` and `b` sound alike: the same non-empty phonetic key, or spellings close
-    /// enough, as name variants are. Nil when either has no sound to compare.
+    // ADR 0009 D95
     static func soundAlike(_ a: String, _ b: String) -> Bool? {
         let lettersA = a.lowercased().filter(\.isLetter)
         let lettersB = b.lowercased().filter(\.isLetter)
@@ -466,16 +429,14 @@ public struct FixLearner: Sendable {
         return Double(edits) / Double(max(lettersA.count, lettersB.count)) <= closeSpelling
     }
 
-    /// Whether the phonetic keys of `a` and `b` differ by one sound, and the longer has three or
-    /// more: MRX for "march" and MRJ for "merge", MRJT for "more jet".
+    // ADR 0009 D96
     static func oneSoundApart(_ a: String, _ b: String) -> Bool {
         let keyA = PhoneticKey.accentFolded(PhoneticKey.of(a.lowercased().filter(\.isLetter)))
         let keyB = PhoneticKey.accentFolded(PhoneticKey.of(b.lowercased().filter(\.isLetter)))
         return max(keyA.count, keyB.count) >= 3 && DictionaryMatcher.editDistance(keyA, keyB) <= 1
     }
 
-    /// Whether the written words are worth a dictionary word: one of them is not common English,
-    /// or has a capital inside it.
+    // ADR 0009 D97
     static func worthAWord(_ words: [String]) -> Bool {
         words.contains { word in
             word.contains(where: \.isLetter)
@@ -484,24 +445,18 @@ public struct FixLearner: Sendable {
         }
     }
 
-    /// Whether the person put the pair from `heard` to `written` on never learn.
     static func isNeverLearned(
         heard: String, written: String, knowing knowledge: FixKnowledge
     ) -> Bool {
         knowledge.neverLearn.contains { $0.matches(heard: heard, written: written) }
     }
 
-    /// Whether `written` already is a dictionary word, apart from case.
     static func isDictionaryWord(_ written: String, knowing knowledge: FixKnowledge) -> Bool {
         let key = written.lowercased()
         return knowledge.words.contains { $0.lowercased() == key }
     }
 
-    /// Whether a written side of two or more words holds an everyday word that was not heard:
-    /// the engine ran words together or split them, as "unproductionalizing" for "and
-    /// productionalizing", and what it writes for that run of sounds differs every time, so no
-    /// rule fixes it. A capital of the word's own makes it part of a name, "Claude Code"; one it
-    /// only took over from the pasted word, at a sentence start, does not.
+    // ADR 0009 D98
     static func resplitsEverydayWords(
         _ written: [String], heard: [String], pasted: [String]
     ) -> Bool {
@@ -516,7 +471,6 @@ public struct FixLearner: Sendable {
         }
     }
 
-    /// Whether `b` is `a` with two neighbouring letters swapped.
     private static func isTransposition(_ a: String, _ b: String) -> Bool {
         let a = Array(a)
         let b = Array(b)
@@ -534,11 +488,7 @@ public struct FixLearner: Sendable {
         }
     }
 
-    // MARK: Text
-
-    /// `text` with the characters a browser field swaps in put back, each for one of the same
-    /// length so offsets still hold: curly apostrophes, non-breaking spaces, and the object
-    /// marks that stand in for mentions and emoji.
+    // ADR 0009 D99
     static func normalized(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
@@ -551,22 +501,18 @@ public struct FixLearner: Sendable {
         return String(scalars)
     }
 
-    /// `text` without a possessive "'s" on its last word, so "Edne's" teaches "Edne". A plural
-    /// "s" stays: only an apostrophe tells it from a word that ends in "s", as "Postgres" does,
-    /// and a plural only changes how the rule is keyed, not whether it is right.
+    // ADR 0009 D100
     private static func stripped(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasSuffix("'s"), trimmed.count > 3 else { return trimmed }
         return String(trimmed.dropLast(2))
     }
 
-    /// The text from the first of `words` to the last, as it stands in `text`.
     private static func text(of words: ArraySlice<FixAlignment.Word>, in text: String) -> String {
         guard let range = range(of: words) else { return "" }
         return ShapedText(heard: text).text(in: range)
     }
 
-    /// The range from the first of `words` to the last; nil when there are none.
     private static func range(of words: ArraySlice<FixAlignment.Word>) -> Range<Int>? {
         guard let first = words.first, let last = words.last else { return nil }
         return first.range.lowerBound..<last.range.upperBound

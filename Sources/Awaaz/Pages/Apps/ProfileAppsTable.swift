@@ -1,11 +1,7 @@
 import SwiftUI
 
-/// A profile's apps as a card list of icon, name and bundle id. Add an app... under it opens the
-/// same chooser as the page header; the selected or hovered row shows Remove, and Delete removes
-/// the selected one while the list has focus.
 struct ProfileAppsTable: View {
     let bundleIDs: [String]
-    /// Saves the new list at once.
     let change: ([String]) -> Void
     @State private var selection: String?
     @State private var hovered: String?

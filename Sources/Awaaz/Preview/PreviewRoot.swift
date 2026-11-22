@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// The panel's root view: the card at the bottom centre of a window sized for the largest card,
-/// with room for the shadow around it, so the window never resizes while the card grows. The
-/// growth animations sit here, above the centring, so the card grows from its centre and its
-/// bottom edge instead of jumping to its final place and growing from a corner.
+// ADR 0011 D275
 struct PreviewRoot: View {
     let model: PreviewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

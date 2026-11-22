@@ -1,9 +1,6 @@
 import AppKit
 
-/// The apps the Add an app sheet offers: the ones open now, then every app installed in the
-/// usual folders, each once, by name; the search narrows both by name or bundle id.
 enum AppCatalog {
-    /// One app on this Mac.
     struct Entry: Identifiable, Hashable, Sendable {
         let bundleID: String
         let name: String
@@ -12,25 +9,20 @@ enum AppCatalog {
         var id: String { bundleID }
     }
 
-    /// Where the sheet reads its apps: this Mac, or a fixed list.
     enum Source {
         case system
         case fixed(running: [Entry], installed: [Entry])
     }
 
-    /// What the sheet lists: the open apps, then the rest of the installed ones.
     struct Sections: Equatable {
         let running: [Entry]
         let installed: [Entry]
 
         var isEmpty: Bool { running.isEmpty && installed.isEmpty }
 
-        /// Every entry in the order the sheet lists them.
         var all: [Entry] { running + installed }
     }
 
-    /// The open apps first, each once, then the installed ones not open; each part by name, and
-    /// both narrowed to `query` by name or bundle id.
     static func sections(running: [Entry], installed: [Entry], query: String) -> Sections {
         let openIDs = Set(running.map(\.bundleID))
         let open = unique(running).filter { matches($0, query) }.sorted(by: nameOrder)
@@ -40,8 +32,6 @@ enum AppCatalog {
         return Sections(running: open, installed: unopened)
     }
 
-    /// Whether `entry`'s name or bundle id contains `query`, ignoring case and diacritics; an
-    /// empty query matches every app.
     static func matches(_ entry: Entry, _ query: String) -> Bool {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return true }
@@ -49,7 +39,7 @@ enum AppCatalog {
             || entry.bundleID.localizedStandardContains(query)
     }
 
-    /// The regular apps open now, the Dock's apps, not agents or helpers.
+    // ADR 0006 D1
     static func runningApps() -> [Entry] {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.activationPolicy == .regular, let bundleID = app.bundleIdentifier,
@@ -61,8 +51,7 @@ enum AppCatalog {
         }
     }
 
-    /// The apps in /Applications, /System/Applications, their Utilities and ~/Applications. Reads
-    /// the disk, so it runs off the main actor.
+    // ADR 0011 D195
     nonisolated static func installedApps() -> [Entry] {
         let fileManager = FileManager.default
         let home = fileManager.homeDirectoryForCurrentUser

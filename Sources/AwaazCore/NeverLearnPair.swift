@@ -31,7 +31,6 @@ public struct NeverLearnPair: Sendable, Hashable, Codable {
         return pair.heard == candidate.heard && pair.written == candidate.written
     }
 
-    /// The words of two keyed sides that differ, without the words they share at either end.
     private static func change(
         _ heard: String, _ written: String
     ) -> (heard: ArraySlice<Substring>, written: ArraySlice<Substring>) {

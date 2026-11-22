@@ -1,34 +1,5 @@
 #!/usr/bin/env bash
-# Runs the end-to-end tests: Tests/AwaazE2ETests drives the real Awaaz E2E app through the
-# Accessibility API, screen by screen, and screenshots every screen in light and dark. Only for
-# when you are away from the Mac: it refuses to run without --i-am-away. The default
-# `swift test` already covers the UI offscreen and never opens a window.
-#
-# The app runs in the background: it is launched without activation, its windows appear on
-# screen behind your apps, and it is driven only through Accessibility actions and attribute
-# writes on its own elements. Nothing posts to the keyboard or mouse event stream, activates an
-# app, raises a window or opens another app. The few behaviours that exist only as keys (arrow
-# keys in a list, Return on a row, Escape and Tab in a sheet) are posted to the app's process
-# alone; those tests are tagged keysToProcess and skip when a background app drops the keys.
-# Export writes to a folder named by --e2e-export instead of showing a panel.
-#
-# It never uses script/run.sh (which ends every Awaaz Dev) and never touches Awaaz, Awaaz Dev,
-# their data or their settings. It builds Awaaz E2E.app (AWAAZ_FLAVOR=e2e, bundle id
-# com.razah.awaaz.e2e.dev, no models, debug) into .build-e2e/dist, so it runs beside a running
-# Awaaz Dev without the two being taken for one app. Every test launches that bundle with
-# --e2e <throwaway folder>: the store, audio, key and seeded fixture live there, the settings
-# in the E2E bundle's own defaults domain, and the app registers no hotkey, shortcut, login
-# item or crash helper. Each test ends only the process it started.
-#
-# Needs the Accessibility and Screen Recording grants for the terminal it runs in.
-#
-# Usage: script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--filter <regex>]
-#   --i-am-away  required: you are away, and the app's windows may appear on screen
-#   --rebuild    build the app even when .build-e2e/dist is newer than the sources
-#   --record     rewrite the reference screenshots in Tests/AwaazE2ETests/References
-#   --keep       keep the throwaway folders under the artifacts folder
-#   --filter     run only the tests matching the regex, e.g. --filter Dictionary
-# Prints the artifacts folder at the end: screens/ holds every screenshot.
+# ADR 0013 D302
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -70,7 +41,6 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 ARTIFACTS="$SCRATCH/artifacts/$STAMP"
 mkdir -p "$ARTIFACTS"
 
-# The app is fresh when it is newer than every source, the manifest and the resources.
 if [ "$REBUILD" = "0" ] && [ -d "$APP" ] &&
   [ -z "$(find "$ROOT_DIR/Sources" "$ROOT_DIR/Resources" "$ROOT_DIR/Package.swift" \
     -newer "$APP/Contents/Info.plist" -print -quit)" ]; then
@@ -82,8 +52,7 @@ else
   echo "==> built $APP"
 fi
 
-# What the run must not change: the real apps' data folders, their settings and the installed
-# app. Snapshotted before and after; the two are compared at the end.
+# ADR 0013 D303
 snapshot() {
   local support="$HOME/Library/Application Support"
   for folder in "$support/Awaaz Dev" "$support/Awaaz"; do
@@ -98,7 +67,7 @@ snapshot() {
     stat -f '%m %z %N' /Applications/Awaaz.app/Contents/Info.plist \
       "/Applications/Awaaz.app/Contents/MacOS/Awaaz"
   fi
-  # Which Awaaz and Awaaz Dev were running, so a change above can be put down to them.
+  # ADR 0013 D304
   pgrep -lf 'Awaaz Dev.app/Contents/MacOS|Awaaz.app/Contents/MacOS' | sed 's/^/process /' || true
 }
 snapshot > "$ARTIFACTS/isolation-before.txt"
@@ -119,8 +88,7 @@ else
     > "$ARTIFACTS/isolation.diff" || true
 fi
 
-# The E2E bundle's own leftovers: any instance a failed test left running (only this bundle,
-# never Awaaz or Awaaz Dev), its settings, window state and, unless kept, the folders.
+# ADR 0013 D305
 pkill -f "$APP/Contents/MacOS/" >/dev/null 2>&1 || true
 defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
 rm -rf "$HOME/Library/Saved Application State/$BUNDLE_ID.savedState"

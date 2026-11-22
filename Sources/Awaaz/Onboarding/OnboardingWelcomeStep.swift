@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Step 1: the icon, the name, the promise as a fact, one button.
 struct OnboardingWelcomeStep: View {
     let model: OnboardingModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

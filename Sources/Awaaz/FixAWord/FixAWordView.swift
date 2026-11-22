@@ -1,10 +1,7 @@
 import SwiftUI
 
-/// The Always write as popover: the heard words, a field prefilled with them and focused, then
-/// Once and Always. Return presses Always; Escape closes without a change.
 struct FixAWordView: View {
     @State var fix: FixAWord
-    /// Called with the fix and whether it is Always, or with nil to close without a change.
     let finish: (FixAWord?, _ always: Bool) -> Void
     @FocusState private var isFieldFocused: Bool
 

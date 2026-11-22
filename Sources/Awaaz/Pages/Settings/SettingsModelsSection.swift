@@ -2,8 +2,6 @@ import AwaazCore
 import AwaazSpeech
 import SwiftUI
 
-/// The Models group: the speech model per language, the writer once it is chosen, and whether
-/// it stays loaded.
 struct SettingsModelsSection: View {
     @Environment(AppState.self) private var appState
 
@@ -69,7 +67,6 @@ struct SettingsModelsSection: View {
         }
     }
 
-    /// The setting's locale, or the system one until a choice is made.
     private var localeIdentifier: Binding<String> {
         Binding(
             get: { (appState.settings.locale ?? .current).identifier },
@@ -101,7 +98,7 @@ struct SettingsModelsSection: View {
         }
     }
 
-    /// The supported locales, plus the chosen one so the picker never shows an empty selection.
+    // ADR 0011 D220
     private var choices: [Locale] {
         let chosen = appState.settings.locale ?? .current
         let supported = appState.permissions.supportedLocales.sorted { name(of: $0) < name(of: $1) }

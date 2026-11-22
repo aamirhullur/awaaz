@@ -1,19 +1,14 @@
 import SwiftUI
 
-/// The text field look: a white control on the paper with a hairline edge, and the accent halo
-/// while it has focus.
 struct OnboardingField: ViewModifier {
     var isFocused = false
-    /// The height the field draws at from its top edge, when it is not the height of its frame:
-    /// the try-it field draws taller than the room it holds, so the landing can settle it without
-    /// moving what sits under it. Nil draws the frame.
+    // ADR 0011 D173
     var drawnHeight: CGFloat?
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(
             cornerRadius: Brand.Window.onboardingFieldRadius, style: .continuous)
-        // The fill and the edge sit behind the text in one flexible layer, so the drawn height
-        // can change on a spring while the text stays where it rests.
+        // ADR 0011 D174
         content
             .background(alignment: .top) {
                 ZStack {

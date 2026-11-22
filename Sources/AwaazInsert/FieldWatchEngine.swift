@@ -2,45 +2,36 @@ import AwaazCore
 import Foundation
 import os
 
-/// The field watcher's logic, confined to the watcher's thread: reads each paste back, follows
-/// the pasted region through edits, and reports what it became once the person is done with it.
-/// An element holds a watch for every take pasted into it, the parts of one message dictated in
-/// several takes, and they end together, each with its own result. Every read goes through
-/// `FieldWatchSystem` and `WatchableField`, so tests drive it with a fake field and a fake clock,
-/// one step at a time.
+// ADR 0005 D71
 final class FieldWatchEngine {
-    /// Fields longer than this, in UTF-16 units, are never watched, as the context capture caps
-    /// the field text it carries.
+    // ADR 0005 D72
     static let lengthCap = 20000
-    /// How much text on each side of the region is read and kept.
+    // ADR 0005 D73
     static let margin = 64
-    /// A field this short holding only whitespace counts as emptied: an empty ProseMirror or
-    /// tiptap composer (T3 Code, 2026-10-04) reports a lone line break, never no text.
+    // ADR 0005 D74
     static let blankLength = 2
-    /// How long the read-back waits for the paste to show up when no value change arrives.
+    // ADR 0005 D75
     static let readBackWait = 0.5
-    /// How long a watch lasts without an edit while its element has focus.
+    // ADR 0005 D76
     static let idleTimeout = 15.0
-    /// The longest a watch lasts, however busy the field.
+    // ADR 0005 D77
     static let longest = 300.0
-    /// How long the region must be unchanged before a time out judges it.
+    // ADR 0005 D78
     static let stableFor = 2.0
-    /// An edit counts as the person's only with a key or mouse down this recent.
+    // ADR 0005 D79
     static let inputWindow = 1.0
-    /// How long after Awaaz announces a write the field's changes are taken as that write.
+    // ADR 0005 D80
     static let ownWriteWindow = 1.0
-    /// Input this close to Awaaz's own write is that write's synthesized key stroke.
     static let ownInputSlack = 0.05
-    /// Reads that fail in a row before the watch gives up, about two seconds of polling.
+    // ADR 0005 D81
     static let failedReadLimit = 8
-    /// Web class names that mark a terminal or a code editor, which expose only a slice of their
-    /// text or none of it: xterm.js, Monaco and CodeMirror.
+    // ADR 0005 D82
     static let unwatchedClasses: Set<String> = [
         "xterm", "xterm-helper-textarea", "monaco-editor", "inputarea", "native-edit-context",
         "CodeMirror", "cm-editor", "cm-content",
     ]
 
-    /// Why a watch ended. The first four come with a result.
+    // ADR 0005 D83
     enum Stop: String {
         case fieldEmptied
         case elementDestroyed
@@ -72,7 +63,6 @@ final class FieldWatchEngine {
         }
     }
 
-    /// What prompted a fresh read of a watched field.
     private enum Trigger {
         case notification
         case poll
@@ -80,7 +70,6 @@ final class FieldWatchEngine {
         case final
     }
 
-    /// A paste waiting to be read back.
     private struct Pending {
         var take: UUID
         var receipt: Receipt
@@ -90,11 +79,10 @@ final class FieldWatchEngine {
         var notifying: Bool
     }
 
-    /// One pasted region being followed.
     private struct Watch {
         var id: Int
         var take: UUID
-        /// Shared by every watch in the same element: the takes of one message.
+        // ADR 0005 D84
         var message: UUID
         var field: any WatchableField
         var bundleID: String?
@@ -119,7 +107,6 @@ final class FieldWatchEngine {
             field.pid
         }
 
-        /// The region's last-known text, cut from the window.
         var text: String {
             let lower = region.range.lowerBound - window.start
             let upper = region.range.upperBound - window.start
@@ -136,7 +123,7 @@ final class FieldWatchEngine {
     private var nextID = 0
     private var lastOwnInput = -Double.infinity
 
-    /// An engine over the given seams; `deliver` gets each result on the engine's thread.
+    // ADR 0005 D85
     init(
         system: any FieldWatchSystem, clock: any InputClock,
         deliver: @escaping (FieldWatchResult) -> Void
@@ -146,26 +133,20 @@ final class FieldWatchEngine {
         self.deliver = deliver
     }
 
-    /// Whether nothing is being read back or watched, so the poll can rest.
+    // ADR 0005 D86
     var isIdle: Bool {
         pending.isEmpty && watches.isEmpty
     }
 
-    /// How many regions are being watched.
     var watchCount: Int {
         watches.count
     }
 
-    /// How many pastes wait to be read back.
     var pendingCount: Int {
         pending.count
     }
 
-    // MARK: Commands
-
-    /// Starts on a paste that just landed at `time`: holds the focused element now and reads it
-    /// back once the field reports a change, or after half a second. Terminals, code editors,
-    /// secure fields and another app's element are never watched.
+    // ADR 0005 D87
     func begin(_ receipt: Receipt, take: UUID, at time: Double) {
         ownWrite(pid: receipt.pid, at: time)
         guard !receipt.text.isEmpty else { return }
@@ -192,9 +173,7 @@ final class FieldWatchEngine {
                 deadline: time + Self.readBackWait, notifying: notifying))
     }
 
-    /// The next take's hotkey went down: every focused watch gets a last read before that take's
-    /// paste lands. The watches in the focused element go on, since the take is one more part of
-    /// the same message; those in any other element end, as do read-backs waiting there.
+    // ADR 0005 D88
     func takeWillStart() {
         let focused = system.focusedField()
         func isHere(_ field: any WatchableField) -> Bool {
@@ -214,10 +193,7 @@ final class FieldWatchEngine {
         }
     }
 
-    /// Awaaz is about to write into process `pid`'s focused element, or some element when nil.
-    /// For a moment that field's changes are taken as Awaaz's: one beside a region moves it, as
-    /// the next take's paste after an earlier one does, and one inside or across it ends it
-    /// without a result.
+    // ADR 0005 D89
     func ownWrite(pid: pid_t?, at time: Double) {
         lastOwnInput = max(lastOwnInput, time)
         for index in watches.indices where pid == nil || watches[index].pid == pid {
@@ -225,7 +201,6 @@ final class FieldWatchEngine {
         }
     }
 
-    /// Ends everything without a result: sleep, a locked screen, another user, or stopping.
     func endAll(_ stop: Stop) {
         for item in pending {
             system.unobserve(item.field)
@@ -236,7 +211,6 @@ final class FieldWatchEngine {
         }
     }
 
-    /// Process `pid` quit: its watches end without a result.
     func appTerminated(_ pid: pid_t) {
         for item in pending where item.field.pid == pid {
             system.unobserve(item.field)
@@ -247,9 +221,6 @@ final class FieldWatchEngine {
         }
     }
 
-    // MARK: Events
-
-    /// One notification from the system.
     func handle(_ event: FieldEvent) {
         switch event {
         case .valueChanged(let field):
@@ -287,8 +258,7 @@ final class FieldWatchEngine {
         }
     }
 
-    /// The 250 ms poll: finishes read-backs whose wait is over, follows focus and edits in apps
-    /// that send nothing, and times watches out, an element's all together.
+    // ADR 0005 D90
     func tick() {
         let now = clock.now
         while let index = pending.firstIndex(where: { now >= $0.deadline }) {
@@ -316,10 +286,7 @@ final class FieldWatchEngine {
         }
     }
 
-    /// Ends an element's watches together: five minutes after the first of them began, or once
-    /// the element has gone a while without a change and every region in it is quiet. At the
-    /// limit each ends as its own region stands, so one still changing or being composed has no
-    /// result.
+    // ADR 0005 D91
     private func timeOut(_ ids: [Int], now: Double) {
         let group = ids.compactMap(watch)
         guard let first = group.first, let oldest = group.map(\.began).min() else { return }
@@ -347,8 +314,6 @@ final class FieldWatchEngine {
         }
     }
 
-    // MARK: Read-back
-
     private func completeReadBack(at index: Int, final: Bool) {
         let item = pending[index]
         guard let location = PasteLocation.readBack(item.receipt, in: item.field) else {
@@ -361,9 +326,7 @@ final class FieldWatchEngine {
             return
         }
         pending.remove(at: index)
-        // Earlier takes' watches in the element stay, and this one joins their message. Their
-        // own reads take this paste as Awaaz's write: beside a region it moves it, inside one
-        // it ends it.
+        // ADR 0005 D92
         let message = ids(of: item.field).first.flatMap(watch)?.message ?? UUID()
         let units = Array(location.value.utf16)
         let lower = max(0, location.range.lowerBound - Self.margin)
@@ -385,10 +348,7 @@ final class FieldWatchEngine {
             "watching take \(item.take, privacy: .public), \(location.range.count) units")
     }
 
-    // MARK: Following edits
-
-    /// Reads the field's length and, when anything may have moved, the window around the region;
-    /// follows the edit, or ends the watch when the field emptied, went away or lost the region.
+    // ADR 0005 D93
     private func refresh(_ id: Int, _ trigger: Trigger) {
         guard var watch = watch(id) else { return }
         let now = clock.now
@@ -404,7 +364,7 @@ final class FieldWatchEngine {
         }
         guard count <= Self.lengthCap else { return end(id, .tooLong) }
         if count == watch.window.fieldCount, trigger == .poll, watch.heardValueChange {
-            // The app reports its changes; an unmoved length on a poll needs no window read.
+            // ADR 0005 D94
             return
         }
         let span = watch.window.span(forCount: count)
@@ -458,10 +418,6 @@ final class FieldWatchEngine {
         store(watch)
     }
 
-    /// The text in `range` as UTF-16 units, or nil when the read failed or came back the wrong
-    /// length, as an app that counts differently would answer.
-    /// Whether a field of `count` units is short enough to be an emptied composer and holds
-    /// only whitespace or zero-width spaces.
     private func isBlank(_ field: any WatchableField, count: Int) -> Bool {
         guard count <= Self.blankLength, let text = try? field.string(in: 0..<count) else {
             return false
@@ -485,8 +441,7 @@ final class FieldWatchEngine {
         }
     }
 
-    /// Picks where an edit that could sit anywhere in `locations` really was, from the caret: it
-    /// sits after inserted text and at a deletion. Without a caret, the latest place.
+    // ADR 0005 D95
     private func resolve(
         _ locations: ClosedRange<Int>, removed: Int, inserted: Int, _ field: any WatchableField
     ) -> Int {
@@ -497,15 +452,12 @@ final class FieldWatchEngine {
         return locations.contains(location) ? location : locations.upperBound
     }
 
-    /// Whether the person pressed a key or the mouse in the last second, after Awaaz's own last
-    /// synthesized stroke.
+    // ADR 0005 D96
     private func isUserInput(now: Double) -> Bool {
         let since = clock.secondsSinceInput()
         guard since <= Self.inputWindow else { return false }
         return now - since > lastOwnInput + Self.ownInputSlack
     }
-
-    // MARK: Focus
 
     private func suspend(_ id: Int) {
         update(id) {
@@ -524,10 +476,7 @@ final class FieldWatchEngine {
         refresh(id, .resume)
     }
 
-    // MARK: Ending
-
-    /// Ends the watch and every other watch in its element with the same stop, each with its
-    /// own result, as when the field emptied on send.
+    // ADR 0005 D97
     private func endElement(of id: Int, _ stop: Stop) {
         guard let watch = watch(id) else { return }
         for id in ids(of: watch.field) {
@@ -535,9 +484,7 @@ final class FieldWatchEngine {
         }
     }
 
-    /// Ends the watch, and reports it when `stop` comes with a result and the last-known text can
-    /// be trusted: not mid-composition, and not older than the person's last keys before the
-    /// field emptied or went away.
+    // ADR 0005 D98
     private func end(_ id: Int, _ stop: Stop) {
         guard let index = watches.firstIndex(where: { $0.id == id }) else { return }
         let watch = watches.remove(at: index)
@@ -568,8 +515,6 @@ final class FieldWatchEngine {
                     ? nil : watch.region.range))
     }
 
-    // MARK: Registry
-
     private func watch(_ id: Int) -> Watch? {
         watches.first { $0.id == id }
     }
@@ -578,7 +523,6 @@ final class FieldWatchEngine {
         watches.filter { $0.field.isSame(as: field) }.map(\.id)
     }
 
-    /// The watches grouped by element, each group oldest first.
     private func elements() -> [[Int]] {
         var groups: [[Int]] = []
         for watch in watches where !groups.contains(where: { $0.contains(watch.id) }) {

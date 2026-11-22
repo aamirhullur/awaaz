@@ -1,24 +1,16 @@
 import SwiftUI
 
-/// The notice, drawn in the pill's place with the card's anatomy: the change on top, the caption
-/// row under it, and the one-time lines below on the first notice ever. It takes the card's
-/// width, with the keys and button pushed to the trailing edge. The button is drawn, not a control: the panel never
-/// becomes key, so it hit-tests the frame reported here and runs the action itself
-/// (`PreviewPanel.sendEvent`), which takes the first click without taking focus.
+// ADR 0011 D254
 struct PreviewNoticeView: View {
     let notice: PreviewNotice
     let model: PreviewModel
     @Environment(\.colorSchemeContrast) private var contrast
 
-    /// The key caps' size and the gap between them.
     private static let keySize: CGFloat = 15
     private static let keyGlyphSize: CGFloat = 9
-    /// The button's height and side padding.
     private static let buttonHeight: CGFloat = 22
     private static let buttonPadding: CGFloat = 10
-    /// The least room between the caption and the keys or button.
     private static let actionGap: CGFloat = 18
-    /// The space under the one-time lines.
     private static let linesBottom: CGFloat = 10
 
     var body: some View {
@@ -110,7 +102,6 @@ struct PreviewNoticeView: View {
         }
     }
 
-    /// Control Option Z, as three key caps.
     private var keys: some View {
         HStack(spacing: Brand.Spacing.xxs) {
             key(Image(systemName: "control"))

@@ -32,7 +32,6 @@ public struct LearnHealth: Sendable, Equatable {
         self.since = since
     }
 
-    /// One count, as the store keeps it.
     enum Count: String, CaseIterable {
         case learned
         case undone

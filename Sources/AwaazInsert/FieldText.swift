@@ -63,7 +63,7 @@ public enum FieldText {
         return tied ? nil : best?.range
     }
 
-    /// One folded, non-whitespace character and the UTF-16 range it came from.
+    // ADR 0005 D70
     struct Mark: Equatable {
         var character: Character
         var range: Range<Int>
@@ -93,7 +93,6 @@ public enum FieldText {
         field.character == pasted.character || field.character == objectReplacement
     }
 
-    /// Moves `offset` over up to `count` whitespace units, forward or back.
     private static func extend(
         _ offset: Int, by count: Int, in units: [UInt16], forward: Bool
     ) -> Int {

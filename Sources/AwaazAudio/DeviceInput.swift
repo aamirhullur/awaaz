@@ -3,33 +3,20 @@ import CoreAudio
 import Synchronization
 import os
 
-/// Captures one input device straight from the HAL in 20 ms buffers, with no `AVAudioEngine`.
-///
-/// A new engine binds its input node to the system default before it can be pointed at another
-/// device. With AirPods as the default that wakes their microphone, costs over a second and
-/// posts a configuration change; this opens the one device asked for and nothing else, in about
-/// the time the device takes to start.
-///
-/// The I/O proc runs on the HAL's real-time thread, so it only copies each cycle into a ring
-/// allocated up front. A thread of its own drains the ring, builds the buffers (`ChunkAssembler`)
-/// and hands them to the sink. Host times are moved back by the device's input latency and
-/// safety offset, to when the sound reached the microphone, so two devices cut on host time
-/// line up.
+// ADR 0003 D53
 final class DeviceInput: Sendable {
-    /// The format buffers go out in: Float32, deinterleaved, at the device's rate.
+    // ADR 0003 D54
     let format: AVAudioFormat
     let device: AudioDeviceID
-    /// Host ticks between the sound reaching the microphone and the I/O proc's input time.
+    // ADR 0003 D55
     private let latency: UInt64
     private let ring: CycleRing
     private let running = Mutex<Running?>(nil)
 
-    /// Why a device stopped delivering on its own.
     enum Ending: Sendable {
-        /// Unplugged, or out of range.
+        // ADR 0003 D56
         case gone
-        /// Its sample rate changed, as a Bluetooth headset's does entering its call profile; a
-        /// new input on the same device reads the new format.
+        // ADR 0003 D57
         case formatChanged
     }
 
@@ -39,7 +26,6 @@ final class DeviceInput: Sendable {
         let watcher: Watcher
     }
 
-    /// Reads the device's input format and latency; throws for a device with no Float32 input.
     init(device: AudioDeviceID) throws(CaptureError) {
         guard let stream = Self.inputFormat(of: device), stream.mSampleRate > 0,
             stream.mChannelsPerFrame > 0, stream.mFormatID == kAudioFormatLinearPCM,
@@ -63,8 +49,7 @@ final class DeviceInput: Sendable {
         stop()
     }
 
-    /// Starts the device, delivering buffers to `sink` on the input's own thread until `stop`.
-    /// `ended` is told, once and off the audio threads, if the device stops on its own first.
+    // ADR 0003 D58
     func start(
         into sink: @escaping @Sendable (CapturedBuffer) -> Void,
         ended: @escaping @Sendable (Ending) -> Void = { _ in }
@@ -83,8 +68,7 @@ final class DeviceInput: Sendable {
         status = AudioDeviceStart(device, procID)
         guard status == noErr else {
             AudioDeviceDestroyIOProcID(device, procID)
-            // The consumer's thread started with it and nothing else holds it: left alone it
-            // would wake on the ring for the life of the process.
+            // ADR 0003 D59
             consumer.finish()
             throw .engineFailed("device \(device) did not start (\(status))")
         }
@@ -92,12 +76,9 @@ final class DeviceInput: Sendable {
         running.withLock { $0 = Running(procID: procID, consumer: consumer, watcher: watcher) }
     }
 
-    /// Stops the device and returns once every buffer it captured, the last partial one too,
-    /// has reached the sink. Safe from any thread, and a no-op when not running.
+    // ADR 0003 D60
     func stop() {
-        // It waits for the consumer thread, so on the main thread it would freeze the app for
-        // as long as the consumer is stuck. BlockingCallsTests keeps the callers off it; this
-        // says so in the log should one slip through.
+        // ADR 0003 D61
         if Thread.isMainThread {
             Log.audio.fault("an input was stopped on the main thread, which it can block")
         }
@@ -117,8 +98,6 @@ final class DeviceInput: Sendable {
         }
     }
 
-    // MARK: Device properties
-
     private static func inputFormat(of device: AudioDeviceID) -> AudioStreamBasicDescription? {
         var stream = AudioStreamBasicDescription()
         return property(kAudioDevicePropertyStreamFormat, of: device, into: &stream)
@@ -131,7 +110,6 @@ final class DeviceInput: Sendable {
             ? Int(frames) : 512
     }
 
-    /// The device's input latency and safety offset, and its first input stream's latency.
     private static func latencyFrames(of device: AudioDeviceID) -> UInt32 {
         var latency: UInt32 = 0
         var safety: UInt32 = 0
@@ -172,7 +150,6 @@ final class DeviceInput: Sendable {
     }
 }
 
-/// Watches a running device for leaving or changing rate, and says so once.
 private final class Watcher: @unchecked Sendable {
     private let device: AudioDeviceID
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input.watch")
@@ -204,7 +181,7 @@ private final class Watcher: @unchecked Sendable {
         }
     }
 
-    /// Removes the listeners; nothing is said after this returns.
+    // ADR 0003 D62
     func cancel() {
         _ = fired.raise()
         for selector in Self.selectors {
@@ -230,24 +207,22 @@ private final class Watcher: @unchecked Sendable {
     }
 }
 
-/// A flag raised once, from any thread.
 private final class Flag: Sendable {
     private let value = Atomic<Bool>(false)
 
-    /// Raises the flag and returns whether it was already up.
     func raise() -> Bool {
         value.exchange(true, ordering: .relaxed)
     }
 }
 
-/// The thread that drains a device's ring into buffers for its sink.
+// ADR 0003 D63
 private final class Consumer: @unchecked Sendable {
     private let ring: CycleRing
     private let latency: UInt64
     private let sink: @Sendable (CapturedBuffer) -> Void
     private let stopping = Atomic<Bool>(false)
     private let exited = DispatchSemaphore(value: 0)
-    // Touched only on the consumer's thread, which is what makes the unchecked conformance sound.
+    // ADR 0003 D64
     private var assembler: ChunkAssembler
 
     init(
@@ -264,7 +239,7 @@ private final class Consumer: @unchecked Sendable {
         thread.start()
     }
 
-    /// Ends the thread once the ring is drained and the last partial buffer is out.
+    // ADR 0003 D65
     func finish() {
         stopping.store(true, ordering: .releasing)
         ring.wake()
@@ -304,8 +279,7 @@ private final class Consumer: @unchecked Sendable {
     }
 }
 
-/// A single producer, single consumer ring of I/O cycles, allocated up front: the I/O proc
-/// writes without locking or allocating, the consumer reads behind it.
+// ADR 0003 D66
 final class CycleRing: @unchecked Sendable {
     struct Cycle {
         var frames = 0
@@ -336,10 +310,9 @@ final class CycleRing: @unchecked Sendable {
         cycles.deallocate()
     }
 
-    /// Cycles the consumer fell too far behind to keep.
     var dropped: Int { droppedCycles.load(ordering: .relaxed) }
 
-    /// On the I/O thread: copies the first input buffer of one cycle.
+    // ADR 0003 D67
     func write(_ input: UnsafePointer<AudioBufferList>, at time: AudioTimeStamp) {
         let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         guard let first = buffers.first, let data = first.mData, first.mNumberChannels > 0 else {
@@ -363,7 +336,7 @@ final class CycleRing: @unchecked Sendable {
         signal.signal()
     }
 
-    /// On the consumer: hands every cycle written so far to `body`, oldest first.
+    // ADR 0003 D68
     func drain(_ body: (UnsafePointer<Float>, Cycle) -> Void) {
         var index = read.load(ordering: .relaxed)
         let end = written.load(ordering: .acquiring)

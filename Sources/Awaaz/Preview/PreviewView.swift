@@ -1,13 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The pill, then the card: one continuous rounded rectangle of radius 16 at two sizes, so growth
-/// is width and height only and never passes through a circle. The content is laid out at the
-/// card's width from the first frame and the panel clips it while it grows, so nothing reflows.
-/// Appears with a fade, a scale from 0.96 and a blur, anchored at the bottom; leaves by dispatch
-/// toward where the words went. The panel turns every click into a drag of the card
-/// (`PreviewPanel.sendEvent`), so a button added here would never fire; the notice's one button
-/// and a carried take's Done are hit-tested by the panel before the drag.
+// ADR 0011 D283
 struct PreviewView: View {
     let model: PreviewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,8 +31,6 @@ struct PreviewView: View {
                 color: .black.opacity(Brand.Panel.shadowOpacity(dark: dark)),
                 radius: Brand.Panel.shadowRadius, y: Brand.Panel.shadowOffset
             )
-            // While a take is carried and the pointer is on the card, the card fades and lets
-            // clicks through to the box under it.
             .opacity(model.standsAside ? Brand.Panel.asideOpacity : 1)
             .animation(Brand.Motion.standAside, value: model.standsAside)
             .overlay(alignment: .topTrailing) {
@@ -65,13 +57,9 @@ struct PreviewView: View {
             .blur(radius: model.isPresented || reduceMotion ? 0 : Brand.Panel.showBlur)
     }
 
-    /// A solid surfaceElevated, not glass: Liquid Glass sets its luminance from what is behind
-    /// it, so over a white page the dark pill turned mid-grey with white text on it, whatever
-    /// the tint, and the window behind bled through its edge. The keylines and shadows carry
-    /// the shape where the surface and the background share a tone.
+    // ADR 0011 D284
     @ViewBuilder private var surfaced: some View {
         if let notice = model.shownPhase.notice {
-            // The notice takes the card's width, its keys and button at the far edge.
             PreviewNoticeView(notice: notice, model: model)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: model.cardWidth, alignment: .leading)
@@ -87,7 +75,6 @@ struct PreviewView: View {
         }
     }
 
-    /// Text block over the caption row, always at the card's width.
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             PreviewTextBlock(
@@ -102,7 +89,7 @@ struct PreviewView: View {
                 model: model, slotWidth: slotWidth, isRunning: isRunning, rowWidth: rowWidth,
                 showsHint: model.isCard
             )
-            // A carried take's row ends at the panel's edge, so Done shows in the pill too.
+            // ADR 0011 D285
             .frame(
                 width: model.shownPhase.isCarrying
                     ? panelWidth - 2 * Brand.Panel.paddingHorizontal : nil, alignment: .leading)
@@ -121,7 +108,6 @@ struct PreviewView: View {
         reduceMotion ? Brand.Motion.Reduced.stateSwap : Brand.Motion.lockBadge
     }
 
-    /// The pill is as wide as its indicator and caption; the card is the card width.
     private var panelWidth: CGFloat {
         guard !model.isCard else { return model.cardWidth }
         let indicator: CGFloat =
@@ -136,7 +122,6 @@ struct PreviewView: View {
         return min(width.rounded(.up), model.cardWidth)
     }
 
-    /// The pill is the caption row; the card adds the text block and the space above it.
     private var panelHeight: CGFloat {
         guard model.isCard else { return Brand.Panel.captionRowHeight }
         return Brand.Panel.textTop + min(model.textHeight, PreviewTextBlock.maxHeight)
@@ -151,7 +136,6 @@ struct PreviewView: View {
         model.cardWidth - 2 * Brand.Panel.paddingHorizontal
     }
 
-    /// The clocks run while a take is on screen and stop once the panel has gone.
     private var isRunning: Bool {
         model.isPresented || model.phase != .idle
     }
@@ -164,7 +148,6 @@ struct PreviewView: View {
         RoundedRectangle(cornerRadius: Brand.Panel.cornerRadius, style: .continuous)
     }
 
-    /// The caption's width in the panel caption style, for the pill to hug it.
     private static func captionWidth(_ caption: String) -> CGFloat {
         let font = NSFont.systemFont(ofSize: Brand.Font.Size.panelCaption, weight: .medium)
         let attributed = NSAttributedString(
@@ -174,8 +157,7 @@ struct PreviewView: View {
     }
 }
 
-/// Done at the end of a carried take's caption row, with esc inside it. Drawn, not a control, as
-/// the notice's button is: it reports its frame and the panel runs it (`PreviewPanel.sendEvent`).
+// ADR 0011 D286
 struct CarryActions: View {
     let model: PreviewModel
     @Environment(\.colorSchemeContrast) private var contrast

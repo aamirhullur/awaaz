@@ -5,12 +5,7 @@ import Foundation
 import Synchronization
 import os
 
-/// The push-to-talk key as `HotkeyMonitor` runs it, with posted keys in place of the event tap:
-/// each key goes through a real `KeyEdgeReader` the moment it is posted, and its edge is queued
-/// for the app, which decodes it later on the main actor. So the tap runs ahead of the app as it
-/// does on its own thread, and a keystroke posted while the key is up and the app watches none
-/// is lost, as the real tap never sees it. Tests post keys by calling it; an E2E run's harness
-/// posts `PostedKeys` notifications, which it hears only while it delivers edges.
+// ADR 0013 D46
 nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
     private struct State {
         var reader: KeyEdgeReader
@@ -18,7 +13,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         var readByApp = 0
     }
 
-    /// C, the other key a posted `otherKey` presses.
+    // ADR 0013 D47
     static let otherKeyCode: Int64 = 8
     static let escapeKeyCode: Int64 = 53
 
@@ -26,7 +21,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
     private let listens: Bool
     private let state: Mutex<State>
 
-    /// A key for `hotkey`; `listens` hears the E2E harness's `PostedKeys` notifications.
+    // ADR 0013 D48
     init(hotkey: Hotkey = .rightOption, listens: Bool = false) {
         self.hotkey = hotkey
         self.listens = listens
@@ -34,32 +29,27 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         super.init()
     }
 
-    /// Whether keystrokes reach the app now: while the key is held, or while the app watches
-    /// them, as it must for a locked take's Escape.
+    // ADR 0004 D3
     var watchesKeys: Bool { state.withLock { $0.reader.watchesKeys } }
 
-    /// The hotkey goes down at `time`, in seconds on the uptime clock.
+    // ADR 0013 D49
     func press(at time: TimeInterval) {
         toggle(isDown: true, at: time)
     }
 
-    /// The hotkey comes up at `time`.
     func release(at time: TimeInterval) {
         toggle(isDown: false, at: time)
     }
 
-    /// An ordinary key goes down at `time`: Escape is 53, C is 8.
     func key(_ keyCode: Int64, at time: TimeInterval) {
         post(keyCode: keyCode, flags: CGEventFlags(rawValue: flag), type: .keyDown, at: time)
     }
 
-    /// A press and its release `held` seconds later.
     func tap(at time: TimeInterval, held: TimeInterval = 0.05) {
         press(at: time)
         release(at: time + held)
     }
 
-    /// Every key of a burst, in order.
     func post(_ keys: PostedKeys) {
         for stroke in keys.strokes {
             switch stroke.key {
@@ -71,7 +61,6 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         }
     }
 
-    /// Whether the app has said it read every press and release posted since it began reading.
     var appReadEveryPress: Bool {
         state.withLock { $0.readByApp == $0.reader.sent }
     }
@@ -84,8 +73,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         stop()
         state.withLock { $0.continuation = continuation }
         if listens {
-            // An app in the background has its distributed notifications held until it is
-            // active again, and the E2E app never is.
+            // ADR 0013 D50
             DistributedNotificationCenter.default().addObserver(
                 self, selector: #selector(heard(_:)), name: PostedKeys.name, object: nil,
                 suspensionBehavior: .deliverImmediately)
@@ -93,8 +81,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         return stream
     }
 
-    /// Finishes the stream and forgets the key's press and the app's watch, as a new tap knows
-    /// neither.
+    // ADR 0013 D51
     func stop() {
         if listens {
             DistributedNotificationCenter.default().removeObserver(
@@ -118,7 +105,6 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         }
     }
 
-    /// One burst from the harness, while edges are delivered.
     @objc private func heard(_ notification: Notification) {
         guard let keys = PostedKeys(userInfo: notification.userInfo) else {
             Logger.app.error("E2E keys notification without a whole burst, ignored")
@@ -136,7 +122,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
 
     private var flag: UInt64 { keys.reduce(0) { $0 | $1.flag } }
 
-    /// Modifier keys change their flags; a key combo's system hotkey goes down or up.
+    // ADR 0004 D4
     private func toggle(isDown: Bool, at time: TimeInterval) {
         guard case .keyCombo = hotkey else {
             post(
@@ -152,8 +138,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
         }
     }
 
-    /// A key event reaches the reader only while edges are delivered, as only an installed tap
-    /// sees one.
+    // ADR 0013 D52
     private func post(keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval)
     {
         state.withLock { state in

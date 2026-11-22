@@ -1,9 +1,7 @@
 import AppKit
 
-/// The folder chooser behind Export: one panel for the toolbar button and Export All.
 enum ExportPanel {
-    /// Asks for a folder; nil when the person cancels. An E2E run started with `--e2e-export`
-    /// gets that folder without a panel, so the test drives no system panel.
+    // ADR 0013 D65
     static func chooseFolder() -> URL? {
         if let folder = E2EMode.exportFolder {
             return folder

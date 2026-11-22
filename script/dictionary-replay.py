@@ -33,7 +33,7 @@ DATA = Path.home() / "Library/Caches/awaaz-replay"
 
 def export(app: Path) -> None:
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # mkdir leaves the mode of a folder that already exists as it was.
+    # ADR 0014 D60
     DATA.chmod(0o700)
     binary = app / "Contents/MacOS" / app.stem
     with tempfile.TemporaryDirectory(dir=DATA) as scratch:
@@ -49,9 +49,7 @@ def export(app: Path) -> None:
 def replay() -> dict[str, str]:
     if not (DATA / "takes.json").exists():
         sys.exit("no takes to replay: run `script/dictionary-replay.py export` first")
-    # Only this product and the two modules it needs, at background priority, so the build
-    # stays off the cores the person is using: `swift test` would build the whole package with
-    # every dependency, whatever its filter (a fresh worktree took the machine for 6 minutes).
+    # ADR 0014 D61
     subprocess.run(
         ["taskpolicy", "-b", "swift", "build", "-c", "release", "--product", "DictionaryReplay"],
         cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
@@ -87,7 +85,7 @@ def main() -> None:
     for take in changed:
         print(f"\n{take}\n  heard : {raw.get(take)}\n  before: {before[take]}\n  now   : {now[take]}")
     print(f"\n{len(changed)} of {len(now)} takes write differently from the baseline")
-    # A take exported after the baseline, or one the replay no longer reads, is no change.
+    # ADR 0013 D301
     added, dropped = len(now.keys() - before.keys()), len(before.keys() - now.keys())
     if added or dropped:
         print(f"{added} takes are not in the baseline and {dropped} are no longer replayed:"

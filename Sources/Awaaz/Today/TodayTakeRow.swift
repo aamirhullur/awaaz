@@ -1,26 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// One of the day's takes on the Today page: its time in mono, its fingerprint, the text clamped to two
-/// lines, and under it the app, the length, whether a fix taught a word, and for a take that did
-/// not land the marker and Paste again. Hovering shows Copy and Open in Takes at the top
-/// trailing corner, at once, since the pointer crosses rows all day.
+// ADR 0011 D306
 struct TodayTakeRow: View {
     let row: HistoryRow
     let taughtAWord: Bool
-    /// Whether a burst on the trace picked this take.
     let isHighlighted: Bool
-    /// The row was clicked.
     let select: () -> Void
-    /// Opens the take on the Takes page.
     let open: () -> Void
-    /// Pastes the take into the app that was in front before awaaz, as the Takes page's Paste
-    /// again does.
     var pasteAgain: () -> Void = {}
-    /// Paste again's caption for this take, while it shows.
     var pasteAgainNote: String?
     @State private var isHovered = false
-    /// Whether Copy reads as done, for `Brand.Timing.copiedHold`.
     @State private var showsCopied = false
     @State private var copiedReset: Task<Void, Never>?
 
@@ -43,7 +33,7 @@ struct TodayTakeRow: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 meta
-                // Paste again's caption under the line, where a long one can wrap.
+                // ADR 0011 D307
                 if row.didNotLand, let pasteAgainNote {
                     Text(pasteAgainNote)
                         .font(Brand.Today.rowMeta)
@@ -93,8 +83,6 @@ struct TodayTakeRow: View {
         .lineLimit(1)
     }
 
-    /// Paste again, then its caption once it has run.
-    /// Paste again, while its caption is not showing under the line.
     @ViewBuilder private var pasteAgainButton: some View {
         if pasteAgainNote == nil {
             Button("Paste again", action: pasteAgain)
@@ -136,8 +124,6 @@ struct TodayTakeRow: View {
         .accessibilityLabel(title)
     }
 
-    /// The picked take is washed in accent and a hovered one in the hover wash, as on the
-    /// Takes page.
     @ViewBuilder private var wash: some View {
         let shape = RoundedRectangle(cornerRadius: Brand.Today.rowRadius, style: .continuous)
         if isHighlighted {
@@ -147,8 +133,7 @@ struct TodayTakeRow: View {
         }
     }
 
-    /// Copies, and Copy reads as done for a moment: the symbol replace is a fade,
-    /// so it plays under Reduce Motion too.
+    // ADR 0011 D308
     private func copy() {
         Clipboard.copy(row.finalText)
         withAnimation(Brand.Motion.fade) { showsCopied = true }
@@ -161,7 +146,6 @@ struct TodayTakeRow: View {
     }
 }
 
-/// The Did not land marker: the symbol close before its words.
 private struct NotLandedLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: Brand.Spacing.xs) {

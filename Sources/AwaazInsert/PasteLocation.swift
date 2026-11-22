@@ -1,34 +1,25 @@
 import AwaazCore
 import Darwin
 
-/// A paste proven by reading the field back: the element held from paste time, the range the
-/// text really landed in, and a little text on each side. Kept in memory only, for as long as the
-/// watch on it runs.
+// ADR 0005 D135
 struct PasteLocation {
-    /// How many characters of context are kept on each side.
+    // ADR 0005 D136
     static let contextLength = 24
 
-    /// The element that had focus at paste time.
     var field: any WatchableField
-    /// The process that owns it.
     var pid: pid_t
-    /// The pasted text's UTF-16 range in the field.
+    // ADR 0005 D137
     var range: Range<Int>
-    /// The region's text as read back.
     var text: String
-    /// Up to 24 characters just before the region.
     var before: String
-    /// Up to 24 characters just after it.
     var after: String
-    /// The field's whole text at read-back, which the watch narrows to its window.
+    // ADR 0005 D138
     var value: String
 
-    /// Reads `field` back and finds `receipt`'s text in it, within two units of the receipt's
-    /// anchor or of the caret now. Nil for a secure field, an unreadable one, one over the
-    /// length cap, or text that is not where it should be.
+    // ADR 0005 D139
     static func readBack(_ receipt: Receipt, in field: any WatchableField) -> PasteLocation? {
         guard !field.isSecure() else { return nil }
-        // The length first, so a long document's value is never copied out.
+        // ADR 0005 D140
         if let count = try? field.characterCount(), count > FieldWatchEngine.lengthCap {
             return nil
         }

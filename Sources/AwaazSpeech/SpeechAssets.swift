@@ -43,11 +43,7 @@ public struct SpeechAssets: Sendable {
         }
     }
 
-    /// Reserves `resolved` for this app when the app has not yet: `status` counts a model macOS
-    /// already has as installed, but a session on a locale the app never reserved fails with
-    /// "Cannot use modules with unallocated locales". Awaaz Dev hit it on 2026-10-02: its first
-    /// launch found the model on the Mac, so the guided take never ran `install`. No download;
-    /// a no-op once reserved.
+    // ADR 0002 D108
     static func ensureReserved(_ resolved: Locale) async throws(RecognitionError) {
         let wanted = resolved.identifier(.bcp47)
         let reserved = await AssetInventory.reservedLocales.contains {
@@ -72,9 +68,7 @@ public struct SpeechAssets: Sendable {
         await SpeechTranscriber.installedLocales
     }
 
-    /// The transcriber configuration every session uses, so asset status matches what `start`
-    /// needs. `fastResults` false drops the option that trades accuracy for latency, for
-    /// comparing the two on the same audio.
+    // ADR 0002 D109
     static func transcriber(for locale: Locale, fastResults: Bool = true) -> SpeechTranscriber {
         SpeechTranscriber(
             locale: locale, transcriptionOptions: [],

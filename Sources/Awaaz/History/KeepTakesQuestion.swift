@@ -1,13 +1,10 @@
 import AwaazCore
 import Foundation
 
-/// A shorter Keep takes for that would delete takes now, waiting on its question: the choice and
-/// how many takes it would delete.
 struct KeepTakesQuestion: Equatable {
     let retention: TakeRetention
     let count: Int
 
-    /// What the History tab asks before it applies the choice.
     var confirmation: AwaazConfirmation {
         let takes = count == 1 ? "1 take" : "\(count) takes"
         let title =
@@ -29,10 +26,8 @@ struct KeepTakesQuestion: Equatable {
 }
 
 extension TakeRetention {
-    /// The choices in the order the History tab offers them, longest first.
     static let choices: [TakeRetention] = [.forever, .thirtyDays, .sevenDays, .oneDay, .dontKeep]
 
-    /// The segment's name.
     var title: String {
         switch self {
         case .forever: "Forever"
@@ -43,7 +38,6 @@ extension TakeRetention {
         }
     }
 
-    /// The window as a question names it, nil for Forever and Don't keep.
     var age: String? {
         switch self {
         case .forever, .dontKeep: nil
@@ -53,7 +47,6 @@ extension TakeRetention {
         }
     }
 
-    /// What the choice does, under the History tab's row and on the Privacy page.
     var summary: String {
         switch self {
         case .forever: "Takes and their audio stay until you delete them."

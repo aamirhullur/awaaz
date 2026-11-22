@@ -1,6 +1,4 @@
-/// What the mini pill at the bottom of the sidebar says: the same states the pill shows while
-/// you speak, plus Paused and the permissions nudge. A take in flight wins over Paused, since
-/// pausing only stops the next press.
+// ADR 0011 D225
 enum MiniPillStatus: Equatable {
     case ready
     case listening
@@ -21,7 +19,6 @@ enum MiniPillStatus: Equatable {
         }
     }
 
-    /// The first line.
     var title: String {
         switch self {
         case .ready: "Ready"
@@ -32,7 +29,6 @@ enum MiniPillStatus: Equatable {
         }
     }
 
-    /// The second line, naming the hotkey as the settings have it, `Fn` or `Right Option`.
     func hint(keyName: String, toggles: Bool) -> String {
         switch self {
         case .ready: toggles ? "Tap \(keyName)" : "Hold \(keyName)"
@@ -43,8 +39,6 @@ enum MiniPillStatus: Equatable {
         }
     }
 
-    /// What a click does: Ready pauses, Paused resumes, the nudge opens the first launch
-    /// window, and a take in flight ignores it.
     var click: Click {
         switch self {
         case .ready: .pause
@@ -54,7 +48,6 @@ enum MiniPillStatus: Equatable {
         }
     }
 
-    /// A click's effect.
     enum Click: Equatable {
         case pause
         case resume
@@ -62,7 +55,6 @@ enum MiniPillStatus: Equatable {
         case none
     }
 
-    /// The trace's look: amber while ready or live, at rest in grey otherwise.
     var traceStyle: TraceStyle {
         switch self {
         case .ready, .listening: .live

@@ -1,7 +1,5 @@
 import AppKit
 
-/// Where the card sits on each screen: bottom centre by default, plus whatever offset the person
-/// dragged it to, remembered per screen in UserDefaults and kept inside the visible frame.
 struct PreviewPlacement {
     private let defaults: UserDefaults
 
@@ -9,8 +7,6 @@ struct PreviewPlacement {
         self.defaults = defaults
     }
 
-    /// The bottom-left corner for a card of `size` on `screen`: the default position plus the
-    /// remembered offset, clamped inside the visible frame by the edge margin.
     func origin(for size: CGSize, on screen: NSScreen) -> CGPoint {
         let base = defaultOrigin(for: size, on: screen)
         let offset = offset(on: screen)
@@ -24,7 +20,6 @@ struct PreviewPlacement {
                 max(bounds.minY, bounds.maxY - size.height)))
     }
 
-    /// Stores the drag offset for a card at `frame` on `screen`, or clears it when the card is home.
     func remember(cardFrame frame: CGRect, on screen: NSScreen) {
         let base = defaultOrigin(for: frame.size, on: screen)
         let offset = CGSize(width: frame.origin.x - base.x, height: frame.origin.y - base.y)
@@ -38,7 +33,6 @@ struct PreviewPlacement {
         defaults.set(offsets, forKey: SettingsKey.previewOffsets)
     }
 
-    /// Forgets every remembered offset.
     func reset() {
         defaults.removeObject(forKey: SettingsKey.previewOffsets)
     }
@@ -50,7 +44,6 @@ struct PreviewPlacement {
         return CGSize(width: pair[0], height: pair[1])
     }
 
-    /// Centred on the visible frame, bottom edge 24 pt above it: above the Dock.
     private func defaultOrigin(for size: CGSize, on screen: NSScreen) -> CGPoint {
         let visible = screen.visibleFrame
         return CGPoint(
@@ -61,7 +54,7 @@ struct PreviewPlacement {
         defaults.dictionary(forKey: SettingsKey.previewOffsets) as? [String: [Double]] ?? [:]
     }
 
-    /// The display id is stable for the same monitor across launches; the name is the fallback.
+    // ADR 0011 D274
     private static func identifier(for screen: NSScreen) -> String {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         if let number = screen.deviceDescription[key] as? NSNumber {

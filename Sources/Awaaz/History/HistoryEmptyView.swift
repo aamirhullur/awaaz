@@ -1,7 +1,6 @@
 import AwaazCore
 import SwiftUI
 
-/// No takes yet: the mark, a title, and the one line that says how the first take happens.
 struct HistoryEmptyView: View {
     @Environment(AppState.self) private var appState
 

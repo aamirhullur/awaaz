@@ -15,9 +15,9 @@ public struct KeyEdgeReader: Sendable, Equatable {
     public private(set) var isHeld = false
     /// How many presses and releases it has made.
     public private(set) var sent = 0
-    /// Whether the app wants keystrokes with the key up, as a locked take's Escape does.
+    // ADR 0004 D42
     private var watched = false
-    /// How many presses and releases the app had read when it last said whether it watches.
+    // ADR 0004 D43
     private var read = 0
 
     static let escapeKeyCode: Int64 = 53
@@ -47,8 +47,7 @@ public struct KeyEdgeReader: Sendable, Equatable {
     ) -> KeyEdge? {
         switch type {
         case .flagsChanged:
-            // Only a change to one of the hotkey's own keys counts, so a flag another key
-            // reports on its own never presses it.
+            // ADR 0004 D44
             guard case .modifierKeys(let keys) = hotkey,
                 let key = Hotkey.ModifierKey(keyCode: keyCode), keys.contains(key)
             else { return nil }

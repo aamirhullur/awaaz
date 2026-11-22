@@ -1,33 +1,21 @@
 import AppKit
 
-/// A take's final text as AppKit draws it, selectable and not editable, so the selection can be
-/// read and anchored to: Return with words selected, or Always write as... in the context menu,
-/// asks for the fix popover through `onFix`. A selection made with the mouse snaps to whole
-/// words and, once the mouse is up, is offered to the Fix bar through `onMouseSelection`.
+// ADR 0009 D40
 final class FixableTextView: NSTextView {
-    /// Opens the popover for the selected words.
     var onFix: ((FixAWord, NSRect) -> Void)?
-    /// The mouse came up after selecting, or placing the caret.
     var onMouseSelection: (() -> Void)?
-    /// The selection changed, whatever changed it.
     var onSelectionChange: (() -> Void)?
-    /// Escape was pressed; true when it was used, so the text view does nothing more with it.
     var onEscape: (() -> Bool)?
-    /// The text view gave up the keyboard focus.
     var onResign: (() -> Void)?
-    /// While the mouse is down selecting, when a selection snaps to whole words as it grows.
     private var isSelectingWithMouse = false
-    /// Takes focus once the view is in a window, for the menu's Fix a Word.
     var wantsFocus = false {
         didSet { focusIfWanted() }
     }
 
-    /// The fix the selection allows, if any: words within one line of the text.
     var selectedFix: FixAWord? {
         FixAWord(text: string, selection: selectedRange())
     }
 
-    /// The selection's rectangle in this view, for the popover's arrow.
     var selectionRect: NSRect {
         guard let layoutManager, let textContainer else { return bounds }
         let glyphs = layoutManager.glyphRange(
@@ -36,8 +24,6 @@ final class FixableTextView: NSTextView {
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
 
-    /// The rectangles, one per line, that `range` of the text covers, in this view, as the
-    /// selection would fill them.
     func enclosingRects(forCharacterRange range: NSRange) -> [NSRect] {
         guard let layoutManager, let textContainer else { return [] }
         layoutManager.ensureLayout(for: textContainer)
@@ -54,15 +40,12 @@ final class FixableTextView: NSTextView {
         return rects
     }
 
-    /// Replaces the text, which the next measurement reads afresh.
     func setText(_ text: NSAttributedString) {
         textStorage?.setAttributedString(text)
         measured = nil
     }
 
-    /// The height the text needs at `width`, every line at the take text's leading. Measured
-    /// with a layout of its own: the view's layout manager answers for its previous width when
-    /// asked right after its container changes.
+    // ADR 0011 D116
     func height(forWidth width: CGFloat) -> CGFloat {
         if let measured, measured.width == width { return measured.height }
         let container = NSTextContainer(
@@ -78,7 +61,6 @@ final class FixableTextView: NSTextView {
         return height
     }
 
-    /// The last measurement, until the text changes.
     private var measured: (width: CGFloat, height: CGFloat)?
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -92,8 +74,7 @@ final class FixableTextView: NSTextView {
         focusIfWanted()
     }
 
-    /// Tracks the mouse until it comes up, as NSTextView does, then snaps what was selected to
-    /// whole words; a double-click has selected a word already.
+    // ADR 0009 D41
     override func mouseDown(with event: NSEvent) {
         isSelectingWithMouse = true
         super.mouseDown(with: event)
@@ -144,7 +125,7 @@ final class FixableTextView: NSTextView {
         super.keyDown(with: event)
     }
 
-    /// Cmd+C copies the selected words, ahead of the toolbar's Copy of the whole take.
+    // ADR 0011 D117
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers == .command, event.charactersIgnoringModifiers == "c",
@@ -157,7 +138,7 @@ final class FixableTextView: NSTextView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        // A copy, since the text view's menu can be a shared default.
+        // ADR 0011 D118
         let menu = super.menu(for: event)?.copy() as? NSMenu ?? NSMenu()
         let item = NSMenuItem(
             title: "Always write as...", action: #selector(alwaysWriteAs(_:)), keyEquivalent: "")
@@ -179,8 +160,6 @@ final class FixableTextView: NSTextView {
         onFix?(fix, selectionRect)
     }
 
-    /// Asks for the focus a moment after the window has it, since a window that is opening
-    /// settles its own first responder first.
     private func focusIfWanted() {
         guard wantsFocus, window != nil else { return }
         wantsFocus = false
@@ -191,29 +170,19 @@ final class FixableTextView: NSTextView {
         }
     }
 
-    /// How long focusing waits for an opening window to settle.
     private static let focusDelay: Duration = .milliseconds(150)
 
-    /// Return, and Enter on the numeric keypad.
+    // ADR 0009 D42
     private static let returnKeys: Set<UInt16> = [36, 76]
-    /// Escape.
     private static let escapeKey: UInt16 = 53
 }
 
-/// The take text over the mark that shows which words a fix just changed. The mark is a view
-/// under the text view, which draws no background, so it sits under the glyphs like a selection
-/// and the words stay legible; being a sibling of the text, it scrolls with it. The host also
-/// puts up the Fix bar over words selected with the mouse, in the detail's scroll view so it
-/// can sit over the lines around the text, and takes it down when the selection goes.
+// ADR 0011 D119
 final class TakeTextHost: NSView {
     let textView: FixableTextView
-    /// The mark over the fixed words, while it holds and fades.
     private var mark: FixMarkView?
-    /// The Fix bar, once words have been selected.
     private var bar: FixBarHost?
-    /// Watches for a scroll while the bar is up.
     private var scrollObserver: NSObjectProtocol?
-    /// Watches for a click anywhere but the bar while it is up.
     private var clickMonitor: Any?
 
     init(textView: FixableTextView) {
@@ -241,7 +210,7 @@ final class TakeTextHost: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        // A new width wraps the lines again, so the mark and the bar would be on other words.
+        // ADR 0011 D120
         if newSize.width != frame.width {
             clearFixMark()
             hideFixBar()
@@ -258,8 +227,6 @@ final class TakeTextHost: NSView {
         }
     }
 
-    /// Fades the Fix bar in over the selected words, when they are words a fix can be made to:
-    /// above them, or below when the pane has no room above, inside the pane's width.
     func showFixBar() {
         guard window != nil, textView.selectedFix != nil else { return }
         let scrollView = enclosingScrollView
@@ -282,8 +249,6 @@ final class TakeTextHost: NSView {
         watch(scrollView)
     }
 
-    /// Fades the Fix bar out: the selection changed or went, the text scrolled, Escape, a click
-    /// elsewhere, or another take.
     func hideFixBar() {
         guard let bar, bar.isShown else { return }
         bar.hide()
@@ -302,8 +267,6 @@ final class TakeTextHost: NSView {
         return bar
     }
 
-    /// Takes the bar down on a scroll of the pane, and on a click anywhere but the bar; a click
-    /// in the text puts it back up if words are still selected when the mouse comes up.
     private func watch(_ scrollView: NSScrollView?) {
         stopWatching()
         if let clipView = scrollView?.contentView {
@@ -337,9 +300,7 @@ final class TakeTextHost: NSView {
         clickMonitor = nil
     }
 
-    /// Marks `range` of the text in the selection colour, holds it for the Inserted state's
-    /// hold, fades it out with the fix mark's ease and removes it. Opacity only, so Reduce
-    /// motion leaves it as it is.
+    // ADR 0011 D121
     func markFix(_ range: NSRange) {
         clearFixMark()
         let rects = textView.enclosingRects(forCharacterRange: range)
@@ -358,7 +319,7 @@ final class TakeTextHost: NSView {
         fade.beginTime =
             layer.convertTime(CACurrentMediaTime(), from: nil)
             + Brand.Timing.insertedHold.seconds
-        // Fully drawn through the hold, before the fade begins.
+        // ADR 0011 D122
         fade.fillMode = .backwards
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak mark] in
@@ -370,7 +331,6 @@ final class TakeTextHost: NSView {
         CATransaction.commit()
     }
 
-    /// Removes the mark at once: the text changed, or the view shows another take.
     func clearFixMark() {
         guard let mark else { return }
         self.mark = nil
@@ -381,7 +341,6 @@ final class TakeTextHost: NSView {
     private static let fadeKey = "fixMark"
 }
 
-/// The selection-coloured rectangles behind the words a fix changed, one per line they cover.
 private final class FixMarkView: NSView {
     private let rects: [NSRect]
 
@@ -407,7 +366,6 @@ private final class FixMarkView: NSView {
         }
     }
 
-    /// The text view above takes every click.
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }

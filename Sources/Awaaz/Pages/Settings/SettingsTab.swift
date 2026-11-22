@@ -1,5 +1,3 @@
-/// The Settings page's tabs, in order. Dictionary is there only in a build that
-/// learns from fixes, since its one setting turns that learning off.
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case keys
@@ -10,7 +8,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    /// The tab's label.
     var title: String {
         switch self {
         case .general: "General"

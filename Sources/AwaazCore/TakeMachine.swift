@@ -70,13 +70,12 @@ public struct TakeMachine: Sendable, Equatable {
             phase = .shaping(context, mode, transcript: text)
             return [.shape(text, mode)]
         case (.shaping(let context, let mode, _), .shaped(let text)):
-            // Spoken commands can leave nothing, "scratch that" on its own: like nothing heard.
+            // ADR 0001 D60
             guard !text.allSatisfy(\.isWhitespace) else {
                 phase = .idle
                 raw = ""
                 return [.hidePreview]
             }
-            // Raw mode skips the writer: the shaped text is the transcript with its commands.
             if mode == .raw {
                 phase = .inserting(context, mode, text: text)
                 return [.insert(text, context)]

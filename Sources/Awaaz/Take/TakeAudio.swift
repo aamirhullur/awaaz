@@ -1,11 +1,8 @@
 import Foundation
 
-/// One take's audio as the pump hands it back: every sample, for how loud the take got, and the
-/// history recording when the take keeps one. Held only until the take is stored or cancelled.
+// ADR 0001 D10
 nonisolated struct TakeAudio: Sendable {
-    /// The whole take as mono Float32 at `SpeechAudio.sampleRate`, kept whether or not the take
-    /// keeps a recording; empty when the conversion failed. Ten minutes is under 40 MB.
+    // ADR 0001 D11
     let samples: [Float]
-    /// The m4a for history, or nil when the take keeps no audio or the recording failed.
     let recording: RecordedAudio?
 }

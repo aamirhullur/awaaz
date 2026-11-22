@@ -1,25 +1,20 @@
-/// The words of a region of text before and after the person edited it, lined up word by word,
-/// never character by character, and the runs of words that differ.
+// ADR 0009 D75
 struct FixAlignment {
-    /// One word of a text and where it sits, in UTF-16 code units.
+    // ADR 0009 D76
     struct Word: Equatable {
         let text: String
         let range: Range<Int>
     }
 
-    /// One run of words that differ: the words of the text before in `before`, and of the text
-    /// after in `after`, either possibly empty. Unchanged words or the edge of the text lie on
-    /// both sides of it.
+    // ADR 0009 D77
     struct Hunk: Equatable {
         let before: Range<Int>
         let after: Range<Int>
     }
 
-    /// The most cells the word-by-word comparison fills; past it the edit rewrote too much to be
-    /// a fix, and comparing would only cost time.
+    // ADR 0009 D78
     static let mostCells = 1_000_000
 
-    /// The words of `text`, as the shaping passes split them.
     static func words(in text: String) -> [Word] {
         var words: [Word] = []
         var offset = 0
@@ -33,8 +28,7 @@ struct FixAlignment {
         return words
     }
 
-    /// The runs of words that differ between `before` and `after`, in order, from a longest common
-    /// subsequence of equal words; nil when the middle that differs is too long to compare.
+    // ADR 0009 D79
     static func hunks(_ before: [String], _ after: [String]) -> [Hunk]? {
         var prefix = 0
         while prefix < before.count, prefix < after.count, before[prefix] == after[prefix] {
@@ -50,7 +44,6 @@ struct FixAlignment {
         let new = Array(after[prefix..<(after.count - suffix)])
         guard !old.isEmpty || !new.isEmpty else { return [] }
         guard (old.count + 1) * (new.count + 1) <= mostCells else { return nil }
-        // lengths[i][j]: the longest common subsequence of old[i...] and new[j...].
         var lengths = Array(
             repeating: Array(repeating: 0, count: new.count + 1), count: old.count + 1)
         for i in stride(from: old.count - 1, through: 0, by: -1) {
@@ -91,9 +84,7 @@ struct FixAlignment {
         return hunks
     }
 
-    /// Whether `before` and `after` say the same words, apart from punctuation, spacing, a
-    /// contraction, hyphenation, a possessive or a plural: "its" and "it's", "it is" and "it's",
-    /// "e-mail" and "email", "cache" and "caches", "Edne" and "Edne's".
+    // ADR 0009 D80
     static func sameWords(_ before: [String], _ after: [String]) -> Bool {
         let plainBefore = plain(before)
         let plainAfter = plain(after)
@@ -105,23 +96,19 @@ struct FixAlignment {
         return expanded(before) == expanded(after)
     }
 
-    /// Whether `before` and `after` differ only in case.
     static func caseOnly(_ before: [String], _ after: [String]) -> Bool {
         plain(before) != plain(after) && plain(before).lowercased() == plain(after).lowercased()
     }
 
-    /// The words run together without apostrophes.
     private static func plain(_ words: [String]) -> String {
         words.joined().filter { $0 != "'" }
     }
 
-    /// The words with contractions written out, run together without apostrophes.
     private static func expanded(_ words: [String]) -> String {
         words.map(expansion).joined().filter { $0 != "'" && $0 != " " }
     }
 
-    /// A contraction written out, "don't" as "do not" and "Won't" as "Will not"; any other word
-    /// as it is. Case is kept, so a contraction never hides a change of case.
+    // ADR 0009 D81
     private static func expansion(of word: String) -> String {
         let lowered = word.lowercased()
         var expanded = specialContractions[lowered]

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Read-only: says whether this Mac and checkout are fit to drive Awaaz E2E.app right now.
-# Changes nothing: builds nothing, launches nothing, kills nothing.
-# Usage: .claude/skills/verify-awaaz/scripts/doctor.sh
-# Exit 0 when every check passes, 1 when one fails. WARN lines do not fail it.
+# ADR 0013 D3
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
@@ -25,8 +22,7 @@ else
   bad "no Apple Development signing identity; script/build.sh cannot sign"
 fi
 
-# The grants belong to the app that owns this shell (Terminal, T3, an IDE), which every
-# process it starts inherits, so a tiny Swift script asks on its behalf.
+# ADR 0013 D4
 GRANTS="$(mktemp -t awaaz-grants).swift"
 cat > "$GRANTS" <<'EOF'
 import AppKit
@@ -93,7 +89,7 @@ fi
 
 RUNNING="$(pgrep -lf 'Awaaz Dev.app/Contents/MacOS|/Awaaz.app/Contents/MacOS' | sed 's/^[0-9]* //' | tr '\n' ';' || true)"
 [ -n "$RUNNING" ] && echo "INFO  also running, never touched by this skill: $RUNNING"
-# Evidence folders are named for the run's moment; SwiftPM keeps its binary artifacts beside them.
+# ADR 0013 D5
 LATEST="$(ls -1d "$ROOT"/.build-e2e/artifacts/[0-9]*-[0-9]*/ 2>/dev/null | tail -1)"
 [ -n "$LATEST" ] && echo "INFO  latest evidence: $LATEST"
 

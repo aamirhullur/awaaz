@@ -122,13 +122,13 @@ public final class OtherAudioMuter: OtherAudioMuting {
     }
 
     private struct State {
-        /// Takes holding the mute; a take's tail can overlap the next one's press.
+        // ADR 0003 D100
         var holders = 0
         var active: Active?
     }
 
     private let state = Mutex(State())
-    /// Makes and tears down the tap in order, off the caller's thread.
+    // ADR 0003 D101
     private let queue = DispatchQueue(label: "awaaz.other-audio", qos: .userInitiated)
 
     public init() {}
@@ -152,7 +152,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
                 route: route, processes: Self.processes(), ownPID: getpid(),
                 exceptions: exceptions)
             guard case .mute(let sparing) = decision else {
-                // Only awaaz, VoiceOver or a never-mute app is playing: nothing to silence.
+                // ADR 0003 D102
                 Log.audio.info(
                     "other audio left playing: \(String(describing: decision), privacy: .public)")
                 return
@@ -184,7 +184,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
         }
         guard case .some(let active) = ended else { return }
         queue.async {
-            // A mute still being made sees no holder and tears its own tap down.
+            // ADR 0003 D103
             if let active {
                 Self.stop(active)
                 Log.audio.notice("other audio unmuted")
@@ -194,14 +194,12 @@ public final class OtherAudioMuter: OtherAudioMuting {
 
     public func prepare() {
         queue.async {
-            // An unmuting tap, read for a moment: the grant's prompt shows, nothing goes quiet.
+            // ADR 0003 D104
             if let active = Self.start(sparing: [], muting: false) {
                 Self.stop(active)
             }
         }
     }
-
-    // MARK: HAL
 
     private static func start(sparing: [AudioObjectID], muting: Bool) -> Active? {
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: sparing)
@@ -284,7 +282,6 @@ public final class OtherAudioMuter: OtherAudioMuting {
         return value.takeRetainedValue() as String
     }
 
-    /// Whether any process is using the default output now.
     static func outputInUse() -> Bool {
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard
@@ -297,8 +294,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
         return running != 0
     }
 
-    /// The default output's route: built-in speakers (not the headphone jack), a display or
-    /// TV, or AirPlay are heard in the room.
+    // ADR 0003 D105
     static func route() -> OutputRoute {
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard
@@ -312,7 +308,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
             let source = value(
                 kAudioDevicePropertyDataSource, of: device, initial: UInt32(0),
                 scope: kAudioObjectPropertyScopeOutput)
-            // 'hdpn': the headphone jack.
+            // ADR 0003 D106
             return source == 0x6864_706E ? .headphones : .speakers
         case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort,
             kAudioDeviceTransportTypeAirPlay:
@@ -322,7 +318,6 @@ public final class OtherAudioMuter: OtherAudioMuting {
         }
     }
 
-    /// Every process the HAL has audio open for.
     static func processes() -> [AudioProcess] {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = address(kAudioHardwarePropertyProcessObjectList)
@@ -353,7 +348,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
         var seen = Set<String>()
         return processes().compactMap { process in
             guard process.isPlaying, process.pid != getpid() else { return nil }
-            // WebKit's player stands for Safari, whose exception covers it.
+            // ADR 0003 D107
             if process.bundleID.hasPrefix(AudioProcess.webKit) {
                 guard seen.insert(AudioProcess.safari).inserted else { return nil }
                 return PlayingApp(
@@ -366,7 +361,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
         }
     }
 
-    /// The outermost app bundle the process runs from, through its executable's path.
+    // ADR 0003 D108
     static func appURL(of pid: pid_t) -> URL? {
         guard pid > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
@@ -374,8 +369,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
         return appPath(ofExecutable: String(cString: buffer)).map { URL(filePath: $0) }
     }
 
-    /// The outermost ".app" in an executable's path: Chrome's helper app nested in its
-    /// framework belongs to Chrome itself.
+    // ADR 0003 D109
     static func appPath(ofExecutable path: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: true)
         guard let index = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return nil }

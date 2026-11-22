@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Rows on a surface card with a hairline edge, as the permissions and key steps show them.
 struct OnboardingCard<Content: View>: View {
     @ViewBuilder let content: Content
 

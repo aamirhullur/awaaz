@@ -1,6 +1,5 @@
 import ServiceManagement
 
-/// The login item registration for the app bundle itself.
 enum LaunchAtLogin {
     static var isEnabled: Bool {
         if E2EMode.isActive { return E2EMode.launchAtLogin }
@@ -8,7 +7,7 @@ enum LaunchAtLogin {
     }
 
     static func set(_ enabled: Bool) throws {
-        // An E2E run only remembers the choice; it never registers a login item.
+        // ADR 0013 D19
         if E2EMode.isActive {
             E2EMode.launchAtLogin = enabled
             return

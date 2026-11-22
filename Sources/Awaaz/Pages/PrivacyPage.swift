@@ -2,9 +2,6 @@ import AppKit
 import AwaazCore
 import SwiftUI
 
-/// The Privacy page: the promise once as the page header's title, the facts the app can show
-/// about itself, and the two ways to leave, export everything and delete everything. The groups
-/// are `AwaazCard`s, the same cards the Settings page and the Dictionary use.
 struct PrivacyPage: View {
     @Environment(AppState.self) private var appState
     @State private var confirmingDeleteAll = false
@@ -83,19 +80,16 @@ struct PrivacyPage: View {
         }
     }
 
-    /// What Delete All... asks first.
     static let deleteAllConfirmation = AwaazConfirmation(
         title: "Delete every take?",
         message: "Their text and audio are removed. This cannot be undone.",
         confirmTitle: "Delete All", identifier: "privacy.deleteAll.sheet")
 
-    /// The store directory with the home folder as a tilde.
     private var storePath: String {
         (appState.storeDirectory.path(percentEncoded: false) as NSString)
             .abbreviatingWithTildeInPath
     }
 
-    /// Where the key is, once the store says which custody opened it.
     private var encryption: String {
         let place =
             switch appState.custody {
@@ -107,12 +101,10 @@ struct PrivacyPage: View {
         return "Every take, its audio and your fixes, with a key in \(place)."
     }
 
-    /// How long takes stay, as Keep takes for in Settings has it.
     private var kept: String {
         "\(appState.settings.keepTakes.summary) Change it in Settings, History."
     }
 
-    /// A fact: the success check, then the row.
     private func fact(
         _ title: String, detail: Text, @ViewBuilder trailing: () -> some View = { EmptyView() }
     ) -> some View {
@@ -133,8 +125,7 @@ struct PrivacyPage: View {
         appState.history.exportAll(to: folder)
     }
 
-    /// The screen fact, with a note while a capture flag or the menu's Show Pill in Screenshots
-    /// lets recordings see the live preview.
+    // ADR 0011 D217
     private static func screenDetail(pillCapturable: Bool) -> String {
         let detail = "Nothing is captured until you hold the screen key. Not built yet."
         guard PreviewPanel.capturableForRecording || pillCapturable else { return detail }
@@ -142,7 +133,7 @@ struct PrivacyPage: View {
             + " Show Pill in Screenshots is on, so screenshots and recordings can see the live preview until you turn it off."
     }
 
-    /// What learning from fixes reads and keeps, in the first notice's words.
+    // ADR 0009 D64
     private static let fixesDetail =
         "After a paste, awaaz reads that text in that field until you send it. Only the swapped words, the app and the take are kept, encrypted with the rest. Off in Settings."
     private static let exportDetail =

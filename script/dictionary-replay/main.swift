@@ -2,7 +2,7 @@ import AwaazCore
 import AwaazWriting
 import Foundation
 
-/// A stored take as `--export-takes` writes it, with only what the replay reads.
+// ADR 0008 D105
 struct Take: Decodable {
     struct Mode: Decodable {
         let kind: String
@@ -13,14 +13,12 @@ struct Take: Decodable {
     let mode: Mode
 }
 
-/// The part of an `--export-vocabulary` file a take's text goes through.
 struct Words: Decodable {
     let words: [String]
     let replacements: [Replacement]
     let snippets: [Snippet]
 }
 
-/// One take's text as the dictionary and the rules write it.
 struct Line: Encodable {
     let id: String
     let text: String

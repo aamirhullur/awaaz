@@ -1,5 +1,4 @@
-/// Identifiers for the app's windows: the scenes `openWindow` can bring up.
 enum WindowID {
-    /// The one window: the sidebar and its pages, Settings among them.
+    // ADR 0010 D52
     static let main = "main"
 }

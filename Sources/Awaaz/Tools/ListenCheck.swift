@@ -5,23 +5,15 @@ import AwaazSpeech
 import Foundation
 import os
 
-/// `--listen <seconds>`: the microphone path end to end, with no hotkey, preview or paste. It
-/// opens the microphone a take would use (a Bluetooth headset with its bridge), records for that
-/// long, and prints how fast capture started, what the recognizer a take in its language uses
-/// heard, and where the recording went when `--listen-save <m4a>` asks for one. `--listen-takes <n>`
-/// listens that many times, three seconds apart, each saved with its number: a headset starts
-/// differently in a process that has opened it before, as every take but an app's first does.
-/// Nothing is stored, so it can run beside the app, on any microphone, AirPods included:
-/// `open -n -W --stdout /tmp/listen.txt dist/Awaaz.app --args --listen 5`.
+// ADR 0013 D83
 nonisolated enum ListenCheck {
-    /// Returns the process exit code.
     @concurrent
     static func run(
         seconds: Double, takes: Int = 1, settings: Settings, saveTo url: URL?
     ) async -> Int32 {
         let locale = settings.locale ?? .current
         let unified = EnglishModels.recognizer
-        // A take starts only on loaded models: the check waits for them, as the app does.
+        // ADR 0013 D84
         await unified?.warmUp()
         let recognizer = RoutedRecognizer(apple: AppleSpeechRecognizer(), unified: unified)
         var code: Int32 = 0

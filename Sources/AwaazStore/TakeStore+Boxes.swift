@@ -3,7 +3,6 @@ import Foundation
 import GRDB
 
 extension TakeStore {
-    /// One app's, or one browser site's, remembered boxes as a row keeps them.
     private struct StoredBoxes: Codable {
         var name: String?
         var boxes: [BoxMemory.Box]

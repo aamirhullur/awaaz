@@ -1,12 +1,7 @@
 import SwiftUI
 
-/// The strip at the top of the Dictionary page, in a rounded well: how many words learning from
-/// fixes has learned and how many the person put back, then the newest learned word with Undo.
-/// Before anything is learned it says how a word is learned instead. One line when it fits, the
-/// newest word under the counts when not.
 struct DictionaryLearnStrip: View {
     let summary: DictionaryLearnSummary
-    /// Undoes the newest learned word, as its notice's Undo would.
     let undo: (DictionaryLearnSummary.Latest) -> Void
 
     var body: some View {
@@ -45,7 +40,6 @@ struct DictionaryLearnStrip: View {
         }
     }
 
-    /// "4 learned from your fixes, 1 put back by you", the counts in bold.
     private func counts(_ phrases: (learned: String, putBack: String)) -> some View {
         Text(
             "\(Text(phrases.learned).fontWeight(.semibold)) from your fixes, \(Text(phrases.putBack).fontWeight(.semibold)) by you"
@@ -57,8 +51,6 @@ struct DictionaryLearnStrip: View {
         .accessibilityIdentifier("dictionary.learnStrip.counts")
     }
 
-    /// "Latest:" with heard, the arrow and written, then "2 hours ago", and Undo at the trailing end; the
-    /// counts alone once the newest learned word is gone.
     @ViewBuilder private var latestLine: some View {
         if let latest = summary.latest {
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {

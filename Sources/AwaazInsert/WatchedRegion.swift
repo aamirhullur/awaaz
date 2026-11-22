@@ -1,37 +1,26 @@
-/// Where the pasted text sits in its field, followed through edits: an edit before it shifts it,
-/// one inside it counts, one straddling an edge loses it. Typing right against an edge is outside
-/// unless a deletion inside reached that edge first, as when the last word is deleted and typed
-/// again.
+// ADR 0005 D159
 struct WatchedRegion: Sendable, Equatable {
-    /// What one edit did to the region.
     enum Effect: Sendable, Equatable {
-        /// The edit was outside; the region moved by `shift` units.
         case outside(shift: Int)
-        /// The edit was inside and the region now holds it.
         case inside
-        /// The edit crossed an edge, so the region's text is no longer known.
         case straddles
-        /// The unedited region was replaced or removed in one edit, as the target app's own Undo
-        /// does to a paste.
+        // ADR 0005 D160
         case replacedWhole
     }
 
-    /// The region's UTF-16 range in the field.
+    // ADR 0005 D161
     private(set) var range: Range<Int>
-    /// Whether any edit landed inside.
     private(set) var isEdited = false
-    /// Whether a deletion inside reached the start, so typing there next is inside.
+    // ADR 0005 D162
     private(set) var isOpenAtStart = false
-    /// Whether a deletion inside reached the end, or typing continued there after one.
+    // ADR 0005 D163
     private(set) var isOpenAtEnd = false
 
     init(range: Range<Int>) {
         self.range = range
     }
 
-    /// Follows one edit. With `own`, the edit is Awaaz's: text it inserts right against an edge
-    /// is the next take's paste beside the region, never part of it, even where the person's
-    /// typing there would be.
+    // ADR 0005 D164
     mutating func apply(_ edit: FieldEdit, own: Bool = false) -> Effect {
         let start = range.lowerBound
         let end = range.upperBound

@@ -1,10 +1,6 @@
 import AwaazCore
 import SwiftUI
 
-/// The pill at the bottom of the sidebar: the same trace and caret you see when you speak, small,
-/// as the app's status. Ready with the hotkey to hold, Listening and Writing while a take runs
-/// (the trace live from the microphone), Paused, or the permissions nudge. A click pauses or
-/// resumes listening, or opens the first launch window when a grant is missing.
 struct MiniPill: View {
     @Environment(AppState.self) private var appState
 
@@ -57,13 +53,11 @@ struct MiniPill: View {
         .accessibilityValue(hint)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("pill.mini")
-        // The children are ignored for one label, which drops the button's press; put it back.
+        // ADR 0011 D224
         .accessibilityAction { click(status.click) }
         .help(help(status.click))
     }
 
-    /// The trace from the microphone while a take is live, a still burst while ready, and a
-    /// line at rest otherwise.
     private func trace(_ status: MiniPillStatus) -> some View {
         let live = status == .listening || status == .writing
         let levels =
@@ -100,7 +94,6 @@ struct MiniPill: View {
     }
 }
 
-/// The pill's press: a slight shrink, ease-out over 120 ms, and nothing under Reduce Motion.
 private struct MiniPillButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

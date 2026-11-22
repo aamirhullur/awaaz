@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The rule between two takes an hour or more apart: how long the quiet lasted in mono, then
-/// dashes to the row's end, starting where the takes' text does.
 struct HistoryQuietRow: View {
     let gap: HistoryQuietGap
 

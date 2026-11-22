@@ -1,22 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// A take's final text in the Takes detail: 15 pt on 22 pt lines, selectable, sized to its
-/// content inside the detail's scroll view. Selecting words with the mouse snaps them to whole
-/// words and fades in the Fix bar over them; pressing it, pressing Return, or choosing Always
-/// write as... from the context menu opens the fix popover at the selection. Once a fix lands,
-/// the new words stay marked for a moment and fade, so it shows what changed.
 struct TakeTextView: NSViewRepresentable {
-    /// The take shown, so the Fix bar goes when another is selected.
     let takeID: UUID
     let text: String
-    /// The words the lines under the text refer to, underlined with dots.
     var underlines: [NSRange] = []
-    /// Take focus, once; the menu's Fix a Word asks for it.
     let focusRequested: Bool
-    /// Called once the focus request is taken, so it is not taken again.
     let onFocused: () -> Void
-    /// Makes a fix: Once, or Always, which also saves the replacement.
     let apply: (FixAWord, _ always: Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -79,8 +69,6 @@ struct TakeTextView: NSViewRepresentable {
         return CGSize(width: width, height: host.textView.height(forWidth: width))
     }
 
-    /// Underlines `ranges` with dots in the hint colour, as the mock-up marks the words a line
-    /// under the text refers to, and nothing else.
     private static func underline(_ ranges: [NSRange], in view: FixableTextView) {
         guard let storage = view.textStorage else { return }
         let all = NSRange(location: 0, length: storage.length)
@@ -97,7 +85,6 @@ struct TakeTextView: NSViewRepresentable {
         storage.endEditing()
     }
 
-    /// The take text's font, colour and fixed leading, the glyphs centred on each line.
     private static var attributes: [NSAttributedString.Key: Any] {
         let font = NSFont.systemFont(ofSize: Brand.Font.Size.takeText)
         let leading = Brand.Font.Leading.takeText
@@ -113,18 +100,14 @@ struct TakeTextView: NSViewRepresentable {
         ]
     }
 
-    /// Owns the popover and the highlight that marks the heard words while it is open, and
-    /// remembers a fix's new words until the text view takes the fixed text.
+    // ADR 0009 D50
     final class Coordinator: NSObject, NSPopoverDelegate {
         var apply: ((FixAWord, Bool) -> Void)?
-        /// The take the view last showed.
         var takeID: UUID?
-        /// The underlines the text carries.
         var underlines: [NSRange] = []
         private var popover: NSPopover?
         private weak var textView: FixableTextView?
         private var marked: NSRange?
-        /// The text a fix made and where its new words sit, until the text changes.
         private var fixed: (text: String, range: NSRange)?
 
         func showPopover(for fix: FixAWord, at rect: NSRect, in view: FixableTextView) {
@@ -142,8 +125,7 @@ struct TakeTextView: NSViewRepresentable {
             textView = view
             let heard = NSRange(fix.range, in: fix.text)
             mark(heard, in: view)
-            // The selection would draw over the mark in its inactive grey once the popover has
-            // the focus, so it steps aside to the end of the heard words.
+            // ADR 0011 D168
             view.setSelectedRange(NSRange(location: NSMaxRange(heard), length: 0))
             popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
         }
@@ -152,8 +134,6 @@ struct TakeTextView: NSViewRepresentable {
             popover?.close()
         }
 
-        /// `--fix-word`: once per launch, selects the words in the first text that has them and
-        /// opens the popover on them.
         func fixAtLaunch(in view: FixableTextView) {
             guard let words = Self.launchWords, let found = view.string.range(of: words) else {
                 return
@@ -170,7 +150,6 @@ struct TakeTextView: NSViewRepresentable {
         }
 
         private static var launchWords = AppState.fixWordAtLaunch
-        /// Long enough for the window to be up and laid out.
         private static let launchFixDelay: Duration = .seconds(1)
 
         func popoverDidClose(_ notification: Notification) {
@@ -185,15 +164,13 @@ struct TakeTextView: NSViewRepresentable {
             apply?(fix, always)
         }
 
-        /// Where the new words sit when `text` is the text the last fix made, once; any other
-        /// text drops the fix, since the take changed another way.
+        // ADR 0009 D51
         func fixedRange(in text: String) -> NSRange? {
             defer { fixed = nil }
             guard let fixed, fixed.text == text else { return nil }
             return fixed.range
         }
 
-        /// Keeps the heard words highlighted while the popover has the focus.
         private func mark(_ range: NSRange, in view: FixableTextView) {
             view.layoutManager?.addTemporaryAttribute(
                 .backgroundColor, value: NSColor.selectedTextBackgroundColor,

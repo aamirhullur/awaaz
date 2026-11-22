@@ -1,17 +1,11 @@
 import SwiftUI
 
-/// The one dialog of the app: a title, an optional line under it, the body, and the buttons at
-/// the trailing end of the footer, Cancel then the action, on the paper background. Escape
-/// cancels. Return confirms when the action is the primary kind and enabled; a destructive
-/// action never takes Return, so a deletion is always a click or Space on the button. The sheet
-/// itself comes and goes with the system's sheet motion, which follows Reduce Motion.
+// ADR 0011 D106
 struct AwaazSheet<Content: View, Leading: View>: View {
-    /// The confirming action.
     struct Action {
         let title: String
         var kind: AwaazButtonStyle.Kind = .primary
         var isEnabled = true
-        /// The button's accessibility identifier.
         let identifier: String
         let perform: () -> Void
     }
@@ -19,12 +13,10 @@ struct AwaazSheet<Content: View, Leading: View>: View {
     let title: String
     let message: Text?
     var width: CGFloat = Brand.Sheet.width
-    /// The sheet's accessibility identifier; its Cancel button is `<identifier>.cancel`.
     let identifier: String
     let action: Action
     let cancel: () -> Void
     @ViewBuilder let content: Content
-    /// At the footer's leading end, such as Choose Other...
     @ViewBuilder let leading: Leading
 
     var body: some View {
@@ -87,8 +79,6 @@ extension AwaazSheet where Leading == EmptyView {
     }
 }
 
-/// What a confirmation asks: the question, what happens, the destructive action's title and
-/// the sheet's accessibility identifier, whose action is `<identifier>.confirm`.
 struct AwaazConfirmation: Equatable {
     let title: String
     let message: String
@@ -96,8 +86,6 @@ struct AwaazConfirmation: Equatable {
     let identifier: String
 }
 
-/// A confirmation before something is deleted: the sheet with no body, the question as its
-/// title, what happens as its line, Cancel and the destructive action.
 struct AwaazConfirmSheet: View {
     let confirmation: AwaazConfirmation
     let confirm: () -> Void
@@ -122,7 +110,6 @@ struct AwaazConfirmSheet: View {
 }
 
 extension View {
-    /// Presents a confirmation sheet while `isPresented` is true.
     func awaazConfirmation(
         _ confirmation: AwaazConfirmation, isPresented: Binding<Bool>,
         confirm: @escaping () -> Void

@@ -32,7 +32,7 @@ extension ShapedText {
             case .replacement, .matcher: break
             case .heard, .snippet, .command: continue
             }
-            // A pass that copies part of a span keeps its origin and what it was written over.
+            // ADR 0008 D13
             if let last = parts.last, last.origin == span.origin,
                 last.heardRange == span.heardRange, last.range.upperBound == span.range.lowerBound
             {

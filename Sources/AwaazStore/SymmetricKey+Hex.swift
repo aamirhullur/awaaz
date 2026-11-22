@@ -1,7 +1,7 @@
 import CryptoKit
 
 extension SymmetricKey {
-    /// The key bytes as lowercase hex, the form SQLCipher's raw key takes.
+    // ADR 0007 D55
     var hexString: String {
         let digits = Array("0123456789abcdef")
         return withUnsafeBytes { bytes in

@@ -1,11 +1,8 @@
 import AwaazCore
 import SwiftUI
 
-/// The Never learn list: the heard and written pairs learning from fixes never turns into a rule
-/// again, marked as the Dictionary marks them, and why. Remove takes a pair off, so it can be
-/// learned again; adding the pair by hand takes it off too, in the store.
+// ADR 0009 D61
 struct NeverLearnTable: View {
-    /// A pair as the list shows it.
     struct Line: Identifiable {
         let pair: NeverLearnPair
 

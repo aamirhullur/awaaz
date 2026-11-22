@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// The mark and the name at the top of the sidebar: the wave in the voice's amber ending at a
-/// caret in the text color, then `awaaz`, tight, as the brand sets the wordmark. Awaaz Dev puts a
-/// quiet DEV tag after it, in the slate blue of its icon, so its window never passes for Awaaz's.
+// ADR 0011 D326
 struct Wordmark: View {
     @Environment(\.appFlavor) private var flavor
 
@@ -33,14 +31,12 @@ struct Wordmark: View {
         .accessibilityLabel(flavor.tag == nil ? "awaaz" : "awaaz dev")
     }
 
-    /// The mark's stroke, 0.138 of its width with round caps.
     private static let stroke = StrokeStyle(
         lineWidth: Brand.Sidebar.markSize * MarkWave.strokeFraction, lineCap: .round,
         lineJoin: .round)
 }
 
-/// The mark's wave: one full period over 0.70 of the width, amplitude 0.16, on the middle line;
-/// the icon's geometry on a 100 unit square.
+// ADR 0011 D327
 private nonisolated struct MarkWave: Shape {
     static let strokeFraction: CGFloat = 0.138
 
@@ -51,7 +47,7 @@ private nonisolated struct MarkWave: Shape {
         }
         var path = Path()
         path.move(to: point(2, 50))
-        // Quarter-period cubics: steepest at the middle line, flat only at the crests, as a sine.
+        // ADR 0011 D328
         path.addCurve(to: point(19.5, 34), control1: point(7.83, 41.62), control2: point(13.67, 34))
         path.addCurve(to: point(37, 50), control1: point(25.33, 34), control2: point(31.17, 41.62))
         path.addCurve(
@@ -61,7 +57,7 @@ private nonisolated struct MarkWave: Shape {
     }
 }
 
-/// The mark's caret: 0.65 of the width tall, after a gap of 0.16.
+// ADR 0011 D329
 private nonisolated struct MarkCaret: Shape {
     func path(in rect: CGRect) -> Path {
         let unit = rect.width / 100

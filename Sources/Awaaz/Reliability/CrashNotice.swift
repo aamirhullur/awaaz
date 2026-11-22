@@ -2,26 +2,18 @@ import Foundation
 import UserNotifications
 import os
 
-/// Tells the person that awaaz crashed. The crash helper opens the app again in under a second
-/// and records the crash in the app's defaults (`CrashRecord`, in AwaazRelaunch, writes the
-/// same key and shape); at the next launch this posts a notification with what crashed, read
-/// from the report macOS wrote, and logs it as a fault. A menu bar app gets no "quit
-/// unexpectedly" dialog, so without this a crash goes unseen (2026-10-28: Awaaz crashed twice,
-/// and only its missing icon said so).
+// ADR 0012 D7
 enum CrashNotice {
-    /// The wall clock time of the newest crash told, so each is told once.
     static let toldKey = "crashesTold"
-    /// The key and entry fields the helper writes.
+    // ADR 0012 D8
     static let recordKey = "crashes"
-    /// How old a crash may be and still be told: an old one is news to no one.
+    // ADR 0012 D9
     static let freshFor: TimeInterval = 15 * 60
-    /// How long the report is waited for: macOS writes it a moment after the helper has
-    /// already opened the app again.
+    // ADR 0012 D10
     nonisolated static let reportWait: Duration = .seconds(30)
 
     private static let logger = Logger(subsystem: Logger.subsystem, category: "watchdog")
 
-    /// At launch: tells the crashes since the last one told, if any are fresh.
     static func start(defaults: UserDefaults = .standard, now: Date = .now) {
         guard let (latest, count) = untold(in: defaults, now: now) else { return }
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Awaaz"
@@ -38,8 +30,6 @@ enum CrashNotice {
         }
     }
 
-    /// The newest crash not yet told and how many fresh ones it ends, marking every recorded
-    /// crash told; nil when none is new and fresh.
     static func untold(
         in defaults: UserDefaults, now: Date
     ) -> (
@@ -56,7 +46,6 @@ enum CrashNotice {
         return (newest, fresh.count)
     }
 
-    /// The crashes the helper recorded, oldest first.
     static func recorded(in defaults: UserDefaults) -> [(at: Date, reason: String)] {
         (defaults.array(forKey: recordKey) as? [[String: Any]] ?? []).compactMap { entry in
             guard let at = entry["at"] as? Double, let reason = entry["reason"] as? String
@@ -65,15 +54,13 @@ enum CrashNotice {
         }
     }
 
-    /// What the notification says: what crashed, or how the app ended when no report says.
     nonisolated static func body(count: Int, reason: String, cause: String?) -> String {
         let what = cause ?? "It ended with \(reason)."
         let times = count > 1 ? "It crashed \(count) times. Last: " : ""
         return times + what + " The report is in Console, under Crash Reports."
     }
 
-    /// The report macOS wrote for the crash at `date`, waiting `reportWait` at most for it:
-    /// the newest `<executable>-<date>.ips` written from a few seconds before the crash.
+    // ADR 0012 D11
     @concurrent
     nonisolated static func report(
         near date: Date, executable: String
@@ -118,9 +105,7 @@ enum CrashNotice {
             .max { $0.1 < $1.1 }?.0
     }
 
-    /// What crashed, from a report's text: the signal and the first frame of awaaz's own on the
-    /// crashed thread, `SIGTRAP in Brand.Color.dynamic(light:dark:) (Brand.swift:43).`; nil
-    /// when the report cannot be read. A report is a line of JSON, its header, then the body.
+    // ADR 0012 D12
     nonisolated static func cause(ofReport text: String, executable: String) -> String? {
         let parts = text.split(separator: "\n", maxSplits: 1)
         guard parts.count == 2,
@@ -147,8 +132,6 @@ enum CrashNotice {
         return "\(kind) in \(readable(symbol))\(place)."
     }
 
-    /// A Swift symbol without the compiler's wrapping: `closure #1 in static Brand.Color.x()`
-    /// reads `Brand.Color.x()`.
     nonisolated static func readable(_ symbol: String) -> String {
         let wrappers = [
             "partial apply for ", "thunk for ", "specialized ", "static ", "closure #",
@@ -160,7 +143,6 @@ enum CrashNotice {
             changed = false
             for wrapper in wrappers where text.hasPrefix(wrapper) {
                 text.removeFirst(wrapper.count)
-                // A closure's number and its "in ".
                 if wrapper.hasSuffix("#"), let range = text.range(of: " in ") {
                     text.removeSubrange(text.startIndex..<range.upperBound)
                 }

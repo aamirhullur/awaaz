@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Groups the crash reports macOS wrote for Awaaz and Awaaz Dev by cause: the exception and the
-# first frames of the app's own on the crashed thread. Each cause is one line with how often it
-# crashed, when first and last, and in which builds, so a crash that keeps coming back reads as
-# one problem, not twenty reports (2026-10-28: 21 reports in a week, of five causes).
-#
-# With --new it says only causes it has not seen before, posts a notification for them and
-# remembers them: for a daily run. Without it nothing is remembered. The causes seen are kept in ~/Library/Logs/Awaaz/crash-causes.txt.
-#
-# Usage: script/crashes.sh [--days <n>] [--new]   (7 days by default)
+# ADR 0012 D59
 set -euo pipefail
 
 DAYS=7
@@ -25,7 +17,7 @@ SEEN="$HOME/Library/Logs/Awaaz/crash-causes.txt"
 mkdir -p "$(dirname "$SEEN")"
 touch "$SEEN"
 
-# -I: the reports are data, read with no module from the working folder.
+# ADR 0014 D57
 python3 -I - "$REPORTS" "$DAYS" "$NEW" "$SEEN" <<'PY'
 import collections, json, os, subprocess, sys, time
 

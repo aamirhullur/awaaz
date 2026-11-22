@@ -1,12 +1,10 @@
 import Foundation
 
-/// A maximal run of word characters, or of everything else: how the shaping passes split text so
-/// that what they do not change is put back byte for byte.
+// ADR 0008 D92
 struct TextToken {
     let text: Substring
     let isWord: Bool
 
-    /// Splits `text` into alternating word and separator runs.
     static func tokenize(_ text: Substring) -> [TextToken] {
         var tokens: [TextToken] = []
         var index = text.startIndex
@@ -22,8 +20,7 @@ struct TextToken {
         return tokens
     }
 
-    /// Letters and digits make words; an apostrophe does too when it sits between two of them,
-    /// so "it's" is one word and a quoted 'word' is not.
+    // ADR 0008 D93
     private static func isWordCharacter(at index: String.Index, in text: Substring) -> Bool {
         let character = text[index]
         if character.isLetter || character.isNumber { return true }
@@ -36,7 +33,6 @@ struct TextToken {
             && (following.isLetter || following.isNumber)
     }
 
-    /// Whitespace runs compare equal to one space; anything else compares trimmed.
     static func normalize(_ separator: Substring) -> String {
         separator.allSatisfy(\.isWhitespace)
             ? " " : separator.trimmingCharacters(in: .whitespacesAndNewlines)

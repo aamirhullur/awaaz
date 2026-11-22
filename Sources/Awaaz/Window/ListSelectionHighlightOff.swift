@@ -1,11 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Turns off the table's own selection highlight for a List, so its rows draw their selection
-/// themselves, in the brand's colors and shapes. Put behind a row, it finds the table above
-/// it; put behind the List itself, it finds the table lying over it, which costs a long list
-/// one view instead of one a row (measured 2026-10-07 on Takes: a tenth of scrolling and a
-/// fifth of opening the page).
+// ADR 0011 D317
 struct ListSelectionHighlightOff: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe {
         Probe()
@@ -40,8 +36,7 @@ struct ListSelectionHighlightOff: NSViewRepresentable {
                 }
                 view = current.superview
             }
-            // Behind a List: no table above, so the one lying over this view, looked for until
-            // it is found and again only if it leaves the window.
+            // ADR 0011 D318
             guard covered?.window == nil || covered?.window !== window else { return }
             guard let content = window?.contentView, !bounds.isEmpty else { return }
             let own = convert(bounds, to: nil)
@@ -55,7 +50,6 @@ struct ListSelectionHighlightOff: NSViewRepresentable {
             }
         }
 
-        /// The table found over this view.
         private weak var covered: NSTableView?
 
         private func turnOff(_ table: NSTableView) {

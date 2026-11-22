@@ -17,10 +17,9 @@ permissions:
 
 jobs:
   test:
-    # Free and unlimited once the repo is public. A private repo pays ten times the Linux rate
-    # for macOS minutes, so until then only a run started by hand goes.
+    # ADR 0014 D1
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
-    # Xcode 27 on macOS 27: the package needs both to build and run.
+    # ADR 0014 D2
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -32,9 +31,7 @@ jobs:
       - name: Toolchain
         id: toolchain
         run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      # The last build of main, and verify.py's record of which test targets passed on which
-      # inputs: a PR compiles only what it changed and runs only the targets it touched.
-      # v2: a build saved before script/restore-mtimes.py kept its manifest must never restore.
+      # ADR 0014 D3
       - name: Restore build
         uses: actions/cache/restore@v4
         with:
@@ -46,12 +43,10 @@ jobs:
             tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
       - name: Restore file times
         run: script/restore-mtimes.py .build-verify/file-times.json
-      # The UI snapshots match only the Mac that recorded them: text and images come out a
-      # pixel apart on the runner, so they run on the Mac that records them (AGENTS.md).
+      # ADR 0013 D8
       - name: Tests
         run: script/verify.py tests --skip AwaazUITests
-      # Only main and runs started by hand save, so PR builds never crowd main's out of the
-      # repo's 10 GB cache.
+      # ADR 0014 D4
       - name: Save build
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: actions/cache/save@v4

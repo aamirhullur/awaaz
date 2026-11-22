@@ -46,7 +46,6 @@ public enum UndoPolicy {
         return start..<anchor
     }
 
-    /// Whether a unit read back from the field is the pasted one.
     private static func sameUnit(_ read: UInt16, _ pasted: UInt16) -> Bool {
         read == pasted || (read == noBreakSpace && pasted == space)
     }

@@ -46,9 +46,7 @@ public struct ShapedText: Sendable, Hashable, Codable {
         guard range.lowerBound >= 0, range.upperBound <= text.utf16.count else { return nil }
         let covering = spans(overlapping: range)
         guard !covering.isEmpty, covering.allSatisfy({ $0.origin == .heard }) else { return nil }
-        // A heard span is copied unit for unit, so an offset into it is the same offset into
-        // the transcript; spans that touch are contiguous in the transcript only when the
-        // passes removed nothing between them, which the joined range must then check.
+        // ADR 0008 D14
         var lower: Int?
         var upper = 0
         var expected: Int?

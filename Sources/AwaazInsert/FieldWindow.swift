@@ -1,34 +1,24 @@
-/// The last-known text around the watched region: a span of the field, in UTF-16 units, and the
-/// field's length when it was read. Comparing it with a fresh read of the same place tells what one
-/// edit did without reading the whole field.
+// ADR 0005 D106
 struct FieldWindow: Sendable, Equatable {
-    /// What changed between the window and a fresh read.
     enum Change: Sendable, Equatable {
-        /// Nothing inside the window changed.
         case unchanged
-        /// An edit before the window moved it by `shift` units.
         case shifted(by: Int)
-        /// One edit inside the window, at a location anywhere in `locations` (repeated letters
-        /// make that ambiguous) removing and inserting the given numbers of units.
+        // ADR 0005 D107
         case edit(locations: ClosedRange<Int>, removed: Int, inserted: Int)
-        /// More than one edit, or one too large to place: the region is lost.
+        // ADR 0005 D108
         case unresolved
     }
 
-    /// Where the window starts in the field.
     var start: Int
-    /// The window's text.
     var units: [UInt16]
-    /// The field's length in UTF-16 units when the window was read.
+    // ADR 0005 D109
     var fieldCount: Int
 
-    /// Where the window ends in the field.
     var end: Int {
         start + units.count
     }
 
-    /// The span to read after the field's length became `count`: wide enough to find the
-    /// window whether an edit moved it, left it, or changed it.
+    // ADR 0005 D110
     func span(forCount count: Int) -> Range<Int> {
         let delta = count - fieldCount
         let lower = max(0, min(start, start + delta))
@@ -36,8 +26,6 @@ struct FieldWindow: Sendable, Equatable {
         return lower..<max(lower, upper)
     }
 
-    /// What one edit did, given the field's new length and a fresh read of
-    /// `span(forCount: count)` starting at `spanStart`.
     func change(toCount count: Int, read: [UInt16], at spanStart: Int) -> Change {
         func slice(_ lower: Int, _ upper: Int) -> ArraySlice<UInt16>? {
             guard lower >= spanStart, upper <= spanStart + read.count, lower <= upper else {
@@ -50,8 +38,7 @@ struct FieldWindow: Sendable, Equatable {
         if delta == 0 {
             if inPlace { return .unchanged }
         } else {
-            // A window that reaches the field's end or start has nothing beyond it there: an
-            // edit that seems to be past that edge is at it, and goes through the diff below.
+            // ADR 0005 D111
             let after = inPlace && end < fieldCount
             let moved = slice(start + delta, end + delta).map { $0.elementsEqual(units) } ?? false
             let before = moved && start > 0

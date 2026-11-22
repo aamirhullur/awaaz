@@ -1,56 +1,41 @@
 import AVFAudio
 import os
 
-/// Where a Bluetooth take's audio comes from, moment by moment: the Mac's microphone until the
-/// headset delivers, the headset after.
-///
-/// A headset switching to its call profile delivers a faint burst, then up to half a second of
-/// exact zeros, before real audio. The bridge fills that gap: its buffers go out until the
-/// headset's audio is real (see `Onset`), the headset's after it, cut at that instant by host
-/// time so nothing is heard twice or lost. Buffers keep their own formats and times;
-/// `CaptureStream` makes one stream of them.
+// ADR 0003 D22
 struct BridgeHandover {
     enum Source: Sendable {
         case bridge
         case headset
     }
 
-    /// What one arriving buffer produces: the buffers to send, in order, each with where it came
-    /// from, and whether the bridge has done its job and can stop.
     struct Outcome {
         var send: [(CapturedBuffer, Source)] = []
         var endsBridge = false
     }
 
     private enum Phase {
-        /// The headset is still silent; the bridge carries the take.
         case bridging
-        /// The headset has spoken from `cutoff`; its buffers wait until the bridge reaches it.
+        // ADR 0003 D23
         case waiting(cutoff: UInt64, held: [CapturedBuffer])
-        /// The headset carries the take; its audio before `resumeAt` was already sent by the
-        /// bridge and is dropped.
+        // ADR 0003 D24
         case live(resumeAt: UInt64?)
     }
 
-    /// How long the headset holds its audio past the cutoff for a bridge that stops delivering
-    /// before it gets there, after which the audio goes out anyway.
+    // ADR 0003 D25
     static let stall: Double = 0.3
 
     private var phase = Phase.bridging
     private var onset = Onset()
-    /// Where the last bridge buffer sent ends, in host time.
+    // ADR 0003 D26
     private var bridgeEnd: UInt64?
-    /// Seconds of the take the bridge carried.
     private(set) var bridgedSeconds: Double = 0
 
-    /// Whether the headset carries the take.
     var isLive: Bool {
         if case .live = phase { true } else { false }
     }
 
     mutating func receive(_ buffer: CapturedBuffer, from source: Source) -> Outcome {
-        // Every cut is on host time; a buffer without it cannot be placed, so the headset takes
-        // over as it is.
+        // ADR 0003 D27
         guard let start = Self.start(of: buffer) else {
             return source == .headset ? goLive(sending: [buffer]) : Outcome()
         }
@@ -73,7 +58,7 @@ struct BridgeHandover {
             return outcome
         case (.waiting(let cutoff, var held), .headset):
             held.append(buffer)
-            // The held audio begins at the cutoff.
+            // ADR 0003 D28
             let heldUntil = Self.end(of: buffer, start: start)
             guard heldUntil > cutoff + Self.hostTicks(seconds: Onset.settle + Self.stall) else {
                 phase = .waiting(cutoff: cutoff, held: held)
@@ -85,8 +70,7 @@ struct BridgeHandover {
         }
     }
 
-    /// The take ended: headset audio held for the cutover goes out, since the bridge will not
-    /// reach it now.
+    // ADR 0003 D29
     mutating func finish() -> [(CapturedBuffer, Source)] {
         guard case .waiting(_, let held) = phase else { return [] }
         phase = .live(resumeAt: nil)
@@ -101,7 +85,6 @@ struct BridgeHandover {
         return (buffer, .bridge)
     }
 
-    /// The headset's buffers once it carries the take, less what the bridge already sent.
     private mutating func live(_ buffers: [CapturedBuffer]) -> [(CapturedBuffer, Source)] {
         buffers.flatMap { buffer -> [(CapturedBuffer, Source)] in
             guard case .live(let resumeAt) = phase, let start = Self.start(of: buffer) else {
@@ -125,25 +108,21 @@ struct BridgeHandover {
         return Outcome(send: held.map { ($0, .headset) }, endsBridge: true)
     }
 
-    /// A headset buffer before the headset carries the take: dropped while its audio is not yet
-    /// real, else the handover begins where the real audio did.
+    // ADR 0003 D30
     private mutating func headsetSpeaks(_ buffer: CapturedBuffer, start: UInt64) -> Outcome {
         guard let (cutoff, spoken) = onset.receive(buffer, at: start) else { return Outcome() }
         guard let bridgeEnd else {
-            // The bridge never delivered: the headset takes over from where its audio is real.
+            // ADR 0003 D31
             return goLive(sending: spoken)
         }
         guard bridgeEnd < cutoff else {
-            // The bridge already covered the start of the real audio: the headset resumes where
-            // the bridge ended, however many of its buffers that takes.
+            // ADR 0003 D32
             phase = .live(resumeAt: bridgeEnd)
             return Outcome(send: live(spoken), endsBridge: true)
         }
         phase = .waiting(cutoff: cutoff, held: spoken)
         return Outcome()
     }
-
-    // MARK: Cutting on host time
 
     private static func start(of captured: CapturedBuffer) -> UInt64? {
         captured.time.isHostTimeValid ? captured.time.hostTime : nil
@@ -172,7 +151,6 @@ struct BridgeHandover {
         return Int((AVAudioTime.seconds(forHostTime: instant - start) * rate).rounded())
     }
 
-    /// The part of `captured` from `instant` on, nil when none is left.
     private static func trim(
         _ captured: CapturedBuffer, before instant: UInt64, start: UInt64
     ) -> CapturedBuffer? {
@@ -181,7 +159,6 @@ struct BridgeHandover {
             from: frames(from: start, to: instant, rate: captured.buffer.format.sampleRate))
     }
 
-    /// The part of `captured` before `instant`, nil when none is.
     private static func keep(
         _ captured: CapturedBuffer, before instant: UInt64, start: UInt64
     ) -> CapturedBuffer? {
@@ -189,9 +166,7 @@ struct BridgeHandover {
         return slice(captured, from: 0, count: count)
     }
 
-    /// `count` frames of `captured` from `offset`: the buffer itself when that is all of it,
-    /// nil when it is nothing. A copy that cannot be made drops the part, logged: sending the
-    /// whole buffer instead would play its cut part twice.
+    // ADR 0003 D33
     private static func slice(
         _ captured: CapturedBuffer, from offset: Int, count: Int? = nil
     ) -> CapturedBuffer? {
@@ -211,32 +186,24 @@ struct BridgeHandover {
 }
 
 extension BridgeHandover {
-    /// Where a headset's real audio begins. Its call profile's faint burst comes before the
-    /// zeros, so a first sound is not enough: the audio counts as real once it has run for
-    /// `settle` with no run of exact zeros as long as `zeroRun`, which a working microphone's
-    /// noise never has. `settle` has to outlast the burst: at 250 ms it did not, the burst ran
-    /// 260 to 360 ms in 84 of 105 AirPods takes, the handover landed in it and the zeros after
-    /// it (270 ms at the median) went into the take in place of the first words (2026-10-08).
-    /// The bridge carries the take while the headset settles, so a longer settle loses nothing.
+    // ADR 0003 D34
     struct Onset {
         static let settle: Double = 0.5
         static let zeroRun: Double = 0.001
 
-        /// Where the current stretch of sound began, in host time, and its buffers so far.
+        // ADR 0003 D35
         private var start: UInt64?
         private var held: [CapturedBuffer] = []
-        /// The exact zeros just before the next frame, across buffers.
+        // ADR 0003 D36
         private var zeros = 0
 
-        /// Takes the headset's next buffer, which starts at `time`. Returns where its real audio
-        /// began and its buffers from there, once there is `settle` of it.
+        // ADR 0003 D37
         mutating func receive(
             _ captured: CapturedBuffer, at time: UInt64
         ) -> (start: UInt64, buffers: [CapturedBuffer])? {
             let pcm = captured.buffer
             let rate = pcm.format.sampleRate
             let limit = max(Int(rate * Self.zeroRun), 1)
-            // Where the stretch begins in this buffer, nil when it began in an earlier one.
             var from: Int?
             for frame in 0..<Int(pcm.frameLength) {
                 guard pcm.isExactZero(at: frame) else {
@@ -269,15 +236,12 @@ extension BridgeHandover {
 }
 
 extension AVAudioPCMBuffer {
-    /// Whether channel 0 holds an exact zero at `frame`. Sample formats other than Float32 and
-    /// Int16 never do.
     func isExactZero(at frame: Int) -> Bool {
         if let data = floatChannelData?[0] { return data[frame * stride] == 0 }
         if let data = int16ChannelData?[0] { return data[frame * stride] == 0 }
         return false
     }
 
-    /// A copy of `frames` frames starting at `offset`, in the same format.
     func slice(from offset: Int, frames: Int) -> AVAudioPCMBuffer? {
         guard offset >= 0, frames >= 0, offset + frames <= Int(frameLength),
             let copy = AVAudioPCMBuffer(

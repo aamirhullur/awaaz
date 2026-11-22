@@ -48,7 +48,7 @@ extension Hotkey.ModifierKey {
 }
 
 extension Hotkey.Modifier {
-    /// The AppKit flag, for the key combo's Carbon registration.
+    // ADR 0004 D25
     var eventFlag: NSEvent.ModifierFlags {
         switch self {
         case .fn: .function

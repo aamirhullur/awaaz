@@ -72,10 +72,9 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         return at.count == 1 ? at[0] : nil
     }
 
-    /// How much of two class lists must be shared, of all the classes in either.
+    // ADR 0006 D35
     static let classOverlap = 0.8
 
-    /// The share of classes in both lists, of the classes in either; 0 when both are empty.
     static func overlap(_ one: [String], _ other: [String]) -> Double {
         let a = Set(one)
         let b = Set(other)
@@ -88,8 +87,7 @@ public struct BoxPrint: Sendable, Equatable, Hashable, Codable {
         domID != nil || !domClasses.isEmpty || placeholder != nil || label != nil
     }
 
-    /// Two names are alike when they share their first word and the words they share from the
-    /// start are at least half of the longer one.
+    // ADR 0006 D36
     static func alike(_ one: String, _ other: String) -> Bool {
         let a = words(one)
         let b = words(other)

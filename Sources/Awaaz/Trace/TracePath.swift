@@ -1,11 +1,8 @@
 import SwiftUI
 
-/// The drawing the preview's trace and the history's fingerprints share: a polyline through
-/// level points, one per bucket, where a point's height is its fraction of the slot.
+// ADR 0011 D309
 nonisolated enum TracePath {
-    /// The line through `points` in a slot `size` tall, each point `spacing` apart, the newest at
-    /// the right edge less half the stroke so its round cap ends on the edge. A single point is
-    /// drawn as a short stub so the round caps make a dot.
+    // ADR 0011 D310
     static func trace(
         _ points: [LevelHistory.Point], in size: CGSize, spacing: CGFloat = 1
     )
@@ -20,8 +17,6 @@ nonisolated enum TracePath {
             })
     }
 
-    /// A take's stored levels as a fingerprint `size` wide: resampled to one point per point of
-    /// width, each the mean of the buckets it covers, spread edge to edge.
     static func fingerprint(_ levels: [UInt8], in size: CGSize) -> Path {
         let inset = Brand.Panel.traceStroke / 2
         let heights = resample(levels, to: max(2, Int(size.width.rounded())))
@@ -35,8 +30,7 @@ nonisolated enum TracePath {
             })
     }
 
-    /// Heights as fractions of the slot, `count` of them, each the mean of the levels it covers,
-    /// so pauses between phrases survive; silence when there are no levels.
+    // ADR 0011 D311
     static func resample(_ levels: [UInt8], to count: Int) -> [Double] {
         guard !levels.isEmpty, count > 0 else {
             return Array(repeating: LevelHistory.silence, count: max(count, 0))
@@ -50,8 +44,7 @@ nonisolated enum TracePath {
         }
     }
 
-    /// A height fraction as a y coordinate: silence sits one point above the bottom of the slot,
-    /// the loudest one point below its top, so the 1.5 pt stroke stays inside.
+    // ADR 0011 D312
     static func y(for height: Double, slotHeight: CGFloat) -> CGFloat {
         slotHeight + 1 - CGFloat(height) * slotHeight
     }

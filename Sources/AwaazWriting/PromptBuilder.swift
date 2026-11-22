@@ -19,7 +19,7 @@ public struct PromptBuilder: Sendable, Equatable {
     /// Selection, field text and clipboard are cut to this many characters.
     public static let contextLimit = 1500
 
-    /// The list sentence inside the bake-off prompt; profiles that forbid lists replace it.
+    // ADR 0008 D68
     static let listsRule =
         "Make a numbered or bulleted list only when the speaker clearly enumerates items with "
         + "markers like 'first, second' or 'one, two'; otherwise keep prose."
@@ -133,14 +133,12 @@ public struct PromptBuilder: Sendable, Equatable {
         }
     }
 
-    /// The text without surrounding whitespace, or nil when nothing is left.
     private static func cleaned(_ text: String?) -> String? {
         guard let text else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// The first `contextLimit` characters, marked when something was cut.
     private static func cut(_ text: String) -> String {
         guard text.count > contextLimit else { return text }
         return String(text.prefix(contextLimit)) + "..."

@@ -36,7 +36,7 @@ public final class TakeStore: Sendable {
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
-        // Every open puts the folder back to owner only, the database it just made included.
+        // ADR 0007 D65
         FolderLock.apply(to: directory)
         Log.store.info("Opened the store at \(path)")
     }
@@ -63,7 +63,6 @@ public final class TakeStore: Sendable {
             try row.insert(db)
             if let sealed {
                 try sealed.data.write(to: sealed.url, options: .atomic)
-                // The folder is owner only already; the next open would tighten a miss.
                 try? FileManager.default.setAttributes(
                     [.posixPermissions: Int(FolderLock.fileMode)],
                     ofItemAtPath: sealed.url.path(percentEncoded: false))
@@ -167,7 +166,7 @@ public final class TakeStore: Sendable {
         let audioPath = try queue.write { db -> String? in
             try db.execute(
                 sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [id.uuidString])
-            // A pending fix holds the take's heard and written words.
+            // ADR 0007 D66
             try db.execute(
                 sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [id.uuidString])
             guard let row = try TakeRow.fetchOne(db, key: id.uuidString) else {
@@ -194,7 +193,6 @@ public final class TakeStore: Sendable {
         return try SealedFile.open(sealed, key: fileKey)
     }
 
-    /// Opens every connection with the database key derived from `key`.
     static func configuration(key: DataKey) -> Configuration {
         let hex = key.databaseKey.hexString
         var configuration = Configuration()
@@ -204,7 +202,6 @@ public final class TakeStore: Sendable {
         return configuration
     }
 
-    /// Where a take's sealed audio lives, relative to the store directory.
     static func audioPath(for id: UUID) -> String {
         "\(takesDirectoryName)/\(id.uuidString).m4a.enc"
     }

@@ -28,7 +28,7 @@ public enum SpokenCommands {
                 }
                 pieces.copy(Substring(String(character)), at: offset)
             case .inserted(let range):
-                // A blank line is two line breaks put in by one command: one span.
+                // ADR 0008 D86
                 if let run = inserted, run.over == range {
                     inserted = (run.text + String(character), range)
                 } else {
@@ -45,7 +45,6 @@ public enum SpokenCommands {
         return text.passed(through: pieces.pieces)
     }
 
-    /// Every command in `text` applied, each character of the result with where it came from.
     private static func applied(_ text: String) -> Output {
         var output = Output()
         var index = text.startIndex
@@ -70,8 +69,7 @@ public enum SpokenCommands {
                 move(to: skipWhitespace(in: text, from: end))
             case .scratchThat:
                 scratchLastSentence(of: &output)
-                // The whitespace after the command separates what is left from what follows,
-                // unless nothing is left on the line.
+                // ADR 0008 D87
                 move(
                     to: output.characters.isEmpty || output.characters.last == "\n"
                         ? skipWhitespace(in: text, from: end) : end)
@@ -80,12 +78,10 @@ public enum SpokenCommands {
         return output
     }
 
-    /// The text the commands leave, a character at a time, with where each came from.
     private struct Output {
         enum Source {
-            /// Copied from the input, this many UTF-16 code units in.
+            // ADR 0008 D88
             case copied(Int)
-            /// Put in by the command spoken in this range of the input.
             case inserted(Range<Int>)
         }
 
@@ -102,7 +98,6 @@ public enum SpokenCommands {
             sources.removeLast()
         }
 
-        /// Keeps the first `count` characters and drops the rest.
         mutating func keep(_ count: Int) {
             characters.removeSubrange(count...)
             sources.removeSubrange(count...)
@@ -114,7 +109,6 @@ public enum SpokenCommands {
         case newLine
         case scratchThat
 
-        /// The ways to say it, each a list of lowercase words separated by whitespace.
         var spellings: [[String]] {
             switch self {
             case .newParagraph: [["new", "paragraph"]]
@@ -124,13 +118,11 @@ public enum SpokenCommands {
         }
     }
 
-    /// What the transcriber puts after a command that is dropped with it.
+    // ADR 0008 D89
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?"]
-    /// What ends a sentence in the text; "scratch that" removes back to the last one.
+    // ADR 0008 D90
     private static let sentencePunctuation: Set<Character> = [".", "?", "!"]
 
-    /// The command that starts at `start`, with the index just past it and any punctuation the
-    /// transcriber put after it.
     private static func match(
         in text: String, at start: String.Index
     ) -> (Command, end: String.Index)? {
@@ -151,7 +143,6 @@ public enum SpokenCommands {
         return nil
     }
 
-    /// The index just past `words` spoken from `start`, whitespace between them, or nil.
     private static func matchWords(
         _ words: [String], in text: String, at start: String.Index
     ) -> String.Index? {
@@ -171,8 +162,7 @@ public enum SpokenCommands {
         return index
     }
 
-    /// Where a command whose words end at `wordsEnd` ends, or nil when what follows makes the
-    /// words part of a longer phrase.
+    // ADR 0008 D91
     private static func commandEnd(in text: String, after wordsEnd: String.Index) -> String.Index? {
         guard wordsEnd < text.endIndex else { return wordsEnd }
         let next = text[wordsEnd]
@@ -189,8 +179,6 @@ public enum SpokenCommands {
         return wordsEnd
     }
 
-    /// Removes the last sentence of `output`: its own ending punctuation, then back to the
-    /// previous sentence end or the start, with the whitespace between.
     private static func scratchLastSentence(of output: inout Output) {
         while let last = output.characters.last, last.isWhitespace {
             output.removeLast()

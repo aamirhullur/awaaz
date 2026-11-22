@@ -40,16 +40,14 @@ public actor ModelDownloader {
         case disk(String)
     }
 
-    /// How many times a dropped connection is resumed before the download fails.
     static let resumes = 3
-    /// The file inside an unpacked model that names the archive it came from, written last.
+    // ADR 0014 D17
     static let markerName = ".archive-sha256"
 
     private let archive: ModelArchive
     private let source: URL
     private let folder: URL
     private let configuration: URLSessionConfiguration
-    /// How long the download waits before resuming a dropped connection.
     private let resumeDelay: Duration
     private var state = State.idle
     private var watchers: [UUID: AsyncStream<State>.Continuation] = [:]
@@ -137,8 +135,7 @@ public actor ModelDownloader {
                 let part = folder.appending(path: archive.partName)
                 let digest = try await Self.sha256(of: part)
                 guard digest == archive.sha256 else {
-                    // A resume that stitched the wrong bytes, or a bad copy on the server:
-                    // dropped, and fetched once more from zero.
+                    // ADR 0014 D18
                     try? FileManager.default.removeItem(at: part)
                     Log.parakeet.error(
                         "model archive damaged, SHA-256 \(digest, privacy: .public) is not the pinned one"
@@ -173,7 +170,6 @@ public actor ModelDownloader {
         }
     }
 
-    /// Fetches the archive into the part file, resuming from what it already holds.
     private func fetch() async throws {
         let part = folder.appending(path: archive.partName)
         let manager = FileManager.default
@@ -205,19 +201,18 @@ public actor ModelDownloader {
                     case 206? where rangeStart == have:
                         try handle.seek(toOffset: UInt64(have))
                     case 200?, nil:
-                        // A whole body: a server that ignores Range, or a file:// source.
+                        // ADR 0002 D28
                         try handle.truncate(atOffset: 0)
                         written = 0
                     case 206?, 416?:
-                        // A range other than the one asked for: start over from zero.
+                        // ADR 0002 D29
                         try handle.truncate(atOffset: 0)
                         throw Failure.interrupted
                     case let status?:
                         throw Failure.server(status)
                     }
                 case .data(let data):
-                    // More than the pin is never written: a server that keeps sending would
-                    // fill the disk. Leaving the loop ends the stream, which cancels the transfer.
+                    // ADR 0014 D19
                     guard written + Int64(data.count) <= archive.byteCount else {
                         try handle.truncate(atOffset: 0)
                         throw Failure.damaged
@@ -226,7 +221,7 @@ public actor ModelDownloader {
                     let before = fraction(of: written)
                     written += Int64(data.count)
                     let after = fraction(of: written)
-                    // A step per percent: a 600 MB archive arrives in tens of thousands of pieces.
+                    // ADR 0014 D20
                     if (after * 100).rounded(.down) != (before * 100).rounded(.down) {
                         set(.downloading(after))
                     }
@@ -235,7 +230,7 @@ public actor ModelDownloader {
         } catch let error as URLError {
             throw Self.failure(for: error)
         }
-        // A body that ended short of the pin; one past it stopped above.
+        // ADR 0002 D30
         guard written == archive.byteCount else { throw Failure.interrupted }
         set(.downloading(1))
     }
@@ -245,7 +240,6 @@ public actor ModelDownloader {
         return min(1, Double(written) / Double(archive.byteCount))
     }
 
-    /// A transfer error as a failure: no way to the server, or a connection that dropped.
     static func failure(for error: URLError) -> Failure {
         switch error.code {
         case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff,
@@ -256,8 +250,7 @@ public actor ModelDownloader {
         }
     }
 
-    /// Unpacks the verified archive beside its final folder, marks it as this archive's and
-    /// moves it into place, then drops the archive and every older model's leftovers.
+    // ADR 0014 D21
     private func install(_ part: URL) async throws -> URL {
         let manager = FileManager.default
         let final = folder.appending(path: archive.folderName, directoryHint: .isDirectory)
@@ -280,7 +273,6 @@ public actor ModelDownloader {
         return final
     }
 
-    /// Drops the folders, parts and staging folders of models under an older pin.
     private func removeRetired() {
         let manager = FileManager.default
         guard
@@ -293,7 +285,6 @@ public actor ModelDownloader {
         }
     }
 
-    /// The SHA-256 of `file` in lowercase hex, read in 4 MB pieces off the actor.
     @concurrent
     static func sha256(of file: URL) async throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
@@ -305,7 +296,6 @@ public actor ModelDownloader {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Extracts the Apple Archive at `archive` into `folder`, off the actor.
     @concurrent
     static func unpack(_ archive: URL, into folder: URL) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Step 2, and Something changed: Microphone and Accessibility with Allow, the speech model
-/// downloading quietly under them, and in Something changed the Globe key when it needs fixing.
 struct OnboardingPermissionsStep: View {
     let model: OnboardingModel
 

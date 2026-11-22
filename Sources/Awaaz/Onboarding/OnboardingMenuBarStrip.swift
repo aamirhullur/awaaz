@@ -1,13 +1,7 @@
 import SwiftUI
 
-/// A strip of menu bar over a strip of desktop, drawn as the real one reads: the Apple mark and
-/// an app's menus on the left, the system's status items and the clock at the real time on the
-/// right, and the idle icon among them highlighted as a pressed status item, with `awaaz is
-/// here` under it on a short pointer line.
 struct OnboardingMenuBarStrip: View {
-    /// The app whose menus the drawn bar shows.
     private static let appName = "Finder"
-    /// Its menu titles after the app menu.
     private static let menuTitles = ["File", "Edit", "View", "Help"]
 
     var body: some View {
@@ -56,7 +50,6 @@ struct OnboardingMenuBarStrip: View {
         .accessibilityLabel("awaaz is here, in the menu bar among the status items by the clock")
     }
 
-    /// The Apple mark, the app's name in bold and its menus, as the left of a menu bar reads.
     private var menus: some View {
         HStack(spacing: Brand.Window.onboardingMenuTitleGap) {
             Image(systemName: Brand.Symbol.onboardingApple)
@@ -73,7 +66,6 @@ struct OnboardingMenuBarStrip: View {
         .fixedSize()
     }
 
-    /// One of the system's own status items, drawn quiet beside ours.
     private func systemItem(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(Brand.Font.onboardingMenuBarSymbol)
@@ -98,7 +90,6 @@ struct OnboardingMenuBarStrip: View {
             )
     }
 
-    /// The menu bar's clock, as the menu bar shows it: `EEE HH:mm`.
     private static let clock: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = Brand.Window.onboardingClockFormat
@@ -107,7 +98,6 @@ struct OnboardingMenuBarStrip: View {
 }
 
 extension HorizontalAlignment {
-    /// The drawn status item's centre, which the label under the menu bar lines up with.
     fileprivate enum StatusItem: AlignmentID {
         static func defaultValue(in context: ViewDimensions) -> CGFloat {
             context[HorizontalAlignment.center]

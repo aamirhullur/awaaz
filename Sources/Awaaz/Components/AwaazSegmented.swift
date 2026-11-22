@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// The segmented control, the mock's .seg: the options on a deep well, the chosen one lifted on
-/// the control fill. A choice changes at once, with no slide, since it is made often. Each
-/// option is a button VoiceOver reads with its selected state, inside a group labelled `title`;
-/// the arrow keys move the choice while the control has focus.
+// ADR 0011 D105
 struct AwaazSegmented<Value: Hashable>: View {
     let title: String
     let options: [Value]

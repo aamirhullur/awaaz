@@ -1,14 +1,8 @@
 import SwiftUI
 
-/// Add a word, Add a snippet and Edit, one sheet: Heard and Written as (Say and Expands to for
-/// a snippet), a live preview of the pair as the Dictionary draws it, the amber heard side
-/// struck through and the blue written side, and a line when the heard side is taken. Add stays
-/// off until the draft can be saved; Return adds, Escape cancels.
 struct DictionaryWordSheet: View {
-    /// What the sheet was opened for.
     struct Request: Identifiable {
         let kind: DictionaryDraft.Kind
-        /// The row to edit; nil to add one.
         let row: DictionaryRow?
 
         var id: String {
@@ -17,7 +11,6 @@ struct DictionaryWordSheet: View {
     }
 
     let request: Request
-    /// The table as stored, for the taken check.
     let rows: [DictionaryRow]
     let save: ([DictionaryRows.Edit]) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -29,8 +22,7 @@ struct DictionaryWordSheet: View {
         case written
     }
 
-    /// A sheet for `request`; `draft`, for the offscreen UI tests, starts it with the fields
-    /// already typed.
+    // ADR 0013 D70
     init(
         request: Request, rows: [DictionaryRow], draft: DictionaryDraft? = nil,
         save: @escaping ([DictionaryRows.Edit]) -> Void
@@ -79,8 +71,6 @@ struct DictionaryWordSheet: View {
         .onAppear { focus = .heard }
     }
 
-    /// The pair as it will read in the list, on a well; a hint until there is something to
-    /// show.
     private var preview: some View {
         HStack(spacing: Brand.Spacing.sm) {
             if let pair = draft.preview {
@@ -138,12 +128,8 @@ struct DictionaryWordSheet: View {
         save(edits)
     }
 
-    // MARK: Copy
-
     private var isSnippet: Bool { request.kind == .snippet }
 
-    /// The identifier prefix, `dictionary.addWord`, `dictionary.addSnippet` or
-    /// `dictionary.editWord`.
     private var prefix: String {
         let noun = isSnippet ? "Snippet" : "Word"
         return "dictionary.\(request.row == nil ? "add" : "edit")\(noun)"

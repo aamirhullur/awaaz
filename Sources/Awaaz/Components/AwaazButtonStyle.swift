@@ -1,10 +1,6 @@
 import SwiftUI
 
-/// The one button of the app, the mock's .btn: a 28 pt lifted pill with a hairline (secondary),
-/// the system accent filled (primary, the one action a sheet exists for), or the secondary
-/// chrome with the title in danger (destructive, a button that asks before it deletes) and
-/// danger filled (the button in a confirmation that deletes). A press scales it to 0.97 over
-/// 120 ms ease-out, never under Reduce Motion; keyboard focus keeps the system focus ring.
+// ADR 0011 D97
 struct AwaazButtonStyle: ButtonStyle {
     enum Kind {
         case primary
@@ -85,8 +81,7 @@ struct AwaazButtonStyle: ButtonStyle {
     }
 }
 
-/// A symbol before the title at the button's own gap, smaller than the title, as the mock's
-/// 13 pt symbols sit beside its 13 pt titles.
+// ADR 0011 D98
 private struct SymbolTitleLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: Brand.Control.symbolGap) {
@@ -97,8 +92,7 @@ private struct SymbolTitleLabelStyle: LabelStyle {
     }
 }
 
-/// A borderless symbol button, the mock's .ib: textSecondary on nothing, a hover wash, the same
-/// press as every button.
+// ADR 0011 D99
 struct AwaazIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)
@@ -133,25 +127,22 @@ struct AwaazIconButtonStyle: ButtonStyle {
 }
 
 extension ButtonStyle where Self == AwaazButtonStyle {
-    /// The secondary button: every action that is not the one a sheet exists for.
+    // ADR 0011 D100
     static var awaaz: AwaazButtonStyle { AwaazButtonStyle() }
-    /// The primary button: Add, Save, the one action a sheet exists for.
+    // ADR 0011 D101
     static var awaazPrimary: AwaazButtonStyle { AwaazButtonStyle(kind: .primary) }
-    /// A button that asks before it deletes: Delete All..., Remove All Learned Words...
+    // ADR 0011 D102
     static var awaazDestructive: AwaazButtonStyle { AwaazButtonStyle(kind: .destructive) }
-    /// The button in a confirmation that deletes.
+    // ADR 0011 D103
     static var awaazDestructiveProminent: AwaazButtonStyle {
         AwaazButtonStyle(kind: .destructiveProminent)
     }
-    /// The small secondary button, in a card row or a strip.
     static var awaazSmall: AwaazButtonStyle { AwaazButtonStyle(size: .small) }
-    /// The small destructive button, in a card row.
     static var awaazSmallDestructive: AwaazButtonStyle {
         AwaazButtonStyle(kind: .destructive, size: .small)
     }
 }
 
 extension ButtonStyle where Self == AwaazIconButtonStyle {
-    /// A borderless symbol button.
     static var awaazIcon: AwaazIconButtonStyle { AwaazIconButtonStyle() }
 }

@@ -2,10 +2,9 @@ import AVFAudio
 import Foundation
 import Observation
 
-/// Plays one take's decrypted audio straight from memory, so nothing lands on disk.
+// ADR 0007 D13
 @Observable
 final class AudioPlayback {
-    /// The take that is loaded, playing or paused.
     private(set) var takeID: UUID?
     private(set) var isPlaying = false
     private(set) var elapsed: TimeInterval = 0
@@ -13,15 +12,12 @@ final class AudioPlayback {
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
-    /// How often the elapsed time is read while playing.
     private static let tick: Duration = .milliseconds(100)
 
-    /// Position in 0...1.
     var progress: Double {
         duration > 0 ? elapsed / duration : 0
     }
 
-    /// Plays the take, or pauses and resumes it when it is the one loaded.
     func toggle(take id: UUID, audio: () throws -> Data) throws {
         if takeID == id, let player {
             if player.isPlaying {

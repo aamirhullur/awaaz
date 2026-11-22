@@ -3,13 +3,8 @@ import AwaazCore
 import AwaazStore
 import Foundation
 
-/// The data an E2E run starts with, laid out around one moment so the app that seeds it and the
-/// test that checks it compute the same thing: takes today and on two earlier days in four apps,
-/// one of today's that did not land and one with audio, learned and typed replacements, words,
-/// snippets, a never learn pair and an added app profile. Today's takes sit at fixed clock
-/// times, so screenshots of the same day look the same whatever time the run starts.
+// ADR 0013 D27
 nonisolated struct E2EFixture: Sendable {
-    /// One app the takes went to.
     struct App: Sendable, Equatable {
         let name: String
         let bundleID: String
@@ -20,32 +15,23 @@ nonisolated struct E2EFixture: Sendable {
     static let textEdit = App(name: "TextEdit", bundleID: "com.apple.TextEdit")
     static let messages = App(name: "Messages", bundleID: "com.apple.MobileSMS")
 
-    /// The take of today's that did not land, the one Paste again is tried on.
     static let missedTodayID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000004")!
-    /// Today's take that carries audio, for the replay control.
     static let audioTakeID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000006")!
-    /// The text of the take that did not land.
     static let missedTodayText = "Paste this sentence back where it belongs."
 
-    /// The words the dictionary has as words: the first typed, the last added by a fix.
+    // ADR 0013 D28
     static let words = ["Parakeet", "SwiftUI"]
-    /// What the engine heard where the fix wrote the last word.
     static let learnedWordHeard = "swift you eye"
-    /// The replacement the person typed.
     static let typed = Replacement(spoken: "awaz", written: "awaaz")
-    /// The snippets.
     static let snippets = [
         Snippet(trigger: "my address", text: "1 Infinite Loop, Cupertino"),
         Snippet(trigger: "sign off", text: "Best, Sam"),
     ]
-    /// The pair learning never makes again.
     static let neverLearn = NeverLearnPair(heard: "their", written: "there")
-    /// The profile added for TextEdit, beside the built-in ones.
     static let textEditProfile = AppProfile(
         id: "textedit", name: "TextEdit", bundleIDs: [textEdit.bundleID], tone: .casual,
         allowsLists: true, rewriteLevel: .light)
 
-    /// A learned replacement and when and where it was learned.
     struct Learned: Sendable, Equatable {
         let replacement: Replacement
         let app: App
@@ -56,7 +42,6 @@ nonisolated struct E2EFixture: Sendable {
     let calendar: Calendar
     let takes: [TakeRecord]
     let learned: [Learned]
-    /// When and where a fix added the last of `words`.
     let learnedWord: Learned
 
     init(now: Date, calendar: Calendar = .current) {
@@ -130,30 +115,24 @@ nonisolated struct E2EFixture: Sendable {
             app: Self.notes, at: at(-1, 16, 5))
     }
 
-    /// The fixture's takes that started today, newest first, as the Today page lists them.
     var todayTakes: [TakeRecord] {
         takes.filter { calendar.isDate($0.startedAt, inSameDayAs: now) }
             .sorted { $0.startedAt > $1.startedAt }
     }
 
-    /// The words of today's takes, as the headline counts them.
     var todayWords: Int {
         todayTakes.reduce(0) { $0 + $1.finalText.split(whereSeparator: \.isWhitespace).count }
     }
 
-    /// The learned replacements made today, as Today's Learned on its own lists them.
     var learnedToday: [Learned] {
         learned.filter { calendar.isDate($0.at, inSameDayAs: now) }
     }
 
-    /// The fixture's takes in the calendar week of `now`.
     var weekTakes: [TakeRecord] {
         guard let week = calendar.dateInterval(of: .weekOfYear, for: now) else { return [] }
         return takes.filter { $0.startedAt >= week.start && $0.startedAt < week.end }
     }
 
-    /// Writes every take, the dictionary and the profile into `store`, with audio for one take
-    /// made in `scratch`.
     func seed(into store: TakeStore, scratch: URL) throws {
         let audio = try? Self.audio(in: scratch)
         for take in takes {
@@ -179,8 +158,6 @@ nonisolated struct E2EFixture: Sendable {
         try store.saveProfile(Self.textEditProfile)
     }
 
-    /// The settings a fresh E2E run starts with: past the first launch window, on Today, with
-    /// the Dock and menu bar icons on.
     static func seedDefaults(_ defaults: UserDefaults) {
         defaults.set(true, forKey: SettingsKey.onboardingCompleted)
         defaults.set(Page.today.rawValue, forKey: SettingsKey.page)
@@ -189,14 +166,12 @@ nonisolated struct E2EFixture: Sendable {
         defaults.set(true, forKey: SettingsKey.legacyRecordingsSwept)
     }
 
-    /// A level trace that looks like speech: one byte per 80 ms, the same for the same seed.
     static func levels(seconds: Int, seed: Int) -> [UInt8] {
         (0..<(seconds * 1000 / 80)).map { index in
             UInt8((index * 37 + seed * 53) % 170 + 40)
         }
     }
 
-    /// One second of a quiet tone as AAC in an m4a, read back as bytes.
     static func audio(in scratch: URL) throws -> Data {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         let url = scratch.appending(path: "fixture.m4a")

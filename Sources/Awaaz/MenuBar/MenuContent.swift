@@ -5,9 +5,7 @@ import AwaazParakeet
 import KeyboardShortcuts
 import SwiftUI
 
-/// The menu behind the menu bar icon: a status line, the listening toggle, the last take with
-/// Copy, Undo Last Take and Fix a Word, Takes and Settings, Quit. No item carries an icon, so
-/// every title sits in one column.
+// ADR 0011 D172
 struct MenuContent: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openWindow) private var openWindow
@@ -72,14 +70,13 @@ struct MenuContent: View {
         .keyboardShortcut("q")
     }
 
-    /// Awaaz Dev's lab, from the next take. Awaaz has no lab.
+    // ADR 0010 D58
     @ViewBuilder private var previewLab: some View {
         Toggle(
             "Paste Takes",
             isOn: Binding(get: { appState.pastesTakes }, set: { appState.pastesTakes = $0 }))
     }
 
-    /// The newest take: when and where it went, its first line, and what can be done with it.
     @ViewBuilder private func lastTake(_ row: HistoryRow) -> some View {
         let summary = LastTakeSummary(row)
         Section {
@@ -89,7 +86,6 @@ struct MenuContent: View {
             }
             .globalKeyboardShortcut(.copyLastTake)
             Button("Undo Last Take") {
-                // Focus goes back to the app the text went to once the menu has closed.
                 Task {
                     try? await Task.sleep(for: Self.menuCloseDelay)
                     appState.coordinator.undoLastTake()
@@ -106,14 +102,11 @@ struct MenuContent: View {
         }
     }
 
-    /// The debug item shows only while Option was held as the menu opened. The body reads the
-    /// flag the app refreshes at every menu opening, so it is built again then; the modifier
-    /// flags are read here as well for a menu built while Option is down.
+    // ADR 0010 D59
     private var showsDebugItems: Bool {
         appState.optionHeldAtMenuOpen || NSEvent.modifierFlags.contains(.option)
     }
 
-    /// The disabled first line: the hotkey to hold, the current error, or the permissions nudge.
     private var statusLine: String {
         if appState.permissionsMissing {
             return "Permissions needed"
@@ -129,11 +122,9 @@ struct MenuContent: View {
         return appState.settings.hotkey.menuStatus(toggles: appState.settings.tapsToToggle)
     }
 
-    /// How long Undo Last Take waits after its menu item, for the menu to close.
     private static let menuCloseDelay: Duration = .milliseconds(150)
 
-    /// Opens the window on `page`, in front: a menu bar only app has no dock icon to do it, and
-    /// a window opened without the ordering step stayed behind the active app now and then.
+    // ADR 0010 D60
     private func show(_ page: Page) {
         WindowFront.show(page, in: appState, with: openWindow)
     }

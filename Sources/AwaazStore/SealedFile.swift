@@ -16,7 +16,7 @@ public enum SealedFile {
     public static func seal(_ data: Data, key: SymmetricKey) -> Data {
         do {
             let box = try AES.GCM.seal(data, using: key, nonce: AES.GCM.Nonce())
-            // `combined` is nil only for a non-standard nonce size; AES.GCM.Nonce() is 12 bytes.
+            // ADR 0007 D53
             guard let combined = box.combined else {
                 preconditionFailure("AES.GCM.Nonce() produced a nonce of a non-standard size")
             }

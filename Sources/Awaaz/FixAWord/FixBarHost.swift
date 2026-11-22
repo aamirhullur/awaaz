@@ -1,14 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The Fix bar as AppKit places it: a view the size of the bar and its shadows that answers
-/// clicks only on the pill and never takes the focus, so the text view keeps its selection
-/// active and the popover opens from it as it does from Return. Pressing it calls `onPress`.
+// ADR 0011 D109
 final class FixBarHost: NSView {
     let model = FixBarModel()
     var onPress: (() -> Void)?
-    /// Up, or on its way up: it takes clicks. The model's `isShown` follows a moment later the
-    /// first time.
+    // ADR 0009 D3
     private(set) var isShown = false
     private let hosting: NSHostingView<FixBarView>
 
@@ -34,20 +31,17 @@ final class FixBarHost: NSView {
         true
     }
 
-    /// The pill and its arrow, shadows not included.
     var barSize: CGSize {
         let margin = Brand.FixBar.shadowMargin
         let fitting = hosting.intrinsicContentSize
         return CGSize(width: fitting.width - margin * 2, height: fitting.height - margin * 2)
     }
 
-    /// Where the pill is in this view.
     private var barRect: NSRect {
         bounds.insetBy(dx: Brand.FixBar.shadowMargin, dy: Brand.FixBar.shadowMargin)
     }
 
-    /// Moves the bar to `bar`, the pill and arrow's frame in the superview, and fades it in.
-    /// The first time it is drawn hidden once before it fades in, so the fade plays.
+    // ADR 0011 D110
     func show(_ placement: FixBarPlacement, at bar: NSRect) {
         let margin = Brand.FixBar.shadowMargin
         let wasDrawn = !frame.isEmpty
@@ -69,7 +63,6 @@ final class FixBarHost: NSView {
         model.isShown = true
     }
 
-    /// Fades the bar out; it takes no clicks from now on.
     func hide() {
         isShown = false
         model.isShown = false

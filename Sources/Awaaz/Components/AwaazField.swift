@@ -1,13 +1,8 @@
 import SwiftUI
 
-/// The one text field of the app, the mock's .field: the button's lifted fill and hairline,
-/// 28 pt tall on one line, an accent ring outside the hairline while it has focus, and the
-/// hairline in danger while what it holds is refused.
 struct AwaazFieldModifier: ViewModifier {
     var isInvalid = false
     var multiline = false
-    /// Whether the field has focus, when the caller tracks its own focus; nil and the field
-    /// tracks it here.
     var focused: Bool?
     @FocusState private var ownFocus: Bool
 
@@ -50,7 +45,6 @@ struct AwaazFieldModifier: ViewModifier {
     }
 }
 
-/// A labelled field: its label over it in the field label type, the field at full width.
 struct AwaazLabeledField<Field: View>: View {
     let label: String
     @ViewBuilder let field: Field
@@ -67,7 +61,6 @@ struct AwaazLabeledField<Field: View>: View {
 }
 
 extension View {
-    /// Draws a text field as the app's one field.
     func awaazField(
         isInvalid: Bool = false, multiline: Bool = false, focused: Bool? = nil
     ) -> some View {

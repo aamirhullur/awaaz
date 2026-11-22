@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Drives the real Awaaz E2E app through script/e2e.sh for the tests matching a filter, keeps the
-# throwaway folders, and writes proof.md beside the evidence: which tests ran, passed, failed or
-# skipped, and every screenshot and Accessibility dump the run left.
-# Usage: .claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter <regex> [--rebuild]
-#   --i-am-away  pass it only once the person said they are away or approved windows on screen
-#   --filter     Swift Testing filter under AwaazE2ETests, e.g. 'Dictionary' or
-#                'Dictionary/addAWordThroughTheSheet'
-#   --rebuild    rebuild Awaaz E2E.app even when it looks fresh
-# Prints the evidence folder last. Exit status is the test run's.
+# ADR 0013 D6
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
@@ -51,7 +43,7 @@ TESTLOG="$EVIDENCE/test.log"
   echo
   echo "## Results"
   echo
-  # Swift Testing reports a skip (Test.cancel) as "was cancelled"; it is not a pass.
+  # ADR 0013 D7
   grep -E '(Test|Suite) .* (passed|failed|skipped|was cancelled|recorded an issue)|with [0-9]+ issues?|Test run with' "$TESTLOG" \
     | sed 's/^/    /' || echo "    (no Swift Testing result lines; read test.log)"
   echo

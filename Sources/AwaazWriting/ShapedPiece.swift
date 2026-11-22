@@ -7,13 +7,11 @@ enum ShapedPiece: Equatable {
     case written(String, over: Range<Int>, origin: ShapedSpan.Origin)
 }
 
-/// A pass's output as it is built, text and pieces together, so a pass writes it the way it
-/// wrote a plain string.
+// ADR 0008 D75
 struct ShapedPieces {
     private(set) var text = ""
     private(set) var pieces: [ShapedPiece] = []
 
-    /// Appends `part` of the input, which starts `offset` code units into it.
     mutating func copy(_ part: Substring, at offset: Int) {
         let length = part.utf16.count
         guard length > 0 else { return }
@@ -25,14 +23,12 @@ struct ShapedPieces {
         }
     }
 
-    /// Appends `written`, which a pass wrote over the input in `range`.
     mutating func write(_ written: String, over range: Range<Int>, origin: ShapedSpan.Origin) {
         guard !written.isEmpty else { return }
         text += written
         pieces.append(.written(written, over: range, origin: origin))
     }
 
-    /// Removes the last character, from whichever piece holds it.
     mutating func removeLast() {
         guard let removed = text.popLast(), let last = pieces.popLast() else { return }
         switch last {
@@ -47,14 +43,13 @@ struct ShapedPieces {
 }
 
 extension ShapedText {
-    /// This text after a pass that wrote `pieces`, each span carried through: a copied part keeps
-    /// its spans, and a written part becomes one span over every heard word under it.
+    // ADR 0008 D76
     func passed(through pieces: [ShapedPiece]) -> ShapedText {
         var spans: [ShapedSpan] = []
         var text = ""
         var offset = 0
         func append(_ span: ShapedSpan) {
-            // Heard parts that follow on in both texts are one span, as before the pass.
+            // ADR 0008 D77
             if let last = spans.last, last.origin == .heard, span.origin == .heard,
                 last.range.upperBound == span.range.lowerBound,
                 last.heardRange.upperBound == span.heardRange.lowerBound
@@ -92,8 +87,7 @@ extension ShapedText {
         return ShapedText(heard: heard, text: text, spans: spans)
     }
 
-    /// The transcript under `range` of this text: from the first heard word to the last, or an
-    /// empty range where nothing heard lies under it.
+    // ADR 0008 D78
     private func heardRange(under range: Range<Int>) -> Range<Int> {
         var lower: Int?
         var upper: Int?
@@ -108,8 +102,7 @@ extension ShapedText {
 }
 
 extension ShapedSpan {
-    /// The transcript under `part`, a range inside this span: the same stretch for a heard span,
-    /// which is copied unit for unit, and all of what any other span was written over.
+    // ADR 0008 D79
     func heardRange(of part: Range<Int>) -> Range<Int> {
         guard origin == .heard else { return heardRange }
         let shift = heardRange.lowerBound - range.lowerBound

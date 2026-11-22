@@ -1,6 +1,5 @@
 import GRDB
 
-/// Every schema change awaaz.sqlite has seen, in order; the migrator applies the missing ones.
 enum Migrations {
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -46,9 +45,7 @@ enum Migrations {
                 table.add(column: "liveText", .text)
             }
         }
-        // Learning from fixes: where each replacement came from and how it has fared, the pairs
-        // never to learn, and the fixes not yet enough to learn from. Every replacement saved
-        // before this was typed by the person, and when is not known.
+        // ADR 0007 D46
         migrator.registerMigration("v4") { db in
             try db.alter(table: "replacements") { table in
                 table.add(column: "origin", .text).notNull().defaults(to: "typed")
@@ -85,8 +82,6 @@ enum Migrations {
             }
             try db.create(indexOn: "pending_fixes", columns: ["heard"])
         }
-        // The Dictionary page's health line: one running count per thing learning has done,
-        // with when it was first counted.
         migrator.registerMigration("v5") { db in
             try db.create(table: "learn_health") { table in
                 table.primaryKey("name", .text)
@@ -94,8 +89,7 @@ enum Migrations {
                 table.column("since", .double).notNull()
             }
         }
-        // Which microphone each take was heard on, and how much of a Bluetooth take the Mac's
-        // own microphone carried before the headset took over. Takes saved before have neither.
+        // ADR 0007 D47
         migrator.registerMigration("v6") { db in
             try db.alter(table: "takes") { table in
                 table.add(column: "microphone", .text)
@@ -103,9 +97,7 @@ enum Migrations {
                 table.add(column: "bridgedMs", .integer)
             }
         }
-        // The Takes line of learning from fixes: what the dictionary changed in each take as it
-        // was shaped, and what each fix to a take's paste taught. Takes saved before have
-        // neither.
+        // ADR 0007 D48
         migrator.registerMigration("v7") { db in
             try db.alter(table: "takes") { table in
                 table.add(column: "dictionaryChanges", .jsonText)
@@ -126,24 +118,20 @@ enum Migrations {
             }
             try db.create(indexOn: "fix_outcomes", columns: ["takeID"])
         }
-        // Smart landing: how a take found its field when nothing had focus, for its line in
-        // Takes. Takes saved before have none.
+        // ADR 0007 D49
         migrator.registerMigration("v8") { db in
             try db.alter(table: "takes") { table in
                 table.add(column: "landing", .jsonText)
             }
         }
-        // Smart landing's remembered boxes, one row per app or browser site, sealed with the
-        // takes rather than left in plain preferences.
+        // ADR 0007 D50
         migrator.registerMigration("v9") { db in
             try db.create(table: "landing_boxes") { table in
                 table.primaryKey("key", .text)
                 table.column("json", .jsonText).notNull()
             }
         }
-        // The rest of the learned rule a later fix replaced, beside its written side, so undo
-        // brings back the rule as it was, not with the replacing rule's history. Rules replaced
-        // before this come back with no history.
+        // ADR 0007 D51
         migrator.registerMigration("v10") { db in
             try db.alter(table: "replacements") { table in
                 table.add(column: "previousCreatedAt", .double)
@@ -153,9 +141,7 @@ enum Migrations {
                 table.add(column: "previousTimesReverted", .integer)
             }
         }
-        // Where each dictionary word came from, as a replacement has: a word a fix added was
-        // indistinguishable from one the person typed ("abaz", "5TRAN", 2026-11-16), so it sat
-        // in the dictionary unseen. Words saved before have none.
+        // ADR 0007 D52
         migrator.registerMigration("v11") { db in
             try db.alter(table: "vocabulary_words") { table in
                 table.add(column: "origin", .text)

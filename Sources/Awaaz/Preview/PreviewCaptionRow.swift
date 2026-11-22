@@ -1,16 +1,11 @@
 import SwiftUI
 
-/// `[indicator][6 pt][caption][spacer][hint or Done]`, 32 pt tall with its content centred. Laid
-/// out at the card's width even in the pill, where the panel clips everything right of the
-/// caption; a carried take's row ends at the pill's edge instead. The caption, indicator, hint and
-/// Done swap with Brand.Motion.rowSwap, the old one gone before the new one reads.
+// ADR 0011 D226
 struct PreviewCaptionRow: View {
     let model: PreviewModel
     let slotWidth: CGFloat
     let isRunning: Bool
-    /// The row's width, for the hint's share of it.
     let rowWidth: CGFloat
-    /// The hint fades in only once the card has grown.
     let showsHint: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast

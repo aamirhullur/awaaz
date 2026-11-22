@@ -1,12 +1,6 @@
 import SwiftUI
 
-/// The first launch window's content: the progress line, the step, and the buttons at the
-/// bottom trailing corner, Back beside the primary one.
-///
-/// The step slides and fades as it changes while the progress line and the buttons stay where
-/// they are, so they sit in a layer of their own over it. Each step lays itself out around a
-/// hidden copy of its own chrome, so the outgoing and incoming steps overlap at their resting
-/// frames and nothing reflows as the chrome comes and goes.
+// ADR 0011 D193
 struct OnboardingView: View {
     @Bindable var model: OnboardingModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,7 +17,6 @@ struct OnboardingView: View {
         .background(Brand.Color.background)
     }
 
-    /// The step with room held for the chrome it shows.
     private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.flow.showsProgress {
@@ -42,7 +35,6 @@ struct OnboardingView: View {
         }
     }
 
-    /// The progress line and the buttons, outside the step's transition.
     private var chrome: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.flow.showsProgress {
@@ -70,7 +62,6 @@ struct OnboardingView: View {
             .padding(.bottom, Brand.Window.onboardingProgressBottom)
     }
 
-    /// The welcome step has its button in the middle; the try-it step completes itself.
     private var showsFooter: Bool {
         model.flow.step != .welcome && model.flow.step != .tryIt
     }
@@ -79,7 +70,7 @@ struct OnboardingView: View {
         HStack(spacing: Brand.Spacing.sm) {
             Spacer()
             if model.flow.showsBack {
-                // No Escape shortcut: Escape cancels a take, which the try-it step invites.
+                // ADR 0011 D194
                 Button("Back") {
                     withAnimation(Brand.Motion.stepChange(reduceMotion: reduceMotion)) {
                         model.back()

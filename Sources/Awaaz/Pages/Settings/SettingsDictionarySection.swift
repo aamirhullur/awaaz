@@ -1,9 +1,7 @@
 import AwaazCore
 import SwiftUI
 
-/// The Dictionary group: whether Awaaz learns from the person's fixes to what it pasted (off
-/// stops the watching itself, not just the learning), and whether a take uses the words on
-/// screen.
+// ADR 0009 D65
 struct SettingsDictionarySection: View {
     @Environment(AppState.self) private var appState
 

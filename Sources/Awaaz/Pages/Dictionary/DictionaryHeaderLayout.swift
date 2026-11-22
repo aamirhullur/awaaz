@@ -1,19 +1,10 @@
 import SwiftUI
 
-/// The Dictionary header's row, over four views in this order: the title with the line under
-/// it, the filter and the sort, the search, and Add a word. With room, one row, the title
-/// leading and the rest trailing, bottoms aligned, the search at its full width; with less, the
-/// search at its narrow width; with less still, the title over a second row of the menus, the
-/// search filling the middle, and Add a word. Only the search is ever squeezed. One `Layout`
-/// rather than a `ViewThatFits`, as the Takes header is, since the list scrolls past it.
+// ADR 0011 D203
 struct DictionaryHeaderLayout: Layout {
-    /// Between the menus, the search and Add a word, a page header's gap between its actions.
     private static let gap = Brand.Spacing.sm
-    /// The least room between the title and the menus in one row.
     private static let titleGap = Brand.Spacing.lg
-    /// Between the title and the row under it.
     private static let rowGap = Brand.Spacing.md
-    /// The search's width with room for it, and its width with less.
     let fullSearch: CGFloat
     let narrowSearch: CGFloat
 
@@ -34,8 +25,6 @@ struct DictionaryHeaderLayout: Layout {
         }
     }
 
-    /// The header's size and its views' frames in it, for the width on offer; without one, the
-    /// one row at its full width.
     private func arrangement(
         for width: CGFloat?, _ subviews: Subviews
     ) -> (size: CGSize, frames: [CGRect]) {

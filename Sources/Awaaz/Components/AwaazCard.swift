@@ -1,14 +1,9 @@
 import SwiftUI
 
-/// A group of rows in the card colour on the page, with a hairline edge: the Privacy page's
-/// groups, every Settings group, the Dictionary's lists and a profile's apps. An optional
-/// heading sits over it, an optional note under it, and rows are separated by
-/// `AwaazCardDivider`.
 struct AwaazCard<Content: View, Accessory: View>: View {
     let heading: String?
     let note: Text?
     @ViewBuilder let content: Content
-    /// Beside the heading at its trailing end, such as a count.
     @ViewBuilder let accessory: Accessory
 
     init(
@@ -56,7 +51,6 @@ extension AwaazCard where Accessory == EmptyView {
     }
 }
 
-/// The hairline between two rows of a card, inset from the card's sides as the rows are.
 struct AwaazCardDivider: View {
     var inset: CGFloat = Brand.Card.rowPadding
 
@@ -70,7 +64,6 @@ struct AwaazCardDivider: View {
 }
 
 extension View {
-    /// The card's own surface: the card colour, the card radius and the hairline edge.
     func awaazCardSurface() -> some View {
         let shape = RoundedRectangle(cornerRadius: Brand.Card.radius, style: .continuous)
         return
@@ -83,13 +76,10 @@ extension View {
     }
 }
 
-/// One row of a card: an optional leading symbol, the title with a line under it, and a control
-/// at the trailing end, the mock's .formrow. A toggle's or a picker's own label is hidden, the
-/// row's title is its label for VoiceOver.
+// ADR 0011 D104
 struct SettingRow<Leading: View, Trailing: View>: View {
     let title: String
     let detail: Text?
-    /// Whether the line under the title can be selected and copied, as a path can.
     var selectableDetail = false
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -151,8 +141,6 @@ extension SettingRow where Leading == EmptyView, Trailing == EmptyView {
     }
 }
 
-/// A setting that is a switch: the row with the system switch at its end, labelled by the
-/// row's title.
 struct SettingToggle: View {
     let title: String
     let detail: String?
@@ -174,7 +162,6 @@ struct SettingToggle: View {
     }
 }
 
-/// The hover and selection wash of a row in a card list.
 struct AwaazRowBackground: View {
     let isSelected: Bool
     let isHovered: Bool

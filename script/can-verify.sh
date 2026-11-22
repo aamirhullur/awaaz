@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Says which of Awaaz's checks this machine can run, so a session knows what it can prove before
-# it changes anything. The session start hook in .claude/settings.json runs it. Awaaz builds only
-# on macOS 27 on Apple Silicon with Xcode 27; a cloud or Linux session can edit but prove nothing.
+# ADR 0014 D56
 set -uo pipefail
 
 reason=""

@@ -7,104 +7,70 @@ import AwaazWriting
 import Foundation
 import os
 
-/// Learning from fixes, the app's side: watches each paste with the
-/// field watcher, weighs what the person changed in it with `FixLearner`, saves what that teaches,
-/// and says so in the pill with a notice they can undo. The coordinator owns it and tells it when
-/// a take starts, pastes and is stored. Everything runs on the main actor but the weighing, which
-/// reads the store and replays a candidate rule over every past take.
+// ADR 0009 D4
 final class FixLearning {
-    /// What learning needs to know of a take it watches, kept in memory until its watch reports
-    /// or newer takes push it out. Only the words the person swapped outlive it.
+    // ADR 0009 D5
     struct PastedTake {
-        /// What the take pasted and where each part of it came from.
         let shaped: ShapedText
-        /// The language it was heard in.
         let locale: Locale
-        /// Whether its words came from the live recognizer's fallback engine.
         let fromFallback: Bool
-        /// Whether a rewrite or the writer changed the shaped text before it was pasted.
+        // ADR 0009 D6
         let fromWritingMode: Bool
     }
 
-    /// A word learned from one change, with what its notice and its undo need.
     struct LearnedChange: Equatable {
-        /// What a change saved: a rule, by its spoken side as it was saved, or a dictionary word,
-        /// with the words it was heard as when every pasted word went in as heard.
         enum Saved: Equatable {
             case rule(spoken: String)
             case word(String, heard: String?)
         }
 
         let saved: Saved
-        /// The words that were pasted, and what the person wrote over them.
         let pasted: String
         let typed: String
-        /// Where the typed words were left in the field, for Put back; nil when unknown.
         let putBack: Receipt?
     }
 
-    /// How many recent takes are kept for their watches.
     static let rememberedTakes = 8
-    /// How long after its message was sent, in seconds, a notice may still show; after that its
-    /// words are learned quietly.
+    // ADR 0009 D7
     static let freshFor: TimeInterval = 10
-    /// After this many notices within `quietWindow` seconds, learning goes quiet for all but a
-    /// learned rule, which still counts toward it.
+    // ADR 0009 D8
     static let noticesBeforeQuiet = 3
     static let quietWindow: TimeInterval = 10 * 60
-    /// How many times the person may change a learned rule's output back before it is removed
-    /// without asking.
     static let revertsBeforeRemoval = 2
-    /// How often a queued notice looks for a free pill.
     static let queueTick: Duration = .milliseconds(100)
-    /// Set once the first notice ever has shown, so its one-time lines never show again.
     static let firstNoticeKey = "learn.firstNoticeShown"
 
-    /// What a notice waiting for the pill is about.
     private enum Subject {
-        /// Words were added from the message's fixes.
         case added([LearnedChange])
-        /// The person corrected what this rule wrote.
         case misfire(ReplacementRecord)
     }
 
-    /// The notice for one message, dictated in one take or several: gathered from the result of
-    /// every take in it, then waiting for the pill.
+    // ADR 0009 D9
     private struct Queued {
         let message: UUID
-        /// Every take whose watch ended with the message, whether it taught anything or not.
         var takes: [UUID] = []
         var bundleID: String?
-        /// When the message was sent, or its watches ended some other way.
         var endedAt: Date
-        /// The words its fixes added, by take, since the takes are weighed side by side.
+        // ADR 0009 D10
         var added: [UUID: [LearnedChange]] = [:]
-        /// The rule in question in each take, which the notice asks about only when no rule was
-        /// learned.
+        // ADR 0009 D11
         var misfires: [UUID: ReplacementRecord] = [:]
-        /// How many of its results are still being weighed.
         var weighing = 0
-        /// Whether it has shown, and was put back in the queue when a take started over it.
+        // ADR 0009 D12
         var hasShown = false
-        /// Whether it carries the one-time lines.
         var firstEver = false
 
-        /// The words added, in the order they were said.
         var words: [LearnedChange] {
             takes.flatMap { added[$0] ?? [] }
         }
 
-        /// Whether a fix in it learned a rule, which no other notice counts against.
         var learnedARule: Bool {
             words.contains {
                 if case .rule = $0.saved { true } else { false }
             }
         }
 
-        /// The notices it makes, in order: the rule in question, then the words added beside
-        /// it, so neither hides the other. A word added beside a rule in question once went
-        /// unsaid ("5TRAN", 2026-11-16). One notice when it has only one of them, or learned a
-        /// rule, which its added notice says.
+        // ADR 0009 D13
         var parts: [Queued] {
             guard !learnedARule, !words.isEmpty,
                 takes.contains(where: { misfires[$0] != nil })
@@ -116,8 +82,7 @@ final class FixLearning {
             return [asking, adding]
         }
 
-        /// The words added in the order they were said, or else the first take's rule in
-        /// question. Dictionary words alone never hide a rule in question.
+        // ADR 0009 D14
         var subject: Subject? {
             let words = words
             if !learnedARule, let misfire = takes.lazy.compactMap({ misfires[$0] }).first {
@@ -127,28 +92,21 @@ final class FixLearning {
         }
     }
 
-    /// What the button, or Control Option Z, does on the notice on screen.
     private enum Step {
-        /// Undo the words the notice added.
         case undo([LearnedChange])
-        /// Swap the typed word back for the pasted one where it still is.
         case putBack(Receipt, old: String)
-        /// Remove the rule whose output the person corrected.
         case remove(ReplacementRecord)
     }
 
-    /// The notice on screen with a button, and what it belongs to.
     private struct Shown {
         let notice: PreviewNotice
-        /// The takes it covers: it owns Control Option Z while one of them is the newest paste.
+        // ADR 0009 D15
         let takes: [UUID]
         let step: Step
-        /// The queued notice it shows, queued again when a take starts over it; nil for the
-        /// pills after an undo.
         let source: Queued?
     }
 
-    /// Whether learning is on; off stops the watcher, so nothing reads a field after a paste.
+    // ADR 0009 D16
     var isOn = false {
         didSet {
             guard isOn != oldValue, !isOn else { return }
@@ -156,16 +114,11 @@ final class FixLearning {
             logger.info("learning from fixes is off, the field watcher stopped")
         }
     }
-    /// The history store once it is open; nothing is learned before it is.
     var store: TakeStore? {
         didSet { refreshReach() }
     }
-    /// Whether a take is in flight; the coordinator answers it.
     var isTakeRunning: () -> Bool = { false }
-    /// The take whose paste is the newest; the coordinator answers it.
     var latestPaste: () -> UUID? = { nil }
-    /// Called once what a fix did is stored, or a notice said it after all, so the Takes line
-    /// shows it; the coordinator reads the takes again.
     var outcomesChanged: () -> Void = {}
 
     private let preview: PreviewModel
@@ -182,24 +135,17 @@ final class FixLearning {
     private let defaults: UserDefaults
     private var watcher: (any FieldWatching)?
     private var takes: [(id: UUID, take: PastedTake)] = []
-    /// The spoken sides of the learned rules the dictionary matcher may use.
     private var reach: Set<String> = []
-    /// The messages that had a notice, newest last: one notice per message.
     private var noticed: [UUID] = []
-    /// When each recent notice showed.
     private var noticeTimes: [Date] = []
-    /// The notices of messages whose results are still being weighed, by message.
     private var gathering: [UUID: Queued] = [:]
-    /// The notices waiting for the pill, oldest first.
     private var queued: [Queued] = []
     private var queueTask: Task<Void, Never>?
     private var shown: Shown?
     private let logger = Logger.learn
-    /// What the queue's tick sleeps on: the coordinator's clock.
     private let clock: any Clock<Duration>
 
-    /// `writes` is what the paster and the undoer were made with, so the watcher made here hears
-    /// Awaaz's own writes; `paster`, `undoer` and `fieldEditor` serve Put back.
+    // ADR 0009 D17
     init(
         preview: PreviewModel, vocabulary: VocabularyModel, writes: OwnWriteRelay, paster: Paster,
         undoer: Undoer, parts: TakeCoordinator.Parts
@@ -220,17 +166,12 @@ final class FixLearning {
         clock = parts.clock
     }
 
-    // MARK: Takes
-
-    /// The replacements the dictionary matcher may use: every typed one, and every learned one
-    /// the person has not changed back (`ReplacementRecord.feedsMatcher`).
     func matcherReplacements(_ vocabulary: Vocabulary) -> [Replacement] {
         let learned = vocabulary.learnedReplacements.filter { reach.contains($0.spoken) }
         return vocabulary.typedReplacements + learned
     }
 
-    /// The next take's hotkey went down: the watches read their regions before its paste lands,
-    /// and a notice on screen makes way, queued to show again once the take is done.
+    // ADR 0009 D18
     func takeWillStart() {
         watcher?.takeWillStart()
         if let shown, preview.phase == .notice(shown.notice), let source = shown.source {
@@ -242,8 +183,6 @@ final class FixLearning {
         shown = nil
     }
 
-    /// A take pasted: its paste is watched when learning is on and the take could teach at all,
-    /// in English, heard live and pasted as shaped.
     func pasted(_ receipt: Receipt, take id: UUID, _ take: PastedTake) {
         guard isOn else { return }
         guard DictionaryMatcher.applies(to: take.locale), !take.fromFallback,
@@ -259,12 +198,9 @@ final class FixLearning {
         startWatcher().watch(receipt, take: id)
     }
 
-    /// Counts a firing of every rule that changed a stored take's text, a rule whose word the
-    /// matcher wrote for it included.
     func recordFirings(in shaped: ShapedText) {
         guard let store else { return }
         var spoken: [String] = []
-        // The rules the matcher was given, typed ones too, so any of them it wrote counts.
         let matcherRules = matcherReplacements(vocabulary.vocabulary)
         for span in shaped.spans {
             let fired: String?
@@ -272,9 +208,7 @@ final class FixLearning {
             case .replacement(let rule):
                 fired = rule.spoken
             case .matcher(let term):
-                // A rule whose two sides sound alike, as a learned rule's always do, usually has
-                // its word written by the matcher, which runs first and knows the written side,
-                // before the rule can: that is the rule firing all the same.
+                // ADR 0009 D19
                 fired =
                     Self.rule(
                         theMatcherWrote: term, over: shaped.heardText(in: span.heardRange),
@@ -299,12 +233,7 @@ final class FixLearning {
         }
     }
 
-    /// The rule the matcher wrote `term` for over the heard words: the one whose spoken side is
-    /// what was heard, or is with a possessive "'s" aside, or else the one rule that writes
-    /// `term` when no dictionary word of its own does, since the matcher then knew `term` only
-    /// from that rule. It also writes a near miss of the heard words, so the spoken side need not
-    /// match; a near miss of two rules writing the same word is neither's, and a word only
-    /// recased, heard as it is written, is no rule's.
+    // ADR 0009 D20
     static func rule(
         theMatcherWrote term: String, over heard: String, rules: [Replacement], words: [String]
     ) -> Replacement? {
@@ -324,8 +253,6 @@ final class FixLearning {
         return writing.first
     }
 
-    /// Ends every watch and stops the watcher thread; a later paste with learning on starts a
-    /// new one. The app calls it at quit.
     func stop() {
         watcher?.stop()
         watcher = nil
@@ -344,12 +271,7 @@ final class FixLearning {
         return made
     }
 
-    // MARK: Learning
-
-    /// One watch's result: an edit the person made alone is weighed, off the main actor, and
-    /// acted on; anything else is forgotten with the take. The watcher hands over the results of
-    /// one message back to back, so all of them are gathered before the first is weighed, and
-    /// the message's one notice is queued once the last is.
+    // ADR 0009 D21
     func watched(_ result: FieldWatchResult) {
         let message = result.message
         var gathered =
@@ -365,7 +287,6 @@ final class FixLearning {
         }
     }
 
-    /// Weighs one result and saves what it teaches into its message's notice.
     private func learn(from result: FieldWatchResult) async {
         guard let index = takes.firstIndex(where: { $0.id == result.take }) else { return }
         let take = takes.remove(at: index).take
@@ -378,8 +299,7 @@ final class FixLearning {
             logger.info("take \(result.take, privacy: .public) was edited by other software")
             return
         }
-        // Dev only, to trace a wrong or missed learn on the developer's Mac: the region before and
-        // after, as the watcher read it. Awaaz never logs field text.
+        // ADR 0009 D22
         if AppFlavor.current == .dev {
             logger.notice(
                 "take \(result.take, privacy: .public) in \(result.appName ?? "?", privacy: .public) ended \(String(describing: result.ending), privacy: .public): before [\(result.pasted, privacy: .public)] after [\(result.final, privacy: .public)]"
@@ -397,8 +317,6 @@ final class FixLearning {
         }
     }
 
-    /// One of the message's results is done with; once the last is, the message's notice is
-    /// queued, when it has anything to say.
     private func settle(_ message: UUID) {
         guard var gathered = gathering[message] else { return }
         gathered.weighing -= 1
@@ -412,17 +330,14 @@ final class FixLearning {
         }
     }
 
-    /// Saves what the candidates teach: a rule, a pending fix, a revert against a rule, or a
-    /// dictionary word, and what the take's line says of it; then adds to the message's notice,
-    /// the words added before a rule in question.
+    // ADR 0009 D23
     private func act(on candidates: [FixCandidate], fix: ObservedFix, result: FieldWatchResult) {
         guard let store else { return }
         var added: [LearnedChange] = []
         var misfired: ReplacementRecord?
         var changed = false
-        // The model reloads only after the loop, so a word fixed twice in one edit is added once.
+        // ADR 0009 D24
         var words = Set(vocabulary.vocabulary.words)
-        // The spoken sides of the rules this edit changed back.
         var reverted: Set<String> = []
         var outcomes = 0
         for candidate in candidates {
@@ -462,17 +377,15 @@ final class FixLearning {
                         PendingFix(
                             heard: heard, written: written, takeID: result.take,
                             appBundleID: result.bundleID, appName: result.appName))
-                    // Common words wait for more fixes than most; until then the take's line
-                    // says so, as it did when they never taught.
+                    // ADR 0009 D25
                     if reason == .needsRepeatedFix { try keep(.everydayWords) }
                 case .misfire(let misfire, _):
-                    // One edit that changes a rule's words back in two places is one revert:
-                    // counted twice, a single take removed the rule.
+                    // ADR 0009 D26
                     guard let record = try Self.record(of: misfire, in: store),
                         !reverted.contains(record.replacement.spoken)
                     else { break }
                     let reverts = try store.recordRevert(spoken: record.replacement.spoken)
-                    // Only once it is counted: a failed write leaves the next place to count it.
+                    // ADR 0009 D27
                     reverted.insert(record.replacement.spoken)
                     if record.origin == .learned, reverts >= Self.revertsBeforeRemoval {
                         try store.removeReplacement(
@@ -488,8 +401,7 @@ final class FixLearning {
                         misfired = misfired ?? record
                     }
                 case .reject(.addWrittenAsWord(let word, let cause)):
-                    // Said in the pill with Undo, as a learned rule is: a word added unseen
-                    // ("abaz", 2026-11-04) kept a mishearing in every take after it.
+                    // ADR 0009 D28
                     if words.insert(word).inserted {
                         try store.learnWord(
                             word, heard: candidate.heard, appBundleID: result.bundleID,
@@ -502,8 +414,7 @@ final class FixLearning {
                                 typed: candidate.typed,
                                 putBack: Self.putBackReceipt(for: candidate.typed, in: result)))
                     }
-                    // The take's line keeps every added word, so one the notice never showed
-                    // ("5TRAN", 2026-11-16) can still be found and undone.
+                    // ADR 0009 D29
                     if let heard = candidate.heard {
                         try keep(
                             cause == .commonHeard ? .addedWord : .addedDigitWord, spoken: heard,
@@ -527,10 +438,7 @@ final class FixLearning {
         gathering[result.message]?.misfires[result.take] = misfired
     }
 
-    /// Logs a candidate's decision code. The Dev build names the heard and written words, so a
-    /// wrong learn or a missed one can be traced with `log show`; Awaaz keeps them private. A
-    /// decision about the whole edit carries the whole region, which is the field's text, and is
-    /// logged by its code alone.
+    // ADR 0009 D30
     private func log(_ candidate: FixCandidate, of fix: ObservedFix) {
         let take = fix.takeID
         let code = candidate.decision.code
@@ -551,10 +459,6 @@ final class FixLearning {
         }
     }
 
-    // MARK: The notice
-
-    /// Waits for the pill: one notice per message, and none once three have shown in ten
-    /// minutes, unless it learned a rule.
     private func queue(_ notice: Queued) {
         guard !noticed.contains(notice.message) else { return }
         let now = Date.now
@@ -568,15 +472,12 @@ final class FixLearning {
         showWhenFree()
     }
 
-    /// Starts, or starts over, the wait for the pill.
     private func showWhenFree() {
         queueTask?.cancel()
         queueTask = Task { await waitForThePill() }
     }
 
-    /// Shows the queued notices one at a time, each once no take is running and the pill is
-    /// idle, while its message was sent under ten seconds ago and its app is still in front;
-    /// otherwise its words are learned quietly. A take running meanwhile only delays it.
+    // ADR 0009 D31
     private func waitForThePill() async {
         while let next = queued.first, !Task.isCancelled {
             guard Date.now.timeIntervalSince(next.endedAt) < Self.freshFor,
@@ -586,7 +487,7 @@ final class FixLearning {
                     "message \(next.message, privacy: .public) learned quietly: it was sent too long ago or its app is not in front"
                 )
                 queued.removeFirst()
-                // Shown, then put back by a take and never shown again: the line says it.
+                // ADR 0009 D32
                 if next.hasShown { setNoticed(false, takes: next.takes) }
                 continue
             }
@@ -626,8 +527,6 @@ final class FixLearning {
         }
     }
 
-    /// Puts `notice` in the pill; with `step`, its button and Control Option Z take that step.
-    /// `source` is the queued notice it shows, if it shows one.
     private func present(
         _ notice: PreviewNotice, takes: [UUID], step: Step? = nil, source: Queued? = nil
     ) {
@@ -637,9 +536,7 @@ final class FixLearning {
         preview.showAlone(.notice(notice))
     }
 
-    /// Control Option Z: the notice on screen takes it only when no paste is newer than the
-    /// takes it covers, and its step is an undo or a put back, never a removal. Returns whether
-    /// it did, so Undo Last Take runs otherwise.
+    // ADR 0009 D33
     func undoKeyPressed() -> Bool {
         guard let shown, preview.phase == .notice(shown.notice), let latest = latestPaste(),
             shown.takes.contains(latest)
@@ -670,10 +567,7 @@ final class FixLearning {
         }
     }
 
-    /// Undo on the notice: removes each rule and dictionary word it added and puts back any
-    /// learned rule one replaced; the store adds the pair to never learn on its second undo.
-    /// The text is left alone; Put back is offered when the fixed word is provably still where
-    /// it was.
+    // ADR 0009 D34
     private func undo(_ changes: [LearnedChange], takes: [UUID]) {
         guard let store else { return }
         var undone: [(rule: Replacement, restored: Replacement?, neverLearn: Bool)] = []
@@ -730,9 +624,7 @@ final class FixLearning {
         }
     }
 
-    /// Undo on a take's line, for a word learned with no notice: the notice's Undo for that one
-    /// word, which puts back any learned rule it replaced and on a second undo of the pair never
-    /// learns it. No pill follows; the line goes with the word.
+    // ADR 0009 D35
     func undoLearned(spoken: String) {
         guard let store else { return }
         do {
@@ -750,8 +642,6 @@ final class FixLearning {
         refreshReach()
     }
 
-    /// Whether the typed word is provably where the person left it, in the app in front: the
-    /// Undo Last Take rule.
     private func canPutBack(_ receipt: Receipt) -> Bool {
         let decision = UndoPolicy.decide(
             receipt: receipt, frontmostBundleID: fieldEditor.frontmostBundleID(),
@@ -760,8 +650,6 @@ final class FixLearning {
         return false
     }
 
-    /// Put back: deletes the typed word through the undo's checks, then pastes the old one in
-    /// its place, and ends on the Undo Last Take pill.
     private func putBack(_ receipt: Receipt, old: String) {
         let outcome = undoer.undo(receipt)
         guard outcome == .undone else {
@@ -787,8 +675,7 @@ final class FixLearning {
         }
     }
 
-    /// Remove on the notice about a rule, as Remove on the Dictionary page: a learned rule's
-    /// pair goes on never learn.
+    // ADR 0009 D36
     private func remove(_ record: ReplacementRecord) {
         guard let store else { return }
         do {
@@ -803,10 +690,7 @@ final class FixLearning {
         present(.removed, takes: [])
     }
 
-    // MARK: Helpers
-
-    /// Notes whether a notice said what the takes' fixes taught, so their lines say it only
-    /// when it did not.
+    // ADR 0009 D37
     private func setNoticed(_ noticed: Bool, takes: [UUID]) {
         do {
             try store?.setFixOutcomesNoticed(noticed, takes: takes)
@@ -816,7 +700,7 @@ final class FixLearning {
         }
     }
 
-    /// Reads which learned rules feed the matcher, off the main actor.
+    // ADR 0009 D38
     private func refreshReach() {
         guard let store else {
             reach = []
@@ -834,7 +718,6 @@ final class FixLearning {
         }
     }
 
-    /// The rule a misfire was against, read from the store.
     private static func record(
         of misfire: FixMisfire, in store: TakeStore
     ) throws
@@ -843,9 +726,6 @@ final class FixLearning {
         record(of: misfire, among: try store.replacementRecords())
     }
 
-    /// The rule a misfire was against, or that wrote a take's word: the replacement itself, or
-    /// the one whose written side the matcher wrote, a learned one first. Nil for a plain
-    /// dictionary word.
     static func record(
         of misfire: FixMisfire, among records: [ReplacementRecord]
     ) -> ReplacementRecord? {
@@ -858,7 +738,6 @@ final class FixLearning {
         }
     }
 
-    /// The heard side a decision names, when it names one.
     private static func heard(in decision: FixDecision) -> String? {
         switch decision {
         case .learn(let heard, _, _), .pending(let heard, _, _): heard
@@ -868,8 +747,7 @@ final class FixLearning {
         }
     }
 
-    /// The written side a decision names, when it names one: a fix of common words is learned
-    /// with a word beside it, which the typed words alone leave out.
+    // ADR 0009 D39
     private static func written(in decision: FixDecision) -> String? {
         switch decision {
         case .learn(_, let written, _), .pending(_, let written, _): written
@@ -877,13 +755,10 @@ final class FixLearning {
         }
     }
 
-    /// The rule as the notice names it: "Edne to Aedne, learned in Slack, 2 Oct".
     static func describe(_ record: ReplacementRecord) -> String {
         "\(record.replacement.spoken) to \(record.replacement.written), \(origin(of: record))"
     }
 
-    /// Where a rule came from, as the notice and the Takes line name it: "learned in Slack,
-    /// 2 Oct" or "added by you, 2 Oct".
     static func origin(of record: ReplacementRecord) -> String {
         let day = record.createdAt.map { ", \(Self.day.string(from: $0))" } ?? ""
         switch record.origin {
@@ -902,9 +777,6 @@ final class FixLearning {
         return formatter
     }()
 
-    /// A receipt for `typed` where the person left it in the region, so Put back can prove it is
-    /// still there and swap it. Nil when the region's place is unknown or the words are not in
-    /// it exactly once.
     static func putBackReceipt(for typed: String, in result: FieldWatchResult) -> Receipt? {
         guard let range = result.range, !typed.isEmpty else { return nil }
         let region = result.final
@@ -917,8 +789,6 @@ final class FixLearning {
             insertedAt: result.pastedAt, anchorCaret: range.lowerBound + end)
     }
 
-    /// What the learner makes of `fix`, weighed against the dictionary and the evidence in the
-    /// store.
     @concurrent
     private nonisolated static func weigh(
         _ fix: ObservedFix, in store: TakeStore, with learner: FixLearner

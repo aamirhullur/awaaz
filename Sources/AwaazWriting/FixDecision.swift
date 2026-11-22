@@ -85,7 +85,6 @@ public enum FixMisfire: Sendable, Equatable {
 
 /// Why a change teaches nothing.
 public enum FixRejection: Sendable, Equatable {
-    // The fix as a whole.
     /// The take was not in English.
     case notEnglish
     /// The take's text came from the live recognizer's fallback engine.
@@ -101,7 +100,6 @@ public enum FixRejection: Sendable, Equatable {
     /// More of the region changed than a fix changes, in percent of its words.
     case tooMuchChanged(percent: Int)
 
-    // One change.
     /// Words added or removed, not swapped.
     case notASubstitution
     /// More words on a side than a mishearing spans.

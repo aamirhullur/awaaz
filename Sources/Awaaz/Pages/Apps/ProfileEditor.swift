@@ -1,16 +1,10 @@
 import AwaazCore
 import SwiftUI
 
-/// The selected profile on the Apps page: how much awaaz edits there as a three stop slider over
-/// a sample take that shows what the level does, then the tone, lists, the extra instruction,
-/// and the apps the profile covers. Every change is saved at once.
 struct ProfileEditor: View {
     let profile: AppProfile
-    /// Saves the changed profile at once.
     let save: (AppProfile) -> Void
-    /// Asks to delete the profile; nil for the built-in ones, which stay.
     let delete: (() -> Void)?
-    /// The take the slider's sample shows; the fixed one until a real take can stand in.
     var sample: LevelSample = .fixed
     @State private var showsChanges = true
 
@@ -25,8 +19,7 @@ struct ProfileEditor: View {
             .padding(.top, Brand.Spacing.lg)
             .padding(.bottom, Brand.Spacing.xl - Brand.Spacing.xs)
             row("Tone", detail: profile.tone.detail) {
-                // A popup where the four segments do not fit, so a narrow window never
-                // pushes the editor past its edge.
+                // ADR 0011 D200
                 ViewThatFits(in: .horizontal) {
                     AwaazSegmented(
                         title: "Tone", options: AppProfile.Tone.allCases,
@@ -73,7 +66,6 @@ struct ProfileEditor: View {
         }
     }
 
-    /// A small capitals heading over a part of the page, as the mockup's labels are.
     private func label(_ text: String) -> some View {
         Text(text)
             .font(Brand.Font.panelCaption.weight(.semibold))
@@ -83,14 +75,12 @@ struct ProfileEditor: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// One setting under a hairline: its name and a line on what it does, the control trailing.
     private func row(
         _ title: String, detail: String, @ViewBuilder control: () -> some View
     ) -> some View {
         VStack(spacing: 0) {
             Divider()
-            // Side by side while the title keeps a readable width; the control goes under it
-            // otherwise, instead of squeezing the title a few letters to a line.
+            // ADR 0011 D201
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Brand.Spacing.lg) {
                     titled(title, detail: detail)
@@ -120,7 +110,6 @@ struct ProfileEditor: View {
         }
     }
 
-    /// The extra instruction, as wide as the column under its title.
     private var instructionRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
@@ -143,7 +132,6 @@ struct ProfileEditor: View {
         }
     }
 
-    /// The apps the profile covers, or what the Default covers.
     private var apps: some View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
@@ -169,7 +157,6 @@ struct ProfileEditor: View {
         .padding(.top, Brand.Spacing.xl)
     }
 
-    /// A field of the profile, saved through the model on every change.
     private func binding<Value>(_ keyPath: WritableKeyPath<AppProfile, Value>) -> Binding<Value> {
         Binding(
             get: { profile[keyPath: keyPath] },
@@ -180,7 +167,6 @@ struct ProfileEditor: View {
             })
     }
 
-    /// The extra instruction, nil when it is empty.
     private var instruction: Binding<String> {
         Binding(
             get: { profile.prompt ?? "" },

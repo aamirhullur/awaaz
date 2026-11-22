@@ -4,32 +4,19 @@ import AwaazWriting
 import Foundation
 import os
 
-/// Keep takes for, applied: deletes the takes, and their audio, that started before the
-/// setting's window, at launch once the store is open, when the setting changes, after every
-/// stored take, and once more when the oldest kept take comes due. Never while a take is in
-/// flight; the take's own store runs it again once it lands. The dictionary, what it learned
-/// and the profiles are never touched. The same pass drops the pending fixes too old to count
-/// as evidence, whatever the setting, so they do not pile up for good.
-///
-/// Don't keep leaves the take this launch stored last, so Copy Last Take, Paste again and Fix a
-/// word still have it, and deletes it when the next take is stored, at quit, or at the next
-/// launch, whichever comes first.
+// ADR 0001 D58
 final class TakePruner {
-    /// The history store once it is open.
     var store: TakeStore?
-    /// The setting in force.
     var retention: TakeRetention = .forever
-    /// The take this launch stored last, which Don't keep leaves until the next.
+    // ADR 0007 D29
     private(set) var lastStored: UUID?
-    /// Whether a take is recording, being heard or being stored; nothing is pruned then.
+    // ADR 0007 D30
     var isTakeInFlight: () -> Bool = { false }
-    /// Runs after takes were deleted, to read the history again.
     var pruned: () -> Void = {}
-    /// The one wait for the oldest kept take to come due; no polling.
+    // ADR 0007 D31
     private var wake: Task<Void, Never>?
     private let logger = Logger.app
 
-    /// How many takes switching to `retention` would delete now, for the question asked first.
     func count(for retention: TakeRetention) -> Int {
         guard let store, let cutoff = retention.cutoff(now: AppClock.now) else { return 0 }
         do {
@@ -40,13 +27,11 @@ final class TakePruner {
         }
     }
 
-    /// Notes a take just stored, then prunes.
     func stored(_ id: UUID) {
         lastStored = id
         prune()
     }
 
-    /// Deletes every take past keeping, off the main actor, unless a take is in flight.
     func prune() {
         wake?.cancel()
         wake = nil
@@ -80,7 +65,6 @@ final class TakePruner {
         }
     }
 
-    /// Deletes every take at once when Don't keep is on, as the app quits, the last one too.
     func pruneAtQuit() {
         guard retention == .dontKeep, let store else { return }
         do {
@@ -90,13 +74,11 @@ final class TakePruner {
         }
     }
 
-    /// The take a prune to `retention` leaves: Don't keep's last stored take, none otherwise.
     private func kept(for retention: TakeRetention) -> UUID? {
         retention == .dontKeep ? lastStored : nil
     }
 
-    /// Waits until the oldest kept take comes due, then prunes again. A frozen test clock and
-    /// Don't keep, whose takes go as the next one lands, wait for nothing.
+    // ADR 0007 D32
     private func scheduleWake(store: TakeStore) {
         guard !AppClock.isFrozen, let window = retention.window, window > 0,
             let oldest = try? store.oldestTakeStart()
@@ -124,6 +106,6 @@ final class TakePruner {
         try store.expirePendingFixes(before: date)
     }
 
-    /// The shortest wait for a take coming due, so a clock that moved never spins.
+    // ADR 0001 D59
     private static let leastWait: TimeInterval = 60
 }

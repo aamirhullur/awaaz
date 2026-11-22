@@ -1,19 +1,10 @@
 import SwiftUI
 
-/// One of the Dictionary's lists in its card, the mock's .drow rows: column heads in small
-/// capitals, then each pair, the heard side struck in amber (or Any spelling), the arrow, the
-/// written side in blue, and a quiet line at the end, such as where the row came from. A click
-/// selects a row and a double click edits it; the arrow keys move the selection, Return edits
-/// and Delete removes while the list has focus. The selected or hovered row shows its Edit and
-/// Remove buttons; VoiceOver reads each row as one element with the same two actions. The rows
-/// sit in a lazy stack, each a `DictionaryListRow`, so a long list builds only the rows in
-/// view.
+// ADR 0011 D204
 struct DictionaryList<Item: Identifiable>: View {
-    /// The column heads.
     struct Columns {
         let heard: String
         let written: String
-        /// The quiet column at the end, Source or Why; nil for none.
         var trailing: String?
     }
 
@@ -21,23 +12,17 @@ struct DictionaryList<Item: Identifiable>: View {
     let footnote: String?
     let columns: Columns
     let items: [Item]
-    /// The list's accessibility identifier; rows are `<identifier>.row.<id>`.
     let identifier: String
     let emptyTitle: String
     let emptyMessage: String
-    /// The pair a row shows: nil heard reads Any spelling.
     let pair: (Item) -> (heard: String?, written: String)
     let trailing: (Item) -> DictionaryListRow.Trailing?
-    /// Opens the edit sheet; nil where rows cannot be edited.
     let edit: ((Item) -> Void)?
-    /// What Remove reads on a row, and its help.
     let removal: (Item) -> (title: String, help: String)
     let remove: (Item) -> Void
-    /// A stable piece of the row's identifier.
     let rowKey: (Item) -> String
 
     @State private var selection: Item.ID?
-    /// Whether the list is wide enough for its quiet column at the end.
     @State private var isWide = true
 
     var body: some View {
@@ -46,7 +31,7 @@ struct DictionaryList<Item: Identifiable>: View {
                 AwaazEmptyState(title: emptyTitle, message: emptyMessage)
             } else {
                 head
-                // Each row draws the hairline over it, so the stack holds nothing but rows.
+                // ADR 0011 D205
                 LazyVStack(spacing: 0) {
                     ForEach(items) { item in
                         row(item)
@@ -76,12 +61,11 @@ struct DictionaryList<Item: Identifiable>: View {
         } action: { fits in
             isWide = fits
         }
-        // A container of its own, so each row keeps its identifier under the list's.
+        // ADR 0011 D206
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }
 
-    /// Whether the quiet column at the end shows: the list has one and the room for it.
     private var showsTrailing: Bool {
         columns.trailing != nil && isWide
     }
@@ -140,7 +124,6 @@ struct DictionaryList<Item: Identifiable>: View {
         }
     }
 
-    /// Removes a row and drops the selection with it.
     private func take(_ item: Item) {
         remove(item)
         if selection == item.id {

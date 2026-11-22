@@ -83,7 +83,7 @@ public struct TakeRecorder {
         frames += Int(buffer.frameLength)
     }
 
-    /// Owns the ExtAudioFile so it is disposed exactly once, on `close` or when the recorder goes away.
+    // ADR 0003 D118
     private final class Handle {
         let file: ExtAudioFileRef
         private(set) var isOpen = true
@@ -141,7 +141,7 @@ public struct TakeRecorder {
                     converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size),
                     &bitRate),
                 "bit rate \(bitRate)")
-            // Tells the file its encoder settings changed; the value is a null CFArrayRef.
+            // ADR 0003 D119
             var config: UnsafeRawPointer?
             try check(
                 ExtAudioFileSetProperty(

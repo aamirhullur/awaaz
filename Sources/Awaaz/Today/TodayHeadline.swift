@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The top of the Today page, in the page header every page opens with: the day's sentence as
-/// the title with the words said in the voice color, and the numbers line under it.
 struct TodayHeadline: View {
     let summary: TodaySummary
 
@@ -34,7 +32,6 @@ struct TodayHeadline: View {
         return headline.lead + (headline.spoken ?? "") + headline.tail
     }
 
-    /// `9 takes, 110 wpm, 1 did not land, 2 words learned`, each value strong.
     private var figures: Text {
         var line = Text(verbatim: "")
         for (index, figure) in summary.figures.enumerated() {

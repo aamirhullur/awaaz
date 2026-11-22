@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A line under a take's text, in the hint style: a book, what learning from fixes or the
-/// dictionary did, and its one action as a link after the words.
 struct TakeLineView: View {
     let line: TakeLine
     let perform: (TakeLine.Action) -> Void
@@ -16,7 +14,7 @@ struct TakeLineView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Brand.Color.textTertiary)
-            // The link keeps the link colour, so the one thing to press stands out.
+            // ADR 0011 D167
             if let title = line.actionTitle, let action = line.action {
                 Button(title) { perform(action) }
                     .buttonStyle(.link)

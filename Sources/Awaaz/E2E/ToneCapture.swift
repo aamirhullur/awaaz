@@ -3,11 +3,8 @@ import AwaazAudio
 import Foundation
 import Synchronization
 
-/// The microphone of an E2E run, which never opens a real one: each take gets `seconds` of a
-/// 440 Hz tone at once, then the stream stays open until `stop`, as a held key's microphone
-/// would. One device, as the real one is: a start while it runs throws.
+// ADR 0013 D63
 nonisolated final class ToneCapture: AudioCapturing {
-    /// The device every take reports it ran on.
     static let device = AudioDevice(
         id: 0, uid: "e2e.tone", name: "E2E tone", isDefault: true, transport: .virtual)
 
@@ -42,8 +39,7 @@ nonisolated final class ToneCapture: AudioCapturing {
         return CaptureSummary(device: Self.device)
     }
 
-    /// A tone in tenths of a second, as capture promises it: one format, back to back. An
-    /// `amplitude` of 0.001 is under the speech floor, a tap's room noise.
+    // ADR 0013 D64
     static func tone(seconds: Double, amplitude: Float = 0.3) -> [CapturedBuffer] {
         let format = CaptureStream.format
         let frames = AVAudioFrameCount(format.sampleRate / 10)

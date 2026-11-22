@@ -17,15 +17,14 @@ public struct ScreenWords: Sendable, Equatable {
     /// The most words kept, the most frequent first: a long chat holds thousands, and the
     /// matcher's reach grows with every one.
     public static let mostWords = 300
-    /// The fewest letters a word needs: shorter ones sound like too many others.
+    // ADR 0008 D69
     static let fewestLetters = 4
-    /// How often a common word must stand as a name before it counts as one.
+    // ADR 0008 D70
     static let nameUses = 2
 
     /// The words a take may write, as the screen spells them, the most frequent first.
     public let names: [String]
-    /// How often each word is on screen, lowercase. A heard word the screen shows about as often
-    /// as the word that would replace it was likely meant.
+    // ADR 0008 D71
     let seen: [String: Int]
 
     /// No words, as for a take whose screen could not be read.
@@ -39,14 +38,12 @@ public struct ScreenWords: Sendable, Equatable {
     public init(text: String) {
         var seen: [String: Int] = [:]
         var counts: [String: Int] = [:]
-        /// How each word is spelled on screen, the first spelling kept.
         var spelled: [String: String] = [:]
-        /// How each word is spelled where it stands as a name, inside a sentence with a capital.
+        // ADR 0008 D72
         var named: [String: String] = [:]
         var asName: [String: Int] = [:]
         var asWord: [String: Int] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
-            // Whether the word before, in the same sentence, is in lowercase.
             var afterLowercase = false
             for token in TextToken.tokenize(line) {
                 guard token.isWord else {
@@ -92,16 +89,12 @@ public struct ScreenWords: Sendable, Equatable {
     /// Whether the screen gave nothing to write.
     public var isEmpty: Bool { names.isEmpty }
 
-    /// Whether a common word stands as a name: written as one at least twice, and more often
-    /// than as an ordinary word. A chat thread writes names in lowercase now and then ("corrected
-    /// cloud to claude", 2026-11-03, kept Claude off the list), while a word that is both ("ask
-    /// Mark, then mark it done") is written both ways about as often.
+    // ADR 0008 D73
     static func standsAsName(asName: Int, asWord: Int) -> Bool {
         asName >= nameUses && asName > asWord
     }
 
-    /// Whether `word`, lowercase, is a common word with an ending the list lacks, as "merges",
-    /// "rebuilds" or "verdicts" are: ordinary English, however rare the form.
+    // ADR 0008 D74
     static func isInflected(_ word: String) -> Bool {
         ["s", "es", "ed", "ing", "er", "ly"].contains { ending in
             word.hasSuffix(ending) && word.count - ending.count >= 3
@@ -109,7 +102,6 @@ public struct ScreenWords: Sendable, Equatable {
         }
     }
 
-    /// `word` without a possessive "'s", so "Claude's" counts as "Claude".
     private static func withoutPossessive(_ word: Substring) -> Substring {
         guard word.count > 3, word.lowercased().hasSuffix("'s") else { return word }
         return word.dropLast(2)

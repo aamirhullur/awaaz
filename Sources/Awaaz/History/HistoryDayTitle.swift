@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// The Takes page header's title: the shown day with the previous and next day arrows beside
-/// it, next disabled at today, in the header's title font. An arrow moves the day with the day
-/// change motion; the title crossfades.
 struct HistoryDayTitle: View {
     let model: HistoryModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // The leading arrow hangs into the margin, so the day lines up with the other titles.
+        // ADR 0011 D127
         HStack(spacing: Brand.Spacing.xxs) {
             arrow("Previous day", Brand.Symbol.previousDay, enabled: true) {
                 showDay(offsetBy: -1)
@@ -26,7 +23,6 @@ struct HistoryDayTitle: View {
         .padding(.leading, -Brand.Window.dayArrowSize)
     }
 
-    /// How far a long day name shrinks in a narrow window before it truncates.
     private static let narrowestScale: CGFloat = 0.7
 
     private func showDay(offsetBy days: Int) {

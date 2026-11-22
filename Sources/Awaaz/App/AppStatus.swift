@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// What the menu bar icon says about the app right now.
 enum AppStatus: Equatable {
     case idle
     case listening
@@ -9,8 +8,7 @@ enum AppStatus: Equatable {
     case attention
     case error
 
-    /// Missing permissions first, then a take in flight or its error, then Pause Listening: a
-    /// take already listening or writing when the pause comes in still shows as one.
+    // ADR 0010 D22
     init(permissionsMissing: Bool, activity: TakeCoordinator.Activity, isPaused: Bool) {
         if permissionsMissing {
             self = .attention
@@ -24,7 +22,6 @@ enum AppStatus: Equatable {
         }
     }
 
-    /// The menu bar label: a template resource for the working states, an SF Symbol otherwise.
     var image: Image {
         switch self {
         case .idle: Image(nsImage: MenuBarIcon.idle)
@@ -36,8 +33,6 @@ enum AppStatus: Equatable {
         }
     }
 
-    /// The name behind `image`: a template resource in the bundle, or an SF Symbol for
-    /// attention and error.
     var imageName: String {
         switch self {
         case .idle: Brand.Symbol.menuBarIdle
@@ -49,7 +44,6 @@ enum AppStatus: Equatable {
         }
     }
 
-    /// VoiceOver label for the menu bar extra.
     var accessibilityLabel: String {
         switch self {
         case .idle: "awaaz, idle"
@@ -61,7 +55,6 @@ enum AppStatus: Equatable {
         }
     }
 
-    /// One-line status shown at the top of the menu until the menu gains its own strings.
     var label: String {
         switch self {
         case .idle: "Idle"

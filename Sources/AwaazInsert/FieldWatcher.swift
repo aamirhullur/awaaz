@@ -10,7 +10,6 @@ import os
 /// Calls from the app only queue a command and return. A watch per paste: a message dictated in
 /// several takes has one for each take in its element, and they end together when it is sent.
 public final class FieldWatcher: OwnWriteObserving, Sendable {
-    /// What the app asks of the watcher thread.
     private enum Command: Sendable {
         case watch(Receipt, take: UUID, at: Double)
         case takeWillStart
@@ -25,7 +24,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         var stopped = false
     }
 
-    /// The parts that live on the watcher thread.
+    // ADR 0005 D99
     private final class Worker {
         let engine: FieldWatchEngine
         var timer: CFRunLoopTimer?
@@ -37,7 +36,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
             self.interval = interval
         }
 
-        /// Runs the poll only while something is read back or watched.
+        // ADR 0005 D100
         func reschedule() {
             guard let timer else { return }
             if engine.isIdle {
@@ -50,13 +49,12 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         }
     }
 
-    /// The worker, set and read only on the watcher thread, which is what makes the unchecked
-    /// conformance sound.
+    // ADR 0005 D101
     private final class Confined: @unchecked Sendable {
         var worker: Worker?
     }
 
-    /// How often the watcher polls apps that send no notifications.
+    // ADR 0005 D102
     static let pollInterval = 0.25
 
     private let inbox = Mutex(Inbox())
@@ -77,7 +75,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         observeWorkspace()
     }
 
-    /// A watcher over the given seams; `system` is called once, on the watcher thread.
+    // ADR 0005 D103
     init(
         system: @escaping @Sendable () -> any FieldWatchSystem, clock: any InputClock,
         interval: Double, onResult: @escaping @MainActor @Sendable (FieldWatchResult) -> Void
@@ -180,7 +178,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         Log.watch.debug("field watcher thread finished")
     }
 
-    /// Runs every queued command, on the watcher thread.
+    // ADR 0005 D104
     private func drain() {
         let commands = inbox.withLock { inbox in
             defer { inbox.commands.removeAll() }
@@ -204,8 +202,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         worker.reschedule()
     }
 
-    /// Ends watches without a result when the Mac sleeps, its screens sleep or lock, the session
-    /// switches to another user, or the watched app quits.
+    // ADR 0005 D105
     private func observeWorkspace() {
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.withLock { observers in

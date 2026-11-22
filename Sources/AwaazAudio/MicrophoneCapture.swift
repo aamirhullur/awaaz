@@ -2,14 +2,14 @@ import AVFoundation
 import Synchronization
 import os
 
-/// One microphone a take reads: a HAL device in the app, scripted sources in tests.
+// ADR 0003 D70
 protocol CaptureSource: Sendable {
-    /// Starts delivering buffers to `sink`; `ended` is told once if the source stops on its own.
+    // ADR 0003 D71
     func start(
         into sink: @escaping @Sendable (CapturedBuffer) -> Void,
         ended: @escaping @Sendable (DeviceInput.Ending) -> Void
     ) throws(CaptureError)
-    /// Stops, once every buffer captured has reached the sink.
+    // ADR 0003 D72
     func stop()
 }
 
@@ -33,37 +33,34 @@ extension DeviceInput: CaptureSource {}
 /// soon as the headset delivers audio (`BridgeHandover`). The bridge starts first and `start`
 /// returns once it runs; the headset starts after it in the background.
 public final class MicrophoneCapture: AudioCapturing {
-    /// Opens a device for capture; the app's opens the HAL device, tests script their own.
     typealias Opener = @Sendable (AudioDevice) throws(CaptureError) -> any CaptureSource
 
-    // Handed between threads only through the mutex below, which is what makes the unchecked
-    // conformance sound: the signpost state is not Sendable.
+    // ADR 0003 D73
     private struct Take: @unchecked Sendable {
         let id: UUID
         let device: AudioDevice
         let stream: CaptureStream
-        /// The take's microphone; nil for a bridged take until the headset has started.
+        // ADR 0003 D74
         var microphone: (any CaptureSource)?
-        /// The Mac's microphone carrying the start of a Bluetooth take, until it hands over.
+        // ADR 0003 D75
         var bridge: (any CaptureSource)?
-        /// Whether a bridge started for the take, which stays true once it has handed over.
+        // ADR 0003 D76
         let isBridged: Bool
-        /// Whether the ready microphone carries the take, which then outlives it.
+        // ADR 0003 D77
         let isReady: Bool
         let interval: OSSignpostIntervalState
     }
 
-    /// The microphone kept open between takes and what it heard last.
+    // ADR 0003 D78
     private struct Ready: @unchecked Sendable {
         let device: AudioDevice
         let source: any CaptureSource
-        /// The last `ringSeconds` heard, oldest first, while no take is on it.
+        // ADR 0003 D79
         var ring: [CapturedBuffer] = []
-        /// The take it feeds, if any.
         var feeding: CaptureStream?
-        /// What arrived while the take's pre-roll went in, sent after it; nil once it is in.
+        // ADR 0003 D80
         var backlog: [CapturedBuffer]?
-        /// Where the last buffer heard ends, in host time.
+        // ADR 0003 D81
         var heardThrough: UInt64 = 0
     }
 
@@ -84,9 +81,7 @@ public final class MicrophoneCapture: AudioCapturing {
     private let bridgeDevice: @Sendable (AudioDevice) -> AudioDevice?
     private let authorization: @Sendable () -> AVAuthorizationStatus
     private let tail: @Sendable (AudioDevice) -> ReleaseTail
-    /// What a stop waits out its tail on, and the host time a press, a stop and the ready
-    /// microphone's staleness are read at: real time but in tests, where a loaded machine running
-    /// the test slowly would otherwise pass a deadline or find the ready microphone stale.
+    // ADR 0013 D100
     private let clock: any Clock<Duration>
     private let hostTime: @Sendable () -> UInt64
 
@@ -113,36 +108,25 @@ public final class MicrophoneCapture: AudioCapturing {
         self.hostTime = hostTime
     }
 
-    /// How long a take keeps listening past its stop. A release lands as the last word ends,
-    /// often on its last sound, so a take hears on until the voice has been quiet a moment
-    /// (`ReleaseTail`). A Bluetooth headset keeps a fixed tail: its call profile reports 10 ms
-    /// of input latency (AirPods) but delivers far later, so its stamps run late and its quiet
-    /// cannot be placed against the release. Takes cut at the release lost their last word's
-    /// end on every short take on AirPods (2026-10-01: "Merge it" heard as "More", "Merger",
-    /// "Marge").
+    // ADR 0003 D82
     static func tail(for device: AudioDevice) -> ReleaseTail {
         device.transport == .bluetooth ? .fixed(.milliseconds(450)) : Self.untilQuiet
     }
 
-    /// The tail on every microphone but a Bluetooth headset. Its maximum keeps a take that
-    /// talks through the release no slower than the fixed 200 ms tail and the 100 ms buffer
-    /// it waited out were.
+    // ADR 0003 D83
     static let untilQuiet = ReleaseTail(
         minimum: .milliseconds(80), quiet: .milliseconds(100), maximum: .milliseconds(300),
         settled: .milliseconds(300))
 
-    /// How much longer than its tail a stop waits for audio that stopped coming.
+    // ADR 0003 D84
     static let tailGrace: Duration = .milliseconds(300)
 
-    /// How much of the audio before its key went down a take on the ready microphone hears.
+    // ADR 0003 D85
     static let preRoll: Duration = .milliseconds(450)
-    /// How much the ready microphone keeps between takes.
     static let ringSeconds = 1.0
-    /// A ready microphone silent this long has stopped, as after a sleep: a take opens it anew.
     static let readyStale: Duration = .milliseconds(300)
 
-    /// Buffers a take's stream holds for a consumer that has not caught up, as the live
-    /// recognizer still finishing the take before: 6.4 s of audio.
+    // ADR 0003 D86
     static let streamCapacity = Int((6.4 / ChunkAssembler.bufferSeconds).rounded())
 
     public var failure: CaptureError? {
@@ -172,8 +156,7 @@ public final class MicrophoneCapture: AudioCapturing {
             device: device, from: hostTime() - Self.ticks(since), preRoll: preRoll)
     }
 
-    /// Starts a take whose key went down at host time `pressed`, with the ready microphone's
-    /// audio from before it when `preRoll`.
+    // ADR 0003 D87
     func start(
         device: AudioDevice?, from pressed: UInt64, preRoll: Bool = true
     ) async throws -> AsyncStream<CapturedBuffer> {
@@ -261,8 +244,7 @@ public final class MicrophoneCapture: AudioCapturing {
             [weak self] in
             self?.retireBridge(of: id)
         }
-        // The bridge starts first: the Mac's microphone delivers within about 50 ms while the
-        // headset is still switching profiles.
+        // ADR 0003 D88
         let bridge = bridgeDevice.flatMap { startBridge(on: $0, into: output) }
         var microphone: (any CaptureSource)?
         if bridge == nil {
@@ -273,11 +255,7 @@ public final class MicrophoneCapture: AudioCapturing {
                 throw error
             }
         }
-        // A consumer that goes away ends the take, but never inside this handler: a cancel runs
-        // it holding the cancelled task's status lock, and stopping waits for the input thread's
-        // last buffer, whose yield resumes that task and needs the same lock. Awaaz Dev hung on
-        // it for good on 2026-10-02 when a failed locked take was cancelled mid-capture. The
-        // id keeps a late end from stopping a take that started since.
+        // ADR 0003 D89
         continuation.onTermination = { [weak self] _ in
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 self?.end(with: nil, take: id)
@@ -288,8 +266,6 @@ public final class MicrophoneCapture: AudioCapturing {
             isBridged: bridge != nil, isReady: false, interval: Log.takes.beginInterval("capture"))
         return (take, stream)
     }
-
-    // MARK: The ready microphone
 
     /// Keeps `device` open between takes, so the next take on it begins before its press; nil,
     /// a Bluetooth headset, or a missing grant closes the one kept open. A no-op while a take
@@ -328,7 +304,6 @@ public final class MicrophoneCapture: AudioCapturing {
         }
     }
 
-    /// Stops the ready microphone, if any.
     private func closeReady() {
         guard
             let old = ready.withLock({ ready -> Ready? in
@@ -340,11 +315,7 @@ public final class MicrophoneCapture: AudioCapturing {
         Log.audio.info("ready microphone closed")
     }
 
-    /// A take on the ready microphone, when it is open on `device` and still hearing: it feeds the
-    /// take from now on, starting with the ring's audio from `preRoll` before `pressed` (from
-    /// `pressed` itself without `preRoll`, when other audio was muted at the press). Nil
-    /// otherwise, closing a ready microphone that went quiet or is on another device, so the
-    /// take opens its own.
+    // ADR 0003 D90
     private func readyTake(
         on device: AudioDevice, from pressed: UInt64, preRoll: Bool = true, id: UUID,
         into continuation: AsyncStream<CapturedBuffer>.Continuation
@@ -375,9 +346,7 @@ public final class MicrophoneCapture: AudioCapturing {
             isBridged: false, isReady: true, interval: Log.takes.beginInterval("capture"))
     }
 
-    /// Sends the take what the ready microphone held for it, then lets its audio go straight
-    /// in. The input thread queues behind the backlog meanwhile, so the order holds without the
-    /// stream being fed under the lock.
+    // ADR 0003 D91
     private func drainBacklog(into stream: CaptureStream) {
         var sent = 0
         while true {
@@ -398,7 +367,7 @@ public final class MicrophoneCapture: AudioCapturing {
         Log.audio.info("ready microphone sent \(sent) buffers from before the take")
     }
 
-    /// One buffer from the ready microphone: into its take, behind the backlog, or the ring.
+    // ADR 0003 D92
     private func readyHeard(_ buffer: CapturedBuffer) {
         let target = ready.withLock { ready -> CaptureStream? in
             guard var current = ready else { return nil }
@@ -419,8 +388,7 @@ public final class MicrophoneCapture: AudioCapturing {
         target?.receive(buffer, from: .microphone)
     }
 
-    /// The ready microphone stopped on its own: a take on it ends as one on its own microphone
-    /// would, and a new rate opens it again once no take runs.
+    // ADR 0003 D93
     private func readyEnded(_ ending: DeviceInput.Ending) {
         let gone = ready.withLock { ready -> Ready? in
             defer { ready = nil }
@@ -473,8 +441,7 @@ public final class MicrophoneCapture: AudioCapturing {
         return source
     }
 
-    /// Starts the Mac's microphone for a Bluetooth take, or nil when it fails, in which case
-    /// the take runs on the headset alone.
+    // ADR 0003 D94
     private func startBridge(
         on device: AudioDevice, into output: CaptureStream
     ) -> (any CaptureSource)? {
@@ -491,8 +458,7 @@ public final class MicrophoneCapture: AudioCapturing {
         }
     }
 
-    /// Starts the headset of a bridged take and hands it to the take, or stops it again if the
-    /// take ended meanwhile. A headset that fails to start leaves the take on the bridge.
+    // ADR 0003 D95
     private func startHeadset(of take: Take) {
         let microphone: any CaptureSource
         do {
@@ -504,9 +470,7 @@ public final class MicrophoneCapture: AudioCapturing {
         _ = adopt(microphone, into: take.id)
     }
 
-    /// The device left or changed rate mid-take. A new rate is read by a new input on the same
-    /// device, which `CaptureStream` converts like the old one; a device that is gone ends the
-    /// take.
+    // ADR 0003 D96
     private func microphoneEnded(on device: AudioDevice, ending: DeviceInput.Ending) {
         guard ending == .formatChanged else {
             Log.audio.error("the microphone went away mid-take")
@@ -536,8 +500,7 @@ public final class MicrophoneCapture: AudioCapturing {
         }
     }
 
-    /// Hands a microphone started in the background to its take, or stops it when that take is
-    /// over; returns whether the take took it.
+    // ADR 0003 D97
     private func adopt(_ microphone: any CaptureSource, into id: UUID) -> Bool {
         let adopted = state.withLock { state -> Bool in
             guard case .running(var take) = state.phase, take.id == id else { return false }
@@ -551,9 +514,7 @@ public final class MicrophoneCapture: AudioCapturing {
         return adopted
     }
 
-    /// Stops the bridge once the headset carries the take, if the take is still running; its
-    /// end stops it otherwise. The stop runs outside the lock, since it waits for the bridge's
-    /// last buffer.
+    // ADR 0003 D98
     private func retireBridge(of id: UUID) {
         let bridge = state.withLock { state -> (any CaptureSource)? in
             guard case .running(var take) = state.phase, take.id == id else { return nil }
@@ -568,8 +529,6 @@ public final class MicrophoneCapture: AudioCapturing {
         Log.audio.notice("bridge handed over")
     }
 
-    /// Ends the running take, or only the take `id` when one is given, and returns what it ran
-    /// on; nil when no such take is running.
     @discardableResult
     private func end(with failure: CaptureError?, take id: UUID? = nil) -> CaptureSummary? {
         let take = state.withLock { state -> Take? in
@@ -582,7 +541,7 @@ public final class MicrophoneCapture: AudioCapturing {
         }
         guard let take else { return nil }
         if take.isReady {
-            // The ready microphone stays open: its audio goes back to the ring.
+            // ADR 0003 D99
             ready.withLock { ready in
                 guard ready?.feeding === take.stream else { return }
                 ready?.feeding = nil

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A Today section's heading: its title in small capitals, and a link to the page that holds
-/// the rest at the trailing end.
 struct TodaySectionLabel: View {
     let title: String
     var link: String?

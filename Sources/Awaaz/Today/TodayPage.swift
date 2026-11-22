@@ -3,25 +3,15 @@ import AwaazCore
 import AwaazStore
 import SwiftUI
 
-/// The window's home page: the day in one sentence ending in a caret, the day as one trace with
-/// every take its own burst, a line of plain numbers, the day's takes beside the words learned
-/// today, and a quiet week. Amber is what was said, blue what awaaz wrote.
-///
-/// Reads the history and the dictionary from `AppState` in the environment. Opening a take or
-/// the Dictionary calls `openTake` and `openDictionary`; left out, they move `AppState.page` and
-/// select the take in the Takes list.
+// ADR 0011 D298
 struct TodayPage: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Opens a take on the Takes page, or the page alone for nil: All takes.
     private let openTake: ((HistoryRow.ID?) -> Void)?
-    /// Opens the Dictionary page.
     private let openDictionary: (() -> Void)?
-    /// The take a burst or a row picked; its row is washed and its burst drawn in accent.
     @State private var highlighted: HistoryRow.ID?
     @State private var isTwoColumns = true
 
-    /// A Today page; the closures replace the default navigation through `AppState.page`.
     init(
         openTake: ((HistoryRow.ID?) -> Void)? = nil, openDictionary: (() -> Void)? = nil
     ) {
@@ -30,7 +20,7 @@ struct TodayPage: View {
     }
 
     var body: some View {
-        // Once a minute, so the now caret moves and the page rolls over at midnight.
+        // ADR 0011 D299
         TimelineView(.everyMinute) { timeline in
             let now = AppClock.now(or: timeline.date)
             content(
@@ -82,7 +72,7 @@ struct TodayPage: View {
     }
 
     private func takes(_ summary: TodaySummary) -> some View {
-        // Every take of the day, newest first; lazy, so a long day builds only the rows in view.
+        // ADR 0011 D300
         LazyVStack(alignment: .leading, spacing: 0) {
             TodaySectionLabel(title: "Takes", link: "All takes") { open(nil) }
             if summary.isEmpty {
@@ -122,8 +112,6 @@ struct TodayPage: View {
         }
     }
 
-    /// A burst's click: picks its take, or lets it go when it was already picked, and brings
-    /// its row into view.
     private func highlight(_ id: HistoryRow.ID, proxy: ScrollViewProxy) {
         highlighted = highlighted == id ? nil : id
         guard let highlighted else { return }
@@ -134,7 +122,7 @@ struct TodayPage: View {
         }
     }
 
-    /// Shows a take on the Takes page, every filter off so it is in the list.
+    // ADR 0011 D301
     private func open(_ id: HistoryRow.ID?) {
         if let openTake {
             openTake(id)

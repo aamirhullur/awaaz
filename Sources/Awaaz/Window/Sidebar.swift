@@ -1,15 +1,9 @@
 import SwiftUI
 
-/// The window's sidebar: the wordmark, Today, Takes, Dictionary and Apps at the top, Privacy and
-/// Settings at the bottom, and the mini pill under them. Two lists share the page as their
-/// selection, so arrow keys move through each group and VoiceOver reads them as lists, and
-/// each row draws its own wash, the mock's, in place of the system's highlight.
-/// Today carries the count of today's takes that did not land; the row is the way in, and
-/// Today lists those takes with Paste again on them.
+// ADR 0011 D324
 struct Sidebar: View {
     @Environment(AppState.self) private var appState
 
-    /// The row under the pointer, washed.
     @State private var hovered: Page?
 
     var body: some View {
@@ -25,8 +19,7 @@ struct Sidebar: View {
         .padding(Brand.Sidebar.padding)
     }
 
-    /// A List for its selection, arrow keys and accessibility, drawn as the mock's rows: no
-    /// highlight of its own, each row washing itself.
+    // ADR 0011 D325
     private func list(_ pages: [Page]) -> some View {
         List(selection: selection(in: pages)) {
             ForEach(pages) { page in
@@ -87,15 +80,12 @@ struct Sidebar: View {
             }
         }
         .accessibilityElement(children: .combine)
-        // The row reads as its page; the count of takes that did not land is its value.
         .accessibilityValue(
             badge.map { $0 == 1 ? "1 take did not land" : "\($0) takes did not land" } ?? ""
         )
         .accessibilityIdentifier("sidebar." + item.rawValue)
     }
 
-    /// A group's selection: the page in front when it is one of the group's, set by a click or
-    /// the arrow keys.
     private func selection(in pages: [Page]) -> Binding<Page?> {
         Binding(
             get: { Page.selection(in: pages, page: appState.page) },

@@ -29,15 +29,14 @@ public struct ModelArchive: Equatable, Sendable {
         "\(name)-\(sha256.prefix(Self.digestPrefix))"
     }
 
-    /// The download in progress, kept across launches so a quit resumes where it stopped.
+    // ADR 0014 D15
     var partName: String {
         "\(folderName).aar.part"
     }
 
     static let digestPrefix = 12
 
-    /// Whether `entry`, a name in the models folder, is this model's under another pin, or a
-    /// part or staging folder left by one: the model's name, a hyphen, then a digest prefix.
+    // ADR 0014 D16
     func isRetired(_ entry: String) -> Bool {
         guard entry.hasPrefix(name + "-"), entry != folderName, entry != partName else {
             return false

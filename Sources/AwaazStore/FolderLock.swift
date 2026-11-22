@@ -44,7 +44,6 @@ public enum FolderLock {
         return changed
     }
 
-    /// Sets one folder's or file's mode. Returns whether it changed.
     private static func lock(_ path: String) -> Bool {
         var info = stat()
         guard lstat(path, &info) == 0 else {
