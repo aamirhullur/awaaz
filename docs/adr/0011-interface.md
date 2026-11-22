@@ -1458,12 +1458,6 @@ Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.announce)
 
 Says a state change to VoiceOver; the panel never takes focus. Tests listen in.
 
-### D243. Writer timeout replaces text with shaped transcript
-
-Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.replaceText(with:))
-
-Replaces the text through the settle: the shaped transcript after a writer timeout.
-
 ### D244. Notice tap returns whether it handled it
 
 Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.tapNotice(at:))

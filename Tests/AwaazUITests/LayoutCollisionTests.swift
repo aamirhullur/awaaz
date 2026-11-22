@@ -43,7 +43,6 @@ extension OffscreenUI {
             },
             card("leftOnClipboard") { $0.phase = .leftOnClipboard },
             card("clipboardFallback") { $0.phase = .clipboardFallback },
-            card("writerTimedOut") { $0.phase = .writerTimedOut },
             card("password field") { $0.phase = .error(PreviewPhase.passwordFieldCaption) },
             pill("armed") { $0.phase = .armed },
             pill("listening") { $0.phase = .listening },

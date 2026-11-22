@@ -54,22 +54,10 @@ nonisolated enum Replay {
                     screen: screenFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                         .map(ScreenWords.init(text:)) ?? ScreenWords()
                 ).correct(raw) : raw
-            let shaped = Shaper(
+            let final = Shaper(
                 replacements: vocabulary.replacements, snippets: vocabulary.snippets
             )
             .shape(heard, mode: .dictate)
-            let context = TakeContext(
-                appBundleID: target.bundleID, appName: target.name,
-                windowTitle: file.lastPathComponent, startedAt: startedAt)
-            let profile = AppProfileResolver(profiles: AppProfile.defaults)
-                .profile(for: target.bundleID)
-            let request = WriteRequest(
-                shaped: shaped, mode: .dictate, profile: profile, context: context,
-                vocabulary: vocabulary.words)
-            var final = ""
-            for try await token in PassthroughWriter().write(request) {
-                final += token
-            }
             print(final)
             let record = TakeRecord(
                 id: id, startedAt: startedAt, durationMs: Int((audio.duration * 1000).rounded()),

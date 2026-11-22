@@ -98,7 +98,6 @@ final class TakeCoordinator {
         // ADR 0006 D6
         var screenRead: Task<Void, Never>?
         let isLocked: Bool
-        let clipboardMark: Int
         let audioURL: URL?
         let interval: OSSignpostIntervalState
         let pressedAt: ContinuousClock.Instant
@@ -115,9 +114,6 @@ final class TakeCoordinator {
         var recognitionTask: Task<Void, Never>?
         var words: [String] = []
         var shaped: ShapedText?
-        var writerTask: Task<Void, Never>?
-        var writerTimeout: Task<Void, Never>?
-        var writerTimedOut = false
         var lockLimit: Task<Void, Never>?
         var delivery = Delivery.pasted
         // ADR 0001 D18
@@ -137,9 +133,8 @@ final class TakeCoordinator {
         var deadline: Task<Void, Never>?
     }
 
-    static let writerBudget: Duration = .seconds(20)
     // ADR 0001 D22
-    static let stuckAfter: Duration = liveLimit + writerBudget + .seconds(10)
+    static let stuckAfter: Duration = liveLimit + .seconds(30)
     static let lockLimit: Duration = .seconds(10 * 60)
 
     enum LockStart: Equatable {
@@ -248,7 +243,6 @@ final class TakeCoordinator {
     @ObservationIgnored private let focus: any FocusReading
     @ObservationIgnored private let context: ContextCapture
     @ObservationIgnored private let windowReader: any AccessibilityReading
-    @ObservationIgnored private let clipboard: ClipboardWatcher
     @ObservationIgnored private let paster: Paster
     @ObservationIgnored private let undoer: Undoer
     @ObservationIgnored private let focusReturn: any FocusReturning
@@ -262,7 +256,6 @@ final class TakeCoordinator {
     @ObservationIgnored private let outline: any CarryOutlining
     @ObservationIgnored private var carried: (text: String, takes: [UUID])?
     @ObservationIgnored let learning: FixLearning
-    @ObservationIgnored private let writer = PassthroughWriter()
     @ObservationIgnored private var errorReset: Task<Void, Never>?
     @ObservationIgnored private let logger = Logger.app
 
@@ -303,7 +296,6 @@ final class TakeCoordinator {
         let focus = parts.focus
         self.focus = focus
         let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)
-        self.clipboard = clipboard
         context = ContextCapture(
             focus: { focus.snapshot() }, reader: parts.accessibility, clipboard: clipboard)
         windowReader = parts.accessibility
@@ -683,7 +675,7 @@ final class TakeCoordinator {
             return nil
         case .idle, .failed:
             if let currentID { cancelSession(take: currentID) }
-        case .finalizing, .shaping, .writing, .inserting, .storing:
+        case .finalizing, .shaping, .inserting, .storing:
             logger.info(
                 "take \(self.currentID?.uuidString ?? "", privacy: .public) finishes in the background"
             )
@@ -691,7 +683,6 @@ final class TakeCoordinator {
         // ADR 0009 D73
         learning.takeWillStart()
         preview.autoHides = true
-        let mark = clipboard.mark()
         let captured = context.snapshot(clipboardSince: nil)
         let mode = Self.mode(for: captured, rawShortcutHeld: rawShortcutHeld())
         let id = UUID()
@@ -705,7 +696,7 @@ final class TakeCoordinator {
                 ? DictionaryMatcher(
                     words: vocabulary.vocabulary.words,
                     replacements: learning.matcherReplacements(vocabulary.vocabulary)) : nil,
-            isLocked: locked, clipboardMark: mark,
+            isLocked: locked,
             audioURL: store.map {
                 StoreOpener.scratchDirectory(in: $0.directory).appending(
                     path: "\(id.uuidString).m4a")
@@ -777,7 +768,6 @@ final class TakeCoordinator {
         case .recording: "recording"
         case .finalizing: "finalizing"
         case .shaping: "shaping"
-        case .writing: "writing"
         case .inserting: "inserting"
         case .storing: "storing"
         case .failed(let failure): "failed (\(failure))"
@@ -793,8 +783,6 @@ final class TakeCoordinator {
         case .transcript: "transcript"
         case .transcriptFinished(let text): "transcript finished, \(text.count) characters"
         case .shaped(let text): "shaped, \(text.count) characters"
-        case .writerToken: "writer token"
-        case .writerFinished(let text): "writer finished, \(text.count) characters"
         case .inserted(let receipt): receipt == nil ? "inserted" : "inserted with a receipt"
         case .stored: "stored"
         case .failed(let failure): "failed (\(failure))"
@@ -803,7 +791,7 @@ final class TakeCoordinator {
 
     private static func streams(_ event: TakeEvent) -> Bool {
         switch event {
-        case .transcript, .writerToken: true
+        case .transcript: true
         default: false
         }
     }
@@ -885,18 +873,8 @@ final class TakeCoordinator {
             preview.setTranscript(committed: transcript, volatile: "")
             preview.phase = .finalizing
             activity = .writing
-        case .writing(_, _, _, let partial):
-            // ADR 0001 D41
-            if case .writerToken = event {
-                preview.write(partial, isFinal: false)
-            }
-            preview.phase = .writing
-            activity = .writing
         case .inserting(_, let mode, let inserted):
-            if case .failed(.writerTimedOut) = event {
-                if let currentID { sessions[currentID]?.writerTimedOut = true }
-                preview.replaceText(with: inserted)
-            } else if mode == .raw {
+            if mode == .raw {
                 preview.setTranscript(committed: inserted, volatile: "")
             } else {
                 preview.write(inserted, isFinal: true)
@@ -904,8 +882,7 @@ final class TakeCoordinator {
             preview.phase = .writing
             activity = .writing
         case .storing:
-            preview.phase = .delivered(
-                session?.delivery ?? .pasted, writerTimedOut: session?.writerTimedOut == true)
+            preview.phase = .delivered(session?.delivery ?? .pasted)
             activity = .writing
         case .failed:
             break
@@ -939,8 +916,6 @@ final class TakeCoordinator {
                 await finishRecognition(take: id)
             case .shape(let transcript, let mode):
                 await shape(transcript, mode: mode, take: id)
-            case .write(let shaped, let context, let mode):
-                startWriting(shaped: shaped, context: context, mode: mode, take: id)
             case .insert(let text, let context):
                 await insert(text, context: context, take: id)
             case .store(let text, let raw, let context, let receipt):
@@ -1264,48 +1239,6 @@ final class TakeCoordinator {
             logger.notice(
                 "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
             )
-        }
-    }
-
-    private func startWriting(shaped: String, context: TakeContext, mode: TakeMode, take id: UUID) {
-        guard let session = sessions[id] else { return }
-        var context = context
-        // ADR 0006 D10
-        if context.focus?.isSecure != true {
-            context.clipboard = clipboard.changed(since: session.clipboardMark)
-        }
-        let request = WriteRequest(
-            shaped: shaped, mode: mode,
-            profile: profiles.resolver.profile(for: context.appBundleID),
-            context: context, vocabulary: vocabulary.vocabulary.words)
-        let interval = Signposts.takes.beginInterval("writing")
-        sessions[id]?.writerTimeout = Task { [logger, clock] in
-            try? await clock.sleep(for: Self.writerBudget)
-            guard !Task.isCancelled else { return }
-            logger.error(
-                "take \(id, privacy: .public) writer timed out after \(Self.writerBudget)")
-            sessions[id]?.writerTask?.cancel()
-            Signposts.takes.endInterval("writing", interval)
-            handle(.failed(.writerTimedOut), take: id)
-        }
-        sessions[id]?.writerTask = Task { [writer, logger] in
-            var text = ""
-            do {
-                for try await token in writer.write(request) {
-                    text += token
-                    handle(.writerToken(token), take: id)
-                }
-                sessions[id]?.writerTimeout?.cancel()
-                Signposts.takes.endInterval("writing", interval)
-                handle(.writerFinished(text), take: id)
-            } catch is CancellationError {
-                return
-            } catch {
-                logger.error("take \(id, privacy: .public) writer failed: \(error)")
-                sessions[id]?.writerTimeout?.cancel()
-                Signposts.takes.endInterval("writing", interval)
-                handle(.failed(.writerTimedOut), take: id)
-            }
         }
     }
 
@@ -1699,8 +1632,6 @@ final class TakeCoordinator {
             "take \(id, privacy: .public) cancelled while \(Self.name(of: session.machine.phase), privacy: .public)"
         )
         session.recognitionTask?.cancel()
-        session.writerTask?.cancel()
-        session.writerTimeout?.cancel()
         session.captureTask?.cancel()
         session.captureOpening?.cancel()
         session.lockLimit?.cancel()
@@ -1797,7 +1728,6 @@ final class TakeCoordinator {
         switch failure {
         case .captureFailed: "Microphone unavailable. Check the microphone in Settings."
         case .recognitionFailed: "Recognition failed. Try again."
-        case .writerTimedOut: "Inserted the raw transcript. The writer timed out."
         case .noEditableTarget: "No text field was focused."
         case .storeFailed: "Could not save the take."
         case .enginePreparing: "Preparing the English model. Try again in a moment."

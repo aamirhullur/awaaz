@@ -51,7 +51,7 @@ import Testing
         #expect(!TakeCoordinator.isStuck(releasedAt: nil, now: now))
         #expect(!TakeCoordinator.isStuck(releasedAt: now.addingTimeInterval(-limit + 1), now: now))
         #expect(TakeCoordinator.isStuck(releasedAt: now.addingTimeInterval(-limit - 1), now: now))
-        #expect(TakeCoordinator.stuckAfter > TakeCoordinator.writerBudget)
+        #expect(TakeCoordinator.stuckAfter > TakeCoordinator.liveLimit)
     }
 
     @Test(

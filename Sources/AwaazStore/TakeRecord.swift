@@ -9,7 +9,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     public var startedAt: Date
     /// Length of the recording in milliseconds.
     public var durationMs: Int
-    /// The transcript the writer received, before shaping and writing.
+    /// The transcript as heard, before shaping.
     public var rawText: String
     // ADR 0007 D89
     /// The live transcript when another pass replaced it; nil when the two agree.

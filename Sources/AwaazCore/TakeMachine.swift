@@ -10,7 +10,6 @@ public struct TakeMachine: Sendable, Equatable {
         self.vocabulary = vocabulary
     }
 
-    // ADR 0001 D66
     /// The text to show for the current phase, so the app never pattern matches phases to display it.
     public var previewText: (committed: String, volatile: String) {
         switch phase {
@@ -22,8 +21,6 @@ public struct TakeMachine: Sendable, Equatable {
             (committed, "")
         case .shaping(_, _, let transcript):
             (transcript, "")
-        case .writing(_, _, let shaped, let partial):
-            partial.isEmpty ? ("", shaped) : (partial, "")
         case .inserting(_, _, let text), .storing(_, _, let text, _):
             (text, "")
         }
@@ -38,9 +35,6 @@ public struct TakeMachine: Sendable, Equatable {
             phase = .idle
             raw = ""
             return [.cancelAll, .hidePreview]
-        case (.writing(let context, let mode, let shaped, _), .failed(.writerTimedOut)):
-            phase = .inserting(context, mode, text: shaped)
-            return [.insert(shaped, context)]
         case (_, .failed(let failure)):
             phase = .failed(failure)
             return [.cancelAll]
@@ -75,16 +69,6 @@ public struct TakeMachine: Sendable, Equatable {
                 raw = ""
                 return [.hidePreview]
             }
-            if mode == .raw {
-                phase = .inserting(context, mode, text: text)
-                return [.insert(text, context)]
-            }
-            phase = .writing(context, mode, shaped: text, partial: "")
-            return [.write(shaped: text, context, mode)]
-        case (.writing(let context, let mode, let shaped, let partial), .writerToken(let token)):
-            phase = .writing(context, mode, shaped: shaped, partial: partial + token)
-            return []
-        case (.writing(let context, let mode, _, _), .writerFinished(let text)):
             phase = .inserting(context, mode, text: text)
             return [.insert(text, context)]
         case (.inserting(let context, let mode, let text), .inserted(let receipt)):

@@ -8,7 +8,6 @@ enum PreviewDemo: String, CaseIterable {
     case writing
     case inserted
     case clipboard
-    case timeout
     case nothingHeard = "nothing-heard"
     case error
     case learned
@@ -71,9 +70,6 @@ enum PreviewDemo: String, CaseIterable {
         case .clipboard:
             model.setTranscript(committed: Self.written, volatile: "")
             model.phase = .clipboardFallback
-        case .timeout:
-            model.setTranscript(committed: Self.raw, volatile: "")
-            model.phase = .writerTimedOut
         case .nothingHeard:
             model.phase = .nothingHeard
         case .error:

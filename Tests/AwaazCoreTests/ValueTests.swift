@@ -10,7 +10,6 @@ import Testing
         arguments: [
             (TakeFailure.captureFailed("no device"), "Microphone capture failed: no device"),
             (.recognitionFailed("assets missing"), "Speech recognition failed: assets missing"),
-            (.writerTimedOut, "The writer timed out"),
             (.noEditableTarget, "No text field is focused"),
             (.storeFailed("disk full"), "Saving the take failed: disk full"),
             (.enginePreparing, "The English model is still being prepared"),

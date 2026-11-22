@@ -13,7 +13,6 @@ enum PreviewPhase: Equatable {
     case carryMissed
     case leftOnClipboard
     case clipboardFallback
-    case writerTimedOut
     case nothingHeard
     case undone
     case copied
@@ -39,14 +38,14 @@ enum PreviewPhase: Equatable {
         }
     }
 
-    static func delivered(_ delivery: Delivery, writerTimedOut: Bool) -> PreviewPhase {
+    static func delivered(_ delivery: Delivery) -> PreviewPhase {
         switch delivery {
         case .refused: .error(passwordFieldCaption)
         case .rejected: .error(notCopiedCaption)
         case .clipboard: .clipboardFallback
         case .carried: .carrying
-        case .landed(let landing): writerTimedOut ? .writerTimedOut : .landed(landing)
-        case .pasted: writerTimedOut ? .writerTimedOut : .inserted
+        case .landed(let landing): .landed(landing)
+        case .pasted: .inserted
         case .held: .inserted
         }
     }
@@ -62,7 +61,6 @@ enum PreviewPhase: Equatable {
         case .carryMissed: Self.carryMissedCaption
         case .leftOnClipboard: "Copied, paste with Cmd-V"
         case .clipboardFallback: "Copied to clipboard. No text field was focused."
-        case .writerTimedOut: "Inserted the raw transcript. The writer timed out."
         case .nothingHeard: "Nothing heard"
         case .undone: "Undone"
         case .copied: "Copied"
@@ -91,7 +89,7 @@ enum PreviewPhase: Equatable {
         case .idle, .armed, .listening: .trace(.live)
         case .finalizing, .writing: .trace(.draining)
         case .nothingHeard: .trace(.resting)
-        case .inserted, .landed, .writerTimedOut, .undone, .notice: .inserted
+        case .inserted, .landed, .undone, .notice: .inserted
         case .clipboardFallback, .copied, .leftOnClipboard: .clipboard
         case .carrying, .carryMissed: .countdown
         case .error: .error
@@ -106,7 +104,7 @@ enum PreviewPhase: Equatable {
         // ADR 0011 D273
         case .carrying: Self.carryDuration + .seconds(1)
         case .carryMissed: Self.carryMissedHold
-        case .clipboardFallback, .writerTimedOut, .leftOnClipboard: Brand.Timing.clipboardHold
+        case .clipboardFallback, .leftOnClipboard: Brand.Timing.clipboardHold
         case .nothingHeard: Brand.Timing.nothingHeardHold
         case .error: Brand.Timing.errorHold
         case .notice(let notice): notice.hold
@@ -121,7 +119,7 @@ enum PreviewPhase: Equatable {
         case .undone: "Undone"
         case .copied: "Copied"
         case .clipboardFallback: "Copied to clipboard"
-        case .landed, .carrying, .carryMissed, .leftOnClipboard, .writerTimedOut, .error:
+        case .landed, .carrying, .carryMissed, .leftOnClipboard, .error:
             caption(rawMode: false)
         case .notice(let notice): notice.announcement
         case .idle, .armed, .finalizing, .writing, .nothingHeard: nil

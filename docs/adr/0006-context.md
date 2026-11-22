@@ -60,12 +60,6 @@ Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.logScreenWord
 
 Logs what the screen words changed in the take, the text corrected without them and with them, so a wrong change can be traced: the text in Awaaz Dev, which logs field text for learning too, only how many words changed in Awaaz, which keeps what is said private.
 
-### D10. Clipboard context skipped beside secure fields
-
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startWriting)
-
-Text copied during the take is context the writer may need, unless it was copied beside a secure field.
-
 ### D11. Secure fields skip text and clipboard
 
 Where: `Sources/AwaazContext/ContextCapture.swift` (ContextCapture)

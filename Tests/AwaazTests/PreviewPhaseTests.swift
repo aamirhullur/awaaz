@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct PreviewPhaseTests {
     @Test func aRefusalEndsOnThePasswordFieldCaptionAsAnError() {
-        let phase = PreviewPhase.delivered(.refused, writerTimedOut: false)
+        let phase = PreviewPhase.delivered(.refused)
         #expect(phase == .error("Not inserted. The focused field is a password field."))
         #expect(phase.caption(rawMode: false) == PreviewPhase.passwordFieldCaption)
         #expect(phase.caption(rawMode: true) == PreviewPhase.passwordFieldCaption)
@@ -14,23 +14,12 @@ import Testing
         #expect(phase.announcement == PreviewPhase.passwordFieldCaption)
     }
 
-    @Test(arguments: [false, true])
-    func aRefusalIgnoresTheWriterTimeout(writerTimedOut: Bool) {
-        #expect(
-            PreviewPhase.delivered(.refused, writerTimedOut: writerTimedOut)
-                == .error(PreviewPhase.passwordFieldCaption))
+    @Test func aClipboardDeliveryEndsOnTheClipboardFallback() {
+        #expect(PreviewPhase.delivered(.clipboard) == .clipboardFallback)
     }
 
-    @Test(arguments: [false, true])
-    func theClipboardFallbackWinsOverTheWriterTimeout(writerTimedOut: Bool) {
-        #expect(
-            PreviewPhase.delivered(.clipboard, writerTimedOut: writerTimedOut)
-                == .clipboardFallback)
-    }
-
-    @Test func aPasteEndsInsertedOrOnTheTimeoutCaption() {
-        #expect(PreviewPhase.delivered(.pasted, writerTimedOut: false) == .inserted)
-        #expect(PreviewPhase.delivered(.pasted, writerTimedOut: true) == .writerTimedOut)
+    @Test func aPasteEndsInserted() {
+        #expect(PreviewPhase.delivered(.pasted) == .inserted)
     }
 
     @Test func anUndoEndsOnUndoneLikeAnInsert() {

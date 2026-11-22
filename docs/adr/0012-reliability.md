@@ -176,7 +176,7 @@ An event's name for the log, without the words it carries.
 
 ### D29. Log subsystem is bundle id
 
-Where: `Sources/AwaazAudio/Log.swift` (subsystem); `Sources/AwaazContext/Log.swift` (subsystem); `Sources/AwaazCore/Log.swift` (subsystem); `Sources/AwaazHotkey/Log.swift` (subsystem); `Sources/AwaazInsert/Log.swift` (subsystem); `Sources/AwaazParakeet/Log.swift` (subsystem); `Sources/AwaazSpeech/Log.swift` (subsystem); `Sources/AwaazStore/Log.swift` (subsystem); `Sources/AwaazWriting/Log.swift` (subsystem)
+Where: `Sources/AwaazAudio/Log.swift` (subsystem); `Sources/AwaazContext/Log.swift` (subsystem); `Sources/AwaazCore/Log.swift` (subsystem); `Sources/AwaazHotkey/Log.swift` (subsystem); `Sources/AwaazInsert/Log.swift` (subsystem); `Sources/AwaazParakeet/Log.swift` (subsystem); `Sources/AwaazSpeech/Log.swift` (subsystem); `Sources/AwaazStore/Log.swift` (subsystem)
 
 The bundle id, so Awaaz and Awaaz Dev log apart: com.razah.awaaz, or .dev for Dev.
 
