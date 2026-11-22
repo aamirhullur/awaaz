@@ -15,9 +15,11 @@ import Testing
         return (record, audio ? randomBytes(200) : nil)
     }
 
-    static func seeded(in directory: URL) throws -> (TakeStore, [TakeRecord]) {
+    static func seeded(
+        in directory: URL, key: DataKey = .random()
+    ) throws -> (TakeStore, [TakeRecord]) {
         let store = try TakeStore(
-            directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            directory: directory.appending(path: "store"), custody: InMemoryKeyCustody(key: key))
         let takes = [
             take(daysAgo: 10, audio: true), take(daysAgo: 3, audio: true), take(daysAgo: 1),
             take(daysAgo: 1.0 / 24),
@@ -112,6 +114,110 @@ import Testing
             #expect(vocabulary.words.contains("Parakeet"))
             #expect(vocabulary.learnedReplacements.contains { $0.spoken == "get hub" })
             #expect(try store.pendingFixes().count == 1)
+        }
+    }
+
+    @Test func audioThatWouldNotDeleteGoesAtTheNextOpen() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let (store, takes) = try Self.seeded(in: directory, key: key)
+            let sealedFolder = store.directory.appending(path: TakeStore.takesDirectoryName)
+                .path(percentEncoded: false)
+            #expect(chmod(sealedFolder, 0o500) == 0)
+            defer { chmod(sealedFolder, 0o700) }
+            #expect(
+                try store.deleteTakes(startedBefore: Self.now.addingTimeInterval(-5 * 86_400)) == 1)
+            let files = FileManager.default
+            #expect(files.fileExists(atPath: sealedFile(takes[0].id, in: store)))
+
+            let reopened = try TakeStore(
+                directory: store.directory, custody: InMemoryKeyCustody(key: key))
+            #expect(!files.fileExists(atPath: sealedFile(takes[0].id, in: reopened)))
+            #expect(try !reopened.audio(for: takes[1].id).isEmpty)
+        }
+    }
+
+    @Test func audioWhoseRowIsGoneGoesAtTheNextOpen() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let (store, takes) = try Self.seeded(in: directory, key: key)
+            let stray = store.directory.appending(path: "takes/notes.txt")
+            try Data("keep".utf8).write(to: stray)
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "DELETE FROM takes WHERE id = ?", arguments: [takes[0].id.uuidString])
+            }
+
+            let reopened = try TakeStore(
+                directory: store.directory, custody: InMemoryKeyCustody(key: key))
+            let files = FileManager.default
+            #expect(!files.fileExists(atPath: sealedFile(takes[0].id, in: reopened)))
+            #expect(try !reopened.audio(for: takes[1].id).isEmpty)
+            #expect(files.fileExists(atPath: stray.path(percentEncoded: false)))
+        }
+    }
+
+    @Test func audioLeftByAFailedRemovalGoesAtAPassThatDeletesNothing() throws {
+        try withTemporaryDirectory { directory in
+            let (store, takes) = try Self.seeded(in: directory)
+            let sealedFolder = store.directory.appending(path: TakeStore.takesDirectoryName)
+                .path(percentEncoded: false)
+            #expect(chmod(sealedFolder, 0o500) == 0)
+            #expect(
+                try store.deleteTakes(startedBefore: Self.now.addingTimeInterval(-5 * 86_400)) == 1)
+            #expect(chmod(sealedFolder, 0o700) == 0)
+            let files = FileManager.default
+            #expect(files.fileExists(atPath: sealedFile(takes[0].id, in: store)))
+
+            #expect(
+                try store.deleteTakes(startedBefore: Self.now.addingTimeInterval(-30 * 86_400)) == 0
+            )
+            #expect(!files.fileExists(atPath: sealedFile(takes[0].id, in: store)))
+            #expect(try !store.audio(for: takes[1].id).isEmpty)
+        }
+    }
+
+    @Test func aStoreOpenedBesideTheAppLeavesUnclaimedAudioToIt() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let (app, takes) = try Self.seeded(in: directory, key: key)
+            try app.queue.write { db in
+                try db.execute(
+                    sql: "DELETE FROM takes WHERE id = ?", arguments: [takes[0].id.uuidString])
+            }
+            let files = FileManager.default
+
+            let beside = try TakeStore(
+                directory: app.directory, custody: InMemoryKeyCustody(key: key),
+                sweepsAudio: false)
+            #expect(files.fileExists(atPath: sealedFile(takes[0].id, in: beside)))
+            #expect(try beside.deleteTakes(startedBefore: .distantPast) == 0)
+            #expect(files.fileExists(atPath: sealedFile(takes[0].id, in: beside)))
+
+            #expect(try app.deleteTakes(startedBefore: .distantPast) == 0)
+            #expect(!files.fileExists(atPath: sealedFile(takes[0].id, in: app)))
+        }
+    }
+
+    @Test func theAppOpenedBesideAnotherStoreKeepsTheAudioOfItsSaveInFlight() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let folder = directory.appending(path: "store")
+            let beside = try TakeStore(
+                directory: folder, custody: InMemoryKeyCustody(key: key), sweepsAudio: false)
+            let (record, audio) = Self.take(daysAgo: 1, audio: true)
+            var stored = record
+            stored.audioPath = TakeStore.audioPath(for: record.id)
+            try beside.queue.write { db in
+                try TakeRow(stored, createdAt: Self.now).insert(db)
+                try TakeStore.writeOwnerOnly(
+                    SealedFile.seal(audio!, key: key.fileKey),
+                    to: folder.appending(path: stored.audioPath!))
+                _ = try TakeStore(directory: folder, custody: InMemoryKeyCustody(key: key))
+            }
+
+            #expect(try beside.take(id: record.id) != nil)
+            #expect(try beside.audio(for: record.id) == audio)
         }
     }
 

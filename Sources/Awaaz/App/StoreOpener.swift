@@ -46,7 +46,9 @@ nonisolated enum StoreOpener {
             Logger.app.notice("removed \(swept) leftover recordings from the scratch folder")
         }
         if let root = E2EMode.root {
-            let store = try TakeStore(directory: directory, custody: E2EMode.custody(in: root))
+            let store = try TakeStore(
+                directory: directory, custody: E2EMode.custody(in: root),
+                sweepsAudio: sweepsScratch)
             Logger.app.info("store opened with ephemeral custody for an E2E run")
             return Opened(store: store, custody: .ephemeral)
         }
@@ -60,7 +62,9 @@ nonisolated enum StoreOpener {
         let path = directory.path(percentEncoded: false)
         if hasProvisioningProfile {
             do {
-                let store = try TakeStore(directory: directory, custody: KeychainKeyCustody())
+                let store = try TakeStore(
+                    directory: directory, custody: KeychainKeyCustody(),
+                    sweepsAudio: sweepsScratch)
                 Logger.app.info("store opened with keychain custody at \(path)")
                 return Opened(store: store, custody: .keychain)
             } catch KeyCustodyError.keychainUnavailable(let status) {
@@ -69,7 +73,8 @@ nonisolated enum StoreOpener {
             }
         }
         let store = try TakeStore(
-            directory: directory, custody: EnclaveKeyCustody(directory: directory))
+            directory: directory, custody: EnclaveKeyCustody(directory: directory),
+            sweepsAudio: sweepsScratch)
         Logger.app.info("store opened with enclave custody at \(path)")
         return Opened(store: store, custody: .enclave)
     }
