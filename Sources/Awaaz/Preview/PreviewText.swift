@@ -127,19 +127,6 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    mutating func replace(
-        with text: String, at now: Date, out: Brand.Motion.WordMotion,
-        in arrival: Brand.Motion.WordMotion
-    ) {
-        base = visible(at: now).map { word in
-            var word = word
-            word.leaveStart = nil
-            return word
-        }
-        isSettling = false
-        write(text, isFinal: true, at: now, out: out, in: arrival)
-    }
-
     func settlesAt(firm: Brand.Motion.WordMotion, in arrival: Brand.Motion.WordMotion) -> Date {
         words.reduce(leavingEnds) { latest, word in
             let firmed = word.firmStart?.addingTimeInterval(firm.duration) ?? .distantPast

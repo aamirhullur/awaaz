@@ -81,13 +81,6 @@ final class PreviewModel {
         textChanged()
     }
 
-    // ADR 0011 D243
-    func replaceText(with replacement: String) {
-        let motion = Self.motion
-        text.replace(with: replacement, at: .now, out: motion.out, in: motion.in)
-        textChanged()
-    }
-
     func showAlone(_ outcome: PreviewPhase) {
         isCard = false
         text.reset()
@@ -208,7 +201,7 @@ final class PreviewModel {
                 }
             }
         case .inserted, .landed, .carrying, .carryMissed, .leftOnClipboard, .clipboardFallback,
-            .writerTimedOut, .nothingHeard, .undone, .copied, .error:
+            .nothingHeard, .undone, .copied, .error:
             if isShown || phase != .nothingHeard {
                 show()
             }

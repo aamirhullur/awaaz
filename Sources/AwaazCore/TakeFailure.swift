@@ -4,8 +4,6 @@ public enum TakeFailure: Sendable, Equatable, Error {
     case captureFailed(String)
     /// The recognizer could not start or died.
     case recognitionFailed(String)
-    /// The writer produced nothing within the budget.
-    case writerTimedOut
     /// No editable field was focused when it was time to paste.
     case noEditableTarget
     /// History could not be written.
@@ -22,7 +20,6 @@ extension TakeFailure: CustomStringConvertible {
         switch self {
         case .captureFailed(let reason): "Microphone capture failed: \(reason)"
         case .recognitionFailed(let reason): "Speech recognition failed: \(reason)"
-        case .writerTimedOut: "The writer timed out"
         case .noEditableTarget: "No text field is focused"
         case .storeFailed(let reason): "Saving the take failed: \(reason)"
         case .enginePreparing: "The English model is still being prepared"

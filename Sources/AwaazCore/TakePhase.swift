@@ -10,8 +10,6 @@ public enum TakePhase: Sendable, Equatable {
     case finalizing(TakeContext, TakeMode, committed: String)
     /// The deterministic shaping pass is running on the raw transcript.
     case shaping(TakeContext, TakeMode, transcript: String)
-    /// The writer is streaming tokens; `partial` is what it has produced so far.
-    case writing(TakeContext, TakeMode, shaped: String, partial: String)
     /// The final text is being pasted.
     case inserting(TakeContext, TakeMode, text: String)
     /// The take is being saved to history.

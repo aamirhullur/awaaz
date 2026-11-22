@@ -10,8 +10,6 @@ public enum TakeEffect: Sendable, Equatable {
     case finishRecognition
     /// Run the shaping pass on the raw transcript: spoken commands in every mode, replacements and snippets outside raw.
     case shape(String, TakeMode)
-    /// Run the writer on the shaped text.
-    case write(shaped: String, TakeContext, TakeMode)
     /// Paste the text into the focused field.
     case insert(String, TakeContext)
     /// Save the take: final text, raw transcript, context and receipt.
@@ -20,6 +18,6 @@ public enum TakeEffect: Sendable, Equatable {
     case showPreview
     /// Hide the preview panel.
     case hidePreview
-    /// Stop capture, recognition and writing, whichever are running.
+    /// Stop capture and recognition, whichever are running.
     case cancelAll
 }

@@ -10,7 +10,6 @@ import Testing
         case recording
         case finalizing
         case shaping
-        case writing
         case inserting
         case storing
         case failed
@@ -39,8 +38,7 @@ import Testing
             .transcript(committed: "hello", volatile: "there"),
             .hotkeyUp,
             .transcriptFinished("hello there"),
-            .shaped("hello there"),
-            .writerFinished("Hello there."),
+            .shaped("Hello there."),
             .inserted(receipt),
         ]
         let events: [TakeEvent] =
@@ -51,9 +49,8 @@ import Testing
             case .recording: Array(path.prefix(2))
             case .finalizing: Array(path.prefix(3))
             case .shaping: Array(path.prefix(4))
-            case .writing: Array(path.prefix(5))
-            case .inserting: Array(path.prefix(6))
-            case .storing: Array(path.prefix(7))
+            case .inserting: Array(path.prefix(5))
+            case .storing: Array(path.prefix(6))
             }
         for event in events {
             _ = machine.handle(event)
@@ -144,47 +141,13 @@ import Testing
     }
 
     @Test(
-        "shaped text goes to the writer outside raw mode",
+        "shaped text inserts outside raw mode too",
         arguments: [TakeMode.dictate, .rewrite(selection: "old text")])
-    func shapedTextWrites(mode: TakeMode) {
+    func shapedTextInserts(mode: TakeMode) {
         var machine = machine(at: .shaping, mode: mode)
-        let effects = machine.handle(.shaped("hello there"))
-        #expect(effects == [.write(shaped: "hello there", context, mode)])
-        #expect(machine.phase == .writing(context, mode, shaped: "hello there", partial: ""))
-    }
-
-    @Test("writer tokens accumulate in the partial text")
-    func writerTokensAccumulate() {
-        var machine = machine(at: .writing)
-        #expect(machine.handle(.writerToken("Hel")).isEmpty)
-        #expect(machine.handle(.writerToken("lo")).isEmpty)
-        #expect(
-            machine.phase == .writing(context, .dictate, shaped: "hello there", partial: "Hello"))
-        #expect(machine.previewText == ("Hello", ""))
-    }
-
-    @Test("writer finished inserts the written text")
-    func writerFinishedInserts() {
-        var machine = machine(at: .writing)
-        let effects = machine.handle(.writerFinished("Hello there."))
+        let effects = machine.handle(.shaped("Hello there."))
         #expect(effects == [.insert("Hello there.", context)])
-        #expect(machine.phase == .inserting(context, .dictate, text: "Hello there."))
-    }
-
-    @Test("a writer timeout while writing inserts the shaped text")
-    func writerTimeoutInsertsShaped() {
-        var machine = machine(at: .writing)
-        let effects = machine.handle(.failed(.writerTimedOut))
-        #expect(effects == [.insert("hello there", context)])
-        #expect(machine.phase == .inserting(context, .dictate, text: "hello there"))
-    }
-
-    @Test("a writer timeout outside writing is a failure like any other")
-    func writerTimeoutElsewhereFails() {
-        var machine = machine(at: .recording)
-        let effects = machine.handle(.failed(.writerTimedOut))
-        #expect(effects == [.cancelAll])
-        #expect(machine.phase == .failed(.writerTimedOut))
+        #expect(machine.phase == .inserting(context, mode, text: "Hello there."))
     }
 
     @Test("inserted stores the final text alongside the raw transcript")
@@ -277,26 +240,18 @@ import Testing
             (Stage.idle, TakeEvent.transcript(committed: "x", volatile: "")),
             (.idle, .transcriptFinished("x")),
             (.idle, .shaped("x")),
-            (.idle, .writerToken("x")),
-            (.idle, .writerFinished("x")),
             (.idle, .inserted(nil)),
             (.idle, .stored),
             (.armed, .hotkeyDown(TakeContext(startedAt: Date(timeIntervalSince1970: 0)), .raw)),
             (.armed, .transcriptFinished("x")),
             (.armed, .shaped("x")),
             (.armed, .stored),
-            (.recording, .writerFinished("x")),
             (.recording, .inserted(nil)),
             (.finalizing, .transcript(committed: "x", volatile: "")),
             (.finalizing, .hotkeyUp),
             (.finalizing, .shaped("x")),
-            (.shaping, .writerToken("x")),
             (.shaping, .transcriptFinished("x")),
-            (.writing, .transcriptFinished("x")),
-            (.writing, .hotkeyUp),
-            (.writing, .hotkeyDown(TakeContext(startedAt: Date(timeIntervalSince1970: 0)), .raw)),
             (.inserting, .stored),
-            (.inserting, .writerFinished("x")),
             (.storing, .inserted(nil)),
             (.storing, .hotkeyUp),
             (.failed, .hotkeyUp),
@@ -318,7 +273,6 @@ import Testing
             (.recording, "hello", "there"),
             (.finalizing, "hello", ""),
             (.shaping, "hello there", ""),
-            (.writing, "", "hello there"),
             (.inserting, "Hello there.", ""),
             (.storing, "Hello there.", ""),
             (.failed, "", ""),
@@ -337,10 +291,7 @@ import Testing
             .transcript(committed: "ping karan", volatile: ""),
             .hotkeyUp,
             .transcriptFinished("ping karan"),
-            .shaped("ping Karan"),
-            .writerToken("Ping "),
-            .writerToken("Karan."),
-            .writerFinished("Ping Karan."),
+            .shaped("Ping Karan."),
             .inserted(receipt),
             .stored,
         ]
@@ -350,7 +301,6 @@ import Testing
                 .showPreview, .startCapture, .startRecognition(vocabulary: vocabulary),
                 .stopCapture, .finishRecognition,
                 .shape("ping karan", .dictate),
-                .write(shaped: "ping Karan", context, .dictate),
                 .insert("Ping Karan.", context),
                 .store(text: "Ping Karan.", raw: "ping karan", context, receipt),
                 .hidePreview,

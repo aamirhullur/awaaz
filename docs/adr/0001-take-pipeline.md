@@ -136,7 +136,7 @@ The live recognizer's finish or cancel, made once for the same reason.
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.stuckAfter)
 
-How long after its release a take may still be running before it is dropped, by its own deadline or by the next press: the live recognizer's longest wait, the writer's whole budget, then the insert and the store with room to spare.
+How long after its release a take may still be running before it is dropped, by its own deadline or by the next press: the live recognizer's longest wait, then 30 s for the shaping, the insert and the store with room to spare, the margin it had when it also covered a 20 s writer.
 
 ### D23. Lock start leaves finishing take running
 
@@ -245,12 +245,6 @@ Escape hides at once. Nothing heard and a stored take leave the preview to its o
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect finalizing)
 
 The volatile tail stays on screen and firms; the final transcript follows.
-
-### D41. Transcript stays until first writer token
-
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect writing)
-
-Until the writer's first token the transcript stays; its tokens settle in over it.
 
 ### D42. Effects of a cancelled take are dropped
 
@@ -395,9 +389,3 @@ The same through the router: the abandoned finish's engine must still hear the c
 Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)
 
 The abandoned finish returns as soon as its cancel begins, while the engine still holds the session it is putting away. The next take waits for the cancel, not the finish: let through on the finish, its start met the open session and failed as Recognition failed.
-
-### D66. Shaped text shows volatile before the writer
-
-Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.previewText)
-
-While the writer has produced nothing yet, the shaped text shows as volatile.

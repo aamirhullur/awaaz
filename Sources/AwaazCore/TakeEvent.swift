@@ -12,10 +12,6 @@ public enum TakeEvent: Sendable, Equatable {
     case transcriptFinished(String)
     /// The shaping pass produced this text.
     case shaped(String)
-    /// The writer streamed one more token.
-    case writerToken(String)
-    /// The writer finished with this text.
-    case writerFinished(String)
     /// The paste happened, with a receipt when the target could be identified.
     case inserted(Receipt?)
     /// The take was saved to history.
