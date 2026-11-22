@@ -20,6 +20,7 @@ import Testing
     func withRig(
         mutes: Bool = true, neverMute: [AwaazCore.Settings.MuteException] = [],
         audible: Bool = true,
+        recognizer: FakeRecognizer = FakeRecognizer(takes: ["hello there", "and again"]),
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -29,7 +30,6 @@ import Testing
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         let pastes = PasteLog()
         let capture = FakeCapture()
-        let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
         let fakeOtherAudio = FakeOtherAudio(audible: audible)
         var parts = TakeCoordinator.Parts()
         parts.quietLanding()
@@ -92,6 +92,28 @@ import Testing
         try await withRig { rig in
             await press(rig)
             rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            #expect(rig.otherAudio.mutes == 1)
+        }
+    }
+
+    @Test func aTakeThatHearsNothingUnmutesOnce() async throws {
+        try await withRig(recognizer: FakeRecognizer(takes: [""])) { rig in
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.isEmpty)
+            #expect(rig.otherAudio.mutes == 1)
+        }
+    }
+
+    @Test func aTakeRefusedWhileTheModelsPrepareUnmutesOnce() async throws {
+        try await withRig(recognizer: FakeRecognizer(takes: ["hello"], refusals: 1)) { rig in
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { rig.otherAudio.unmutes == 1 })
             #expect(rig.otherAudio.mutes == 1)
         }
