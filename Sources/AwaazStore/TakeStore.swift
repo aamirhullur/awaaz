@@ -13,11 +13,13 @@ public final class TakeStore: Sendable {
     /// The store's root directory.
     public let directory: URL
     let queue: DatabaseQueue
+    let sweepsAudio: Bool
     private let fileKey: SymmetricKey
 
-    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version.
-    public init(directory: URL, custody: some KeyCustody) throws {
+    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
+    public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
         self.directory = directory
+        self.sweepsAudio = sweepsAudio
         let key = try custody.loadOrCreate()
         fileKey = key.fileKey
         for folder in [directory, directory.appending(path: Self.takesDirectoryName)] {
@@ -34,6 +36,7 @@ public final class TakeStore: Sendable {
         }
         // ADR 0007 D65
         FolderLock.apply(to: directory)
+        try removeUnclaimedAudio()
         Log.store.info("Opened the store at \(path)")
     }
 
@@ -53,14 +56,27 @@ public final class TakeStore: Sendable {
             stored.audioPath = relative
         }
         let row = try TakeRow(stored, createdAt: .now)
-        try queue.write { db in
-            try row.insert(db)
-            if let sealed {
-                try sealed.data.write(to: sealed.url, options: .atomic)
-                try? FileManager.default.setAttributes(
-                    [.posixPermissions: Int(FolderLock.fileMode)],
-                    ofItemAtPath: sealed.url.path(percentEncoded: false))
+        // ADR 0007 D101
+        var sealing = false
+        do {
+            try queue.write { db in
+                try row.insert(db)
+                if let sealed {
+                    sealing = true
+                    try removeIfPresent(sealed.url)
+                    try Self.writeOwnerOnly(sealed.data, to: sealed.url)
+                }
             }
+        } catch {
+            if sealing, let sealed {
+                do {
+                    try removeIfPresent(sealed.url)
+                } catch {
+                    Log.store.error(
+                        "sealed audio of a failed save not removed: \(error)")
+                }
+            }
+            throw error
         }
         Log.store.info("Saved take \(take.id.uuidString, privacy: .public)")
     }
@@ -194,6 +210,19 @@ public final class TakeStore: Sendable {
 
     static func audioPath(for id: UUID) -> String {
         "\(takesDirectoryName)/\(id.uuidString).m4a.enc"
+    }
+
+    // ADR 0007 D101
+    static func writeOwnerOnly(_ data: Data, to url: URL) throws {
+        let descriptor = open(
+            url.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+            FolderLock.fileMode)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try file.write(contentsOf: data)
+        try file.close()
     }
 
     private func row(for id: UUID) throws -> TakeRow? {

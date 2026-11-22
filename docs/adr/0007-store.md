@@ -64,7 +64,7 @@ Where takes record their m4a until the store seals it: inside the store director
 
 Where: `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.open)
 
-Opens or creates the store: keychain custody when the profile is embedded, falling back to the Secure Enclave when the keychain refuses the entitlement, enclave custody otherwise. First it empties the scratch folder, which a crash or force quit mid-take leaves holding plaintext audio; `sweepsScratch` false keeps it, for a replay that runs beside the app.
+Opens or creates the store: keychain custody when the profile is embedded, falling back to the Secure Enclave when the keychain refuses the entitlement, enclave custody otherwise. First it empties the scratch folder, which a crash or force quit mid-take leaves holding plaintext audio; `sweepsScratch` false keeps it, and leaves the store's sweep of unclaimed sealed audio (D101) to the app, for a replay or a command-line flag that runs beside the app.
 
 ### D11. Store folder tightened to owner only
 
@@ -599,3 +599,13 @@ ASCII letters match in either case; `%` and `_` in the query stand for themselve
 Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore)
 
 Layout: `<directory>/awaaz.sqlite` and `<directory>/takes/<uuid>.m4a.enc`. The database key and the file key are both derived from the custody's DataKey. Every method runs synchronously on the caller's thread; the app calls it from a background task.
+
+### D101. Sealed audio owner only, unclaimed files go
+
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.save(_:audioData:), TakeStore.writeOwnerOnly(_:to:)), `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.removeUnclaimedAudio())
+
+A sealed file is created 0600 in one step (an exclusive create), inside the save's transaction, so it is never readable by others and a failed write rolls the row back. A file already at that name can only be a leftover whose row is gone, since the insert before it refuses a take id that is stored: a history undo re-saves a deleted take whose file did not delete, so the save removes the leftover first. A save that fails once its file is begun (a write that stops partway when the disk fills, a commit that fails after the write) removes the file before it throws, so a failed save leaves nothing.
+
+A file whose row is gone (a delete that could not remove it, a crash between commit and removal, a failed save whose removal also failed) has no other owner: every open and every retention pass of the app's store, whether or not it deleted a row, removes each `takes/*.m4a.enc` that no row's `audioPath` names. The sweep holds SQLite's write lock (an immediate transaction) from the query to the last removal, so no save on any connection, the app's or a replay's on the same folder (D10), can sit between them: a save writes its file only after its insert holds the lock, so a file with no committed row is never one in flight. When another connection already holds the lock, the sweep skips that pass rather than wait or fail the open.
+
+Only the app's store sweeps: a store opened beside it (`sweepsAudio` false, from `sweepsScratch` false) never takes the lock to sweep, because the store sets no busy timeout and a save that meets a held lock fails rather than waits, so a sweep in an export or a replay would make the app fail to save a person's take. A busy timeout is not the fix: SQLite's busy handler sleeps and retries, which Awaaz does not do, and the history page calls the store on the main actor, which a wait would block. A file that will not go is logged and tried again next time.

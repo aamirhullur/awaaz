@@ -85,6 +85,80 @@ import Testing
         }
     }
 
+    @Test func sealedAudioIsOwnerOnlyTheMomentItIsSaved() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            let record = Self.record()
+            try store.save(record, audioData: randomBytes(300))
+            let sealed = store.directory.appending(path: TakeStore.audioPath(for: record.id))
+            #expect(try posixPermissions(of: sealed) == Int(FolderLock.fileMode))
+        }
+    }
+
+    @Test func aSealThatCannotBeWrittenSavesNoRow() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            let sealedFolder = store.directory.appending(path: TakeStore.takesDirectoryName)
+                .path(percentEncoded: false)
+            #expect(chmod(sealedFolder, 0o500) == 0)
+            defer { chmod(sealedFolder, 0o700) }
+            let record = Self.record()
+            #expect(throws: (any Error).self) {
+                try store.save(record, audioData: randomBytes(300))
+            }
+            #expect(try store.take(id: record.id) == nil)
+        }
+    }
+
+    @Test func aSaveThatFailsAfterItsSealIsWrittenLeavesNoFile() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            try store.queue.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE TABLE refused_parents (id TEXT PRIMARY KEY);
+                        CREATE TABLE refused_takes (
+                            takeID TEXT REFERENCES refused_parents(id) DEFERRABLE INITIALLY DEFERRED);
+                        CREATE TRIGGER refuse_at_commit AFTER INSERT ON takes
+                        BEGIN INSERT INTO refused_takes VALUES (NEW.id); END;
+                        """)
+            }
+            let record = Self.record()
+            #expect(throws: (any Error).self) {
+                try store.save(record, audioData: randomBytes(300))
+            }
+            #expect(try store.take(id: record.id) == nil)
+            let sealed = store.directory.appending(path: TakeStore.audioPath(for: record.id))
+            #expect(!FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
+        }
+    }
+
+    @Test func aTakeWhoseAudioWouldNotDeleteSavesAgainWithItsAudio() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            let record = Self.record()
+            let audio = randomBytes(300)
+            try store.save(record, audioData: audio)
+            let sealedFolder = store.directory.appending(path: TakeStore.takesDirectoryName)
+                .path(percentEncoded: false)
+            #expect(chmod(sealedFolder, 0o500) == 0)
+            #expect(throws: (any Error).self) { try store.delete(id: record.id) }
+            #expect(chmod(sealedFolder, 0o700) == 0)
+            #expect(try store.take(id: record.id) == nil)
+
+            var restored = record
+            restored.audioPath = nil
+            try store.save(restored, audioData: audio)
+            #expect(try store.audio(for: record.id) == audio)
+            let sealed = store.directory.appending(path: TakeStore.audioPath(for: record.id))
+            #expect(try posixPermissions(of: sealed) == Int(FolderLock.fileMode))
+        }
+    }
+
     @Test func sealsAudioFromMemoryWithoutAPlaintextFile() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(
