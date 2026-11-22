@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# Installs the post-commit hook that verifies main in the background: each commit on main, in
-# the main checkout, starts script/verify.py tests --background, which runs the tests at
-# background priority and keeps each target's result by content. The sanitizers run nightly in
-# CI (.github/workflows/sanitizers.yml) and in script/release.sh; three builds after every
-# commit kept the Mac busy for 20 minutes and more (2026-11-19). Commits on other branches and
-# in worktrees start nothing. Its log is ~/Library/Logs/Awaaz/verify.log. Safe to run again;
-# it replaces only its own hook.
+# ADR 0014 D68
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

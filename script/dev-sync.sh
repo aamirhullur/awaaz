@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Copies Awaaz's dictionary, replacements and snippets into Awaaz Dev, adding and updating, and
-# deleting only the rules for pairs Awaaz never learns. Dev's own rules never go to Awaaz, and
-# history is never copied: each app keeps its own takes.
+# ADR 0014 D58
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +18,7 @@ trap 'rm -f "$FILE"' EXIT
 "$PROD" --export-vocabulary "$FILE"
 "$DEV" --import-vocabulary "$FILE"
 
-# A running Dev read its dictionary at launch; restart it to pick up the import.
+# ADR 0014 D59
 if pgrep -x "Awaaz Dev" >/dev/null; then
   "$ROOT_DIR/script/run.sh"
 fi

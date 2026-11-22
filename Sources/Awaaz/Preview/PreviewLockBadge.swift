@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// The lock of a locked take: a listening disc with the lock in onAccent, ringed in the panel's
-/// surface so it reads as its own object sitting on the panel's corner. Never a control: the
-/// panel takes no clicks, so it always shows the lock and never a close mark.
+// ADR 0011 D234
 struct PreviewLockBadge: View {
     @Environment(\.colorScheme) private var scheme
 

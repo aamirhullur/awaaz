@@ -1,21 +1,15 @@
 import Observation
 import SwiftUI
 
-/// What the Fix bar shows: whether it is up, which side of the words it is on, where its arrow
-/// points, and whether it is being pressed.
 @Observable
 final class FixBarModel {
     var isShown = false
     var isPressed = false
     var edge = FixBarPlacement.Edge.above
-    /// The arrow tip's distance from the bar's leading edge.
     var arrowX: CGFloat = Brand.FixBar.arrowInset
 }
 
-/// The Fix bar: the pencil and the word Fix in a pill on the panel's surface, with its double
-/// keyline and shadows, and an arrow at the selected words. It fades in and out on the fade
-/// motion, opacity and a very small scale from the arrow's tip; under Reduce motion the scale is
-/// dropped. Laid out inside `Brand.FixBar.shadowMargin` on every side so the shadows are drawn.
+// ADR 0011 D113
 struct FixBarView: View {
     let model: FixBarModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -59,8 +53,7 @@ struct FixBarView: View {
         .frame(height: Brand.FixBar.height)
     }
 
-    /// The pill and arrow as one shape: the dark keyline just outside it, the surface, then the
-    /// light keyline just inside, each keyline half of a stroke on the edge.
+    // ADR 0011 D114
     private var surface: some View {
         let dark = colorScheme == .dark
         let increased = contrast == .increased
@@ -87,15 +80,12 @@ struct FixBarView: View {
         )
     }
 
-    /// The arrow's tip, where the scale is anchored.
     private var tip: UnitPoint {
         UnitPoint(
             x: barWidth > 0 ? model.arrowX / barWidth : 0.5, y: model.edge == .above ? 1 : 0)
     }
 }
 
-/// A capsule with a small arrow on its bottom edge, or its top edge when the bar is below the
-/// words, its tip `arrowX` from the leading edge.
 nonisolated struct FixBarShape: Shape {
     let edge: FixBarPlacement.Edge
     let arrowX: CGFloat
@@ -108,7 +98,7 @@ nonisolated struct FixBarShape: Shape {
             width: rect.width, height: rect.height - arrowHeight)
         let body = Path(roundedRect: pill, cornerRadius: pill.height / 2, style: .continuous)
         let tipX = rect.minX + arrowX
-        // The base runs a point into the pill so the two join without a seam.
+        // ADR 0011 D115
         let base = edge == .above ? pill.maxY - 1 : pill.minY + 1
         let tipY = edge == .above ? rect.maxY : rect.minY
         let slope = half / arrowHeight

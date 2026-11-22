@@ -27,37 +27,31 @@ public final class CaptureStream: Sendable {
     }()
 
     enum Source: Sendable {
-        /// The microphone the take is on.
         case microphone
-        /// The Mac's microphone carrying a Bluetooth take until the headset delivers.
+        // ADR 0003 D38
         case bridge
     }
 
     private struct State {
-        /// The handover of a bridged take, nil for every other take.
         var handover: BridgeHandover?
         var converters: [Source: FormatConverter] = [:]
         var sentFrames: AVAudioFramePosition = 0
-        /// Where the audio sent so far ends, in host time.
+        // ADR 0003 D39
         var sentThrough: UInt64 = 0
-        /// Where the last buffer loud enough to be a voice ends, in host time.
+        // ADR 0003 D40
         var voiceThrough: UInt64 = 0
-        /// The room's level under the take, which a voice must clear.
         var noise = NoiseFloor()
         var isFinished = false
-        /// Buffers stamped and waiting to go out, oldest first.
         var outbox: [CapturedBuffer] = []
     }
 
     private let state: Mutex<State>
-    /// Held while buffers go out, so two inputs draining at once keep the outbox's order. Never
-    /// taken with `state` held, and nothing but delivery takes it.
+    // ADR 0003 D41
     private let delivering = Mutex(())
     private let continuation: AsyncStream<CapturedBuffer>.Continuation
-    /// Called once, off the input's thread, when the bridge has handed over and can stop.
+    // ADR 0003 D42
     private let bridgeEnded: @Sendable () -> Void
 
-    /// A stream into `continuation`; `bridged` when a bridge carries the start of the take.
     init(
         into continuation: AsyncStream<CapturedBuffer>.Continuation, bridged: Bool = false,
         bridgeEnded: @escaping @Sendable () -> Void = {}
@@ -67,23 +61,20 @@ public final class CaptureStream: Sendable {
         state = Mutex(State(handover: bridged ? BridgeHandover() : nil))
     }
 
-    /// Whether a bridge carries the start of the take.
     var isBridged: Bool {
         state.withLock { $0.handover != nil }
     }
 
-    /// Where the audio sent so far ends, in host time: the instant the take is heard up to.
+    // ADR 0003 D43
     var sentThrough: UInt64 {
         state.withLock { $0.sentThrough }
     }
 
-    /// Where the audio sent so far ends and where the voice in it was last heard, in host time:
-    /// what a stop needs to tell whether the take has heard the voice out.
+    // ADR 0003 D44
     var heard: (through: UInt64, lastVoice: UInt64) {
         state.withLock { ($0.sentThrough, $0.voiceThrough) }
     }
 
-    /// Seconds of the take the bridge carried, 0 without one.
     var bridgedSeconds: Double {
         state.withLock { $0.handover?.bridgedSeconds ?? 0 }
     }
@@ -102,7 +93,7 @@ public final class CaptureStream: Sendable {
                 send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
             }
             if outcome.endsBridge {
-                // The bridge's resampler still holds its last few milliseconds.
+                // ADR 0003 D45
                 flush(.bridge, in: &state)
             }
             return outcome.endsBridge
@@ -113,8 +104,7 @@ public final class CaptureStream: Sendable {
         }
     }
 
-    /// Sends what the handover still holds and what the resamplers still hold, and ends the
-    /// stream. Buffers that arrive later are dropped. Call once both inputs have stopped.
+    // ADR 0003 D46
     func finish() {
         state.withLock { state in
             guard !state.isFinished else { return }
@@ -132,7 +122,7 @@ public final class CaptureStream: Sendable {
         continuation.finish()
     }
 
-    /// Hands every queued buffer to the stream, in order, with `state` released.
+    // ADR 0003 D47
     private func deliver() {
         delivering.withLock { _ in
             let ready = state.withLock { state in
@@ -149,7 +139,7 @@ public final class CaptureStream: Sendable {
         let pcm = captured.buffer
         do {
             if let converter = state.converters[source], converter.source != pcm.format {
-                // The source restarted on another format: its old resampler's tail goes first.
+                // ADR 0003 D48
                 emit(try converter.flush(), at: captured.time, in: &state)
                 state.converters[source] = nil
             }
@@ -174,7 +164,6 @@ public final class CaptureStream: Sendable {
         }
     }
 
-    /// Stamps `pcm` with the frames sent before it and the host time of its source buffer.
     private func emit(_ pcm: AVAudioPCMBuffer, at time: AVAudioTime?, in state: inout State) {
         guard pcm.frameLength > 0 else { return }
         let rate = Self.format.sampleRate

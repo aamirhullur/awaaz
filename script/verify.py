@@ -40,36 +40,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path.home() / "Library/Caches/awaaz-verify"
 CHECKS = {
-    # AWAAZ_SCRATCH_PATH, as script/build.sh reads it, for a worktree's own build folder.
-    # Its own build folder by default, so a background run never holds the lock on .build that
-    # script/run.sh builds in.
+    # ADR 0014 D83
     "tests": {"scratch": os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify"), "flags": []},
     "thread": {"scratch": ".build-tsan", "flags": ["--sanitize=thread"]},
     "address": {"scratch": ".build-asan", "flags": ["--sanitize=address"]},
 }
-# The sanitizers see only code that runs on several threads; the UI suite renders on the main
-# thread alone, and E2E drives the real app and runs only from script/e2e.sh.
+# ADR 0014 D84
 SKIPPED = {"tests": {"AwaazE2ETests"}, "thread": {"AwaazE2ETests", "AwaazUITests"},
            "address": {"AwaazE2ETests", "AwaazUITests"}}
-# Inputs a target reads beyond its own tests and the sources it depends on: AwaazTests holds
-# the guards that scan every file under Sources.
+# ADR 0014 D85
 EXTRA_TREES = {"AwaazTests": ["Sources"]}
 EXTRA_FILES = {}
-# How many processes the UI suite is split across.
 UI_SHARDS = 4
-# How long one bundle may run, in seconds, before it is taken for hung and stopped. The slowest
-# bundle takes about 2 minutes plain and under 2 sanitized; a sanitizer runs 5 to 15 times
-# slower, so its limit is wider. Without one, a test awaiting a sleep its clock never reached
-# held a run for 30 minutes with no line saying which test it was (2026-11-06).
+# ADR 0014 D86
 TIME_LIMITS = {"tests": 5 * 60, "thread": 15 * 60, "address": 15 * 60}
-# A sanitizer's reports, which fail its check whatever the tests say.
+# ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
 
 
 def run(args, check=False, **kwargs):
     result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, **kwargs)
     if check and result.returncode:
-        # The error itself, which a CalledProcessError leaves out.
+        # ADR 0014 D88
         say(f"error: {' '.join(map(str, args))}: {result.stderr.strip()}")
         result.check_returncode()
     return result
@@ -93,7 +85,7 @@ def tree():
         root_tree = subprocess.run(
             ["git", "write-tree"], cwd=ROOT, env=env, check=True, text=True,
             capture_output=True).stdout.strip()
-    # One listing of every folder and file, rather than a git call per path.
+    # ADR 0014 D89
     listing = run(["git", "ls-tree", "-r", "-t", root_tree], check=True).stdout
     hashes = {}
     for line in listing.splitlines():
@@ -139,7 +131,7 @@ def key(check, name, root_tree, targets, toolchain):
     digest = hashlib.sha256()
     for part in [check, name, toolchain]:
         digest.update(part.encode() + b"\0")
-    # This runner too: what it skips and counts decides what a pass means.
+    # ADR 0014 D90
     digest.update(hashlib.sha256(Path(__file__).read_bytes()).digest())
     for path in ["Package.swift", "Package.resolved", "Resources", *inputs(name, targets)]:
         digest.update(f"{path}={subtree(root_tree, path)}\0".encode())
@@ -165,7 +157,7 @@ class Bundles:
     def __init__(self, scratch, flags):
         swift = Path(run(["xcrun", "--find", "swift"], check=True).stdout.strip())
         self.helper = swift.parent.parent / "libexec/swift/pm/swiftpm-testing-helper"
-        # The SDK named: the xcode-27 runner image of 2026-11-19 fails the lookup without one.
+        # ADR 0014 D91
         platform = Path(run(["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"],
                             check=True).stdout.strip())
         self.env = dict(os.environ,
@@ -222,7 +214,7 @@ def unfinished(text):
     open_tests = []
     for line in text.splitlines():
         started = re.match(r"\S+ Test (.+) started\.$", line)
-        # "Test run started." opens the whole run, not a test.
+        # ADR 0014 D92
         if started and started.group(1) != "run":
             open_tests.append(started.group(1))
             continue
@@ -239,15 +231,13 @@ def shards(tests, count):
     for test in tests:
         suites.setdefault(test.rsplit("/", 1)[0], []).append(test)
     groups = [[] for _ in range(count)]
-    # A suite larger than a shard's share is dealt test by test.
     share = max(1, len(tests) // count)
     pieces = []
     for suite, members in suites.items():
         pieces += [[member] for member in members] if len(members) > share else [members]
     for piece in sorted(pieces, key=len, reverse=True):
         min(groups, key=len).extend(piece)
-    # Anchored at the start only: the ID a filter is matched against runs on past the name,
-    # and no ID is a prefix of another, as each ends in its closing parenthesis.
+    # ADR 0014 D93
     return [["^" + re.escape(test) for test in group] for group in groups if group]
 
 
@@ -298,17 +288,10 @@ def verify(check, args, root_tree, targets, toolchain):
         reports = text.count(MARKERS[check]) if check in MARKERS else 0
         hung = [log for status, _, log in runs if status is None]
         failed = [status for status, _, _ in runs if status != 0 and status is not None]
-        # A process a signal ended crashed, which no slow machine excuses, even once its tests
-        # have all passed (2026-10-28: under TSan, which waits a second at exit, a store a test
-        # left open closed after SQLCipher's exit teardown and crashed every run, taken for a
-        # pass).
+        # ADR 0014 D94
         crashed = [status for status in failed if status < 0]
-        # A run counts only once its tests ran: a bundle that could not start reports no race
-        # and must never pass for it (2026-10-28: TSan bundles started without their runtime
-        # ran nothing and were taken for clean).
+        # ADR 0014 D95
         ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
-        # Under a sanitizer only its reports count: a sanitized build runs 5 to 15 times
-        # slower, and tests that wait on a clock can miss their deadlines there.
         good = not hung and ran and not crashed and (reports == 0 if check in MARKERS else not failed)
         if good:
             remember(check, digests[name], seconds)
@@ -353,7 +336,7 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     lock = open(CACHE / "lock", "w")
     if args.background:
-        # Background priority: throttled CPU and disk, so it never competes with dictation.
+        # ADR 0014 D96
         subprocess.run(["taskpolicy", "-b", "-p", str(os.getpid())], check=False)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -366,8 +349,7 @@ def main():
         except BlockingIOError:
             say("==> waiting for the verify already running")
             fcntl.flock(lock, fcntl.LOCK_EX)
-    # The toolchain is the Xcode in use and its build, read from a file rather than by
-    # running the compiler, which costs seconds.
+    # ADR 0014 D97
     developer = Path(run(["xcode-select", "-p"], check=True).stdout.strip())
     version = developer.parent / "version.plist"
     toolchain = str(developer) + (version.read_text() if version.exists() else "")

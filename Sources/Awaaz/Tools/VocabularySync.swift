@@ -2,13 +2,7 @@ import AwaazCore
 import AwaazStore
 import Foundation
 
-/// `--export-vocabulary <file>` writes the dictionary, replacements, snippets, which replacements
-/// were learned and the pairs never to learn as JSON; `--import-vocabulary <file>` merges such a
-/// file into this build's store, adding and updating, and deleting only the rules for pairs the
-/// file never learns. A file from before learning from fixes still imports. script/dev-sync.sh
-/// runs the first in Awaaz and the second in Awaaz Dev, so dev takes hear the same words, and a
-/// rule removed in Awaaz goes from Awaaz Dev too, while the two never share a database.
-/// `--remove-words <file>` removes the dictionary words listed in it, one per line.
+// ADR 0007 D34
 enum VocabularySync {
     static func export(to file: URL) async -> Int32 {
         do {

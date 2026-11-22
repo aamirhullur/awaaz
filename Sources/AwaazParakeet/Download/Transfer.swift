@@ -1,12 +1,9 @@
 import Foundation
 
-/// One HTTP or file transfer as a stream of what arrives: the response's status and the start
-/// of the range it carries, then the body in the pieces URLSession hands over. The stream ends
-/// with the transfer, throwing its error; ending the stream early cancels the transfer.
+// ADR 0014 D23
 enum Transfer {
     enum Event: Sendable {
-        /// The status, nil for a source that is not HTTP (file://), and the first byte of a
-        /// 206's Content-Range.
+        // ADR 0014 D24
         case response(status: Int?, rangeStart: Int64?)
         case data(Data)
     }
@@ -26,7 +23,6 @@ enum Transfer {
         return stream
     }
 
-    /// The first byte of a `Content-Range: bytes <start>-<end>/<total>` header.
     static func rangeStart(_ header: String?) -> Int64? {
         guard let header, header.hasPrefix("bytes ") else { return nil }
         return header.dropFirst("bytes ".count).split(separator: "-").first.flatMap {
@@ -34,7 +30,7 @@ enum Transfer {
         }
     }
 
-    /// The session's delegate, handing each callback to the stream; it holds nothing else.
+    // ADR 0014 D25
     private final class Relay: NSObject, URLSessionDataDelegate, Sendable {
         let continuation: AsyncThrowingStream<Event, any Error>.Continuation
 

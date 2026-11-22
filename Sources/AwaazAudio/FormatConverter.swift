@@ -51,7 +51,7 @@ public struct FormatConverter {
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, outStatus in
             guard !supplied else {
-                // Nothing more this round; the converter keeps its state for the next buffer.
+                // ADR 0003 D69
                 outStatus.pointee = .noDataNow
                 return nil
             }

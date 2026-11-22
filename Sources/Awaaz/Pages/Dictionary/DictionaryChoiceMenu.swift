@@ -1,26 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// A menu in the Dictionary's header, drawn as the Takes header's filter is: a button in the
-/// app's own chrome reading the choice in force, which opens a menu of the choices with that
-/// one checked. The filter and the sort are each one.
 struct DictionaryChoiceMenu: View {
-    /// One choice in the menu.
     struct Choice {
         let title: String
-        /// The choice's part of its menu item's identifier.
         let key: String
         let isOn: Bool
-        /// Whether a separator sits over the choice.
         var isSetApart = false
         let pick: () -> Void
     }
 
-    /// What the menu is for, Show or Sort, read by VoiceOver before the choice in force.
     let label: String
-    /// The choice in force.
     let title: String
-    /// The button's accessibility identifier; a choice is `<identifier>.<key>`.
     let identifier: String
     let choices: [Choice]
     @State private var anchor = MenuAnchor.Holder()
@@ -43,7 +34,6 @@ struct DictionaryChoiceMenu: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Opens the menu under the button, the choice in force checked.
     private func show() {
         guard let view = anchor.view else { return }
         let menu = NSMenu()

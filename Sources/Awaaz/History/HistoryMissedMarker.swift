@@ -1,13 +1,9 @@
 import SwiftUI
 
-/// Did not land in the missed color with Paste again beside it, on a take's line in the
-/// journal. Paste again gives the focus back to the app before awaaz and pastes the take's
-/// text into the field focused there. Its caption, when the text went on the clipboard
-/// instead, is `HistoryMissedNote`, under the line.
+// ADR 0005 D7
 struct HistoryMissedMarker: View {
     let row: HistoryRow
     let model: HistoryModel
-    /// Whether Paste again sits beside the words; the open take has it among its actions.
     var showsButton = true
 
     var body: some View {
@@ -30,12 +26,10 @@ struct HistoryMissedMarker: View {
         .lineLimit(1)
     }
 
-    /// What Paste again does, for its tooltip wherever the button is.
     static let pasteAgainHelp = "Paste this take into the field you were in before awaaz"
 }
 
-/// Paste again's caption under a take's line, for a moment, when the text went on the
-/// clipboard or nowhere. It wraps rather than losing its end in a narrow column.
+// ADR 0011 D139
 struct HistoryMissedNote: View {
     let row: HistoryRow
     let model: HistoryModel

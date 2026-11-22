@@ -13,7 +13,7 @@ public struct LandingField: @unchecked Sendable {
     /// The field's frame in Accessibility coordinates (the top left of the primary display,
     /// y down), when it reports one.
     public let frame: CGRect?
-    /// The element, nil for a test's field.
+    // ADR 0005 D123
     let element: AXUIElement?
 
     /// The smallest box a take lands in by itself, in points: a page can hide a box that size
@@ -66,8 +66,7 @@ public protocol LandingFinding: Sendable {
 /// messaging timeout. The walk of a window is bounded in depth, size and time, so a huge web
 /// page costs at most `walkBudget`.
 public struct AccessibilityLandingFinder: LandingFinding {
-    /// How far up from the element under the pointer a text field is looked for: a web view's
-    /// hit test lands on a paragraph inside the editor.
+    // ADR 0005 D124
     static let parentSteps = 8
     static let walkDepth = 40
     static let walkLimit = 3000
@@ -121,14 +120,12 @@ public struct AccessibilityLandingFinder: LandingFinding {
             CFGetTypeID(range) == AXValueGetTypeID()
         else { return true }
         var selection = CFRange()
-        // The type id check above is the invariant the downcast relies on.
+        // ADR 0005 D44
         AXValueGetValue(unsafeDowncast(range, to: AXValue.self), .cfRange, &selection)
         return selection.length == 0
     }
 
-    /// Whether a click at `point` that hit `hit` was on the focused field: inside its frame, or
-    /// on an element within it. The frame comes first: T3 Code's composer hit tests to an
-    /// element outside its text area below the first line (2026-11-02).
+    // ADR 0005 D125
     static func click(
         at point: CGPoint, hit: AXUIElement, isOn focused: AXUIElement, frame: CGRect?
     ) -> Bool {
@@ -213,14 +210,12 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return AXUIElementGetPid(element, &pid) == .success ? pid : nil
     }
 
-    /// Every text field in the front window of `pid`, within the walk's bounds.
     func textFields(inFrontWindowOf pid: pid_t) -> [LandingField] {
         guard let window = Self.frontWindow(of: pid) else { return [] }
         return Self.textFields(in: window, pid: pid)
     }
 
-    /// The app's focused window, or its main window, or its first window: an app in front
-    /// has a focused one, an app behind may only have the others.
+    // ADR 0005 D126
     static func frontWindow(of pid: pid_t) -> AXUIElement? {
         let app = application(pid)
         if let window = AccessibilityFocusReader.element(app, kAXFocusedWindowAttribute) {
@@ -229,21 +224,19 @@ public struct AccessibilityLandingFinder: LandingFinding {
         if let window = AccessibilityFocusReader.element(app, kAXMainWindowAttribute) {
             return window
         }
-        // An app's windows can start with a helper (a web view's), so a standard window first.
+        // ADR 0005 D127
         let windows = AccessibilityFocusReader.attribute(app, kAXWindowsAttribute) as? [AXUIElement]
         return windows?.first {
             AccessibilityFocusReader.string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole
         } ?? windows?.first
     }
 
-    /// The app's element, its messaging timeout set.
     static func application(_ pid: pid_t) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, AccessibilityFocusReader.messagingTimeout)
         return app
     }
 
-    /// The element as a landing field, when it is an enabled text control of `pid`.
     static func field(_ element: AXUIElement, pid: pid_t) -> LandingField? {
         var owner: pid_t = 0
         guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
@@ -253,9 +246,7 @@ public struct AccessibilityLandingFinder: LandingFinding {
         else { return nil }
         let subrole = AccessibilityFocusReader.string(element, kAXSubroleAttribute)
         let classes = AccessibilityFocusReader.attribute(element, "AXDOMClassList") as? [String]
-        // A web view's dropdowns are combo boxes too, with a settable value; Chromium marks an
-        // element that takes typed text with an editable ancestor (itself), so only that one
-        // counts. A native combo box counts when its value takes text.
+        // ADR 0005 D128
         if role == kAXComboBoxRole {
             let typed =
                 classes != nil
@@ -274,10 +265,7 @@ public struct AccessibilityLandingFinder: LandingFinding {
             frame: AccessibilityFocusReader.frame(element), element: element)
     }
 
-    /// Every text field in `window`, breadth first, within the walk's bounds. A web page is
-    /// not walked: it is asked for its text fields in one call, the search VoiceOver's rotor
-    /// uses, which answers in a millisecond where Gmail's 3,400 elements took seconds to
-    /// walk. A page that cannot answer is walked like the rest.
+    // ADR 0005 D129
     static func textFields(in window: AXUIElement, pid: pid_t) -> [LandingField] {
         let deadline = Date().addingTimeInterval(walkBudget)
         var fields: [LandingField] = []
@@ -288,13 +276,11 @@ public struct AccessibilityLandingFinder: LandingFinding {
             for element in level {
                 visited += 1
                 guard visited <= walkLimit, Date() < deadline else { return fields }
-                // A shorter timeout than the focus reader's: one stalled element costs the walk
-                // little, and the budget is checked again at the next.
+                // ADR 0005 D130
                 AXUIElementSetMessagingTimeout(element, Self.walkTimeout)
                 let role = AccessibilityFocusReader.string(element, kAXRoleAttribute)
                 if role == FocusedElement.webAreaRole, let found = searchTextFields(in: element) {
-                    // The page's own boxes only: a frame embedded from another site (an ad, a
-                    // widget) is a page of its own, and its boxes are not this site's.
+                    // ADR 0005 D131
                     fields += found.filter { isInPage(element, $0) }
                         .compactMap { field($0, pid: pid) }.filter(\.isLandable)
                     continue
@@ -317,7 +303,7 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return fields
     }
 
-    /// Whether `element`'s nearest page is `page` itself, not a frame embedded in it.
+    // ADR 0005 D132
     static func isInPage(_ page: AXUIElement, _ element: AXUIElement) -> Bool {
         var current = element
         for _ in 0..<64 {
@@ -334,12 +320,12 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return false
     }
 
-    /// The text fields of a web page, from its own search; nil when the page cannot search.
+    // ADR 0005 D133
     static func searchTextFields(in webArea: AXUIElement) -> [AXUIElement]? {
         let predicate: [String: Any] = [
             "AXSearchKey": "AXTextFieldSearchKey", "AXResultsLimit": 200,
             "AXDirection": "AXDirectionNext", "AXImmediateDescendantsOnly": false,
-            // Only what can be seen: a hidden box never takes a take.
+            // ADR 0005 D134
             "AXVisibleOnly": true,
         ]
         var result: CFTypeRef?

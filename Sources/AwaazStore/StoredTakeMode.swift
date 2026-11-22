@@ -1,6 +1,6 @@
 import AwaazCore
 
-/// The stored and exported shape of a TakeMode: its kind, plus the selection for a rewrite.
+// ADR 0007 D54
 struct StoredTakeMode: Codable, Equatable {
     enum Kind: String, Codable {
         case dictate

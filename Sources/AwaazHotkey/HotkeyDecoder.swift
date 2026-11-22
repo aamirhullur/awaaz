@@ -13,27 +13,21 @@ public struct HotkeyDecoder: Sendable, Equatable {
     /// Whether a press locks the take on its own, with no hold and no double tap. Changing it
     /// keeps a locked take locked: its next press still ends it.
     public var toggles: Bool
-    /// Where the gesture is. Each case holds only what is true in it, so a tap's release time
-    /// cannot outlive the tap's window into a lock, nor a press's time outlive its press.
+    // ADR 0004 D26
     private enum State: Sendable, Equatable {
-        /// The key is up and nothing is pending.
         case idle
-        /// The key is up after a tap released at this time; a press within `lockWindow` locks.
+        // ADR 0004 D27
         case tapped(releasedAt: TimeInterval)
-        /// The key is up and a take is locked on.
         case locked
-        /// The key is held for a take that started at this time, which may still be a tap.
+        // ADR 0004 D28
         case holding(pressedAt: TimeInterval)
-        /// The key is held and its take was cancelled with Escape: no tap, but its release is
-        /// still the take's `.up`.
+        // ADR 0004 D29
         case escaped
-        /// The key is held on the press that locked the take; its release is swallowed.
+        // ADR 0004 D30
         case locking
-        /// The key is held on the press that locked, but the app ended that lock; its release is
-        /// swallowed and another key still abandons.
+        // ADR 0004 D31
         case lockEnded
-        /// The key is held on a press whose take is over, by stopping a lock, by Escape on a
-        /// locking press, or by being abandoned; its release is swallowed.
+        // ADR 0004 D32
         case spent
     }
 
@@ -55,7 +49,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
         }
     }
 
-    /// Whether the press held now started a take, which another key would abandon.
+    // ADR 0004 D33
     private var startedTake: Bool {
         switch state {
         case .holding, .locking, .lockEnded: true
@@ -86,8 +80,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
             return toggle(isDown: false, at: time)
         case .escape:
             guard watchesEscape else { return nil }
-            // Escape cancels the take, and a locked take's lock with it. The press it cancelled
-            // is no tap, so its release cannot lock the next press.
+            // ADR 0004 D34
             state =
                 switch state {
                 case .holding, .escaped: .escaped
@@ -155,9 +148,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
         return .down
     }
 
-    /// Another key went down while the hotkey's modifiers were held: they were part of some
-    /// other shortcut, so the take they started goes, its lock with it, and their release is
-    /// swallowed.
+    // ADR 0004 D35
     private mutating func abandon() -> HotkeyEvent {
         state = .spent
         return .abandon

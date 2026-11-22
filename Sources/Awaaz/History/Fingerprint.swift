@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A take's level trace at 34 by 12 pt, the same drawing as the preview's trace: listening amber,
-/// or textTertiary at 60 percent for takes under five seconds.
 struct Fingerprint: View {
     let levels: [UInt8]
     let isQuiet: Bool

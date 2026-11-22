@@ -1,9 +1,6 @@
 import AwaazCore
 import SwiftUI
 
-/// The chosen key drawn large, a cap per key as it is printed on the keyboard: the globe over
-/// fn, the option glyph over option, a letter on its own. While a new key is recorded the caps
-/// follow the modifiers held, and an empty dashed cap waits for the first.
 struct OnboardingKeyCaps: View {
     let hotkey: AwaazCore.Settings.Hotkey
     let recorder: HotkeyRecorderModel
@@ -26,7 +23,6 @@ struct OnboardingKeyCaps: View {
     }
 }
 
-/// One large key cap, or with no face the dashed one a recording waits on.
 struct OnboardingKeyCap: View {
     let face: KeyCapFace?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -40,7 +36,7 @@ struct OnboardingKeyCap: View {
                     Image(systemName: symbol)
                         .font(.system(size: Brand.Window.onboardingKeyCapSymbolSize))
                         .foregroundStyle(Brand.Color.textPrimary)
-                        // The replace effect scales; Reduce motion keeps the fade alone.
+                        // ADR 0011 D183
                         .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                     Text(face.label)
                         .font(Brand.Font.onboardingKeyCap)

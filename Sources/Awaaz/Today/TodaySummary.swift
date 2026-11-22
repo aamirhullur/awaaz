@@ -2,47 +2,33 @@ import AwaazCore
 import AwaazStore
 import Foundation
 
-/// What the Today page says about the day, worked out from the listed takes, what fixes to them
-/// did, the dictionary's records and the store's stats for the day and the week: the sentence,
-/// the numbers line, the words learned, the span of the day trace and the week's facts. Pure,
-/// so every line of copy is tested.
-///
-/// The history lists only its newest takes, so the day's counts and the week come from the
-/// stats when they cover `now`, and from the listed takes otherwise; the trace, the list and
-/// the top app always use the listed takes, which hold the most recent.
+// ADR 0011 D302
 struct TodaySummary: Equatable {
-    /// The heading's sentence in three parts, so the spoken part can be drawn in the voice
-    /// color: `Today you said ` then `164 words` then `, most of them to T3 Code`.
+    // ADR 0011 D303
     struct Headline: Equatable {
         let lead: String
-        /// The words said, nil when nothing was.
         let spoken: String?
         let tail: String
     }
 
-    /// One count on the numbers line: the value drawn strong, then its label.
     struct Figure: Equatable {
         let value: String
         let label: String
     }
 
-    /// A word learned from a fix: what was heard and what awaaz writes now.
     struct LearnedWord: Equatable, Identifiable {
         let heard: String
         let written: String
-        /// The app the fix was made in; nil when the store did not keep it.
         let appName: String?
 
         var id: String { heard }
 
-        /// `From your fix in T3 Code`, or without the app when it is not known.
         var origin: String {
             guard let appName, !appName.isEmpty else { return "From your fix" }
             return "From your fix in \(appName)"
         }
     }
 
-    /// One line of the This week list.
     struct Fact: Equatable, Identifiable {
         let label: String
         let value: String
@@ -50,34 +36,20 @@ struct TodaySummary: Equatable {
         var id: String { label }
     }
 
-    /// Today's listed takes, newest first.
     let takes: [HistoryRow]
-    /// How many takes started today, the ones older than the list included.
     let takeCount: Int
-    /// Words in today's final texts.
     let words: Int
-    /// Time spoken today.
     let speaking: Duration
-    /// The app most of today's words went to; nil when no take could tell its app.
     let topApp: String?
-    /// The share of today's words that went to `topApp`, 0 to 1.
+    // ADR 0011 D304
     let topAppShare: Double
-    /// How many apps today's takes could name.
     let appCount: Int
-    /// Today's takes whose text was not pasted into a field.
     let notLanded: Int
-    /// Words learned from fixes today, newest first.
     let learned: [LearnedWord]
-    /// Takes a fix taught a word from.
     let teachingTakes: Set<HistoryRow.ID>
-    /// The hours the day trace covers.
     let span: TodaySpan
-    /// The This week list.
     let week: [Fact]
 
-    /// The summary of `now`'s day from `rows`, newest first as the history lists them, with
-    /// `todayStats` and `weekStats` counting every stored take of the day and the week; stats
-    /// that do not cover `now` are left aside.
     init(
         rows: [HistoryRow], outcomes: [HistoryRow.ID: [FixOutcome]] = [:],
         records: [ReplacementRecord] = [], todayStats: TakeStats? = nil,
@@ -135,21 +107,16 @@ struct TodaySummary: Equatable {
             rows: rows, stats: weekStats, now: now, calendar: calendar, locale: locale)
     }
 
-    /// Whether nothing was said today.
     var isEmpty: Bool {
         takes.isEmpty
     }
 
-    /// Words per minute of speaking, rounded; nil before a second has been spoken.
     var wordsPerMinute: Int? {
         let minutes = speaking.seconds / 60
         guard speaking.seconds >= 1 else { return nil }
         return Int((Double(words) / minutes).rounded())
     }
 
-    /// `Today you said 164 words, most of them to T3 Code`: all of them when one app had every
-    /// word, the most when the top app had half or less, and no app at all when none could be
-    /// told. `Nothing said yet today` before the first word.
     var headline: Headline {
         guard words > 0 else {
             return Headline(lead: "Nothing said yet today", spoken: nil, tail: "")
@@ -169,8 +136,6 @@ struct TodaySummary: Equatable {
         return Headline(lead: "Today you said ", spoken: spoken, tail: tail)
     }
 
-    /// The numbers line, `9 takes, 110 wpm, 1 did not land, 2 words learned`, wpm left out
-    /// before anything was spoken; empty on a day with no takes.
     var figures: [Figure] {
         guard !isEmpty else { return [] }
         var figures = [
@@ -187,19 +152,14 @@ struct TodaySummary: Equatable {
         return figures
     }
 
-    /// Whether a fix to `row` taught a word.
     func taughtAWord(_ row: HistoryRow) -> Bool {
         teachingTakes.contains(row.id)
     }
 
-    /// `1 word` or `164 words`, with the locale's grouping.
     private static func count(_ value: Int, _ one: String, _ many: String) -> String {
         "\(value.formatted()) \(value == 1 ? one : many)"
     }
 
-    /// Words, Takes and Busiest hour over the calendar week holding `now`, from `stats` when
-    /// they cover `now`, otherwise from the takes the history lists; empty when the week has
-    /// none.
     static func week(
         rows: [HistoryRow], stats: TakeStats? = nil, now: Date, calendar: Calendar,
         locale: Locale
@@ -236,7 +196,6 @@ struct TodaySummary: Equatable {
         return facts
     }
 
-    /// The hour of the day that started the most of `rows`, the earliest on a tie.
     static func busiestHour(of rows: [HistoryRow], calendar: Calendar) -> Int? {
         var counts = Array(repeating: 0, count: 24)
         for row in rows {
@@ -245,14 +204,11 @@ struct TodaySummary: Equatable {
         return busiestHour(byHour: counts)
     }
 
-    /// The hour with the most takes in `counts`, one count per hour from midnight, the earliest
-    /// on a tie; nil when every count is 0.
     static func busiestHour(byHour counts: [Int]) -> Int? {
         guard let most = counts.max(), most > 0 else { return nil }
         return counts.firstIndex(of: most)
     }
 
-    /// `12 AM`, `3 PM` or `15`, as the locale writes an hour.
     static func hourLabel(_ hour: Int, on day: Date, calendar: Calendar, locale: Locale) -> String {
         let date =
             calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
@@ -261,7 +217,6 @@ struct TodaySummary: Equatable {
         return date.formatted(style)
     }
 
-    /// The eyebrow over the heading, `Sunday, 5 October` as the locale writes it.
     static func dateLine(
         _ now: Date, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent
     ) -> String {
@@ -272,20 +227,15 @@ struct TodaySummary: Equatable {
     }
 }
 
-/// The hours the Today trace covers: 9 AM to 1 AM the next morning, widened to the hour of any
-/// take or of now that falls outside, with four or five evenly spaced hour labels.
 struct TodaySpan: Equatable {
     let start: Date
     let end: Date
-    /// Where the now caret sits.
     let now: Date
     let marks: [Date]
 
-    /// The trace's usual first hour, 9 AM.
     static let firstHour = 9
-    /// The trace's usual end, 1 AM the next morning, in hours after midnight.
+    // ADR 0011 D305
     static let lastHour = 25
-    /// How many gaps the hour labels split the trace into, at most.
     static let labelGaps = 4
 
     init(rows: [HistoryRow], now: Date, calendar: Calendar = .current) {
@@ -310,7 +260,6 @@ struct TodaySpan: Equatable {
         }
     }
 
-    /// Where `date` falls on the trace, 0 at the start and 1 at the end.
     func fraction(of date: Date) -> CGFloat {
         let total = end.timeIntervalSince(start)
         guard total > 0 else { return 0 }

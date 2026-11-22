@@ -1,8 +1,6 @@
 import AwaazCore
 import SwiftUI
 
-/// The push-to-talk key in Settings: its keys in small caps, which a click turns into a
-/// recording of the next keys pressed. Escape or a second click ends it with the key as it was.
 struct HotkeyField: View {
     @Environment(AppState.self) private var appState
     @State private var recorder = HotkeyRecorderModel()
@@ -49,7 +47,7 @@ struct HotkeyField: View {
     }
 
     private var field: some View {
-        // A capsule like the shortcut recorders under it.
+        // ADR 0011 D170
         let shape = Capsule(style: .continuous)
         return HStack(spacing: Brand.Spacing.xs) {
             if recorder.isRecording {
@@ -85,7 +83,6 @@ struct HotkeyField: View {
     }
 }
 
-/// One key in a small cap: a modifier's glyph and name, or an ordinary key's character.
 struct SmallKeyCap: View {
     let face: KeyCapFace
 

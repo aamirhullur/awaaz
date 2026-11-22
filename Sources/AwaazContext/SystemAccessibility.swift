@@ -29,8 +29,7 @@ public struct SystemAccessibility: AccessibilityReading {
             return FocusedText()
         }
         AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
-        // Checked here too, for when the focus reader could not say: a secure field's text is
-        // the secret itself.
+        // ADR 0006 D12
         guard Self.string(element, kAXSubroleAttribute) != kAXSecureTextFieldSubrole else {
             return FocusedText()
         }
@@ -39,16 +38,13 @@ public struct SystemAccessibility: AccessibilityReading {
             value: Self.string(element, kAXValueAttribute))
     }
 
-    /// Bounds on the walk of a window for its text, so a huge web page or a terminal's long
-    /// scrollback costs at most `walkBudget`.
+    // ADR 0006 D13
     static let walkDepth = 60
     static let walkLimit = 4000
     static let walkBudget: TimeInterval = 0.25
     static let walkTimeout: Float = 0.05
-    /// The most characters one element gives, the end of it kept: a terminal's scrollback is one
-    /// text area, and its latest lines are what is on screen.
+    // ADR 0006 D14
     static let elementLimit = 20000
-    /// The roles whose value is text the person reads.
     static let textRoles: Set<String> = [kAXStaticTextRole, kAXTextAreaRole, kAXTextFieldRole]
 
     /// The text of the front window of `pid`, walked depth first in reading order. Texts with the
@@ -93,7 +89,7 @@ public struct SystemAccessibility: AccessibilityReading {
             guard depth < Self.walkDepth, let children = values[3] as? [AXUIElement] else {
                 continue
             }
-            // Reversed onto the stack, so the first child is walked first.
+            // ADR 0006 D15
             for child in children.reversed() {
                 stack.append((child, depth + 1, visited))
             }
@@ -116,7 +112,7 @@ public struct SystemAccessibility: AccessibilityReading {
     static func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         guard let value = attribute(element, name), CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
-        // The type id check above is the invariant the downcast relies on.
+        // ADR 0006 D16
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 }

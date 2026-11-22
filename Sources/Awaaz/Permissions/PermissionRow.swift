@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// One permission: its symbol, what it is for, and the button or checkmark that goes with it.
 struct PermissionRow: View {
     let symbol: String
     let title: String
@@ -80,9 +79,7 @@ struct PermissionRow: View {
     }
 }
 
-/// The Granted check's motion, shared by the permission rows and the Globe key status in
-/// Settings: the check arrives on permissionGranted, but only once the row has shown what came
-/// before it, so a check already in place as the window appears does not animate in.
+// ADR 0011 D222
 struct GrantedMotion: ViewModifier {
     let isGranted: Bool
     let isPending: Bool
@@ -113,8 +110,6 @@ struct GrantedMotion: ViewModifier {
 }
 
 extension AnyTransition {
-    /// The Granted check arriving: from 0.9 at its trailing edge, where the button stood, as it
-    /// fades in; a fade alone under Reduce motion.
     static func granted(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .trailing).combined(with: .opacity)
     }

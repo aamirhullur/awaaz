@@ -3,7 +3,6 @@ import AwaazHotkey
 import KeyboardShortcuts
 import SwiftUI
 
-/// The Keys group: the push-to-talk key, the Globe key setting it needs, and the shortcuts.
 struct SettingsKeysSection: View {
     @Environment(AppState.self) private var appState
 

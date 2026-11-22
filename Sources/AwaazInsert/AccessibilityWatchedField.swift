@@ -1,23 +1,20 @@
 import ApplicationServices
 import Darwin
 
-/// `WatchableField` over one AXUIElement held from paste time, every query with the focus
-/// reader's 0.2 s messaging timeout. It only reads: it never sets AXEnhancedUserInterface or any
-/// other attribute.
+// ADR 0005 D50
 final class AccessibilityWatchedField: WatchableField {
-    /// The marked text range AppKit text views report while an input method composes.
+    // ADR 0005 D51
     static let markedRange = "AXTextInputMarkedRange"
-    /// WebKit's and Chromium's marked text, as a text marker range.
+    // ADR 0005 D52
     static let markedMarkerRange = "AXTextInputMarkedTextMarkerRange"
-    /// The class names Chromium reports for web content.
+    // ADR 0005 D53
     static let classList = "AXDOMClassList"
-    /// How many ancestors are checked for a terminal's or code editor's class names.
+    // ADR 0005 D54
     static let ancestorDepth = 3
 
     let element: AXUIElement
     let pid: pid_t
 
-    /// Holds `element`, setting its messaging timeout; nil when it reports no process.
     init?(_ element: AXUIElement) {
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success else { return nil }
@@ -39,7 +36,7 @@ final class AccessibilityWatchedField: WatchableField {
             return count
         }
         try check(result)
-        // Some elements report a value but no character count.
+        // ADR 0005 D55
         return try self.value().utf16.count
     }
 
@@ -53,7 +50,7 @@ final class AccessibilityWatchedField: WatchableField {
             return text
         }
         try check(result)
-        // Without the ranged read, the value is cut down instead; it is under the length cap.
+        // ADR 0005 D56
         let units = Array(try self.value().utf16)
         guard range.upperBound <= units.count else { throw .failed }
         return String(decoding: units[range], as: UTF16.self)
@@ -109,14 +106,13 @@ final class AccessibilityWatchedField: WatchableField {
         return names
     }
 
-    /// Throws for a failure that says something: the element is gone, or the app did not answer.
-    /// An unsupported attribute returns, so the caller can try another way.
+    // ADR 0005 D57
     private func check(_ result: AXError) throws(FieldReadError) {
         switch result {
         case .invalidUIElement:
             throw .invalid
         case .cannotComplete:
-            // The app is busy, or gone; a process that no longer exists is gone for good.
+            // ADR 0005 D58
             throw kill(pid, 0) == 0 || errno == EPERM ? .failed : .invalid
         case .attributeUnsupported, .parameterizedAttributeUnsupported, .noValue, .success:
             return
@@ -129,7 +125,7 @@ final class AccessibilityWatchedField: WatchableField {
         guard let value = AccessibilityFocusReader.attribute(element, name),
             CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
-        // The type id check above is the invariant the downcast relies on.
+        // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
         var range = CFRange()
         guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range)

@@ -14,13 +14,9 @@ import KeyboardShortcuts
 import Observation
 import os
 
-/// Owns the take state machine and interprets its effects: the only place the modules are wired
-/// together. Every event reaches `handle` on the main actor; the audio pump, the recognizer and
-/// the store work off it and report back through the same door, tagged with their take's id so a
-/// cancelled take's stragglers are dropped.
+// ADR 0001 D12
 @Observable
 final class TakeCoordinator {
-    /// What the menu bar shows for the coordinator's side of things.
     enum Activity: Equatable {
         case idle
         case listening
@@ -28,84 +24,60 @@ final class TakeCoordinator {
         case error(String)
     }
 
-    /// The system the coordinator drives, one seam each so tests can drive a whole take with
-    /// fakes: the microphone, the live recognizer, the focus, the frontmost app, the pasteboard,
-    /// the paster and the undoer, the field watcher and the raw mode shortcut. The defaults are
-    /// the real ones.
+    // ADR 0013 D80
     struct Parts {
         var capture: any AudioCapturing = MicrophoneCapture()
         var recognizer: any SpeechRecognizing = AppleSpeechRecognizer()
         var focus: any FocusReading = AccessibilityFocusReader()
         var accessibility: any AccessibilityReading = SystemAccessibility()
         var pasteboard: any PasteboardReading = GeneralPasteboardReader()
-        /// The paster and the undoer, each made once with what tells the field watcher of
-        /// Awaaz's own writes.
+        // ADR 0009 D71
         var paster: (any OwnWriteObserving) -> Paster = { Paster(writes: $0) }
         var undoer: (any OwnWriteObserving) -> Undoer = { Undoer(writes: $0) }
-        /// Reads the focused field, for whether a notice can still put a fixed word back.
         var fieldEditor: any FieldEditing = AccessibilityFieldEditor()
-        /// The field watcher learning from fixes uses, made at the first paste it watches.
         var watcher:
             (@escaping @MainActor @Sendable (FieldWatchResult) -> Void) -> any FieldWatching = {
                 FieldWatcher(onResult: $0)
             }
-        /// Tells a typo from a spelling when learning from a fix.
         var spellChecker: any SpellChecking = SystemSpellChecker()
-        /// Where the first notice ever is remembered.
         var defaults: UserDefaults = .standard
         var rawShortcutHeld: @MainActor () -> Bool = { TakeCoordinator.isRawShortcutHeld }
-        /// How long a slow live finish is waited for: without a voice, with words, and at most.
         var liveBudgets = (
             quiet: TakeCoordinator.quietLiveBudget, words: TakeCoordinator.liveBudget,
             limit: TakeCoordinator.liveLimit
         )
-        /// How long after its release a take may run before it is dropped.
         var releaseDeadline = TakeCoordinator.stuckAfter
-        /// Gives the focus back to the app before awaaz, for Paste again on the Takes page.
         var focusReturn: any FocusReturning = PreviousAppFocus()
-        /// Mutes other apps' audio while a take records, when Settings.mutesOtherAudio is on.
         var otherAudio: any OtherAudioMuting = OtherAudioMuter()
-        /// Finds a text field for a take when nothing has focus at release.
         var landing: any LandingFinding = AccessibilityLandingFinder()
-        /// The app in front at release, nil when it is awaaz.
         var frontApp: @MainActor () -> FrontApp? = { FrontApp.now() }
-        /// Where the pointer is, in Accessibility coordinates (Quartz event coordinates are
-        /// theirs: the top left of the primary display).
+        // ADR 0005 D22
         var pointer: @MainActor () -> CGPoint? = { CGEvent(source: nil)?.location }
-        /// Whether awaaz's own window covers a point, which is never hit tested (`OwnWindows`).
         var ownWindowCovers: @MainActor (CGPoint) -> Bool = { OwnWindows.cover($0) }
-        /// The clicks and the Escape that end a carried take.
         var carryEvents: @MainActor () -> any CarryEvents = { GlobalCarryEvents() }
-        /// The outline, or the tag, on the box under the pointer while a take is carried.
         var carryOutline: @MainActor () -> any CarryOutlining = { CarryOutline() }
-        /// How long after asking an app to focus a field its focus is read again.
         var landingSettle: Duration = .milliseconds(80)
-        /// How long a take is carried before it is left on the clipboard.
         var carryDuration: Duration = PreviewPhase.carryDuration
-        /// The clock the take's deadlines, the error caption's hold and the notice queue's tick
-        /// sleep on. Tests pass one they move by hand, so a deadline fires when the test says,
-        /// never because a loaded machine ran the real work slowly.
+        // ADR 0013 D81
         var clock: any Clock<Duration> = ContinuousClock()
-        /// Watches the push-to-talk key, or nil while Accessibility is not granted.
         var hotkey: @MainActor (Hotkey) -> (any HotkeyWatching)? = {
             AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0) : nil
         }
     }
 
-    /// One take's place in a line of takes that share one resource: it waits for `previous`,
-    /// and finishing `done` lets the next take through. Finishing it twice is harmless.
+    // ADR 0001 D13
     private struct Turn {
         let previous: Task<Void, Never>?
         let done: AsyncStream<Void>.Continuation
     }
 
-    /// A take's turns at the resources a new press may need while it is still finishing.
+    // ADR 0001 D14
     private struct Turns {
-        /// The microphone, free once the take's capture stopped.
+        // ADR 0001 D15
         let capture: Turn
-        /// The live recognizer, free once the take's session finished or was cancelled.
+        // ADR 0001 D16
         let recognizer: Turn
-        /// The insertion point: takes insert in the order they were started.
+        // ADR 0001 D17
         let insert: Turn
 
         func finishAll() {
@@ -115,115 +87,80 @@ final class TakeCoordinator {
         }
     }
 
-    /// One take's moving parts, from hotkey down until it is stored or cancelled.
     private struct Session {
         let id: UUID
         let mode: TakeMode
-        /// The language the take is heard in.
         let locale: Locale
-        /// The dictionary's words and replacements as the take started, put back into what the
-        /// engine heard; nil when the take is not in English, which the matcher does not know.
+        // ADR 0008 D10
         let dictionary: DictionaryMatcher?
-        /// The words in the front window as the take started, which shaping adds to
-        /// `dictionary` for this take; none until `screenRead` is done.
+        // ADR 0006 D5
         var screen = ScreenWords()
-        /// Reads `screen`; shaping waits for it. Nil when screen words are off or the take has
-        /// no dictionary.
+        // ADR 0006 D6
         var screenRead: Task<Void, Never>?
-        /// Started by a double tap: records hands-free until the next press or the time limit.
         let isLocked: Bool
         let clipboardMark: Int
-        /// Where the take records, in the store's scratch folder; nil while the store is not open.
         let audioURL: URL?
         let interval: OSSignpostIntervalState
-        /// When the hotkey went down, for the startup timings in the log.
         let pressedAt: ContinuousClock.Instant
-        /// Whether the press muted other apps' audio, which the take's capture ending unmutes.
+        // ADR 0003 D6
         var mutedOthers = false
         var releasedAt: Date?
-        /// When the hotkey came up, for the release timings in the log.
         var releasedClock: ContinuousClock.Instant?
-        /// Everything the live recognizer has heard so far, its volatile tail included; it keeps
-        /// updating after the release while the recognizer hears the take's last audio.
+        // ADR 0002 D15
         var liveSoFar = ""
-        /// Whether the live recognizer's finished transcript is what a fallback engine heard, the
-        /// live one having heard nothing.
         var liveFromFallback = false
-        /// Whether the live recognizer's finish returned, with words or without.
         var liveEnded = false
-        /// The pump's work: the take's samples and its recording, nil when capture never started.
         var captureTask: Task<TakeAudio?, Never>?
         var recognitionStart: Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never>?
         var recognitionTask: Task<Void, Never>?
-        /// The dictionary's words as the take started, for the live session.
         var words: [String] = []
-        /// What shaping made of the transcript, with where each part came from; nil until then.
         var shaped: ShapedText?
         var writerTask: Task<Void, Never>?
         var writerTimeout: Task<Void, Never>?
         var writerTimedOut = false
         var lockLimit: Task<Void, Never>?
         var delivery = Delivery.pasted
-        /// A paste of this take made while it was still running, by a click's drop or a later
-        /// take that took it along: stored with the take, and again after its save in case the
-        /// save had already begun.
+        // ADR 0001 D18
         var latePaste: (receipt: Receipt, landing: Landing?)?
-        /// The trace heights of every 80 ms bucket so far, as the store keeps them.
+        // ADR 0001 D19
         var levels: [UInt8] = []
         var machine: TakeMachine
         let turns: Turns
-        /// The microphone opening, off the main actor; cancelled with the take, so a take
-        /// dropped while it waited for the microphone never opens it.
+        // ADR 0003 D7
         var captureOpening: Task<Result<AsyncStream<CapturedBuffer>, any Error>?, Never>?
-        /// The capture's start, nil once it failed or the take was over before its turn came.
         var captureStart: Task<AsyncStream<CapturedBuffer>?, Never>?
-        /// The capture's stop, made once whether the release or a cancel stops it first.
+        // ADR 0001 D20
         var captureStop: Task<Void, Never>?
-        /// The microphone the take was heard on and the bridge's share of it, once the capture
-        /// stopped; nil before, and when capture never started.
         var microphone: CaptureSummary?
-        /// The live recognizer's finish or cancel, made once for the same reason.
+        // ADR 0001 D21
         var recognizerEnd: Task<Void, Never>?
-        /// Drops the take `releaseDeadline` after its release if it is still running.
         var deadline: Task<Void, Never>?
     }
 
-    /// The writer's budget before the shaped text goes in as it is.
     static let writerBudget: Duration = .seconds(20)
-    /// How long after its release a take may still be running before it is dropped, by its own
-    /// deadline or by the next press: the live recognizer's longest wait, the writer's whole
-    /// budget, then the insert and the store with room to spare.
+    // ADR 0001 D22
     static let stuckAfter: Duration = liveLimit + writerBudget + .seconds(10)
-    /// How long a locked take records before it stops itself.
     static let lockLimit: Duration = .seconds(10 * 60)
 
-    /// What a lock press does with the take in flight, if any.
     enum LockStart: Equatable {
-        /// The locked take starts; a take still finishing carries on in the background.
+        // ADR 0001 D23
         case start
-        /// The lock's own first tap started a take that is still finishing: it is cancelled
-        /// silently, as Escape would, and the locked take starts.
+        // ADR 0001 D24
         case replaceTapTake
-        /// Listening is paused: the lock is dropped.
         case ignore
     }
 
-    /// The lock press's decision: `inFlightIsTapTake` is whether the take in flight is the one
-    /// the lock's first tap started.
     static func lockStart(inFlight: Bool, inFlightIsTapTake: Bool, isPaused: Bool) -> LockStart {
         if isPaused { return .ignore }
         return inFlight && inFlightIsTapTake ? .replaceTapTake : .start
     }
 
-    /// Whether a take released at `releasedAt` has outlived `stuckAfter`; never while it is held.
     static func isStuck(releasedAt: Date?, now: Date) -> Bool {
         guard let releasedAt else { return false }
         return now.timeIntervalSince(releasedAt) > stuckAfter.seconds
     }
 
     private(set) var activity: Activity = .idle
-    /// The settings in force; a hotkey change restarts the monitor, and turning learning from
-    /// fixes off stops the field watcher.
     var settings: Settings {
         didSet {
             if settings.hotkey != oldValue.hotkey, hotkey != nil {
@@ -243,65 +180,51 @@ final class TakeCoordinator {
             }
         }
     }
-    /// Pause Listening: hotkey downs are ignored, a take in flight still finishes, and the
-    /// ready microphone closes.
+    // ADR 0001 D25
     var isPaused = false {
         didSet {
             if isPaused != oldValue { keepMicrophoneReady() }
         }
     }
-    /// Whether a tap starts a hands-free take and the next press ends it,
-    /// from the next press. A toggle lock is never a double tap's second press, so a take still
-    /// finishing is never taken for its first tap.
+    // ADR 0004 D17
     var tapToggles = false {
         didSet {
             decoder.toggles = tapToggles
             tapTake = nil
         }
     }
-    /// The history store once AppState opened it; without it a take is inserted but reported as
-    /// not saved.
+    // ADR 0007 D25
     var store: TakeStore? {
         didSet {
             learning.store = store
             boxes.store = store
         }
     }
-    /// Runs with each take's id once it is stored and its session is over; Keep takes for
-    /// prunes from here.
+    // ADR 0007 D26
     @ObservationIgnored var stored: ((UUID) -> Void)?
-    /// Whether any take is recording, being heard or written, or being stored.
     var hasTakeInFlight: Bool {
         !sessions.isEmpty
     }
-    /// The last paste, for Undo Last Take: kept until the next paste, an undo, or quit.
     private(set) var lastReceipt: Receipt?
-    /// The take whose paste is the newest, kept past an undo: a notice owns Control Option Z only
-    /// while its take is this one.
+    // ADR 0009 D72
     @ObservationIgnored private var latestPaste: UUID?
-    /// Whether a take's text goes into the focused field. Off only in Awaaz Dev's lab, to run
-    /// it beside another dictation app on the same shortcut without pasting twice: the take is
-    /// still heard, shown and stored.
+    // ADR 0001 D26
     var pastes = true
 
     @ObservationIgnored private let preview: PreviewModel
     @ObservationIgnored private let history: HistoryModel
     @ObservationIgnored private let vocabulary: VocabularyModel
     @ObservationIgnored private let profiles: ProfilesModel
-    /// Every take not yet stored or cancelled: the current one, and released takes a new press
-    /// left finishing in the background.
+    // ADR 0001 D27
     @ObservationIgnored private var sessions: [UUID: Session] = [:]
-    /// The take the hotkey, Escape and the preview belong to.
     @ObservationIgnored private var currentID: UUID?
     @ObservationIgnored private let capture: any AudioCapturing
     @ObservationIgnored private let otherAudio: any OtherAudioMuting
     @ObservationIgnored private let recognizer: any SpeechRecognizing
     @ObservationIgnored private let liveBudgets: (quiet: Duration, words: Duration, limit: Duration)
     @ObservationIgnored private let releaseDeadline: Duration
-    /// What the deadlines and holds sleep on: `Parts.clock`.
     @ObservationIgnored private let clock: any Clock<Duration>
-    /// The ends of the lines of takes waiting for the microphone, the live recognizer and the
-    /// insertion point; a new take joins each at its press.
+    // ADR 0001 D28
     @ObservationIgnored private var captureLine: Task<Void, Never>?
     @ObservationIgnored private var recognizerLine: Task<Void, Never>?
     @ObservationIgnored private var insertLine: Task<Void, Never>?
@@ -309,30 +232,21 @@ final class TakeCoordinator {
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
     @ObservationIgnored private let makeHotkey: @MainActor (Hotkey) -> (any HotkeyWatching)?
     @ObservationIgnored private var hotkeyTask: Task<Void, Never>?
-    /// The lock gesture, here beside the takes it locks rather than on the tap's thread: a lock
-    /// kept in both places once ended the wrong take's when an unlock reached the tap late.
+    // ADR 0004 D18
     @ObservationIgnored private var decoder = HotkeyDecoder()
-    /// When the tap saw the key event behind the last press and the last release.
     @ObservationIgnored private var pressSeen: ContinuousClock.Instant?
     @ObservationIgnored private var releaseSeen: ContinuousClock.Instant?
-    /// How many presses and releases the decoder has read from the current tap, which keeps
-    /// watching keystrokes until it has read them all.
+    // ADR 0004 D19
     @ObservationIgnored private var edgesRead = 0
-    /// Follows the inputs for the ready microphone; nil until the running app starts it.
     @ObservationIgnored private var microphoneWatch: Task<Void, Never>?
-    /// Whether the last take is recent enough to keep the microphone ready for the next one.
     @ObservationIgnored private var microphoneWanted = false
-    /// Ends `microphoneWanted` once `microphoneReadyFor` passes without a take.
     @ObservationIgnored private var microphoneWindow: Task<Void, Never>?
     @ObservationIgnored private var sessionObservers: [any NSObjectProtocol] = []
-    /// How long the microphone stays ready after a take: dictation comes in bursts, and an
-    /// always open one kept coreaudiod at 6 to 8 percent of a core all day.
+    // ADR 0003 D8
     static let microphoneReadyFor: Duration = .seconds(300)
-    /// The take the last press started, so a lock press can tell its own first tap's take.
     @ObservationIgnored private var tapTake: UUID?
     @ObservationIgnored private let focus: any FocusReading
     @ObservationIgnored private let context: ContextCapture
-    /// Reads the front window's text for screen words.
     @ObservationIgnored private let windowReader: any AccessibilityReading
     @ObservationIgnored private let clipboard: ClipboardWatcher
     @ObservationIgnored private let paster: Paster
@@ -343,14 +257,10 @@ final class TakeCoordinator {
     @ObservationIgnored private let pointer: @MainActor () -> CGPoint?
     @ObservationIgnored private let ownWindowCovers: @MainActor (CGPoint) -> Bool
     @ObservationIgnored private let landingSettle: Duration
-    /// The boxes learned per app, which Settings lists.
     @ObservationIgnored let boxes: BoxesModel
-    /// The take on the clipboard waiting for a click into a text field, if any.
     @ObservationIgnored private let carrier: Carrier
     @ObservationIgnored private let outline: any CarryOutlining
-    /// What is carried: the text and every take in it, oldest first.
     @ObservationIgnored private var carried: (text: String, takes: [UUID])?
-    /// Watches each paste, learns from the person's fixes to it and shows the notice.
     @ObservationIgnored let learning: FixLearning
     @ObservationIgnored private let writer = PassthroughWriter()
     @ObservationIgnored private var errorReset: Task<Void, Never>?
@@ -407,18 +317,14 @@ final class TakeCoordinator {
         preview.carryDone = { [weak self] in self?.carrier.finish() }
     }
 
-    /// The current take.
     private var session: Session? {
         currentID.flatMap { sessions[$0] }
     }
 
-    /// The current take's phase, idle without one.
     private var phase: TakePhase {
         session?.machine.phase ?? .idle
     }
 
-    /// Joins the end of `line`: the turn waits for whoever joined before, and the next to join
-    /// waits for this one's `done`.
     private static func join(_ line: inout Task<Void, Never>?) -> Turn {
         let (signal, done) = AsyncStream<Void>.makeStream()
         let previous = line
@@ -428,20 +334,10 @@ final class TakeCoordinator {
         return Turn(previous: previous, done: done)
     }
 
-    // MARK: Hotkey
-
-    /// Whether the hotkey tap is installed.
     var isHotkeyActive: Bool {
         hotkey?.isActive ?? false
     }
 
-    /// Installs the hotkey tap when Accessibility is trusted and stays quiet until then; call it
-    /// again after the grant. Replaces a running tap, which a hotkey change relies on.
-    /// Keeps the take's microphone open for a while after each take, as the settings and Pause
-    /// Listening say, follows it as devices come and go, and closes it when the screen locks or
-    /// the Mac sleeps. Only the running app calls it: tests and an E2E run keep nothing open.
-    /// Asks for the system audio recording grant at launch when other audio is muted, so its
-    /// prompt never lands in the middle of a take; once granted it never shows again.
     func startMutingOtherAudio() {
         if settings.mutesOtherAudio { otherAudio.prepare() }
     }
@@ -470,7 +366,6 @@ final class TakeCoordinator {
         ]
     }
 
-    /// Keeps the microphone ready for `microphoneReadyFor` from now, after a take.
     private func openMicrophoneWindow() {
         microphoneWindow?.cancel()
         microphoneWanted = true
@@ -482,7 +377,6 @@ final class TakeCoordinator {
         keepMicrophoneReady()
     }
 
-    /// Closes the ready microphone until the next take.
     private func closeMicrophoneWindow() {
         microphoneWindow?.cancel()
         microphoneWindow = nil
@@ -491,8 +385,7 @@ final class TakeCoordinator {
         keepMicrophoneReady()
     }
 
-    /// Opens, moves or closes the ready microphone for the device the next take would use. A
-    /// take running meanwhile keeps its microphone; its release calls this again.
+    // ADR 0003 D9
     private func keepMicrophoneReady() {
         guard microphoneWatch != nil else { return }
         let device =
@@ -512,11 +405,11 @@ final class TakeCoordinator {
         hotkey = monitor
         let edges = monitor.edges()
         edgesRead = 0
-        // The decoder outlives the tap, so a take locked before a hotkey change keeps its Escape.
+        // ADR 0004 D20
         watchKeys()
         hotkeyTask = Task { [weak self] in
             for await edge in edges {
-                // An edge the stopped tap left queued is no press of the new one.
+                // ADR 0004 D21
                 guard let self, !Task.isCancelled else { return }
                 keyEdge(edge)
             }
@@ -526,7 +419,6 @@ final class TakeCoordinator {
         logger.info("hotkey monitor active for \(self.settings.hotkey.logName, privacy: .public)")
     }
 
-    /// Removes the hotkey tap, as while a new key is recorded; `startHotkey()` puts it back.
     func stopHotkey() {
         hotkeyTask?.cancel()
         hotkeyTask = nil
@@ -535,23 +427,17 @@ final class TakeCoordinator {
         if let event = decoder.forgetPress() { hotkeyEvent(event) }
     }
 
-    // MARK: Undo
-
-    /// Whether Undo Last Take has a paste to remove; the menu item follows it.
     var canUndo: Bool {
         lastReceipt != nil
     }
 
-    /// Listens for the Undo Last Take shortcut, Control Option Z unless changed. Call once.
     func startUndoShortcut() {
         KeyboardShortcuts.onKeyDown(for: .undoLastTake) { [weak self] in
             self?.undoLastTake()
         }
     }
 
-    /// Removes the last paste when it is provably still there, and shows how that went as a
-    /// pill. Never while a take is in flight. Done or refused, the receipt is spent. While a
-    /// notice of learned words shows for the newest paste, the press is the notice's.
+    // ADR 0001 D29
     func undoLastTake() {
         if learning.undoKeyPressed() { return }
         guard sessions.isEmpty else {
@@ -573,18 +459,13 @@ final class TakeCoordinator {
         preview.showAlone(PreviewPhase.afterUndo(outcome))
     }
 
-    // MARK: Copy
-
-    /// Listens for the Copy Last Take shortcut, Control Option C unless changed. Call once.
     func startCopyShortcut() {
         KeyboardShortcuts.onKeyDown(for: .copyLastTake) { [weak self] in
             self?.copyLastTake()
         }
     }
 
-    /// Puts the newest take's text on the clipboard as an ordinary copy, so clipboard managers
-    /// keep it, and shows Copied as a pill, or that there is nothing to copy. A take in flight
-    /// keeps its pill; the copy still happens.
+    // ADR 0005 D23
     func copyLastTake() {
         guard let text = history.rows.first?.finalText, !text.isEmpty else {
             logger.info("copy with nothing to copy")
@@ -596,7 +477,7 @@ final class TakeCoordinator {
         do {
             try paster.copyAsText(text)
         } catch {
-            // The paster put the old clipboard back, so the take is not on it.
+            // ADR 0005 D24
             logger.error("copying the last take failed: \(error)")
             if sessions.isEmpty {
                 preview.showAlone(.error(PreviewPhase.notCopiedCaption))
@@ -609,14 +490,7 @@ final class TakeCoordinator {
         }
     }
 
-    // MARK: Paste again
-
-    /// Puts a stored take's final text into the field focused now, for a take that did not
-    /// land: the focus goes back to the app before awaaz, whose window the click brought to the
-    /// front, then the insertion guard and the paster run as they do for a take, and the paste's
-    /// receipt is stored with the take so it stops being a miss. Undo Last Take can take it out
-    /// again. When the focus does not come back, a take is in flight or pasting is off, the
-    /// text goes on the clipboard instead; a password field gets nothing.
+    // ADR 0005 D25
     func pasteAgain(take id: UUID) async -> PasteAgainOutcome {
         let record: TakeRecord
         do {
@@ -630,7 +504,7 @@ final class TakeCoordinator {
         }
         let text = record.finalText
         let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
-        // A take may have started while the focus came back; it owns the insertion point.
+        // ADR 0001 D30
         guard focusReturned, sessions.isEmpty else {
             return pasteAgainCopy(text, take: id, focusReturned: focusReturned)
         }
@@ -653,7 +527,7 @@ final class TakeCoordinator {
                 history.reload()
                 outcome = .pasted
             } catch PasteFailure.pasteboardRejected {
-                // The paster put the old clipboard back: a copy now would clear it again.
+                // ADR 0005 D26
                 logger.error(
                     "take \(id, privacy: .public) paste again failed, the pasteboard refused the text"
                 )
@@ -677,8 +551,6 @@ final class TakeCoordinator {
         return outcome
     }
 
-    /// Paste again's fallback: the text on the clipboard, with the pill when it is over the
-    /// app the focus went back to.
     private func pasteAgainCopy(
         _ text: String, take id: UUID, focusReturned: Bool
     ) -> PasteAgainOutcome {
@@ -689,15 +561,13 @@ final class TakeCoordinator {
             return .failed(PreviewPhase.notCopiedCaption)
         }
         let outcome = PasteAgainOutcome.copied(focusReturned: focusReturned)
-        // A take that started while the focus came back owns the pill.
+        // ADR 0001 D31
         if sessions.isEmpty, let pill = outcome.pill {
             preview.showAlone(pill)
         }
         return outcome
     }
 
-    /// One edge from the hotkey tap: the decoder makes it the take's hotkey event, and the tap
-    /// hears whether keystrokes still matter.
     private func keyEdge(_ edge: KeyEdge) {
         if edge.seen != nil { edgesRead += 1 }
         if let event = decoder.decode(edge) {
@@ -711,7 +581,7 @@ final class TakeCoordinator {
         watchKeys()
     }
 
-    /// One event the decoder made from the key; tests call it to skip the gesture.
+    // ADR 0013 D82
     func hotkeyEvent(_ event: HotkeyEvent) {
         logger.notice(
             "hotkey \(String(describing: event), privacy: .public) with the current take \(Self.name(of: self.phase), privacy: .public)\(self.isPaused ? ", paused" : "", privacy: .public)"
@@ -723,7 +593,7 @@ final class TakeCoordinator {
                 logger.notice("hotkey down ignored: Awaaz is running on the same key")
                 return
             }
-            // A carried take waits through a new one, which joins it at its insert.
+            // ADR 0001 D32
             carrier.pause()
             tapTake = hotkeyDown()
         case .lock:
@@ -738,25 +608,21 @@ final class TakeCoordinator {
         case .escape:
             handle(.escape)
         case .abandon:
-            // The hotkey's modifiers were the start of another shortcut: the take goes.
+            // ADR 0004 D22
             handle(.escape)
         }
     }
 
-    /// Tells the tap whether keystrokes matter: while the decoder watches Escape.
     private func watchKeys() {
         hotkey?.watchKeys(decoder.watchesEscape, read: edgesRead)
     }
 
-    /// Ends the decoder's lock, which no take records under any more, so the next press starts
-    /// a take and Escape is let go.
     private func endLock() {
         decoder.unlock()
         watchKeys()
     }
 
-    /// A double tap: the take records hands-free until the next press. The first tap's own take,
-    /// released a moment ago, is still finishing and makes way.
+    // ADR 0001 D33
     private func lockDown() {
         let inFlight: Bool =
             switch phase {
@@ -781,13 +647,11 @@ final class TakeCoordinator {
         if hotkeyDown(locked: true) == nil {
             endLock()
         }
-        // The first tap's take was dropped, which let a carry go on; the locked take joins it.
+        // ADR 0001 D34
         carrier.pause()
     }
 
-    /// When the tap saw the key event behind `event`, so a take's timings count the hop from the
-    /// tap's thread to here; now when no key event came just before, as for a take the menu or
-    /// a lock's limit starts or ends.
+    // ADR 0004 D23
     private func keyTime(of event: HotkeyEvent) -> ContinuousClock.Instant {
         let now = ContinuousClock.now
         let seen: ContinuousClock.Instant? =
@@ -800,13 +664,10 @@ final class TakeCoordinator {
         return seen
     }
 
-    /// Starts a take, locked when a double tap started it, and returns its id; nil when a take
-    /// in flight made it wait.
     @discardableResult
     private func hotkeyDown(locked: Bool = false) -> UUID? {
         let pressedAt = keyTime(of: .down)
-        // A take that never ended after its release would block every take after it in line: it
-        // is dropped, as Escape would drop it, and this press starts afresh.
+        // ADR 0001 D35
         for stuck in sessions.values where Self.isStuck(releasedAt: stuck.releasedAt, now: .now) {
             logger.error(
                 "take \(stuck.id, privacy: .public) did not end after its release, dropping it")
@@ -823,12 +684,11 @@ final class TakeCoordinator {
         case .idle, .failed:
             if let currentID { cancelSession(take: currentID) }
         case .finalizing, .shaping, .writing, .inserting, .storing:
-            // Released and finishing: it inserts and stores in the background, in turn.
             logger.info(
                 "take \(self.currentID?.uuidString ?? "", privacy: .public) finishes in the background"
             )
         }
-        // The watches are judged before this take's paste lands, and a notice makes way.
+        // ADR 0009 D73
         learning.takeWillStart()
         preview.autoHides = true
         let mark = clipboard.mark()
@@ -851,9 +711,9 @@ final class TakeCoordinator {
                     path: "\(id.uuidString).m4a")
             },
             interval: Signposts.takes.beginInterval("take"), pressedAt: pressedAt,
-            // The vocabulary can change between takes, and the machine holds it by value.
+            // ADR 0001 D36
             machine: TakeMachine(vocabulary: vocabulary.vocabulary.words), turns: turns)
-        // At the press, before the microphone opens: the mute takes about 100 ms to hold.
+        // ADR 0003 D10
         if settings.mutesOtherAudio,
             otherAudio.muteIfAudible(sparing: Set(settings.neverMute.map(\.bundleID)))
         {
@@ -869,7 +729,7 @@ final class TakeCoordinator {
         }
         sessions[id] = session
         currentID = id
-        // Never beside a password field: what is around it may be as private.
+        // ADR 0006 D7
         if settings.usesScreenWords, session.dictionary != nil, captured.focus?.isSecure != true {
             readScreen(take: id)
         }
@@ -886,15 +746,13 @@ final class TakeCoordinator {
         return id
     }
 
-    /// A locked take has recorded for `lockLimit`: it stops as if the key were pressed.
     private func lockLimitReached(take id: UUID) {
         guard currentID == id else { return }
         logger.notice("take \(id, privacy: .public) was locked for \(Self.lockLimit), stopping it")
         handle(.hotkeyUp, take: id)
     }
 
-    /// Raw while the raw mode shortcut is held, rewrite over a selection, otherwise dictate. A
-    /// secure field never rewrites, so its selection never reaches the writer or the history.
+    // ADR 0001 D37
     static func mode(for context: TakeContext, rawShortcutHeld: Bool) -> TakeMode {
         if rawShortcutHeld { return .raw }
         if context.focus?.isSecure != true, let selection = context.selection, !selection.isEmpty {
@@ -903,8 +761,6 @@ final class TakeCoordinator {
         return .dictate
     }
 
-    /// Whether the raw mode shortcut is down right now: its modifiers in the current flags and
-    /// its key in the session's key state.
     static var isRawShortcutHeld: Bool {
         guard let shortcut = KeyboardShortcuts.getShortcut(for: .rawMode) else { return false }
         let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -913,7 +769,7 @@ final class TakeCoordinator {
             .combinedSessionState, key: CGKeyCode(shortcut.carbonKeyCode))
     }
 
-    /// A phase's name for the log, without the words it holds.
+    // ADR 0012 D27
     static func name(of phase: TakePhase) -> String {
         switch phase {
         case .idle: "idle"
@@ -928,7 +784,7 @@ final class TakeCoordinator {
         }
     }
 
-    /// An event's name for the log, without the words it carries.
+    // ADR 0012 D28
     static func name(of event: TakeEvent) -> String {
         switch event {
         case .hotkeyDown(_, let mode): "key down as \(name(of: mode))"
@@ -945,7 +801,6 @@ final class TakeCoordinator {
         }
     }
 
-    /// Whether `event` comes many times a second while a take stays in its phase.
     private static func streams(_ event: TakeEvent) -> Bool {
         switch event {
         case .transcript, .writerToken: true
@@ -961,17 +816,11 @@ final class TakeCoordinator {
         }
     }
 
-    // MARK: Events
-
-    /// An event from the hotkey, for the current take.
     private func handle(_ event: TakeEvent) {
         guard let currentID else { return }
         handle(event, take: currentID)
     }
 
-    /// Feeds one event to its take's machine, mirrors the new phase into the preview and the
-    /// menu bar when it is the current take, and performs the effects in order. An event for a
-    /// take that is over is dropped.
     private func handle(_ event: TakeEvent, take id: UUID) {
         guard let before = sessions[id]?.machine.phase else {
             logger.notice(
@@ -980,7 +829,6 @@ final class TakeCoordinator {
             return
         }
         guard let effects = sessions[id]?.machine.handle(event) else { return }
-        // Every step a take takes, but the words and tokens that stream in while it stays put.
         let after = sessions[id]?.machine.phase ?? .idle
         if Self.name(of: before) != Self.name(of: after) || !Self.streams(event) {
             logger.notice(
@@ -988,8 +836,7 @@ final class TakeCoordinator {
             )
         }
         if id == currentID {
-            // The decoder's lock ends with its take's recording, however that ends. Ended later,
-            // as the take was dropped, it could meet the lock of the next toggle press instead.
+            // ADR 0004 D24
             if sessions[id]?.isLocked == true, Self.records(before), !Self.records(after) {
                 endLock()
             }
@@ -999,7 +846,6 @@ final class TakeCoordinator {
         Task { await perform(effects, take: id) }
     }
 
-    /// Whether a take in `phase` is still recording, as a locked one is until it stops.
     private static func records(_ phase: TakePhase) -> Bool {
         switch phase {
         case .armed, .recording: true
@@ -1007,14 +853,12 @@ final class TakeCoordinator {
         }
     }
 
-    /// Mirrors the machine's phase into the preview and the menu bar. A failure is shown by
-    /// `perform(.cancelAll)` once the take's tasks are stopped, not here.
+    // ADR 0001 D38
     private func reflect(_ event: TakeEvent) {
         let text = session?.machine.previewText ?? (committed: "", volatile: "")
         switch phase {
         case .idle:
-            // Escape hides at once. Nothing heard and a stored take leave the preview to its own
-            // hold, which hides it after the brand time.
+            // ADR 0001 D39
             if event == .escape {
                 preview.phase = .idle
             } else if case .transcriptFinished = event {
@@ -1025,7 +869,7 @@ final class TakeCoordinator {
             preview.phase = .armed
             activity = .listening
         case .recording:
-            // Dictionary words show as they will be pasted, from the first time they are heard.
+            // ADR 0008 D11
             let dictionary = session?.dictionary
             preview.setTranscript(
                 committed: dictionary?.correct(text.committed) ?? text.committed,
@@ -1033,7 +877,7 @@ final class TakeCoordinator {
             preview.phase = .listening
             activity = .listening
         case .finalizing:
-            // The volatile tail stays on screen and firms; the final transcript follows.
+            // ADR 0001 D40
             preview.phase = .finalizing
             activity = .writing
         case .shaping(_, _, let heard):
@@ -1042,7 +886,7 @@ final class TakeCoordinator {
             preview.phase = .finalizing
             activity = .writing
         case .writing(_, _, _, let partial):
-            // Until the writer's first token the transcript stays; its tokens settle in over it.
+            // ADR 0001 D41
             if case .writerToken = event {
                 preview.write(partial, isFinal: false)
             }
@@ -1070,20 +914,18 @@ final class TakeCoordinator {
 
     private func perform(_ effects: [TakeEffect], take id: UUID) async {
         for effect in effects {
-            // The take may have been cancelled meanwhile, as a lock does right after cancelling
-            // its first tap's take: its effects are dropped.
+            // ADR 0001 D42
             guard let session = sessions[id] else { return }
             switch effect {
             case .showPreview:
-                // reflect() set the armed phase; the model applies the 150 ms delay itself.
+                // ADR 0001 D43
                 break
             case .hidePreview:
-                // A terminal state keeps the panel for its hold and hides it itself; a take
-                // finishing in the background has no panel.
+                // ADR 0001 D44
                 if id == currentID, preview.phase.hold == nil {
                     preview.phase = .idle
                 }
-                // Nothing heard ends the take here; a stored take has already been finished.
+                // ADR 0001 D45
                 if case .idle = session.machine.phase {
                     finishSession(take: id)
                 }
@@ -1119,8 +961,6 @@ final class TakeCoordinator {
         }
     }
 
-    // MARK: Capture
-
     private func startCapture(take id: UUID) {
         guard let session = sessions[id] else { return }
         let device = AudioDevices.pick(priority: settings.microphonePriority)
@@ -1138,14 +978,12 @@ final class TakeCoordinator {
         }
         let microphone = session.turns.capture.previous
         let pressedAt = session.pressedAt
-        // What the ready microphone heard before a muting press is the video that was playing.
+        // ADR 0003 D11
         let preRoll = !session.mutedOthers
-        // The microphone opens off the main actor: a task there first waited for the preview
-        // and the menu bar to redraw for the press, about 20 ms of the 70 the microphone took
-        // to run.
+        // ADR 0003 D12
         let opening = Task.detached(priority: .userInitiated) {
             [capture] () -> Result<AsyncStream<CapturedBuffer>, any Error>? in
-            // The take before may still be letting go of the microphone.
+            // ADR 0003 D13
             await microphone?.value
             guard !Task.isCancelled else { return nil }
             do {
@@ -1178,8 +1016,7 @@ final class TakeCoordinator {
         sessions[id]?.captureStart = starting
         sessions[id]?.captureTask = Task { [capture, logger] in
             guard let stream = await starting.value else { return nil }
-            // The live recognizer gets every buffer from the first: the stream holds them while
-            // it starts, which waits for the take before to finish with it.
+            // ADR 0001 D46
             let recognizing = sessions[id]?.recognitionStart
             let audio = await pump.run(
                 stream, after: recognizing.map { start in Task { _ = await start.value } })
@@ -1191,14 +1028,11 @@ final class TakeCoordinator {
         }
     }
 
-    /// Retries a capture that failed to start on `device`. A pinned microphone that refuses
-    /// (the iPhone's Continuity microphone is listed as an input but will not start the engine)
-    /// gets one retry on the system default, whose name the hint then shows; any other failure,
-    /// and a second one, is thrown.
+    // ADR 0003 D14
     private func retryCapture(
         after error: any Error, on device: AudioDevice?, take id: UUID
     ) async throws -> AsyncStream<CapturedBuffer> {
-        // A take cancelled meanwhile needs no second try.
+        // ADR 0003 D15
         let pinned = CaptureRetry.isPinned(device)
         guard CaptureRetry.fallsBackToDefault(after: error, pinned: pinned), sessions[id] != nil
         else { throw error }
@@ -1215,8 +1049,7 @@ final class TakeCoordinator {
         sessions[id]?.releasedClock = keyTime(of: .up)
         sessions[id]?.lockLimit?.cancel()
         startDeadline(take: id)
-        // The recognizer begins its last work now, beside the tail capture still hears. Only
-        // once this take's own session is up: before that the recognizer holds the take before.
+        // ADR 0002 D16
         if let start = sessions[id]?.recognitionStart {
             Task { [recognizer] in
                 if await start.value != nil { await recognizer.released() }
@@ -1224,14 +1057,11 @@ final class TakeCoordinator {
         }
         await releaseCapture(take: id)?.value
         logRelease("capture stopped", take: id)
-        // Drain what the tap already handed over, so the recognizer sees every buffer and the
-        // recording is closed before the store needs it.
+        // ADR 0001 D47
         _ = await sessions[id]?.captureTask?.value
         logRelease("audio complete", take: id)
     }
 
-    /// Logs how long after the release a take reached `step`, so a slow release shows which
-    /// step held it.
     private func logRelease(_ step: String, take id: UUID) {
         guard let released = sessions[id]?.releasedClock else { return }
         logger.notice(
@@ -1239,10 +1069,7 @@ final class TakeCoordinator {
         )
     }
 
-    /// Stops the take's capture once, whether its release or a cancel gets there first, keeps
-    /// what it ran on for the store, and lets the next take in line have the microphone. A
-    /// start still under way finishes first, since the engine ignores a stop that races its
-    /// start; a take that never started capture has nothing to stop.
+    // ADR 0003 D16
     private func releaseCapture(take id: UUID) -> Task<Void, Never>? {
         guard let session = sessions[id] else { return nil }
         if let stop = session.captureStop { return stop }
@@ -1254,18 +1081,15 @@ final class TakeCoordinator {
                 let summary = await capture.stop()
                 sessions[id]?.microphone = summary
             }
-            // After the tail, so the take never hears the other audio come back.
+            // ADR 0003 D17
             if mutedOthers { otherAudio.unmute() }
             done.finish()
-            // A take that opened a microphone of its own hands it back to the ready one, which
-            // stays open a while for the next take.
+            // ADR 0003 D18
             openMicrophoneWindow()
         }
         sessions[id]?.captureStop = stop
         return stop
     }
-
-    // MARK: Recognition
 
     private func startRecognition(vocabulary words: [String], take id: UUID) {
         guard let session = sessions[id] else { return }
@@ -1274,14 +1098,13 @@ final class TakeCoordinator {
         let recognizerFree = session.turns.recognizer.previous
         let start = Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never> {
             [recognizer, logger] in
-            // The take before may still be finishing its live session.
+            // ADR 0002 D17
             await recognizerFree?.value
             guard sessions[id] != nil else { return nil }
             do {
                 return try await recognizer.start(locale: locale, vocabulary: words)
             } catch RecognitionError.modelsPreparing {
-                // The models are loading or compiling: the take is refused now, with a caption
-                // saying so, rather than held open until they are ready.
+                // ADR 0002 D18
                 logger.notice("take \(id, privacy: .public) refused, the models are preparing")
                 handle(.failed(.enginePreparing), take: id)
                 return nil
@@ -1310,22 +1133,17 @@ final class TakeCoordinator {
         }
     }
 
-    /// Ends the take's live session and settles its transcript.
     private func finishRecognition(take id: UUID) async {
         guard let session = sessions[id], session.recognizerEnd == nil,
             let start = session.recognitionStart
         else { return }
         let done = session.turns.recognizer.done
-        // A very short tap releases before the analyzer is up; wait for it either way.
+        // ADR 0002 D19
         let finishing = Task { [recognizer] () -> Result<String, any Error>? in
             guard await start.value != nil else { return nil }
             do {
                 let text = try await recognizer.finish()
-                // Read before anyone sees the text, while the next take still waits its turn.
-                // Awaited into a local first: `sessions[id]?.flag = await ...` holds the session's
-                // entry open across the await, and an update landing meanwhile is then written
-                // over with a stale copy whose heard words were already freed, a crash when the
-                // take ends.
+                // ADR 0001 D48
                 let fromFallback = await recognizer.lastFinishUsedFallback
                 sessions[id]?.liveFromFallback = fromFallback
                 return .success(text)
@@ -1337,9 +1155,7 @@ final class TakeCoordinator {
             if case .success = await finishing.value {
                 logRelease("live transcript finished", take: id)
             }
-            // A take dropped before its finish returned had its live session cancelled, and
-            // that cancel lets the next take through once the engine has put the session away.
-            // The abandoned finish returns as the cancel begins, with the session still open.
+            // ADR 0002 D20
             guard sessions[id] != nil else { return }
             sessions[id]?.liveEnded = true
             done.finish()
@@ -1355,22 +1171,14 @@ final class TakeCoordinator {
         }
     }
 
-    /// How long a take with no voice in it waits for the live recognizer's finish before it ends
-    /// with nothing heard. A finish takes 0.3 to 1.2 s; one stuck behind a model compile took 20 s
-    /// with the pill on Writing (2026-10-04).
+    // ADR 0002 D21
     static let quietLiveBudget: Duration = .milliseconds(1500)
-    /// How long a take waits for the live recognizer's finish before it settles on the words heard
-    /// so far. A take with a voice but no words yet waits on, so no speech is lost, until
-    /// `liveLimit`.
+    // ADR 0002 D22
     static let liveBudget: Duration = .seconds(8)
-    /// The longest any take waits for the live recognizer's finish; past it the take fails and
-    /// says so. A finish takes a second or two on a loaded engine; a longer one is stuck.
+    // ADR 0002 D23
     static let liveLimit: Duration = .seconds(20)
 
-    /// The live recognizer's finish, or, when it is slow, what the take settles on without it:
-    /// nothing for a take with no voice in it, the words so far for one with words. Nil when the
-    /// take ended meanwhile or the recognizer never started. The finish keeps running either way
-    /// and the next take waits for it.
+    // ADR 0002 D24
     private func liveFinish(
         take id: UUID, finishing: Task<Result<String, any Error>?, Never>
     ) async -> Result<String, any Error>? {
@@ -1378,8 +1186,6 @@ final class TakeCoordinator {
         let quiet =
             AudioLevel.loudestWindow(of: samples, sampleRate: CaptureStream.format.sampleRate)
             < AudioLevel.speechFloor
-        // The budgets count on the injected clock; the poll for the finish is on real time,
-        // since what it waits for is the recognizer's real work.
         let elapsed = clock.stopwatch()
         while let session = sessions[id], !session.liveEnded {
             let waited = elapsed()
@@ -1403,13 +1209,7 @@ final class TakeCoordinator {
         return await finishing.value
     }
 
-    // MARK: Shaping and writing
-
-    /// Puts the dictionary words into the transcript, then shapes it. The dictionary goes first
-    /// so a replacement can still override what it wrote, and in every mode, raw included: it
-    /// stands in for the bias the engine never had, so it is part of hearing the take. The
-    /// stored raw transcript stays as the engine heard it. The take keeps where each part of
-    /// the text came from, for learning from a fix to it and for counting which rules fired.
+    // ADR 0008 D12
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
         await sessions[id]?.screenRead?.value
         let words = vocabulary.vocabulary
@@ -1428,10 +1228,7 @@ final class TakeCoordinator {
         handle(.shaped(shaped.text), take: id)
     }
 
-    // MARK: Screen words
-
-    /// Reads the words in the front window off the main thread and adds them to the take's
-    /// dictionary for this take only. Nothing read is kept past the take.
+    // ADR 0006 D8
     private func readScreen(take id: UUID) {
         let reader = windowReader
         let started = ContinuousClock.now
@@ -1445,16 +1242,13 @@ final class TakeCoordinator {
         }
     }
 
-    /// The words worth writing from the front window's text.
     @concurrent
     private static func screenWords(_ reader: any AccessibilityReading) async -> ScreenWords {
         guard let app = reader.frontmostApp() else { return ScreenWords() }
         return ScreenWords(text: reader.windowText(pid: app.pid))
     }
 
-    /// Logs what the screen words changed in the take, the text corrected without them and with
-    /// them, so a wrong change can be traced: the text in Awaaz Dev, which logs field text for
-    /// learning too, only how many words changed in Awaaz, which keeps what is said private.
+    // ADR 0006 D9
     private func logScreenWords(before: String, after: String, take id: UUID) {
         let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
         let (old, new) = (words(before), words(after))
@@ -1476,8 +1270,7 @@ final class TakeCoordinator {
     private func startWriting(shaped: String, context: TakeContext, mode: TakeMode, take id: UUID) {
         guard let session = sessions[id] else { return }
         var context = context
-        // Text copied during the take is context the writer may need, unless it was copied
-        // beside a secure field.
+        // ADR 0006 D10
         if context.focus?.isSecure != true {
             context.clipboard = clipboard.changed(since: session.clipboardMark)
         }
@@ -1508,7 +1301,6 @@ final class TakeCoordinator {
             } catch is CancellationError {
                 return
             } catch {
-                // A failing writer is treated like a stuck one: the shaped text goes in as it is.
                 logger.error("take \(id, privacy: .public) writer failed: \(error)")
                 sessions[id]?.writerTimeout?.cancel()
                 Signposts.takes.endInterval("writing", interval)
@@ -1517,18 +1309,14 @@ final class TakeCoordinator {
         }
     }
 
-    // MARK: Insertion and storage
-
-    /// Pastes the take's text once every take started before it has inserted, so takes land in
-    /// the order they were said.
+    // ADR 0001 D49
     private func insert(_ text: String, context: TakeContext, take id: UUID) async {
         guard let turn = sessions[id]?.turns.insert else { return }
         logRelease("ready to insert", take: id)
         await turn.previous?.value
         guard sessions[id] != nil else { return }
         defer { turn.done.finish() }
-        // A take said while another was carried joins it: both go where this one lands, the
-        // carried words first.
+        // ADR 0001 D50
         var text = text
         var joined: [UUID] = []
         if carrier.isCarrying, let carried {
@@ -1546,8 +1334,7 @@ final class TakeCoordinator {
         var decision = InsertionPolicy.decide(now: now)
         var landed: Landing?
         let front = frontApp()
-        // Nothing focused, or nothing that takes text: the field under the pointer, then the
-        // app's usual box, each only once the app's focus is seen to move into it.
+        // ADR 0005 D27
         if case .clipboardOnly = decision, let front {
             switch await land(in: front) {
             case .landed(let landing, let snapshot):
@@ -1564,8 +1351,7 @@ final class TakeCoordinator {
         case .paste:
             var refreshed = context
             refreshed.focus = now
-            // The person may have clicked into another app while holding the key: the receipt
-            // names the app the text goes to, which undo and the field watcher check against.
+            // ADR 0005 D28
             if let front {
                 refreshed.appBundleID = front.bundleID
                 refreshed.appName = front.name
@@ -1576,8 +1362,7 @@ final class TakeCoordinator {
                 let receipt = try paster.paste(pasted, context: refreshed)
                 lastReceipt = receipt
                 latestPaste = id
-                // A paste that took carried takes along is not this take's text alone, so fixes
-                // to it teach nothing.
+                // ADR 0009 D74
                 if joined.isEmpty {
                     watch(receipt, text: text, take: id)
                 }
@@ -1594,7 +1379,7 @@ final class TakeCoordinator {
                 handle(.inserted(receipt), take: id)
                 return
             } catch PasteFailure.pasteboardRejected {
-                // The paster put the old clipboard back, so the text is not on it.
+                // ADR 0005 D29
                 logger.error(
                     "take \(id, privacy: .public) paste failed, the pasteboard refused the text")
                 sessions[id]?.delivery = .rejected
@@ -1617,14 +1402,14 @@ final class TakeCoordinator {
                     return
                 }
             } catch {
-                // The paster put the old clipboard back, so the text is not on it.
+                // ADR 0005 D29
                 logger.error("take \(id, privacy: .public) copy to the clipboard failed: \(error)")
                 sessions[id]?.delivery = .rejected
                 handle(.inserted(nil), take: id)
                 return
             }
         case .refuse(let reason):
-            // Whatever was said into a password field stays off the clipboard too.
+            // ADR 0005 D30
             logger.notice("take \(id, privacy: .public) not inserted: \(reason, privacy: .public)")
             sessions[id]?.delivery = .refused
             handle(.inserted(nil), take: id)
@@ -1634,23 +1419,16 @@ final class TakeCoordinator {
         handle(.inserted(nil), take: id)
     }
 
-    // MARK: Landing with nothing focused
-
-    /// What looking for a field with nothing focused found.
     private enum Found {
-        /// A field that now has the focus, and how it was found.
         case landed(Landing, FocusSnapshot)
-        /// A password field: nothing is pasted or copied.
+        // ADR 0005 D31
         case secure
         case nothing
     }
 
-    /// How many times, `landingSettle` apart, the focus is read after asking for it to move.
     static let landingChecks = 4
 
-    /// Looks for a field in the app in front with nothing focused: the one under the pointer,
-    /// then the app's usual box. A field counts once the app's focus is seen in an editable
-    /// element after asking it to move.
+    // ADR 0005 D32
     private func land(in front: FrontApp) async -> Found {
         var tries: [(Landing, @Sendable () -> LandingField?)] = []
         if settings.landsWherePointed, let point = pointer() {
@@ -1674,7 +1452,7 @@ final class TakeCoordinator {
             logger.notice("landing: no way to try (switches off, or no box learned for this app)")
         }
         for (way, find) in tries {
-            // Accessibility answers at the app's pace; the main thread keeps the pill and keys.
+            // ADR 0005 D33
             guard let field = await Task.detached(operation: find).value else {
                 logger.notice("landing: \(way.caption, privacy: .public): no box found")
                 continue
@@ -1685,7 +1463,6 @@ final class TakeCoordinator {
                     "landing: \(way.caption, privacy: .public): the app refused the focus request")
                 continue
             }
-            // A web view can take a few frames to move its focus.
             var now: FocusSnapshot?
             for _ in 0..<Self.landingChecks {
                 try? await Task.sleep(for: landingSettle)
@@ -1702,24 +1479,20 @@ final class TakeCoordinator {
         return .nothing
     }
 
-    /// Remembers the box a paste just went into, for landing later takes in this app, or on
-    /// this site in a browser.
     private func rememberBox(in front: FrontApp?) {
         guard settings.remembersBoxes, let front else { return }
         let landing = landing
         let boxes = boxes
         Task {
             guard let memory = await memoryKey(for: front) else { return }
-            // Read off the main thread, as the paste's app answers at its own pace.
+            // ADR 0005 D34
             guard let print = await Task.detached(operation: { landing.focusedPrint() }).value
             else { return }
             boxes.record(print, app: memory.key, name: memory.name)
         }
     }
 
-    /// What the app's boxes are remembered under: the app, or in a browser, the app and the
-    /// site in its front window, so Slack in Arc is not ChatGPT in Arc. A browser page that
-    /// reports no site is not remembered at all.
+    // ADR 0005 D35
     private func memoryKey(for front: FrontApp) async -> (key: String, name: String)? {
         guard let bundleID = front.bundleID else { return nil }
         let appName = front.name ?? "the app"
@@ -1732,8 +1505,6 @@ final class TakeCoordinator {
         return (BoxesModel.key(bundleID: bundleID, site: host), BoxesModel.siteName(host))
     }
 
-    /// Carries a take that found nowhere to land: the next click into a text field pastes it
-    /// there, and the take's receipt is stored so it stops being a miss.
     private func carry(_ text: String, mode: TakeMode, takes: [UUID]) {
         carried = (text, takes)
         outline.start()
@@ -1753,12 +1524,11 @@ final class TakeCoordinator {
                 self.carried = nil
                 self.outline.stop()
                 guard self.preview.phase.isCarrying else { return }
-                // A paste by hand put the words where the person wanted them; the card goes.
+                // ADR 0001 D51
                 self.preview.phase = ending == .pastedByHand ? .idle : .leftOnClipboard
             })
     }
 
-    /// Ends the carry quietly; the text stays on the clipboard.
     private func endCarry() {
         carrier.cancel()
         carried = nil
@@ -1768,18 +1538,15 @@ final class TakeCoordinator {
         }
     }
 
-    /// Starts a paused carry's clock again once no take is running: the take said over it
-    /// ended without inserting, so did not join it.
+    // ADR 0005 D36
     private func resumeCarryIfIdle() {
-        // The pill moved on to the take said over the carry; it says so again.
+        // ADR 0001 D52
         if sessions.isEmpty, carrier.resume() {
             preview.showAlone(.carrying)
         }
     }
 
-    /// Stores the receipt, and how it landed, on takes that went out with another take's paste
-    /// or a click's drop, so they stop being misses; a take still running gets them at its own
-    /// store.
+    // ADR 0005 D37
     private func markDelivered(_ takes: [UUID], receipt: Receipt, landing: Landing?) {
         var stored = false
         for id in takes {
@@ -1798,16 +1565,14 @@ final class TakeCoordinator {
         if stored { history.reload() }
     }
 
-    /// Pastes a carried take into the field a click at `point` just focused; false while the
-    /// click was on no text field, left the focus elsewhere, or selected text there, and false
-    /// when `isCurrent` says a newer click or a new carry came while the click was checked.
+    // ADR 0005 D38
     private func drop(
         _ text: String, mode: TakeMode, takes: [UUID], at point: CGPoint,
         isCurrent: @MainActor () -> Bool
     ) async
         -> Bool
     {
-        // A click on awaaz's own window drops nothing, and is never hit tested (`OwnWindows`).
+        // ADR 0005 D39
         guard !ownWindowCovers(point) else { return false }
         let landing = landing
         let clickedIn = await Task.detached { landing.clickFocusedField(at: point) }.value
@@ -1815,8 +1580,7 @@ final class TakeCoordinator {
             logger.notice("carried take not dropped: the click was not into a text field")
             return false
         }
-        // The check above awaited; a click made or a take carried since then has the last word.
-        // Nothing below awaits, so the answer holds through the paste.
+        // ADR 0001 D53
         guard isCurrent() else { return false }
         let now = focus.snapshot()
         guard case .paste = InsertionPolicy.decide(now: now) else {
@@ -1850,9 +1614,7 @@ final class TakeCoordinator {
         }
     }
 
-    /// What the live recognizer last showed, kept when the whole-take pass heard the take
-    /// otherwise: the preview showed these words, with the dictionary put back, and the paste
-    /// came from `raw`. Nil when the two agree or nothing was shown live.
+    // ADR 0001 D54
     static func liveText(_ live: String, raw: String) -> String? {
         let live = live.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !live.isEmpty, live != raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1878,7 +1640,7 @@ final class TakeCoordinator {
             microphone: session.microphone?.device.name,
             microphoneTransport: session.microphone?.device.transport.rawValue,
             bridgedMs: session.microphone?.bridged?.milliseconds,
-            // For the Takes line that traces a word to the rule that wrote it.
+            // ADR 0007 D27
             dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
             landing: session.latePaste?.landing ?? session.delivery.landing)
         guard let store else {
@@ -1889,7 +1651,7 @@ final class TakeCoordinator {
         do {
             try await Self.save(record, audio: audio?.url, to: store)
             logger.info("take \(id, privacy: .public) stored, \(record.durationMs) ms of audio")
-            // A drop that came while the save ran is not in the saved record.
+            // ADR 0007 D28
             if let late = sessions[id]?.latePaste, record.receipt == nil {
                 try? store.update(id: id, receipt: late.receipt, landing: late.landing)
             }
@@ -1897,7 +1659,7 @@ final class TakeCoordinator {
             if let shaped = session.shaped {
                 learning.recordFirings(in: shaped)
             }
-            // The take may have been cancelled while the save ran (a stuck take dropped).
+            // ADR 0001 D55
             if sessions[id] != nil {
                 handle(.stored, take: id)
                 finishSession(take: id)
@@ -1909,7 +1671,6 @@ final class TakeCoordinator {
         }
     }
 
-    /// Hands a paste to learning from fixes, with what it needs to know of the take.
     private func watch(_ receipt: Receipt, text: String, take id: UUID) {
         guard let session = sessions[id], let shaped = session.shaped else { return }
         let rewritten: Bool =
@@ -1931,12 +1692,7 @@ final class TakeCoordinator {
         try store.save(record, audio: audio)
     }
 
-    // MARK: Session end
-
-    /// Stops whatever the take has running and forgets it, letting every take waiting behind it
-    /// through. Never touches the preview: a failure is shown after this, and Escape hides the
-    /// panel through the machine's hidePreview. The microphone and the live recognizer are
-    /// stopped only if the take still holds them, never under a newer take.
+    // ADR 0001 D56
     private func cancelSession(take id: UUID) {
         guard let session = sessions[id] else { return }
         logger.notice(
@@ -1950,8 +1706,7 @@ final class TakeCoordinator {
         session.lockLimit?.cancel()
         session.deadline?.cancel()
         let captureStop = releaseCapture(take: id)
-        // A live finish still in flight is abandoned, not awaited: a take dropped behind a slow
-        // finish once held the recognizer, and so the next press, until that finish returned.
+        // ADR 0002 D25
         let recognizerEnd =
             session.liveEnded
             ? session.recognizerEnd ?? cancelRecognizer(of: session)
@@ -1972,10 +1727,7 @@ final class TakeCoordinator {
         }
     }
 
-    /// Drops the take if it is still running `releaseDeadline` after its release, with a caption
-    /// saying so, and lets the next take have the microphone and the recognizer. A take once
-    /// stayed on Writing for six minutes behind a model compile (2026-10-20) and was dropped
-    /// only when the next press found it; now it ends on its own.
+    // ADR 0001 D57
     private func startDeadline(take id: UUID) {
         guard let session = sessions[id], session.deadline == nil else { return }
         sessions[id]?.deadline = Task { [releaseDeadline, logger, clock] in
@@ -1988,8 +1740,7 @@ final class TakeCoordinator {
         }
     }
 
-    /// Cancels the take's live session once it has started, so a recognizer still starting does
-    /// not stay open into the next take.
+    // ADR 0002 D26
     private func cancelRecognizer(of session: Session) -> Task<Void, Never> {
         let start = session.recognitionStart
         let done = session.turns.recognizer.done
@@ -2003,8 +1754,6 @@ final class TakeCoordinator {
 
     private func finishSession(take id: UUID) {
         guard let session = sessions[id] else { return }
-        // Every take that muted stops its capture first, which unmutes; one that somehow did
-        // not must not leave the Mac silent.
         if session.mutedOthers, session.captureStop == nil { otherAudio.unmute() }
         session.lockLimit?.cancel()
         session.deadline?.cancel()
@@ -2014,9 +1763,7 @@ final class TakeCoordinator {
         let turns = session.turns
         turns.capture.done.finish()
         turns.insert.done.finish()
-        // A take that settled without its slow live finish still holds the recognizer: the
-        // finish is abandoned, as cancelSession does, and the next take waits only for that. A
-        // press right after a quiet tap once started over the finish and failed.
+        // ADR 0002 D27
         let recognizerEnd =
             session.liveEnded
             ? session.recognizerEnd ?? cancelRecognizer(of: session)
@@ -2035,8 +1782,6 @@ final class TakeCoordinator {
         try? FileManager.default.removeItem(at: url)
     }
 
-    // MARK: Failures
-
     private func show(_ failure: TakeFailure) {
         preview.phase = .error(Self.caption(for: failure))
         activity = .error(failure.description)
@@ -2048,7 +1793,6 @@ final class TakeCoordinator {
         }
     }
 
-    /// The preview caption per failure.
     private static func caption(for failure: TakeFailure) -> String {
         switch failure {
         case .captureFailed: "Microphone unavailable. Check the microphone in Settings."

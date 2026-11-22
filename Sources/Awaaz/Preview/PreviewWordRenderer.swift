@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// Draws the preview text word by word: each word's color between volatileText and textPrimary
-/// (textFirm) and its opacity as it arrives live (textArrive) or leaves and arrives in a settle
-/// (textSettle), read from `now`. The text is laid out in white and each word is tinted with a
-/// color multiply, so wrapping never changes.
+// ADR 0011 D288
 nonisolated struct PreviewWordRenderer: TextRenderer {
     let words: [PreviewText.Word]
     let now: Date

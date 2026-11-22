@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Writes one review sheet for every snapshot under Tests/AwaazUITests/__Snapshots__ that differs
-# between two versions: before | after | diff, each at 3x with nearest neighbour sampling, the
-# changed pixels' box outlined on all three. A new image shows after only. Snapshots are 1x and
-# the comparison forgives 0.5% of pixels, so a 2 pt change passes the tests and is invisible at
-# a normal size (2026-11-12: Done sat on the countdown bar); the sheets are what a reviewer looks
-# at before the PR opens.
-#
-# Usage: script/snapshot-review.sh [<base ref>] [<head ref>]
-#   base defaults to origin/main; with no head the working tree is the after side.
-# Sheets go to .build/snapshot-review/, one path printed per sheet.
+# ADR 0013 D311
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,7 +20,6 @@ TOOL="$(script/sheet/build.sh)"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# Changed and added PNGs, NUL separated; with no head, untracked new ones too.
 changed() {
   if [ -n "$HEAD" ]; then
     git diff -z --name-only --diff-filter=AM "$BASE" "$HEAD" -- "$SNAPSHOTS"

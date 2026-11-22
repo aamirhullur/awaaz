@@ -12,7 +12,7 @@ import os
 public struct KeychainKeyCustody: KeyCustody {
     static let service = "com.razah.awaaz"
     static let account = "data-key"
-    /// Seconds to wait before each retry of a read the keychain refused as not ready.
+    // ADR 0007 D43
     static let backoff: [TimeInterval] = [0.1, 0.3, 0.9]
 
     private let items: any KeychainItems
@@ -39,7 +39,7 @@ public struct KeychainKeyCustody: KeyCustody {
             Log.store.info("Created the data key in the keychain")
             return fresh
         case errSecDuplicateItem:
-            // Another instance created the key between the read and the add; use theirs.
+            // ADR 0007 D44
             guard let theirs = try read() else {
                 throw KeyCustodyError.keychain(status: errSecItemNotFound)
             }
@@ -49,7 +49,6 @@ public struct KeychainKeyCustody: KeyCustody {
         }
     }
 
-    /// The stored key, or nil when no item exists yet.
     private func read() throws -> DataKey? {
         var attempt = 0
         while true {
@@ -71,7 +70,7 @@ public struct KeychainKeyCustody: KeyCustody {
         }
     }
 
-    /// Statuses the keychain returns while it is still unlocking at login.
+    // ADR 0007 D45
     static func isTransient(_ status: OSStatus) -> Bool {
         status == errSecInteractionNotAllowed || status == errSecNotAvailable
     }

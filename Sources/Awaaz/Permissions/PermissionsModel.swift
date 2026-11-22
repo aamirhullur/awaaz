@@ -6,51 +6,39 @@ import AwaazSpeech
 import Observation
 import os
 
-/// Reads and requests the three grants the app needs, and reads the Globe key setting the Fn
-/// hotkey needs. Refreshed whenever the window becomes key.
 @Observable
 final class PermissionsModel {
     private(set) var microphone: PermissionStatus = .unknown
     private(set) var accessibility: PermissionStatus = .unknown
-    /// The speech model's state for `locale`; nil until the first refresh answers.
     private(set) var speech: SpeechAssetStatus?
     private(set) var supportedLocales: [Locale] = []
     private(set) var lastError: String?
-    /// The system shows its Accessibility prompt once; after that the pane is the only way.
+    // ADR 0010 D71
     private(set) var accessibilityPrompted = false
-    /// What the Globe key does on its own; nil until the first refresh answers.
     private(set) var globeKey: GlobeKeyUsage?
-    /// The recognition locale from Settings; AppState keeps it current.
     var locale: Locale = .current
-    /// The push-to-talk key from Settings; AppState keeps it current.
     var hotkey: Settings.Hotkey = .fnGlobe
-    /// Whether takes in `locale` go to Apple's recognizer, which needs `speech`; AppState keeps it
-    /// current. False for English once Parakeet is in.
+    // ADR 0002 D9
     var hearsWithApple = true
 
     private let logger = Logger.app
 
-    /// The language name for the chosen locale, in the person's language.
     var languageName: String {
         let code = locale.language.languageCode?.identifier ?? locale.identifier
         return Locale.current.localizedString(forLanguageCode: code) ?? code
     }
 
-    /// Whether the Globe key row shows and counts: only while the hotkey uses Fn, since macOS
-    /// acts on a bare Globe press whatever the app does with it.
+    // ADR 0004 D12
     var showsGlobeKey: Bool {
         Self.showsGlobeKey(hotkey: hotkey)
     }
 
-    /// Whether every row is done: the Done button, and the menu's status line.
     var allGranted: Bool {
         microphone == .granted && accessibility == .granted
             && Self.isSpeechDone(speech: speech, hearsWithApple: hearsWithApple)
             && Self.isGlobeKeyDone(hotkey: hotkey, globeKey: globeKey)
     }
 
-    /// The speech model's share of `allGranted`: installed, or not needed because another
-    /// engine hears the language.
     static func isSpeechDone(speech: SpeechAssetStatus?, hearsWithApple: Bool) -> Bool {
         !hearsWithApple || speech == .installed
     }
@@ -59,14 +47,11 @@ final class PermissionsModel {
         hotkey.usesFn
     }
 
-    /// The Globe key row's share of `allGranted`: done at Do Nothing, ignored unless the hotkey
-    /// is Fn, and not done while it has not been read.
     static func isGlobeKeyDone(hotkey: Settings.Hotkey, globeKey: GlobeKeyUsage?) -> Bool {
         !showsGlobeKey(hotkey: hotkey) || globeKey == .doNothing
     }
 
-    /// Sets every grant and reading at once, for a state the offscreen UI tests render
-    /// without asking the system.
+    // ADR 0013 D71
     func show(
         microphone: PermissionStatus, accessibility: PermissionStatus, speech: SpeechAssetStatus?,
         supportedLocales: [Locale], globeKey: GlobeKeyUsage?
@@ -80,7 +65,7 @@ final class PermissionsModel {
 
     func refresh() async {
         microphone = PermissionStatus(AVCaptureDevice.authorizationStatus(for: .audio))
-        // AX reports trusted or not; it cannot tell "never asked" from "declined".
+        // ADR 0010 D72
         accessibility = AXIsProcessTrusted() ? .granted : .notDetermined
         globeKey = GlobeKeyUsage.current()
         await refreshSpeech()
@@ -92,9 +77,9 @@ final class PermissionsModel {
         microphone = PermissionStatus(AVCaptureDevice.authorizationStatus(for: .audio))
     }
 
-    /// Asks macOS to show its Accessibility prompt, which also lists the app in the pane.
+    // ADR 0010 D73
     func requestAccessibility() {
-        // The literal stands in for kAXTrustedCheckOptionPrompt, a C global Swift 6 will not touch.
+        // ADR 0010 D74
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         let trusted = AXIsProcessTrustedWithOptions(options)
         accessibilityPrompted = true
@@ -109,7 +94,6 @@ final class PermissionsModel {
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
     }
 
-    /// Downloads the speech model for the chosen locale and reserves it for the app.
     func installSpeechAssets() async {
         lastError = nil
         speech = .downloading

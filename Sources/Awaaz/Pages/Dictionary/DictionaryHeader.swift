@@ -1,15 +1,9 @@
 import SwiftUI
 
-/// The Dictionary page's header, a view of its own so the search, the filter and the sort
-/// redraw without the lists under them: the title over the word count, then the filter, the
-/// sort, the search and Add a word, arranged by `DictionaryHeaderLayout`. The filter narrows
-/// the Replacements rows and is off on Snippets and Never learn; the sort offers what the tab
-/// in front can sort by, and the one picked is remembered in `defaults`.
+// ADR 0011 D202
 struct DictionaryHeader: View {
     @Bindable var model: VocabularyModel
-    /// Where the sort is remembered.
     let defaults: UserDefaults
-    /// Opens Add a word, or Add a snippet on Snippets.
     let add: () -> Void
 
     var body: some View {
@@ -29,7 +23,6 @@ struct DictionaryHeader: View {
         .padding(.bottom, Brand.PageHeader.bottom)
     }
 
-    /// The page's name over every row of All, whatever the search and the filter, `7 words`.
     private var title: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(Page.dictionary.title)
@@ -48,8 +41,6 @@ struct DictionaryHeader: View {
         .fixedSize()
     }
 
-    /// All kinds, Words and Replacements, then Never used, each with its count on the tab in
-    /// front.
     private var filterMenu: some View {
         let inForce = model.tab.showsReplacements ? model.filter : .all
         return DictionaryChoiceMenu(
@@ -68,7 +59,6 @@ struct DictionaryHeader: View {
         .help("Show only some of the rows")
     }
 
-    /// The sorts the tab in front has what it needs for.
     private var sortMenu: some View {
         let inForce = model.tab.sort(for: model.sort)
         return DictionaryChoiceMenu(
@@ -85,7 +75,7 @@ struct DictionaryHeader: View {
         .help("Sort the rows")
     }
 
-    /// Never learn only takes pairs off, so there Add is off.
+    // ADR 0009 D52
     private var addButton: some View {
         let snippets = model.tab == .snippets
         return Button(

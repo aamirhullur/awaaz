@@ -1,27 +1,5 @@
 #!/usr/bin/env bash
-# Puts the shared Unified encoder into the model folder so build.sh can bundle it: one int8
-# CoreML file with two functions, `offline` (the whole-take pass) and `streaming_<latency>` (the
-# live words at UnifiedLatency.standard, 70_7_7 since 2026-10-22; AWAAZ_UNIFIED_LIVE builds
-# another, which fails the manifest check below until its manifest is committed). The two
-# published encoders hold the same weights, so the shared file is 601 MB (601,077,977 bytes in
-# script/unified-shared.manifest) where they are 1.13 GB. Rebuilt on 2026-10-29 (e206176), on
-# 3,947 real takes it heard exactly what they did.
-#
-# It is built here, not downloaded: Hugging Face publishes the encoders only compiled, and a
-# compiled model cannot be merged. script/unified-shared.manifest pins every file's size and
-# SHA-256, and no copy settles in the model folder without matching it.
-#
-#   script/unified-shared.sh          checks the model folder's copy, or installs the built one
-#   script/unified-shared.sh build    rebuilds it from NVIDIA's checkpoint, then installs it
-#
-# A build needs a workspace (AWAAZ_CONVERT_DIR, default ~/Library/Caches/awaaz/eval/convert)
-# holding .venv (Python 3.11 with coremltools 9.0, nemo_toolkit 3.1.0, torch 2.7.0),
-# third_party/nemo-ckpt/parakeet-unified-en-0.6b.nemo (from nvidia/parakeet-unified-en-0.6b),
-# third_party/mobius-unified/components.py (FluidInference/mobius, commit 55772002,
-# models/stt/parakeet-unified-en-0.6b/coreml) and a 15 s 16 kHz wav to trace with
-# (AWAAZ_TRACE_AUDIO, default audio/yc_15s.wav). It writes about 5 GB into the workspace's
-# build folder. A rebuild whose hashes differ from the manifest stops and prints the new
-# manifest: commit it only after the evaluation shows the new file hears as well.
+# ADR 0002 D149
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,8 +15,6 @@ size_of() {
   stat -f %z "$1" 2>/dev/null || echo -1
 }
 
-# Succeeds when every file in the pinned manifest is in directory $1 at its size; with a
-# second argument, at its SHA-256 too.
 matches() {
   local dir="$1" deep="${2:-}" path size sha
   while IFS=$'\t' read -r path size sha; do
@@ -49,7 +25,6 @@ matches() {
   done < "$PINNED"
 }
 
-# The manifest of directory $1, in the pinned manifest's form.
 manifest_of() {
   (
     cd "$1"
@@ -118,7 +93,7 @@ if ! matches "$BUILT" deep; then
 fi
 mkdir -p "$MODELS_DIR"
 rm -rf "$DEST.partial"
-# A clone on APFS, so the second copy costs no disk; a plain copy elsewhere.
+# ADR 0014 D67
 cp -Rc "$BUILT" "$DEST.partial" 2>/dev/null || cp -R "$BUILT" "$DEST.partial"
 matches "$DEST.partial" deep || {
   echo "error: the copy in $DEST.partial does not match script/unified-shared.manifest" >&2

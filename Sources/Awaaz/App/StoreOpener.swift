@@ -2,50 +2,41 @@ import AwaazStore
 import Foundation
 import os
 
-/// Opens the encrypted history with the key custody this build can use. Runs off the main actor
-/// because loading the key can wait on the keychain for over a second at login.
+// ADR 0007 D5
 nonisolated enum StoreOpener {
-    /// Where the key that seals the store is kept.
     enum Custody: String, Sendable, Equatable {
-        /// The data-protection keychain, when the provisioning profile grants it.
+        // ADR 0007 D6
         case keychain
-        /// A key wrapped by the Secure Enclave, in a file beside the store.
+        // ADR 0007 D7
         case enclave
-        /// A throwaway key in a plain file, for an E2E run's throwaway store only.
+        // ADR 0013 D23
         case ephemeral
     }
 
-    /// An open store and the custody that unlocked it, for the log and the Privacy page.
     struct Opened: Sendable {
         let store: TakeStore
         let custody: Custody
     }
 
-    /// The flavor's folder in Application Support: Awaaz, Awaaz Dev, or for an unbundled build
-    /// (swift run, the test host) its own, so no two builds share a database or an enclave key.
+    // ADR 0007 D8
     static var directory: URL {
         if let root = E2EMode.root { return E2EMode.storeDirectory(in: root) }
         return URL.applicationSupportDirectory.appending(path: AppFlavor.current.dataFolderName)
     }
 
-    /// Whether the bundle embeds the provisioning profile that grants the keychain access group.
-    /// build.sh puts it in Contents/, beside Resources/, which is why this is a path check.
+    // ADR 0014 D13
     static var hasProvisioningProfile: Bool {
         let inContents = Bundle.main.bundleURL.appending(path: "Contents/embedded.provisionprofile")
         return Bundle.main.url(forResource: "embedded", withExtension: "provisionprofile") != nil
             || FileManager.default.fileExists(atPath: inContents.path(percentEncoded: false))
     }
 
-    /// Where takes record their m4a until the store seals it: inside the store directory, owner
-    /// only, and emptied by every sweeping open.
+    // ADR 0007 D9
     static func scratchDirectory(in directory: URL) -> URL {
         directory.appending(path: "tmp")
     }
 
-    /// Opens or creates the store: keychain custody when the profile is embedded, falling back to
-    /// the Secure Enclave when the keychain refuses the entitlement, enclave custody otherwise.
-    /// First it empties the scratch folder, which a crash or force quit mid-take leaves holding
-    /// plaintext audio; `sweepsScratch` false keeps it, for a replay that runs beside the app.
+    // ADR 0007 D10
     @concurrent
     static func open(
         directory: URL = directory, sweepsScratch: Bool = true
@@ -83,9 +74,7 @@ nonisolated enum StoreOpener {
         return Opened(store: store, custody: .enclave)
     }
 
-    /// Creates the store directory and its scratch folder, owner only, tightening a store
-    /// directory an older build made, and empties the scratch folder first when asked. Returns
-    /// how many leftovers it removed.
+    // ADR 0007 D11
     static func prepare(_ directory: URL, emptyingScratch: Bool) throws -> Int {
         let files = FileManager.default
         try files.createDirectory(
@@ -107,8 +96,7 @@ nonisolated enum StoreOpener {
         return removed
     }
 
-    /// Removes the `awaaz-*.m4a` recordings that builds before the scratch folder left in the
-    /// system temporary folder. Returns how many it removed.
+    // ADR 0007 D12
     static func sweepLegacyRecordings(in temporary: URL) -> Int {
         let files = FileManager.default
         let names = (try? files.contentsOfDirectory(atPath: temporary.path(percentEncoded: false)))

@@ -2,29 +2,24 @@ import AppKit
 import AwaazInsert
 import SwiftUI
 
-/// Shows where a carried take will drop: a ring around the text box under the pointer, in
-/// whichever app, redrawn ten times a second while the take is carried and gone otherwise.
 @MainActor
 protocol CarryOutlining: AnyObject {
     func start()
     func stop()
 }
 
-/// The ring as a borderless panel above every window, on every Space, that never takes a click
-/// or the focus: the click goes through to the box under it.
+// ADR 0005 D15
 @MainActor
 final class CarryOutline: CarryOutlining {
     private let finder = AccessibilityLandingFinder()
     private var panel: NSPanel?
     private var timer: Timer?
-    /// The box the ring is around, in AppKit screen coordinates, so an unchanged box is not
-    /// laid out again.
+    // ADR 0005 D16
     private var shown: CGRect?
-    /// Whether a lookup is still out; a slow app skips refreshes rather than queueing them.
+    // ADR 0005 D17
     private var looking = false
 
     static let interval: TimeInterval = 0.1
-    /// How far the ring sits outside the box.
     static let inset: CGFloat = -3
 
     func start() {
@@ -44,11 +39,10 @@ final class CarryOutline: CarryOutlining {
         shown = nil
     }
 
-    /// Looks up the box under the pointer off the main thread, which keeps the pill and the
-    /// hotkey however slowly the app under the pointer answers, then moves the ring.
+    // ADR 0005 D18
     private func refresh() {
         guard !looking, timer != nil, let point = CGEvent(source: nil)?.location else { return }
-        // Awaaz's own window is never hit tested (`OwnWindows`), and has no box to ring.
+        // ADR 0005 D19
         guard !OwnWindows.cover(point) else {
             show(nil)
             return
@@ -95,7 +89,7 @@ final class CarryOutline: CarryOutlining {
     }
 }
 
-/// The ring itself, in the system accent so it reads as a target in any app.
+// ADR 0011 D289
 private struct CarryRing: View {
     var body: some View {
         RoundedRectangle(cornerRadius: Brand.Panel.carryRingRadius, style: .continuous)

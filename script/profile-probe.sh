@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Tries to obtain a Mac Development provisioning profile for com.razah.awaaz with the keychain
-# access group entitlement, without the Xcode GUI. Needs the Apple ID for the certificate's team
-# signed in under Xcode, Settings, Accounts. Copies the profile to Resources/embedded.provisionprofile.
+# ADR 0014 D72
 set -euo pipefail
 
 BUNDLE_ID="com.razah.awaaz"

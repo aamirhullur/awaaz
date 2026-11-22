@@ -69,19 +69,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
 
     /// The folder the models sit in, inside the app bundle's Resources/Models.
     public static let folderName = "parakeet-unified-en-0.6b"
-    /// Seconds of silence after the take so the decoder hears its last word out, each 160 ms
-    /// of it one more encoder step at release. On 99 takes cut where the release now ends them,
-    /// the fastest encoder kept every word of every take of more than one word with 0.16 s and
-    /// 0.24 s, and lost the end of a last word with 0.08 s ("work tree" as "work t") and with
-    /// none ("Merge it" as "Merge"); 0.24 s keeps a margin. The slower encoders hold more
-    /// look-ahead back for the last window and keep the 0.5 s they were measured with.
+    // ADR 0002 D37
     static func trailingSilence(for latency: UnifiedLatency?) -> Double {
         latency == .millis320 ? 0.24 : 0.5
     }
 
-    /// Seconds of silence after the audio the whole-take pass hears, for the same reason: with
-    /// none it dropped a short last word ending right at the release ("Catch me up" as "Catch
-    /// me", 4 of 8 takes on 2026-10-27), and 0.3 s heard it on all 6 recordings that lost it.
+    // ADR 0002 D38
     static let wholeTakeSilence = 0.3
 
     /// The recognizer for the models built into the app, or nil when the build has no Unified
@@ -101,96 +94,78 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     private struct Session {
-        /// Tells the take apart from the next: a finish the coordinator abandoned ends only
-        /// its own.
+        // ADR 0002 D39
         let id = UUID()
-        /// Set by `cancel` while the session is still being put away.
+        // ADR 0002 D40
         var isCancelled = false
         let continuation: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation
         let interval: OSSignpostIntervalState
-        /// The loaded models the take runs on, held by the take so a release or a latency change
-        /// meanwhile never pulls them from under it.
+        // ADR 0002 D41
         let engine: LiveUnifiedEngine
-        /// The take's audio, for the whole-take pass and its level.
         var samples: [Float] = []
-        /// The work fed so far, chained so buffers reach the engine in the order they came.
+        // ADR 0002 D42
         var work: Task<Void, any Error>?
         var lastText = ""
-        /// When the shown words last changed, and how much of the take had been fed then: a
-        /// long gap with a voice in it is the live words stalling.
+        // ADR 0002 D43
         var lastChange: (at: ContinuousClock.Instant, fed: Int)?
-        /// When the take's first audio was spoken: its first buffer's arrival less its length.
+        // ADR 0002 D44
         var audioZero: ContinuousClock.Instant?
-        /// For each word shown live, seconds from when it was spoken to when it was first shown,
-        /// greyed or committed.
+        // ADR 0002 D45
         var wordLags: [Double] = []
-        /// The words already counted in `wordLags`, by their start in 80 ms frames.
+        // ADR 0002 D46
         var shownWords: Set<Int> = []
-        /// The whole-take pass begun at the release, and how many samples it heard.
+        // ADR 0002 D47
         var headStart: (heard: Int, pass: Task<String?, Never>)?
-        /// The rolling pass's state; nil when the take runs without it.
         var rolling: Rolling?
     }
 
-    /// A long take heard whole as it goes (`RollingPass`).
     private struct Rolling {
         var commit = RollingPass.Commit()
-        /// The passes so far, chained so each window joins the commit of the one before.
+        // ADR 0002 D48
         var chain: Task<Void, Never>?
-        /// Whether a pass is running: one at a time.
+        // ADR 0002 D49
         var inFlight = false
-        /// Whether a pass failed: the take then falls back to the whole-take pass at release.
+        // ADR 0002 D50
         var failed = false
-        /// Seconds into the take the cut check last ran, and the last pass began.
+        // ADR 0002 D51
         var checkedAt = 0.0
         var triedAt = 0.0
     }
 
     private let modelsDirectory: URL
     private var session: Session?
-    /// The session whose `finish` is in flight, if one is.
     private var finishing: UUID?
-    /// The session, ended or cancelled, whose models are being put away, and the work doing it.
     private var puttingAway: (take: UUID, done: Task<Void, Never>)?
-    /// How many times `cancel` was called, for tests to know one is under way.
+    // ADR 0002 D52
     private(set) var cancelCalls = 0
     /// For each live word of the last finished take, seconds from spoken to first shown.
     public private(set) var lastWordLags: [Double] = []
-    /// Whether a long take is heard whole as it goes (`RollingPass`), so the release hears
-    /// only its last stretch; the app turns it on from Settings.
+    // ADR 0002 D53
     private var usesRollingPass = false
     private var loading: Task<LiveUnifiedEngine, any Error>?
-    /// The streaming models once `loading` finished, which is when a take may start.
+    // ADR 0002 D54
     private var engine: LiveUnifiedEngine?
-    /// The latency the loaded or loading models were built for.
     private var loadedLatency: UnifiedLatency?
     private var readiness = Readiness.preparing
     private var readinessWatchers: [UUID: AsyncStream<Readiness>.Continuation] = [:]
-    /// The whole-take pass's models, loading or loaded; nil in a build without its encoder.
+    // ADR 0002 D55
     private var wholeLoading: Task<any WholeTakeHearing, any Error>?
-    /// The whole-take pass once its models are loaded, which is when a take may use it.
+    // ADR 0002 D56
     private var whole: (any WholeTakeHearing)?
-    /// Whether a take's text is the whole-take pass's; off to compare it with streaming alone.
+    // ADR 0002 D57
     private var usesWholeTake = true
-    /// How long after capture ends a take waits for the whole-take pass; past it the streaming
-    /// text is pasted. At 250 ms most takes over 15 s pasted streaming's text, 4.3 percent of
-    /// words wrong to the pass's 2.8 on real takes (2026-10-18), so a long take waits longer.
+    // ADR 0002 D58
     static let wholeTakeBudget: Duration = .milliseconds(1500)
-    /// A tail no louder than this many dB over the take's room noise holds no voice, when it is
-    /// also `underVoice` dB under the take's voice.
+    // ADR 0002 D59
     static let overNoise: Float = 12
     static let underVoice: Float = 15
-    /// A take whose loudest tenth of a second reaches this, in dBFS, held a voice for certain;
-    /// under `AudioLevel.tapCeiling` it held none.
+    // ADR 0002 D60
     static let surelyVoice: Float = -40
-    /// The latency the next take starts with.
     private var latency = UnifiedLatency.standard
 
-    /// Loads the streaming models for a latency from the bundled folder.
     typealias LiveLoad =
         @Sendable @concurrent (URL, UnifiedLatency) async throws -> LiveUnifiedEngine
     private let loadLive: LiveLoad
-    /// Loads the whole-take pass's models from the bundled folder.
     typealias WholeLoad = @Sendable @concurrent (URL) async throws -> any WholeTakeHearing
     private let loadWhole: WholeLoad
 
@@ -261,9 +236,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Every 100 ms of a rolling take: starts a pass once the uncommitted stretch has run
-    /// `RollingPass.cutAfter` seconds, and again `cutRetry` seconds later when it found no gap
-    /// to cut at. Nothing starts once the key is released or a pass is running or failed.
+    // ADR 0002 D61
     private func checkForCut() {
         guard var current = session, var rolling = current.rolling, current.headStart == nil,
             !rolling.inFlight, !rolling.failed
@@ -280,13 +253,11 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Hears the window ending at sample `end` whole, after the passes before it, and commits
-    /// its words up to a gap.
+    // ADR 0002 D62
     private func startRolling(end: Int) {
         guard var current = session, var rolling = current.rolling, let whole else { return }
         rolling.triedAt = Double(end) / SpeechAudio.sampleRate
-        // One encoder run: a stretch longer than the window is cut in its first window, and
-        // the next pass hears on from there.
+        // ADR 0002 D63
         let first = Int(
             (RollingPass.windowStart(ending: rolling.triedAt, after: rolling.commit)
                 * SpeechAudio.sampleRate)
@@ -309,8 +280,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         session = current
     }
 
-    /// Joins what a rolling pass heard to the commit of `take`. A pass that outlived its take,
-    /// which a cancel does not wait for, is dropped: the session now may be the next take's.
+    // ADR 0002 D64
     private func absorb(
         _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, into take: UUID,
         windowStart: Double, end: Double, began: ContinuousClock.Instant
@@ -344,22 +314,19 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         )
     }
 
-    /// Writes `line` to standard error when AWAAZ_ROLLING_DEBUG is set, for a replay: the
-    /// windows of the rolling pass and what each heard.
+    // ADR 0002 D65
     private static func debug(_ line: @autoclosure () -> String) {
         guard ProcessInfo.processInfo.environment["AWAAZ_ROLLING_DEBUG"] != nil else { return }
         FileHandle.standardError.write(Data((line() + "\n").utf8))
     }
 
     public func feed(_ buffer: CapturedBuffer) async {
-        // A cancel waiting for the fed work neither cancels nor waits for work chained after it,
-        // which would reach the models after their reset, under the next take.
+        // ADR 0002 D66
         guard let manager = session?.engine, session?.isCancelled == false else { return }
         let pcm = buffer.buffer
         guard let channel = pcm.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
-        // Through the session itself: appending to a copy of it copies the whole take's samples
-        // for every buffer, 4 ms each ten minutes into a locked take.
+        // ADR 0002 D67
         session?.samples.append(contentsOf: chunk)
         if session?.audioZero == nil {
             session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
@@ -383,8 +350,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    // Async as the protocol asks, or a caller holding the actor itself gets the protocol's
-    // empty default: Swift prefers an async overload in an async context.
+    // ADR 0002 D68
     public func released() async {
         guard var current = session, current.headStart == nil,
             Self.voice(in: current.samples) != .faint || !current.shownWords.isEmpty,
@@ -394,16 +360,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         session = current
     }
 
-    /// Whether `tail`, the audio a take heard after its head start began, holds no voice, so
-    /// the head start heard every word of `body`. Its loudest tenth of a second is under the
-    /// speech floor, or close to the room noise under the take and well under its voice: the
-    /// Mac's microphone in a quiet room sits near the speech floor, where the floor alone
-    /// called 66 of 120 quiet tails quiet and the take's own levels 90.
+    // ADR 0002 D69
     static func isQuiet(_ tail: ArraySlice<Float>, after body: ArraySlice<Float>) -> Bool {
         guard !tail.isEmpty else { return true }
         let loudest = AudioLevel.loudestWindow(of: Array(tail), sampleRate: SpeechAudio.sampleRate)
         if loudest < AudioLevel.speechFloor { return true }
-        // The take's 20 ms frames, without the exact zeros a microphone waking up delivers.
+        // ADR 0002 D70
         let frame = Int(SpeechAudio.sampleRate / 50)
         var levels: [Float] = []
         var start = body.startIndex
@@ -419,13 +381,10 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return loudest < noise + overNoise && loudest < voice - underVoice
     }
 
-    /// Whether a take held a voice, by how loud it got.
     enum Voice: Equatable {
-        /// As quiet as a tap, or a whisper: its words stand only when streaming showed some live.
-        /// A whispered sentence at -47 dBFS showed 7 words live; the taps around it showed none.
+        // ADR 0002 D71
         case faint
-        /// Quiet enough to be a tap in a noisy room: its words stand when streaming showed some
-        /// live or heard some at its finish.
+        // ADR 0002 D72
         case unsure
         case clear
     }
@@ -436,13 +395,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return loudest < surelyVoice ? .unsure : .clear
     }
 
-    /// Whether `take` is still the session in use and not cancelled. A finish that outlives its
-    /// take, cancelled while it waited, must leave the models and the next take's session alone.
+    // ADR 0002 D73
     private func owns(_ take: Session) -> Bool {
         session?.id == take.id && session?.isCancelled == false
     }
 
-    /// Throws when `take` was cancelled under its finish.
+    // ADR 0002 D74
     private func stillOwn(_ take: Session) throws {
         guard owns(take) else { throw CancellationError() }
     }
@@ -465,7 +423,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             }
             try await current.work?.value
             try stillOwn(current)
-            // Read now: the words shown live land as the fed work finishes, after `current`.
+            // ADR 0002 D75
             let shownLive = !(session?.shownWords.isEmpty ?? true)
             let trusted = voice == .clear || shownLive
             let wholeTake =
@@ -482,7 +440,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 let text = await Self.value(of: early.pass, within: Self.budgetLeft(since: called))
             {
                 try stillOwn(current)
-                // The head start heard every word: nothing waits for the streaming finish.
+                // ADR 0002 D76
                 Log.parakeet.notice(
                     "unified whole take: head start used, \(Double(current.samples.count - early.heard) / SpeechAudio.sampleRate * 1000, format: .fixed(precision: 0), privacy: .public) ms of quiet tail, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
                 )
@@ -514,7 +472,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 Log.parakeet.notice(
                     "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms past the streaming finish, \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms since release"
                 )
-                // An unsure take nobody heard live is a tap, unless streaming heard words too.
+                // ADR 0002 D77
                 if let heard, trusted || !text.isEmpty {
                     logDrift(heard, source: "whole take")
                     text = heard
@@ -522,8 +480,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             }
             return await end(text, of: current)
         } catch {
-            // Cancelled while it waited: the cancel puts the session and the models away, and
-            // the session here may be the next take's.
+            // ADR 0002 D78
             guard owns(current) else {
                 Log.parakeet.notice("unified finish abandoned: its take was cancelled")
                 throw RecognitionError.analyzerFailed(String(describing: error))
@@ -537,8 +494,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Ends `take` with `text`, resetting the models before the session ends, so the next take
-    /// never shares them with it. A take cancelled meanwhile is left to its cancel.
+    // ADR 0002 D79
     private func end(_ text: String, of take: Session) async -> String {
         guard owns(take) else { return text }
         publish(text)
@@ -552,12 +508,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     public func cancel() async {
         cancelCalls += 1
         guard let current = session else { return }
-        // Already being put away, by its end or a first cancel: only wait for that.
+        // ADR 0002 D80
         if !current.isCancelled, puttingAway?.take != current.id {
             session?.isCancelled = true
             current.work?.cancel()
             current.continuation.finish()
-            // A finish in flight ends the take's interval itself.
+            // ADR 0002 D81
             if finishing != current.id {
                 Log.takes.endInterval("unified", current.interval)
             }
@@ -565,9 +521,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         await putAway(current)
     }
 
-    /// Waits for `take`'s fed work and resets the models once, however many ends and cancels
-    /// ask: a later one only waits for the first. The session ends only after the reset, so a
-    /// next take never starts on models a reset of this take is still to clear.
+    // ADR 0002 D82
     private func putAway(_ take: Session) async {
         if let putting = puttingAway, putting.take == take.id {
             await putting.done.value
@@ -594,9 +548,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         if usesWholeTake {
             beginWholeLoad()
         }
-        // The engine is taken here, not left to beginLoad's own task: that task resumes after
-        // this one, so a take started right after warming up found no engine and was refused
-        // as still preparing, one cold start in fifteen (2026-10-29).
+        // ADR 0002 D83
         if let task = loading, let loaded = try? await task.value {
             adopt(loaded, from: task)
         }
@@ -625,9 +577,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return FileManager.default.fileExists(atPath: encoder.path(percentEncoded: false))
     }
 
-    /// Loads the whole-take pass's models once, after the streaming ones: both settle the same
-    /// folder, and a take waits only for the streaming load. A load that failed is tried again
-    /// the next time the pass is wanted.
+    // ADR 0002 D84
     private func beginWholeLoad() {
         guard wholeLoading == nil, hasWholeTakeModels else { return }
         let directory = modelsDirectory
@@ -648,8 +598,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// The whole-take pass over `samples`, started now so it runs beside the streaming finish;
-    /// nil when it is off or not loaded. Its value is nil when it failed or heard nothing.
+    // ADR 0002 D85
     private func wholeTakePass(over samples: [Float]) -> Task<String?, Never>? {
         guard usesWholeTake, let whole, !samples.isEmpty else { return nil }
         let samples =
@@ -659,8 +608,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return Task {
             let started = ContinuousClock.now
             do {
-                // A rolling take hears only the stretch after its last cut, joined to the
-                // words committed before it; one whose pass failed is heard whole.
+                // ADR 0002 D86
                 await rolling?.chain?.value
                 let hear: (Range<Int>) async throws -> [RollingPass.Token] = { range in
                     let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
@@ -687,7 +635,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                     )
                     return text.isEmpty ? nil : text
                 }
-                // Heard in windows Awaaz lays out, never FluidAudio's grid (`RollingPass.windowSamples`).
+                // ADR 0002 D87
                 let text = try await RollingPass.hear(
                     from: 0, to: samples.count, after: RollingPass.Commit(), window: hear)
                 Log.parakeet.notice(
@@ -701,11 +649,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// `task`'s value, or nil when it takes longer than `budget`; the task runs on either way.
-    /// Not a task group: one waits for every child, and a child awaiting `task` ignores the
-    /// cancel, so the budget held nothing back.
-    /// What is left of `wholeTakeBudget` since capture ended at `called`, so the head start's
-    /// wait and the wait past the streaming finish share one budget.
+    // ADR 0002 D88
     static func budgetLeft(since called: ContinuousClock.Instant) -> Duration {
         max(.zero, wholeTakeBudget - (ContinuousClock.now - called))
     }
@@ -745,10 +689,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             != nil
     }
 
-    /// Begins loading `latency`'s models, at user-initiated priority: the Neural Engine
-    /// compiler runs at its client's priority, and a first compile at utility took 5m39s where
-    /// the same one took 20 to 30 s at user-initiated (2026-10-20). `engine` is set once they
-    /// are loaded, unless they were released meanwhile.
+    // ADR 0002 D89
     @discardableResult
     private func beginLoad(_ latency: UnifiedLatency) -> Task<LiveUnifiedEngine, any Error> {
         let directory = modelsDirectory
@@ -772,16 +713,14 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return task
     }
 
-    /// Takes `loaded` as the engine when `task` is still the load the recognizer wants.
+    // ADR 0002 D90
     private func adopt(_ loaded: LiveUnifiedEngine, from task: Task<LiveUnifiedEngine, any Error>) {
         guard loading == task else { return }
         engine = loaded
         setReadiness(.ready)
     }
 
-    /// Sends the committed transcript and its greyed `tail` to the take when they changed,
-    /// noting how long after it was spoken each new word (by its start in the audio, in
-    /// seconds) was first shown.
+    // ADR 0002 D91
     private func publish(
         _ text: String, tail: String = "", confidence: [Float] = [], words: [TimeInterval] = []
     ) {
@@ -816,11 +755,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             TranscriptUpdate(committed: text, volatile: tail, volatileConfidence: confidence))
     }
 
-    /// How long the shown words may go unchanged over a voice before the log calls it a stall.
     static let stallAfter: Duration = .milliseconds(1500)
 
-    /// Logs how far `final` strays from the words shown live, by `source`, so a word the pill
-    /// showed and the paste lost can be found afterwards. Counts only, never the words.
+    // ADR 0002 D92
     private func logDrift(_ final: String, source: String) {
         guard let shown = session?.lastText else { return }
         let live = shown.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
@@ -833,7 +770,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         )
     }
 
-    /// Whether the not yet committed words show greyed after the committed ones: Dev's lab.
+    // ADR 0002 D93
     private var showsTail = false
 
     /// Turns the greyed words on or off from the next update.
@@ -841,8 +778,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         showsTail = shows
     }
 
-    /// Clears what the take left in the loaded models for the next take, or loads them fresh
-    /// when that fails.
+    // ADR 0002 D94
     private func recycle(_ manager: LiveUnifiedEngine) async {
         do {
             try await manager.reset()
@@ -853,9 +789,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Drops the models: after a failed take, or to load another latency's. The cleanup runs
-    /// on its own: a take that switches latency while the launch warm-up is still compiling
-    /// another must not wait for that compile to end.
+    // ADR 0002 D95
     private func release() {
         guard let loading else { return }
         self.loading = nil
@@ -869,7 +803,6 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
-    /// One line per take: how long after they were spoken its live words were shown.
     private static func logLags(_ lags: [Double], latency: UnifiedLatency?) {
         guard !lags.isEmpty else { return }
         let sorted = lags.sorted()
@@ -884,7 +817,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         buffer(of: [Float](repeating: 0, count: Int(seconds * SpeechAudio.sampleRate)))
     }
 
-    /// A fresh buffer in the capture format holding `samples`, owned by its caller alone.
+    // ADR 0002 D96
     private static func buffer(of samples: [Float]) -> AVAudioPCMBuffer? {
         let frames = AVAudioFrameCount(samples.count)
         guard frames > 0,
@@ -899,7 +832,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return buffer
     }
 
-    /// Loads the whole-take pass's models from the settled copy of `bundled`, off the actor.
+    // ADR 0002 D97
     @concurrent
     private static func loadWhole(from bundled: URL) async throws -> WholeUnifiedEngine {
         let started = ContinuousClock.now
@@ -915,9 +848,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             try await manager.loadModels(from: ModelHome.settle(bundled))
             return manager
         }
-        // The first run specializes the encoder for the Neural Engine and would hold the
-        // streaming engine up while it does: on a replay the first take waited 9.6 s
-        // (2026-10-08). A second of silence pays that here, at launch or in the prewarm.
+        // ADR 0002 D98
         let loaded = ContinuousClock.now
         do {
             _ = try await manager.transcribe(
@@ -931,7 +862,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         return manager
     }
 
-    /// Loads the models from the settled copy of `bundled`, off the actor.
+    // ADR 0002 D99
     @concurrent
     private static func load(
         from bundled: URL, latency: UnifiedLatency

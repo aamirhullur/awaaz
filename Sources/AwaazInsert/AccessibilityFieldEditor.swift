@@ -18,7 +18,7 @@ public struct AccessibilityFieldEditor: FieldEditing {
             isEditable: focused.isEditable,
             isSecure: focused.isSecure,
             isSelectedTextSettable: focused.isSelectedTextSettable,
-            // A password field's value is the secret itself: never read.
+            // ADR 0005 D42
             value: focused.isSecure
                 ? nil : AccessibilityFocusReader.string(element, kAXValueAttribute))
     }

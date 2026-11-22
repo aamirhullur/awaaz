@@ -3,20 +3,13 @@ import AwaazParakeet
 import AwaazSpeech
 import Foundation
 
-/// Which engine hears a take live, chosen at each take's start by its language: Parakeet Unified
-/// for English when the build carries its models (both apps) or has downloaded them, Apple's
-/// SpeechTranscriber for every other take and in a build without them. The engine a take
-/// starts on hears it to the end, whatever the next take picks.
+// ADR 0002 D10
 actor RoutedRecognizer: SpeechRecognizing {
     private let apple: any SpeechRecognizing
     private var unified: (any SpeechRecognizing)?
-    /// The engine hearing the current take.
     private var active: (any SpeechRecognizing)?
-    /// The engine that heard the last finished take.
     private var finished: (any SpeechRecognizing)?
-    /// The engine whose finish is still in flight, and which finish it is: a take the
-    /// coordinator gives up on is cancelled there, or the engine keeps its session open and
-    /// refuses the next take.
+    // ADR 0002 D11
     private var finishing: (turn: Int, engine: any SpeechRecognizing)?
     private var finishes = 0
 
@@ -25,13 +18,12 @@ actor RoutedRecognizer: SpeechRecognizing {
         self.unified = unified
     }
 
-    /// Whether a take in `locale` goes to Apple's recognizer: every language but English, and
-    /// English too in a build without Unified's models or before a downloaded one has loaded.
+    // ADR 0002 D12
     nonisolated static func hearsWithApple(_ locale: Locale, unified: Bool) -> Bool {
         !(unified && UnifiedRecognizer.hears(locale))
     }
 
-    /// Hears English with `unified` from the next take: a downloaded model, once it has loaded.
+    // ADR 0002 D13
     func use(_ unified: any SpeechRecognizing) {
         self.unified = unified
     }
@@ -46,8 +38,7 @@ actor RoutedRecognizer: SpeechRecognizing {
             active = chosen
             return updates
         } catch {
-            // An English take refused while Unified's models load stays refused: Apple's
-            // recognizer hears English differently, and a quiet swap would surprise.
+            // ADR 0002 D14
             active = nil
             throw error
         }

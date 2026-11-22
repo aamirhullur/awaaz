@@ -41,7 +41,7 @@ public struct BoxMemory: Sendable, Equatable, Codable {
         if let index = list.firstIndex(where: { $0.print.matches(print) }) {
             list[index].pastes += 1
             list[index].lastUsed = date
-            // The latest description wins, so a placeholder that changed is kept current.
+            // ADR 0005 D40
             list[index].print = print
         } else {
             list.append(Box(print: print, pastes: 1, lastUsed: date))

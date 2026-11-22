@@ -143,7 +143,7 @@ public struct Settings: Sendable, Equatable, Codable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Settings()
-        // Leniently, so a key this build cannot read falls back to Fn and nothing else is lost.
+        // ADR 0007 D35
         hotkey = (try? container.decodeIfPresent(Hotkey.self, forKey: .hotkey)) ?? defaults.hotkey
         microphonePriority =
             try container.decodeIfPresent([String].self, forKey: .microphonePriority)
@@ -151,9 +151,7 @@ public struct Settings: Sendable, Equatable, Codable {
         keepsMicrophoneReadyAfterTakes =
             try container.decodeIfPresent(Bool.self, forKey: .keepsMicrophoneReadyAfterTakes)
             ?? defaults.keepsMicrophoneReadyAfterTakes
-        // Leniently: a list or flag that does not decode takes its default rather than
-        // throwing every other setting back to the defaults. Builds before the switch stored
-        // one choice of three, which maps onto it.
+        // ADR 0007 D36
         let legacyOtherAudio = try decoder.container(keyedBy: LegacyKeys.self)
             .decodeIfPresent(String.self, forKey: .otherAudio)
         mutesOtherAudio =
@@ -172,7 +170,7 @@ public struct Settings: Sendable, Equatable, Codable {
         launchAtLogin =
             try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin)
             ?? defaults.launchAtLogin
-        // Builds before the five choices stored days, which the nearest longer choice stands for.
+        // ADR 0007 D37
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         let legacyDays = try legacy.decodeIfPresent(Int.self, forKey: .retentionDays)
         let legacyRetention = legacyDays.map(TakeRetention.init(legacyDays:))
@@ -204,7 +202,7 @@ public struct Settings: Sendable, Equatable, Codable {
             ?? defaults.usesScreenWords
     }
 
-    /// Keys older builds stored that no setting has now.
+    // ADR 0007 D38
     private enum LegacyKeys: String, CodingKey {
         case retentionDays
         case otherAudio

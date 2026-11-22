@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A step's heading in the title style and its one line under it, with an optional link after
-/// the line and an optional link level with the heading's trailing edge.
 struct OnboardingHeading: View {
     let title: String
     let subtitle: String
@@ -25,9 +23,7 @@ struct OnboardingHeading: View {
                         .contentTransition(.opacity)
                 }
             }
-            // The key flip: the words crossfade on fade, while the link, which sits after the
-            // line and moves as its width changes, moves on stepChange. Each fade wraps only the
-            // words, so the link's frame stays with the line's spring.
+            // ADR 0011 D182
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.xs) {
                 Text(subtitle)
                     .foregroundStyle(Brand.Color.textSecondary)

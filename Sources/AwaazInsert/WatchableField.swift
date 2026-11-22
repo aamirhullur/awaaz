@@ -1,41 +1,30 @@
 import Darwin
 
-/// Why a read of a watched field failed.
 enum FieldReadError: Error, Sendable, Equatable {
-    /// The element is gone: destroyed, or its app quit.
+    // ADR 0005 D146
     case invalid
-    /// The app did not answer in time or refused; the next read may work.
+    // ADR 0005 D147
     case failed
 }
 
-/// One text element held from paste time, as the field watcher reads it. Offsets are UTF-16
-/// units. The real one wraps an AXUIElement with the 0.2 s messaging timeout; tests use a fake.
-/// Used only on the watcher's thread.
+// ADR 0005 D148
 protocol WatchableField: AnyObject {
-    /// The process that owns the element.
     var pid: pid_t { get }
-    /// Whether `other` is this same element.
     func isSame(as other: any WatchableField) -> Bool
-    /// The length of the element's text.
     func characterCount() throws(FieldReadError) -> Int
-    /// The text in `range`, which lies within the element's text.
     func string(in range: Range<Int>) throws(FieldReadError) -> String
-    /// The element's whole text, read once, for the read-back.
     func value() throws(FieldReadError) -> String
-    /// The selected range, or the caret as an empty range; nil when the element does not say.
+    // ADR 0005 D149
     func selection() -> Range<Int>?
-    /// Whether the element is a password field now; a field can turn into one.
+    // ADR 0005 D150
     func isSecure() -> Bool
-    /// Whether an input method is composing text in the element, where the app reports it.
+    // ADR 0005 D151
     func isComposing() -> Bool
-    /// Whether the element has keyboard focus in its app.
     func isFocused() -> Bool
-    /// The web class names on the element and its nearest ancestors, which give away terminals
-    /// and code editors inside Electron and browser apps; empty for native elements.
+    // ADR 0005 D152
     func classNames() -> [String]
 }
 
-/// What the system reports about watched elements and their apps.
 enum FieldEvent {
     case valueChanged(any WatchableField)
     case selectionChanged(any WatchableField)
@@ -45,29 +34,22 @@ enum FieldEvent {
     case appDeactivated(pid_t)
 }
 
-/// The Accessibility surface beyond one element: the focus, and notifications. The real one is
-/// `AccessibilityWatchSystem`; tests use a fake. Used only on the watcher's thread.
+// ADR 0005 D153
 protocol FieldWatchSystem: AnyObject {
-    /// The element with keyboard focus right now.
     func focusedField() -> (any WatchableField)?
-    /// The process of the app that has keyboard focus.
     func frontmostPID() -> pid_t?
-    /// Starts delivering the element's and its app's notifications to `handler`; false when the
-    /// app refused them, and the watch polls instead. Calls nest: each needs an `unobserve`.
+    // ADR 0005 D154
     func observe(_ field: any WatchableField) -> Bool
-    /// Stops what the matching `observe` started.
     func unobserve(_ field: any WatchableField)
-    /// Where notifications go.
     var handler: ((FieldEvent) -> Void)? { get set }
 }
 
-/// The clock and input history the watcher judges by. The real one reads the uptime clock and
-/// CGEventSource; tests use a fake.
+// ADR 0005 D155
 protocol InputClock: AnyObject, Sendable {
-    /// Seconds on a monotonic clock.
+    // ADR 0005 D156
     var now: Double { get }
-    /// Seconds since the last key down or mouse down in the session, whichever was later.
+    // ADR 0005 D157
     func secondsSinceInput() -> Double
-    /// How many key downs the session has seen, a counter that only moves forward.
+    // ADR 0005 D158
     func keyDownCount() -> UInt32
 }

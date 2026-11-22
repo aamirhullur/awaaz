@@ -42,7 +42,6 @@ public struct EnclaveKeyCustody: KeyCustody {
         return fresh
     }
 
-    /// The enclave key from disk, or a new one written to disk.
     private func enclaveKey() throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
         let url = directory.appending(path: Self.enclaveKeyName)
         do {
@@ -60,7 +59,7 @@ public struct EnclaveKeyCustody: KeyCustody {
         }
     }
 
-    /// A symmetric key only this enclave key can reproduce: HKDF over its agreement with itself.
+    // ADR 0007 D40
     private func wrappingKey(
         from key: SecureEnclave.P256.KeyAgreement.PrivateKey
     ) throws
@@ -88,9 +87,7 @@ public struct EnclaveKeyCustody: KeyCustody {
         }
     }
 
-    /// Creates the file owner only under a temporary name in the owner-only directory, then
-    /// renames it into place, so the key never sits under its own name readable by others. The
-    /// rename refuses to replace a key that is already there.
+    // ADR 0007 D41
     private func write(_ data: Data, to url: URL) throws(KeyCustodyError) {
         let path = url.path(percentEncoded: false)
         let files = FileManager.default

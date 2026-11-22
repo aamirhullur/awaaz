@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Replaces the running Awaaz Dev with the one in dist/. Never touches Awaaz, the installed app.
+# ADR 0014 D79
 set -euo pipefail
 
 APP_NAME="Awaaz Dev"
@@ -12,13 +12,11 @@ if [ ! -d "$APP_BUNDLE" ]; then
 fi
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
-# Compile the English models before the app opens, so the first takes after a rebuild never
-# meet a Neural Engine compile; the app refuses English takes until the models are ready.
+# ADR 0002 D148
 echo "==> prewarm the English models"
 "$APP_BUNDLE/Contents/MacOS/$APP_NAME" --prewarm \
   || echo "warning: prewarm failed, the app will prepare the models itself" >&2
-# A sanitizer build (script/build.sh with AWAAZ_SANITIZE) writes its report here. The
-# sanitizers split their options at spaces, so the path has none.
+# ADR 0014 D80
 LOGS="$HOME/Library/Logs/awaaz-dev-sanitizer"
 mkdir -p "$LOGS"
 open --env "ASAN_OPTIONS=log_path=$LOGS/asan" --env "TSAN_OPTIONS=log_path=$LOGS/tsan" \

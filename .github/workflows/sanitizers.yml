@@ -1,9 +1,6 @@
 name: Sanitizers
 
-# Thread Sanitizer over main once a night, and by hand. It needs a build of its own and runs the
-# suite 5 to 15 times slower, so it stays off each PR; Swift 6 already refuses most data races
-# at compile time. script/release.sh runs it, and Address Sanitizer, before anything ships. A
-# night with nothing new costs little: verify.py runs only targets whose inputs changed.
+# ADR 0014 D5
 on:
   schedule:
     - cron: "0 9 * * *"
@@ -13,9 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  # A scheduled event may carry no repository in its payload, so the visibility is asked for,
-  # on Linux, where a minute costs a tenth of a macOS one. While the repo is private this is
-  # the one automatic run: about a Linux minute a night, inside the included minutes.
+  # ADR 0014 D6
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 2

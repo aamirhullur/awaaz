@@ -1,9 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Takes header's filter, a button in the app's own chrome that opens a menu: All apps,
-/// then one choice per app used on the shown day with its count, then Did not land when any
-/// of the day's takes did not. It narrows the list.
+// ADR 0011 D133
 struct HistoryFilterMenu: View {
     let model: HistoryModel
     @State private var anchor = MenuAnchor.Holder()
@@ -26,13 +24,11 @@ struct HistoryFilterMenu: View {
         .accessibilityIdentifier("takes.filter")
     }
 
-    /// The choice in force, as the menu names it.
     private var title: String {
         model.chips.first { $0.filter == model.filter }?.menuTitle
             ?? HistoryChip(filter: .all, count: 0).menuTitle
     }
 
-    /// Opens the menu under the button, the choice in force checked.
     private func show() {
         guard let view = anchor.view else { return }
         let menu = NSMenu()
@@ -53,7 +49,6 @@ struct HistoryFilterMenu: View {
     }
 }
 
-/// An invisible view behind a control, kept so a menu can open at the control.
 struct MenuAnchor: NSViewRepresentable {
     final class Holder {
         weak var view: NSView?
@@ -72,8 +67,7 @@ struct MenuAnchor: NSViewRepresentable {
     }
 }
 
-/// What a menu item runs: a closure behind a target and action. The item keeps it alive as
-/// its represented object.
+// ADR 0011 D134
 final class MenuAction: NSObject {
     private let perform: () -> Void
 
@@ -85,7 +79,6 @@ final class MenuAction: NSObject {
         perform()
     }
 
-    /// A menu item titled `title` that runs `perform`.
     static func item(_ title: String, perform: @escaping () -> Void) -> NSMenuItem {
         let action = MenuAction(perform)
         let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")

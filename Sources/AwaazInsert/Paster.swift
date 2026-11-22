@@ -73,8 +73,7 @@ public struct Paster: Sendable {
         Log.insert.info("copied \(text.count) characters to the pasteboard as text")
     }
 
-    /// Writes `contents`; a rejected write has already cleared the pasteboard, so `previous` is
-    /// put back before the error is thrown.
+    // ADR 0005 D143
     @discardableResult
     private func write(
         _ contents: PasteboardContents, restoringOnFailure previous: PasteboardContents

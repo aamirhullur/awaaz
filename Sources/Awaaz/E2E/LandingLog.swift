@@ -3,11 +3,7 @@ import Foundation
 import Synchronization
 import os
 
-/// Where an E2E run's takes land in place of another app: the paste's text goes on a pasteboard
-/// of its own, and its Cmd+V appends that text to `file`, one line per paste, a line break in
-/// it written as `\n`. So a take never posts a key or touches the person's clipboard. A take
-/// left on the clipboard, as Paste again's fallback leaves one, still goes to the general
-/// pasteboard, which the harness reads and puts back as it did before.
+// ADR 0013 D45
 nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
     private struct State {
         var contents = PasteboardContents(items: [])
@@ -38,8 +34,6 @@ nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
         }
     }
 
-    /// A Cmd+V lands what its paste put on the pasteboard; any other stroke, as an undo's
-    /// Delete, lands nothing.
     func post(_ stroke: KeyStroke) throws {
         guard stroke == .commandV else { return }
         let data = state.withLock { $0.contents.items.first?[PasteboardContents.stringType] }
@@ -55,7 +49,6 @@ nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
         Logger.app.notice("E2E take landed \(text.count) characters in the landing log")
     }
 
-    /// The texts landed in `file` so far, oldest first; none before the first.
     static func lines(in file: URL) -> [String] {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false)

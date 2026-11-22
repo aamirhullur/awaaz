@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The Settings page: the header, the tabs over a hairline as the Dictionary draws its own, and
-/// under them the tab's cards, the same `AwaazCard` and `SettingRow` the Privacy page uses.
-/// Every change applies as it is made, and the tab in front is remembered.
 struct SettingsPage: View {
     @Environment(AppState.self) private var appState
     @AppStorage(SettingsKey.settingsTab) private var tab = SettingsTab.general
@@ -25,7 +22,7 @@ struct SettingsPage: View {
         }
         .flavorTitle(Page.settings.title)
         .task {
-            // The Globe key and the speech model may have changed since the last look.
+            // ADR 0010 D70
             await appState.refreshPermissions()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
@@ -46,9 +43,6 @@ struct SettingsPage: View {
     }
 }
 
-/// The Settings page's tabs over a hairline, the one in front underlined, as the Dictionary's
-/// tabs are. A switch is instant, as a settings tab is. Each is a button VoiceOver reads with
-/// its selected state, and Command 1 to 6 picks one while the page is in front.
 struct SettingsTabBar: View {
     let tabs: [SettingsTab]
     @Binding var selection: SettingsTab
@@ -89,8 +83,7 @@ struct SettingsTabBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // Out of the key loop, so Tab moves through the cards' controls; Command 1 to 6 and
-        // VoiceOver reach them.
+        // ADR 0011 D221
         .focusable(false)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])

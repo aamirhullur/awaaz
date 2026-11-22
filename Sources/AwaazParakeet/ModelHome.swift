@@ -2,44 +2,28 @@ import CryptoKit
 import Foundation
 import os
 
-/// Keeps the bundled models in one folder outside the app bundle, which a new build leaves alone
-/// unless the models themselves changed, so CoreML compiles them once per model rather than once
-/// per build. CoreML keys what it compiles to the model files themselves, and every build copies
-/// fresh ones into the bundle: each install then spent about a minute of full CPU and Neural
-/// Engine compiling on its first load, and the compile cache grew by tens of MB each time (203
-/// entries, 774 MB on 2026-10-02).
+// ADR 0014 D26
 enum ModelHome {
-    /// The folder `bundled` settles into: Caches/<bundle id>/Models/<model>, so Awaaz and Awaaz
-    /// Dev each keep their own and the system may purge it, costing one copy and one compile.
+    // ADR 0014 D27
     static func home(for bundled: URL) -> URL? {
         guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
         return URL.cachesDirectory.appending(path: bundleID).appending(path: "Models")
             .appending(path: bundled.lastPathComponent)
     }
 
-    /// The settled copy of `bundled`: the existing one when its files match the bundle's by
-    /// relative path, size and a sample of their bytes, otherwise a fresh clone that replaces
-    /// it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the
-    /// models always load.
-    ///
-    /// Two processes may settle the same folder at once (script/run.sh prewarms the models in
-    /// one process and the app loads them in the next; a crash relaunch overlaps the old
-    /// process): each clones into a staging folder of its own, and the one that finds the home
-    /// already settled by the other keeps it and drops its clone.
+    // ADR 0014 D28
     static func settle(_ bundled: URL) -> URL {
-        // A downloaded model already sits outside the bundle, in a folder no build replaces.
+        // ADR 0014 D29
         guard isInBundle(bundled) else { return bundled }
         return settle(bundled, into: home(for: bundled))
     }
 
-    /// Whether `models` is inside the running app's bundle, as a bundled model is.
     static func isInBundle(_ models: URL, bundle: URL = Bundle.main.bundleURL) -> Bool {
         let root = bundle.standardizedFileURL.path(percentEncoded: false)
         let path = models.standardizedFileURL.path(percentEncoded: false)
         return path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
-    /// `settle(_:)` into `home`, for tests.
     static func settle(_ bundled: URL, into home: URL?) -> URL {
         guard let home else { return bundled }
         let fingerprintFile = home.appendingPathExtension("fingerprint")
@@ -57,9 +41,9 @@ enum ModelHome {
             removeStaleStaging(beside: home)
             let staging = home.appendingPathExtension(
                 "partial-\(ProcessInfo.processInfo.processIdentifier)")
-            // A clone on APFS: no extra disk, and done in milliseconds.
+            // ADR 0014 D30
             try manager.copyItem(at: bundled, to: staging)
-            // Another process may have settled the same models while this one cloned.
+            // ADR 0002 D33
             if settled(wanted) {
                 try? manager.removeItem(at: staging)
                 return home
@@ -83,10 +67,7 @@ enum ModelHome {
         }
     }
 
-    /// Drops the settled copies, fingerprints and staging folders beside `home` of models the
-    /// bundle in `bundledModels` no longer carries: a model a newer build stopped shipping stayed
-    /// in Caches for good, its blocks no longer shared with any bundle (461 MB of an old engine
-    /// on 2026-10-28).
+    // ADR 0014 D31
     static func removeRetired(beside home: URL, keeping bundledModels: URL) {
         let manager = FileManager.default
         guard
@@ -96,8 +77,7 @@ enum ModelHome {
                 at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)
         else { return }
         for entry in settled {
-            // "name", "name.fingerprint" and "name.partial-<pid>" all belong to model "name",
-            // and a name may hold dots of its own ("parakeet-unified-en-0.6b").
+            // ADR 0014 D32
             let file = entry.lastPathComponent
             guard !shipped.contains(where: { file == $0 || file.hasPrefix($0 + ".") }) else {
                 continue
@@ -109,7 +89,7 @@ enum ModelHome {
         }
     }
 
-    /// Drops the staging folders a process that died mid-settle left beside `home`.
+    // ADR 0014 D33
     private static func removeStaleStaging(beside home: URL) {
         let manager = FileManager.default
         let prefix = home.lastPathComponent + ".partial"
@@ -124,10 +104,7 @@ enum ModelHome {
         }
     }
 
-    /// Every file under `directory` as its relative path, size and a digest of its first and
-    /// last `sampleBytes`, one per line, sorted. The sample catches a model converted again to
-    /// the same size, which a size alone let through; hashing whole files would read 600 MB at
-    /// every launch.
+    // ADR 0014 D34
     static func fingerprint(of directory: URL) throws -> String {
         let root = directory.standardizedFileURL.path(percentEncoded: false)
         guard
@@ -148,7 +125,6 @@ enum ModelHome {
 
     static let sampleBytes = 64 * 1024
 
-    /// A short digest of the first and last `sampleBytes` of `file`.
     private static func sample(of file: URL, size: Int) throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The list's line for a shown day without takes, with the arrow to the nearest day that has
-/// some.
 struct HistoryEmptyDayRow: View {
     let model: HistoryModel
 

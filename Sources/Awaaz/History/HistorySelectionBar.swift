@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The commands on several selected takes, floating over the journal's bottom: how many, then
-/// Copy, Export... and Delete..., which asks first.
 struct HistorySelectionBar: View {
     let count: Int
     let copy: () -> Void

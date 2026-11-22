@@ -19,7 +19,6 @@ public struct DataKey: Sendable, Equatable {
         DataKey(bytes: SymmetricKey(size: .bits256))
     }
 
-    /// Builds a key from stored bytes, rejecting anything but exactly 32 of them.
     init(data: Data) throws(KeyCustodyError) {
         guard data.count == Self.byteCount else {
             throw .corruptKey(byteCount: data.count)
@@ -27,17 +26,15 @@ public struct DataKey: Sendable, Equatable {
         self.bytes = SymmetricKey(data: data)
     }
 
-    /// The key material as bytes, for a custody to store.
     var data: Data {
         bytes.withUnsafeBytes { Data($0) }
     }
 
-    /// Unlocks awaaz.sqlite; derived so the database and the audio files never share a key.
+    // ADR 0007 D39
     var databaseKey: SymmetricKey {
         derived(info: "awaaz-database")
     }
 
-    /// Seals the audio files under takes/.
     var fileKey: SymmetricKey {
         derived(info: "awaaz-takes")
     }

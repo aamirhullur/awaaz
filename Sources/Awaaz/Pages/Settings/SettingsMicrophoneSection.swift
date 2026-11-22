@@ -2,7 +2,6 @@ import AwaazAudio
 import AwaazCore
 import SwiftUI
 
-/// The Microphone group: follow the system default, or rank the devices by dragging them.
 struct SettingsMicrophoneSection: View {
     @Environment(AppState.self) private var appState
     @State private var devices: [AudioDevice] = []
@@ -17,8 +16,7 @@ struct SettingsMicrophoneSection: View {
             )
             .accessibilityIdentifier("settings.microphone.useSystemDefault")
             AwaazCardDivider()
-            // A List inside the card, for drag to reorder and the arrow keys; its own
-            // background and separators give way to the card's.
+            // ADR 0011 D219
             List {
                 ForEach(Array(list.entries.enumerated()), id: \.element.id) { index, entry in
                     row(entry)
@@ -65,7 +63,7 @@ struct SettingsMicrophoneSection: View {
             otherAudioRows
         }
         .task {
-            // The devices now, before the first change arrives, so the list never opens empty.
+            // ADR 0003 D4
             devices = appState.microphones()
             for await inputs in appState.microphoneChanges() {
                 devices = inputs
@@ -73,7 +71,6 @@ struct SettingsMicrophoneSection: View {
         }
     }
 
-    /// Whether other apps go quiet while dictating, and the apps that never do.
     @ViewBuilder private var otherAudioRows: some View {
         SettingToggle(
             "Mute other audio while dictating",
@@ -98,8 +95,6 @@ struct SettingsMicrophoneSection: View {
         appState.settings.microphonePriority.isEmpty
     }
 
-    /// On while the list is empty. Turning it off seeds the list with the devices as they are
-    /// now, the default first, so there is an order to edit.
     private var useSystemDefault: Binding<Bool> {
         Binding(
             get: { followsSystem },
@@ -146,7 +141,6 @@ struct SettingsMicrophoneSection: View {
         }
     }
 
-    /// Drag to reorder: the whole list becomes the priority, the unranked devices included.
     private func reorder(from source: IndexSet, to destination: Int) {
         var ids = list.orderedUIDs
         ids.move(fromOffsets: source, toOffset: destination)

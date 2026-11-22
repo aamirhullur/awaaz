@@ -1,11 +1,8 @@
 import SwiftUI
 
-/// An open take's player track: its level trace across the row in the voice's amber, the
-/// drawing its fingerprint is, with a playhead while the take is loaded. A click or a drag
-/// moves the playhead.
 struct TakeWaveform: View {
     let levels: [UInt8]
-    /// How far playback is, 0 to 1; nil while the take is not loaded.
+    // ADR 0011 D169
     let progress: Double?
     let seek: (Double) -> Void
 

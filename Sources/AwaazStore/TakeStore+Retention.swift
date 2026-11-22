@@ -40,7 +40,6 @@ extension TakeStore {
                 arguments: [cutoff])
             return rows.map { $0["audioPath"] }
         }
-        // The rows are gone either way; a sealed file that will not go is logged, not retried.
         for path in audioPaths.compactMap(\.self) {
             do {
                 try removeIfPresent(directory.appending(path: path))

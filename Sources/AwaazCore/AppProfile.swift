@@ -56,22 +56,20 @@ extension AppProfile {
         id: "terminal",
         name: "Terminal",
         bundleIDs: [
-            "com.apple.Terminal",  // verified locally, 2026-09-22
-            // iTerm2, verified from iTerm2 3.7.3's published Info.plist, 2026-09-24
+            "com.apple.Terminal",  // ADR 0006 D17
+            // ADR 0006 D18
             "com.googlecode.iterm2",
-            "com.mitchellh.ghostty",  // verified locally, 2026-09-22
-            "com.cmuxterm.app",  // verified locally from CMUX_BUNDLE_ID and cmux.app, 2026-09-22
-            // Warp, verified from Warp's Known issues help article, 2026-10-04; the prefix
-            // catches its Preview build.
+            "com.mitchellh.ghostty",  // ADR 0006 D17
+            "com.cmuxterm.app",  // ADR 0006 D19
+            // ADR 0006 D20
             "dev.warp.Warp-Stable",
             "dev.warp.*",
-            // kitty, verified from kitty's setup.py, 2026-10-04; the prefix catches its quick
-            // access terminal (net.kovidgoyal.kitty-quick-access).
+            // ADR 0006 D21
             "net.kovidgoyal.kitty",
             "net.kovidgoyal.*",
-            // Alacritty, verified from Alacritty's published Info.plist, 2026-10-04
+            // ADR 0006 D22
             "org.alacritty",
-            // WezTerm, verified from WezTerm's published Info.plist, 2026-10-04
+            // ADR 0006 D23
             "com.github.wez.wezterm",
         ],
         tone: .plain,
@@ -84,20 +82,17 @@ extension AppProfile {
         id: "chat",
         name: "Chat",
         bundleIDs: [
-            // Slack, verified from Slack's Manage desktop app configurations help article,
-            // 2026-09-24; the prefix catches its other builds.
+            // ADR 0006 D24
             "com.tinyspeck.slackmacgap",
             "com.tinyspeck.*",
-            "com.apple.MobileSMS",  // Messages, verified locally, 2026-09-22
-            "com.hnc.Discord",  // verified locally, 2026-09-22
-            "net.whatsapp.WhatsApp",  // verified locally, 2026-09-22
-            // Telegram for macOS, verified from Telegram 12.10's published Info.plist, 2026-09-24
+            "com.apple.MobileSMS",  // ADR 0006 D25
+            "com.hnc.Discord",  // ADR 0006 D17
+            "net.whatsapp.WhatsApp",  // ADR 0006 D17
+            // ADR 0006 D26
             "ru.keepcoder.Telegram",
-            // Telegram Desktop from the Mac App Store (Telegram Lite), verified from its Mac App
-            // Store listing, 2026-09-24
+            // ADR 0006 D27
             "org.telegram.desktop",
-            // Telegram Desktop downloaded from telegram.org, verified from tdesktop's
-            // Telegram/CMakeLists.txt, 2026-09-24
+            // ADR 0006 D28
             "com.tdesktop.Telegram",
         ],
         tone: .casual,
@@ -110,15 +105,13 @@ extension AppProfile {
         id: "mail",
         name: "Mail",
         bundleIDs: [
-            "com.apple.mail",  // verified locally, 2026-09-22
-            // Spark, verified from Spark 3.31.1's published Info.plist, 2026-09-24; the prefix
-            // catches the Mac App Store build (com.readdle.SparkDesktop.appstore) and Spark
-            // Classic (com.readdle.smartemail-Mac), verified from their listings, 2026-09-24.
+            "com.apple.mail",  // ADR 0006 D17
+            // ADR 0006 D29
             "com.readdle.SparkDesktop",
             "com.readdle.*",
-            // Superhuman, verified from Superhuman 1041.0.61's published Info.plist, 2026-09-24
+            // ADR 0006 D30
             "com.superhuman.electron",
-            // Mimestream, verified from Mimestream 1.10.8's published Info.plist, 2026-09-24
+            // ADR 0006 D31
             "com.mimestream.Mimestream",
         ],
         tone: .professional,
@@ -131,14 +124,14 @@ extension AppProfile {
         id: "docs",
         name: "Docs",
         bundleIDs: [
-            "com.apple.Notes",  // verified locally, 2026-09-22
-            "com.apple.iWork.Pages",  // verified locally, 2026-09-22
-            // Obsidian, verified from Obsidian 1.13.7's published Info.plist, 2026-09-24
+            "com.apple.Notes",  // ADR 0006 D17
+            "com.apple.iWork.Pages",  // ADR 0006 D17
+            // ADR 0006 D32
             "md.obsidian",
-            // Craft, verified from Craft 3.6.8's published Info.plist, 2026-09-24
+            // ADR 0006 D33
             "com.lukilabs.lukiapp",
-            "notion.id",  // verified locally, 2026-09-22
-            // Bear, verified from its Mac App Store listing, 2026-09-24
+            "notion.id",  // ADR 0006 D17
+            // ADR 0006 D34
             "net.shinyfrog.bear",
         ],
         tone: .neutral,

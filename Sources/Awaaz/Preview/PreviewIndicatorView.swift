@@ -1,11 +1,8 @@
 import SwiftUI
 
-/// The caption row's leading slot: the trace, a 14 pt symbol for the outcome states, or a carried
-/// take's countdown, swapped with Brand.Motion.rowSwap.
 struct PreviewIndicatorView: View {
     let indicator: PreviewIndicator
     let levels: LevelHistory
-    /// When the carry started, for the countdown.
     let carryStartedAt: Date?
     let slotWidth: CGFloat
     let isRunning: Bool
@@ -40,8 +37,7 @@ struct PreviewIndicatorView: View {
     }
 }
 
-/// A ring that starts full at 12 o'clock and empties back toward it over the carry, round a small
-/// solid sheet that keeps it reading as copied. Under Reduce Motion it steps once a second instead of gliding.
+// ADR 0011 D233
 struct CarryCountdown: View {
     let start: Date
     let duration: Double

@@ -1,9 +1,8 @@
 import ApplicationServices
 import AwaazCore
 
-/// What the Accessibility API reports about the focused element, before any judgement.
+// ADR 0005 D112
 struct FocusedElement: Sendable, Equatable {
-    /// The kind of thing the element's value attribute holds.
     enum Value: Sendable, Equatable {
         case none
         case text
@@ -17,17 +16,16 @@ struct FocusedElement: Sendable, Equatable {
     var isValueSettable: Bool
     var isSelectedTextSettable: Bool
     var caret: Int?
-    /// The element's frame in AppKit screen coordinates.
+    // ADR 0005 D113
     var frame: CGRect?
-    /// The insertion point's bounds in AppKit screen coordinates.
+    // ADR 0005 D114
     var caretFrame: CGRect?
 
     static let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
-    /// Chromium and WebKit content, which has no public role constant.
+    // ADR 0005 D115
     static let webAreaRole = "AXWebArea"
 
-    /// Editable when the value is settable, the role is a text control, or a web area whose
-    /// selection is settable (the contenteditable hint). A non-text value is never editable.
+    // ADR 0005 D116
     var isEditable: Bool {
         guard value != .other else { return false }
         if isValueSettable { return true }
@@ -40,9 +38,7 @@ struct FocusedElement: Sendable, Equatable {
         subrole == kAXSecureTextFieldSubrole
     }
 
-    /// Converts a rectangle from Accessibility coordinates, whose origin is the top left of the
-    /// primary display with y growing down, to AppKit screen coordinates, whose origin is its
-    /// bottom left with y growing up. `primaryHeight` is the primary display's height in points.
+    // ADR 0005 D117
     static func appKitRect(fromAccessibility rect: CGRect, primaryHeight: CGFloat) -> CGRect {
         CGRect(
             x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)

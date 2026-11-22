@@ -3,22 +3,17 @@ import CoreGraphics
 import Foundation
 import os
 
-/// `FieldWatchSystem` over the Accessibility API: the focused element, and one AXObserver per
-/// watched app whose run loop source sits on the thread that created this system, which must be
-/// the watcher's. It never switches an app's tree on; the focus reader already did at arm time.
+// ADR 0005 D47
 final class AccessibilityWatchSystem: FieldWatchSystem {
-    /// What is asked of each watched element.
     static let elementNotifications = [
         kAXValueChangedNotification, kAXSelectedTextChangedNotification,
         kAXUIElementDestroyedNotification,
     ]
-    /// What is asked of each watched app.
     static let appNotifications = [
         kAXFocusedUIElementChangedNotification, kAXApplicationActivatedNotification,
         kAXApplicationDeactivatedNotification,
     ]
 
-    /// One app's observer and the elements it watches, each with how many watches hold it.
     private struct Observed {
         var observer: AXObserver
         var app: AXUIElement
@@ -96,7 +91,6 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
         observed[field.pid] = nil
     }
 
-    /// Registers each notification; true when every one took.
     private func add(_ names: [String], to element: AXUIElement, observer: AXObserver) -> Bool {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         var all = true
@@ -122,7 +116,7 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
             return
         }
         guard let field = AccessibilityWatchedField(element) else {
-            // A destroyed element may no longer report its process: match it by identity.
+            // ADR 0005 D48
             if name == kAXUIElementDestroyedNotification {
                 for entry in observed.values {
                     for held in entry.elements where CFEqual(held.field.element, element) {
@@ -146,12 +140,11 @@ private func accessibilityWatchCallback(
     refcon: UnsafeMutableRawPointer?
 ) {
     guard let refcon else { return }
-    // The system outlives every observer it registered, so the unretained pointer stays valid.
+    // ADR 0005 D49
     Unmanaged<AccessibilityWatchSystem>.fromOpaque(refcon).takeUnretainedValue()
         .notify(element, notification as String)
 }
 
-/// `InputClock` over the uptime clock and the session's event source state.
 final class SystemInputClock: InputClock {
     init() {}
 

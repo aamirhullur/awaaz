@@ -4,75 +4,40 @@ import Foundation
 import Synchronization
 import os
 
-/// The last line of defence against a freeze: a thread of its own, outside Swift concurrency,
-/// asks the main queue to answer every half second. When the main thread has not answered for
-/// `stallLimit`, it writes `sample` of every thread to ~/Library/Logs/<app>/ for the diagnosis,
-/// relaunches the app and exits, so a deadlock costs a few seconds, never the app until someone
-/// force quits it (2026-10-02: Awaaz sat frozen on a deadlocked cancel until killed). It stands
-/// the crash helper down first (`CrashRelaunch`), so the exit opens one app, not two.
-///
-/// It also watches the app's own CPU: a minute above `busyShare` of one core logs a fault and a
-/// sample, once an hour at most, so a spike never goes unseen. Dictation, even a long locked
-/// take, stays well under it.
-///
-/// Below a freeze, it logs every main thread answer later than `hitchLimit` as an error, at most
-/// one each `hitchQuiet`, so a stutter the person feels leaves a line in the log. And it reads
-/// the app's memory footprint each `memoryInterval`: the log gets it once an hour, and one above
-/// `memoryCeiling` logs a fault and a `footprint` report, once in `memoryQuiet`, so a leak is
-/// seen long before macOS kills the app for it. A fixed ceiling, not growth since launch: the
-/// English models alone are over a gigabyte and load and unload with the settings.
-///
-/// Time is the uptime clock, which stops while the Mac sleeps. It still ran for 47.6 s that
-/// Awaaz and Awaaz Dev did not, on a wake from hibernate with the battery run flat, and both
-/// restarted at once with their main threads idle (2026-11-06). So a silence the last wake falls
-/// inside is the sleep, not a freeze: it is logged and measured again from then, once a wake.
+// ADR 0012 D16
 nonisolated final class HangWatchdog: Sendable {
     static let shared = HangWatchdog(
         stallLimit: stallLimit, interval: interval,
         onStall: { watchdog, seconds in watchdog.restartAfterStall(silentFor: seconds) })
 
-    /// How long the main thread may go without answering before the app restarts. Nothing on
-    /// the main thread may legitimately take a fraction of this.
+    // ADR 0012 D17
     static let stallLimit: Duration = .seconds(5)
-    /// How often the main thread is asked to answer.
     static let interval: Duration = .milliseconds(500)
-    /// The CPU share of one core, sustained over `busyWindow`, that counts as a spike.
     static let busyShare = 0.5
     static let busyWindow: Duration = .seconds(60)
-    /// How late a main thread answer may be before it is logged as a hitch.
     static let hitchLimit: Duration = .milliseconds(250)
-    /// The least time between two hitch lines: a long hitch answers several pings late at once.
+    // ADR 0012 D18
     static let hitchQuiet: Duration = .seconds(5)
-    /// How often the footprint is read.
     static let memoryInterval: Duration = .seconds(60)
-    /// The footprint that counts as a leak: over twice the most seen in use, models loaded
-    /// (2026-10-28: 1.4 GB for Awaaz Dev, 1.2 GB of it the models).
+    // ADR 0012 D19
     static let memoryCeiling: UInt64 = 3 << 30
-    /// The least time between two reports of the footprint above the ceiling.
     static let memoryQuiet: Duration = .seconds(6 * 3600)
-    /// How often the footprint goes in the log while under the ceiling.
     static let memoryLogEvery: Duration = .seconds(3600)
 
-    /// The watchdog's time: the uptime a stall is measured on and the pause between checks. Its
-    /// thread is outside Swift concurrency, so this is a plain pair of calls rather than a
-    /// `Clock`. Tests pass their own, so a stall is a moved reading, not seconds of a blocked
-    /// queue.
+    // ADR 0013 D77
     nonisolated struct Time: Sendable {
         var now: @Sendable () -> DispatchTime = { DispatchTime.now() }
         var pause: @Sendable (Duration) -> Void = { Thread.sleep(forTimeInterval: $0.seconds) }
-        /// How long ago the Mac last woke, nil when it has not slept since it started.
         var sinceWake: @Sendable () -> Duration? = { HangWatchdog.sinceLastWake() }
     }
 
     private struct State {
         var started = false
         var stopped = false
-        /// Uptime of the last answer from the main thread.
         var answered = DispatchTime.now()
         var lastBusyReport: DispatchTime?
         var hitches = Quiet(every: hitchQuiet)
         var memory = MemoryWatch()
-        /// The uptime of the wake a silence was last excused for.
         var excusedWake: UInt64?
     }
 
@@ -84,9 +49,6 @@ nonisolated final class HangWatchdog: Sendable {
     private let watched: DispatchQueue
     private let time: Time
 
-    /// A watchdog that calls `onStall` with the silent seconds once `watched` (the main queue,
-    /// a private one in tests) has not answered for `stallLimit` of `time`; the app's restarts,
-    /// a test's records.
     init(
         stallLimit: Duration, interval: Duration, watching watched: DispatchQueue = .main,
         time: Time = Time(), onStall: @escaping @Sendable (HangWatchdog, Double) -> Void
@@ -98,7 +60,6 @@ nonisolated final class HangWatchdog: Sendable {
         self.onStall = onStall
     }
 
-    /// Starts watching; once.
     func start() {
         let first = state.withLock { state in
             defer { state.started = true }
@@ -111,7 +72,6 @@ nonisolated final class HangWatchdog: Sendable {
         thread.start()
     }
 
-    /// Stops the thread at its next check; for tests.
     func stop() {
         state.withLock { $0.stopped = true }
     }
@@ -169,19 +129,14 @@ nonisolated final class HangWatchdog: Sendable {
         }
     }
 
-    /// The nanoseconds from the last answer to `now`, never below zero. The main thread can
-    /// answer between the two reads, leaving an answer later than `now`; the plain unsigned
-    /// subtraction trapped there and crashed the app (2026-10-22, twice).
+    // ADR 0012 D20
     static func silentNanoseconds(since answered: DispatchTime, now: DispatchTime) -> UInt64 {
         let (silent, overflow) = now.uptimeNanoseconds
             .subtractingReportingOverflow(answered.uptimeNanoseconds)
         return overflow ? 0 : silent
     }
 
-    /// The uptime of the wake `sinceWake` ago when it happened during a silence of `silent`
-    /// nanoseconds and is not the `excused` one, else nil. A second either way allows for the
-    /// wake being read on the wall clock and the silence on uptime, so the same wake read again
-    /// is matched within a second too.
+    // ADR 0012 D21
     static func wakeToExcuse(
         sinceWake: Duration?, silent: UInt64, now: UInt64, excused: UInt64?
     ) -> UInt64? {
@@ -194,8 +149,6 @@ nonisolated final class HangWatchdog: Sendable {
         return wake
     }
 
-    /// How long ago the Mac last woke, from the kernel's wake time; nil when it has not slept
-    /// since it started or the time cannot be read.
     static func sinceLastWake() -> Duration? {
         var woke = timeval()
         var size = MemoryLayout<timeval>.size
@@ -218,20 +171,18 @@ nonisolated final class HangWatchdog: Sendable {
         let bundle = Bundle.main.bundleURL.path(percentEncoded: false)
         let relaunch = Process()
         relaunch.executableURL = URL(filePath: "/bin/sh")
-        // The shell outlives this process and opens the app once this one is gone, never two.
+        // ADR 0012 D22
         relaunch.arguments = [
             "-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\"",
             bundle, "\(getpid())",
         ]
-        // Detached from this process's pipes: a tool reading the app's output waits for every
-        // holder of them to close, and the shell, waiting in turn for this process to be reaped,
-        // held them for good (2026-10-29).
+        // ADR 0012 D23
         relaunch.standardInput = FileHandle.nullDevice
         relaunch.standardOutput = FileHandle.nullDevice
         relaunch.standardError = FileHandle.nullDevice
         try? relaunch.run()
         CrashRelaunch.standDown()
-        // No exit handlers: one might wait on the very lock the app is stuck on.
+        // ADR 0012 D24
         _exit(1)
     }
 
@@ -275,8 +226,7 @@ nonisolated final class HangWatchdog: Sendable {
         }
     }
 
-    /// The process's physical footprint in bytes, what Activity Monitor shows as Memory and
-    /// what macOS weighs when memory runs short; nil when it cannot be read.
+    // ADR 0012 D25
     static func footprintBytes() -> UInt64? {
         var info = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &info) {
@@ -287,7 +237,6 @@ nonisolated final class HangWatchdog: Sendable {
         return result == 0 ? info.ri_phys_footprint : nil
     }
 
-    /// Runs a tool to its end with its output in `file`.
     private static func run(_ tool: String, _ arguments: [String], into file: URL) {
         guard
             FileManager.default.createFile(atPath: file.path(percentEncoded: false), contents: nil),
@@ -303,7 +252,6 @@ nonisolated final class HangWatchdog: Sendable {
         process.waitUntilExit()
     }
 
-    /// ~/Library/Logs/<app name>/<kind>-<time>.txt, its folder created.
     private static func diagnosticFile(named kind: String) -> URL? {
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Awaaz"
         let folder = URL.libraryDirectory.appending(path: "Logs").appending(path: name)
@@ -315,8 +263,7 @@ nonisolated final class HangWatchdog: Sendable {
         return folder.appending(path: "\(kind)-\(stamp).txt")
     }
 
-    /// A second of every thread's stack, by /usr/bin/sample, which needs no grant for its own
-    /// user's process; attaching takes a few seconds more.
+    // ADR 0012 D26
     private static func sample(into file: URL) {
         let sampler = Process()
         sampler.executableURL = URL(filePath: "/usr/bin/sample")
@@ -330,11 +277,9 @@ nonisolated final class HangWatchdog: Sendable {
     }
 }
 
-/// The process's CPU time against uptime, as a share of one core over a trailing window.
 nonisolated private struct CPUSampler {
     private var readings: [(uptime: UInt64, cpu: UInt64)] = []
 
-    /// The share over `window` once a full window has been seen, else nil.
     mutating func share(over window: Duration) -> Double? {
         let now = (DispatchTime.now().uptimeNanoseconds, Self.cpuNanoseconds())
         readings.append(now)
@@ -361,7 +306,6 @@ nonisolated private struct CPUSampler {
     }
 }
 
-/// At most one event each `every`, on the uptime clock in nanoseconds.
 nonisolated struct Quiet: Equatable {
     let every: Duration
     private var last: UInt64?
@@ -370,7 +314,6 @@ nonisolated struct Quiet: Equatable {
         self.every = every
     }
 
-    /// Whether an event at `now` may be told, and if so, the quiet starts again.
     mutating func allows(at now: UInt64) -> Bool {
         if let last, now - last < every.nanoseconds { return false }
         last = now
@@ -378,8 +321,6 @@ nonisolated struct Quiet: Equatable {
     }
 }
 
-/// What to do with each footprint read: log it once an hour under the ceiling, report it once
-/// in `memoryQuiet` over it.
 nonisolated struct MemoryWatch: Equatable {
     enum Verdict: Equatable {
         case quiet, log, overCeiling
@@ -398,7 +339,6 @@ nonisolated struct MemoryWatch: Equatable {
 }
 
 extension Duration {
-    /// The duration in whole nanoseconds, for the uptime clock.
     nonisolated var nanoseconds: UInt64 {
         let (seconds, attoseconds) = components
         return UInt64(seconds) * 1_000_000_000 + UInt64(attoseconds / 1_000_000_000)

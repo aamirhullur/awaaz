@@ -2,23 +2,15 @@ import Darwin
 import Foundation
 import os
 
-/// One watch over one run of the app: waits for it to end, decides, and opens it again or not.
-/// Every crash is recorded for the app to tell the person at its next launch; a crash the app
-/// does not come back from (a crash loop, or an open that fails) is told at once, in an alert,
-/// since no app is left to tell it. The app's ending, the clock, the history, the relaunch and
-/// the alert are seams, so the tests run every decision with no process spawned and nothing
-/// launched or shown.
+// ADR 0012 D36
 struct RelaunchWatch {
-    /// The app's name, for the alert: Awaaz or Awaaz Dev.
     var name: String
-    /// Blocks until the app ends and says how; nil when the ending cannot be read.
+    // ADR 0010 D81
     var waitForEnd: () -> Ending?
     var now: () -> Date
     var history: RelaunchHistory
     var crashes: CrashRecord
-    /// Opens the app again; false when it could not be opened.
     var relaunch: () -> Bool
-    /// Shows the person a message while the app is gone.
     var alert: (String) -> Void
     var logger: Logger
 
@@ -66,14 +58,13 @@ extension RelaunchWatch {
         "\(name) crashed \(RelaunchPolicy.limit + 1) times in 2 minutes, so it stayed closed. Open it from Applications to get it back."
     }
 
-    /// The watch over this process's parent, the app at `bundle`, logging under the app's own
-    /// subsystem; nil when the bundle has no identifier.
+    // ADR 0010 D82
     static func live(bundle: URL) -> RelaunchWatch? {
         guard let app = Bundle(url: bundle), let id = app.bundleIdentifier else { return nil }
         let name =
             app.object(forInfoDictionaryKey: "CFBundleName") as? String
             ?? bundle.deletingPathExtension().lastPathComponent
-        // The parent is read first thing: once the app is gone, it is launchd.
+        // ADR 0012 D37
         let parent = getppid()
         let logger = Logger(subsystem: id, category: "watchdog")
         let defaults = id == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: id)
@@ -89,9 +80,7 @@ extension RelaunchWatch {
             logger: logger)
     }
 
-    /// Blocks until `pid` exits and returns its wait status, which the kernel hands to any
-    /// process of the same user watching for the exit, not only the parent; nil when `pid` is
-    /// already gone or the status is withheld.
+    // ADR 0012 D38
     static func waitForExit(of pid: pid_t) -> Ending? {
         guard pid > 1 else { return nil }
         let queue = kqueue()
@@ -110,9 +99,7 @@ extension RelaunchWatch {
         return Ending(waitStatus: Int32(truncatingIfNeeded: event.data))
     }
 
-    /// How long to wait before each try at opening the app: Launch Services can still take the
-    /// crashed app for running for a moment after it is reaped, and then opens nothing
-    /// (2026-10-28: open exited 1 at once after a second crash, and Awaaz stayed gone).
+    // ADR 0012 D39
     static let openDelays: [TimeInterval] = [0, 1, 2, 4]
 
     /// Opens the bundle the normal way, through Launch Services, so the app keeps its own
@@ -135,8 +122,7 @@ extension RelaunchWatch {
         return false
     }
 
-    /// Shows `message` in an alert of its own, from AppleScript, as the helper has no window:
-    /// started and left, so the helper can end while the alert waits for the person.
+    // ADR 0012 D40
     static func show(_ message: String, title: String, logger: Logger) {
         func quoted(_ text: String) -> String {
             "\"" + text.replacingOccurrences(of: "\"", with: "\\\"") + "\""
@@ -153,8 +139,6 @@ extension RelaunchWatch {
         }
     }
 
-    /// Runs a tool to its end: its exit status, and what it wrote to standard error; -1 when it
-    /// could not be started.
     private static func run(_ tool: String, _ arguments: [String]) -> (Int32, String) {
         let process = Process()
         process.executableURL = URL(filePath: tool)

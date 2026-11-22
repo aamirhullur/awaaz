@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The app icon for the first launch window: AppIcon.icns from the bundle, or the mark on its
-/// charcoal plate when the build runs unbundled and macOS would show the generic icon instead.
+// ADR 0011 D314
 enum AppIcon {
     static let image: NSImage = bundled() ?? fallback()
 
@@ -13,8 +12,7 @@ enum AppIcon {
         return NSImage(contentsOf: url)
     }
 
-    /// The icon's geometry: the plate is 824 of 1024 wide, the
-    /// mark 58 percent of the plate, in listening amber on a warm charcoal gradient.
+    // ADR 0011 D315
     private static func fallback() -> NSImage {
         let side = Brand.Window.onboardingIconSize
         let size = NSSize(width: side, height: side)
@@ -32,7 +30,6 @@ enum AppIcon {
         }
     }
 
-    /// A copy of a template image filled with one color.
     private static func tinted(_ template: NSImage, with color: NSColor) -> NSImage {
         NSImage(size: template.size, flipped: false) { rect in
             template.draw(in: rect)

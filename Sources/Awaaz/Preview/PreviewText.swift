@@ -1,60 +1,40 @@
 import Foundation
 
-/// The words in the preview panel and when each one's color or opacity began to change, so the
-/// view draws textFirm and textSettle from a clock. One list of words, one attributed text, so
-/// wrapping never depends on the animation.
+// ADR 0011 D276
 nonisolated struct PreviewText: Equatable {
-    /// One word with the whitespace before it, so joining the words restores the text.
+    // ADR 0011 D277
     struct Word: Equatable {
         var text: String
-        /// The recogniser may still change it; drawn in volatileText.
         var isVolatile: Bool
-        /// When it began to firm from volatileText to textPrimary; nil when it never changes.
         var firmStart: Date?
-        /// When it began to fade in as the recogniser added it (textArrive); nil when it was
-        /// simply there.
         var arriveStart: Date?
-        /// When it began to fade in; nil when it was simply there.
         var appearStart: Date?
-        /// When it began to fade out; only words in `leaving` have one.
         var leaveStart: Date?
 
-        /// The word without its leading whitespace, what diffs compare.
         var bare: Substring {
             text.drop(while: \.isWhitespace)
         }
     }
 
-    /// The words the block settles on.
     private(set) var words: [Word] = []
-    /// The words drawn instead of `words` until `leavingEnds`: the transcript fading out.
     private(set) var leaving: [Word] = []
-    /// When the last leaving word has gone.
     private(set) var leavingEnds = Date.distantPast
-    /// The transcript the writer's text is compared against, once writing began.
     private var base: [Word]?
-    /// Whether the writer's text diverged from the transcript and the settle began.
     private var isSettling = false
 
-    /// Whether there is nothing to draw.
     var isEmpty: Bool {
         words.isEmpty && leaving.isEmpty
     }
 
-    /// The words to lay out at `now`.
     func visible(at now: Date) -> [Word] {
         now < leavingEnds ? leaving : words
     }
 
-    /// Everything back to empty for the next take.
     mutating func reset() {
         self = PreviewText()
     }
 
-    /// Shows the recogniser's text. Words that stay keep their state; a word that moves from
-    /// volatile to committed firms, one after another from the left. Words past the end fade in,
-    /// one after another from the left; a word that changes in place, as a volatile tail grows,
-    /// keeps its fade rather than starting it again.
+    // ADR 0011 D278
     mutating func show(
         committed: String, volatile: String, at now: Date, firm: Brand.Motion.WordMotion,
         arrive: Brand.Motion.WordMotion
@@ -89,7 +69,6 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    /// Release: every word still volatile firms, one after another from the left.
     mutating func firmAll(at now: Date, firm: Brand.Motion.WordMotion) {
         var firming = 0
         for index in words.indices where words[index].isVolatile {
@@ -99,11 +78,7 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    /// Shows the writer's text so far. While it only repeats the transcript nothing moves; from
-    /// the first word that differs, the transcript leaves word by word and the written words
-    /// arrive word by word as they land. `isFinal` marks the whole text, so a last word that is
-    /// only a prefix of the transcript's, or a transcript longer than the text, counts as
-    /// different.
+    // ADR 0011 D279
     mutating func write(
         _ text: String, isFinal: Bool, at now: Date, out: Brand.Motion.WordMotion,
         in arrival: Brand.Motion.WordMotion
@@ -134,8 +109,6 @@ nonisolated struct PreviewText: Equatable {
         append(target, at: now, in: arrival)
     }
 
-    /// Brings `words` to `target`: words already there take the target's text, the rest arrive
-    /// one after another once the leaving words have gone.
     private mutating func append(
         _ target: [String], at now: Date, in arrival: Brand.Motion.WordMotion
     ) {
@@ -154,8 +127,6 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    /// Replaces whatever is shown with `text` through the same settle, as the writer timeout
-    /// does with the shaped transcript.
     mutating func replace(
         with text: String, at now: Date, out: Brand.Motion.WordMotion,
         in arrival: Brand.Motion.WordMotion
@@ -169,7 +140,6 @@ nonisolated struct PreviewText: Equatable {
         write(text, isFinal: true, at: now, out: out, in: arrival)
     }
 
-    /// The last moment any word is still changing, so the view knows how long to animate.
     func settlesAt(firm: Brand.Motion.WordMotion, in arrival: Brand.Motion.WordMotion) -> Date {
         words.reduce(leavingEnds) { latest, word in
             let firmed = word.firmStart?.addingTimeInterval(firm.duration) ?? .distantPast
@@ -178,9 +148,7 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    /// The index of the first word of `target` that is not the transcript's word at the same
-    /// place, or nil while the target only repeats the transcript. Unless final, the target's last
-    /// word may be a prefix of the transcript's, since a token can end mid-word.
+    // ADR 0011 D280
     static func divergence(of target: [String], from base: [Word], isFinal: Bool) -> Int? {
         for (index, text) in target.enumerated() {
             let bare = text.drop(while: \.isWhitespace)
@@ -194,8 +162,6 @@ nonisolated struct PreviewText: Equatable {
         return isFinal && base.count > target.count ? target.count : nil
     }
 
-    /// Splits text into words, each carrying the whitespace before it; whitespace before the
-    /// first word is dropped.
     static func tokenize(_ text: String) -> [String] {
         var tokens: [String] = []
         var current = ""

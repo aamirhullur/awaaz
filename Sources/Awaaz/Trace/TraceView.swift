@@ -1,13 +1,10 @@
 import SwiftUI
 
-/// The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the
-/// right beside the caret, scrolling and springing from the display clock while `isRunning`.
+// ADR 0011 D313
 struct TraceView: View {
     let levels: LevelHistory
     let style: TraceStyle
-    /// The slot's width: as wide as the line in the pill, the full 40 pt in the card.
     let slotWidth: CGFloat
-    /// Whether the clock runs; the panel stops it once it has gone.
     let isRunning: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -54,8 +51,6 @@ struct TraceView: View {
         style == .draining ? Brand.Color.writing : Brand.Color.textPrimary
     }
 
-    /// The caret blinks in the writing color at the system rate while the writer runs, and is
-    /// solid otherwise and under reduced motion.
     private func isCaretOn(at now: Date) -> Bool {
         guard style == .draining, !reduceMotion else { return true }
         return Int(now.timeIntervalSinceReferenceDate / Brand.Timing.caretBlink.seconds) % 2 == 0

@@ -2,9 +2,7 @@ import AwaazCore
 import Foundation
 import GRDB
 
-/// A row of the takes table: a TakeRecord flattened to columns. Dates are stored as seconds
-/// since the reference date so they round-trip exactly; mode, receipt, the dictionary's
-/// changes and the landing are JSON text, levels a blob, each NULL when the take has none.
+// ADR 0007 D56
 struct TakeRow: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "takes"
 
@@ -81,14 +79,13 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
                 dictionaryChanges: try dictionaryChanges.map {
                     try Self.decode([DictionaryChange].self, from: $0)
                 } ?? [],
-                // A landing this build cannot read is dropped rather than the whole take.
+                // ADR 0007 D57
                 landing: landing.flatMap { try? Self.decode(Landing.self, from: $0) })
         } catch let error as DecodingError {
             throw TakeStoreError.corruptRow(id: id, reason: "\(error)")
         }
     }
 
-    /// `value` as the JSON text its column holds.
     static func json(_ value: some Encodable) throws -> String {
         String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
     }

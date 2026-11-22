@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The English model in a build that downloads it: its progress, Ready, or Retry after a
-/// failure. Hidden in a build that carries the model.
 struct SettingsEnglishModelRow: View {
     @Environment(AppState.self) private var appState
 

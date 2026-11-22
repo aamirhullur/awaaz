@@ -4,29 +4,22 @@ import AwaazHotkey
 import KeyboardShortcuts
 import Observation
 
-/// Records a new push-to-talk key from the window's own key events, for Settings and the key
-/// step. The hotkey tap stops while it records, so pressing the old key never starts a take, and
-/// every key pressed goes to the recording, not to the window.
+// ADR 0004 D9
 @Observable
 final class HotkeyRecorderModel {
-    /// Whether keys pressed now are being recorded.
     private(set) var isRecording = false
-    /// Why the last key pressed cannot be the hotkey, until the next one.
     private(set) var problem: String?
-    /// The modifier keys down right now while recording.
     var held: Set<Hotkey.ModifierKey> {
         capture.held
     }
 
     private var capture = HotkeyCapture()
     @ObservationIgnored private var monitor: Any?
-    /// Ends recording when the app goes to the background, so the hotkey never stays off.
+    // ADR 0004 D10
     @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
     @ObservationIgnored private weak var appState: AppState?
-    /// Whether the hotkey tap was running when recording began, so it starts again after.
     @ObservationIgnored private var resumesHotkey = false
 
-    /// Starts recording into `appState`'s settings, or stops when it already is.
     func toggle(in appState: AppState) {
         isRecording ? stop() : start(in: appState)
     }
@@ -52,7 +45,6 @@ final class HotkeyRecorderModel {
         }
     }
 
-    /// Ends recording, the key as it was unless one was just recorded.
     func stop() {
         guard isRecording else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
@@ -100,7 +92,6 @@ final class HotkeyRecorderModel {
         }
     }
 
-    /// Why `hotkey` cannot start takes: macOS or another of the app's shortcuts has it.
     static func conflict(of hotkey: Hotkey) -> String? {
         guard let shortcut = hotkey.shortcut else { return nil }
         let own: [(KeyboardShortcuts.Name, String)] = [

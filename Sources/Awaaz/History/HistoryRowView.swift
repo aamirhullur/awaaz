@@ -1,17 +1,9 @@
 import SwiftUI
 
-/// A take in the journal: its time in mono over its fingerprint, then the text in full and
-/// under it `HistoryMetaLine`, where a take that did not land carries Did not land and Paste
-/// again. Hovering shows Copy, Play and Fix a word at the
-/// top trailing corner. The one selected take is open: washed, and holding `HistoryDetailView`.
-/// Several selected takes are washed instead, and neighbours join into one block.
 struct HistoryRowView: View {
-    /// How the row is drawn.
     enum Display: Equatable {
         case plain
-        /// The one selected take, open in its card.
         case open
-        /// One of several selected takes; a side that meets another selected take is square.
         case selected(joinsAbove: Bool, joinsBelow: Bool)
     }
 
@@ -19,7 +11,6 @@ struct HistoryRowView: View {
     let model: HistoryModel
     let playback: AudioPlayback
     let display: Display
-    /// Whether Copy reads Copied for this take.
     let showsCopied: Bool
     let copy: () -> Void
     let delete: () -> Void
@@ -63,7 +54,6 @@ struct HistoryRowView: View {
         .onHover { isHovered = $0 }
     }
 
-    /// The closed take: its text and the line under it, read as one element.
     private var summary: some View {
         VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
             Text(row.finalText)
@@ -80,8 +70,6 @@ struct HistoryRowView: View {
         .accessibilityIdentifier("takes.row")
     }
 
-    /// Nothing for a plain row but the hover wash; the picked wash for the open take and for
-    /// each of several selected, as Today washes the take picked there.
     @ViewBuilder private var wash: some View {
         switch display {
         case .plain:

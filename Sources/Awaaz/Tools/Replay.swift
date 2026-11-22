@@ -8,22 +8,14 @@ import AwaazWriting
 import Foundation
 import os
 
-/// `--replay <audio file>`: the whole pipeline on a file with no microphone, hotkey or paste.
-/// Transcribes with the engine a live take in its language uses, shapes, writes, prints the
-/// final text to stdout and stores the take with the audio re-encoded by the same recorder a
-/// live take uses, and its level trace, so the pipeline can be checked headlessly and models
-/// compared on the same audio. `--replay-app <bundle id>` writes as if into that app, with its
-/// profile; `--screen-text <file>` gives the take that file as the text on screen, for its
-/// screen words.
+// ADR 0013 D85
 nonisolated enum Replay {
-    /// The app a replay pretends to dictate into.
     struct Target: Sendable {
         let bundleID: String?
         let name: String
     }
 
-    /// Runs the pipeline and returns the process exit code. An English file is heard by Unified
-    /// as a take is, when the build has its models; any other by Apple's recognizer.
+    // ADR 0013 D86
     @concurrent
     static func run(
         file: URL, settings: Settings, target: Target, screenFile: URL? = nil
@@ -32,7 +24,7 @@ nonisolated enum Replay {
         let id = UUID()
         let startedAt = Date.now
         do {
-            // The app may be recording into the scratch folder right now: leave it be.
+            // ADR 0007 D33
             let opened = try await StoreOpener.open(sweepsScratch: false)
             let vocabulary = try opened.store.vocabulary()
             let raw: String
@@ -95,9 +87,7 @@ nonisolated enum Replay {
         }
     }
 
-    /// `--transcribe <audio file>`: the raw transcript of the file, nothing shaped, written or
-    /// stored, through the chosen engine, locale and vocabulary hints, for comparing what the
-    /// writer would receive from the same speech.
+    // ADR 0013 D87
     @concurrent
     static func transcribe(
         file: URL, locale: Locale, engine: AppleSpeechRecognizer.FilePassEngine,
@@ -114,9 +104,6 @@ nonisolated enum Replay {
         }
     }
 
-    /// `--transcribe <file> --engine unified`: the file through Parakeet Unified as a live take
-    /// hears it, in 100 ms buffers, printing the finished text and, on standard error, how long
-    /// the finish after the last buffer took.
     static func transcribeUnified(
         file: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?,
         updatesFile: URL? = nil
@@ -135,11 +122,7 @@ nonisolated enum Replay {
         return 0
     }
 
-    /// `--transcribe-list <file>`: each audio file named in `list`, one path a line, through one
-    /// Unified recognizer in turn, as the takes of a session reuse its loaded models. Prints one
-    /// JSON line per file with its path, text and timings: the take's length in seconds, the
-    /// finish after its last buffer in ms, the wait since its release (with `--release-tail`)
-    /// and the median lag of its live words, for the hold bench.
+    // ADR 0013 D88
     static func transcribeUnifiedList(
         list: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?
     ) async -> Int32 {
@@ -168,27 +151,21 @@ nonisolated enum Replay {
             }
             if let data = try? JSONSerialization.data(withJSONObject: row) {
                 print(String(decoding: data, as: UTF8.self))
-                // Each row reaches a file as it is made, so a run cut short keeps its takes.
+                // ADR 0013 D89
                 fflush(stdout)
             }
         }
         return 0
     }
 
-    /// What one file through Unified gave: its text and how long the finish took.
     private struct Heard {
         let text: String
-        /// The audio's length.
         let seconds: Double
-        /// From the last buffer to the text.
         let finish: Duration
-        /// From the release (`--release-tail`) to the text.
         let sinceRelease: Duration?
-        /// The median lag of the live words, when the take showed any.
         let medianWordLag: Double?
     }
 
-    /// One file through `recognizer`, nil when it failed (the reason on standard error).
     private static func hear(
         file: URL, with recognizer: UnifiedRecognizer, locale: Locale, realtime: Bool,
         latency: UnifiedLatency?, updatesFile: URL? = nil
@@ -199,18 +176,15 @@ nonisolated enum Replay {
                 await recognizer.setLatency(latency)
             }
             await recognizer.setShowsTail(updatesFile != nil)
-            // `--streaming-only` leaves the whole-take pass out, to compare a take with and
-            // without it. A take starts only on loaded models: the first file waits for them,
-            // as a session has them.
+            // ADR 0013 D90
             if CommandLine.arguments.contains("--streaming-only") {
                 await recognizer.setWholeTake(false)
             }
-            // `--rolling` hears a long take whole as it goes, Dev's lab setting.
+            // ADR 0013 D91
             await recognizer.setRollingPass(CommandLine.arguments.contains("--rolling"))
             await recognizer.warmUp()
             let updates = try await recognizer.start(locale: locale, vocabulary: [])
-            // `--updates <file>`: every preview update as a JSON line, seconds since the first
-            // buffer with the committed words and the greyed tail, for tuning the early words.
+            // ADR 0013 D92
             let began = ContinuousClock.now
             let recording = Task {
                 var lines = ""
@@ -226,15 +200,13 @@ nonisolated enum Replay {
                 }
                 return lines
             }
-            // `--release-tail <ms>` lets the key go that long before the audio ends, as a take
-            // hears on past its release, and reports the wait from there; `--no-head-start`
-            // keeps the recognizer from being told, to compare.
+            // ADR 0013 D93
             let arguments = CommandLine.arguments
             let tail = arguments.firstIndex(of: "--release-tail")
                 .flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
             let releaseAt = tail.map { samples.count - Int($0 / 1000 * SpeechAudio.sampleRate) }
             var releasedAt: ContinuousClock.Instant?
-            // 20 ms buffers, as capture delivers them.
+            // ADR 0013 D94
             let chunk = Int(SpeechAudio.sampleRate / 50)
             var start = 0
             while start < samples.count {
@@ -260,12 +232,10 @@ nonisolated enum Replay {
                 await recognizer.feed(
                     CapturedBuffer(buffer: pcm, time: time, level: AudioLevel(measuring: pcm)))
                 start += chunk
-                // `--realtime` paces the buffers as a microphone does, so the finish measured
-                // is the one a person waits for after release.
+                // ADR 0013 D95
                 if realtime { try await Task.sleep(for: .milliseconds(20)) }
             }
-            // `--release-tail 0`: the key goes with the last buffer, as capture ends at the
-            // release when the voice settled before it.
+            // ADR 0013 D96
             if releaseAt != nil, releasedAt == nil {
                 releasedAt = .now
                 if !CommandLine.arguments.contains("--no-head-start") {
@@ -294,9 +264,7 @@ nonisolated enum Replay {
         }
     }
 
-    /// `--export-takes <folder>`: every take decrypted into `folder` as the Takes page's Export
-    /// writes them, for checking the engines on real speech without the window. Prints the
-    /// folder written.
+    // ADR 0013 D97
     @concurrent
     static func exportTakes(to folder: URL) async -> Int32 {
         do {
@@ -311,7 +279,6 @@ nonisolated enum Replay {
         }
     }
 
-    /// The file as a take's samples: mono Float32 at its rate, empty when the conversion failed.
     private static func samples(of file: URL) throws -> [Float] {
         let input = try AVAudioFile(forReading: file)
         var samples = TakeSamples(takeID: UUID())
@@ -319,9 +286,7 @@ nonisolated enum Replay {
         return samples.finish()
     }
 
-    /// Re-encodes the file to the history format with the recorder a live take uses, into
-    /// `scratch`, cuts its level into the 80 ms buckets a live take stores, and keeps its
-    /// samples. A failure part way removes the partial recording.
+    // ADR 0013 D98
     private static func transcode(
         _ file: URL, into scratch: URL, take id: UUID
     ) throws -> (RecordedAudio, [UInt8], [Float]) {
@@ -347,7 +312,6 @@ nonisolated enum Replay {
         return (RecordedAudio(url: url, duration: recorder.duration), levels, samples.finish())
     }
 
-    /// Reads the file a tenth of a second at a time, in its processing format.
     private static func forEachBuffer(
         of input: AVAudioFile, _ body: (AVAudioPCMBuffer) throws -> Void
     ) throws {

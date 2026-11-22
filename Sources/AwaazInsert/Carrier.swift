@@ -17,7 +17,7 @@ public protocol CarryEvents: AnyObject {
 @MainActor
 public final class GlobalCarryEvents: CarryEvents {
     private var monitor: Any?
-    /// Where the mouse went down, so a mouse-up far from it reads as a drag.
+    // ADR 0005 D62
     private var down: CGPoint?
 
     public init() {}
@@ -28,8 +28,7 @@ public final class GlobalCarryEvents: CarryEvents {
         onPaste: @escaping @MainActor () -> Void
     ) {
         stop()
-        // Looked up once per carry, as the paster does for its own Cmd-V: on Dvorak, Paste is
-        // Command with the key that types V, not the ANSI V (2026-11-12).
+        // ADR 0005 D63
         let pasteCode = Self.pasteKeyCode(in: KeyLayout.current())
         monitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .leftMouseUp, .keyDown]
@@ -62,7 +61,7 @@ public final class GlobalCarryEvents: CarryEvents {
         }
     }
 
-    /// How far the pointer may move between down and up for it to be a click, in points.
+    // ADR 0005 D64
     static let dragDistance: CGFloat = 4
 
     public func stop() {
@@ -70,13 +69,11 @@ public final class GlobalCarryEvents: CarryEvents {
         monitor = nil
     }
 
-    /// The keys a carry listens for.
     enum Key: Equatable {
         case escape
         case paste
     }
 
-    /// Escape, or Command with `pasteCode` and no other modifier; nil for every other key.
     nonisolated static func key(
         code: UInt16, flags: NSEvent.ModifierFlags, pasteCode: UInt16
     )
@@ -88,7 +85,7 @@ public final class GlobalCarryEvents: CarryEvents {
         return nil
     }
 
-    /// The key that pastes with Command in `layout`, found as the paster finds the key it posts.
+    // ADR 0005 D65
     nonisolated static func pasteKeyCode(in layout: KeyLayout?) -> UInt16 {
         UInt16(SystemKeyEvents.keyCode(for: .commandV, in: layout))
     }
@@ -124,15 +121,13 @@ public final class Carrier {
         (@MainActor (CGPoint, _ isCurrent: @escaping @MainActor () -> Bool) async -> Bool)?
     private var ended: (@MainActor (Ending) -> Void)?
     private var missed: (@MainActor () -> Void)?
-    /// The waits before each look at a click, from the click and then from the last look.
+    // ADR 0005 D66
     private var retries: [Duration] = []
-    /// The click waiting to be checked, the latest.
     private var pending: CGPoint?
-    /// Counts clicks, so a check can tell whether a newer click came while it waited.
+    // ADR 0005 D67
     private var clicks = 0
-    /// The loop checking clicks, while one runs.
     private var checking: Task<Void, Never>?
-    /// Counts carries, so a click's late attempt never lands a take carried after it.
+    // ADR 0005 D68
     private var generation = 0
 
     /// Whether a take is carried now.
@@ -190,7 +185,6 @@ public final class Carrier {
         startDeadline()
     }
 
-    /// Checks the pending clicks of carry `current` until none is left or one lands.
     private func check(_ current: Int) async {
         defer { if generation == current { checking = nil } }
         while generation == current, let point = pending {

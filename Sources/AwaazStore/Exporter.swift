@@ -6,8 +6,6 @@ import os
 /// for Export All the dictionary and the fixes it learned from. The sanctioned way history
 /// leaves the app.
 public struct Exporter: Sendable {
-    /// What `fixes.json` holds: every replacement with where it came from and how it has fared,
-    /// the fixes not yet enough to learn from, and what the fixes to the exported takes did.
     struct Fixes: Codable, Equatable {
         var replacements: [ReplacementRecord]
         var pending: [PendingFix]
@@ -60,13 +58,11 @@ public struct Exporter: Sendable {
         return target
     }
 
-    /// `<yyyy-MM-dd>-awaaz-export` for the local calendar day of `date`.
     static func folderName(for date: Date) -> String {
         let day = date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
         return "\(day)-awaaz-export"
     }
 
-    /// Pretty, sorted JSON with dates as ISO 8601 including milliseconds.
     static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -77,7 +73,6 @@ public struct Exporter: Sendable {
         return encoder
     }
 
-    /// Reads what `encoder` wrote.
     static var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in

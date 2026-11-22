@@ -4,22 +4,17 @@ import AwaazSpeech
 import Foundation
 import os
 
-/// One take's audio, off the main actor: feeds every captured buffer to the recognizer, keeps
-/// the take's 16 kHz mono samples in memory, records the 16 kHz m4a for
-/// history when asked, and cuts the level into 80 ms buckets for the trace.
+// ADR 0001 D1
 nonisolated struct AudioPump {
     let takeID: UUID
     let recognizer: any SpeechRecognizing
-    /// Where the m4a goes, or nil when the take keeps no audio.
     let audioURL: URL?
-    /// When the hotkey went down, to log how long the microphone took to deliver real audio.
+    // ADR 0001 D2
     let pressedAt: ContinuousClock.Instant
-    /// Receives the RMS of every 80 ms bucket as it completes, oldest first.
+    // ADR 0001 D3
     let levels: @MainActor @Sendable ([Float]) -> Void
 
-    /// Consumes the stream until capture stops and returns the take's samples and the
-    /// recording, if there is one. The first buffer waits for `ready`, the live recognizer's
-    /// start, so it hears the take from its first word; the stream holds what comes meanwhile.
+    // ADR 0001 D4
     @concurrent
     func run(
         _ stream: AsyncStream<CapturedBuffer>, after ready: Task<Void, Never>? = nil
@@ -33,7 +28,7 @@ nonisolated struct AudioPump {
         var bucketer = LevelBucketer(duration: Brand.Timing.meterBucket.seconds)
         var heardAudio = false
         for await captured in stream {
-            // A microphone waking up delivers exact zeros before real audio.
+            // ADR 0003 D5
             if !heardAudio, captured.level.peak > 0 {
                 heardAudio = true
                 Logger.app.notice(

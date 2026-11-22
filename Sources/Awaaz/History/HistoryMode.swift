@@ -1,10 +1,8 @@
-/// How a take was produced; the badge on a history row shows raw and rewrite.
 enum HistoryMode: Equatable {
     case dictate
     case raw
     case rewrite
 
-    /// The badge text, or nil for a plain dictation.
     var badge: String? {
         switch self {
         case .dictate: nil
@@ -13,7 +11,6 @@ enum HistoryMode: Equatable {
         }
     }
 
-    /// The badge symbol from Brand.Symbol, or nil for a plain dictation.
     var symbol: String? {
         switch self {
         case .dictate: nil

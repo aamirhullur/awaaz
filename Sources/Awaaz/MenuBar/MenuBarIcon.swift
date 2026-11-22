@@ -2,15 +2,14 @@ import AppKit
 import Foundation
 import os
 
-/// The template images the menu bar shows for idle, listening, writing and paused, from the
-/// resource bundle. Loaded once; macOS tints them for the light, dark and tinted menu bar appearances.
+// ADR 0010 D54
 enum MenuBarIcon {
     static let idle = template(named: Brand.Symbol.menuBarIdle)
     static let listening = template(named: Brand.Symbol.menuBarListening)
     static let writing = template(named: Brand.Symbol.menuBarWriting)
     static let paused = template(named: Brand.Symbol.menuBarPaused)
 
-    /// Builds one image from the 1x and 2x PNGs so the menu bar picks the right scale.
+    // ADR 0010 D55
     private static func template(named name: String) -> NSImage {
         let size = NSSize(width: Brand.MenuBar.iconSize, height: Brand.MenuBar.iconSize)
         let image = NSImage(size: size)

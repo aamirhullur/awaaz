@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Installs a launchd agent that runs script/crashes.sh --new every morning at 9: a crash cause
-# not seen before posts a notification, so a crash that comes back is noticed the day it does.
-# Run again after moving the checkout. `--remove` uninstalls it.
+# ADR 0012 D60
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

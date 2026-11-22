@@ -2,11 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-/// A keyboard layout's Unicode key data, asked which virtual key types a character. Apps read a
-/// synthesized Cmd+key through the current layout, so on Dvorak Cmd+V is key code 47, not the
-/// ANSI V position, 9. The key is looked up with Command held: layouts such as Dvorak - QWERTY
-/// Command and the non-Latin ones (Russian, Greek, Hebrew) type a different letter with Command,
-/// and that letter is the one the shortcut matches.
+// ADR 0005 D118
 struct KeyLayout: Sendable {
     let data: Data
     let keyboardType: UInt32
@@ -16,8 +12,7 @@ struct KeyLayout: Sendable {
         self.keyboardType = keyboardType
     }
 
-    /// The key code that types `character` with Command held, else with no modifiers; nil when
-    /// no key of the 128 does. `preferred` wins when it types it too, the lowest code otherwise.
+    // ADR 0005 D119
     func keyCode(
         typing character: Character, preferring preferred: CGKeyCode? = nil
     )
@@ -37,7 +32,7 @@ struct KeyLayout: Sendable {
         return nil
     }
 
-    /// What the key types with the given Carbon modifiers (cmdKey and the like), dead keys off.
+    // ADR 0005 D120
     func character(at keyCode: CGKeyCode, modifiers: UInt32) -> String? {
         data.withUnsafeBytes { raw -> String? in
             guard let base = raw.baseAddress else { return nil }
@@ -56,17 +51,14 @@ struct KeyLayout: Sendable {
 }
 
 extension KeyLayout {
-    /// The layout keys are typed through now. An input method (Japanese, Chinese) has no key
-    /// data of its own, so it falls back to the ASCII capable layout it types Latin with.
-    /// Reads the input source state, so main thread only; about 0.03 ms with a full scan.
+    // ADR 0005 D121
     @MainActor static func current() -> KeyLayout? {
         layout(of: TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue())
             ?? layout(
                 of: TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue())
     }
 
-    /// An installed layout by input source id, such as com.apple.keylayout.Dvorak, without
-    /// selecting it.
+    // ADR 0005 D122
     @MainActor static func named(_ id: String) -> KeyLayout? {
         let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
         let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue()

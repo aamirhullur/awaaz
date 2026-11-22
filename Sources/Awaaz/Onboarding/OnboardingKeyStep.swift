@@ -1,8 +1,6 @@
 import AwaazCore
 import SwiftUI
 
-/// Step 3: the key, drawn large, the link that records another, and the Globe key row while the
-/// key uses Fn. A new key fades the glyphs, the copy and the Globe card in place.
 struct OnboardingKeyStep: View {
     let model: OnboardingModel
 
@@ -52,7 +50,6 @@ struct OnboardingKeyStep: View {
                 }
             }
         }
-        // The card and the hint fade in and out where they stand as the setting changes.
         .animation(Brand.Motion.fade, value: grants.isGlobeKeyDone)
         .animation(Brand.Motion.fade, value: hotkey)
         .onDisappear { model.recorder.stop() }

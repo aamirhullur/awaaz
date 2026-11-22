@@ -2,11 +2,7 @@ import AwaazParakeet
 import Foundation
 import os
 
-/// `--prewarm`: loads the English models as a launch does and quits, so the Neural Engine
-/// compiles a new model before the app opens rather than on the first takes after it. The
-/// build scripts run it from the installed bundle (script/run.sh, script/release.sh); the same
-/// bundle id means the same settled model folder and the same compile cache the app reads.
-/// Prints how long each load took; exit 0 when the streaming models are ready.
+// ADR 0014 D14
 nonisolated enum Prewarm {
     static func run(latency: UnifiedLatency) async -> Int32 {
         guard let unified = EnglishModels.recognizer else {

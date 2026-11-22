@@ -1,27 +1,21 @@
 import Darwin
 
-/// How the app ended, read from its wait status.
 enum Ending: Equatable, Sendable, CustomStringConvertible {
-    /// It called exit with this status: 0 for a Quit, a logout, a restart or a shutdown.
+    // ADR 0010 D77
     case exited(Int32)
-    /// A signal ended it: a crash (SIGSEGV, SIGBUS, SIGILL, SIGTRAP from a Swift trap, SIGABRT
-    /// from an uncaught exception), a kill, or a request to stop.
+    // ADR 0010 D78
     case signaled(Int32)
 
-    /// The signals a person or a script sends to stop the app: SIGTERM is what script/run.sh and
-    /// script/release.sh send with pkill before they open a new build, and what launchd sends at
-    /// logout; SIGINT and SIGHUP come from a terminal.
+    // ADR 0012 D31
     static let stopSignals: Set<Int32> = [SIGTERM, SIGINT, SIGHUP]
 
-    /// The ending a wait status describes, decoded as the <sys/wait.h> macros do, which Swift
-    /// does not import.
+    // ADR 0012 D32
     init(waitStatus status: Int32) {
         let signal = status & 0x7f
         self = signal == 0 ? .exited((status >> 8) & 0xff) : .signaled(signal)
     }
 
-    /// Whether it ended on purpose: a clean exit, or a signal sent to stop it. Anything else, a
-    /// SIGKILL from the kernel short of memory included, is a crash.
+    // ADR 0012 D33
     var isIntentional: Bool {
         switch self {
         case .exited(let status): status == 0
@@ -29,7 +23,6 @@ enum Ending: Equatable, Sendable, CustomStringConvertible {
         }
     }
 
-    /// For the log: exit status 1, signal 11 (SIGSEGV).
     var description: String {
         switch self {
         case .exited(let status): "exit status \(status)"

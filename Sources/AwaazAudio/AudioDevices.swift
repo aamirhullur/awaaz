@@ -83,7 +83,7 @@ public struct AudioDevices: Sendable {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let queue = DispatchQueue(label: "com.razah.awaaz.audio.devices")
             let system = AudioObjectID(kAudioObjectSystemObject)
-            // Typed as a block so the same object is handed to add and remove.
+            // ADR 0003 D20
             let listener:
                 @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) ->
                     Void = { _, _ in
@@ -149,7 +149,6 @@ public struct AudioDevices: Sendable {
         return id
     }
 
-    /// The transport type the HAL reports for `device`, folded into the kinds the app names.
     static func transport(of device: AudioDeviceID) -> AudioDevice.Transport {
         var address = address(kAudioDevicePropertyTransportType)
         var value: UInt32 = 0
@@ -192,7 +191,7 @@ public struct AudioDevices: Sendable {
         else {
             return nil
         }
-        // The HAL hands back a +1 reference, so take it retained.
+        // ADR 0003 D21
         return value.takeRetainedValue() as String
     }
 }

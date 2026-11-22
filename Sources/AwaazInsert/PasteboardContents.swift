@@ -17,11 +17,7 @@ public struct PasteboardContents: Sendable, Equatable {
         self.items = items
     }
 
-    /// What goes back on the pasteboard after a paste. Nothing when an item is concealed: put
-    /// back as a new change, a password manager's secret would outlive its auto-clear. A take
-    /// awaaz copied is concealed too, but it is no one's secret: the next take's paste wiped it
-    /// before anyone pressed Cmd+V (2026-11-02). Otherwise everything as it was, images and rich
-    /// text included, transient markers and all.
+    // ADR 0005 D141
     var restorable: PasteboardContents {
         items.contains(where: { $0[Self.concealedType] != nil && $0[Self.takeType] == nil })
             ? PasteboardContents(items: []) : self

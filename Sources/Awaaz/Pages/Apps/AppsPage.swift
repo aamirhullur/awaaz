@@ -1,20 +1,15 @@
 import AwaazCore
 import SwiftUI
 
-/// The Apps page of the window: the profiles on the left, each with its app's icon and level,
-/// Everything else last; the selected one's level, sample take and settings on the right. Add an
-/// app in the page header gives an app a profile of its own.
 struct AppsPage: View {
     @Environment(AppState.self) private var appState
     @State private var selection: String?
     @State private var addingApp = false
-    /// The profile the delete confirmation names; kept while the sheet leaves, so its title
-    /// does not change on the way out.
+    // ADR 0011 D196
     @State private var deleting: AppProfile?
     @State private var confirmingDelete = false
 
-    /// The page on the profile `selection` names; `deleting`, for the offscreen UI tests,
-    /// starts it asking whether to delete that profile.
+    // ADR 0013 D69
     init(selection: String? = nil, deleting: AppProfile? = nil) {
         _selection = State(initialValue: selection)
         _deleting = State(initialValue: deleting)
@@ -67,7 +62,6 @@ struct AppsPage: View {
         }
     }
 
-    /// Selects the profile a take's profile chip asked for, once, and clears the request.
     private func openRequestedProfile() {
         guard let id = appState.appsProfileID else { return }
         appState.appsProfileID = nil
@@ -136,14 +130,11 @@ struct AppsPage: View {
         }
     }
 
-    /// Selects the profile of the app the chooser picked: a new one named after it, or the one
-    /// that already lists it.
     private func addApp(bundleID: String, name: String) {
         guard let id = model.add(app: bundleID, name: name) else { return }
         selection = id
     }
 
-    /// What the chooser reads beside an app a profile already lists: In Terminal.
     private var profileOwners: [String: String] {
         var owners: [String: String] = [:]
         for profile in model.profiles where profile.id != AppProfile.default.id {
@@ -154,14 +145,12 @@ struct AppsPage: View {
         return owners
     }
 
-    /// Asks before deleting a profile the person added; the built-in ones have nothing to ask.
     private func confirmDelete(_ profile: AppProfile) {
         guard ProfilesModel.canDelete(id: profile.id) else { return }
         deleting = profile
         confirmingDelete = true
     }
 
-    /// What deleting a profile asks first: its name, and where its apps go.
     static func deleteConfirmation(for profile: AppProfile) -> AwaazConfirmation {
         let name =
             profile.name.lowercased().hasSuffix("profile")
@@ -178,7 +167,6 @@ struct AppsPage: View {
             confirmTitle: "Delete", identifier: "apps.profile.delete.sheet")
     }
 
-    /// Deletes a profile the person added and selects the neighbour that took its place.
     private func delete(id: String) {
         guard ProfilesModel.canDelete(id: id) else { return }
         let index = model.profiles.firstIndex { $0.id == id }

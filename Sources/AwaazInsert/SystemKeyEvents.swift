@@ -23,14 +23,11 @@ public struct SystemKeyEvents: KeyEventPosting {
         up.post(tap: .cghidEventTap)
     }
 
-    /// The key to post: the one typing the stroke's letter in `layout`, else its own key code.
     static func keyCode(for stroke: KeyStroke, in layout: KeyLayout?) -> CGKeyCode {
         guard let character = stroke.character, let layout else { return stroke.keyCode }
         return layout.keyCode(typing: character, preferring: stroke.keyCode) ?? stroke.keyCode
     }
 
-    /// The current layout when the stroke has a letter to find. The input source state is read
-    /// on the main thread only, where pastes run; elsewhere the stroke keeps its key code.
     private static func currentLayout(for stroke: KeyStroke) -> KeyLayout? {
         guard stroke.character != nil, Thread.isMainThread else { return nil }
         return MainActor.assumeIsolated { KeyLayout.current() }

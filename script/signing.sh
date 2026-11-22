@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by the other scripts. Resolves the Apple Development identity and the team it belongs
-# to. The team id is the certificate's OU; the bracketed id in the certificate name is not it.
-# Override with AWAAZ_SIGN_IDENTITY when more than one identity is installed.
+# ADR 0014 D82
 
 SIGN_IDENTITY="${AWAAZ_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then

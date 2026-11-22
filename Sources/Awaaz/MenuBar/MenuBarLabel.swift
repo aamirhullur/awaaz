@@ -1,9 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The menu bar icon for the app's state. It is the one view alive from launch, so it also opens
-/// the window when `--open takes` asked for it, and whenever something that cannot open a scene
-/// itself, the first launch window's Open Takes, asks through `AppState.windowRequest`.
+// ADR 0010 D56
 struct MenuBarLabel: View {
     let appState: AppState
     @Environment(\.openWindow) private var openWindow
@@ -11,8 +9,7 @@ struct MenuBarLabel: View {
     var body: some View {
         MenuBarStatusIcon(status: appState.status)
             .task {
-                // The one view alive from launch hands the app a way to open the window from
-                // code that has no scene environment, such as the first launch window.
+                // ADR 0010 D57
                 appState.openMainWindow = { open(WindowID.main) }
                 WindowFront.openWindow = openWindow
                 guard AppState.opensWindowAtLaunch else { return }

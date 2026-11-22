@@ -69,13 +69,12 @@ public enum RollingPass {
         static let punctuation: Set<Character> = [".", ",", "!", "?", ";", ":"]
     }
 
-    /// A word of a window: its tokens' text with the punctuation after it, when it was
-    /// emitted, and its letters alone for finding it again in another window.
+    // ADR 0002 D34
     struct Word {
         var text: String
         let start: Double
         var end: Double
-        /// False for the pieces before a window's first word start: no word of their own.
+        // ADR 0002 D35
         var isWord = true
         var key: String { isWord ? Self.key(of: text) : "" }
 
@@ -83,7 +82,6 @@ public enum RollingPass {
             text.lowercased().filter(\.isLetter)
         }
 
-        /// The punctuation the word carries, "" when none.
         var punctuation: String {
             String(text.reversed().prefix { Token.punctuation.contains($0) }.reversed())
         }
@@ -133,7 +131,6 @@ public enum RollingPass {
         let words = words(of: tokens)
         let first: Int
         if commit.text.isEmpty, commit.tail.isEmpty {
-            // Nothing committed: every word is new, one that starts the take included.
             first = 0
         } else if let matched = match(commit, in: words) {
             first = matched + 1
@@ -195,7 +192,6 @@ public enum RollingPass {
     private static func cutWords(
         _ all: [Word], kept: Kept, ending end: Double, after commit: Commit, latest: Bool
     ) -> Commit? {
-        // The kept words are the last `kept.keys.count` real words of the window.
         let real = all.indices.filter { !all[$0].key.isEmpty }
         let keptIndices = real.suffix(kept.keys.count)
         guard keptIndices.count >= 2 else { return nil }
@@ -262,8 +258,7 @@ public enum RollingPass {
                 next = forcedCut(tokens, ending: endSeconds, after: commit)
             }
             commit = next
-            // A window that committed nothing past its own context carries only its last
-            // stretch, where any word it left uncommitted is.
+            // ADR 0002 D36
             let resume =
                 commit.boundary - context > startSeconds
                 ? commit.boundary - context : endSeconds - context

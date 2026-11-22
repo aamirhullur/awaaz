@@ -13,7 +13,7 @@ public enum SpeechAssetStatus: Sendable, Equatable {
         case .supported: self = .notInstalled
         case .downloading: self = .downloading
         case .installed: self = .installed
-        // A status this build does not know is treated as something an install can fix.
+        // ADR 0002 D107
         @unknown default: self = .notInstalled
         }
     }

@@ -1,12 +1,8 @@
 import SwiftUI
 
-/// Learned on its own: the words awaaz learned from today's fixes, each a small card with what
-/// it heard struck through in the voice color and what it writes now in the writing color, where
-/// the fix was made, and Undo, which removes the word and keeps it from being learned again.
 struct TodayLearnedList: View {
     let words: [TodaySummary.LearnedWord]
     let openDictionary: () -> Void
-    /// Undo on a word.
     let undo: (TodaySummary.LearnedWord) -> Void
 
     var body: some View {
@@ -67,7 +63,6 @@ struct TodayLearnedList: View {
         }
     }
 
-    /// One side of the pair in its color on a faint wash of it, the heard side struck through.
     private func side(_ text: String, color: Color, struck: Bool) -> some View {
         Text(text)
             .strikethrough(struck, color: color)

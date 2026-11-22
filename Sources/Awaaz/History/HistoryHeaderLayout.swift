@@ -1,16 +1,9 @@
 import SwiftUI
 
-/// The Takes header's row, over three views in this order: the day, the filter and the search.
-/// With room, one row, the day leading and the filter and the search trailing, bottoms aligned,
-/// the search at its full width; with less, the search at its narrow width; with less still,
-/// the day over a second row of the filter and the search filling the rest. The day and the
-/// filter are never squeezed.
+// ADR 0011 D135
 struct HistoryHeaderLayout: Layout {
-    /// Between the filter and the search, a page header's gap between its actions.
     private static let gap = Brand.Spacing.sm
-    /// The least room between the day and the filter in one row.
     private static let dayGap = Brand.Spacing.lg
-    /// Between the day and the row under it.
     private static let rowGap = Brand.Spacing.md
     private static let fullSearch = Brand.Journal.searchWidth
     private static let narrowSearch = Brand.Journal.searchNarrowWidth
@@ -32,8 +25,6 @@ struct HistoryHeaderLayout: Layout {
         }
     }
 
-    /// The header's size and its views' frames in it, for the width on offer; without one, the
-    /// one row at its full width.
     private func arrangement(
         for width: CGFloat?, _ subviews: Subviews
     ) -> (size: CGSize, frames: [CGRect]) {

@@ -2,8 +2,6 @@ import AppKit
 import AwaazCore
 import SwiftUI
 
-/// General's Smart landing card: where a take goes when no text field is focused at release,
-/// one switch per landing step, then the boxes learned per app with Forget.
 struct LandingSettings: View {
     @Environment(AppState.self) private var appState
 
@@ -48,7 +46,6 @@ struct LandingSettings: View {
         }
     }
 
-    /// One app's box, or one site's in a browser; `key` is what it is remembered under.
     private func row(key: String, name: String, box: BoxMemory.Box) -> some View {
         let bundleID = BoxesModel.bundleID(ofKey: key)
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
@@ -77,7 +74,6 @@ struct LandingSettings: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The box in a line: its name as the app shows it, and how many takes went in.
     static func describe(_ box: BoxMemory.Box) -> String {
         let name = box.print.placeholder ?? box.print.label ?? "Text box"
         let pastes = box.pastes == 1 ? "1 paste" : "\(box.pastes) pastes"

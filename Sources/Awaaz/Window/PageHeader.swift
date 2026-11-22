@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// The header every page of the window opens with, in the page rather than the toolbar, as the
-/// Takes page draws its own: the title, an optional line under it, and the page's own actions
-/// at the trailing end, aligned to the title block's bottom. The toolbar keeps only what acts on
-/// a selection or searches the page.
 struct PageHeader<Title: View, Actions: View>: View {
     let subtitle: Text?
     let title: Title
@@ -46,14 +42,12 @@ struct PageHeader<Title: View, Actions: View>: View {
 }
 
 extension PageHeader where Actions == EmptyView {
-    /// A header with no actions.
     init(subtitle: Text? = nil, @ViewBuilder title: () -> Title) {
         self.init(subtitle: subtitle, title: title) { EmptyView() }
     }
 }
 
 extension PageHeader where Title == Text {
-    /// A header whose title is plain text.
     init(
         _ title: String, subtitle: Text? = nil,
         @ViewBuilder actions: () -> Actions
@@ -63,7 +57,6 @@ extension PageHeader where Title == Text {
 }
 
 extension PageHeader where Title == Text, Actions == EmptyView {
-    /// A header whose title is plain text, with no actions.
     init(_ title: String, subtitle: Text? = nil) {
         self.init(subtitle: subtitle, title: { Text(title) }) { EmptyView() }
     }

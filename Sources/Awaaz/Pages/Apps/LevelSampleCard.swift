@@ -1,11 +1,7 @@
 import SwiftUI
 
-/// The sample take at the chosen level: what awaaz dropped struck through in amber, the voice,
-/// and what it wrote in blue, the writing; or with the changes hidden, just what lands. A legend
-/// under the card says which colour is which.
 struct LevelSampleCard: View {
     let changes: WordChanges
-    /// Where the take lands, for the caption with the changes hidden.
     let destination: String
     @Binding var showsChanges: Bool
 
@@ -33,9 +29,7 @@ struct LevelSampleCard: View {
                     .foregroundStyle(Brand.Color.textPrimary)
                     .lineSpacing(Brand.Window.sampleLineSpacing)
                     .textSelection(.enabled)
-                    // One element with its own label: a selectable text that is also relabelled
-                    // sends SwiftUI's label lookup round in circles until the stack overflows,
-                    // so Accessibility reading the sample crashed the app.
+                    // ADR 0011 D197
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(showsChanges ? spokenChanges : changes.resultText)
                     .accessibilityIdentifier("apps.sample")
@@ -52,8 +46,7 @@ struct LevelSampleCard: View {
                 RoundedRectangle(cornerRadius: Brand.Radius.md, style: .continuous)
                     .strokeBorder(Brand.Color.separator, lineWidth: Brand.Panel.edgeWidth)
             }
-            // Side by side where both fit on one line; one under the other in a narrow
-            // window, instead of each squeezed a word or two to a line.
+            // ADR 0011 D198
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Brand.Spacing.lg) {
                     legends
@@ -67,7 +60,6 @@ struct LevelSampleCard: View {
         }
     }
 
-    /// The runs with their changes marked, or only the kept and added runs, plain.
     private var text: AttributedString {
         var text = AttributedString()
         let segments = showsChanges ? changes.segments : changes.result
@@ -82,7 +74,6 @@ struct LevelSampleCard: View {
         return text
     }
 
-    /// The changes as VoiceOver reads them, each dropped or written run named as such.
     private var spokenChanges: String {
         changes.segments.map { segment in
             switch segment.kind {
@@ -109,8 +100,6 @@ struct LevelSampleCard: View {
         .foregroundStyle(Brand.Color.textTertiary)
     }
 
-    /// A run in its change's colour: amber struck through for what was dropped, blue for what was
-    /// written, each on a faint tint of its colour; a kept run as it is.
     private static func styled(
         _ text: String, as kind: WordChanges.Segment.Kind
     ) -> AttributedString {

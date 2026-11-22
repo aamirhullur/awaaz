@@ -1,21 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// Add an app, as a sheet: a search field over the apps open now and the rest installed on this
-/// Mac, each with its icon, name and bundle id, in a card. A click selects, a double click or
-/// Return adds; the arrow keys move the selection from the search field. Choose Other... opens
-/// the file panel for an app outside the usual folders. An app `marked` lists reads so at its
-/// end, and one in `excluded` cannot be picked again.
 struct AppChooserSheet: View {
     let title: String
     let message: String
-    /// Apps that cannot be added again, such as the ones the profile lists; they read Added.
     var excluded: Set<String> = []
-    /// What a row reads at its end for an app that already has a place, such as Has a profile.
     var marked: [String: String] = [:]
-    /// The identifier prefix, such as `apps.addApp`.
     let identifier: String
-    /// The apps to offer, read from this Mac unless the offscreen UI tests hand in their own.
+    // ADR 0013 D68
     var catalog: AppCatalog.Source = .system
     let choose: (_ bundleID: String, _ name: String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -184,7 +176,6 @@ struct AppChooserSheet: View {
         sections.all.first { $0.id == selection && !excluded.contains($0.bundleID) }
     }
 
-    /// Moves the selection through the apps that can be picked.
     private func move(by offset: Int) {
         let pickable = sections.all.filter { !excluded.contains($0.bundleID) }
         guard !pickable.isEmpty else { return }
@@ -201,7 +192,6 @@ struct AppChooserSheet: View {
         choose(entry.bundleID, entry.name)
     }
 
-    /// The file panel, for an app outside the usual folders.
     private func chooseOther() {
         guard let app = AppPicker.pick(), !excluded.contains(app.bundleID) else { return }
         dismiss()
@@ -209,7 +199,6 @@ struct AppChooserSheet: View {
     }
 }
 
-/// An app's icon at the chooser's size, read from its bundle when it is known, else by id.
 private struct AppIconImage: View {
     let bundleID: String
     let url: URL?

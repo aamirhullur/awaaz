@@ -2,23 +2,12 @@ import AwaazCore
 import AwaazStore
 import SwiftUI
 
-/// The Dictionary page of the window: at the top, where this build learns from fixes, the strip
-/// saying what learning has learned with an Undo for the newest word, or how a word is learned
-/// before then; under it the tabs, each a list in a card. `DictionaryHeader` counts the words
-/// and carries the filter, the sort, the search and Add a word, which opens
-/// `DictionaryWordSheet`, as editing a row does. All and Learned show Replacements, with the
-/// words that only need to be known and the rules learned from fixes; Snippets and Never learn
-/// their own. The health line under Replacements counts what else learning has done, beside the
-/// clean slate. What the page lists is worked out and kept by `VocabularyModel`, which holds
-/// the tab, the search, the filter and the sort.
+// ADR 0011 D210
 struct DictionaryPage: View {
     @Environment(AppState.self) private var appState
-    /// The Add or Edit sheet in front, if any.
     @State private var wordSheet: DictionaryWordSheet.Request?
-    /// Why the last edit was refused, until the next one saves.
     @State private var refusal: String?
     @State private var confirmingRemoveAllLearned = false
-    /// Whether the tabs leave Remove All Learned Words... less than its full width.
     @State private var removeAllIsShort = false
 
     var body: some View {
@@ -39,15 +28,13 @@ struct DictionaryPage: View {
                 rows: request.kind == .snippet ? model.snippetRows : model.replacementRows,
                 save: apply)
         }
-        // Learning saves rules while the page is closed; their counts are read again on the way
-        // in, with the sort picked last.
+        // ADR 0009 D56
         .onAppear {
             model.sort = .load(from: appState.defaults)
             model.reload()
         }
     }
 
-    /// The learning strip, the tabs and the table in front.
     private var sections: some View {
         VStack(alignment: .leading, spacing: Brand.Window.cardGap) {
             DictionaryLearnStrip(summary: model.learnSummary) { latest in
@@ -77,8 +64,6 @@ struct DictionaryPage: View {
         }
     }
 
-    /// The table in front: Replacements on All and Learned, with the health line and how rows
-    /// get there under it, or Snippets, or Never learn.
     @ViewBuilder private var tabContent: some View {
         switch model.tab {
         case .all, .learned:
@@ -126,8 +111,7 @@ struct DictionaryPage: View {
         }
     }
 
-    /// Opens Add a word, or Add a snippet on Snippets; on Learned it turns to All first, and
-    /// the filter to All kinds, so the new row stays in view once saved.
+    // ADR 0011 D211
     private func add() {
         if model.tab == .learned {
             model.tab = .all
@@ -136,12 +120,9 @@ struct DictionaryPage: View {
         wordSheet = .init(kind: model.tab == .snippets ? .snippet : .replacement, row: nil)
     }
 
-    /// Removes every learned rule after a confirmation: a clean slate, so none goes on Never
-    /// learn and the same fixes can teach them again; rules typed by hand stay.
+    // ADR 0009 D57
     private var removeAllLearnedButton: some View {
-        // The short title where the full one does not fit beside the tabs, as in a narrow
-        // window; VoiceOver and the help read the full one either way. Chosen by the tabs'
-        // width rather than a `ViewThatFits`, since the list scrolls past it.
+        // ADR 0011 D212
         Button(removeAllIsShort ? "Remove All..." : "Remove All Learned Words...") {
             confirmingRemoveAllLearned = true
         }
@@ -160,8 +141,6 @@ struct DictionaryPage: View {
         }
     }
 
-    /// The Replacements list while it has no rows: what found none, the search or the filter,
-    /// and before either, on Learned, how a word is learned.
     private var emptyTitle: String {
         if model.isSearching || model.filter != .all { return "No matches" }
         return model.tab == .learned ? "Nothing learned yet" : "No words yet"
@@ -175,7 +154,6 @@ struct DictionaryPage: View {
             : "Add a name or a product awaaz should spell your way."
     }
 
-    /// What Remove All Learned Words... asks first, with `learnedCount` learned rules.
     static func removeAllLearnedConfirmation(learnedCount: Int) -> AwaazConfirmation {
         let rules =
             learnedCount == 1
@@ -188,8 +166,6 @@ struct DictionaryPage: View {
             confirmTitle: "Remove All", identifier: "dictionary.removeAllLearned.sheet")
     }
 
-    /// Under Replacements: what Remove does to a learned row once there is one, and how a row
-    /// is added from a take before then.
     private var replacementsFootnote: String {
         model.learnedCount > 0
             ? "Remove a learned row and its pair goes on Never learn."
@@ -200,7 +176,6 @@ struct DictionaryPage: View {
         appState.vocabulary
     }
 
-    /// Saves an edit; a saved edit clears the last refusal.
     private func apply(_ edits: [DictionaryRows.Edit]) {
         refusal = nil
         model.apply(edits)

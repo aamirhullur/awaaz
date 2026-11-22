@@ -1,15 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The live words, one text laid out once at the card's width with plain wrapping, drawn word by
-/// word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its
-/// bottom in view and the oldest lines scroll out of the top.
+// ADR 0011 D281
 struct PreviewTextBlock: View {
     let text: PreviewText
     let isRunning: Bool
-    /// The block's shown height; it follows the natural height with panelGrow.
     let height: CGFloat
-    /// Reports the text's natural height whenever it changes.
     let onNaturalHeight: (CGFloat) -> Void
     @Environment(\.self) private var environment
     @Environment(\.colorSchemeContrast) private var contrast
@@ -50,7 +46,6 @@ struct PreviewTextBlock: View {
             settleIn: reduceMotion ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn)
     }
 
-    /// One text, each word's run tagged with its index for the renderer.
     private static func composed(_ words: [PreviewText.Word]) -> Text {
         words.enumerated().reduce(Text(verbatim: "")) { text, item in
             let word = Text(verbatim: item.element.text)
@@ -59,13 +54,12 @@ struct PreviewTextBlock: View {
         }
     }
 
-    /// The extra spacing that lifts the system line height to the 20 pt leading.
+    // ADR 0011 D282
     private static let lineSpacing: CGFloat = {
         let font = NSFont.systemFont(ofSize: Brand.Font.Size.previewText)
         let natural = font.ascender - font.descender + font.leading
         return max(0, Brand.Font.Leading.previewText - natural)
     }()
 
-    /// Five lines of 20 pt.
     static let maxHeight = CGFloat(Brand.Panel.maxVisibleLines) * Brand.Font.Leading.previewText
 }

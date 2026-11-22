@@ -65,8 +65,7 @@ extension TakeStore {
         }
     }
 
-    /// Saves a learned rule as `learnReplacement` does, without counting it toward the health
-    /// line, so an import is not counted as learning.
+    // ADR 0007 D58
     static func learn(
         _ replacement: Replacement, appBundleID: String?, appName: String?, takeID: UUID?,
         at date: Date, _ db: Database
@@ -151,8 +150,7 @@ extension TakeStore {
         }
     }
 
-    /// Counts one undo of a learned pair; the second undo of the same change, in this phrase or
-    /// another, adds the pair to never learn, and says so.
+    // ADR 0007 D59
     private static func countUndo(
         heard: String, written: String, at date: Date, _ db: Database
     ) throws -> Bool {
@@ -198,8 +196,7 @@ extension TakeStore {
         try queue.write { db in
             let learned = try String.fetchAll(
                 db, sql: "SELECT spoken FROM replacements WHERE origin = 'learned'")
-            // Every undo of what each one heard: a rule that was undone back to the spelling it
-            // replaced keeps its undo under the spelling that went.
+            // ADR 0007 D60
             for spoken in learned {
                 try db.execute(
                     sql: "DELETE FROM learn_undos WHERE heard = ?",
@@ -219,8 +216,6 @@ extension TakeStore {
         }
     }
 
-    // MARK: Never learn
-
     /// The pairs never to learn, sorted.
     public func neverLearnPairs() throws -> [NeverLearnPair] {
         try queue.read { db in try Self.neverLearnPairs(db) }
@@ -237,8 +232,7 @@ extension TakeStore {
         try queue.write { db in try Self.deleteNeverLearn(heard: heard, written: written, db) }
     }
 
-    /// Lets a pair be learned again with its undos forgotten, so every way out of never learn
-    /// starts the pair from no undos.
+    // ADR 0007 D61
     static func deleteNeverLearn(heard: String, written: String, _ db: Database) throws {
         try db.execute(
             sql: "DELETE FROM never_learn WHERE heard = ? AND written = ?",
@@ -246,9 +240,7 @@ extension TakeStore {
         try forgetUndos(heard: heard, written: written, db)
     }
 
-    /// Forgets every undo of the change from `heard` to `written`, in any phrase, as `countUndo`
-    /// sums them: a pair let back in starts from no undos, or its next single undo would be
-    /// counted as the third and put it straight back on never learn.
+    // ADR 0007 D62
     private static func forgetUndos(heard: String, written: String, _ db: Database) throws {
         for row in try undoRows(of: NeverLearnPair(heard: heard, written: written), db) {
             try db.execute(
@@ -257,16 +249,11 @@ extension TakeStore {
         }
     }
 
-    /// The undo counts of `pair`'s change in any phrase, which `countUndo` sums and
-    /// `forgetUndos` deletes. Never learn matches the change alone, so undos count by it too:
-    /// "squash march" to "squash merge" undone once and "please march" to "please merge" once
-    /// is the same change undone twice.
+    // ADR 0007 D63
     private static func undoRows(of pair: NeverLearnPair, _ db: Database) throws -> [Row] {
         try Row.fetchAll(db, sql: "SELECT heard, written, count FROM learn_undos")
             .filter { pair.matches(heard: $0["heard"], written: $0["written"]) }
     }
-
-    // MARK: Pending fixes
 
     /// Keeps a fix that was not yet enough to learn from.
     public func recordPendingFix(_ fix: PendingFix) throws {
@@ -351,8 +338,6 @@ extension TakeStore {
         }
     }
 
-    // MARK: Outcomes
-
     /// Keeps what a fix to a take's paste did, for the line under the take's text.
     public func recordFixOutcome(_ outcome: FixOutcome) throws {
         try queue.write { db in
@@ -413,8 +398,6 @@ extension TakeStore {
             }
         }
     }
-
-    // MARK: Health
 
     /// Counts one firing of each rule in `spoken`, the spoken forms of the rules that changed a
     /// take's text; a learned rule's firing counts toward the health line too.
@@ -479,8 +462,6 @@ extension TakeStore {
         }
     }
 
-    // MARK: Transcripts
-
     /// Every stored take's transcript as heard, newest first; with `since`, only the takes that
     /// started then or later.
     public func heardTranscripts(since date: Date? = nil) throws -> [HeardTranscript] {
@@ -504,7 +485,7 @@ extension TakeStore {
         }
     }
 
-    // MARK: Import
+    // ADR 0007 D64
 
     /// Merges an exported vocabulary into this store, as `--import-vocabulary` does: words,
     /// replacements and snippets are added or updated, a learned replacement stays learned and
@@ -550,9 +531,6 @@ extension TakeStore {
         return merge
     }
 
-    // MARK: Rows
-
-    /// Adds one to a health count, noting when it was first counted.
     static func count(_ count: LearnHealth.Count, at date: Date, _ db: Database) throws {
         try db.execute(
             sql: """
@@ -562,14 +540,12 @@ extension TakeStore {
             arguments: [count.rawValue, date.timeIntervalSinceReferenceDate])
     }
 
-    /// Whether the rule for exactly `spoken` was learned.
     static func isLearned(_ spoken: String, _ db: Database) throws -> Bool {
         try String.fetchOne(
             db, sql: "SELECT origin FROM replacements WHERE spoken = ?", arguments: [spoken])
             == ReplacementOrigin.learned.rawValue
     }
 
-    /// The replacements whose spoken form has `key`, as `Replacement.key` gives it.
     static func replacementRows(_ db: Database, key: String) throws -> [ReplacementRecord] {
         try Row.fetchAll(db, sql: "SELECT * FROM replacements").map(replacementRecord).filter {
             Replacement.key($0.replacement.spoken) == key

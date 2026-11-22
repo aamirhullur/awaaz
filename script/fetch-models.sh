@@ -1,15 +1,5 @@
 #!/usr/bin/env bash
-# Fetches Parakeet Unified's published CoreML files once into the model folder so build.sh can
-# bundle them; a bundled app never downloads them, and a build made with AWAAZ_BUNDLE_MODELS=0
-# downloads the archive script/package-model.sh pins instead. Idempotent: a complete copy is
-# left alone without touching the network. Copies from a local cache when it holds the same files
-# (the evaluation's), otherwise downloads each file from Hugging Face with curl, and checks every
-# file's size and, for the large ones, the SHA-256 Hugging Face lists for it.
-#
-# The model folder is ~/Library/Application Support/awaaz/models (AWAAZ_MODELS_DIR), which
-# macOS never purges, unlike Caches: one copy on the Mac that every build and the evaluation
-# read, so nothing is downloaded twice. A copy left in the old ~/Library/Caches/awaaz/models
-# moves in on the first run.
+# ADR 0014 D62
 set -euo pipefail
 
 REVISION="main"
@@ -20,9 +10,7 @@ case "${1:-unified}" in
     REPO="FluidInference/parakeet-unified-en-0.6b-coreml"
     NAME="parakeet-unified-en-0.6b"
     FLUID_CACHE="$HOME/Library/Caches/awaaz/eval/models/unified/$NAME"
-    # The decoder, joint and vocabulary. The encoder comes from the shared file,
-    # script/unified-shared.sh, which holds the whole-take and live functions over one set of
-    # weights.
+    # ADR 0002 D144
     MODELS="parakeet_unified_decoder.mlmodelc parakeet_unified_joint_decision_single_step.mlmodelc"
     FILES="vocab.json metadata.json config.json"
     ;;
@@ -32,8 +20,7 @@ case "${1:-unified}" in
     ;;
 esac
 DEST="$CACHE_ROOT/$NAME"
-# One line per file: path, size and, where Hugging Face lists one, SHA-256, separated by tabs;
-# written only once DEST is complete.
+# ADR 0014 D63
 MANIFEST="$CACHE_ROOT/$NAME.manifest"
 STAGING="$CACHE_ROOT/$NAME.partial"
 
@@ -44,7 +31,6 @@ size_of() {
   stat -f %z "$1" 2>/dev/null || echo -1
 }
 
-# Succeeds when every file in the manifest $2 is in directory $1 at its listed size.
 matches() {
   local dir="$1" manifest="$2" path size sha
   [ -s "$manifest" ] || return 1
@@ -53,8 +39,7 @@ matches() {
   done < "$manifest"
 }
 
-# Succeeds when every file in the manifest $2 with a SHA-256 has it in directory $1: run on a
-# copy before it settles, so a corrupt download or a changed cache never reaches a build.
+# ADR 0014 D64
 hashes_match() {
   local dir="$1" manifest="$2" path size sha
   while IFS=$'\t' read -r path size sha; do
@@ -66,7 +51,6 @@ hashes_match() {
   done < "$manifest"
 }
 
-# Stops the script unless directory $1 matches the manifest $2, sizes and hashes.
 checked() {
   if ! matches "$1" "$2"; then
     echo "error: $1 does not match the expected files and sizes" >&2
@@ -75,7 +59,6 @@ checked() {
   hashes_match "$1" "$2" || exit 1
 }
 
-# Moves a checked copy in $1 to DEST and records the manifest $2 beside it.
 settle() {
   local source="$1" manifest="$2"
   if [ "$source" != "$DEST" ]; then
@@ -90,8 +73,7 @@ summary() {
   echo "$(wc -l < "$1" | tr -d ' ') files, $(du -sh "$DEST" | cut -f1)"
 }
 
-# Succeeds when the manifest $1 lists every model and file wanted now, so a longer list than
-# the cached copy was made for fetches the rest.
+# ADR 0014 D65
 lists_all() {
   local manifest="$1" top file
   [ -s "$manifest" ] || return 1
@@ -103,7 +85,7 @@ lists_all() {
   done
 }
 
-# The old Caches folder's copy moves in, on the same volume a rename: no copy, no download.
+# ADR 0014 D66
 if [ ! -e "$DEST" ] && [ -d "$OLD_ROOT/$NAME" ] && [ "$CACHE_ROOT" != "$OLD_ROOT" ]; then
   mkdir -p "$CACHE_ROOT"
   mv "$OLD_ROOT/$NAME" "$DEST"
@@ -117,7 +99,6 @@ if lists_all "$MANIFEST" && matches "$DEST" "$MANIFEST"; then
 fi
 mkdir -p "$CACHE_ROOT"
 
-# The manifest Hugging Face publishes for the files wanted, with the SHA-256 of each large file.
 EXPECTED="$WORK/expected"
 if curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 \
   "https://huggingface.co/api/models/$REPO/tree/$REVISION?recursive=true" -o "$WORK/tree.json"; then
@@ -141,7 +122,6 @@ if curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 \
     fi
   done
 else
-  # Offline: only the local cache can serve, as it is.
   echo "warning: could not list $REPO on Hugging Face, trusting the cache at $FLUID_CACHE" >&2
   for top in $MODELS; do
     if [ ! -f "$FLUID_CACHE/$top/coremldata.bin" ]; then
@@ -170,7 +150,7 @@ if matches "$FLUID_CACHE" "$EXPECTED"; then
   rm -rf "$STAGING"
   while IFS=$'\t' read -r path size sha; do
     mkdir -p "$(dirname "$STAGING/$path")"
-    # A clone on APFS, so the second copy costs no disk; a plain copy elsewhere.
+    # ADR 0014 D67
     cp -c "$FLUID_CACHE/$path" "$STAGING/$path" 2>/dev/null ||
       cp "$FLUID_CACHE/$path" "$STAGING/$path"
   done < "$EXPECTED"
@@ -180,7 +160,6 @@ if matches "$FLUID_CACHE" "$EXPECTED"; then
   exit 0
 fi
 
-# Download, resuming whatever an interrupted run left in the staging folder.
 echo "==> downloading Parakeet models ($TOTAL_MB MB) from huggingface.co/$REPO into $DEST"
 mkdir -p "$STAGING"
 fetched=0

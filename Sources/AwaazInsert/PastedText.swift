@@ -30,13 +30,11 @@ public enum PastedText {
         return pasted
     }
 
-    /// Whether text pasted right after `character` would run into it.
     private static func endsAWord(_ character: Character) -> Bool {
         character.isLetter || character.isNumber || closing.contains(character)
     }
 
-    /// Whether what follows the caret already stands clear of the pasted text. A new line does
-    /// not: the caret is at the end of its line, where the next take or typed word follows.
+    // ADR 0005 D142
     private static func alreadySeparated(_ after: Character?) -> Bool {
         guard let after else { return false }
         return (after.isWhitespace && !after.isNewline) || closing.contains(after)

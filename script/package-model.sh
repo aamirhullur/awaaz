@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Packs the English model, the same files script/build.sh bundles, into one Apple Archive for a
-# build that downloads it (AWAAZ_BUNDLE_MODELS=0), and pins the archive's SHA-256, size and
-# release URL in Sources/AwaazParakeet/Download/PinnedModel.swift, which the app compiles in.
-# The archive keeps only paths, modes and data, so the same model packs to the same bytes.
-#
-#   script/package-model.sh       writes dist/models/parakeet-unified-en-0.6b.aar and the pin
-#
-# AWAAZ_MODEL_OUT puts the archive in another folder, AWAAZ_MODEL_REPO names the GitHub repo
-# whose release carries it (default: the origin remote's). Commit the pin, then upload the
-# archive with the gh commands printed at the end; the app rejects any other bytes.
+# ADR 0014 D71
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

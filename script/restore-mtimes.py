@@ -28,9 +28,7 @@ def main():
     recorded = stored.get("files", {})
     listing = subprocess.run(["git", "ls-files", "-s", "-z"], cwd=ROOT, check=True,
                              capture_output=True, text=True).stdout
-    # The highest time any run of this cache gave out, kept even for files since deleted, so a
-    # clock that repeats or runs behind can never hand out a time a build already saw.
-    # Whole seconds, a second apart, in case a tool compares times to the second.
+    # ADR 0014 D77
     highest = stored.get("highest", 0)
     now = max(-(-time.time_ns() // SECOND) * SECOND, highest + SECOND)
     given, kept = {}, 0
@@ -39,7 +37,7 @@ def main():
             continue
         meta, path = entry.split("\t", 1)
         mode, blob = meta.split()[:2]
-        # Only regular files: a submodule or link has no content of its own to stamp.
+        # ADR 0014 D78
         if not mode.startswith("100"):
             continue
         before = recorded.get(path)

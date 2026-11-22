@@ -1,9 +1,6 @@
 import AwaazCore
 import SwiftUI
 
-/// The rewrite level as a three stop slider: a track that fills in the writing blue up to the
-/// knob, and the stops' names under it, each one a click target, as the mockup draws it. Arrow
-/// keys and VoiceOver step it as an adjustable control.
 struct LevelSlider: View {
     @Binding var level: AppProfile.RewriteLevel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,7 +42,6 @@ struct LevelSlider: View {
         levels.firstIndex(of: level) ?? 0
     }
 
-    /// The track, its fill and the knob; a click or drag anywhere on it moves to the nearest stop.
     private var track: some View {
         GeometryReader { proxy in
             let inset = Brand.Window.levelKnobSize / 2
@@ -86,8 +82,6 @@ struct LevelSlider: View {
         .frame(height: Brand.Window.levelKnobSize + Brand.Spacing.xs)
     }
 
-    /// The stops' names: the first under the left end, the last under the right, the middle
-    /// centred.
     private var stops: some View {
         HStack(spacing: 0) {
             ForEach(Array(levels.enumerated()), id: \.element) { position, stop in
@@ -122,7 +116,7 @@ struct LevelSlider: View {
         select(levels[next])
     }
 
-    /// Saves only a real change, so a drag along one stop does not write the profile again.
+    // ADR 0011 D199
     private func select(_ stop: AppProfile.RewriteLevel) {
         guard stop != level else { return }
         level = stop

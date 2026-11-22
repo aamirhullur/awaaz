@@ -20,14 +20,12 @@ public final class HotkeyMonitor: Sendable {
         var runLoop: CFRunLoop?
         var continuation: AsyncStream<KeyEdge>.Continuation?
         var reader: KeyEdgeReader
-        /// Reads the key combo's system hotkey, while there is one.
         var comboTask: Task<Void, Never>?
         var stopping = false
     }
 
-    /// What the long-lived tap sees: modifier changes, never keystrokes.
+    // ADR 0004 D36
     static let hotkeyMask = mask(of: .flagsChanged)
-    /// What the Escape tap sees while keystrokes are watched.
     static let escapeMask = mask(of: .keyDown)
 
     private let hotkey: Hotkey
@@ -55,8 +53,7 @@ public final class HotkeyMonitor: Sendable {
             continuation.finish()
             return stream
         }
-        // The tap lives only while the tap thread holds `self`, so the unretained pointer stays
-        // valid for every callback.
+        // ADR 0004 D37
         let installed: Bool = state.withLock { state in
             state.tap = tap(for: Self.hotkeyMask)
             guard state.tap != nil else { return false }
@@ -126,8 +123,7 @@ public final class HotkeyMonitor: Sendable {
             let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
             CFRunLoopAddSource(runLoop, source, .commonModes)
             state.runLoop = runLoop
-            // A watch asked for before the run loop was here, as for a lock kept across a
-            // hotkey change, takes hold now.
+            // ADR 0004 D38
             syncEscapeTap(&state)
             return true
         }
@@ -150,8 +146,7 @@ public final class HotkeyMonitor: Sendable {
         default:
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
-            // The time the callback runs, on the uptime clock: the event's own timestamp is in
-            // host ticks, whose length differs between machines.
+            // ADR 0004 D39
             let time = ProcessInfo.processInfo.systemUptime
             let seen = ContinuousClock.now
             state.withLock { state in
@@ -162,7 +157,6 @@ public final class HotkeyMonitor: Sendable {
         }
     }
 
-    /// The key combo's system hotkey went down or up.
     private func comboKey(isDown: Bool) {
         let time = ProcessInfo.processInfo.systemUptime
         let seen = ContinuousClock.now
@@ -172,14 +166,13 @@ public final class HotkeyMonitor: Sendable {
         }
     }
 
-    /// Streams `edge`, after the Escape tap follows the key.
+    // ADR 0004 D40
     private func deliver(_ edge: KeyEdge?, _ state: inout State) {
         syncEscapeTap(&state)
         guard let edge else { return }
         state.continuation?.yield(edge)
     }
 
-    /// Installs the Escape tap while keystrokes are watched and removes it otherwise.
     private func syncEscapeTap(_ state: inout State) {
         if state.reader.watchesKeys {
             addEscapeTap(&state)
@@ -188,7 +181,6 @@ public final class HotkeyMonitor: Sendable {
         }
     }
 
-    /// A listen-only session tap for `mask` that calls back into this monitor.
     private func tap(for mask: CGEventMask) -> CFMachPort? {
         CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
@@ -196,8 +188,7 @@ public final class HotkeyMonitor: Sendable {
             userInfo: Unmanaged.passUnretained(self).toOpaque())
     }
 
-    /// Starts watching keystrokes for Escape, on the tap thread's run loop, now that the key is
-    /// down or the app watches them. Without it the take still runs; only Escape is lost.
+    // ADR 0004 D41
     private func addEscapeTap(_ state: inout State) {
         guard state.escapeTap == nil, let runLoop = state.runLoop else { return }
         guard let escapeTap = tap(for: Self.escapeMask) else {
@@ -210,8 +201,6 @@ public final class HotkeyMonitor: Sendable {
         state.escapeSource = source
     }
 
-    /// Stops watching keystrokes: the key is up and the app watches none, or the monitor is
-    /// stopping.
     private static func removeEscapeTap(_ state: inout State) {
         if let escapeTap = state.escapeTap {
             CGEvent.tapEnable(tap: escapeTap, enable: false)

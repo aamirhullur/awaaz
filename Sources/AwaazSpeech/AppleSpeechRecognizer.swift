@@ -9,7 +9,7 @@ import os
 ///
 /// The analyzer format is chosen at `start` from `preferredFormat` when one was given; each fed buffer is then converted from its own format, so a capture format that differs from the preference still works.
 public actor AppleSpeechRecognizer: SpeechRecognizing {
-    /// The committed text so far, written by the drain and read by `finish`, so `finish` never depends on a results sequence ending to return what it has.
+    // ADR 0002 D100
     private final class Committed: Sendable {
         private let text = Mutex("")
 
@@ -25,7 +25,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         }
     }
 
-    /// A one-shot gate for the first of two racing tasks.
+    // ADR 0002 D101
     private final class Latch: Sendable {
         private let taken = Mutex(false)
 
@@ -44,11 +44,11 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         let drain: Task<Void, any Error>
         let committed: Committed
         let interval: OSSignpostIntervalState
-        /// How many inputs reached the analyzer. With none, its results never end, not even after a cancel.
+        // ADR 0002 D102
         var fed = 0
     }
 
-    /// How long `finish` waits for the results to end once the analyzer has finished them; they end within a fraction of a second when they end at all.
+    // ADR 0002 D103
     static let drainGrace: Duration = .seconds(3)
 
     private let preferredFormat: AVAudioFormat?
@@ -116,8 +116,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
     public func feed(_ buffer: CapturedBuffer) async {
         guard let converter = session?.converter else { return }
         do {
-            // The analyzer traps on a time without a sample position; such a buffer is
-            // placed right after the last one instead.
+            // ADR 0002 D104
             let time = buffer.time.isSampleTimeValid ? buffer.time : nil
             for input in try converter.convert(buffer.buffer, at: time) {
                 yield(input)
@@ -170,7 +169,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         session?.fed += 1
     }
 
-    /// Whether `drain` completes within `grace`. Waits for the first of the two, never for a drain that does not end.
+    // ADR 0002 D105
     private static func ended(_ drain: Task<Void, any Error>, within grace: Duration) async -> Bool
     {
         await withCheckedContinuation { continuation in
@@ -248,8 +247,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
                 transcriptionOptions: [.punctuation], reportingOptions: [], attributeOptions: [])
             var status = await AssetInventory.status(forModules: [transcriber])
             if status == .supported {
-                // The dictation model is a system asset like the transcriber's: fetched by the
-                // OS on request, once.
+                // ADR 0002 D106
                 do {
                     if let request = try await AssetInventory.assetInstallationRequest(
                         supporting: [transcriber])
@@ -292,7 +290,6 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         return try await collected.value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Forwards every result as an update, adding the final ones to `committed`, until the results end.
     private static func drain(
         _ results: some AsyncSequence<SpeechTranscriber.Result, any Error> & Sendable,
         into output: AsyncThrowingStream<TranscriptUpdate, Error>.Continuation,
@@ -320,7 +317,6 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         }
     }
 
-    /// Concatenates the final results of a file pass.
     private static func collect(
         _ results: some AsyncSequence<SpeechTranscriber.Result, any Error> & Sendable
     ) -> Task<String, any Error> {
@@ -333,7 +329,6 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         }
     }
 
-    /// The same for the dictation module's results.
     private static func collect(
         _ results: some AsyncSequence<DictationTranscriber.Result, any Error> & Sendable
     ) -> Task<String, any Error> {

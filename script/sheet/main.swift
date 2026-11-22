@@ -1,11 +1,6 @@
 import CoreGraphics
 import Foundation
 
-// Command line for Sheet (Tests/AwaazUITests/Harness/Sheet.swift), compiled with it by
-// script/snapshot-review.sh and script/motion-strip.sh.
-//   sheet review <out.png> <title> <after.png> [<before.png>]
-//   sheet strip <out.png> <title> <scale> <frame.png> <label> [<frame.png> <label> ...]
-
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("sheet: \(message)\n".utf8))
     exit(1)

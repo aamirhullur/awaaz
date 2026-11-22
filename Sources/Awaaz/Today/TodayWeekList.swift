@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// This week: a quiet list of the week's facts, each over a hairline, the values in mono.
 struct TodayWeekList: View {
     let facts: [TodaySummary.Fact]
 

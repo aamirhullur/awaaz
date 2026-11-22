@@ -1,5 +1,4 @@
 extension VocabularyModel {
-    /// Saves a Dictionary table edit through the store, one change after another.
     func apply(_ edits: [DictionaryRows.Edit]) {
         for edit in edits {
             switch edit {

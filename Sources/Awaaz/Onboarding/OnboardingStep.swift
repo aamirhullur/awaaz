@@ -1,4 +1,3 @@
-/// The five steps of the first launch, in order.
 enum OnboardingStep: Int, CaseIterable, Comparable {
     case welcome = 1
     case permissions
@@ -6,12 +5,10 @@ enum OnboardingStep: Int, CaseIterable, Comparable {
     case tryIt
     case done
 
-    /// The step Continue leads to; nil on the last.
     var next: OnboardingStep? {
         OnboardingStep(rawValue: rawValue + 1)
     }
 
-    /// The step Back leads to; nil on the first.
     var previous: OnboardingStep? {
         OnboardingStep(rawValue: rawValue - 1)
     }

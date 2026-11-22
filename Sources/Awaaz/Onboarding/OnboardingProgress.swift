@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The thin line at the top of the window, one segment per step, the steps reached filled.
 struct OnboardingProgress: View {
     let step: OnboardingStep
 

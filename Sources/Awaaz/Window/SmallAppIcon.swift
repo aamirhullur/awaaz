@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// An app's icon at 16 pt, or a plain rounded square in separator when there is none: a take's
-/// detail, the Apps page's profile list and its apps table.
 struct SmallAppIcon: View {
     let image: NSImage?
 

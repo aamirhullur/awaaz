@@ -2,11 +2,6 @@ import AppKit
 import AwaazCore
 import SwiftUI
 
-/// The Takes page as a journal: the shown day as the
-/// header's title with the day's numbers under it and the filter and the search beside it,
-/// then every take in one column, newest first, day after day. The one selected take is open
-/// where it sits, with its text, what it heard, playback and actions; several selected takes
-/// get a bar of commands at the bottom.
 struct HistoryView: View {
     @Bindable var model: HistoryModel
     @Environment(AppState.self) private var appState
@@ -14,15 +9,11 @@ struct HistoryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var playback = AudioPlayback()
     @State private var confirmingDelete = false
-    /// The take whose Copy reads Copied, for `Brand.Timing.copiedHold` after a copy.
     @State private var copiedTake: HistoryRow.ID?
     @State private var copiedReset: Task<Void, Never>?
-    /// The rows on screen and when the list leads the shown day again: written on every row
-    /// that scrolls in or out, and read by nothing drawn, so not state the page redraws for.
+    // ADR 0011 D154
     @State private var scrolling = Scrolling()
-    /// Whether the list has the keyboard focus. It takes it when the page opens, so with
-    /// keyboard navigation on in System Settings the arrow keys move through the takes, and the
-    /// focus ring is not on the header's first arrow.
+    // ADR 0011 D155
     @FocusState private var listFocused: Bool
 
     var body: some View {
@@ -39,7 +30,7 @@ struct HistoryView: View {
         .task { opened() }
         .onChange(of: model.hasTakes) { opened() }
         .onChange(of: model.selection) { playback.stop() }
-        // The page goes whenever another is shown; its undo stays until the window closes.
+        // ADR 0011 D156
         .onDisappear { playback.stop() }
         .awaazConfirmation(
             Self.deleteConfirmation(count: model.selection.count), isPresented: $confirmingDelete
@@ -48,15 +39,11 @@ struct HistoryView: View {
         }
     }
 
-    // MARK: Journal
-
-    /// A List for its selection, keys, row motion and accessibility, drawn as the journal: no
-    /// separators, no highlight of its own, each row washing itself.
+    // ADR 0011 D157
     private var journal: some View {
         ScrollViewReader { proxy in
             List(selection: $model.selection) {
-                // Day headings are rows, not section headers: a plain List pins a section's
-                // header and rules it off, which the journal's day names are not.
+                // ADR 0011 D158
                 ForEach(model.sections) { section in
                     Group {
                         if section.day != model.sections.first?.day {
@@ -79,9 +66,7 @@ struct HistoryView: View {
             .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
             .accessibilityIdentifier("takes.list")
             .focused($listFocused)
-            // The list plays AppKit's own row removal and insertion inside an animated
-            // transaction, sliding the rows below over its own duration whatever the curve.
-            // Nothing slides under Reduce motion, so there the rows close up and open at once.
+            // ADR 0011 D159
             .transaction { transaction in
                 if reduceMotion { transaction.animation = nil }
             }
@@ -111,8 +96,7 @@ struct HistoryView: View {
         }
     }
 
-    /// A later day's name and take count over its takes. The newest day has none, the page's
-    /// header naming it already.
+    // ADR 0011 D160
     private func dayHeading(_ section: HistorySection) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm + Brand.Spacing.xxs) {
             Text(section.title)
@@ -160,8 +144,6 @@ struct HistoryView: View {
         }
     }
 
-    /// Open for the one selected take; washed for one of several, joined to a selected
-    /// neighbour of its own day with nothing between them.
     private func display(
         of row: HistoryRow, at index: Int, in entries: [HistoryEntry]
     ) -> HistoryRowView.Display {
@@ -193,20 +175,13 @@ struct HistoryView: View {
         Button("Delete", role: .destructive) { delete([row.id]) }
     }
 
-    /// The scroll target of a day without takes: its empty line.
     private static func top(of day: Date) -> String {
         "empty.\(day.timeIntervalSinceReferenceDate)"
     }
 
-    /// The list's rows sit this far from the page's sides, so a row's content, inside its own
-    /// padding, lines up with the header.
     private static let inset =
         Brand.Window.pageMargin - Brand.Journal.rowPadding - Brand.Window.listMargin
 
-    // MARK: Behaviour
-
-    /// The window opens on the newest take's day with no take open, once there are takes to
-    /// show.
     private func opened() {
         guard model.hasTakes, model.selection.isEmpty else { return }
         model.showNewest()
@@ -215,7 +190,6 @@ struct HistoryView: View {
         }
     }
 
-    /// Scrolling the list past a day header moves the shown day to that day.
     private func rowVisibility(_ id: HistoryRow.ID, isVisible: Bool) {
         if isVisible {
             scrolling.visibleRows.insert(id)
@@ -231,14 +205,13 @@ struct HistoryView: View {
     private func scroll(_ proxy: ScrollViewProxy, to request: HistoryScrollRequest?) {
         guard let request else { return }
         scrolling.listLeadsAfter = .now.addingTimeInterval(Self.scrollSettle)
-        // Never animated, even when a day change asked for it: a long animated scroll would drag
-        // the shown day through every day in between.
+        // ADR 0011 D161
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
             switch request {
             case .day(let day):
-                // The newest day has no heading; its first row, or its empty line, is its top.
+                // ADR 0011 D162
                 if day == model.sections.first?.day {
                     if let first = model.sections.first?.rows.first {
                         proxy.scrollTo(first.id, anchor: .top)
@@ -264,8 +237,7 @@ struct HistoryView: View {
         }
     }
 
-    /// Deletes at once; Edit, Undo puts the takes back, selected, until the window closes. Both
-    /// run in the row change motion, so the list plays its own row removal and insertion.
+    // ADR 0011 D163
     private func delete(_ ids: Set<HistoryRow.ID>) {
         playback.stop()
         let animation = Brand.Motion.animation(
@@ -278,8 +250,7 @@ struct HistoryView: View {
         undoManager?.setActionName(removed.count == 1 ? "Delete Take" : "Delete Takes")
     }
 
-    /// Copies `text`, and the Copy of `take` reads Copied for a moment, whichever way the copy
-    /// was asked for: the symbol replace is a fade, so it plays under Reduce Motion too.
+    // ADR 0011 D164
     private func copy(_ text: String, of take: HistoryRow.ID?) {
         Clipboard.copy(text)
         withAnimation(Brand.Motion.fade) { copiedTake = take }
@@ -291,25 +262,20 @@ struct HistoryView: View {
         }
     }
 
-    /// Copies the selected takes, oldest first, a blank line between them.
     private func copySelection() {
         copy(model.selectedRows.map(\.finalText).joined(separator: "\n\n"), of: nil)
     }
 
-    /// Exports the take the context menu opened on, or the whole selection when it is part of
-    /// it. Export left the toolbar on 2026-09-24: a per take export beside Copy and Replay read
-    /// as a share button; everything at once is on the Privacy page.
+    // ADR 0011 D165
     private func export(_ row: HistoryRow) {
         export(model.selection.contains(row.id) ? model.selection : [row.id])
     }
 
-    /// Exports `ids` in the list's order into a folder the person picks.
     private func export(_ ids: Set<HistoryRow.ID>) {
         guard let folder = ExportPanel.chooseFolder() else { return }
         model.export(ids: model.filteredRows.map(\.id).filter { ids.contains($0) }, to: folder)
     }
 
-    /// What deleting several selected takes asks first.
     static func deleteConfirmation(count: Int) -> AwaazConfirmation {
         AwaazConfirmation(
             title: "Delete \(count) takes?",
@@ -318,20 +284,16 @@ struct HistoryView: View {
             confirmTitle: "Delete", identifier: "takes.delete.sheet")
     }
 
-    /// Seconds after a scroll the header asked for, before the list leads again.
     private static let scrollSettle: TimeInterval = 0.8
 
-    /// What the list's scrolling keeps between updates.
     private final class Scrolling {
         var visibleRows: Set<HistoryRow.ID> = []
-        /// Until when the list's own scrolling does not move the shown day, after the header
-        /// scrolled the list.
+        // ADR 0011 D166
         var listLeadsAfter = Date.distantPast
     }
 }
 
 extension AppState {
-    /// Opens the Apps page on the writing profile `row`'s app resolves to.
     func openProfile(of row: HistoryRow) {
         appsProfileID = history.profile(for: row).id
         page = .apps

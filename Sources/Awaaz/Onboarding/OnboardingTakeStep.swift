@@ -1,15 +1,6 @@
 import SwiftUI
 
-/// Steps 4 and 5 on one page. Try it: a real field, focused on arrival so the focus guard sees an
-/// editable field in the frontmost app; the step completes itself when the first take lands, as
-/// history gains a row or, with the store closed, the field gains words. Done: the sentence that
-/// landed, where the app lives now, and the way to Takes.
-///
-/// The landing changes the page in place: the
-/// headings crossfade, the one field keeps its place and settles from the try-it height to the
-/// sentence's, drawn over the menu bar strip so it uncovers it, and the strip fades in where it
-/// rests. The field only ever holds the done step's room, drawing taller on the try-it step, so
-/// nothing under it moves. After Skip the done step is a page of its own, without the field.
+// ADR 0011 D189
 struct OnboardingTakeStep: View {
     @Bindable var model: OnboardingModel
     @FocusState private var isFocused: Bool
@@ -43,7 +34,7 @@ struct OnboardingTakeStep: View {
             }
             if isTryIt || !model.flow.text.isEmpty {
                 field
-                    // Over the strip, which it uncovers as it settles from the try-it height.
+                    // ADR 0011 D190
                     .zIndex(1)
             }
             ZStack(alignment: .topLeading) {
@@ -62,8 +53,7 @@ struct OnboardingTakeStep: View {
                 }
             }
         }
-        // The field, not the first button, takes the focus as the window becomes key, so the
-        // take has an editable field to land in.
+        // ADR 0005 D8
         .defaultFocus($isFocused, true)
         .onAppear {
             if isTryIt {
@@ -82,12 +72,10 @@ struct OnboardingTakeStep: View {
         }
     }
 
-    /// How far the try-it field draws below the room it holds.
     private static let fieldOverhang =
         Brand.Window.onboardingFieldHeight - Brand.Window.onboardingDoneFieldHeight
 
-    /// The one field: the sentence sets its room, hidden under the editor on the try-it step,
-    /// and the field draws at the try-it height until the landing settles it.
+    // ADR 0011 D191
     private var field: some View {
         Text(model.flow.text)
             .font(Brand.Font.settingsBody)

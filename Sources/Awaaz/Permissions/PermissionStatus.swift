@@ -1,6 +1,5 @@
 import AVFoundation
 
-/// A TCC grant as the app can observe it.
 enum PermissionStatus: Equatable {
     case unknown
     case notDetermined

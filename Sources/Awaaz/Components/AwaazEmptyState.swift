@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// What a list says while it has nothing to show: a quiet symbol, a title and a line, centred,
-/// in the same type wherever it appears.
 struct AwaazEmptyState: View {
     let title: String
     let message: String?

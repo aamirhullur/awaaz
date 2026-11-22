@@ -1,13 +1,8 @@
 import SwiftUI
 
-/// The day as one voice: a hairline from the trace's first hour to the now caret, and every take
-/// drawn on it as its own burst, the take's fingerprint at its time, as wide and as tall as the
-/// take was long. A take that did not land is dashed in warning; the picked one is drawn in
-/// accent. Clicking a burst picks its take, or lets it go.
 struct TodayDayTrace: View {
     let summary: TodaySummary
     let highlighted: HistoryRow.ID?
-    /// A burst was clicked.
     let pick: (HistoryRow.ID) -> Void
 
     var body: some View {
@@ -33,7 +28,7 @@ struct TodayDayTrace: View {
                 path.addLine(to: CGPoint(x: max(0, nowX - Brand.Today.nowCaretGap), y: baseline))
             }
             .stroke(Brand.Color.separator, lineWidth: 1)
-            // Oldest first, so a newer burst draws over an older one it overlaps.
+            // ADR 0011 D297
             ForEach(summary.takes.reversed()) { row in
                 burst(row, width: width)
             }
@@ -82,7 +77,6 @@ struct TodayDayTrace: View {
         .accessibilityAction { pick(row.id) }
     }
 
-    /// The hour labels, `9 AM` to `1 AM`, kept inside the trace at its two ends.
     private func hours(width: CGFloat) -> some View {
         let span = summary.span
         let half = Brand.Today.hourLabelHalfWidth
@@ -101,7 +95,6 @@ struct TodayDayTrace: View {
         .accessibilityHidden(true)
     }
 
-    /// A burst's slot: as wide and as tall as its take was long, within the trace's bounds.
     static func burstSize(_ row: HistoryRow) -> CGSize {
         let seconds = CGFloat(row.duration.seconds)
         return CGSize(
@@ -113,7 +106,6 @@ struct TodayDayTrace: View {
                 Brand.Today.burstMaxHeight))
     }
 
-    /// Where a burst's slot starts, so its silence lies on the line and its sound rises above.
     static func burstTop(height: CGFloat) -> CGFloat {
         let silence = TracePath.y(for: LevelHistory.silence, slotHeight: height)
         return Brand.Today.traceBaseline - silence

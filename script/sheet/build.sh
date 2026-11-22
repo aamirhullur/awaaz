@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Compiles the review sheet tool (Sheet.swift from the UI test harness, with main.swift here)
-# into .build/sheet-tool/sheet when either source is newer than it, and prints its path.
-# script/snapshot-review.sh and script/motion-strip.sh call it.
+# ADR 0014 D81
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

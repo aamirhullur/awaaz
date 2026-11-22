@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A download's share as a short bar and a percentage, for the English model in onboarding and
-/// Settings.
 struct DownloadProgress: View {
     let fraction: Double
 

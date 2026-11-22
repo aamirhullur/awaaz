@@ -3,42 +3,24 @@ import AwaazStore
 import AwaazWriting
 import Foundation
 
-/// One line under a take's text on the Takes page, in the hint style: what learning from fixes
-/// or the dictionary did to the take, with the one action that fits, and the words it refers to
-/// underlined in the text. A line reads the dictionary
-/// as it is now, so one whose word has since gone, or whose action was taken, goes.
+// ADR 0009 D45
 struct TakeLine: Equatable, Identifiable {
-    /// What a line's action does.
     enum Action: Equatable {
-        /// Undo a word learned with no notice, as the notice's Undo does.
         case undoLearned(spoken: String)
-        /// Make the rule the person's own, as Always in Fix a word does: Always write, and Add
-        /// it back.
         case setReplacement(Replacement)
-        /// Remove a rule, as Remove on the Dictionary page does: a learned one's pair goes on
-        /// Never learn.
         case removeLearned(spoken: String)
         case removeTyped(spoken: String)
-        /// Remove a dictionary word the matcher wrote.
         case removeWord(String)
-        /// Undo a word a fix added for `heard`, as the notice's Undo does.
         case undoAddedWord(String, heard: String)
     }
 
     let id: Int
     let text: String
-    /// The button's title and what it does; nil when there is nothing to do.
     let actionTitle: String?
     let action: Action?
-    /// Where the words the line refers to sit in the take's text; empty when they are not
-    /// there as they were pasted.
     let underlines: [NSRange]
 
-    /// The lines for a take whose text is `text`: what its fixes did, oldest first, then one per
-    /// rule or dictionary word that changed it, weighed against the rules and words there are
-    /// now. A learned rule the notice already said, and a rule removed for being changed back,
-    /// get no line of their own beyond the one saying so; an added word the notice said gets a
-    /// short line that keeps Always write.
+    // ADR 0009 D46
     static func lines(
         text: String, changes: [DictionaryChange], outcomes: [FixOutcome],
         records: [ReplacementRecord], words: [String]
@@ -62,7 +44,7 @@ struct TakeLine: Equatable, Identifiable {
             outcomes.filter { $0.kind == .ruleRemoved }.compactMap {
                 $0.spoken.map(Replacement.key)
             })
-        // The same words changed the same way twice make one line, both underlined.
+        // ADR 0009 D47
         var groups: [[DictionaryChange]] = []
         for change in changes {
             if case .replacement(let rule) = change.origin,
@@ -88,7 +70,6 @@ struct TakeLine: Equatable, Identifiable {
         return lines
     }
 
-    /// The line for what one fix did; nil when it says nothing now.
     private static func line(
         for outcome: FixOutcome, records: [ReplacementRecord], words: [String]
     ) -> (text: String, action: (String, Action)?)? {
@@ -116,7 +97,7 @@ struct TakeLine: Equatable, Identifiable {
                 "Always write \(written)",
                 Action.setReplacement(Replacement(spoken: spoken, written: written))
             )
-            // The notice said it was added; Always write is still only here.
+            // ADR 0009 D48
             if outcome.noticed { return ("\(written) is in your Dictionary as a word.", always) }
             let heard =
                 spoken.contains(" ")
@@ -147,8 +128,6 @@ struct TakeLine: Equatable, Identifiable {
         }
     }
 
-    /// The line for one change the dictionary made: which rule or word made it, and where that
-    /// came from, with Remove while it is still there.
     private static func line(
         for change: DictionaryChange, records: [ReplacementRecord], words: [String]
     ) -> (text: String, action: (String, Action)?) {
@@ -160,7 +139,7 @@ struct TakeLine: Equatable, Identifiable {
         case .heard, .snippet, .command: return (lead, nil)
         }
         var record = FixLearning.record(of: misfire, among: records)
-        // A rule that writes something else now is not the one that changed the take.
+        // ADR 0009 D49
         if case .replacement(let rule) = change.origin, record?.replacement.written != rule.written
         {
             record = nil
@@ -182,8 +161,6 @@ struct TakeLine: Equatable, Identifiable {
         return ("\(lead), no longer in your Dictionary", nil)
     }
 
-    /// Where `words` sit in `text`: at `range` when they are still there, else their one place
-    /// in it; nil when they are not in it, or in it more than once.
     static func place(_ words: String, at range: Range<Int>?, in text: String) -> NSRange? {
         guard !words.isEmpty else { return nil }
         let string = text as NSString
@@ -199,7 +176,6 @@ struct TakeLine: Equatable, Identifiable {
         return again.location == NSNotFound ? found : nil
     }
 
-    /// A count of takes as words: "two".
     private static func times(_ count: Int) -> String {
         spelled.string(from: NSNumber(value: count)) ?? "\(count)"
     }

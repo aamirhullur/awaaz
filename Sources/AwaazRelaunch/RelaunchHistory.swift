@@ -1,8 +1,6 @@
 import Foundation
 
-/// The times of the recent relaunches, kept in the app's own defaults: each launch starts a new
-/// helper, so the crash loop guard needs a memory that outlives every one of them. Wall clock
-/// time, since it is read across processes.
+// ADR 0012 D34
 struct RelaunchHistory {
     static let key = "crashRelaunches"
 

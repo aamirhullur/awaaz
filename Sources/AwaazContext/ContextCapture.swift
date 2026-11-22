@@ -38,8 +38,7 @@ public struct ContextCapture: Sendable {
             windowTitle: app.flatMap { reader.windowTitle(pid: $0.pid) },
             focus: focus,
             startedAt: .now)
-        // A password field's selection and value are the secret, and the clipboard beside one
-        // is likely the password just pasted into it.
+        // ADR 0006 D11
         guard focus?.isSecure != true else {
             Log.context.debug("secure field focused, text and clipboard not read")
             return context

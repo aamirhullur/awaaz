@@ -49,7 +49,6 @@ public struct FocusSnapshot: Sendable, Equatable, Codable {
         return CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
     }
 
-    /// How far outside the element's frame reported caret bounds may lie and still be believed;
-    /// some apps report stale or window-relative bounds.
+    // ADR 0005 D41
     static let caretReach: CGFloat = 40
 }

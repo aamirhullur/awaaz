@@ -1,17 +1,9 @@
 #!/usr/bin/env bash
-# Builds Awaaz, in release unless AWAAZ_CONFIG names another configuration, assembles it in
-# dist/ and signs it with the Apple Development identity from the keychain so Microphone and
-# Accessibility grants survive rebuilds.
-# AWAAZ_FLAVOR picks the app: dev (the default) builds dist/Awaaz Dev.app, com.razah.awaaz.dev,
-# with its own grants, settings and data; prod builds dist/Awaaz.app, com.razah.awaaz, which
-# only script/release.sh asks for and then installs in /Applications; e2e builds Awaaz E2E.app,
-# com.razah.awaaz.e2e.dev, a Dev build under its own id that only runs with --e2e <folder>, for
-# script/e2e.sh. AWAAZ_DIST_DIR puts the app in another
-# folder than dist/, and AWAAZ_SCRATCH_PATH gives swift build its own scratch path.
+# ADR 0014 D44
 set -euo pipefail
 
 PRODUCT="Awaaz"
-# The crash relaunch helper, in Contents/Helpers; the app starts it at launch.
+# ADR 0014 D45
 HELPER="AwaazRelaunch"
 FLAVOR="${AWAAZ_FLAVOR:-dev}"
 case "$FLAVOR" in
@@ -31,13 +23,7 @@ DIST_DIR="${AWAAZ_DIST_DIR:-$ROOT_DIR/dist}"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 CONTENTS="$APP_BUNDLE/Contents"
 
-# Parakeet Unified, the engine for English in both apps, put once into the model folder on
-# this Mac and copied into the bundle below: the published decoder, joint and vocabulary, and
-# the shared encoder (script/unified-shared.sh). Every other language is Apple's.
-# AWAAZ_BUNDLE_MODELS=0 leaves the model out for an app of about 30 MB that downloads it once,
-# during onboarding, from the release archive script/package-model.sh pinned; 1, the default,
-# bundles it and the app never downloads. AWAAZ_NO_MODELS=1 skips it for a quick build that
-# neither bundles nor downloads: Apple's recognizer hears every take.
+# ADR 0014 D46
 MODELS_DIR="${AWAAZ_MODELS_DIR:-$HOME/Library/Application Support/awaaz/models}"
 # shellcheck source=script/model-layout.sh
 source "$ROOT_DIR/script/model-layout.sh"
@@ -55,9 +41,7 @@ else
   "$ROOT_DIR/script/unified-shared.sh"
 fi
 
-# AWAAZ_SANITIZE=address (or thread) builds Dev with that sanitizer, to catch a memory bug
-# where it happens rather than where it crashes; script/run.sh sends the sanitizer's report to
-# ~/Library/Logs/awaaz-dev-sanitizer.
+# ADR 0014 D47
 BUILD_FLAGS=()
 if [ -n "${AWAAZ_SCRATCH_PATH:-}" ]; then
   BUILD_FLAGS=(--scratch-path "$AWAAZ_SCRATCH_PATH")
@@ -83,13 +67,11 @@ chmod +x "$CONTENTS/MacOS/$APP_NAME"
 cp "$BIN_DIR/$HELPER" "$CONTENTS/Helpers/$HELPER"
 chmod +x "$CONTENTS/Helpers/$HELPER"
 
-# SwiftPM resource bundles, if any target declares resources.
 for bundle in "$BIN_DIR"/*.bundle; do
   [ -d "$bundle" ] || continue
   cp -R "$bundle" "$CONTENTS/Resources/"
 done
 
-# Dynamic frameworks from binary dependencies land next to the executable; embed and rpath them.
 FRAMEWORKS=()
 for framework in "$BIN_DIR"/*.framework; do
   [ -d "$framework" ] || continue
@@ -97,8 +79,7 @@ for framework in "$BIN_DIR"/*.framework; do
   cp -R "$framework" "$CONTENTS/Frameworks/"
   FRAMEWORKS+=("$CONTENTS/Frameworks/$(basename "$framework")")
 done
-# A sanitizer build links the sanitizer's runtime from the toolchain; it ships in Frameworks
-# like the rest, since the absolute paths are dropped below.
+# ADR 0014 D48
 if [ -n "${AWAAZ_SANITIZE:-}" ]; then
   RUNTIME="libclang_rt.${AWAAZ_SANITIZE/address/asan}_osx_dynamic.dylib"
   RUNTIME="${RUNTIME/thread/tsan}"
@@ -108,9 +89,7 @@ if [ -n "${AWAAZ_SANITIZE:-}" ]; then
   FRAMEWORKS+=("$CONTENTS/Frameworks/$RUNTIME")
 fi
 if [ "${#FRAMEWORKS[@]}" -gt 0 ]; then
-  # Drop the absolute rpaths SwiftPM baked in (they point into .build and would let the app load
-  # an unsigned copy under library validation) and resolve through the bundle instead. The
-  # helper too: a sanitizer build links the runtime into it as well.
+  # ADR 0014 D49
   for BINARY in "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER"; do
     for rpath in $(otool -l "$BINARY" | awk '/LC_RPATH/{getline; getline; print $2}' | grep '^/' || true); do
       install_name_tool -delete_rpath "$rpath" "$BINARY"
@@ -119,10 +98,7 @@ if [ "${#FRAMEWORKS[@]}" -gt 0 ]; then
   done
 fi
 
-# Only what runs goes in the bundle. A prebuilt framework ships for Intel as well and with what
-# only a compiler reads (headers, module interfaces, docs): GRDB was 24 MB, 4 of them used. The
-# executables lose their debug info but keep their function names, from which a crash report
-# names its cause (CrashNotice, script/crashes.sh); stripping those as well saved 11 MB more.
+# ADR 0014 D50
 for framework in "${FRAMEWORKS[@]+"${FRAMEWORKS[@]}"}"; do
   [[ "$framework" == *.framework ]] || continue
   name="$(basename "$framework" .framework)"
@@ -147,24 +123,20 @@ BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" \
   -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__NAME__/$APP_NAME/" -e "s/__EXECUTABLE__/$APP_NAME/" \
   "$RESOURCES_DIR/Info.plist" > "$CONTENTS/Info.plist"
-# The commit the build came from, marked dirty when the tree had changes, so the installed app
-# can always be traced back.
+# ADR 0014 D51
 COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]; then COMMIT="$COMMIT-dirty"; fi
 plutil -insert AwaazCommit -string "$COMMIT" "$CONTENTS/Info.plist"
-# Tells the app its English model comes by download (ModelLocation), so a build made without
-# models at all never starts one.
+# ADR 0014 D52
 if [ "${AWAAZ_NO_MODELS:-0}" != "1" ] && [ "$BUNDLE_MODELS" = "0" ]; then
   plutil -insert AwaazDownloadsModels -bool YES "$CONTENTS/Info.plist"
 fi
 plutil -lint "$CONTENTS/Info.plist" >/dev/null
 
-# Each app has its own icon (Awaaz Dev.icns, Awaaz E2E.icns), so neither passes for Awaaz in the
-# Dock or Finder.
+# ADR 0014 D53
 cp "$RESOURCES_DIR/Icons/$APP_NAME.icns" "$CONTENTS/Resources/AppIcon.icns"
 
-# Key custody defaults to the Secure Enclave, which needs no profile. AWAAZ_KEYCHAIN=1 opts in to
-# keychain custody; its access group entitlement only signs when a provisioning profile grants it.
+# ADR 0014 D54
 ENTITLEMENTS="$RESOURCES_DIR/$PRODUCT.entitlements"
 PROFILE="$RESOURCES_DIR/embedded.provisionprofile"
 if [ "${AWAAZ_KEYCHAIN:-0}" = "1" ] && [ "$FLAVOR" != "prod" ]; then
@@ -183,8 +155,7 @@ if [ "${AWAAZ_KEYCHAIN:-0}" = "1" ]; then
     "$RESOURCES_DIR/$PRODUCT.keychain.entitlements" > "$ENTITLEMENTS"
 fi
 
-# The E2E app, and only it, lets a debugger or `leaks` attach, for the E2E leak check: the
-# hardened runtime refuses task_for_pid otherwise, even to its own user.
+# ADR 0014 D55
 if [ "$FLAVOR" = "e2e" ]; then
   E2E_ENTITLEMENTS="$(mktemp -t awaaz-e2e-entitlements).plist"
   cp "$ENTITLEMENTS" "$E2E_ENTITLEMENTS"

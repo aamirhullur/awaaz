@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The Dictionary's tabs over a hairline: All, Learned, Snippets and Never learn, each with its
-/// count of what the search matches, the one in front underlined; `trailing` sits at the end.
 struct DictionaryTabBar<Trailing: View>: View {
     @Binding var selection: DictionaryRows.Tab
     let count: (DictionaryRows.Tab) -> Int

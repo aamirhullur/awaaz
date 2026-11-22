@@ -1,7 +1,6 @@
 import Foundation
 
-/// Sample states for reviewing the panel without a microphone: the debug menu item cycles through
-/// them and `--preview-demo <state>` shows one at launch. `take` plays a whole take instead.
+// ADR 0011 D227
 enum PreviewDemo: String, CaseIterable {
     case armed
     case listening
@@ -12,11 +11,8 @@ enum PreviewDemo: String, CaseIterable {
     case timeout
     case nothingHeard = "nothing-heard"
     case error
-    /// The notice of a learned word, the first ever, with the keys and the one-time lines.
     case learned
-    /// The pill after its Undo, offering Put back.
     case unlearned
-    /// The notice asking whether to remove a rule the person corrected.
     case misfire
     case take
 
@@ -30,7 +26,6 @@ enum PreviewDemo: String, CaseIterable {
     private static let device = "MacBook Pro Microphone"
     private static let microphoneError = "Microphone unavailable. Check the microphone in Settings."
 
-    /// Three seconds of speech-shaped levels as trace heights, for the static states.
     private static var levels: [Double] {
         (0..<38).map { index in
             let syllable = sin(Double(index) * 0.9) * sin(Double(index) * 0.23)
@@ -38,17 +33,14 @@ enum PreviewDemo: String, CaseIterable {
         }
     }
 
-    /// The states in cycle order; the whole take is not part of the cycle.
     static let cycle = allCases.filter { $0 != .take }
 
-    /// The state after this one, wrapping around.
     var next: PreviewDemo {
         guard let index = Self.cycle.firstIndex(of: self) else { return .armed }
         return Self.cycle[(index + 1) % Self.cycle.count]
     }
 
-    /// Puts the model into this state; the panel follows. `take` only arms it, since the whole
-    /// take runs on a clock in `PreviewDemoTake`.
+    // ADR 0011 D228
     func apply(to model: PreviewModel) {
         model.phase = .idle
         model.deviceName = Self.device

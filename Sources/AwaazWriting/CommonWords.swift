@@ -1,15 +1,6 @@
-/// The most frequent English words, for the dictionary matcher's guard: a run of the text made
-/// only of these is ordinary English, which a near miss never replaces and a single dictionary
-/// word never recases. It runs deep enough to hold the ordinary words a dictionary may share, as
-/// "cursor" is both a word and the Cursor editor, so it holds frequent names such as "claude"
-/// too, which then stay as the recognizer wrote them.
-///
-/// The 29,665 most frequent words of wordfreq 3.1.1's English list (its data is CC BY-SA 4.0,
-/// github.com/rspeer/wordfreq), letters and apostrophes only, about 238 KB. They are one sorted
-/// string, searched by halves: an array literal this long slows the build, and hashing every
-/// word into a set took 30 ms, too long for the main actor at hotkey down.
+// ADR 0008 D15
 enum CommonWords {
-    /// Whether `word`, lowercase, is in the list.
+    // ADR 0008 D16
     static func contains(_ word: String) -> Bool {
         var low = all.startIndex
         var high = all.endIndex
@@ -24,14 +15,13 @@ enum CommonWords {
         return low < all.endIndex && all[low] == word
     }
 
-    /// Split as bytes, which is far faster than as characters; nearly every word is short enough
-    /// to be a small string, stored inline.
+    // ADR 0008 D17
     private static let all = list.utf8.split {
         $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\n")
     }
     .map { String(decoding: $0, as: UTF8.self) }
 
-    /// In code point order, which is how Swift orders these ASCII words.
+    // ADR 0008 D18
     private static let list = """
         a a's aa aaa aac aap aaron ab aba aback abandon abandoned abandoning abandonment abba abbas
         abbey abbot abbott abbreviated abbreviation abbreviations abby abc abc's abd abdel abdomen

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A done state at the trailing end of a row: a filled checkmark and a word, in success. It
-/// arrives the way a permission row's Granted does.
 struct SuccessLabel: View {
     let title: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A heard or written word as the Dictionary draws it: the heard side struck through in the
-/// voice's amber, the written side in the writing's slate blue, each on a faint tint of its color.
 struct DictionaryMark: View {
     enum Side {
         case heard
@@ -31,7 +29,6 @@ struct DictionaryMark: View {
     }
 }
 
-/// The arrow from a heard word to what is written for it.
 struct DictionaryArrow: View {
     var body: some View {
         Image(systemName: Brand.Symbol.pairArrow)
@@ -41,7 +38,6 @@ struct DictionaryArrow: View {
     }
 }
 
-/// A heard word, the arrow, and what is written for it, as the learning summary shows them.
 struct DictionaryPair: View {
     let heard: String
     let written: String

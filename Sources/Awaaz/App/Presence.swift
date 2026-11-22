@@ -2,26 +2,16 @@ import AppKit
 import Observation
 import os
 
-/// How awaaz shows itself besides the pill: the menu bar icon, and a Dock icon with Cmd-Tab.
-/// Both are settings, on unless turned off, and never both off: Settings holds the last one
-/// on, and a launch with both off turns the icon back on. The app launches as an accessory
-/// (LSUIElement) and becomes a regular app at once when Show in Dock is on; the Dock icon then
-/// stays until Quit, with a window open or not, like any app. Window changes are read from
-/// AppKit's notifications, filtered to the app's titled windows, to hand the focus back when
-/// the last one closes; nothing is polled.
+// ADR 0010 D31
 @Observable
 final class Presence {
-    /// The one presence, shared by the scene that shows the menu bar icon, the app delegate and
-    /// Settings.
     static let shared = Presence()
 
-    /// Whether the menu bar icon shows; the menu bar extra's `isInserted` binding.
     var showsInMenuBar: Bool {
         didSet { defaults.set(showsInMenuBar, forKey: SettingsKey.showsInMenuBar) }
     }
 
-    /// Whether the app has a Dock icon and a place in Cmd-Tab. Off, it never does, and its
-    /// windows still come to the front.
+    // ADR 0010 D32
     var showsInDock: Bool {
         didSet {
             defaults.set(showsInDock, forKey: SettingsKey.showsInDock)
@@ -29,20 +19,16 @@ final class Presence {
         }
     }
 
-    /// Whether one of the app's titled windows is open, on screen or in the Dock.
+    // ADR 0010 D33
     private(set) var hasOpenWindow = false
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Whether the settings move the activation policy; off for the offscreen UI tests, whose
-    /// process must never become an app with a Dock icon or take the focus.
+    // ADR 0013 D20
     @ObservationIgnored private let appliesPolicy: Bool
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
-    /// The app in front before a window of ours was brought up; it gets the focus back when the
-    /// last window closes.
+    // ADR 0010 D34
     @ObservationIgnored private weak var previousApp: NSRunningApplication?
-    /// Whether the app has become a regular app once already. The first time goes through the
-    /// Dock, as Ice does: switching from accessory to regular while active otherwise leaves the
-    /// menu bar showing the previous app's menus.
+    // ADR 0010 D35
     @ObservationIgnored private var hasActivatedAsRegular = false
 
     init(defaults: UserDefaults = .standard, appliesPolicy: Bool = true) {
@@ -59,7 +45,6 @@ final class Presence {
         }
     }
 
-    /// Starts following the app's windows; the app delegate calls this once at launch.
     func start() {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
@@ -84,17 +69,14 @@ final class Presence {
         applyPolicy()
     }
 
-    /// Notes the app in front before one of ours opens a window, so closing the last window
-    /// hands the focus back to it.
+    // ADR 0010 D36
     func rememberFrontApp() {
         guard let front = NSWorkspace.shared.frontmostApplication, front != .current else { return }
         previousApp = front
     }
 
-    /// Activates the app and brings every real window whose identifier starts with `id` (all
-    /// of them when `id` is nil) in front of every app's windows.
     func bringForward(_ id: String? = nil) {
-        // An E2E run keeps its windows behind the person's apps and never activates.
+        // ADR 0013 D21
         guard !E2EMode.staysInBackground else {
             windowsChanged(closing: nil)
             return
@@ -105,19 +87,15 @@ final class Presence {
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }
-        // A window ordered in while another app keeps the focus never becomes key, so the count
-        // does not wait for that notification.
+        // ADR 0010 D37
         windowsChanged(closing: nil)
     }
 
-    /// A window that counts as one of the app's own: titled and not a panel.
     private static func isReal(_ window: NSWindow) -> Bool {
         window.styleMask.contains(.titled) && !(window is NSPanel)
     }
 
-    /// Counts the open windows again, leaving out one that is closing, and hands the focus back
-    /// when the last one closes. The Dock icon stays either way. A hidden app (Cmd-H) keeps
-    /// what it had.
+    // ADR 0010 D38
     private func windowsChanged(closing: NSWindow?) {
         let application = NSApplication.shared
         guard !application.isHidden else { return }
@@ -135,7 +113,6 @@ final class Presence {
         }
     }
 
-    /// Sets the activation policy the Dock setting calls for.
     private func applyPolicy() {
         guard appliesPolicy else { return }
         let application = NSApplication.shared
@@ -143,7 +120,7 @@ final class Presence {
         guard target != application.activationPolicy() else { return }
         Logger.app.info("presence: policy \(target == .regular ? "regular" : "accessory")")
         if target == .regular {
-            // A launch with no window, at login say, takes its Dock icon without the focus.
+            // ADR 0010 D39
             if application.isActive || hasOpenWindow {
                 activateAsRegular()
             } else {
@@ -152,17 +129,15 @@ final class Presence {
             return
         }
         application.setActivationPolicy(.accessory)
-        // Show in Dock turned off with the window open: the switch deactivates the app, and
-        // the window it was turned off in stays in front.
+        // ADR 0010 D40
         if hasOpenWindow {
             bringForward()
         }
     }
 
-    /// Becomes a regular app in front, Ice's way: the first time, the Dock is activated and the
-    /// app takes the focus from it a moment later; after that, straight from the app in front.
+    // ADR 0010 D41
     private func activateAsRegular() {
-        // An E2E run takes its Dock icon without the Dock hop or any activation.
+        // ADR 0013 D22
         if E2EMode.staysInBackground {
             NSApplication.shared.setActivationPolicy(.regular)
             return
@@ -182,14 +157,13 @@ final class Presence {
         } else {
             NSApplication.shared.activate()
         }
-        // The setting may have been turned off during the hop.
+        // ADR 0010 D42
         guard PresencePolicy.activationPolicy(showsInDock: showsInDock) == .regular else { return }
         NSApplication.shared.setActivationPolicy(.regular)
         bringForward()
     }
 
-    /// The last window closed while the app was in front: the app before it gets the focus,
-    /// instead of an app with nothing on screen keeping it.
+    // ADR 0010 D43
     private func handFocusBack() {
         let application = NSApplication.shared
         guard application.isActive, !E2EMode.staysInBackground else { return }
@@ -202,6 +176,6 @@ final class Presence {
         previousApp = nil
     }
 
-    /// How long the first activation waits on the Dock, as Ice does.
+    // ADR 0010 D44
     private static let dockHop: Duration = .milliseconds(200)
 }

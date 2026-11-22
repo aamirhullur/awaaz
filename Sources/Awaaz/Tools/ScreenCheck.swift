@@ -3,12 +3,7 @@ import AwaazStore
 import AwaazWriting
 import Foundation
 
-/// `--read-screen <seconds>`: waits, so another app can be brought to the front, then reads the
-/// front window as a take does and prints how long the read took, how much text it found and the
-/// screen words it keeps. With `--heard "<text>"` it also prints that text through the dictionary
-/// without and with the screen words, the before and after of one take. `--screen-text <file>`
-/// takes the screen's text from a file instead of a window; `--screen-out <file>` saves the text
-/// read, to replay it later.
+// ADR 0013 D99
 nonisolated enum ScreenCheck {
     @concurrent
     static func run(
