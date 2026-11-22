@@ -569,10 +569,6 @@ final class AppState {
         argument(after: "--history-day").flatMap { Int($0) }
     }
 
-    static var fixWordAtLaunch: String? {
-        argument(after: "--fix-word")
-    }
-
     static func argument(after flag: String) -> String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1)
