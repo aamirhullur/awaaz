@@ -146,6 +146,10 @@ def passed(check, digest):
     return (CACHE / check / digest).exists()
 
 
+def forget(check, digest):
+    (CACHE / check / digest).unlink(missing_ok=True)
+
+
 def remember(check, digest, seconds):
     (CACHE / check).mkdir(parents=True, exist_ok=True)
     (CACHE / check / digest).write_text(json.dumps({"seconds": seconds, "at": time.time()}))
@@ -224,6 +228,17 @@ def unfinished(text):
     return open_tests
 
 
+def failures(text):
+    """The tests a log shows failed, each once, in the order they ended."""
+    names = []
+    for line in text.splitlines():
+        ended = re.match(r"\S+ Test (.+?)(?: with \d+ test cases?)? failed after ", line)
+        if ended and not ended.group(1).startswith(("run with ", "case ")):
+            if ended.group(1) not in names:
+                names.append(ended.group(1))
+    return names
+
+
 def shards(tests, count):
     """The UI suite's tests dealt into `count` filters, one regex per test, by suite so a
     suite's setup is shared, the largest suites first onto the emptiest shard."""
@@ -293,9 +308,16 @@ def verify(check, args, root_tree, targets, toolchain):
         # ADR 0014 D95
         ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
         good = not hung and ran and not crashed and (reports == 0 if check in MARKERS else not failed)
-        if good:
+        if good and not failed:
             remember(check, digests[name], seconds)
-            note = f", {len(failed)} test runs failed on timing" if failed and check in MARKERS else ""
+        else:
+            forget(check, digests[name])
+        if good:
+            # ADR 0014 D101
+            missed = failures(text) if failed else []
+            note = (f", failed tests not counted under a sanitizer: "
+                    f"{', '.join(missed)}" if missed
+                    else f", {len(failed)} test runs failed" if failed else "")
             say(f"    pass {name} in {seconds:.0f} s{note}")
         else:
             ok = False

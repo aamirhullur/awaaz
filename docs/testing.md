@@ -32,7 +32,7 @@ AGENTS.md asks for a design review of these sheets before a PR that changes how 
 - Each test target's result is kept in `~/Library/Caches/awaaz-verify` under a hash of everything it reads: its tests, the sources it depends on, the package files, the resources, the Xcode in use and `verify.py` itself. A target that passed on the same inputs is not run again.
 - The test bundles run straight from the build, in parallel, and the UI suite is split across 4 processes. The sanitized checks leave out the UI and end to end suites.
 - A bundle that runs past 5 minutes, or 15 under a sanitizer, is stopped and fails the check, naming the tests that started and never ended.
-- Under a sanitizer, its reports fail the check, and so does a process that a signal ended, even when its tests passed. Timing failures there are reported, not counted.
+- Under a sanitizer, its reports fail the check, and so does a process that a signal ended, even when its tests passed. Failed tests there do not fail it yet: the pass line names each one, and the target runs again next time.
 - `--dry-run` says what would run, `--force` runs everything, `--skip <target>` leaves a test target out, `--background` runs at background priority for the post-commit hook, which runs `tests` alone.
 
 ## CI
