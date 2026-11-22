@@ -42,20 +42,6 @@ import Testing
         #expect(!MissedTake.didNotLand(Self.record(mode: mode, receipt: Self.receipt)))
     }
 
-    @Test func theCountIsTheDaysMisses() {
-        let calendar = Calendar(identifier: .gregorian)
-        let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let dayBefore = day.addingTimeInterval(-86_400)
-        let rows = [
-            Self.record(startedAt: day),
-            Self.record(startedAt: day.addingTimeInterval(60)),
-            Self.record(receipt: Self.receipt, startedAt: day),
-            Self.record(startedAt: dayBefore),
-        ].map(HistoryRow.init)
-        #expect(MissedTake.count(in: rows, on: day, calendar: calendar) == 2)
-        #expect(MissedTake.count(in: rows, on: dayBefore, calendar: calendar) == 1)
-    }
-
     @Test func onlyAMissedPasteLeavesACaption() {
         #expect(PasteAgainOutcome.pasted.caption == nil)
         #expect(

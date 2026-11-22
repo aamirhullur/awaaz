@@ -7,7 +7,6 @@ struct SettingsHistorySection: View {
 
     var body: some View {
         @Bindable var appState = appState
-        let question = appState.keepTakesQuestion
         AwaazCard {
             // ADR 0011 D218
             VStack(alignment: .leading, spacing: 0) {
@@ -30,12 +29,8 @@ struct SettingsHistorySection: View {
             .accessibilityIdentifier("settings.history.saveAudio")
         }
         .awaazConfirmation(
-            question?.confirmation ?? Self.placeholder, isPresented: isAsking
-        ) {
-            if let question {
-                appState.confirmKeepTakes(question)
-            }
-        }
+            item: $appState.keepTakesQuestion, confirmation: \.confirmation,
+            confirm: appState.confirmKeepTakes)
     }
 
     private var keepTakes: Binding<TakeRetention> {
@@ -43,12 +38,4 @@ struct SettingsHistorySection: View {
             get: { appState.settings.keepTakes },
             set: { appState.chooseKeepTakes($0) })
     }
-
-    private var isAsking: Binding<Bool> {
-        Binding(
-            get: { appState.keepTakesQuestion != nil },
-            set: { if !$0 { appState.keepTakesQuestion = nil } })
-    }
-
-    private static let placeholder = KeepTakesQuestion(retention: .forever, count: 0).confirmation
 }
