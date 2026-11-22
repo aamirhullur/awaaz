@@ -8,7 +8,6 @@ import Testing
 @testable import Awaaz
 @testable import AwaazParakeet
 
-/// Holds the first encoder window until the test lets it go.
 private actor EncoderGate {
     private var calls = 0
     private var held: CheckedContinuation<Void, Never>?
@@ -34,8 +33,6 @@ private actor EncoderGate {
     }
 }
 
-/// An encoder that answers every window with eight frames of zeros, the first once its gate
-/// opens.
 nonisolated private final class GatedEncoder: WindowEncoding {
     let gate: EncoderGate
 
@@ -55,7 +52,6 @@ nonisolated private final class GatedEncoder: WindowEncoding {
     }
 }
 
-/// A whole-take pass that hears a loud take as "alpha" and a quieter one as "bravo".
 nonisolated private struct LoudnessWhole: WholeTakeHearing {
     func transcribeWithTimings(
         _ samples: [Float]
@@ -69,7 +65,7 @@ nonisolated private struct LoudnessWhole: WholeTakeHearing {
     }
 }
 
-/// The router the app takes its live engine from, over the real Unified recognizer and engine.
+// ADR 0002 D135
 @Suite struct RoutedRecognizerTests {
     private func audio(amplitude: Float) -> CapturedBuffer {
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
@@ -84,10 +80,7 @@ nonisolated private struct LoudnessWhole: WholeTakeHearing {
             level: AudioLevel(measuring: buffer))
     }
 
-    /// A take cancelled while its finish is in Unified's encoder is cancelled there, though the
-    /// router already handed the finish on: the next English take then starts on Unified and
-    /// hears only its own words. Before, the cancel reached no engine, and Unified refused the
-    /// next take as already running.
+    // ADR 0002 D136
     @Test func aCancelDuringTheFinishReachesUnified() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-routed-\(UUID().uuidString)")

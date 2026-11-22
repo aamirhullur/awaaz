@@ -6,7 +6,6 @@ import Testing
     @Test(
         "commands apply left to right, whole phrases only",
         arguments: [
-            // New paragraph and new line, with and without the transcriber's punctuation.
             ("Hello there. New paragraph. How are you?", "Hello there.\n\nHow are you?"),
             ("Hello there new paragraph How are you", "Hello there\n\nHow are you"),
             ("First line. New line. Second line.", "First line.\nSecond line."),
@@ -20,7 +19,6 @@ import Testing
             ("Hello new paragraph ", "Hello\n\n"),
             ("New paragraph. Hello", "\n\nHello"),
             ("Is that it... New line... Yes.", "Is that it...\nYes."),
-            // Scratch that, back to the previous sentence end.
             (
                 "I can come Monday. Actually Tuesday, scratch that. Wednesday works.",
                 "I can come Monday. Wednesday works."
@@ -38,10 +36,8 @@ import Testing
             ("scratch that", ""),
             ("Wait scratch that, scratch that. Done.", "Done."),
             ("Really?! Scratch that. Fine.", "Fine."),
-            // Scratch that right after a new paragraph takes the break and the sentence.
             ("One. Two. New paragraph. Scratch that. Three.", "One. Three."),
             ("One. New line. Scratch that. Two.", "Two."),
-            // Inside a longer phrase, nothing happens.
             ("scratch that idea is good", "scratch that idea is good"),
             ("The scratch that remains", "The scratch that remains"),
             ("We need a new line of code", "We need a new line of code"),

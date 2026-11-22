@@ -5,13 +5,7 @@ import Testing
 
 @testable import AwaazAudio
 
-/// A Bluetooth take end to end with no hardware: spoken words (from `say`) heard by the Mac's
-/// microphone at 48 kHz and by AirPods in their call profile at 24 kHz, after the faint burst
-/// and half second of zeros the profile switch delivers, joined by the capture stream and
-/// transcribed by the installed speech model. These are the takes that failed on real AirPods:
-/// first when the handover sent audio back in time, then when it took the burst for the
-/// headset's audio and the zeros swallowed the first words. Skipped where the model is not
-/// installed.
+// ADR 0003 D149
 @Suite(.serialized) struct BluetoothTakeTests {
     static let locale = Locale(identifier: "en-US")
     nonisolated static let sentence =
@@ -21,8 +15,7 @@ import Testing
         await SpeechAssets.status(locale: locale) == .installed
     }
 
-    /// The sentence spoken by `say`, as mono Float32 at `rate`. `say` runs once and is awaited
-    /// without blocking a thread, since the final pass's timing tests share the pool.
+    // ADR 0013 D224
     private static func speech(at rate: Double) async throws -> AVAudioPCMBuffer {
         let (samples, spokenRate) = try await spoken.value
         let source = try #require(
@@ -49,7 +42,6 @@ import Testing
         return buffer
     }
 
-    /// The first channel of what `say` spoke, and its rate.
     private nonisolated static let spoken = Task<([Float], Double), any Error> {
         let url = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-speech-\(UUID().uuidString).aiff")
@@ -72,8 +64,6 @@ import Testing
         return (samples, file.processingFormat.sampleRate)
     }
 
-    /// `audio` from `delay` seconds into the take, after exact zeros, in 100 ms buffers stamped
-    /// on the host clock from `origin`.
     private static func buffers(
         of audio: AVAudioPCMBuffer, after delay: Double, origin: UInt64
     ) throws -> [CapturedBuffer] {
@@ -99,7 +89,6 @@ import Testing
         }
     }
 
-    /// What the recognizer makes of `buffers`, fed in order.
     private func transcribe(_ buffers: [CapturedBuffer]) async throws -> String {
         let recognizer = AppleSpeechRecognizer()
         _ = try await recognizer.start(locale: Self.locale, vocabulary: [])
@@ -114,15 +103,14 @@ import Testing
             text.lowercased().split { !$0.isLetter }.map(String.init))
     }
 
-    /// The bridge carries the burst and the zeros, the headset the rest: the take is heard
-    /// whole, its first words included.
+    // ADR 0003 D150
     @Test(.enabled { await BluetoothTakeTests.modelInstalled() })
     func aBridgedTakeIsHeardWholeAcrossTheHandover() async throws {
         let origin = AVAudioTime.hostTime(forSeconds: 1_000)
         let bridge = try await Self.buffers(of: Self.speech(at: 48_000), after: 0, origin: origin)
         let headset = try await Self.buffers(of: Self.speech(at: 24_000), after: 0, origin: origin)
             .enumerated().map { index, captured in
-                // The call profile's faint burst, 300 ms of it, then as long of zeros.
+                // ADR 0003 D151
                 switch index {
                 case 0...2: Self.scaled(captured, by: 0.0002)
                 case 3...5: Self.scaled(captured, by: 0)
@@ -131,7 +119,6 @@ import Testing
             }
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
         let output = CaptureStream(into: continuation, bridged: true)
-        // The two inputs deliver side by side, the bridge a little ahead.
         for index in 0..<max(bridge.count, headset.count) {
             if index < bridge.count { output.receive(bridge[index], from: .bridge) }
             if index < headset.count { output.receive(headset[index], from: .microphone) }
@@ -140,7 +127,6 @@ import Testing
         var joined: [CapturedBuffer] = []
         for await buffer in stream { joined.append(buffer) }
         #expect(joined.allSatisfy { $0.buffer.format == CaptureStream.format })
-        // Real from 600 ms, and for long enough half a second on.
         #expect(output.bridgedSeconds > 1.09 && output.bridgedSeconds < 1.21)
         let text = try await transcribe(joined)
         let heard = Self.words(text)
@@ -149,10 +135,7 @@ import Testing
             "heard: \(text)")
     }
 
-    /// Why the stream stamps every buffer with the exact frames before it: the analyzer fails
-    /// a session whose audio goes back in time (SFSpeechErrorDomain 17, audioDisordered), as
-    /// the first bridge did when its rounded stamps overlapped at the handover. A change of
-    /// format alone it takes. If either expectation breaks, the platform changed.
+    // ADR 0003 D152
     @Test(.enabled { await BluetoothTakeTests.modelInstalled() })
     func theAnalyzerTakesAFormatChangeButNotAudioThatGoesBack() async throws {
         let origin = AVAudioTime.hostTime(forSeconds: 1_000)
@@ -168,7 +151,6 @@ import Testing
         }
     }
 
-    /// `captured` stamped `frames` earlier than it is.
     private static func restamped(_ captured: CapturedBuffer, back frames: Int) -> CapturedBuffer {
         let time = captured.time
         return CapturedBuffer(
@@ -179,7 +161,6 @@ import Testing
             level: captured.level)
     }
 
-    /// `captured` with its samples multiplied by `gain`, so 0 makes it exact zeros.
     private static func scaled(_ captured: CapturedBuffer, by gain: Float) -> CapturedBuffer {
         if let data = captured.buffer.floatChannelData?[0] {
             for frame in 0..<Int(captured.buffer.frameLength) { data[frame] *= gain }

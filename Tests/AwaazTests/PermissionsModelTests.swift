@@ -20,8 +20,7 @@ import Testing
         return permissions
     }
 
-    // 2026-11-19: Apple's English model failed to download, and every launch opened Something
-    // changed although Parakeet heard every English take.
+    // ADR 0010 D93
     @Test("Apple's model is needed only for a language Apple's recognizer hears")
     func speechModelOnlyWhenUsed() {
         #expect(Self.permissions(speech: .notInstalled, locale: "en_US", unified: true).allGranted)

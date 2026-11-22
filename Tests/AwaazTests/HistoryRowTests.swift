@@ -39,7 +39,6 @@ import Testing
         #expect(history.profile(for: Self.row(bundleID: nil)) == .default)
     }
 
-    /// A take heard on `microphone`, connected by `transport` as the store keeps it.
     static func heard(
         on microphone: String, _ transport: String, bridgedMs: Int? = nil
     ) -> HistoryRow {

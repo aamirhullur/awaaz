@@ -4,8 +4,6 @@ import Testing
 @testable import AwaazAudio
 
 @Suite struct CaptureStreamTests {
-    /// A 100 ms tone at `rate` starting at `start` ms of host time, silent for its first
-    /// `silentMS`.
     private func buffer(
         at start: Double, rate: Double, silentMS: Double = 0
     ) throws
@@ -55,8 +53,7 @@ import Testing
         #expect(abs(seconds(buffers) - 1) < 0.001)
     }
 
-    /// A microphone restarted on a new rate mid-take (a headset entering its call profile)
-    /// still comes out in one format, with nothing lost at the switch.
+    // ADR 0003 D126
     @Test func aMicrophoneThatChangesRateMidTakeKeepsOneFormat() async throws {
         let buffers = try await collect { output in
             for index in 0..<5 {
@@ -85,8 +82,6 @@ import Testing
         var buffers: [CapturedBuffer] = []
         for await buffer in stream { buffers.append(buffer) }
         expectOneTimeline(buffers)
-        // The headset is real from 460 ms and has been for long enough at 1000, where the
-        // bridge already was.
         #expect(abs(output.bridgedSeconds - 1) < 0.0001)
         #expect(abs(seconds(buffers) - 1.2) < 0.001)
     }

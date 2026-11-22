@@ -4,9 +4,7 @@ import Synchronization
 
 @testable import AwaazStore
 
-/// A keychain in memory: one slot for the item, plus scripted statuses for reads and adds.
 final class FakeKeychain: KeychainItems, Sendable {
-    /// The attributes of one SecItemAdd call that the custody's contract fixes.
     struct AddedItem: Sendable, Equatable {
         var itemClass: String?
         var service: String?
@@ -29,11 +27,9 @@ final class FakeKeychain: KeychainItems, Sendable {
 
     struct State: Sendable {
         var stored: Data?
-        /// Statuses the next reads return, in order, before real behaviour resumes.
         var readStatuses: [OSStatus]
-        /// A status every add returns instead of storing the item.
         var addStatus: OSStatus?
-        /// What lands in the slot when a scripted add runs, as if another process won a race.
+        // ADR 0007 D67
         var storedOnAdd: Data?
         var added: [AddedItem] = []
     }
@@ -87,7 +83,6 @@ final class FakeKeychain: KeychainItems, Sendable {
     }
 }
 
-/// Collects the pauses a custody asked for instead of sleeping through them.
 final class PauseRecorder: Sendable {
     private let values = Mutex<[TimeInterval]>([])
 

@@ -6,7 +6,6 @@ import Testing
 @Suite struct ReleaseTailTests {
     private let release: UInt64 = AVAudioTime.hostTime(forSeconds: 100)
 
-    /// `milliseconds` after the release, in host time.
     private func at(_ milliseconds: Double) -> UInt64 {
         release + AVAudioTime.hostTime(forSeconds: milliseconds / 1000)
     }
@@ -37,15 +36,12 @@ import Testing
             minimum: .milliseconds(80), quiet: .milliseconds(100), maximum: .milliseconds(300),
             settled: .milliseconds(300))
         let longQuiet = release - AVAudioTime.hostTime(forSeconds: 0.3)
-        // Not before the audio reaches the release: a voice may still be in what is to come.
         let before = release - AVAudioTime.hostTime(forSeconds: 0.02)
         #expect(!settling.isComplete(release: release, through: before, lastVoice: longQuiet))
         #expect(settling.isComplete(release: release, through: at(0), lastVoice: longQuiet))
-        // A voice heard closer to the release than that keeps the minimum.
         let justQuiet = release - AVAudioTime.hostTime(forSeconds: 0.25)
         #expect(!settling.isComplete(release: release, through: at(60), lastVoice: justQuiet))
         #expect(settling.isComplete(release: release, through: at(80), lastVoice: justQuiet))
-        // A take with no voice in it has nothing to hear out.
         #expect(settling.isComplete(release: release, through: at(0), lastVoice: 0))
     }
 

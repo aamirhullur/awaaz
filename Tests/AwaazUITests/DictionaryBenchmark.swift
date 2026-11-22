@@ -8,10 +8,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// What the Dictionary page costs with a long list, offscreen: opening it, scrolling it top
-    /// to bottom and back, and typing a search. Prints its numbers; run it with
-    /// `AWAAZ_BENCH=1 swift test --filter DictionaryBenchmark` before and after a change. It
-    /// asserts nothing about cost, which is read and compared by hand.
+    // ADR 0013 D252
     @MainActor
     @Suite(.enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
     struct DictionaryBenchmark {
@@ -64,14 +61,13 @@ extension OffscreenUI {
             turn(host)
         }
 
-        /// One layout pass and one turn of the run loop, so SwiftUI's updates run.
+        // ADR 0013 D253
         private static func turn(_ host: NSView) {
             host.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.001))
             host.layoutSubtreeIfNeeded()
         }
 
-        /// The page's scroll view: the tallest document in the window.
         private static func scrollView(in view: NSView) -> NSScrollView? {
             var found: [NSScrollView] = []
             func walk(_ view: NSView) {
@@ -84,7 +80,7 @@ extension OffscreenUI {
             }
         }
 
-        /// The instructions `body` cost this process: unlike time, a busy Mac does not change it.
+        // ADR 0013 D254
         private static func cost(_ body: () -> Void) -> UInt64 {
             let start = instructions()
             body()
@@ -105,8 +101,6 @@ extension OffscreenUI {
             String(format: "%.0f M instructions", Double(instructions) / 1e6)
         }
 
-        /// `count` Replacements rows: of every three, a typed rule, a learned one and a word,
-        /// added a minute apart, some of the rules fired.
         private static func seed(_ count: Int, into store: TakeStore) throws {
             for index in 0..<count {
                 let at = UIWorld.now.addingTimeInterval(-Double(index) * 60)

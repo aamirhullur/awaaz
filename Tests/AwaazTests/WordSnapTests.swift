@@ -6,12 +6,10 @@ import Testing
 @Suite struct WordSnapTests {
     static let text = "It has a lot of tech tips, and I don't know."
 
-    /// The text `range` selects in `text`.
     static func words(_ range: NSRange, in text: String = text) -> String {
         (text as NSString).substring(with: range)
     }
 
-    /// The range of `part` in `text`, moved by `start` and `end` characters at either end.
     static func selection(
         of part: String, start: Int = 0, end: Int = 0, in text: String = text
     ) -> NSRange {

@@ -10,7 +10,6 @@ extension E2E {
     @Suite @MainActor struct Settings {
         static let tabs = ["General", "Keys", "Microphone", "Models", "Dictionary", "History"]
 
-        /// One control on each tab, by its identifier.
         static let controls = [
             "General": "settings.general.showInDock", "Keys": "settings.keys.dictate",
             "Microphone": "settings.microphone.useSystemDefault",
@@ -19,7 +18,6 @@ extension E2E {
             "History": "settings.history.keepTakesFor",
         ]
 
-        /// Shows the Settings tab titled `title` and waits for it to read as selected.
         static func show(_ title: String, in app: AppSession) async throws {
             let id = "settings.tab.\(title.lowercased())"
             let window = try await app.settingsPage()
@@ -29,16 +27,13 @@ extension E2E {
             }
         }
 
-        /// The switch of the setting row `id`; the row's identifier names the row, the switch
-        /// is inside it.
         static func toggle(_ id: String, in app: AppSession) async throws -> AXElement {
             let window = try await app.settingsPage()
             let row = try await app.element(.id(id), in: window)
             return row.role == "AXCheckBox" ? row : try #require(row.first(.role("AXCheckBox")))
         }
 
-        /// Cmd-comma is the app menu's Settings item, pressed through Accessibility: the main
-        /// window on the Settings page, its sidebar row selected.
+        // ADR 0013 D183
         @Test func opensFromTheAppMenu() async throws {
             try await withApp { app in
                 let item = try app.mainMenuItem(["Awaaz E2E", "Settings"])
@@ -56,8 +51,7 @@ extension E2E {
             }
         }
 
-        /// Cmd-1 to Cmd-6 are the tab buttons' own shortcuts, so each tab is pressed through
-        /// Accessibility instead.
+        // ADR 0013 D184
         @Test func everyTabRenders() async throws {
             try await withApp { app in
                 try await app.press(.id("sidebar.settings"))
@@ -97,8 +91,7 @@ extension E2E {
                 try await Self.toggle("settings.general.showInMenuBar", in: app).press()
                 try await Wait.until("the menu bar icon gone") { app.statusItem == nil }
                 #expect(app.isRunning)
-                // awaaz always keeps one place to live: with the menu bar icon off, the Dock
-                // setting is held on.
+                // ADR 0010 D83
                 _ = try await app.element(
                     AXQuery.containing(SettingsGeneralSection.dockHeldNote), in: window)
                 #expect(
@@ -119,9 +112,7 @@ extension E2E {
                 try await Wait.until("Launch at login on") {
                     (try? Self.toggleNow("settings.general.launchAtLogin", in: app))?.value == "1"
                 }
-                // E2E mode only remembers the choice: a real registration would show its error.
-                // System Events is not asked for the login items: that would put an Automation
-                // consent dialog in front of the person.
+                // ADR 0013 D185
                 #expect(window.first(.containing("Operation not permitted")) == nil)
                 try await Self.toggle("settings.general.launchAtLogin", in: app).press()
             }
@@ -162,7 +153,6 @@ extension E2E {
             try await withApp { app in
                 let window = try await app.mainWindow()
                 try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
-                // The width stops at the minimum; the height at the tallest page's own minimum.
                 try await Wait.until("the window at its minimum size") {
                     guard let frame = app.mainWindowNow?.frame else { return false }
                     return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
@@ -278,7 +268,6 @@ extension E2E {
 }
 
 extension AXValue {
-    /// A size wrapped for an Accessibility write.
     static func size(_ size: CGSize) -> AXValue {
         var size = size
         return AXValueCreate(.cgSize, &size)!

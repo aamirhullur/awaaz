@@ -8,7 +8,7 @@ import Testing
 
 @Suite struct HistoryQuietGapTests {
     let calendar = Calendar.current
-    /// Noon of a fixed day, so no pair below crosses midnight.
+    // ADR 0013 D230
     var noon: Date {
         calendar.date(
             bySettingHour: 12, minute: 0, second: 0,
@@ -40,7 +40,7 @@ import Testing
     }
 
     @Test func theQuietRunsFromTheEndOfTheEarlierTake() {
-        // An hour between the starts, but the earlier take spoke for a minute of it.
+        // ADR 0011 D337
         #expect(
             HistoryQuietGap(
                 from: row(minutesAfterNoon: 0, seconds: 60), to: row(minutesAfterNoon: 60),

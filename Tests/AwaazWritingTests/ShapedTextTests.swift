@@ -62,7 +62,6 @@ import Testing
         #expect(span.origin == .matcher(term: "Aetme"))
         #expect(shaped.text(in: span.range) == "Aetme")
         #expect(shaped.heardText(in: span.heardRange) == "Etme")
-        // The words around it went in as heard, at the same offsets less the one extra letter.
         #expect(shaped.heardRange(of: 0..<3) == 0..<3)
         #expect(shaped.heardRange(of: 15..<18) == 14..<17)
         #expect(shaped.heardRange(of: 9..<14) == nil)
@@ -104,7 +103,6 @@ import Testing
         #expect(shaped.text == "so yes")
         #expect(shaped.spans.allSatisfy { $0.origin == .heard })
         #expect(shaped.heardRange(of: 3..<6) == 6..<9)
-        // Across the removed word the shaped text is not one stretch of the transcript.
         #expect(shaped.heardRange(of: 0..<6) == nil)
     }
 
@@ -157,7 +155,6 @@ import Testing
                     heard: "see vix", written: "cvix", range: 45..<49,
                     origin: .matcher(term: "cvix")),
             ])
-        // A rule that writes back the heard words exactly changed nothing.
         let same = shaper.shapedWithProvenance("ask Zovek", mode: .dictate, dictionary: nil)
         #expect(same.dictionaryChanges.isEmpty)
     }
@@ -169,8 +166,6 @@ import Testing
         #expect(try JSONDecoder().decode(ShapedText.self, from: data) == shaped)
     }
 
-    /// The spans cover the text in order, each heard span's text is the transcript's text at its
-    /// heard range, and every heard range lies inside the transcript.
     private func expectWellFormed(_ shaped: ShapedText) {
         var offset = 0
         for span in shaped.spans {

@@ -3,9 +3,7 @@ import Testing
 
 @testable import AwaazAudio
 
-/// A press mutes other audio only when the room can hear it and something worth muting plays,
-/// never mutes awaaz itself or VoiceOver, and leaves the person's chosen apps playing, helpers
-/// and all.
+// ADR 0003 D145
 @Suite struct MuteDecisionTests {
     static let own: pid_t = 100
     static let awaaz = AudioProcess(
@@ -49,7 +47,7 @@ import Testing
         #expect(decision == .skip(.nothingPlaying))
     }
 
-    /// An excepted app alone is what is playing: muting everything else would silence nothing.
+    // ADR 0003 D146
     @Test func onlyAnExceptedAppPlayingMutesNothing() {
         let decision = MuteDecision.decide(
             route: .speakers, processes: [Self.zoom, Self.quietBrowser], ownPID: Self.own,
@@ -57,8 +55,7 @@ import Testing
         #expect(decision == .skip(.nothingPlaying))
     }
 
-    /// Arc's helpers say "company.thebrowser.browser.helper", lowercase, which no prefix of the
-    /// app's id matches: the app bundle they run from does (seen on 2026-10-26).
+    // ADR 0003 D147
     @Test func aHelperBelongsToTheAppItRunsFrom() {
         let helper = AudioProcess(
             object: 5, pid: 500, bundleID: "company.thebrowser.browser.helper",
@@ -76,7 +73,7 @@ import Testing
         #expect(!child.belongs(to: ""))
     }
 
-    /// Safari plays through WebKit's shared GPU process, which runs from no app.
+    // ADR 0003 D148
     @Test func safariCoversWebKitsPlayer() {
         let webKit = AudioProcess(
             object: 8, pid: 800, bundleID: "com.apple.WebKit.GPU", isPlaying: true)

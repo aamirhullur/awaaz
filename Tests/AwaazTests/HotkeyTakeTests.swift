@@ -8,15 +8,9 @@ import Testing
 
 @testable import Awaaz
 
-/// The hotkey tap and the take coordinator together, as the running app wires them: key events
-/// become edges at once and reach the app later, so a burst of keys runs the tap ahead of the
-/// app. Each test posts keys the way a hand does and checks what the person sees, the pill and
-/// its lock badge, that Escape still reaches a locked take, and that a press always ends one.
-/// The tap's and the app's tests each run alone and never saw the two disagree; a burst of
-/// Escape and a double tap once left a locked take that no press could stop (2026-11-11).
+// ADR 0004 D59
 @MainActor @Suite struct HotkeyTakeTests {
-    /// A key neither Awaaz nor Awaaz Dev ships with, so the tests never share a key with a real
-    /// app. The test host runs unbundled, which never yields its key to a running Awaaz.
+    // ADR 0013 D231
     static let hotkey = Hotkey.modifierKeys([.rightControl])
 
     struct Rig {
@@ -27,17 +21,15 @@ import Testing
         let store: TakeStore
         let clock: TestClock
 
-        /// Whether the pill is on screen with its lock badge.
         var showsLockBadge: Bool {
             preview.isShown && preview.showsLockBadge
         }
 
-        /// Whether the pill shows a locked take listening, and the tap lets Escape through.
+        // ADR 0004 D60
         var showsLockedTake: Bool {
             showsLockBadge && key.watchesKeys
         }
 
-        /// Whether nothing is left: no take in flight, no keystrokes watched, no lock badge.
         var isAtRest: Bool {
             !coordinator.hasTakeInFlight && !key.watchesKeys && !showsLockBadge
         }
@@ -92,7 +84,7 @@ import Testing
         #expect(await eventually { rig.isAtRest })
     }
 
-    /// A double tap at `time`: the second press locks, and its release is swallowed.
+    // ADR 0004 D61
     func doubleTap(_ key: PostedHotkey, at time: TimeInterval) {
         key.tap(at: time)
         key.tap(at: time + 0.1)
@@ -117,8 +109,7 @@ import Testing
         }
     }
 
-    /// Escape, then a double tap before the app has read the Escape: the app's end of the first
-    /// lock must not end the second.
+    // ADR 0004 D62
     @Test func aLockMadeBeforeTheAppReadsEscapeStillStopsOnTheNextPress() async throws {
         try await withRig { rig in
             doubleTap(rig.key, at: 0)
@@ -131,8 +122,7 @@ import Testing
         }
     }
 
-    /// Another key while the locking press is held abandons that take; a double tap right after,
-    /// before the app has read the abandon, locks a new take that the next press stops.
+    // ADR 0004 D63
     @Test func aLockMadeBeforeTheAppReadsAnAbandonStillStopsOnTheNextPress() async throws {
         try await withRig { rig in
             rig.key.tap(at: 0)
@@ -157,8 +147,7 @@ import Testing
         }
     }
 
-    /// The lock's time limit stops the take as a press would, and lets the lock go with it: the
-    /// next press starts a take of its own instead of stopping one that is over.
+    // ADR 0004 D64
     @Test func theLockTimeLimitEndsALockedTakeAndTheNextPressStartsANewOne() async throws {
         try await withRig { rig in
             doubleTap(rig.key, at: 0)
@@ -177,8 +166,7 @@ import Testing
         }
     }
 
-    /// A new hotkey restarts the tap during a locked take. The lock is the app's, so it outlives
-    /// the tap: Escape is still watched, and a press still stops the take.
+    // ADR 0004 D65
     @Test func aHotkeyChangeDuringALockedTakeStillStopsOnTheNextPress() async throws {
         try await withRig { rig in
             doubleTap(rig.key, at: 0)
@@ -191,15 +179,13 @@ import Testing
         }
     }
 
-    /// Escape, then a double tap, in one burst the app reads late: the lock it makes from them
-    /// still hears the next Escape.
+    // ADR 0004 D66
     @Test func escapeEndsATakeLockedThroughABurst() async throws {
         try await withRig { rig in
             doubleTap(rig.key, at: 0)
             #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
             rig.key.key(53, at: 5)
             doubleTap(rig.key, at: 5.05)
-            // A second take is heard, so the app has read the burst through the new lock.
             try #require(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 20 })
             rig.key.key(53, at: 10)
             #expect(await eventually { rig.isAtRest })
@@ -207,9 +193,7 @@ import Testing
         }
     }
 
-    /// A double tap and Escape in one burst the app reads late: the tap cannot know the second
-    /// press locked, so it keeps hearing keystrokes until the app has read both, and the Escape
-    /// still cancels the take it locked.
+    // ADR 0004 D67
     @Test func escapeRightAfterADoubleTapTheAppHasNotReadCancelsTheLockedTake() async throws {
         try await withRig { rig in
             doubleTap(rig.key, at: 0)
@@ -220,8 +204,7 @@ import Testing
         }
     }
 
-    /// Toggling, a press locks at once. Escape and that press in one burst the app reads late:
-    /// dropping the take Escape ended must not end the lock the press made.
+    // ADR 0004 D68
     @Test func togglingALockMadeBeforeTheAppReadsEscapeStillStopsOnTheNextPress() async throws {
         try await withRig { rig in
             rig.coordinator.tapToggles = true

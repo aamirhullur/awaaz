@@ -57,14 +57,12 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let model = ProfilesModel()
         model.store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        // An edit saved over the built-in Terminal: a delete that went through would drop it and
-        // Terminal would read as its default again.
+        // ADR 0006 D37
         var terse = AppProfile.terminal
         terse.prompt = "Commands only."
         model.save(terse)
         model.delete(id: "terminal")
         #expect(model.profiles.first { $0.id == "terminal" } == terse)
-        // A profile the person added is deleted, so the store did take deletes.
         let added = try #require(model.add())
         model.delete(id: added)
         #expect(!model.profiles.contains { $0.id == added })
@@ -111,7 +109,7 @@ import Testing
     @Test func onlyAnExactIDNamesTheProfileThatListsAnApp() {
         let profiles = AppProfile.defaults
         #expect(ProfilesModel.profile(listing: "com.apple.terminal", in: profiles) == .terminal)
-        // Slack Beta falls under Chat by its prefix only, so it may get a profile of its own.
+        // ADR 0006 D38
         #expect(ProfilesModel.profile(listing: "com.tinyspeck.beta", in: profiles) == nil)
     }
 

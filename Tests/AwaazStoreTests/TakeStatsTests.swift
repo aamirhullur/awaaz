@@ -12,7 +12,7 @@ import Testing
         return calendar
     }()
 
-    /// Monday 29 September 2025, midnight UTC: the start of a week.
+    // ADR 0013 D216
     var monday: Date {
         calendar.date(from: DateComponents(year: 2025, month: 9, day: 29))!
     }

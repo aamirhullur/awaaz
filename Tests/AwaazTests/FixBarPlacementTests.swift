@@ -4,7 +4,7 @@ import Testing
 @testable import Awaaz
 
 @Suite struct FixBarPlacementTests {
-    /// A pane 400 pt wide showing the text from y 0, the text's lines 22 pt tall.
+    // ADR 0011 D336
     static let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
     static let size = CGSize(width: 60, height: 34)
 

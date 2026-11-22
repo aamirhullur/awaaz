@@ -6,16 +6,14 @@ import Testing
 @testable import AwaazHotkey
 
 @Suite struct HotkeyDecoderTests {
-    /// One edge of the key, at a time in seconds for a press or a release.
     enum Input: Sendable, CustomStringConvertible {
         case press(TimeInterval)
         case release(TimeInterval)
         case escape
-        /// Another key while the hotkey's modifier keys are held.
         case key
-        /// The app ends the lock itself, as it does at the time limit or on a failure.
+        // ADR 0004 D52
         case unlock
-        /// The tap stopped, as on a hotkey change, so the press it saw is never released.
+        // ADR 0004 D53
         case forget
 
         var description: String {
@@ -33,7 +31,6 @@ import Testing
     static func down(_ time: TimeInterval) -> KeyEdge { .down(at: time, seen: .now) }
     static func up(_ time: TimeInterval) -> KeyEdge { .up(at: time, seen: .now) }
 
-    /// Feeds `inputs` to a fresh decoder and returns what it reported, plus the decoder.
     static func run(_ inputs: [Input], toggles: Bool = false) -> ([HotkeyEvent], HotkeyDecoder) {
         var decoder = HotkeyDecoder(toggles: toggles)
         var events: [HotkeyEvent] = []
@@ -56,7 +53,6 @@ import Testing
         return (events, decoder)
     }
 
-    /// One row of the lock gesture table.
     struct Gesture: Sendable, CustomTestStringConvertible {
         let name: String
         let inputs: [Input]
@@ -138,8 +134,6 @@ import Testing
         #expect(decoder.isLocked == gesture.endsLocked)
     }
 
-    /// One row of the table that pins every way through the gesture: what each sequence
-    /// reports, and whether the key ends held and the take locked.
     struct Trace: Sendable, CustomTestStringConvertible {
         let name: String
         var toggles = false
@@ -152,7 +146,6 @@ import Testing
     }
 
     static let traces: [Trace] = [
-        // Tap
         Trace(
             name: "a release right at the tap limit is a tap",
             inputs: [.press(0), .release(0.3), .press(0.7)], expected: [.down, .up, .lock],
@@ -177,14 +170,12 @@ import Testing
             name: "a tap after a hold is a tap of its own",
             inputs: [.press(0), .release(2), .press(3), .release(3.05), .press(3.3)],
             expected: [.down, .up, .down, .up, .lock], endsHeld: true, endsLocked: true),
-        // Hold
         Trace(
             name: "a press is held until its release", inputs: [.press(0)], expected: [.down],
             endsHeld: true, endsLocked: false),
         Trace(
             name: "a release ends the hold", inputs: [.press(0), .release(5)],
             expected: [.down, .up], endsHeld: false, endsLocked: false),
-        // Lock
         Trace(
             name: "Escape during the locking press cancels and swallows its release",
             inputs: [
@@ -230,7 +221,6 @@ import Testing
             name: "unlock with nothing locked leaves the tap able to lock",
             inputs: [.press(0), .release(0.1), .unlock, .press(0.3)],
             expected: [.down, .up, .lock], endsHeld: true, endsLocked: true),
-        // Escape
         Trace(
             name: "Escape twice while held reports both and the release still ends the take",
             inputs: [.press(0), .escape, .escape, .release(1)],
@@ -243,7 +233,6 @@ import Testing
             name: "Escape is watched while held after Escape",
             inputs: [.press(0), .escape], expected: [.down, .escape], endsHeld: true,
             endsLocked: false),
-        // Abandon
         Trace(
             name: "Escape after an abandon while still held still counts",
             inputs: [.press(0), .key, .escape, .release(0.2)],
@@ -268,7 +257,6 @@ import Testing
         Trace(
             name: "a key while up is nothing", inputs: [.key], expected: [],
             endsHeld: false, endsLocked: false),
-        // Toggle mode
         Trace(
             name: "toggling, a tap starts a locked take and the next tap stops it", toggles: true,
             inputs: [.press(0), .release(0.1), .press(1), .release(1.1)], expected: [.lock, .up],
@@ -289,7 +277,6 @@ import Testing
             name: "toggling, a key during the starting press abandons", toggles: true,
             inputs: [.press(0), .key, .release(0.1)], expected: [.lock, .abandon],
             endsHeld: false, endsLocked: false),
-        // The tap stopped
         Trace(
             name: "a press the tap forgot ends its take, and is no tap for a lock",
             inputs: [.press(0), .forget, .release(0.1), .press(0.2)],
@@ -351,7 +338,6 @@ import Testing
         #expect(decoder.decode(Self.down(5)) == .up)
         #expect(decoder.decode(Self.up(5.1)) == nil)
         #expect(!decoder.isLocked)
-        // A hold locks as well: its release does not end the take.
         #expect(decoder.decode(Self.down(10)) == .lock)
         #expect(decoder.decode(Self.up(12)) == nil)
         #expect(decoder.decode(.escape) == .escape)
@@ -386,7 +372,6 @@ import Testing
     @Test func anotherKeyWhileTheModifiersAreHeldAbandonsTheTake() {
         var command = HotkeyDecoder()
         #expect(command.decode(Self.down(0)) == .down)
-        // Command C: the press was for copying.
         #expect(command.decode(.otherKey) == .abandon)
         #expect(command.decode(.otherKey) == nil)
         #expect(command.decode(Self.up(0.2)) == nil)
@@ -407,12 +392,11 @@ import Testing
         _ = fn.decode(Self.down(0))
         _ = fn.decode(Self.up(0.1))
         #expect(fn.decode(.otherKey) == nil)
-        // The press that stops the lock is held while a key goes down: the take still stops.
         #expect(fn.decode(Self.down(2)) == .up)
         #expect(fn.decode(.otherKey) == nil)
     }
 
-    /// A key combo's edges come from its system hotkey, and lock as any key's do.
+    // ADR 0004 D54
     @Test func aKeyComboLocksWithADoubleTapAndEscapeCancels() {
         var reader = KeyEdgeReader(
             hotkey: .keyCombo(keyCode: 49, key: "Space", modifiers: [.option]))

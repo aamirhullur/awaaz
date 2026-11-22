@@ -1,6 +1,5 @@
 import Synchronization
 
-/// The ordered record of what the fakes saw, shared between them.
 final class ActionLog: Sendable {
     private let entries = Mutex<[PasteAction]>([])
 

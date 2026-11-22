@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// An image as 8-bit RGBA pixels in sRGB, row by row from the top.
+// ADR 0013 D159
 nonisolated struct PixelImage: Equatable, Sendable {
     let width: Int
     let height: Int
@@ -16,15 +16,13 @@ nonisolated struct PixelImage: Equatable, Sendable {
         self.pixels = pixels
     }
 
-    /// One colour everywhere.
     init(width: Int, height: Int, red: UInt8, green: UInt8, blue: UInt8) {
         self.init(
             width: width, height: height,
             pixels: Array([red, green, blue, 255].repeated(width * height)))
     }
 
-    /// `image` drawn at `width` pixels wide, its aspect kept, so screenshots from any display
-    /// compare and the references stay small.
+    // ADR 0013 D160
     init(_ image: CGImage, width: Int) {
         let scaledHeight = max(
             1, Int((Double(image.height) * Double(width) / Double(image.width)).rounded()))
@@ -43,7 +41,6 @@ nonisolated struct PixelImage: Equatable, Sendable {
         self.init(width: width, height: scaledHeight, pixels: bytes)
     }
 
-    /// The image as a CGImage, for writing it out.
     var cgImage: CGImage? {
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
@@ -54,7 +51,6 @@ nonisolated struct PixelImage: Equatable, Sendable {
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    /// PNG bytes.
     var png: Data? {
         guard let cgImage else { return nil }
         let data = NSMutableData()
@@ -66,7 +62,6 @@ nonisolated struct PixelImage: Equatable, Sendable {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
-    /// Reads a PNG, or any image ImageIO knows, at its own size.
     static func read(_ url: URL) -> PixelImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -81,28 +76,22 @@ nonisolated extension Array {
     }
 }
 
-/// Compares a screenshot with its reference. Both are scaled to the same small width first, so
-/// one pixel of text moving is noise and a page laid out differently is not.
+// ADR 0013 D161
 nonisolated enum ImageDiff {
-    /// How far apart two images are.
     struct Result: Equatable, Sendable {
-        /// The mean difference of every colour channel, 0 for the same image, 1 for black
-        /// against white.
+        // ADR 0013 D162
         let meanDifference: Double
-        /// The share of pixels with a channel more than the threshold apart.
         let changedFraction: Double
-        /// Whether the two had the same size; a different size is a failure on its own.
+        // ADR 0013 D163
         let sameSize: Bool
 
-        /// Whether the difference is within `tolerance`.
         func passes(_ tolerance: Tolerance) -> Bool {
             sameSize && meanDifference <= tolerance.meanDifference
                 && changedFraction <= tolerance.changedFraction
         }
     }
 
-    /// How much two screenshots of the same screen may differ: the date line, the blinking
-    /// caret, the now marker and antialiasing move a little between runs.
+    // ADR 0013 D164
     struct Tolerance: Equatable, Sendable {
         var meanDifference: Double
         var changedFraction: Double
@@ -110,10 +99,9 @@ nonisolated enum ImageDiff {
         static let screen = Tolerance(meanDifference: 0.02, changedFraction: 0.04)
     }
 
-    /// The width screenshots are compared and references stored at.
     static let width = 320
 
-    /// How far apart a channel must be for its pixel to count as changed, out of 1.
+    // ADR 0013 D165
     static let changedThreshold = 0.12
 
     static func compare(_ a: PixelImage, _ b: PixelImage) -> Result {
@@ -139,7 +127,6 @@ nonisolated enum ImageDiff {
             changedFraction: count == 0 ? 0 : Double(changed) / Double(count), sameSize: true)
     }
 
-    /// The pixels that differ, bright on black, for a failure's attachment.
     static func difference(_ a: PixelImage, _ b: PixelImage) -> PixelImage? {
         guard a.width == b.width, a.height == b.height else { return nil }
         var pixels = [UInt8](repeating: 255, count: a.pixels.count)

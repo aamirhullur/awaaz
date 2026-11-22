@@ -1,15 +1,9 @@
 import Foundation
 import Testing
 
-/// No write that awaits in the middle. `sessions[id]?.flag = await value` opens the session's
-/// dictionary entry, then suspends with it open; anything the main actor runs meanwhile that
-/// writes the same entry is overwritten by a stale copy when the await returns, and a string or
-/// array that copy holds may already be freed. That crashed Awaaz Dev every 10 to 20 takes on
-/// 2026-10-04. Await into a local, then write.
-/// Off the main actor, as every scan of the sources: one takes many seconds in a debug build on
-/// a loaded Mac, and every main actor test beside it would wait that long.
+// ADR 0012 D42
 @Suite nonisolated struct AwaitInWriteTests {
-    /// Made at each use: a regex is not Sendable, so a nonisolated suite cannot keep one.
+    // ADR 0013 D222
     static var pattern: Regex<AnyRegexOutput> {
         try! Regex(#"(\?\.|\])[\w.]*\s*(=|\+=|\.append\(|\.insert\()\s*(try\s+)?await\b"#)
     }
@@ -22,8 +16,7 @@ import Testing
         var found: [String] = []
         let pattern = Self.pattern
         for case let file as URL in files where file.pathExtension == "swift" {
-            // A file with no match anywhere is passed over in one search, and lines are split
-            // by Foundation: line by line with Swift's own split, the scan took 30 s.
+            // ADR 0013 D223
             let text = try String(contentsOf: file, encoding: .utf8)
             guard text.contains(pattern) else { continue }
             for (index, line) in text.components(separatedBy: "\n").enumerated() {

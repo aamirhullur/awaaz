@@ -1,7 +1,6 @@
 import AwaazInsert
 import Synchronization
 
-/// A focused field in memory: canned reads, and selections and writes logged, optionally refused.
 final class FakeFieldEditor: FieldEditing, Sendable {
     struct State {
         var bundleID: String?

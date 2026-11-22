@@ -6,8 +6,6 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// Smart landing's surfaces: the pill as a take lands with nothing focused, while it is
-    /// carried with its ring full, after a click missed, standing aside, and once a carry ends; and the take's line in Takes.
     @MainActor
     @Suite("Landing snapshots")
     struct LandingSnapshots {
@@ -25,7 +23,6 @@ extension OffscreenUI {
             try await pill(name: name, phase: phase, aside: false)
         }
 
-        /// A carried take's card standing aside for the box under it: faded, Done with it.
         @Test func carryingStandingAside() async throws {
             try await pill(name: "carryingAside", phase: .carrying, aside: true)
         }
@@ -38,10 +35,9 @@ extension OffscreenUI {
                 model.setTranscript(committed: Self.text, volatile: "")
                 model.phase = phase
                 model.standsAside = aside
-                // Ahead of now, so the carry's ring is held full whenever the render runs.
+                // ADR 0013 D284
                 model.carryStartedAt = .distantFuture
                 model.isPresented = true
-                // The words arrive with a stagger; the render waits until every one has.
                 try await Task.sleep(for: .seconds(2))
                 Snapshots.assertScreens(
                     PreviewView(model: model).padding(24),

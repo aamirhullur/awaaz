@@ -84,8 +84,7 @@ import Testing
 
 @MainActor
 @Suite struct PresenceTests {
-    // A path names a suite in the temporary folder: a plain name left an empty plist in
-    // ~/Library/Preferences for every test, removePersistentDomain or not.
+    // ADR 0013 D107
     private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
 
     private func defaults() throws -> UserDefaults {
@@ -115,8 +114,7 @@ import Testing
         #expect(!Presence(defaults: defaults).showsInDock)
     }
 
-    /// Old defaults, such as an install that turned the icon off before the Dock setting held
-    /// it on, come back with the icon on and the fix saved.
+    // ADR 0010 D94
     @Test func bothOffAtLaunchTurnsTheIconBackOn() throws {
         let defaults = try defaults()
         defer { defaults.removePersistentDomain(forName: suite) }

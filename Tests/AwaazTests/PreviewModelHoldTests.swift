@@ -5,7 +5,7 @@ import Testing
 
 @testable import Awaaz
 
-/// A held outcome set again while it is up starts its hold over and is said again.
+// ADR 0011 D340
 @Suite struct PreviewModelHoldTests {
     @Test func aSecondCopiedRestartsTheHoldAndAnnouncesAgain() async throws {
         let clock = TestClock()
@@ -28,8 +28,7 @@ import Testing
         #expect(preview.phase == .idle)
     }
 
-    /// A miss says so for a moment and goes back to carrying, not away: the take is still
-    /// carried, and the ring starts full again with the carrier's clock.
+    // ADR 0011 D341
     @Test func aMissGoesBackToCarrying() async throws {
         let clock = TestClock()
         defer { clock.stop() }
@@ -47,7 +46,6 @@ import Testing
         #expect(preview.carryStartedAt == restarted, "the ring runs on from the miss")
     }
 
-    /// Done runs only on its frame and only while a take is carried.
     @Test func doneRunsOnlyOnItsFrameWhileCarrying() {
         let preview = PreviewModel()
         var done = 0
@@ -60,7 +58,6 @@ import Testing
         #expect(done == 1)
     }
 
-    /// The card stands aside for the pointer on it, except on Done.
     @Test func theCardStandsAsideOffDone() {
         let card = CGRect(x: 0, y: 0, width: 480, height: 100)
         let done = CGRect(x: 400, y: 5, width: 60, height: 22)

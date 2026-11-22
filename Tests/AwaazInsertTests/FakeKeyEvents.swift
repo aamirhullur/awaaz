@@ -1,7 +1,6 @@
 import AwaazInsert
 import Synchronization
 
-/// Records posted strokes instead of sending them, optionally failing.
 final class FakeKeyEvents: KeyEventPosting, Sendable {
     private let failing = Mutex(false)
     private let log: ActionLog

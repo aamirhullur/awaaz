@@ -8,7 +8,7 @@ import Testing
 @Suite struct KeyEdgeReaderTests {
     static let seen = ContinuousClock.now
 
-    /// Right Option down as a real event reports it: the generic flag and the right side's bit.
+    // ADR 0004 D55
     static let rightOptionDown = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
     static let leftCommandDown = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x08)
     static let leftShiftDown = CGEventFlags(rawValue: CGEventFlags.maskShift.rawValue | 0x02)
@@ -85,7 +85,6 @@ import Testing
         #expect(
             option.edge(keyCode: 58, flags: leftDown, type: .flagsChanged, at: 0, seen: Self.seen)
                 == nil)
-        // Right Option going down while Left Option is held still presses it.
         let both = CGEventFlags(rawValue: leftDown.rawValue | 0x40)
         #expect(
             option.edge(keyCode: 61, flags: both, type: .flagsChanged, at: 1, seen: Self.seen)
@@ -139,8 +138,7 @@ import Testing
         #expect(fn == KeyEdgeReader(hotkey: .fnGlobe))
     }
 
-    /// Ordinary keystrokes reach the app only while the key is held or the app watches them, and
-    /// the key's own release is the only other key edge with it up.
+    // ADR 0004 D56
     @Test func keystrokesCountOnlyWhileHeldOrWatched() {
         var command = KeyEdgeReader(hotkey: .modifierKeys([.leftCommand]))
         let key = { (code: Int64) in
@@ -178,7 +176,6 @@ import Testing
                 == nil)
         #expect(combo.comboKey(isDown: true, at: 0, seen: Self.seen) == Self.down(0))
         #expect(combo.comboKey(isDown: true, at: 0.1, seen: Self.seen) == nil)
-        // Typing never abandons a combo: it is no modifier of anything else.
         #expect(combo.edge(keyCode: 4, flags: [], type: .keyDown, at: 0.5, seen: Self.seen) == nil)
         #expect(
             combo.edge(keyCode: 53, flags: [], type: .keyDown, at: 0.6, seen: Self.seen) == .escape)
@@ -198,8 +195,7 @@ import Testing
         }
     }
 
-    /// The tap cannot tell a double tap's second press locked a take, so it keeps hearing
-    /// keystrokes until the app has read every press and release and says whether it watches.
+    // ADR 0004 D57
     @Test func keystrokesCountUntilTheAppHasReadEveryPressAndRelease() {
         var option = KeyEdgeReader(hotkey: .rightOption)
         let flag = CGEventFlags(rawValue: Hotkey.ModifierKey.rightOption.flag)

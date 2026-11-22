@@ -3,7 +3,7 @@ import Testing
 @testable import Awaaz
 
 @Suite struct LastTakeSummaryTests {
-    /// A width in characters stands in for the menu font's points.
+    // ADR 0013 D232
     static func fits(_ characters: Int) -> (String) -> Bool {
         { $0.count <= characters }
     }

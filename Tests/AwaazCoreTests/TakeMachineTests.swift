@@ -4,7 +4,6 @@ import Testing
 @testable import AwaazCore
 
 @Suite struct TakeMachineTests {
-    /// A point along a dictate take, used to drive a fresh machine somewhere known.
     enum Stage: CaseIterable {
         case idle
         case armed
@@ -32,8 +31,7 @@ import Testing
         anchorCaret: 12
     )
 
-    /// A machine driven to `stage` along a dictate or rewrite take; a raw take follows the same
-    /// path only as far as shaping, and is driven by hand after that.
+    // ADR 0013 D108
     private func machine(at stage: Stage, mode: TakeMode = .dictate) -> TakeMachine {
         var machine = TakeMachine(vocabulary: vocabulary)
         let path: [TakeEvent] = [

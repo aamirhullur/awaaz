@@ -6,14 +6,10 @@ import ViewInspector
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The keys, offscreen: no key event is posted. Each check reads the shortcut a control
-    /// carries, or calls the command handler a key would reach (Escape, the arrow keys), as
-    /// ViewInspector finds them on the view.
+    // ADR 0013 D283
     @MainActor
     @Suite("Keyboard")
     struct Keyboard {
-        /// Return adds and Escape cancels in Add a word: Add is the default action and Cancel
-        /// the cancel action.
         @Test func aSheetsPrimaryActionTakesReturnAndCancelTakesEscape() async throws {
             try await UIWorld.run { world in
                 let sheet = DictionaryWordSheet(
@@ -29,8 +25,7 @@ extension OffscreenUI {
             }
         }
 
-        /// Return never deletes: a confirmation's destructive button has no shortcut, and Cancel
-        /// keeps Escape.
+        // ADR 0011 D350
         @Test func returnNeverConfirmsADeletion() throws {
             let confirmations = [
                 PrivacyPage.deleteAllConfirmation,
@@ -50,7 +45,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Escape on a sheet runs its cancel, whichever control has the focus.
         @Test func escapeCancelsASheet() throws {
             var cancelled = false
             let sheet = AwaazSheet(
@@ -64,7 +58,6 @@ extension OffscreenUI {
             #expect(cancelled)
         }
 
-        /// Command 1 to 6 pick the Settings tabs in order.
         @Test func commandNumberPicksASettingsTab() throws {
             var selection = SettingsTab.general
             let tabs = SettingsTab.allCases
@@ -84,7 +77,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Command C copies the open take on the Takes page.
         @Test func commandCCopiesTheSelectedTake() async throws {
             try await UIWorld.run { world in
                 let row = try #require(world.take(6))
@@ -97,8 +89,7 @@ extension OffscreenUI {
             }
         }
 
-        /// Command F, carried by the search field's glass, puts the focus in the Dictionary's
-        /// search.
+        // ADR 0011 D351
         @Test func commandFFocusesTheDictionarySearch() async throws {
             try await UIWorld.run { world in
                 let page = try world.environment(DictionaryPage()).inspect()
@@ -109,7 +100,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Escape in the Dictionary's search empties it.
         @Test func escapeClearsTheDictionarySearch() throws {
             var query = "scale"
             let field = PageSearchField(
@@ -118,7 +108,6 @@ extension OffscreenUI {
             #expect(query.isEmpty)
         }
 
-        /// Space plays the selected take.
         @Test func spacePlaysTheTake() async throws {
             try await UIWorld.run { world in
                 let row = try #require(world.take(6))
@@ -130,8 +119,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The arrow keys step the level slider and save the profile at each stop, never past
-        /// either end.
         @Test func arrowKeysStepTheLevel() throws {
             var level = AppProfile.RewriteLevel.light
             let slider = LevelSlider(level: Binding(get: { level }, set: { level = $0 }))

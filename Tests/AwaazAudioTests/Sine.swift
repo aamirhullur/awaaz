@@ -1,6 +1,5 @@
 import AVFAudio
 
-/// Synthesized Float32 test signals, one amplitude per channel.
 enum Sine {
     static func buffer(
         sampleRate: Double, frames: AVAudioFrameCount, amplitudes: [Float], frequency: Double = 440,
@@ -29,7 +28,6 @@ enum Sine {
         return buffer
     }
 
-    /// RMS of channel 0 of an Int16 buffer, scaled to 0...1.
     static func rms(int16 buffer: AVAudioPCMBuffer) -> Float {
         guard let data = buffer.int16ChannelData, buffer.frameLength > 0 else { return 0 }
         var sum: Double = 0

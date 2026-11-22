@@ -8,17 +8,12 @@ import ViewInspector
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The windows' controls driven through their views with ViewInspector, which reads a view's
-    /// body without rendering it: find a button by identifier or title, tap it, and check what
-    /// the models and the store did. Nothing that copies to the clipboard, opens a window or a
-    /// panel, or registers a login item is tapped.
+    // ADR 0013 D256
     @MainActor
     @Suite("Features")
     struct Features {
-        // MARK: Menu
 
-        /// Show Pill in Screenshots stays on across a relaunch until it is turned off; it used
-        /// to switch itself off at every launch, so each release hid the pill again (2026-11-12).
+        // ADR 0010 D95
         @Test func showPillInScreenshotsIsKeptAcrossLaunches() async throws {
             try await UIWorld.run { world in
                 #expect(!world.appState.pillInScreenshots)
@@ -34,8 +29,6 @@ extension OffscreenUI {
                 #expect(!again.pillInScreenshots, "off stays off after a relaunch")
             }
         }
-
-        // MARK: Navigation
 
         @Test func allTakesOnTodayOpensTakes() async throws {
             try await UIWorld.run { world in
@@ -56,7 +49,6 @@ extension OffscreenUI {
             }
         }
 
-        /// A take's profile chip opens Apps on that take's profile.
         @Test func aTakesProfileOpensInApps() async throws {
             try await UIWorld.run { world in
                 let row = try #require(world.take(4))
@@ -65,8 +57,6 @@ extension OffscreenUI {
                 #expect(world.appState.appsProfileID == E2EFixture.textEditProfile.id)
             }
         }
-
-        // MARK: Dictionary
 
         @Test func addAWordStaysOffUntilSomethingIsTyped() async throws {
             try await UIWorld.run { world in
@@ -99,7 +89,6 @@ extension OffscreenUI {
             }
         }
 
-        /// A heard side another row has: the sheet says so and Add stays off.
         @Test func addAWordRefusesATakenHeardSide() async throws {
             try await UIWorld.run { world in
                 var draft = DictionaryDraft(kind: .replacement)
@@ -148,8 +137,6 @@ extension OffscreenUI {
             #expect(tab == .neverLearn)
         }
 
-        /// Each tab lists its own rows: Learned only what was learned, Snippets and Never learn
-        /// their own lists.
         @Test(arguments: [
             (DictionaryRows.Tab.all, "dictionary.replacements", 6),
             (.learned, "dictionary.replacements", 4),
@@ -178,9 +165,7 @@ extension OffscreenUI {
             }
         }
 
-        /// The strip's learned count is the Learned tab's: a learned word put back (removed, so
-        /// on Never learn) leaves both and is counted as put back, while the health counts
-        /// still have it as learned.
+        // ADR 0009 D161
         @Test func theStripCountsWhatTheLearnedTabLists() async throws {
             try await UIWorld.run { world in
                 let vocabulary = world.appState.vocabulary
@@ -206,7 +191,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The header's search filters whichever tab is in front, and every tab's count.
         @Test(arguments: [
             (DictionaryRows.Tab.all, "dictionary.replacements", "scale", 1),
             (.learned, "dictionary.replacements", "hub", 1),
@@ -239,7 +223,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The header's filter narrows the Replacements rows and the tabs that list them.
         @Test(arguments: [
             (DictionaryFilter.words, ["word:Parakeet", "word:SwiftUI"]),
             (
@@ -268,8 +251,7 @@ extension OffscreenUI {
             }
         }
 
-        /// The header's sort orders the rows: newest first by when a row was added, any saved
-        /// before awaaz kept track, which have no date, after them.
+        // ADR 0011 D345
         @Test func theSortOrdersTheReplacements() async throws {
             try await UIWorld.run { world in
                 let model = world.appState.vocabulary
@@ -291,8 +273,7 @@ extension OffscreenUI {
             }
         }
 
-        /// The filter is the Replacements rows' alone, and a tab offers only the sorts its rows
-        /// can take: Snippets has neither to pick from.
+        // ADR 0011 D346
         @Test func theFilterAndTheSortAreOffWhereATabHasNoneToPick() async throws {
             try await UIWorld.run { world in
                 let model = world.appState.vocabulary
@@ -315,7 +296,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The sort picked last is the one the page opens with.
         @Test func thePageOpensWithTheSortPickedLast() async throws {
             try await UIWorld.run { world in
                 DictionarySort.mostUsed.save(to: world.defaults)
@@ -329,7 +309,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The identifiers of a Dictionary list's rows, top to bottom.
         private static func dictionaryRows(
             in page: InspectableView<ViewType.ClassifiedView>,
             list: String = "dictionary.replacements"
@@ -342,8 +321,7 @@ extension OffscreenUI {
             .compactMap { try? $0.accessibilityIdentifier() }
         }
 
-        /// The search is on the page, in the header of Dictionary and of Takes, never in the
-        /// toolbar.
+        // ADR 0011 D347
         @Test func searchIsOnThePageNotInTheToolbar() async throws {
             try await UIWorld.run { world in
                 let dictionary = try world.environment(DictionaryPage()).inspect()
@@ -378,8 +356,6 @@ extension OffscreenUI {
             }
         }
 
-        // MARK: Apps
-
         @Test(arguments: AppProfile.RewriteLevel.allCases)
         func aLevelStopSavesTheProfile(level: AppProfile.RewriteLevel) async throws {
             try await UIWorld.run { world in
@@ -406,8 +382,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Delete Profile... and the Delete key on the list ask first: the profile stays until
-        /// the confirmation's Delete.
         @Test func deleteProfileAsksFirst() async throws {
             try await UIWorld.run { world in
                 let profiles = world.appState.profiles
@@ -424,7 +398,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The confirmation names the profile, and Cancel keeps it.
         @Test func cancellingDeleteProfileKeepsIt() async throws {
             try await UIWorld.run { world in
                 let profiles = world.appState.profiles
@@ -453,8 +426,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Delete Profile... on a profile the person added runs its delete; a built-in one has
-        /// none.
         @Test func deleteProfileIsOnlyOnAnAddedProfile() async throws {
             try await UIWorld.run { world in
                 let profiles = world.appState.profiles
@@ -472,8 +443,6 @@ extension OffscreenUI {
                 }
             }
         }
-
-        // MARK: Settings and the pill
 
         @Test func showInDockWritesTheSetting() async throws {
             try await UIWorld.run { world in
@@ -531,7 +500,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Pause Listening turns the menu bar icon to its paused look; resuming brings idle back.
         @Test func theMenuBarIconShowsThePause() async throws {
             try await UIWorld.run { world in
                 world.appState.isPaused = true
@@ -545,8 +513,7 @@ extension OffscreenUI {
             }
         }
 
-        /// A carried take's Done sits in the caption row in place of the hint, so it fades with
-        /// the card and arrives with the caption; while listening the row shows the hint.
+        // ADR 0011 D348
         @Test func aCarriedTakesDoneIsInTheCaptionRow() async throws {
             try await UIWorld.run { _ in
                 let model = PreviewModel()
@@ -584,10 +551,7 @@ extension OffscreenUI {
             }
         }
 
-        // MARK: Keep takes for
-
-        /// 24 hours would delete the three fixture takes from before yesterday evening, so it
-        /// asks, with that count, and the setting holds until the answer.
+        // ADR 0007 D74
         @Test func aShorterKeepTakesForAsksWithTheCount() async throws {
             try await UIWorld.run { world in
                 try world.environment(SettingsHistorySection()).inspect()
@@ -644,8 +608,7 @@ extension OffscreenUI {
             }
         }
 
-        /// A longer window never asks, and nor does a shorter one with nothing to delete: the
-        /// fixture's oldest take is three days old.
+        // ADR 0007 D75
         @Test func keepTakesForAsksOnlyWhenTakesWouldGo() async throws {
             try await UIWorld.run { world in
                 let section = try world.environment(SettingsHistorySection()).inspect()
@@ -660,7 +623,7 @@ extension OffscreenUI {
             }
         }
 
-        /// Don't keep counts every take, and once on, only the take stored last stays.
+        // ADR 0007 D76
         @Test func dontKeepAsksForEveryTake() async throws {
             try await UIWorld.run { world in
                 world.appState.chooseKeepTakes(.dontKeep)
@@ -685,9 +648,6 @@ extension OffscreenUI {
             }
         }
 
-        // MARK: Paste again and Delete all
-
-        /// Paste again on Today runs the history's action on the take, and its caption shows.
         @Test func pasteAgainOnTodayRunsTheHistoryAction() async throws {
             try await UIWorld.run { world in
                 let history = world.appState.history
@@ -746,7 +706,6 @@ extension OffscreenUI {
             }
         }
 
-        /// Delete All... and Export All... are off with nothing to delete or export.
         @Test func privacyActionsWaitForTakes() async throws {
             try await UIWorld.run(seeded: false) { world in
                 let page = try world.environment(PrivacyPage()).inspect()

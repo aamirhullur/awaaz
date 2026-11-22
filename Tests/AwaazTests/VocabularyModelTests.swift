@@ -10,8 +10,6 @@ import os
 @Suite struct VocabularyModelTests {
     private static let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// Runs `body` with a model over a fresh store holding two typed rules, a learned one, a
-    /// word, a snippet and nothing on Never learn.
     private func withModel(_ body: (VocabularyModel, TakeStore) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-vocabulary-tests-\(UUID().uuidString)")
@@ -32,7 +30,6 @@ import os
         try body(model, store)
     }
 
-    /// Whether `change` writes a property `read` reads.
     private func redraws(_ read: () -> Void, when change: () -> Void) -> Bool {
         let changed = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking(read) {
@@ -72,7 +69,6 @@ import os
             #expect(model.isSearching)
             #expect(model.shownReplacements.map(\.heard) == ["post grass", "sequel"])
             #expect(model.tabCounts[.snippets] == 0)
-            // Every row as stored stays whole for the taken heard side check.
             #expect(model.replacementRows.count == 4)
             #expect(model.wordCount == 4)
         }
@@ -93,8 +89,6 @@ import os
 
     @Test func aChangeThatListsTheSameLeavesTheListsAlone() throws {
         try withModel { model, _ in
-            // A reload that read the same store, a tab that shows no Replacements and a search
-            // every row matches write none of the lists.
             #expect(!redraws({ _ = model.shownReplacements }, when: { model.reload() }))
             #expect(!redraws({ _ = model.replacementRows }, when: { model.reload() }))
             #expect(!redraws({ _ = model.learnSummary }, when: { model.reload() }))
@@ -102,7 +96,6 @@ import os
             #expect(!redraws({ _ = model.shownReplacements }, when: { model.tab = .snippets }))
             #expect(!redraws({ _ = model.shownSnippets }, when: { model.query = "a" }))
             #expect(redraws({ _ = model.shownReplacements }, when: { model.query = "aw" }))
-            // A snippet has nothing to sort by, so a new sort leaves its list alone.
             #expect(!redraws({ _ = model.shownSnippets }, when: { model.sort = .newest }))
         }
     }

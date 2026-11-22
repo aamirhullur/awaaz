@@ -5,11 +5,9 @@ import Testing
 
 @testable import Awaaz
 
-/// The crashes awaaz had, each kept from coming back, and how the next one is told.
+// ADR 0012 D49
 @Suite struct CrashSafetyTests {
-    /// 2026-10-28: an Accessibility query off the main thread made SwiftUI resolve the brand
-    /// colors there, and the main actor provider trapped. Every dynamic color now resolves on
-    /// any thread.
+    // ADR 0011 D334
     @Test func brandColorsResolveOffTheMainThread() async {
         let colors: [SwiftUI.Color] = await MainActor.run {
             [
@@ -31,8 +29,6 @@ import Testing
     }
 
     @Test func aPointInsideAnOwnWindowIsCovered() {
-        // A 400 by 300 window 100 points up from the bottom of a 1000 point tall display: in
-        // Accessibility's coordinates, from the top, it spans y 600 to 900.
         let frames = [CGRect(x: 50, y: 100, width: 400, height: 300)]
         #expect(OwnWindows.cover(CGPoint(x: 60, y: 610), frames: frames, primaryHeight: 1000))
         #expect(OwnWindows.cover(CGPoint(x: 449, y: 899), frames: frames, primaryHeight: 1000))
@@ -41,8 +37,7 @@ import Testing
         #expect(!OwnWindows.cover(CGPoint(x: 60, y: 610), frames: [], primaryHeight: 1000))
     }
 
-    /// The real report's shape, cut down: its header line, then the body with the crashed
-    /// thread's frames and the images they are in.
+    // ADR 0012 D50
     static let report = """
         {"app_name":"Awaaz","bug_type":"309","bundleID":"com.razah.awaaz"}
         {"exception":{"type":"EXC_BREAKPOINT","signal":"SIGTRAP"},"faultingThread":1,\
@@ -60,7 +55,7 @@ import Testing
                 == "SIGTRAP in Brand.Color.dynamic(light:dark:) (Brand.swift:43).")
     }
 
-    /// Awaaz Dev's report names its own executable; another's frames are never taken for it.
+    // ADR 0012 D51
     @Test func aReportWithNoFrameOfTheAppsSaysOnlyTheSignal() {
         #expect(CrashNotice.cause(ofReport: Self.report, executable: "Awaaz Dev") == "SIGTRAP.")
     }
@@ -94,7 +89,6 @@ import Testing
     }
 }
 
-/// Which crashes are told at launch, from the helper's record.
 @MainActor
 @Suite struct CrashNoticeTests {
     private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"

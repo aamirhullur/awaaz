@@ -1,7 +1,6 @@
 import AwaazInsert
 import Darwin
 
-/// Logs each own write it hears of.
 final class FakeOwnWrites: OwnWriteObserving, Sendable {
     private let log: ActionLog
 

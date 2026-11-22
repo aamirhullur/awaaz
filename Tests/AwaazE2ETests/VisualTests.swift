@@ -6,12 +6,10 @@ import Testing
 
 @testable import Awaaz
 
-/// The automated half of "the UI is fine": every primary control of a page sits inside the
-/// window, under the toolbar, clear of the traffic lights and of each other, with the label it
-/// should have; and every screen is captured and compared with its reference.
+// ADR 0013 D195
 @MainActor
 enum VisualChecks {
-    /// The controls a page cannot do without, which must be fully visible at any window size.
+    // ADR 0013 D196
     static func primaryControls(of page: Page) -> [AXQuery] {
         switch page {
         case .today:
@@ -39,15 +37,12 @@ enum VisualChecks {
         }
     }
 
-    /// The labels that must read in full, as the sidebar and headers should say them.
     static let sidebarLabels: [(id: String, text: String)] = [
         ("sidebar.today", "Today"), ("sidebar.takes", "Takes"),
         ("sidebar.dictionary", "Dictionary"), ("sidebar.apps", "Apps"),
         ("sidebar.privacy", "Privacy"), ("sidebar.settings", "Settings"),
     ]
 
-    /// Checks the sidebar and `page`'s primary controls against the window's frame, its
-    /// toolbar and its traffic lights, and that no two of them overlap.
     static func layout(
         of page: Page, in app: AppSession, screen: String,
         sourceLocation: SourceLocation = #_sourceLocation
@@ -94,9 +89,7 @@ enum VisualChecks {
             sourceLocation: sourceLocation)
     }
 
-    /// `layout` for a page. Found by these checks and fixed since: the Apps page's Tone row
-    /// squeezed a few letters to a line, and its editor running past the window's edge at the
-    /// minimum width.
+    // ADR 0011 D332
     static func check(
         _ page: Page, in app: AppSession, screen: String,
         sourceLocation: SourceLocation = #_sourceLocation
@@ -134,8 +127,7 @@ extension E2E {
                     try await E2E.Settings.show(title, in: app)
                     _ = try await app.element(
                         .id(E2E.Settings.controls[title] ?? ""), in: settings)
-                    // Microphone lists this Mac's inputs, which come and go (AirPods), so its
-                    // height is the Mac's, not the app's: captured, never compared.
+                    // ADR 0013 D197
                     try await app.screenshot(
                         "settings-\(title.lowercased())", window: app.mainWindow(),
                         comparesWithReference: title != "Microphone")
@@ -177,8 +169,7 @@ extension E2E {
             let process = Process()
             process.executableURL = E2EEnvironment.appBundle.appending(
                 path: "Contents/MacOS/Awaaz E2E")
-            // Belt and braces: were the guard ever broken, the app would still only see a
-            // throwaway home.
+            // ADR 0013 D198
             process.environment = ["CFFIXED_USER_HOME": home.path(percentEncoded: false)]
             try process.run()
             try await Wait.until("the bundle to refuse", timeout: .seconds(10)) {

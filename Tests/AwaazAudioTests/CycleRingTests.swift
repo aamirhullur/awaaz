@@ -5,8 +5,6 @@ import Testing
 @testable import AwaazAudio
 
 @Suite struct CycleRingTests {
-    /// Writes `cycles` I/O cycles of counting samples, draining every `drainEvery`, and returns
-    /// every sample read back in order.
     private func roundTrip(cycles: Int, frames: Int, channels: Int, drainEvery: Int) -> [Float] {
         let ring = CycleRing(channels: channels, maximumFrames: 2048)
         var read: [Float] = []
@@ -39,7 +37,7 @@ import Testing
         return read
     }
 
-    /// Far past the ring's 64 slots, every sample comes back once and in order.
+    // ADR 0003 D128
     @Test func everySampleComesBackInOrderAcrossManyWraps() {
         let read = roundTrip(cycles: 1_000, frames: 480, channels: 1, drainEvery: 7)
         #expect(read.count == 480_000)
@@ -52,8 +50,7 @@ import Testing
         #expect(read.enumerated().allSatisfy { Float($0.offset) == $0.element })
     }
 
-    /// A consumer that falls a whole ring behind loses cycles, counted, rather than reading
-    /// overwritten ones.
+    // ADR 0003 D129
     @Test func aConsumerTooFarBehindDropsCyclesAndSaysSo() {
         let ring = CycleRing(channels: 1, maximumFrames: 2048)
         var samples = [Float](repeating: 1, count: 480)

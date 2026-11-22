@@ -8,10 +8,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// How long the Takes page takes with a full list, offscreen: opening it, scrolling it top to
-    /// bottom, opening takes, and the list's own derivations. Prints its numbers; run it with
-    /// `AWAAZ_BENCH=1 swift test --filter TakesBenchmark` before and after a change. It asserts
-    /// nothing about time, which depends on the Mac.
+    // ADR 0013 D298
     @MainActor
     @Suite(.enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
     struct TakesBenchmark {
@@ -72,8 +69,7 @@ extension OffscreenUI {
             }
         }
 
-        /// Opening Today on a short day and on a long one: the list builds the rows in view
-        /// only, so the long day should cost little more than its trace's extra bursts.
+        // ADR 0011 D354
         @Test(arguments: [6, 300]) func todayOpens(takes: Int) async throws {
             try await UIWorld.run(seeded: false) { world in
                 try Self.seed(takes, into: world.store, spacing: 120)
@@ -91,7 +87,7 @@ extension OffscreenUI {
             }
         }
 
-        /// One layout pass and one turn of the run loop, so SwiftUI's updates run.
+        // ADR 0013 D253
         private static func turn(_ host: NSView) {
             host.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.001))
@@ -99,7 +95,6 @@ extension OffscreenUI {
         }
 
         private static func table(in view: NSView) -> NSTableView? {
-            // The sidebar's lists are tables too; the journal's is the one with the most rows.
             var tables: [NSTableView] = []
             func walk(_ view: NSView) {
                 if let table = view as? NSTableView { tables.append(table) }
@@ -109,8 +104,7 @@ extension OffscreenUI {
             return tables.max { $0.numberOfRows < $1.numberOfRows }
         }
 
-        /// The instructions `body` cost this process, in millions: unlike time, even CPU time,
-        /// a busy Mac or a move to an efficiency core does not change it.
+        // ADR 0013 D299
         private static func cost(_ body: () -> Void) -> UInt64 {
             let start = instructions()
             body()
@@ -131,8 +125,6 @@ extension OffscreenUI {
             String(format: "%.0f M instructions", Double(instructions) / 1e6)
         }
 
-        /// `count` takes `spacing` seconds apart, over five days as it is, in four apps, some
-        /// long, one in nine not landed.
         private static func seed(
             _ count: Int, into store: TakeStore, spacing: Double = 2160
         ) throws {

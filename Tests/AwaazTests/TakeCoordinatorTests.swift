@@ -35,8 +35,7 @@ import Testing
         #expect(TakeCoordinator.mode(for: context, rawShortcutHeld: false) == .dictate)
     }
 
-    /// A take, 2026-10-26: streaming showed "Avvon", the dictionary made it ayvon in the
-    /// preview, and the whole-take pass pasted "evan".
+    // ADR 0002 D137
     @Test func theLiveTextIsKeptWhenTheWholeTakePassHeardOtherwise() {
         #expect(
             TakeCoordinator.liveText(

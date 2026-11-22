@@ -5,8 +5,6 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The Settings page, every tab, in the main window at the size it opens at and the smallest
-    /// it allows, in light and dark.
     @MainActor
     @Suite("Settings snapshots")
     struct SettingsSnapshots {
@@ -19,7 +17,7 @@ extension OffscreenUI {
             }
         }
 
-        /// General with the Dock icon off: Show in menu bar is held on and says why.
+        // ADR 0010 D96
         @Test func generalMenuBarHeld() async throws {
             try await UIWorld.run { world in
                 world.appState.presence.showsInDock = false
@@ -29,7 +27,7 @@ extension OffscreenUI {
             }
         }
 
-        /// General with the menu bar icon off: Show in Dock is held on and says why.
+        // ADR 0010 D97
         @Test func generalDockHeld() async throws {
             try await UIWorld.run { world in
                 world.appState.presence.showsInMenuBar = false
@@ -39,8 +37,7 @@ extension OffscreenUI {
             }
         }
 
-        /// Microphone with apps that never mute: a system app, a browser with its note, and an
-        /// app no longer on this Mac. Apple's own apps, so every Mac draws the same icons.
+        // ADR 0013 D296
         @Test func microphoneNeverMute() async throws {
             var settings = UIWorld.settings
             settings.neverMute = [

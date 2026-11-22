@@ -4,13 +4,9 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Review sheets for a person to look at: a snapshot's before, after and diff side by side, and
-/// a strip of numbered, timed frames of a motion. Every image is scaled up with nearest
-/// neighbour sampling, so a 1 or 2 pixel change is a block a reviewer sees rather than a blur.
-/// `script/snapshot-review.sh` and `script/motion-strip.sh` compile this file with
-/// `script/sheet/main.swift`; the UI tests' `Offscreen.frames` writes its strips through it.
+// ADR 0013 D274
 nonisolated enum Sheet {
-    /// A picture in 8 bit RGBA, premultiplied, sRGB, rows top to bottom.
+    // ADR 0013 D275
     struct Pixels {
         let width: Int
         let height: Int
@@ -53,16 +49,12 @@ nonisolated enum Sheet {
         }
     }
 
-    /// Where two pictures differ: how many pixels, and the box around them, top-left origin.
     struct Difference {
         let changed: Int
         let box: CGRect?
         let map: Pixels
     }
 
-    /// Compares two pictures pixel by pixel over the larger of their sizes; a pixel only one
-    /// of them covers counts as changed. The map shows the after picture faded, with every
-    /// changed pixel in red.
     static func difference(_ before: Pixels, _ after: Pixels) -> Difference {
         let width = max(before.width, after.width)
         let height = max(before.height, after.height)
@@ -95,8 +87,6 @@ nonisolated enum Sheet {
         return Difference(changed: changed, box: box, map: map)
     }
 
-    /// One snapshot's review: before, after and diff at `scale`, the changed pixels' box
-    /// outlined on all three. With no before, a new image, the after picture alone.
     static func review(
         title: String, before: CGImage?, after: CGImage, scale: Int = 3
     ) -> CGImage? {
@@ -121,8 +111,6 @@ nonisolated enum Sheet {
             ], scale: scale, columns: after.width * scale * 3 > 2400 ? 1 : 3)
     }
 
-    /// A motion strip: numbered frames left to right, top to bottom, each labelled with its
-    /// time, at `scale`.
     static func strip(
         title: String, frames: [(label: String, image: CGImage)], scale: Int = 2,
         maxWidth: Int = 2400
@@ -136,13 +124,11 @@ nonisolated enum Sheet {
         return compose(title: title, panels: panels, scale: scale, columns: columns)
     }
 
-    /// Reads a PNG.
     static func load(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    /// Writes a PNG, making its folder.
     static func write(_ image: CGImage, to url: URL) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -169,8 +155,6 @@ nonisolated enum Sheet {
     private static let ink = CGColor(srgbRed: 0.95, green: 0.95, blue: 0.95, alpha: 1)
     private static let outline = CGColor(srgbRed: 0, green: 1, blue: 0.9, alpha: 1)
 
-    /// Lays panels out in a grid on a dark backdrop, each scaled with nearest neighbour sampling
-    /// and labelled under it, the title above them all.
     private static func compose(
         title: String, panels: [Panel], scale: Int, columns: Int
     ) -> CGImage? {
@@ -187,7 +171,6 @@ nonisolated enum Sheet {
         context.interpolationQuality = .none
         context.setFillColor(backdrop)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        // Core Graphics counts y from the bottom; everything below is placed from the top.
         func top(_ y: Int, _ h: Int) -> CGFloat { CGFloat(height - y - h) }
         text(title, at: CGPoint(x: CGFloat(gap), y: top(gap / 2, 20)), size: 18, in: context)
         for (index, panel) in panels.enumerated() {

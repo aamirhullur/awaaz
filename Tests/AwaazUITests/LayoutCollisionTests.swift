@@ -5,14 +5,10 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    /// The pill, the card and the notice in every state they are drawn in, light and dark: no
-    /// two drawn elements touch and none crowds the card's edge, as each element's
-    /// `layoutProbe` reports its frame. Snapshots let a shift of a point or two through; this
-    /// fails on it, naming the two elements and where they meet.
+    // ADR 0013 D285
     @MainActor
     @Suite("Layout collisions")
     struct LayoutCollisions {
-        /// One state of the panel, set up on a fresh model, and the elements it draws.
         struct PanelState: CustomTestStringConvertible {
             let name: String
             let shows: Set<String>
@@ -23,10 +19,9 @@ extension OffscreenUI {
 
         static let text = LandingSnapshots.text
 
-        /// The lock badge rides the card's top right corner by design.
+        // ADR 0011 D352
         static let rules = LayoutRules(overhanging: ["lockBadge"])
 
-        /// Done, with esc inside it, on a carried take.
         private static let carry: Set<String> = ["done", "done.esc"]
 
         static let states: [PanelState] = [
@@ -90,12 +85,11 @@ extension OffscreenUI {
                     let model = PreviewModel()
                     model.autoHides = false
                     state.setUp(model)
-                    // Ahead of now, so a carry's ring is held full whenever the render runs.
+                    // ADR 0013 D286
                     model.carryStartedAt = .distantFuture
                     model.isPresented = true
                     return (state, model)
                 }
-                // The words arrive with a stagger; the renders wait until every one has.
                 try await Task.sleep(for: .seconds(2))
                 for (state, model) in models {
                     let name = state.name
@@ -117,8 +111,6 @@ extension OffscreenUI {
             }
         }
 
-        /// The mini pill at the foot of the sidebar, ready and paused, at the sidebar's width: its
-        /// trace, title and hint keep apart and inside the capsule's padding.
         @Test(arguments: [false, true])
         func miniPillElementsKeepApart(paused: Bool) async throws {
             try await UIWorld.run { world in
@@ -140,8 +132,7 @@ extension OffscreenUI {
             }
         }
 
-        /// The rules on frames drawn by hand, among them the carried card of 2026-11-12, whose
-        /// 2 pt countdown bar ran under Done's bottom edge.
+        // ADR 0013 D287
         @Test func rulesNameWhatTouchedWhat() throws {
             let card = DrawnLayout.Element(
                 name: "card", frame: CGRect(x: 24, y: 24, width: 480, height: 98))
@@ -181,7 +172,6 @@ extension OffscreenUI {
             #expect(DrawnLayout([done]) == nil)
         }
 
-        /// Each rule fails just past its stated limit and passes at it.
         @Test func rulesHoldAtTheirStatedLimits() throws {
             let card = DrawnLayout.Element(
                 name: "card", frame: CGRect(x: 24, y: 24, width: 480, height: 98))

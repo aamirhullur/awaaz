@@ -5,7 +5,6 @@ import Testing
 
 @testable import AwaazParakeet
 
-/// Holds the first encoder window until the test lets it go, and counts the windows run.
 actor Gate {
     private(set) var windows = 0
     private var held: CheckedContinuation<Void, Never>?
@@ -31,8 +30,6 @@ actor Gate {
     }
 }
 
-/// An encoder that answers every window with eight frames of zeros, the first one only once
-/// its gate opens.
 final class HeldEncoder: WindowEncoding {
     let gate: Gate
 
@@ -72,9 +69,7 @@ final class HeldEncoder: WindowEncoding {
         return url
     }
 
-    /// A finish cancelled while its last window was in the encoder, the engine reset under it
-    /// for the next take, leaves that take's audio and windows alone: it neither runs the next
-    /// take's audio as its own final flush nor finishes with the next take's transcript.
+    // ADR 0002 D119
     @Test func aResetUnderAFinishLeavesTheNextTakeAlone() async throws {
         let gate = Gate()
         let vocab = try vocab()
@@ -86,7 +81,7 @@ final class HeldEncoder: WindowEncoding {
         for await _ in gate.firstEntered { break }
 
         try await engine.reset()
-        // The next take: more than a first window's chunk and right context (2.08 s).
+        // ADR 0002 D120
         try await engine.appendAudio(tone(seconds: 3))
         await gate.release()
 

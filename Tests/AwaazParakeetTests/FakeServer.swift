@@ -1,24 +1,18 @@
 import Foundation
 import Synchronization
 
-/// A web server inside the test process: a URLProtocol that answers every request of a session
-/// configured with it, from the replies a test registers for a host of its own, so tests run
-/// side by side without network.
+// ADR 0013 D208
 final class FakeServer: URLProtocol {
-    /// One answer: a status and headers, then the body, then a failure or the end.
     struct Reply: Sendable {
         var status = 200
         var headers: [String: String] = [:]
         var body = Data()
-        /// The error the transfer ends with after the body, nil for a clean end.
         var failure: URLError.Code?
 
-        /// No answer at all: the transfer fails at once.
         static func failing(_ code: URLError.Code) -> Reply {
             Reply(failure: code)
         }
 
-        /// `body` as a server that honours Range sends it for `request`.
         static func serving(_ body: Data, to request: URLRequest) -> Reply {
             guard let range = request.value(forHTTPHeaderField: "Range"),
                 let start = Int(range.dropFirst("bytes=".count).dropLast())
@@ -30,7 +24,6 @@ final class FakeServer: URLProtocol {
         }
     }
 
-    /// The reply to the `n`th request, counting from 0.
     typealias Responder = @Sendable (URLRequest, Int) -> Reply
 
     private struct Route {
@@ -40,19 +33,16 @@ final class FakeServer: URLProtocol {
 
     private static let routes = Mutex<[String: Route]>([:])
 
-    /// A URL on a host of its own, answered by `responder`.
     static func serve(_ responder: @escaping Responder) -> URL {
         let host = "test-\(UUID().uuidString.lowercased()).example"
         routes.withLock { $0[host] = Route(responder: responder) }
         return URL(string: "https://\(host)/model.aar")!
     }
 
-    /// The requests made to `url`'s host so far.
     static func requests(to url: URL) -> [URLRequest] {
         routes.withLock { $0[url.host() ?? ""]?.requests ?? [] }
     }
 
-    /// A session configuration whose requests all come here.
     static var configuration: URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
@@ -86,9 +76,7 @@ final class FakeServer: URLProtocol {
             headerFields: reply.headers.merging(
                 ["Content-Length": "\(reply.body.count)"], uniquingKeysWith: { first, _ in first }))!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        // In pieces a little apart, as a network delivers them, so progress has steps to show:
-        // pieces sent at once reach the session as one. This is the loading thread the
-        // protocol was started on, not the main thread or a test's.
+        // ADR 0013 D209
         let piece = max(1, reply.body.count / 8)
         var offset = 0
         while offset < reply.body.count {

@@ -37,7 +37,7 @@ import Testing
         #expect(AppFlavor.unbundled.windowTitle("General") == "General")
     }
 
-    /// The test host has no bundle id, so its windows draw as Awaaz's.
+    // ADR 0010 D92
     @Test func theTestHostShowsNoTag() {
         #expect(AppFlavor.shown == .unbundled)
     }
