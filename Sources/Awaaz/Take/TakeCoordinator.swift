@@ -1685,14 +1685,13 @@ final class TakeCoordinator {
 
     private func finishSession(take id: UUID) {
         guard let session = sessions[id] else { return }
-        if session.mutedOthers, session.captureStop == nil { otherAudio.unmute() }
+        _ = releaseCapture(take: id)
         session.lockLimit?.cancel()
         session.deadline?.cancel()
         sessions[id] = nil
         if currentID == id { currentID = nil }
         resumeCarryIfIdle()
         let turns = session.turns
-        turns.capture.done.finish()
         turns.insert.done.finish()
         // ADR 0002 D27
         let recognizerEnd =
