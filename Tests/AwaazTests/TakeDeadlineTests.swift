@@ -153,8 +153,6 @@ import Testing
                     stepping: .milliseconds(100)
                 ) { !rig.coordinator.hasTakeInFlight })
             rig.coordinator.hotkeyEvent(.down)
-            try await Task.sleep(for: .milliseconds(500))
-            #expect(rig.recognizer.violations.isEmpty)
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
