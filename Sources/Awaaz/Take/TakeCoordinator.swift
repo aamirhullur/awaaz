@@ -109,6 +109,7 @@ final class TakeCoordinator {
         var liveSoFar = ""
         var liveFromFallback = false
         var liveEnded = false
+        var liveChanged: AsyncStream<Void>.Continuation?
         var captureTask: Task<TakeAudio?, Never>?
         var recognitionStart: Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never>?
         var recognitionTask: Task<Void, Never>?
@@ -1095,6 +1096,7 @@ final class TakeCoordinator {
             do {
                 for try await update in updates {
                     sessions[id]?.liveSoFar = update.text
+                    sessions[id]?.liveChanged?.yield()
                     handle(
                         .transcript(committed: update.committed, volatile: update.volatile),
                         take: id)
@@ -1133,6 +1135,7 @@ final class TakeCoordinator {
             // ADR 0002 D20
             guard sessions[id] != nil else { return }
             sessions[id]?.liveEnded = true
+            sessions[id]?.liveChanged?.yield()
             done.finish()
         }
         guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil
@@ -1161,8 +1164,35 @@ final class TakeCoordinator {
         let quiet =
             AudioLevel.loudestWindow(of: samples, sampleRate: CaptureStream.format.sampleRate)
             < AudioLevel.speechFloor
+        guard sessions[id] != nil else { return nil }
+        let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        sessions[id]?.liveChanged = changed
+        // ADR 0002 D178
+        changed.yield()
+        let budgets = [quiet ? liveBudgets.quiet : nil, liveBudgets.words, liveBudgets.limit]
         let elapsed = clock.stopwatch()
-        while let session = sessions[id], !session.liveEnded {
+        let settled = await withDiscardingTaskGroup { group in
+            for case let budget? in budgets {
+                group.addTask { [clock] in
+                    try? await clock.sleep(for: budget)
+                    changed.yield()
+                }
+            }
+            let settled = await settle(take: id, quiet: quiet, elapsed: elapsed, on: changes)
+            group.cancelAll()
+            return settled
+        }
+        sessions[id]?.liveChanged = nil
+        if let settled { return settled }
+        guard sessions[id] != nil else { return nil }
+        return await finishing.value
+    }
+
+    private func settle(
+        take id: UUID, quiet: Bool, elapsed: () -> Duration, on changes: AsyncStream<Void>
+    ) async -> Result<String, any Error>? {
+        for await _ in changes {
+            guard let session = sessions[id], !session.liveEnded else { return nil }
             let waited = elapsed()
             if quiet, waited >= liveBudgets.quiet {
                 logRelease("ends with nothing heard, the live recognizer is slow", take: id)
@@ -1178,10 +1208,8 @@ final class TakeCoordinator {
                 return .failure(
                     RecognitionError.analyzerFailed("no finish in \(liveBudgets.limit)"))
             }
-            try? await Task.sleep(for: .milliseconds(20))
         }
-        guard sessions[id] != nil else { return nil }
-        return await finishing.value
+        return nil
     }
 
     // ADR 0008 D12
@@ -1636,6 +1664,7 @@ final class TakeCoordinator {
         session.captureOpening?.cancel()
         session.lockLimit?.cancel()
         session.deadline?.cancel()
+        session.liveChanged?.finish()
         let captureStop = releaseCapture(take: id)
         // ADR 0002 D25
         let recognizerEnd =
@@ -1686,6 +1715,7 @@ final class TakeCoordinator {
     private func finishSession(take id: UUID) {
         guard let session = sessions[id] else { return }
         _ = releaseCapture(take: id)
+        session.liveChanged?.finish()
         session.lockLimit?.cancel()
         session.deadline?.cancel()
         sessions[id] = nil
