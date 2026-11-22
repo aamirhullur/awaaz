@@ -46,11 +46,9 @@ import Testing
             pruner.retention = retention
             #expect(pruner.count(for: retention) == 4 - kept)
             pruner.prune()
-            #expect(await eventually { ids(in: store).count == kept })
+            await pruner.pruning?.value
             #expect(ids(in: store) == takes.suffix(kept).reversed().map(\.id))
-            if kept < 4 {
-                #expect(await eventually { reloads == 1 })
-            }
+            #expect(reloads == (kept < 4 ? 1 : 0))
         }
     }
 
@@ -67,7 +65,8 @@ import Testing
             try store.recordPendingFix(recent)
             pruner.retention = retention
             pruner.prune()
-            #expect(await eventually { (try? store.pendingFixes()) == [recent] })
+            await pruner.pruning?.value
+            #expect(try store.pendingFixes() == [recent])
         }
     }
 
@@ -76,7 +75,7 @@ import Testing
             pruner.retention = .dontKeep
             #expect(pruner.count(for: .dontKeep) == 4)
             pruner.stored(takes[3].id)
-            #expect(await eventually { ids(in: store).count == 1 })
+            await pruner.pruning?.value
             #expect(ids(in: store) == [takes[3].id])
             #expect(pruner.count(for: .dontKeep) == 0)
             pruner.pruneAtQuit()
@@ -90,11 +89,12 @@ import Testing
             pruner.isTakeInFlight = { inFlight }
             pruner.retention = .oneDay
             pruner.prune()
-            try? await Task.sleep(for: .milliseconds(100))
+            #expect(pruner.pruning == nil)
             #expect(ids(in: store).count == 4)
             inFlight = false
             pruner.stored(takes[3].id)
-            #expect(await eventually { ids(in: store).count == 1 })
+            await pruner.pruning?.value
+            #expect(ids(in: store).count == 1)
         }
     }
 

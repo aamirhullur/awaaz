@@ -15,7 +15,7 @@ struct HistoryMissedMarker: View {
             .foregroundStyle(Brand.Color.missed)
             if showsButton {
                 Button("Paste again") {
-                    Task { await model.pasteAgain(row.id) }
+                    model.startPasteAgain(row.id)
                 }
                 .buttonStyle(.awaazSmall)
                 .disabled(model.pastingAgain != nil)
