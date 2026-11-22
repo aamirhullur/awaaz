@@ -1,0 +1,613 @@
+# ADR 0008: Writing
+
+Status: accepted.
+
+Context: How AwaazWriting shapes a transcript: spoken commands, replacements, snippets and the dictionary matcher. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0008 Dn`, where the comment was.
+
+## Decisions
+
+### D1. DictionaryReplay backs dictionary-replay.py
+
+Where: `Package.swift` (DictionaryReplay target)
+
+script/dictionary-replay.py: every stored take's text through the dictionary and the rules.
+
+### D2. Tone and level details mirror the prompt
+
+Where: `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.Tone.detail and AppProfile.RewriteLevel.detail)
+
+One line on what the tone does, as the writer's prompt words it.
+
+### D3. Level detail lines mirror the writer prompt
+
+Where: `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.RewriteLevel.detail)
+
+One line on how far the writer goes, as the writer's prompt words it.
+
+### D4. Level sample keeps dictionary spelling
+
+Where: `Sources/Awaaz/Pages/Apps/LevelSample.swift` (LevelSample.fixed)
+
+A take to a coding agent, filler and all, and what each level makes of it: light drops the fillers and fixes punctuation, standard also smooths the wording, full rewrites it for clarity. FixBarPlacement is spelled the way the dictionary knows it at every level.
+
+### D5. One-sided dictionary draft is a word
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryDraft.swift` (DictionaryDraft)
+
+What the Add a word and Edit sheets hold: the two fields, the row they edit if any, and what saving them would do. A replacement needs one side: Written as alone is a word to know in any spelling, Heard alone is the same word; both make a replacement. A snippet needs both.
+
+### D6. Words and replacements share one table
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows)
+
+The Dictionary page's mapping between the store's vocabulary and its two tables: words and replacements share the Replacements table, a word being a row whose two sides match.
+
+### D7. Replacement rows deduplicated by id
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.replacements)
+
+The Replacements table: every replacement and every word, sorted by the heard side. A replacement whose sides match reads as the word it is, and shows once when the same word is stored as well, so no two rows share an id. A replacement carries its history from `records` and a word from `words` when they have it.
+
+### D8. Replacement save refuses a taken heard side
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.replacementEdits)
+
+What saving a Replacements row takes: `old` is the row as stored, nil for a new one, and `edited` the row as edited, nil to remove it. Equal sides save as a word, an empty Written as side too; changing a row from one kind to the other removes the old entry. A row without a heard side is not saved. `rows` is the table as stored: a heard side that another row already has is refused, since the store would write over that row. Removing a learned row puts its pair on Never learn, an edit never does; a learned row saved with a new written side becomes the person's own.
+
+### D9. Removing a matched-sides row removes both kinds
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryRows.swift` (DictionaryRows.removal)
+
+What removing a stored row takes. A row whose sides match may be a word, a replacement saved with both sides the same, or both, so it removes both. With `neverLearn` the pair the row was learned from goes on Never learn.
+
+### D10. Dictionary matching is English only
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.dictionary)
+
+The dictionary's words and replacements as the take started, put back into what the engine heard; nil when the take is not in English, which the matcher does not know.
+
+### D11. Preview shows dictionary-corrected words live
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect)
+
+Dictionary words show as they will be pasted, from the first time they are heard.
+
+### D12. Dictionary runs before shaping in every mode
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shape)
+
+Puts the dictionary words into the transcript, then shapes it. The dictionary goes first so a replacement can still override what it wrote, and in every mode, raw included: it stands in for the bias the engine never had, so it is part of hearing the take. The stored raw transcript stays as the engine heard it. The take keeps where each part of the text came from, for learning from a fix to it and for counting which rules fired.
+
+### D13. Copied span parts merge with their origin
+
+Where: `Sources/AwaazCore/DictionaryChange.swift` (DictionaryChange)
+
+A pass that copies part of a span keeps its origin and what it was written over.
+
+### D14. Heard spans copy offsets unit for unit
+
+Where: `Sources/AwaazCore/ShapedText.swift` (ShapedText)
+
+A heard span is copied unit for unit, so an offset into it is the same offset into the transcript; spans that touch are contiguous in the transcript only when the passes removed nothing between them, which the joined range must then check.
+
+### D15. Common words list from wordfreq, binary searched
+
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords)
+
+The most frequent English words, for the dictionary matcher's guard: a run of the text made only of these is ordinary English, which a near miss never replaces and a single dictionary word never recases. It runs deep enough to hold the ordinary words a dictionary may share, as "cursor" is both a word and the Cursor editor, so it holds frequent names such as "claude" too, which then stay as the recognizer wrote them. The 29,665 most frequent words of wordfreq 3.1.1's English list (its data is CC BY-SA 4.0, github.com/rspeer/wordfreq), letters and apostrophes only, about 238 KB. They are one sorted string, searched by halves: an array literal this long slows the build, and hashing every word into a set took 30 ms, too long for the main actor at hotkey down.
+
+### D16. Common words lookup needs lowercase
+
+Where: `Sources/AwaazWriting/CommonWords.swift` (contains)
+
+Whether `word`, lowercase, is in the list.
+
+### D17. Split the word list as bytes
+
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.all)
+
+Split as bytes, which is far faster than as characters; nearly every word is short enough to be a small string, stored inline.
+
+### D18. Word list kept in code point order
+
+Where: `Sources/AwaazWriting/CommonWords.swift` (CommonWords.list)
+
+In code point order, which is how Swift orders these ASCII words.
+
+### D19. Near miss minimum letters
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (nearMissLetters)
+
+The fewest letters a run and a dictionary word need before a near miss counts.
+
+### D20. Near miss distance rule
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (nearMissDistance)
+
+How far a near miss may be spelled from the dictionary word: letter edits per letter of the longer of the two, and at most this many edits. One edit in four or more letters.
+
+### D21. Wider reach for accent-folded near misses
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.accentMissDistance)
+
+A single uncommon word that sounds like a single dictionary word once an accent's merged sounds are folded (`PhoneticKey.accentFolded`) may be spelled further off: "Avas" is three letters from "awaaz". Both must still be uncommon words, so the reach stays narrow.
+
+### D22. Dictionary terms before screen terms
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (dictionaryCount)
+
+How many of `terms` are the dictionary's; the rest came from the screen.
+
+### D23. Screen terms by sound for reach
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (screenBySound)
+
+The single-word terms on screen by sound, accent-folded sound and loose sound (`looseSound`), for the reach only they have.
+
+### D24. Forms keyed without spaces or hyphens
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (byForm)
+
+Term indices by each way the term is spelled, lowercase, without spaces or hyphens.
+
+### D25. Folded sound for uncommon words only
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (byFoldedSound)
+
+Single uncommon words by their accent-folded sound, for the wider near misses.
+
+### D26. Written dictionary words kept
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (written)
+
+The dictionary words as written, which the text keeps wherever it already has them.
+
+### D27. Glued dictionary words
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (gluedTerms)
+
+The dictionary's words glued together by punctuation, as "claude.md" is.
+
+### D28. Screen words match only via screenMatches
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher init)
+
+A screen word reaches a heard word only through `screenMatches`.
+
+### D29. Common dictionary words get no near misses
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:screen:))
+
+An ordinary English word's near misses are mostly ordinary English too, as "chroma" is for Chrome: such a dictionary word is only recased or rejoined.
+
+### D30. No run starts or ends inside a glued word
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
+
+Words glued together by punctuation without a space, as in "claude.md", "executor.sh" or "a/b", are one word to the reader: no run starts or ends inside one.
+
+### D31. Never change part of a written dictionary word
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
+
+A run may hold a dictionary word as written only whole, as "Claude" in "Claude code" for "Claude Code"; it never changes part of one.
+
+### D32. Written glued words never swap
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
+
+A glued word the dictionary has as written stays, even where another glued dictionary word sounds like it: "cloud.md" and "claude.md" never swap.
+
+### D33. Line break counts as a sentence start
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.startsSentence(at:in:))
+
+Whether the text at `start` begins a sentence. A line break is whitespace too, so it is looked for before the rest is skipped.
+
+### D34. Glued part sound rule
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (soundsLike)
+
+Whether the heard part of a glued word may stand for the dictionary's: letters only, the same sound, beats and first letter. "clot" (KLT) is "claude" (KLT); "crowd" (KRT) is not.
+
+### D35. Written runs are protected
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (writtenRuns)
+
+The runs of words that already are a dictionary word as written, which stay as they are.
+
+### D36. Digits read as words match exactly only
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+
+A digit is also read as the word it says, so "5tran" and "5 tran" are spelled like fivetran: an exact spelling only, never a near miss.
+
+### D37. Single dictionary words never make common words
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+
+A word that is spelled the same is only recased or rejoined, which a dictionary word of several words always may do. A single dictionary word may not make a common word of its own, or recase a common word the text has.
+
+### D38. Sounded-out form must not be common English
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+
+Its sounded-out form must not be ordinary English: "ex code" stays, for "Xcode".
+
+### D39. Screen words only rejoin in runs
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher)
+
+A screen word only rejoins here; a single word is `screenMatches`'s.
+
+### D40. Near misses keep their digits
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+
+The sound ignores digits, so a near miss must keep them: "Qwen3" is not "Qwen".
+
+### D41. Rules for screen-word replacement
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+
+The words on screen that may replace a single heard word, a few letters apart at most, when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or both with a vowel, when the screen shows the heard word less than half as often. A common one needs the same sound, and becomes only a dictionary word or a capitalised name with its first letter: "cloud" becomes "Claude", "worked" never becomes "workday". Recasing is for names: "grok" becomes "Grok", "done" never "Done". A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name a cloud. Each match ranks behind any dictionary match over the same words.
+
+### D42. Contractions never become screen words
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+
+A heard apostrophe left in `source` is a contraction the engine heard, which the screen word would drop: "Let's" became "Leads" with a Leads page on screen (2026-11-04), and "don't" "Dundee" with Dundee in the chat.
+
+### D43. A name is capitalised and nothing more
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+
+Capitalised and nothing more: "TODOs" is no name for "today's".
+
+### D44. Screen matches need the same syllable count
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+
+The sound key drops vowels, so "sent", "sound" and "signed" are all "Sonnet" (SNT): the beats must match too.
+
+### D45. Screen frequency ignored for common words
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
+
+How often the screen shows the heard word says nothing here: a thread about Claude quotes "cloud" as often as it names Claude (2026-11-03, where it kept every "cloud code"), while the speaker meant Claude about 9 times in 10.
+
+### D46. Follows-name rule
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (followsName)
+
+Whether the word at `index` in `words` comes right after a name in the same sentence: a possessive ("Google's"), or a capitalised word that does not start the sentence ("use Google Cloud"), other than "I".
+
+### D47. Syllable count heuristic
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (syllables)
+
+About how many syllables `word`, lowercase letters, has: its runs of vowels, less a silent final "e" ("Claude" has one) and an "ed" or "es" that adds no beat ("signed" has one).
+
+### D48. Loose sound drops w h y
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (looseSound)
+
+A sound with its w, h and y sounds left out, which an accent adds or drops: "clawed" (KLWT) and "Claude" (KLT) are both KLT.
+
+### D49. Shorter inner match wins over longer run
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.chosen(_:))
+
+The matches to apply: closest first, then longest, then leftmost, never two over the same word. A run is dropped when a shorter run inside it matches the same dictionary word, so "a Edne" keeps its "a" and becomes "a Aedne", not "Aedne".
+
+### D50. Join separators
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (joins)
+
+Whether the separator between two words lets them be read as one run: spaces, or a hyphen with or without spaces, on one line.
+
+### D51. Glue separators
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (glues)
+
+Whether the separator between two words makes them one word to the reader, as the "." in "claude.md" does: punctuation other than a hyphen, with no space.
+
+### D52. Word worked out once
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (Word)
+
+One word of the text, as the matcher compares it; worked out once per word, not once per run it is in.
+
+### D53. Letters without possessive
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (letters)
+
+Lowercase, letters and digits only, without a possessive "'s".
+
+### D54. Digits spoken for matching
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (spoken)
+
+`letters` with each run of digits written as the number it says: "fivetran" for "5tran".
+
+### D55. Common words ending in apostrophe s are not possessive
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Word.isPossessive)
+
+Ends in "'s", which the engine writes on the word it belongs to, and is no common word: a common one is a contraction, as "what's" and "where's" are, or a word's possessive the dictionary has no use for.
+
+### D56. Term forms include letter names
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (forms)
+
+Lowercase, letters and digits only: the written form first, then how it sounds when its first letter is said by name, "seemux" for "cmux".
+
+### D57. Lowercase terms adapt case
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (adaptsCase)
+
+An all-lowercase word, which follows the capital of a run at the start of a sentence.
+
+### D58. Glued term parts
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (glued)
+
+For a word glued together by punctuation without spaces, as "claude.md" is: its parts, lowercase letters and digits, and what is between them. Nil for any other word.
+
+### D59. Lowercase terms capitalise only at sentence start
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Term.text(replacing:startsSentence:))
+
+The text for `source`, following its capitalization when the term adapts case: all caps stays all caps and a capital first letter capitalizes the term. The word as it replaces `source`. An all-lowercase word, as "awaaz" or "cmux", follows a run in capitals, and takes a capital first letter only at the start of a sentence: the engine capitalises a word it took for a name ("Avas"), which the person writes in lowercase.
+
+### D60. Digit-led run follows the sentence case
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher text(replacing:))
+
+A run that opens with a digit has no capital to follow, so the sentence decides.
+
+### D61. Unpronounceable starts are said by letter name
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Term.sounded(_:))
+
+The forms of a word whose first two letters cannot start an English syllable, as "cm" in "cmux" cannot: said with the first letter by name. Empty for any other word, and for one with no vowel after its first letter, an acronym like "MCP".
+
+### D62. Letter names as recognizer writes
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (letterNames)
+
+How each consonant is said on its own, as a recognizer writes it.
+
+### D63. Phonetic key based on Metaphone
+
+Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey)
+
+How a word sounds, coarsely, after Lawrence Philips' Metaphone: consonants folded to the sound they make ("ph" and "f" alike, "c" as "k" or "s"), vowels dropped except a first one, which is always "A", silent letters ("kn", "wr", "gh" before a consonant) left out. Two words with the same key sound alike in English: "Edne" and "Aedne" are both ATN, "Claud" and "Claude" both KLT. Letters only; digits and everything else are ignored.
+
+### D64. Fold only w into v for accents
+
+Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey.accentFolded(_:))
+
+`key` with the sounds an Indian English voice merges folded together, so a mishearing across them still sounds alike: "w" as "v" (Parakeet wrote "Avas" and "Avaz" for "awaaz", 2026-10-04). Only what real takes showed: folding "th" into "t" as well made the matcher write "ayvon" over a heard "Aidne", meant as Aedne.
+
+### D65. Doubled letters sound once except cc
+
+Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey.of)
+
+A doubled letter sounds once, except "cc" as in "accent".
+
+### D66. gh is hard at start or before vowel
+
+Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey.of)
+
+"gh" is hard at the start or before a vowel, silent otherwise ("night").
+
+### D67. h heard only before a vowel
+
+Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey.of)
+
+Heard only before a vowel and not after one; "ch", "sh", "th" and "ph" are handled with their first letter.
+
+### D68. Lists rule replaceable by profile
+
+Where: `Sources/AwaazWriting/PromptBuilder.swift` (listsRule)
+
+The list sentence inside the bake-off prompt; profiles that forbid lists replace it.
+
+### D69. Screen words minimum letters
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (fewestLetters)
+
+The fewest letters a word needs: shorter ones sound like too many others.
+
+### D70. Name uses threshold
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (nameUses)
+
+How often a common word must stand as a name before it counts as one.
+
+### D71. Screen frequency guides correction
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (seen)
+
+How often each word is on screen, lowercase. A heard word the screen shows about as often as the word that would replace it was likely meant.
+
+### D72. Name spelling inside sentences
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (named)
+
+How each word is spelled where it stands as a name, inside a sentence with a capital.
+
+### D73. A common word stands as a name only by majority
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.standsAsName(asName:asWord:))
+
+Whether a common word stands as a name: written as one at least twice, and more often than as an ordinary word. A chat thread writes names in lowercase now and then ("corrected cloud to claude", 2026-11-03, kept Claude off the list), while a word that is both ("ask Mark, then mark it done") is written both ways about as often.
+
+### D74. Inflected common words
+
+Where: `Sources/AwaazWriting/ScreenWords.swift` (isInflected)
+
+Whether `word`, lowercase, is a common word with an ending the list lacks, as "merges", "rebuilds" or "verdicts" are: ordinary English, however rare the form.
+
+### D75. Shaping passes build text and pieces together
+
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (ShapedPieces)
+
+A pass's output as it is built, text and pieces together, so a pass writes it the way it wrote a plain string.
+
+### D76. Spans carried through passes
+
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (passed)
+
+This text after a pass that wrote `pieces`, each span carried through: a copied part keeps its spans, and a written part becomes one span over every heard word under it.
+
+### D77. Adjacent heard spans rejoin after a pass
+
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (ShapedPiece append)
+
+Heard parts that follow on in both texts are one span, as before the pass.
+
+### D78. Heard range under a range
+
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (heardRange)
+
+The transcript under `range` of this text: from the first heard word to the last, or an empty range where nothing heard lies under it.
+
+### D79. Heard range per span origin
+
+Where: `Sources/AwaazWriting/ShapedPiece.swift` (heardRange)
+
+The transcript under `part`, a range inside this span: the same stretch for a heard span, which is copied unit for unit, and all of what any other span was written over.
+
+### D80. Longest trigger first, replacements beat snippets
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.init)
+
+Longest trigger first: more words, then more characters. Ties keep definition order, so a replacement beats a snippet with the same trigger.
+
+### D81. Rules applied once left to right
+
+Where: `Sources/AwaazWriting/Shaper.swift` (expand)
+
+Applies every replacement and snippet once, left to right.
+
+### D82. Triggers see through a possessive
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.match(at:in:))
+
+The highest priority rule whose trigger starts at `start`, with the index of its last token and whether that token is the trigger's last word with "'s" on it. The engine writes "ML's" as one word, so a replacement for "ML" has to see through the possessive.
+
+### D83. A removed word cannot own the possessive
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper rule match)
+
+A removed word has nothing to own the "'s".
+
+### D84. Tokens alternate words and separators
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper)
+
+Tokens alternate between words and separators, so exactly one separator sits between consecutive words.
+
+### D85. Replacement follows case
+
+Where: `Sources/AwaazWriting/Shaper.swift` (text)
+
+The text for `matched`, following its capitalization when the rule adapts case: all caps stays all caps and a capitalized first word capitalizes the replacement. The "'s" of a `possessive` match does not count, so "ATON's" is all caps.
+
+### D86. A blank line is one command span
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (SpokenCommands)
+
+A blank line is two line breaks put in by one command: one span.
+
+### D87. Scratch that keeps the following whitespace
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (SpokenCommands)
+
+The whitespace after the command separates what is left from what follows, unless nothing is left on the line.
+
+### D88. Copied source in UTF-16
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (copied)
+
+Copied from the input, this many UTF-16 code units in.
+
+### D89. Transcriber punctuation after commands
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (trailingPunctuation)
+
+What the transcriber puts after a command that is dropped with it.
+
+### D90. Scratch that removes to sentence end
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (sentencePunctuation)
+
+What ends a sentence in the text; "scratch that" removes back to the last one.
+
+### D91. Command only when not longer phrase
+
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (commandEnd)
+
+Where a command whose words end at `wordsEnd` ends, or nil when what follows makes the words part of a longer phrase.
+
+### D92. Shaping splits text into word and separator runs
+
+Where: `Sources/AwaazWriting/TextToken.swift` (TextToken)
+
+A maximal run of word characters, or of everything else: how the shaping passes split text so that what they do not change is put back byte for byte.
+
+### D93. Apostrophe inside words
+
+Where: `Sources/AwaazWriting/TextToken.swift` (isWordCharacter)
+
+Letters and digits make words; an apostrophe does too when it sits between two of them, so "it's" is one word and a quoted 'word' is not.
+
+### D94. Typed rule counts when matcher writes it
+
+Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (aTypedRuleTheMatcherWroteForCountsAFiring)
+
+A typed rule is given to the matcher too: when the matcher writes its word first, the rule still counts as fired.
+
+### D95. Provenance path pastes byte for byte
+
+Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.provenanceLeavesThePastedTextAlone)
+
+The provenance path pastes byte for byte what the dictionary and the shaper always did.
+
+### D96. Matcher fixture from real misheard takes
+
+Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.matcher)
+
+Words from real takes the live engine got wrong, plus a few that look like common words.
+
+### D97. Digits read as the word they say
+
+Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests digit test)
+
+Parakeet wrote Fivetran as "5tran", "5 tran" and "5TRAN" in one day (2026-11-16), after a fix had added fivetran to the dictionary, and only "five tran" came out right.
+
+### D98. Replacement written side is matched
+
+Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests written side test)
+
+The Dictionary page keeps words as replacements: what they write is matched too, here from a real dictionary on 2026-10-04.
+
+### D99. Accent merged sounds reach uncommon word
+
+Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests accent test)
+
+Parakeet's spellings of "awaaz" in real takes, 2026-10-04: a "v" for the "w".
+
+### D100. Misheard file name part is matched
+
+Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests glued names test)
+
+Parakeet's spellings of "claude.md" in real takes, 2026-11-18: the name misheard, the ".md" kept.
+
+### D105. Replay decodes only what it reads
+
+Where: `script/dictionary-replay/main.swift` (Take)
+
+A stored take as `--export-takes` writes it, with only what the replay reads.

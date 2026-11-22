@@ -1,0 +1,397 @@
+# ADR 0001: Take pipeline
+
+Status: accepted.
+
+Context: How a take moves from press to paste: the take state machine in AwaazCore and `TakeCoordinator`, which wires the modules together on the main actor. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0001 Dn`, where the comment was.
+
+## Decisions
+
+### D1. AudioPump feeds recognizer, samples, m4a, levels
+
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump)
+
+One take's audio, off the main actor: feeds every captured buffer to the recognizer, keeps the take's 16 kHz mono samples in memory, records the 16 kHz m4a for history when asked, and cuts the level into 80 ms buckets for the trace.
+
+### D2. Press time logs microphone startup latency
+
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.pressedAt)
+
+When the hotkey went down, to log how long the microphone took to deliver real audio.
+
+### D3. Levels are RMS per 80 ms bucket
+
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.levels)
+
+Receives the RMS of every 80 ms bucket as it completes, oldest first.
+
+### D4. First buffer waits for the recognizer start
+
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.run)
+
+Consumes the stream until capture stops and returns the take's samples and the recording, if there is one. The first buffer waits for `ready`, the live recognizer's start, so it hears the take from its first word; the stream holds what comes meanwhile.
+
+### D5. Dev lab holds takes without pasting
+
+Where: `Sources/Awaaz/Take/Delivery.swift` (Delivery.held)
+
+Neither pasted nor copied, because pasting is off in Awaaz Dev's lab: the take is heard and stored beside another dictation app that pastes the same speech, to compare them.
+
+### D6. Paste again returns focus to the previous app
+
+Where: `Sources/Awaaz/Take/FocusReturn.swift` (FocusReturning)
+
+Gives the keyboard focus back to the app that had it before awaaz came to the front, so Paste again, clicked in awaaz's own window, pastes where the person was working.
+
+### D7. Cooperative activation, Awaaz stays behind
+
+Where: `Sources/Awaaz/Take/FocusReturn.swift` (PreviousAppFocus)
+
+The real focus return: remembers the last app other than awaaz to become active, and on Paste again yields awaaz's activation to it, the cooperative activation of macOS 14 and later that an active app may always do. awaaz stays open behind it, the Takes page where it was, rather than hiding, so the next miss is a click away. It listens to the workspace's activation notifications from the coordinator's start: one note per app switch and nothing between, so idle still costs nothing.
+
+### D8. Wait 120 ms for the field to come back
+
+Where: `Sources/Awaaz/Take/FocusReturn.swift` (PreviousAppFocus.returnFocus)
+
+The app puts its key window's focused field back a moment after it is in front.
+
+### D9. A miss is a take without a receipt
+
+Where: `Sources/Awaaz/Take/MissedTake.swift` (MissedTake)
+
+What "did not land" means for a stored take: its text never went into a field, so the Takes page marks it and offers Paste again. The rule reads only the record: a take did not land when it has no paste receipt and its final text has something in it. A receipt is written only when the Cmd+V was posted into an editable, non-secure field, so its absence covers every take that ended on the clipboard (no field was focused, or the paste failed), in a password field (refused), or held in Awaaz Dev's lab with pasting off; the store does not keep which of these it was. Cancelled takes and takes in which nothing was heard never reach the store, so they cannot be misses; a blank final text is excluded anyway, as there is nothing to paste. Raw and rewrite takes count like any other: they paste the same way. Paste again writes a receipt, so a take it lands stops being a miss. `TakeStore.stats` counts misses by the same rule.
+
+### D10. Take audio held only until stored
+
+Where: `Sources/Awaaz/Take/TakeAudio.swift` (TakeAudio)
+
+One take's audio as the pump hands it back: every sample, for how loud the take got, and the history recording when the take keeps one. Held only until the take is stored or cancelled.
+
+### D11. Whole take kept in memory as samples
+
+Where: `Sources/Awaaz/Take/TakeAudio.swift` (TakeAudio.samples)
+
+The whole take as mono Float32 at `SpeechAudio.sampleRate`, kept whether or not the take keeps a recording; empty when the conversion failed. Ten minutes is under 40 MB.
+
+### D12. Coordinator is the one wiring point
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator)
+
+Owns the take state machine and interprets its effects: the only place the modules are wired together. Every event reaches `handle` on the main actor; the audio pump, the recognizer and the store work off it and report back through the same door, tagged with their take's id so a cancelled take's stragglers are dropped.
+
+### D13. Takes queue per shared resource with turns
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Turn)
+
+One take's place in a line of takes that share one resource: it waits for `previous`, and finishing `done` lets the next take through. Finishing it twice is harmless.
+
+### D14. A take holds turns while still finishing
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Turns)
+
+A take's turns at the resources a new press may need while it is still finishing.
+
+### D15. Microphone turn frees when capture stops
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Turns.capture)
+
+The microphone, free once the take's capture stopped.
+
+### D16. Recognizer turn frees on finish or cancel
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Turns.recognizer)
+
+The live recognizer, free once the take's session finished or was cancelled.
+
+### D17. Takes insert in start order
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Turns.insert)
+
+The insertion point: takes insert in the order they were started.
+
+### D18. Late paste stored twice around the save
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.latePaste)
+
+A paste of this take made while it was still running, by a click's drop or a later take that took it along: stored with the take, and again after its save in case the save had already begun.
+
+### D19. Stored levels are one byte per 80 ms
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.levels)
+
+The trace heights of every 80 ms bucket so far, as the store keeps them.
+
+### D20. Capture stop made once by release or cancel
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.captureStop)
+
+The capture's stop, made once whether the release or a cancel stops it first.
+
+### D21. Recognizer end made once by finish or cancel
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.recognizerEnd)
+
+The live recognizer's finish or cancel, made once for the same reason.
+
+### D22. Stuck deadline is sum of the budgets
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.stuckAfter)
+
+How long after its release a take may still be running before it is dropped, by its own deadline or by the next press: the live recognizer's longest wait, the writer's whole budget, then the insert and the store with room to spare.
+
+### D23. Lock start leaves finishing take running
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.LockStart.start)
+
+The locked take starts; a take still finishing carries on in the background.
+
+### D24. Lock first tap take is cancelled silently
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.LockStart.replaceTapTake)
+
+The lock's own first tap started a take that is still finishing: it is cancelled silently, as Escape would, and the locked take starts.
+
+### D25. Pause lets the take in flight finish
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.isPaused)
+
+Pause Listening: hotkey downs are ignored, a take in flight still finishes, and the ready microphone closes.
+
+### D26. Lab mode turns pasting off
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.pastes)
+
+Whether a take's text goes into the focused field. Off only in Awaaz Dev's lab, to run it beside another dictation app on the same shortcut without pasting twice: the take is still heard, shown and stored.
+
+### D27. Released takes finish in the background
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.sessions)
+
+Every take not yet stored or cancelled: the current one, and released takes a new press left finishing in the background.
+
+### D28. Takes queue on three lines at press
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator captureLine, recognizerLine, insertLine)
+
+The ends of the lines of takes waiting for the microphone, the live recognizer and the insertion point; a new take joins each at its press.
+
+### D29. Undo Last Take rules
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.undoLastTake)
+
+Removes the last paste when it is provably still there, and shows how that went as a pill. Never while a take is in flight. Done or refused, the receipt is spent. While a notice of learned words shows for the newest paste, the press is the notice's.
+
+### D30. A take started meanwhile owns the insertion point
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.pasteAgain)
+
+A take may have started while the focus came back; it owns the insertion point.
+
+### D31. Paste again pill yields to a new take
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator paste again)
+
+A take that started while the focus came back owns the pill.
+
+### D32. A carried take joins the next take
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyEvent)
+
+A carried take waits through a new one, which joins it at its insert.
+
+### D33. Double tap first take makes way
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.lockDown)
+
+A double tap: the take records hands-free until the next press. The first tap's own take, released a moment ago, is still finishing and makes way.
+
+### D34. Locked take pauses the carry
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator lock)
+
+The first tap's take was dropped, which let a carry go on; the locked take joins it.
+
+### D35. Next press drops a stuck take
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown)
+
+A take that never ended after its release would block every take after it in line: it is dropped, as Escape would drop it, and this press starts afresh.
+
+### D36. Each take gets a fresh vocabulary machine
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator session start)
+
+The vocabulary can change between takes, and the machine holds it by value.
+
+### D37. Secure fields never rewrite
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.mode)
+
+Raw while the raw mode shortcut is held, rewrite over a selection, otherwise dictate. A secure field never rewrites, so its selection never reaches the writer or the history.
+
+### D38. Failures shown after tasks stop
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect)
+
+Mirrors the machine's phase into the preview and the menu bar. A failure is shown by `perform(.cancelAll)` once the take's tasks are stopped, not here.
+
+### D39. Idle preview left to its own hold
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect idle)
+
+Escape hides at once. Nothing heard and a stored take leave the preview to its own hold, which hides it after the brand time.
+
+### D40. Finalizing keeps the volatile tail
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect finalizing)
+
+The volatile tail stays on screen and firms; the final transcript follows.
+
+### D41. Transcript stays until first writer token
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.reflect writing)
+
+Until the writer's first token the transcript stays; its tokens settle in over it.
+
+### D42. Effects of a cancelled take are dropped
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.perform)
+
+The take may have been cancelled meanwhile, as a lock does right after cancelling its first tap's take: its effects are dropped.
+
+### D43. Show preview effect is a no-op
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator effects showPreview)
+
+reflect() set the armed phase; the model applies the 150 ms delay itself.
+
+### D44. Terminal states hide their own panel
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator effects hidePreview)
+
+A terminal state keeps the panel for its hold and hides it itself; a take finishing in the background has no panel.
+
+### D45. Nothing heard ends the take at hide
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator effects hidePreview)
+
+Nothing heard ends the take here; a stored take has already been finished.
+
+### D46. Recognizer gets every buffer from first
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator capture task)
+
+The live recognizer gets every buffer from the first: the stream holds them while it starts, which waits for the take before to finish with it.
+
+### D47. Drain capture before storing
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.stopCapture)
+
+Drain what the tap already handed over, so the recognizer sees every buffer and the recording is closed before the store needs it.
+
+### D48. Await into a local before writing session
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finishRecognition)
+
+Read before anyone sees the text, while the next take still waits its turn. Awaited into a local first: `sessions[id]?.flag = await ...` holds the session's entry open across the await, and an update landing meanwhile is then written over with a stale copy whose heard words were already freed, a crash when the take ends.
+
+### D49. Takes insert in the order said
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.insert)
+
+Pastes the take's text once every take started before it has inserted, so takes land in the order they were said.
+
+### D50. A take joins the carried take
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.insert)
+
+A take said while another was carried joins it: both go where this one lands, the carried words first.
+
+### D51. Paste by hand ends the carry card
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator carry end)
+
+A paste by hand put the words where the person wanted them; the card goes.
+
+### D52. Resumed carry shows its caption again
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.resumeCarryIfIdle)
+
+The pill moved on to the take said over the carry; it says so again.
+
+### D53. Drop rechecks currency after its await
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.drop)
+
+The check above awaited; a click made or a take carried since then has the last word. Nothing below awaits, so the answer holds through the paste.
+
+### D54. Live text stored when the final pass differs
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.liveText)
+
+What the live recognizer last showed, kept when the whole-take pass heard the take otherwise: the preview showed these words, with the dictionary put back, and the paste came from `raw`. Nil when the two agree or nothing was shown live.
+
+### D55. Stored only if not cancelled during save
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator store)
+
+The take may have been cancelled while the save ran (a stuck take dropped).
+
+### D56. Cancel never touches the preview or newer takes
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.cancelSession)
+
+Stops whatever the take has running and forgets it, letting every take waiting behind it through. Never touches the preview: a failure is shown after this, and Escape hides the panel through the machine's hidePreview. The microphone and the live recognizer are stopped only if the take still holds them, never under a newer take.
+
+### D57. Each take has its own release deadline
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startDeadline)
+
+Drops the take if it is still running `releaseDeadline` after its release, with a caption saying so, and lets the next take have the microphone and the recognizer. A take once stayed on Writing for six minutes behind a model compile (2026-10-20) and was dropped only when the next press found it; now it ends on its own.
+
+### D58. When takes past keeping are pruned
+
+Where: `Sources/Awaaz/Take/TakePruner.swift` (TakePruner)
+
+Keep takes for, applied: deletes the takes, and their audio, that started before the setting's window, at launch once the store is open, when the setting changes, after every stored take, and once more when the oldest kept take comes due. Never while a take is in flight; the take's own store runs it again once it lands. The dictionary, what it learned and the profiles are never touched. The same pass drops the pending fixes too old to count as evidence, whatever the setting, so they do not pile up for good. Don't keep leaves the take this launch stored last, so Copy Last Take, Paste again and Fix a word still have it, and deletes it when the next take is stored, at quit, or at the next launch, whichever comes first.
+
+### D59. Prune wake waits at least 60 seconds
+
+Where: `Sources/Awaaz/Take/TakePruner.swift` (TakePruner.leastWait)
+
+The shortest wait for a take coming due, so a clock that moved never spins.
+
+### D60. Commands-only take counts as nothing heard
+
+Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine)
+
+Spoken commands can leave nothing, "scratch that" on its own: like nothing heard.
+
+### D61. Take during focus return keeps pill
+
+Where: `Tests/AwaazTests/MissedTakeTests.swift` (MissedTakeTests.aTakeStartedWhileTheFocusReturnedKeepsThePill)
+
+A press while the focus was coming back: the copy still happens, the pill stays the new take's.
+
+### D62. A take never waits on engine forever
+
+Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests)
+
+A take never waits for the engine without end: one pressed while the models load is refused and says so, one whose live finish never comes fails at the live limit, and one still running long after its release is dropped by its own deadline. Each leaves the next press free.
+
+### D63. Quiet tap finish is abandoned
+
+Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWithASlowFinishRecords)
+
+A quiet tap ends with nothing heard once its slow finish passes the quiet budget. The next press must neither start over that finish nor wait for it: the finish is abandoned.
+
+### D64. Abandoned finish engine hears cancel
+
+Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapRecordsBehindTheRouter)
+
+The same through the router: the abandoned finish's engine must still hear the cancel.
+
+### D65. Next take waits for cancel
+
+Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)
+
+The abandoned finish returns as soon as its cancel begins, while the engine still holds the session it is putting away. The next take waits for the cancel, not the finish: let through on the finish, its start met the open session and failed as Recognition failed.

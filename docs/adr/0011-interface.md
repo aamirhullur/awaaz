@@ -1,0 +1,2131 @@
+# ADR 0011: Interface
+
+Status: accepted.
+
+Context: How the window, pages, pill and menu look and move: Brand tokens, components, Today, Takes, Onboarding and the preview pill. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0011 Dn`, where the comment was.
+
+## Decisions
+
+### D1. Preview demo holds each state
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.cyclePreviewDemo)
+
+Steps the preview through every state with sample text; the debug menu item. Each state stays up until the next click, the terminal ones included; the click after the last state hides the panel. A real take puts the holds back.
+
+### D2. Views never hold literal style values
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand+App.swift extensions)
+
+Values beyond the core tokens in Brand.swift, kept here so views never hold literals.
+
+### D3. Pill shadow 26 and 60 percent
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.shadowOpacity)
+
+Shadow opacity: 26 percent black in light, 60 percent in dark. The pill sits over whatever the person is dictating into, a white page as often as a black terminal, and at 18 percent it vanished on white.
+
+### D4. Tight contact shadow under panel edge
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.contactShadowOpacity)
+
+A second, tight shadow under the panel's edge, so the shape reads even where the soft shadow is lost in the background: 12 percent black in light, 35 percent in dark.
+
+### D5. Panel edge is two hairlines
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.outerEdge)
+
+The edge is two 1 pt hairlines, a dark one just outside the shape and a light one just inside, so one of them shows whatever is behind: the paper surface meets a white page as often as a black window, and an edge in the surface's own tone (separator at 50 percent, the earlier edge) drew nothing on the one that matched it. The dark line is stronger in dark, where the surface is dark and it is the light line that carries the shape over black.
+
+### D6. Outer hairline 18 percent in light
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.outerEdgeLight)
+
+The outer dark hairline in light: 18 percent, the tone of a system menu's border.
+
+### D7. Outer hairline 50 percent in dark
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.outerEdgeDark)
+
+The outer dark hairline in dark: 50 percent, so the pill has an outline over a light page.
+
+### D8. Inner hairline 50 percent in light
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.innerEdgeLight)
+
+The inner light hairline in light: 50 percent, a lifted rim on a paper surface.
+
+### D9. Inner hairline 14 percent in dark
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.innerEdgeDark)
+
+The inner light hairline in dark: 14 percent, the rim a system menu has over black.
+
+### D10. Ring makes the lock badge sit on the edge
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Panel.lockBadgeRing)
+
+The ring in the panel's own surface around the badge, so it reads as an object on the edge.
+
+### D11. Mic hint waits for the grow spring
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.hintReveal)
+
+The microphone hint fading in once the pill has grown into the card: a 160 ms ease, held back until the grow spring has nearly settled so it arrives with the card rather than ahead of it.
+
+### D12. Window motion limited to six bridges
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion window motion)
+
+The window's motion, chosen from live prototypes: six state bridges and the Granted check. Page switches, selection and the list stay still.
+
+### D13. Step change motion values
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.stepChange)
+
+A step of the first launch flow changing (16 pt slide in the direction of travel with a crossfade), and the first take's field settling into the done step: the panelShow values.
+
+### D14. Fade is color and opacity only
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.fade)
+
+Color and opacity only, the skill's ease-out: the progress fill, the key flip's glyph and copy, the Globe card.
+
+### D15. Lock badge fades, no bounce
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.lockBadge)
+
+The lock badge arriving as a double tap locks the take and leaving when the lock ends: opacity and a scale from 0.9 on the fade curve, no pulse or bounce, since the lock comes from a key and the pill appears many times a day.
+
+### D16. Day line arrives from 12 pt
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.dayChange)
+
+The Takes day line arriving from 12 pt on the arrow's side as the old one fades; the title, chips and meta line crossfade.
+
+### D17. Mac's own microphone is not shown in rows
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Symbol.takeMicrophone)
+
+A take heard on any other microphone, in its detail's microphone line, and in its History row's meta line unless it was the Mac's own.
+
+### D18. Page title matches the system navigation title
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Font.pageTitle)
+
+The size the system draws a navigation title at: 15 pt semibold. The Takes header's day arrows are drawn at it.
+
+### D19. Fix bar height leaves out the arrow
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.FixBar.height)
+
+The pill's height, the arrow not included.
+
+### D20. Fix bar arrow base derived from mockup
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.FixBar.arrowWidth)
+
+The arrow's base, the diagonal of the mockup's 10 pt turned square.
+
+### D21. Fix bar never covers selected words
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.FixBar.gap)
+
+Between the arrow's tip and the selected words, which the bar never covers.
+
+### D22. Arrow tip stays on the pill's straight edge
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.FixBar.arrowInset)
+
+The arrow tip's least distance from either end, so it stays on the straight part.
+
+### D23. Menu take line capped at 210 pt
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.MenuBar.takeLineWidth)
+
+The widest the menu's Last take line may draw at the menu font: the mockup's 250 pt menu less the item's leading inset and trailing padding, so the line, the widest item in the menu, never pushes it wider.
+
+### D24. Main window opens at 980 by 680
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Window.mainDefaultSize)
+
+The one window's size at first launch, the mock's: wide enough for the Apps page's list beside its editor at the page margins.
+
+### D25. Permission rows 48 pt, not 56
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Window.permissionRowHeight)
+
+Permission row minimum height. The brand says 56, but 56 pt rows and the gaps it lists do not fit its 440 pt window; brand.html draws the rows at this height, so this wins.
+
+### D26. Percent column fixed so bar holds still
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Window.downloadPercentWidth)
+
+Room for "100%" beside the bar, so the bar holds still as the number grows.
+
+### D27. Shared controls for every surface
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand+Controls.swift extensions)
+
+The shared controls every surface uses, so the window, its Settings page and every sheet read as one product: buttons, fields, groups, form rows and segmented controls.
+
+### D28. Floating bar lighter and edged harder
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Color.floating)
+
+A bar floating over a page's content, the commands on several selected takes: lighter than a card and edged harder, so it reads over the takes that scroll under it.
+
+### D29. One button style everywhere
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Control)
+
+Buttons: one height, one radius, three kinds, the same in a page, a card and a sheet.
+
+### D30. No press scale under Reduce Motion
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Button press scale)
+
+The scale while pressed; none under Reduce Motion.
+
+### D31. Button press shares the mini pill press
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Button press animation)
+
+The press, ease-out over 120 ms, the mini pill's press.
+
+### D32. Focus ring at 45 percent accent
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Field.focusRingOpacity)
+
+The focus ring's opacity of the accent, as macOS draws its own.
+
+### D33. Card rows keep 44 pt minimum
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Card.rowMinHeight)
+
+A row's least height, so a row without a line under its title still reads as one.
+
+### D34. One sheet container for every dialog
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.Sheet)
+
+Sheets and confirmations: one container for every dialog.
+
+### D35. Dictionary drops Source column when narrow
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.dictionaryTrailingMinListWidth)
+
+The narrowest a Dictionary list keeps its Source or Why column at; narrower, as at the window's least width, the column goes and the pairs keep the room, the line still in the row's help and its VoiceOver label.
+
+### D36. Remove All label shortens when narrow
+
+Where: `Sources/Awaaz/Brand/Brand+Controls.swift` (Brand.dictionaryRemoveAllFullMinWidth)
+
+The narrowest the Dictionary's tabs keep Remove All Learned Words... in full beside them at; narrower, as at the window's least width, the button reads Remove All...
+
+### D37. Journal row padding aligns time with header
+
+Where: `Sources/Awaaz/Brand/Brand+Journal.swift` (Brand.Journal.rowPadding)
+
+A row's side padding; the list insets its rows by the page margin less this, so a take's time lines up with the page header.
+
+### D38. Actions gutter after take text
+
+Where: `Sources/Awaaz/Brand/Brand+Journal.swift` (Brand.Journal.actionsGutter)
+
+Kept clear after a take's text, which otherwise runs the row's width, so the hover actions at the top trailing corner never cover its first line.
+
+### D39. Closed take matches open leading
+
+Where: `Sources/Awaaz/Brand/Brand+Journal.swift` (Brand.Journal.textLineSpacing)
+
+Added to a closed take's 15 pt lines, for the 22 pt leading the open text has.
+
+### D40. Closed take text sits where open text does
+
+Where: `Sources/Awaaz/Brand/Brand+Journal.swift` (Brand.Journal.textInset)
+
+Above and below a closed take's text, so it sits where the open text does.
+
+### D41. Quiet rule shorter than day header
+
+Where: `Sources/Awaaz/Brand/Brand+Journal.swift` (Brand.Journal.quietHeight)
+
+The quiet rule's height, kept under a day header's so it never reads as a take.
+
+### D42. Selection bar shadow heavy for dark mode
+
+Where: `Sources/Awaaz/Brand/Brand+Journal.swift` (Brand.Journal.selectionBarShadowOpacity)
+
+The bar's shadow opacity of black, heavy enough to show on the dark page.
+
+### D43. Paste again caption holds 3 seconds
+
+Where: `Sources/Awaaz/Brand/Brand+Missed.swift` (Brand.Timing.pasteAgainNoteHold)
+
+How long Paste again's caption stays under the take: long enough to read a sentence.
+
+### D44. Onboarding insets clear the traffic lights
+
+Where: `Sources/Awaaz/Brand/Brand+Onboarding.swift` (Brand.Window.onboardingInsets)
+
+Content insets: the traffic lights sit in the top 40 pt, then the 40 pt side margins.
+
+### D45. Welcome icon 88 pt for 72 pt plate
+
+Where: `Sources/Awaaz/Brand/Brand+Onboarding.swift` (Brand.Window.onboardingIconSize)
+
+The icon image on the welcome step. The icns carries the macOS grid's margin (824 of 1024), so an 88 pt image shows the 72 pt plate the mockup draws.
+
+### D46. Icon gaps measure from the plate
+
+Where: `Sources/Awaaz/Brand/Brand+Onboarding.swift` (Brand.Window.onboardingIconMargin)
+
+The transparent margin around the plate in that image, so gaps measure from the plate.
+
+### D47. Profile row control wraps below 180 pt
+
+Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.profileRowTitleMinWidth)
+
+The narrowest a profile row's title and detail get beside their control before the control moves under them.
+
+### D48. Heard column narrower so Written as fits
+
+Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.tableHistoryLeadingColumnWidth)
+
+The Heard column beside Added and Fired, narrower so Written as keeps its room.
+
+### D49. Apps settings column has a readable maximum
+
+Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.appsDetailMaxWidth)
+
+The widest the Apps page's settings column grows, so the slider and the sample stay a readable measure in a wide window.
+
+### D50. Sample lines spaced so tints do not touch
+
+Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.sampleLineSpacing)
+
+Extra space between the sample take's lines, so the tinted words do not touch.
+
+### D51. Slider knob white in both appearances
+
+Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Color.levelKnob)
+
+The level slider's knob, white in both appearances as a system slider's knob is.
+
+### D52. Wordmark lines up with sidebar row icons
+
+Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.Sidebar.wordmarkPadding)
+
+The wordmark's inset: in line with the rows' icons, and room under it.
+
+### D53. DEV tag takes the Dev icon's blue
+
+Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.Sidebar.tag)
+
+DEV after the wordmark in Awaaz Dev: 9.5 pt SF Mono semibold in the slate blue of the Dev icon's tile, on a capsule of the same blue at a low opacity.
+
+### D54. No mini pill press scale under Reduce Motion
+
+Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.MiniPill.pressedScale)
+
+The pill's scale while pressed; none under Reduce Motion.
+
+### D55. Plain List margin taken off row inset
+
+Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.listMargin)
+
+What a plain List keeps clear at its sides on its own, taken off its rows' inset.
+
+### D56. Profile list inset aligns rows with header
+
+Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.profileListInset)
+
+How far the Apps page's profile list insets its rows, so the list moves left by as much and its rows line up with the header.
+
+### D57. Hour labels kept inside the trace
+
+Where: `Sources/Awaaz/Brand/Brand+Today.swift` (Brand.Today.hourLabelHalfWidth)
+
+Half the widest hour label, to keep the end labels inside the trace.
+
+### D58. Burst width capped at 120 pt
+
+Where: `Sources/Awaaz/Brand/Brand+Today.swift` (Brand.Today.burstMaxWidth)
+
+The widest burst, so one long take does not cover an hour.
+
+### D59. Today row bleeds by its padding
+
+Where: `Sources/Awaaz/Brand/Brand+Today.swift` (Brand.Today.rowPadding)
+
+A row's inner padding; the row bleeds by as much so its text lines up with the label.
+
+### D60. Row line spacing gives the mockup's leading
+
+Where: `Sources/Awaaz/Brand/Brand+Today.swift` (Brand.Today.rowLineSpacing)
+
+Added to a row's 13 pt lines, for the mockup's 1.45 leading.
+
+### D61. Brand accent only for brand highlights
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Color.accent)
+
+Brand-owned highlights only; standard controls keep the system accent.
+
+### D62. Dynamic color provider is nonisolated
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Color.appearance)
+
+A color that follows the appearance, the one way every dynamic color is made. AppKit resolves it on whichever thread reads it, an accessibility query off the main thread included, so the provider is nonisolated and holds only the two colors: a main actor provider traps off the main thread (2026-10-28: Awaaz crashed twice that way).
+
+### D63. Spacing aligns to a 4 pt grid
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Spacing)
+
+Spacing scale in points; everything aligns to 4 except the 2 pt hairline step.
+
+### D64. All corner radii are continuous
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Radius)
+
+Corner radii in points; all corners are continuous.
+
+### D65. WordMotion duration is in seconds
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.WordMotion.duration)
+
+Seconds one word's change takes.
+
+### D66. WordMotion stagger is in seconds
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.WordMotion.stagger)
+
+Seconds between the start of one word and the next.
+
+### D67. Panel appears with scale, blur, bottom anchor
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.panelShow)
+
+Panel appears: opacity, scale 0.96 to 1 and blur, anchored at the bottom centre.
+
+### D68. Panel grow animates size only
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.panelGrow)
+
+Pill to card, width and height only, and every height change as lines are added.
+
+### D69. Row swap timing and its test
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.rowSwap)
+
+How one element of the caption row replaces another: the old one fades out with a 2 pt blur over 90 ms, and 60 ms in, once it is under 30%, the new one rises 4 pt and fades in on stateSwap, unblurring. RowSwapTests holds the two never both legible.
+
+### D70. Trace scrolls linearly, one point per bucket
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.trace)
+
+The trace scrolls one point per 80 ms bucket, linearly, so sound flows into the caret.
+
+### D71. Trace level spring slightly under-damped
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.traceLevel)
+
+The trace's newest point following the level, slightly under-damped so it feels driven by sound.
+
+### D72. Firming words animate color only, left first
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.textFirm)
+
+Volatile words firming to textPrimary one after another from the left; color only.
+
+### D73. New words fade in, not pop
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.textArrive)
+
+A word the recogniser adds while the person talks, fading in where it used to pop, the next word in a batch just behind it; opacity only.
+
+### D74. Transcript leaves word by word, opacity only
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.textSettleOut)
+
+The transcript leaving word by word as the writer starts replacing it; opacity only.
+
+### D75. Written words arrive word by word, opacity only
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.textSettleIn)
+
+Written words arriving word by word as tokens land; opacity only.
+
+### D76. Dispatch shrinks card toward the insertion point
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.dispatch)
+
+On inserted, the card shrinks to Panel.dispatchScale toward the insertion point while it fades, over Timing.dispatch.
+
+### D77. Stand aside is opacity only
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.standAside)
+
+The card standing aside for the box under it while a take is carried, and back; opacity only, so it is the same under Reduce Motion.
+
+### D78. Caret blink value is half a cycle
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.caretBlink)
+
+One half of the caret blink cycle while the writer runs.
+
+### D79. Reduce Motion keeps the trace moving
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.Reduced)
+
+Reduced-motion equivalents; nothing slides, scales or blurs, but the trace still moves.
+
+### D80. Reduced motion keeps a short height ease
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.Reduced.panelGrow)
+
+A short ease so a height change does not jump.
+
+### D81. Reduced trace still scrolls, no level spring
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.Reduced.trace)
+
+The trace still scrolls linearly; its newest point takes the level without a spring.
+
+### D82. Reduced motion keeps the caret solid
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.Reduced.caretBlink)
+
+The caret does not blink; callers keep it solid in Brand.Color.writing.
+
+### D83. Pill waits 150 ms after key down
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.armedShowDelay)
+
+Delay after hotkey down before the pill appears, so an accidental tap never shows it.
+
+### D84. Copied reads for 1000 ms
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.copiedHold)
+
+How long the Takes toolbar's Copy reads Copied after a copy: long enough to read, short enough that the button is back before the next thing is done.
+
+### D85. Caret blink duration is half a cycle
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.caretBlink)
+
+One half of the caret blink cycle.
+
+### D86. Done stays solid while card stands aside
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.asideOpacity)
+
+The card's opacity while it stands aside for the box under it; Done stays solid.
+
+### D87. Pill width reserves 94 pt for Done
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.carryActionsWidth)
+
+The room Done, with esc inside it, takes at the end of a carried take's caption row, with the gap before it, so the pill is wide enough for it.
+
+### D88. Pill height is twice the corner radius
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.pillHeight)
+
+Pill height before any text arrives; a 32 pt rectangle with radius 16 is a capsule.
+
+### D89. The pill is exactly the caption row
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.captionRowHeight)
+
+Caption row height, content vertically centred; the pill is exactly this row.
+
+### D90. Panel corner radius is never animated
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.cornerRadius)
+
+Panel corner radius, shared by the pill and the card and never animated.
+
+### D91. Card trace slot is one point per bucket
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.traceSlotMaxWidth)
+
+The widest trace slot, and the card's fixed slot: one point per bucket.
+
+### D92. Trace point dB mapping
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Panel.tracePoint)
+
+A trace point's height as a fraction of the slot for a bucket's RMS: 2 + 10 x clamp((dB + 50) / 40, 0, 1), over the 12 pt slot.
+
+### D93. Caption swap fades out before in
+
+Where: `Sources/Awaaz/Brand/RowSwap.swift` (Brand.RowSwap)
+
+How one element of the caption row (indicator, caption, trailing hint or Done) replaces another: the old one fades out fast, then the new one arrives, so two captions are never legible at once. A symmetric crossfade drew "Copied." over "Writing" for about 100 ms in a 60 fps recording (2026-11-12).
+
+### D94. Row swap insertion delay counts from removal start
+
+Where: `Sources/Awaaz/Brand/RowSwap.swift` (Brand.Motion.RowSwap.insertionDelay)
+
+Seconds the insertion waits after the removal starts.
+
+### D95. Only the incoming caption rises
+
+Where: `Sources/Awaaz/Brand/RowSwap.swift` (Brand.RowSwap.rise)
+
+Points the incoming element rises; the outgoing one stays put so it never travels into the incoming text.
+
+### D96. Blur at hidden ends of a swap
+
+Where: `Sources/Awaaz/Brand/RowSwap.swift` (Brand.RowSwap.blur)
+
+Blur radius at each side's hidden end, so the last and first frames of a word read as a smudge, not a second legible word.
+
+### D97. One button style, four kinds
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (AwaazButtonStyle)
+
+The one button of the app, the mock's .btn: a 28 pt lifted pill with a hairline (secondary), the system accent filled (primary, the one action a sheet exists for), or the secondary chrome with the title in danger (destructive, a button that asks before it deletes) and danger filled (the button in a confirmation that deletes). A press scales it to 0.97 over 120 ms ease-out, never under Reduce Motion; keyboard focus keeps the system focus ring.
+
+### D98. Button symbols smaller than titles, per mock
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (SymbolTitleLabelStyle)
+
+A symbol before the title at the button's own gap, smaller than the title, as the mock's 13 pt symbols sit beside its 13 pt titles.
+
+### D99. Icon button follows the mock's .ib style
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (AwaazIconButtonStyle)
+
+A borderless symbol button, the mock's .ib: textSecondary on nothing, a hover wash, the same press as every button.
+
+### D100. Secondary style for every non-primary action
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (ButtonStyle.awaaz)
+
+The secondary button: every action that is not the one a sheet exists for.
+
+### D101. One primary button per sheet
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (ButtonStyle.awaazPrimary)
+
+The primary button: Add, Save, the one action a sheet exists for.
+
+### D102. Destructive style for buttons that ask first
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (ButtonStyle.awaazDestructive)
+
+A button that asks before it deletes: Delete All..., Remove All Learned Words...
+
+### D103. Prominent destructive only inside confirmations
+
+Where: `Sources/Awaaz/Components/AwaazButtonStyle.swift` (ButtonStyle.awaazDestructiveProminent)
+
+The button in a confirmation that deletes.
+
+### D104. Card row title labels its control
+
+Where: `Sources/Awaaz/Components/AwaazCard.swift` (SettingRow)
+
+One row of a card: an optional leading symbol, the title with a line under it, and a control at the trailing end, the mock's .formrow. A toggle's or a picker's own label is hidden, the row's title is its label for VoiceOver.
+
+### D105. Segmented choice changes without slide
+
+Where: `Sources/Awaaz/Components/AwaazSegmented.swift` (AwaazSegmented)
+
+The segmented control, the mock's .seg: the options on a deep well, the chosen one lifted on the control fill. A choice changes at once, with no slide, since it is made often. Each option is a button VoiceOver reads with its selected state, inside a group labelled `title`; the arrow keys move the choice while the control has focus.
+
+### D106. Destructive sheet action never takes Return
+
+Where: `Sources/Awaaz/Components/AwaazSheet.swift` (AwaazSheet)
+
+The one dialog of the app: a title, an optional line under it, the body, and the buttons at the trailing end of the footer, Cancel then the action, on the paper background. Escape cancels. Return confirms when the action is the primary kind and enabled; a destructive action never takes Return, so a deletion is always a click or Space on the button. The sheet itself comes and goes with the system's sheet motion, which follows Reduce Motion.
+
+### D107. Page search lives in header, not toolbar
+
+Where: `Sources/Awaaz/Components/PageSearchField.swift` (PageSearchField)
+
+A page's search, in its header rather than the window's toolbar: the app's one field with a magnifying glass. The Dictionary's filters every tab and the Takes page's every take. Command F puts the focus in it and Escape empties it.
+
+### D108. Search glass carries Command F
+
+Where: `Sources/Awaaz/Components/PageSearchField.swift` (PageSearchField.body)
+
+The glass carries Command F, so the shortcut lives on a control in view.
+
+### D109. Fix bar never takes the focus
+
+Where: `Sources/Awaaz/FixAWord/FixBarHost.swift` (FixBarHost)
+
+The Fix bar as AppKit places it: a view the size of the bar and its shadows that answers clicks only on the pill and never takes the focus, so the text view keeps its selection active and the popover opens from it as it does from Return. Pressing it calls `onPress`.
+
+### D110. Fix bar drawn hidden once before fade
+
+Where: `Sources/Awaaz/FixAWord/FixBarHost.swift` (FixBarHost.show)
+
+Moves the bar to `bar`, the pill and arrow's frame in the superview, and fades it in. The first time it is drawn hidden once before it fades in, so the fade plays.
+
+### D111. Fix bar placement uses y-down text view space
+
+Where: `Sources/Awaaz/FixAWord/FixBarPlacement.swift` (FixBarPlacement)
+
+Where the Fix bar sits over a selection, in a space whose y grows downward (the text view's): centred on the selection just above it, its arrow pointing down at the words, or just below with the arrow pointing up when there is no room above; kept inside the pane's width, the arrow still on the selection's centre.
+
+### D112. Fix bar gap and arrow inset reasons
+
+Where: `Sources/Awaaz/FixAWord/FixBarPlacement.swift` (FixBarPlacement.init)
+
+- Parameters: - selection: The selected words' rectangle. - size: The bar with its arrow. - bounds: What the pane shows; the bar stays inside its top and its width. - gap: Between the arrow's tip and the selection, so the words stay uncovered. - margin: Kept from the pane's sides. - arrowInset: The least distance of the arrow tip from either end of the bar, so the arrow stays on the straight part of the pill.
+
+### D113. Fix bar fade, scale and shadow margin
+
+Where: `Sources/Awaaz/FixAWord/FixBarView.swift` (FixBarView)
+
+The Fix bar: the pencil and the word Fix in a pill on the panel's surface, with its double keyline and shadows, and an arrow at the selected words. It fades in and out on the fade motion, opacity and a very small scale from the arrow's tip; under Reduce motion the scale is dropped. Laid out inside `Brand.FixBar.shadowMargin` on every side so the shadows are drawn.
+
+### D114. Fix bar keylines straddle the edge
+
+Where: `Sources/Awaaz/FixAWord/FixBarView.swift` (FixBarView.surface)
+
+The pill and arrow as one shape: the dark keyline just outside it, the surface, then the light keyline just inside, each keyline half of a stroke on the edge.
+
+### D115. Fix bar arrow overlaps pill by 1 pt
+
+Where: `Sources/Awaaz/FixAWord/FixBarView.swift` (FixBarShape.path)
+
+The base runs a point into the pill so the two join without a seam.
+
+### D116. Take text height measured with its own layout
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (FixableTextView.height(forWidth:))
+
+The height the text needs at `width`, every line at the take text's leading. Measured with a layout of its own: the view's layout manager answers for its previous width when asked right after its container changes.
+
+### D117. Cmd+C copies the selection before whole take
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (FixableTextView.performKeyEquivalent)
+
+Cmd+C copies the selected words, ahead of the toolbar's Copy of the whole take.
+
+### D118. Context menu copied before adding Always write
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (FixableTextView.menu(for:))
+
+A copy, since the text view's menu can be a shared default.
+
+### D119. Fix mark is a sibling view under text
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (TakeTextHost)
+
+The take text over the mark that shows which words a fix just changed. The mark is a view under the text view, which draws no background, so it sits under the glyphs like a selection and the words stay legible; being a sibling of the text, it scrolls with it. The host also puts up the Fix bar over words selected with the mouse, in the detail's scroll view so it can sit over the lines around the text, and takes it down when the selection goes.
+
+### D120. Width change clears the fix mark and bar
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (TakeTextHost.setFrameSize)
+
+A new width wraps the lines again, so the mark and the bar would be on other words.
+
+### D121. Fix mark fades by opacity only
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (TakeTextHost.markFix)
+
+Marks `range` of the text in the selection colour, holds it for the Inserted state's hold, fades it out with the fix mark's ease and removes it. Opacity only, so Reduce motion leaves it as it is.
+
+### D122. Fix mark fade fills backwards
+
+Where: `Sources/Awaaz/FixAWord/FixableTextView.swift` (TakeTextHost.markFix)
+
+Fully drawn through the hold, before the fade begins.
+
+### D123. Day swipe watches scrolls only over header
+
+Where: `Sources/Awaaz/History/DaySwipe.swift` (DaySwipe)
+
+Turns a two-finger horizontal swipe over the Takes header into a move of one day. A local event monitor watches scroll events only while the pointer is over the header, and each gesture moves at most one day.
+
+### D124. Day swipe reports -1 previous, 1 next
+
+Where: `Sources/Awaaz/History/DaySwipe.swift` (DaySwipe.start)
+
+Starts watching; `move` receives -1 for the previous day and 1 for the next.
+
+### D125. Swipe left shows the next day
+
+Where: `Sources/Awaaz/History/DaySwipe.swift` (DaySwipe.step(forTravel:))
+
+The day a swipe of `travel` points moves to, or nil while it is under the threshold. Fingers moving left (negative travel) reveal what lies to the right: the next day, 1.
+
+### D126. New day arrives from its arrow's side
+
+Where: `Sources/Awaaz/History/HistoryDayDirection.swift` (HistoryDayDirection)
+
+Which way the shown day last moved. The new day arrives from that side: from the left for an earlier day, the side of the previous arrow, and from the right for a later one.
+
+### D127. Previous day arrow hangs into margin
+
+Where: `Sources/Awaaz/History/HistoryDayTitle.swift` (HistoryDayTitle.body)
+
+The leading arrow hangs into the margin, so the day lines up with the other titles.
+
+### D128. Open take layout and Paste again primacy
+
+Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView)
+
+The open take, inside its row's card: the final text, selectable so words can be fixed, with a line under it for each thing learning from fixes or the dictionary did to it; the same line the closed take has, app, length and Did not land; what it heard, where that differs in its words; the player; and the take's actions, Paste again (primary when it did not land), Copy, Fix a word and Delete. Opened by the menu's Fix a Word, and until the first fix is made, a hint under the text says what to do.
+
+### D129. Narrow take actions drop symbols first
+
+Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView.body)
+
+In a row too narrow for them, the buttons drop their symbols rather than cut their titles short.
+
+### D130. Copied swap is a 160 ms crossfade
+
+Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView.actions)
+
+A crossfade on the fade motion, 160 ms ease-out, not the symbol's own replace choreography, which takes three times that and read as slow.
+
+### D131. Play toggle reads selection from the model
+
+Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView.toggle)
+
+Plays or pauses the selected take, read from the model now rather than from `row`: the space shortcut's action can be the one SwiftUI installed for an earlier selection, which played the first take shown whatever was selected (seen 2026-09-24).
+
+### D132. Quiet rules only in an unfiltered day
+
+Where: `Sources/Awaaz/History/HistoryEntry.swift` (HistoryModel.entries)
+
+The day's takes, newest first, with a quiet rule between two an hour or more apart when `showingQuiet`; a filtered or searched list leaves the rules out, since its takes are no longer neighbours.
+
+### D133. Takes filter is a custom button with NSMenu
+
+Where: `Sources/Awaaz/History/HistoryFilterMenu.swift` (HistoryFilterMenu)
+
+The Takes header's filter, a button in the app's own chrome that opens a menu: All apps, then one choice per app used on the shown day with its count, then Did not land when any of the day's takes did not. It narrows the list.
+
+### D134. Menu item keeps its action alive
+
+Where: `Sources/Awaaz/History/HistoryFilterMenu.swift` (MenuAction)
+
+What a menu item runs: a closure behind a target and action. The item keeps it alive as its represented object.
+
+### D135. Takes header collapses in three tiers
+
+Where: `Sources/Awaaz/History/HistoryHeaderLayout.swift` (HistoryHeaderLayout)
+
+The Takes header's row, over three views in this order: the day, the filter and the search. With room, one row, the day leading and the filter and the search trailing, bottoms aligned, the search at its full width; with less, the search at its narrow width; with less still, the day over a second row of the filter and the search filling the rest. The day and the filter are never squeezed.
+
+### D136. Heard text drawn like the Dictionary's heard word
+
+Where: `Sources/Awaaz/History/HistoryHeard.swift` (HistoryHeard)
+
+What an open take heard, shown only where it differs in its words from what was written: the words as heard in mono in a well, the ones that were changed struck through in the voice's amber, as the Dictionary draws a heard word.
+
+### D137. Takes header is its own view, one Layout
+
+Where: `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader)
+
+The Takes page's header, a view of its own so the day, its numbers and the search redraw without the list under them: scrolling the list moves the shown day, and that must not cost the list an update. Its three arrangements are one `HistoryHeaderLayout` over the same three views, not a `ViewThatFits`, which builds every arrangement again whenever the window asks for its smallest size, as it does on each row the list lays out (measured 2026-10-07: nearly half the cost of scrolling the list).
+
+### D138. Header search yields before the day name
+
+Where: `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.content)
+
+The search narrows, then moves under the day with the filter, before the day's name is cut short.
+
+### D139. Paste again caption wraps, never truncates
+
+Where: `Sources/Awaaz/History/HistoryMissedMarker.swift` (HistoryMissedNote)
+
+Paste again's caption under a take's line, for a moment, when the text went on the clipboard or nowhere. It wraps rather than losing its end in a narrow column.
+
+### D140. HistoryModel owns the shared selection and day
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel)
+
+The takes the History window shows, read from the store newest first and refreshed after every stored take, plus the one selection and the shown day that the header, its filter and the list all share.
+
+### D141. History derived rows recomputed only on change
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.filteredRows)
+
+Rows after the chip and the search, newest first. Kept, with `sections` and the quiet between takes, and worked out again only when the takes, the chip, the search or the shown day change: the list reads them on every update, and an update that changed none of them leaves the list alone.
+
+### D142. Empty section for a shown day without takes
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.sections)
+
+The list's day sections, newest first, with an empty section for the shown day when it has no takes so the list can say so.
+
+### D143. History reload always reaches start of today
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth)
+
+How far back the list has been taken, by its end or by the header's day; nil while it holds the newest takes only. Every reload reads back to here, and always to the start of today, so the Today page has the whole day however long it is.
+
+### D144. Search reads older matches from the store
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found)
+
+While a search is on, the takes older than `rows` that match it, newest first, read from the store so the search covers every take and not only the listed ones.
+
+### D145. Filter chips busiest first, forced chip stays
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.chips)
+
+All, then one chip per app used on the shown day, busiest first, then Did not land when any of the day's takes did not land. A chip in force stays at 0 when its takes go.
+
+### D146. Missed badge counts from today's stats
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.missedTodayCount)
+
+How many of today's takes did not land, for the sidebar's badge beside Takes: from `todayStats`, so takes older than the list count too, or over the listed takes when the stats are from an earlier day.
+
+### D147. Scrolling the list does not request a scroll
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.show)
+
+Moves the shown day to `day`; `scroll` asks the list to follow, which scrolling the list itself does not.
+
+### D148. Quiet gaps only with every take listed
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.showsQuiet)
+
+Whether the journal draws the quiet between takes: only with every take of the day listed, since a filter or a search leaves takes that were not neighbours.
+
+### D149. Deleting reads fix data once for all takes
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.delete)
+
+One read each for every take's fix outcomes and pending fixes, not one per take.
+
+### D150. Reload only after a saved fix
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.setFinalText)
+
+Reading the list again clears the error, so only a saved fix reads it.
+
+### D151. Leaving search returns to the newest day
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.leaveADayOnlyTheSearchReached)
+
+A search can open a take older than the list, which moves the shown day there. Once the search ends the list no longer reaches that day, so the newest day is shown again.
+
+### D152. Built-in mic line omits its connection
+
+Where: `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.microphoneKind)
+
+How the microphone was connected, as the line names it; nil for the built-in one, whose name already says so.
+
+### D153. Section day doubles as header scroll id
+
+Where: `Sources/Awaaz/History/HistorySection.swift` (HistorySection.day)
+
+The day's midnight, which is also the header's scroll id.
+
+### D154. Scroll tracking is not redraw state
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.scrolling)
+
+The rows on screen and when the list leads the shown day again: written on every row that scrolls in or out, and read by nothing drawn, so not state the page redraws for.
+
+### D155. Takes list takes focus when page opens
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.listFocused)
+
+Whether the list has the keyboard focus. It takes it when the page opens, so with keyboard navigation on in System Settings the arrow keys move through the takes, and the focus ring is not on the header's first arrow.
+
+### D156. Page disappear stops playback but keeps undo
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.body onDisappear)
+
+The page goes whenever another is shown; its undo stays until the window closes.
+
+### D157. Takes journal is a restyled List
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal)
+
+A List for its selection, keys, row motion and accessibility, drawn as the journal: no separators, no highlight of its own, each row washing itself.
+
+### D158. Day headings are rows, not section headers
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal)
+
+Day headings are rows, not section headers: a plain List pins a section's header and rules it off, which the journal's day names are not.
+
+### D159. No row slide under Reduce motion
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal)
+
+The list plays AppKit's own row removal and insertion inside an animated transaction, sliding the rows below over its own duration whatever the curve. Nothing slides under Reduce motion, so there the rows close up and open at once.
+
+### D160. Newest day gets no list heading
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.dayHeading)
+
+A later day's name and take count over its takes. The newest day has none, the page's header naming it already.
+
+### D161. Header-driven list scroll is never animated
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.scroll)
+
+Never animated, even when a day change asked for it: a long animated scroll would drag the shown day through every day in between.
+
+### D162. Newest day scrolls to its first row
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView scroll request)
+
+The newest day has no heading; its first row, or its empty line, is its top.
+
+### D163. Delete at once with Undo until window closes
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.delete)
+
+Deletes at once; Edit, Undo puts the takes back, selected, until the window closes. Both run in the row change motion, so the list plays its own row removal and insertion.
+
+### D164. Copied swap is a fade under Reduce Motion
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.copy)
+
+Copies `text`, and the Copy of `take` reads Copied for a moment, whichever way the copy was asked for: the symbol replace is a fade, so it plays under Reduce Motion too.
+
+### D165. Export left the Takes toolbar
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.export)
+
+Exports the take the context menu opened on, or the whole selection when it is part of it. Export left the toolbar on 2026-09-24: a per take export beside Copy and Replay read as a share button; everything at once is on the Privacy page.
+
+### D166. Header scroll mutes the list's day tracking
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling.listLeadsAfter)
+
+Until when the list's own scrolling does not move the shown day, after the header scrolled the list.
+
+### D167. Take line action keeps link colour
+
+Where: `Sources/Awaaz/History/TakeLineView.swift` (TakeLineView.body)
+
+The link keeps the link colour, so the one thing to press stands out.
+
+### D168. Selection steps aside while fix popover open
+
+Where: `Sources/Awaaz/History/TakeTextView.swift` (TakeTextView.Coordinator.showPopover)
+
+The selection would draw over the mark in its inactive grey once the popover has the focus, so it steps aside to the end of the heard words.
+
+### D169. Waveform progress is 0 to 1, nil unloaded
+
+Where: `Sources/Awaaz/History/TakeWaveform.swift` (TakeWaveform.progress)
+
+How far playback is, 0 to 1; nil while the take is not loaded.
+
+### D170. Hotkey field is a capsule like recorders
+
+Where: `Sources/Awaaz/Hotkey/HotkeyField.swift` (HotkeyField.field)
+
+A capsule like the shortcut recorders under it.
+
+### D171. Status icon split from the menu bar label
+
+Where: `Sources/Awaaz/MenuBar/MenuBarStatusIcon.swift` (MenuBarStatusIcon)
+
+The menu bar icon for one status, with DEV beside it in Awaaz Dev so the two icons are never confused. Apart from the label so the offscreen tests draw every status without the label's launch work.
+
+### D172. Menu items carry no icons
+
+Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent)
+
+The menu behind the menu bar icon: a status line, the listening toggle, the last take with Copy, Undo Last Take and Fix a Word, Takes and Settings, Quit. No item carries an icon, so every title sits in one column.
+
+### D173. Try-it field draws taller than its frame
+
+Where: `Sources/Awaaz/Onboarding/OnboardingField.swift` (OnboardingField.drawnHeight)
+
+The height the field draws at from its top edge, when it is not the height of its frame: the try-it field draws taller than the room it holds, so the landing can settle it without moving what sits under it. Nil draws the frame.
+
+### D174. Field fill on its own flexible layer
+
+Where: `Sources/Awaaz/Onboarding/OnboardingField.swift` (OnboardingField.body)
+
+The fill and the edge sit behind the text in one flexible layer, so the drawn height can change on a spring while the text stays where it rests.
+
+### D175. Onboarding flow is a pure value
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow)
+
+Where the first launch window is and what each button may do there. Pure: the model feeds it the grants, the history and the field, and it answers.
+
+### D176. Something changed keeps rows once shown
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.keepsGlobeRow and keepsSpeechRow)
+
+Something changed keeps a row once it has shown, so it turns to done in place rather than vanishing the moment the setting changes.
+
+### D177. Done after landing reuses the try-it page
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.page)
+
+The page the step is drawn on, which the step's transition keys on. The done step after a landing is the try-it page changed in place, so the field is drawn once and settles; after Skip it is a page of its own that slides in.
+
+### D178. Something changed shows the speech model row
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.showsSpeechRow)
+
+The speech model row: always on the permissions step of the full flow, and in Something changed while Apple's recognizer hears the language and its model is missing, kept once shown, since nothing else leads to it.
+
+### D179. Landing falls back to the take's text
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.land)
+
+The first take landed: to the done step with the field's text, or the take's own text when the paste has not reached the field.
+
+### D180. New first history row is the landed take
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.isNewTake)
+
+Whether history's newest take is one made since the try-it step appeared: history reloads after every stored take, so a new first row is the landed take.
+
+### D181. Field text signals landing without a store
+
+Where: `Sources/Awaaz/Onboarding/OnboardingFlow.swift` (OnboardingFlow.isFirstText)
+
+Whether the field went from empty to holding words: the landing signal when the store is closed and history never gains a row.
+
+### D182. Key flip animates words and link separately
+
+Where: `Sources/Awaaz/Onboarding/OnboardingHeading.swift` (OnboardingHeading.body)
+
+The key flip: the words crossfade on fade, while the link, which sits after the line and moves as its width changes, moves on stepChange. Each fade wraps only the words, so the link's frame stays with the line's spring.
+
+### D183. Key cap replace effect off under Reduce motion
+
+Where: `Sources/Awaaz/Onboarding/OnboardingKeyCap.swift` (OnboardingKeyCap.body)
+
+The replace effect scales; Reduce motion keeps the fade alone.
+
+### D184. Onboarding model wires the pure flow
+
+Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel)
+
+The first launch window's state: the step, the grants (read through `PermissionsModel`), the chosen key, the try-it text and whether the first take has landed. The rules live in `OnboardingFlow`; this wires them to the app.
+
+### D185. English model download starts at welcome
+
+Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.begin)
+
+From the welcome step, so the model downloads while the person grants permissions.
+
+### D186. Speech download only where its row shows
+
+Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.startSpeechDownload)
+
+Starts the download for the chosen language once, in the background; it carries on through the later steps. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
+
+### D187. Step transition reads travel live from model
+
+Where: `Sources/Awaaz/Onboarding/OnboardingStepTransition.swift` (OnboardingStepTransition)
+
+A page arriving and leaving: the incoming page slides in 16 pt from the side it travels from as it fades in, the outgoing one slides 16 pt the other way as it fades out. Under Reduce motion every change crossfades in place. The landing keeps its page and runs no transition; OnboardingTakeStep changes it in place. It reads the travel from the model as the transition runs rather than holding a copy: a removed step keeps the transition it was last drawn with, which knows only the change that brought it in, not the one taking it away.
+
+### D188. Onboarding step transition direction from phase sign
+
+Where: `Sources/Awaaz/Onboarding/OnboardingStepTransition.swift` (OnboardingStepTransition.body)
+
+willAppear is -1 and didDisappear 1: in from the travel side, out against it.
+
+### D189. Try-it and done steps share one page
+
+Where: `Sources/Awaaz/Onboarding/OnboardingTakeStep.swift` (OnboardingTakeStep)
+
+Steps 4 and 5 on one page. Try it: a real field, focused on arrival so the focus guard sees an editable field in the frontmost app; the step completes itself when the first take lands, as history gains a row or, with the store closed, the field gains words. Done: the sentence that landed, where the app lives now, and the way to Takes. The landing changes the page in place: the headings crossfade, the one field keeps its place and settles from the try-it height to the sentence's, drawn over the menu bar strip so it uncovers it, and the strip fades in where it rests. The field only ever holds the done step's room, drawing taller on the try-it step, so nothing under it moves. After Skip the done step is a page of its own, without the field.
+
+### D190. Onboarding field sits over the strip
+
+Where: `Sources/Awaaz/Onboarding/OnboardingTakeStep.swift` (OnboardingTakeStep field zIndex)
+
+Over the strip, which it uncovers as it settles from the try-it height.
+
+### D191. Try-it field sized by hidden sentence
+
+Where: `Sources/Awaaz/Onboarding/OnboardingTakeStep.swift` (OnboardingTakeStep.field)
+
+The one field: the sentence sets its room, hidden under the editor on the try-it step, and the field draws at the try-it height until the landing settles it.
+
+### D192. Step slide direction values
+
+Where: `Sources/Awaaz/Onboarding/OnboardingTravel.swift` (OnboardingTravel.slide)
+
+The side the incoming step slides in from, which the outgoing one leaves away from: 1 for the trailing side, -1 for the leading side, 0 for a crossfade in place. The landing never slides, and neither does anything under Reduce motion.
+
+### D193. Onboarding chrome sits in its own layer
+
+Where: `Sources/Awaaz/Onboarding/OnboardingView.swift` (OnboardingView)
+
+The first launch window's content: the progress line, the step, and the buttons at the bottom trailing corner, Back beside the primary one. The step slides and fades as it changes while the progress line and the buttons stay where they are, so they sit in a layer of their own over it. Each step lays itself out around a hidden copy of its own chrome, so the outgoing and incoming steps overlap at their resting frames and nothing reflows as the chrome comes and goes.
+
+### D194. Back has no Escape shortcut
+
+Where: `Sources/Awaaz/Onboarding/OnboardingView.swift` (OnboardingView.footer)
+
+No Escape shortcut: Escape cancels a take, which the try-it step invites.
+
+### D195. Installed app scan runs off the main actor
+
+Where: `Sources/Awaaz/Pages/Apps/AppCatalog.swift` (AppCatalog.installedApps)
+
+The apps in /Applications, /System/Applications, their Utilities and ~/Applications. Reads the disk, so it runs off the main actor.
+
+### D196. Delete confirmation keeps its profile while leaving
+
+Where: `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.deleting)
+
+The profile the delete confirmation names; kept while the sheet leaves, so its title does not change on the way out.
+
+### D197. Sample text is one ignored accessibility element
+
+Where: `Sources/Awaaz/Pages/Apps/LevelSampleCard.swift` (LevelSampleCard.body)
+
+One element with its own label: a selectable text that is also relabelled sends SwiftUI's label lookup round in circles until the stack overflows, so Accessibility reading the sample crashed the app.
+
+### D198. Legends stack in a narrow window
+
+Where: `Sources/Awaaz/Pages/Apps/LevelSampleCard.swift` (LevelSampleCard.body)
+
+Side by side where both fit on one line; one under the other in a narrow window, instead of each squeezed a word or two to a line.
+
+### D199. Level slider writes only real changes
+
+Where: `Sources/Awaaz/Pages/Apps/LevelSlider.swift` (LevelSlider.select)
+
+Saves only a real change, so a drag along one stop does not write the profile again.
+
+### D200. Tone falls back to a popup when narrow
+
+Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.body)
+
+A popup where the four segments do not fit, so a narrow window never pushes the editor past its edge.
+
+### D201. Profile row control drops under a narrow title
+
+Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.row)
+
+Side by side while the title keeps a readable width; the control goes under it otherwise, instead of squeezing the title a few letters to a line.
+
+### D202. Dictionary header is its own view
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryHeader.swift` (DictionaryHeader)
+
+The Dictionary page's header, a view of its own so the search, the filter and the sort redraw without the lists under them: the title over the word count, then the filter, the sort, the search and Add a word, arranged by `DictionaryHeaderLayout`. The filter narrows the Replacements rows and is off on Snippets and Never learn; the sort offers what the tab in front can sort by, and the one picked is remembered in `defaults`.
+
+### D203. Dictionary header uses one Layout
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryHeaderLayout.swift` (DictionaryHeaderLayout)
+
+The Dictionary header's row, over four views in this order: the title with the line under it, the filter and the sort, the search, and Add a word. With room, one row, the title leading and the rest trailing, bottoms aligned, the search at its full width; with less, the search at its narrow width; with less still, the title over a second row of the menus, the search filling the middle, and Add a word. Only the search is ever squeezed. One `Layout` rather than a `ViewThatFits`, as the Takes header is, since the list scrolls past it.
+
+### D204. Dictionary rows sit in a lazy stack
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList)
+
+One of the Dictionary's lists in its card, the mock's .drow rows: column heads in small capitals, then each pair, the heard side struck in amber (or Any spelling), the arrow, the written side in blue, and a quiet line at the end, such as where the row came from. A click selects a row and a double click edits it; the arrow keys move the selection, Return edits and Delete removes while the list has focus. The selected or hovered row shows its Edit and Remove buttons; VoiceOver reads each row as one element with the same two actions. The rows sit in a lazy stack, each a `DictionaryListRow`, so a long list builds only the rows in view.
+
+### D205. Dictionary rows draw their own hairline
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList)
+
+Each row draws the hairline over it, so the stack holds nothing but rows.
+
+### D206. Dictionary list is its own accessibility container
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList.body)
+
+A container of its own, so each row keeps its identifier under the list's.
+
+### D207. Dictionary row is Equatable on what it shows
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryListRow.swift` (DictionaryListRow)
+
+One row of a Dictionary list under its hairline: the pair, the quiet line at its end, and its Edit and Remove buttons while it is selected or hovered. A view of its own, equal while what it shows is, so a hover, a selection or a search redraws the rows it changes and no others.
+
+### D208. Row buttons built only while shown
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryListRow.swift` (DictionaryListRow.body)
+
+Built only while they show: two buttons a row, each with its help, were most of what a row cost to scroll in.
+
+### D209. Empty action keeps the dictionary column
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryListRow.swift` (DictionaryListRow)
+
+Keeps the column, so the pair stays under its heads.
+
+### D210. Dictionary page layout and state owner
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage)
+
+The Dictionary page of the window: at the top, where this build learns from fixes, the strip saying what learning has learned with an Undo for the newest word, or how a word is learned before then; under it the tabs, each a list in a card. `DictionaryHeader` counts the words and carries the filter, the sort, the search and Add a word, which opens `DictionaryWordSheet`, as editing a row does. All and Learned show Replacements, with the words that only need to be known and the rules learned from fixes; Snippets and Never learn their own. The health line under Replacements counts what else learning has done, beside the clean slate. What the page lists is worked out and kept by `VocabularyModel`, which holds the tab, the search, the filter and the sort.
+
+### D211. Add a word switches to All
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.add)
+
+Opens Add a word, or Add a snippet on Snippets; on Learned it turns to All first, and the filter to All kinds, so the new row stays in view once saved.
+
+### D212. Remove All title chosen by tab width
+
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.removeAllLearnedButton)
+
+The short title where the full one does not fit beside the tabs, as in a narrow window; VoiceOver and the help read the full one either way. Chosen by the tabs' width rather than a `ViewThatFits`, since the list scrolls past it.
+
+### D213. Dictionary lists derived only on real change
+
+Where: `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.replacementRows)
+
+Every Replacements row as stored, A to Z, the search and the filter aside, for the taken heard side check. Kept, with everything below, and worked out again only when the store is read or the tab, the search, the filter or the sort change: the page reads them on every update, and an update that changed none of them leaves its lists alone.
+
+### D214. Store only changed values to avoid redraws
+
+Where: `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.keep)
+
+Stores `value` where it differs from what is there, so an equal one redraws nothing.
+
+### D215. Word changes ignore case on kept words
+
+Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:))
+
+The changes between two token lists, by their longest common run of words. Words match whatever their case, and a kept word reads as written, so a capital the writer added is not counted as a change.
+
+### D216. Closing punctuation is its own token
+
+Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.tokens)
+
+Splits text into words at whitespace and splits off the punctuation that closes a word, so a period or question mark the writer added reads as its own change.
+
+### D217. Privacy page warns when pill is capturable
+
+Where: `Sources/Awaaz/Pages/PrivacyPage.swift` (PrivacyPage.screenDetail)
+
+The screen fact, with a note while a capture flag or the menu's Show Pill in Screenshots lets recordings see the live preview.
+
+### D218. Keep takes segments sit under the title
+
+Where: `Sources/Awaaz/Pages/Settings/SettingsHistorySection.swift` (SettingsHistorySection.body)
+
+The five segments sit under the row's title, where its line keeps one line.
+
+### D219. Microphone ranking is a List inside the card
+
+Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body)
+
+A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's.
+
+### D220. Locale picker always includes the chosen one
+
+Where: `Sources/Awaaz/Pages/Settings/SettingsModelsSection.swift` (SettingsModelsSection.choices)
+
+The supported locales, plus the chosen one so the picker never shows an empty selection.
+
+### D221. Settings tabs stay out of the key loop
+
+Where: `Sources/Awaaz/Pages/Settings/SettingsPage.swift` (SettingsTabBar)
+
+Out of the key loop, so Tab moves through the cards' controls; Command 1 to 6 and VoiceOver reach them.
+
+### D222. Granted check animates only after a pending state
+
+Where: `Sources/Awaaz/Permissions/PermissionRow.swift` (GrantedMotion)
+
+The Granted check's motion, shared by the permission rows and the Globe key status in Settings: the check arrives on permissionGranted, but only once the row has shown what came before it, so a check already in place as the window appears does not animate in.
+
+### D223. Only rows that showed pending animate the check
+
+Where: `Sources/Awaaz/Permissions/PermissionRowState.swift` (PermissionRowState.isPending)
+
+Whether the row shows something short of the check that the person can see: a button, the download, or a reason. Only a row that has shown one of these animates its check in; a row whose first known state is the check, read as the window appears, just shows it.
+
+### D224. Mini pill restores its accessibility action
+
+Where: `Sources/Awaaz/Preview/MiniPill.swift` (MiniPill.body)
+
+The children are ignored for one label, which drops the button's press; put it back.
+
+### D225. Take in flight wins over Paused
+
+Where: `Sources/Awaaz/Preview/MiniPillStatus.swift` (MiniPillStatus)
+
+What the mini pill at the bottom of the sidebar says: the same states the pill shows while you speak, plus Paused and the permissions nudge. A take in flight wins over Paused, since pausing only stops the next press.
+
+### D226. Caption row laid out at card width
+
+Where: `Sources/Awaaz/Preview/PreviewCaptionRow.swift` (PreviewCaptionRow)
+
+`[indicator][6 pt][caption][spacer][hint or Done]`, 32 pt tall with its content centred. Laid out at the card's width even in the pill, where the panel clips everything right of the caption; a carried take's row ends at the pill's edge instead. The caption, indicator, hint and Done swap with Brand.Motion.rowSwap, the old one gone before the new one reads.
+
+### D227. Preview demo states review panel without mic
+
+Where: `Sources/Awaaz/Preview/PreviewDemo.swift` (PreviewDemo)
+
+Sample states for reviewing the panel without a microphone: the debug menu item cycles through them and `--preview-demo <state>` shows one at launch. `take` plays a whole take instead.
+
+### D228. Demo take only arms the model
+
+Where: `Sources/Awaaz/Preview/PreviewDemo.swift` (PreviewDemo.apply(to:))
+
+Puts the model into this state; the panel follows. `take` only arms it, since the whole take runs on a clock in `PreviewDemoTake`.
+
+### D229. Demo take timings are in seconds
+
+Where: `Sources/Awaaz/Preview/PreviewDemoTake.swift` (PreviewDemoTake.firstWord)
+
+Seconds from hotkey down to the first word, and between words.
+
+### D230. Demo writer timings are in seconds
+
+Where: `Sources/Awaaz/Preview/PreviewDemoTake.swift` (PreviewDemoTake.writerStart)
+
+Seconds from release to the writer starting, from the writer starting to its first token, and from its first token to the insert.
+
+### D231. Dispatch target asked for after placement
+
+Where: `Sources/Awaaz/Preview/PreviewDemoTake.swift` (PreviewDemoTake.target)
+
+Where the dispatch goes, asked for once the panel is placed.
+
+### D232. Demo take RMS is sampled in seconds
+
+Where: `Sources/Awaaz/Preview/PreviewDemoTake.swift` (PreviewDemoTake rms(at:))
+
+The RMS at `time` seconds into the take.
+
+### D233. Carry countdown ring round a copied sheet
+
+Where: `Sources/Awaaz/Preview/PreviewIndicatorView.swift` (CarryCountdown)
+
+A ring that starts full at 12 o'clock and empties back toward it over the carry, round a small solid sheet that keeps it reading as copied. Under Reduce Motion it steps once a second instead of gliding.
+
+### D234. Lock badge is never a control
+
+Where: `Sources/Awaaz/Preview/PreviewLockBadge.swift` (PreviewLockBadge)
+
+The lock of a locked take: a listening disc with the lock in onAccent, ringed in the panel's surface so it reads as its own object sitting on the panel's corner. Never a control: the panel takes no clicks, so it always shows the lock and never a close mark.
+
+### D235. Preview model is the panel's one state
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel)
+
+State the preview panel renders. The coordinator writes it, `PreviewView` reads it and `PreviewPanel` shows, hides and dispatches the window from it.
+
+### D236. Leaving panel keeps its last phase
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.shownPhase)
+
+What the panel draws: the last phase that was not idle, so a leaving panel keeps its caption and indicator instead of blanking them on the way out.
+
+### D237. Dispatch progress runs from 0 to 1
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.dispatchProgress)
+
+How far the dispatch has gone, 0 to 1; the view scales toward the target on it.
+
+### D238. Dispatch target uses AppKit screen coordinates
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.dispatchTarget)
+
+Where the text went, in AppKit screen coordinates, when the focused field reported it.
+
+### D239. Notice button frame reported for hit testing
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.noticeActionFrame)
+
+Where the notice's button is, in the panel's content coordinates with the origin at the top left; the view reports it so the panel can take a click on it before the drag does.
+
+### D240. Done frame is observed
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.carryDoneFrame)
+
+Where Done is, in the panel's content coordinates with the origin at the top left, as for the notice's button. Observed: the panel works out again whether the card stands aside when Done moves under a pointer that did not.
+
+### D241. Carried card stands aside for the box
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.standsAside)
+
+Whether the card stands aside for the box under it: a take is carried and the pointer is on the card but not on Done, so the card fades and lets clicks through.
+
+### D242. Panel speaks through announcements
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.announce)
+
+Says a state change to VoiceOver; the panel never takes focus. Tests listen in.
+
+### D243. Writer timeout replaces text with shaped transcript
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.replaceText(with:))
+
+Replaces the text through the settle: the shaped transcript after a writer timeout.
+
+### D244. Notice tap returns whether it handled it
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.tapNotice(at:))
+
+Runs the notice's button when `point`, in the panel's content coordinates, is on it and a notice with a button is up; returns whether it did, so the panel drags otherwise.
+
+### D245. standsAside needs one coordinate space
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.standsAside)
+
+Whether the card stands aside with the pointer at `pointer`: on the card, off Done. All in one coordinate space.
+
+### D246. Trace heights are 0 to 1 of the slot
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.push(_:))
+
+Adds level buckets as trace heights, 0 to 1 of the slot.
+
+### D247. Held outcome set again restarts its hold
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.phaseChanged)
+
+A held outcome set again, a second Copied, starts its hold over and is said again.
+
+### D248. Carry ring restarts after a miss
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.phaseChanged)
+
+The ring starts full when the carry starts, and again after a miss, since the carrier's clock starts again then too.
+
+### D249. Early release is an accidental tap
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.phaseChanged)
+
+A release before the pill appeared was an accidental tap: it stays hidden.
+
+### D250. Armed delay hides accidental taps
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.scheduleShow)
+
+Shows the panel after the armed delay, so an accidental tap never shows it.
+
+### D251. Panel announces state changes to VoiceOver
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.postAnnouncement(_:))
+
+The panel never takes focus, so VoiceOver hears state changes as announcements.
+
+### D252. Notice is a value FixLearning owns
+
+Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice)
+
+What the pill says when learning from fixes has something to tell: the words it added, what an undo of them did, or a rule whose output the person corrected. A value the pill draws; `FixLearning` makes it and handles its one button.
+
+### D253. VoiceOver notices with a button stay 10s
+
+Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice.voiceOverHold)
+
+The shortest a notice with a button stays while VoiceOver runs, so it can be heard out and answered.
+
+### D254. Notice button is drawn, hit-tested by panel
+
+Where: `Sources/Awaaz/Preview/PreviewNoticeView.swift` (PreviewNoticeView)
+
+The notice, drawn in the pill's place with the card's anatomy: the change on top, the caption row under it, and the one-time lines below on the first notice ever. It takes the card's width, with the keys and button pushed to the trailing edge. The button is drawn, not a control: the panel never becomes key, so it hit-tests the frame reported here and runs the action itself (`PreviewPanel.sendEvent`), which takes the first click without taking focus.
+
+### D255. Panel window sized once for the largest card
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel)
+
+The floating, non-activating window that hosts `PreviewView` above every space. It is sized once for the largest card, so SwiftUI grows the pill into the card inside it without the window resizing; it appears after the armed delay, and it leaves either along the path it came or, after an insert, by travelling to the insertion point while the card shrinks and fades.
+
+### D256. Only drag moves are remembered as placement
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.drag)
+
+The drag in progress: where the pointer and the window were when the button went down. Every move while it is set is the person's and is remembered; any other move of the window is not.
+
+### D257. Panel capturable only in Awaaz Dev
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.capturableForRecording)
+
+Whether every panel is capturable, as the launch demo's is: in Awaaz Dev, so the pill can be screenshotted the pill and its notices while they are designed; never in Awaaz, since the notice of a learned word can name a client. The Privacy page's Screen row reads it too.
+
+### D258. allowCapture lets a person record a bug
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.allowCapture)
+
+Lets screenshots and recordings see the panel while `on`, for a bug the person wants to capture; off, it goes back to what it was made with.
+
+### D259. Preview panel hidden from screenshots by default
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.init)
+
+`capturable` lets screenshots and recordings see the panel, for the design checks the launch demo exists for; in the product the live transcript and the notices stay out of them, unless `capturableForRecording` is on.
+
+### D260. Panel moves itself, not by window drag
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.init)
+
+The panel moves itself (`sendEvent`): a window server drag tiles the window to half the screen when Option is held, and Option is Awaaz Dev's dictation key.
+
+### D261. Live transcript excluded from screen capture
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.init)
+
+The live transcript stays out of screenshots, screen recordings and screen sharing, except when the launch demo shows the panel for a screenshot or the temporary recording flag is on.
+
+### D262. Plain container view between window and host
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.init)
+
+A plain container between the window and the hosting view: as the content view itself, the hosting view would resize the window to its ideal size from the top-left corner.
+
+### D263. Panel takes clicks itself and drags manually
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.sendEvent)
+
+Any click on the card drags it, in every state, except one on the notice's button, which runs at once: the panel never becomes key, so the click is taken here, the first one, and the app the person is typing in keeps focus. Moving by the window background alone left the drag to the window server's idea of the SwiftUI content, which missed most clicks on the pill. The panel follows the pointer itself rather than through `performDrag`: the window server's drag tiles a window held with Option to half the screen, showing a grey half-screen preview and then snapping the card there (2026-10-05).
+
+### D264. Flip click point for SwiftUI frames
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel mouse down)
+
+SwiftUI reports the button's frame from the top left of the content.
+
+### D265. Dispatch is exempt from edge clamping
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.constrainFrameRect)
+
+Keeps the card area inside the visible frame by the edge margin, during drags included. A dispatch may travel anywhere, even off the edge, so it is left alone.
+
+### D266. Only a drag updates the remembered place
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.windowDidMove)
+
+Remembers where a drag left the card. Only a drag counts: AppKit also posts moves when it orders the window in, and a dispatch moves it on purpose.
+
+### D267. Re-arm observation before syncing
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.observe)
+
+Re-arms observation of the model's visibility after every change. It re-arms before syncing so a change made while syncing is not missed.
+
+### D268. A new take takes over a leaving panel
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.present)
+
+A take that starts while the panel is leaving takes it over: a dispatch is abandoned and the card comes back from nothing at home; a hide is retargeted by the show spring.
+
+### D269. Hide completion keeps a retargeted panel
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel hide completion)
+
+A take that started during the hide keeps the panel; the show retargeted it.
+
+### D270. Carried card stands aside under the pointer
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.followPointerWhileCarrying)
+
+While a take is carried the card sits where chat boxes do, at the bottom centre, and a click on it only dragged it: the box under it could not be clicked (2026-11-11). So while a take is carried, the pointer on the card, off Done, fades the card and lets clicks through to the box under it. The pointer is followed by its move events, from other apps and from this one, only while a take is carried. It is worked out again on every sync while on, after the card is presented and as the card or Done move, so a pointer that does not move still gets the right answer.
+
+### D271. Done frame maps to borderless window
+
+Where: `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel stand aside)
+
+Done's frame is reported from the top left of the content; the window is borderless, so the content is the whole window.
+
+### D272. Landed hold long enough to read
+
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold)
+
+Long enough to read where it went.
+
+### D273. Carrying hold outlasts the carry by 1s
+
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold)
+
+The carry ends the state itself; the hold only outlasts it in case it never does.
+
+### D274. Screens keyed by display id
+
+Where: `Sources/Awaaz/Preview/PreviewPlacement.swift` (PreviewPlacement.identifier)
+
+The display id is stable for the same monitor across launches; the name is the fallback.
+
+### D275. Growth animations sit above the centring
+
+Where: `Sources/Awaaz/Preview/PreviewRoot.swift` (PreviewRoot)
+
+The panel's root view: the card at the bottom centre of a window sized for the largest card, with room for the shadow around it, so the window never resizes while the card grows. The growth animations sit here, above the centring, so the card grows from its centre and its bottom edge instead of jumping to its final place and growing from a corner.
+
+### D276. One word list drives text and animation
+
+Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText)
+
+The words in the preview panel and when each one's color or opacity began to change, so the view draws textFirm and textSettle from a clock. One list of words, one attributed text, so wrapping never depends on the animation.
+
+### D277. Words keep leading whitespace to rejoin text
+
+Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.Word)
+
+One word with the whitespace before it, so joining the words restores the text.
+
+### D278. A word changing in place keeps its fade
+
+Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.show)
+
+Shows the recogniser's text. Words that stay keep their state; a word that moves from volatile to committed firms, one after another from the left. Words past the end fade in, one after another from the left; a word that changes in place, as a volatile tail grows, keeps its fade rather than starting it again.
+
+### D279. Writer text moves only once it diverges
+
+Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.write)
+
+Shows the writer's text so far. While it only repeats the transcript nothing moves; from the first word that differs, the transcript leaves word by word and the written words arrive word by word as they land. `isFinal` marks the whole text, so a last word that is only a prefix of the transcript's, or a transcript longer than the text, counts as different.
+
+### D280. A partial last token may be a prefix
+
+Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.divergence)
+
+The index of the first word of `target` that is not the transcript's word at the same place, or nil while the target only repeats the transcript. Unless final, the target's last word may be a prefix of the transcript's, since a token can end mid-word.
+
+### D281. Preview text laid out once, drawn per word
+
+Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock)
+
+The live words, one text laid out once at the card's width with plain wrapping, drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top.
+
+### D282. Preview text uses 20 pt leading
+
+Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.lineSpacing)
+
+The extra spacing that lifts the system line height to the 20 pt leading.
+
+### D283. Pill and card are one rounded rect
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView)
+
+The pill, then the card: one continuous rounded rectangle of radius 16 at two sizes, so growth is width and height only and never passes through a circle. The content is laid out at the card's width from the first frame and the panel clips it while it grows, so nothing reflows. Appears with a fade, a scale from 0.96 and a blur, anchored at the bottom; leaves by dispatch toward where the words went. The panel turns every click into a drag of the card (`PreviewPanel.sendEvent`), so a button added here would never fire; the notice's one button and a carried take's Done are hit-tested by the panel before the drag.
+
+### D284. Solid surface, not Liquid Glass
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.surfaced)
+
+A solid surfaceElevated, not glass: Liquid Glass sets its luminance from what is behind it, so over a white page the dark pill turned mid-grey with white text on it, whatever the tint, and the window behind bled through its edge. The keylines and shadows carry the shape where the surface and the background share a tone.
+
+### D285. Carried row spans panel so Done shows
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView)
+
+A carried take's row ends at the panel's edge, so Done shows in the pill too.
+
+### D286. Done is drawn, run by the panel
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (CarryActions)
+
+Done at the end of a carried take's caption row, with esc inside it. Drawn, not a control, as the notice's button is: it reports its frame and the panel runs it (`PreviewPanel.sendEvent`).
+
+### D287. Word index attribute for per word styling
+
+Where: `Sources/Awaaz/Preview/PreviewWordIndex.swift` (PreviewWordIndex)
+
+Marks each word's run in the preview text with its index, so the renderer can give every word its own opacity and color while the text is laid out once.
+
+### D288. Words tinted by color multiply over white
+
+Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer)
+
+Draws the preview text word by word: each word's color between volatileText and textPrimary (textFirm) and its opacity as it arrives live (textArrive) or leaves and arrives in a settle (textSettle), read from `now`. The text is laid out in white and each word is tinted with a color multiply, so wrapping never changes.
+
+### D289. Carry ring uses system accent color
+
+Where: `Sources/Awaaz/Take/CarryOutline.swift` (CarryRing)
+
+The ring itself, in the system accent so it reads as a target in any app.
+
+### D290. Trace scrolls from a clock, drains after release
+
+Where: `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory)
+
+The trace's data: the last 40 buckets of this take as point heights, how many buckets the take has produced, and the moments the trace needs to scroll and spring from a clock rather than a timer. After release no more buckets arrive; silence scrolls in at the same pace instead, so the shape drains into the caret.
+
+### D291. Trace point distance in points, height fraction
+
+Where: `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.Point)
+
+One point: how far left of the slot's right edge it sits, in points (fractional while it scrolls), and its height as a fraction of the slot.
+
+### D292. Bucket scroll speed is 0.08 s per point
+
+Where: `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.bucketSeconds)
+
+Seconds one bucket takes to scroll one point.
+
+### D293. New buckets continue from what is shown
+
+Where: `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.push)
+
+Adds buckets that just arrived. The scroll picks up from where it is on screen and the newest point springs from the height it shows now, so bursts never jump.
+
+### D294. Level line draws only produced buckets live
+
+Where: `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.points)
+
+Live, only produced buckets are drawn; after release silence follows them in.
+
+### D295. Resting point and one-bucket overhang
+
+Where: `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.points)
+
+Index -1 is the resting point the line starts from, so an empty take is a dot. A point up to one bucket right of the edge is kept so the line reaches the edge as it scrolls.
+
+### D296. No caption when Paste again landed
+
+Where: `Sources/Awaaz/Take/PasteAgainOutcome.swift` (PasteAgainOutcome.caption)
+
+The line under the take's Paste again for a moment after it ran, or nil when the paste landed and the marker going says so.
+
+### D297. Bursts drawn oldest first
+
+Where: `Sources/Awaaz/Today/TodayDayTrace.swift` (TodayDayTrace.trace)
+
+Oldest first, so a newer burst draws over an older one it overlaps.
+
+### D298. Today page colors: amber said, blue written
+
+Where: `Sources/Awaaz/Today/TodayPage.swift` (TodayPage)
+
+The window's home page: the day in one sentence ending in a caret, the day as one trace with every take its own burst, a line of plain numbers, the day's takes beside the words learned today, and a quiet week. Amber is what was said, blue what awaaz wrote. Reads the history and the dictionary from `AppState` in the environment. Opening a take or the Dictionary calls `openTake` and `openDictionary`; left out, they move `AppState.page` and select the take in the Takes list.
+
+### D299. Today page refreshes once a minute
+
+Where: `Sources/Awaaz/Today/TodayPage.swift` (TodayPage.body)
+
+Once a minute, so the now caret moves and the page rolls over at midnight.
+
+### D300. Today takes list is lazy
+
+Where: `Sources/Awaaz/Today/TodayPage.swift` (TodayPage.takes)
+
+Every take of the day, newest first; lazy, so a long day builds only the rows in view.
+
+### D301. Opening a take clears Takes filters
+
+Where: `Sources/Awaaz/Today/TodayPage.swift` (TodayPage.open)
+
+Shows a take on the Takes page, every filter off so it is in the list.
+
+### D302. Today counts come from stats, not the list
+
+Where: `Sources/Awaaz/Today/TodaySummary.swift` (TodaySummary)
+
+What the Today page says about the day, worked out from the listed takes, what fixes to them did, the dictionary's records and the store's stats for the day and the week: the sentence, the numbers line, the words learned, the span of the day trace and the week's facts. Pure, so every line of copy is tested. The history lists only its newest takes, so the day's counts and the week come from the stats when they cover `now`, and from the listed takes otherwise; the trace, the list and the top app always use the listed takes, which hold the most recent.
+
+### D303. Headline split so spoken part is colored
+
+Where: `Sources/Awaaz/Today/TodaySummary.swift` (TodaySummary.Headline)
+
+The heading's sentence in three parts, so the spoken part can be drawn in the voice color: `Today you said ` then `164 words` then `, most of them to T3 Code`.
+
+### D304. Top app share runs from 0 to 1
+
+Where: `Sources/Awaaz/Today/TodaySummary.swift` (TodaySummary.topAppShare)
+
+The share of today's words that went to `topApp`, 0 to 1.
+
+### D305. Trace last hour counted past midnight
+
+Where: `Sources/Awaaz/Today/TodaySummary.swift` (TodaySpan.lastHour)
+
+The trace's usual end, 1 AM the next morning, in hours after midnight.
+
+### D306. Today row hover actions show at once
+
+Where: `Sources/Awaaz/Today/TodayTakeRow.swift` (TodayTakeRow)
+
+One of the day's takes on the Today page: its time in mono, its fingerprint, the text clamped to two lines, and under it the app, the length, whether a fix taught a word, and for a take that did not land the marker and Paste again. Hovering shows Copy and Open in Takes at the top trailing corner, at once, since the pointer crosses rows all day.
+
+### D307. Paste again caption sits under the line
+
+Where: `Sources/Awaaz/Today/TodayTakeRow.swift` (TodayTakeRow)
+
+Paste again's caption under the line, where a long one can wrap.
+
+### D308. Copy feedback fades, so Reduce Motion keeps it
+
+Where: `Sources/Awaaz/Today/TodayTakeRow.swift` (TodayTakeRow.copy)
+
+Copies, and Copy reads as done for a moment: the symbol replace is a fade, so it plays under Reduce Motion too.
+
+### D309. Preview trace and fingerprints share one path
+
+Where: `Sources/Awaaz/Trace/TracePath.swift` (TracePath)
+
+The drawing the preview's trace and the history's fingerprints share: a polyline through level points, one per bucket, where a point's height is its fraction of the slot.
+
+### D310. Trace newest point inset half a stroke
+
+Where: `Sources/Awaaz/Trace/TracePath.swift` (TracePath.trace)
+
+The line through `points` in a slot `size` tall, each point `spacing` apart, the newest at the right edge less half the stroke so its round cap ends on the edge. A single point is drawn as a short stub so the round caps make a dot.
+
+### D311. Fingerprint resamples by mean, not max
+
+Where: `Sources/Awaaz/Trace/TracePath.swift` (TracePath.resample)
+
+Heights as fractions of the slot, `count` of them, each the mean of the levels it covers, so pauses between phrases survive; silence when there are no levels.
+
+### D312. Trace y keeps the stroke inside the slot
+
+Where: `Sources/Awaaz/Trace/TracePath.swift` (TracePath.y)
+
+A height fraction as a y coordinate: silence sits one point above the bottom of the slot, the loudest one point below its top, so the 1.5 pt stroke stays inside.
+
+### D313. Trace shows last 3.2 s of level
+
+Where: `Sources/Awaaz/Trace/TraceView.swift` (TraceView)
+
+The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing from the display clock while `isRunning`.
+
+### D314. App icon falls back when unbundled
+
+Where: `Sources/Awaaz/Window/AppIcon.swift` (AppIcon)
+
+The app icon for the first launch window: AppIcon.icns from the bundle, or the mark on its charcoal plate when the build runs unbundled and macOS would show the generic icon instead.
+
+### D315. Fallback icon follows macOS icon grid
+
+Where: `Sources/Awaaz/Window/AppIcon.swift` (AppIcon.fallback)
+
+The icon's geometry: the plate is 824 of 1024 wide, the mark 58 percent of the plate, in listening amber on a warm charcoal gradient.
+
+### D316. App icons cached once per bundle id
+
+Where: `Sources/Awaaz/Window/AppIconLookup.swift` (AppIconLookup)
+
+The icon Finder shows for an installed app, looked up by bundle id once per id: the take detail redraws on every playback tick, and the Apps page draws the same apps in its list and its table.
+
+### D317. List selection highlight off, one probe per list
+
+Where: `Sources/Awaaz/Window/ListSelectionHighlightOff.swift` (ListSelectionHighlightOff)
+
+Turns off the table's own selection highlight for a List, so its rows draw their selection themselves, in the brand's colors and shapes. Put behind a row, it finds the table above it; put behind the List itself, it finds the table lying over it, which costs a long list one view instead of one a row (measured 2026-10-07 on Takes: a tenth of scrolling and a fifth of opening the page).
+
+### D318. Covered table search runs until found
+
+Where: `Sources/Awaaz/Window/ListSelectionHighlightOff.swift` (ListSelectionHighlightOff.Probe)
+
+Behind a List: no table above, so the one lying over this view, looked for until it is found and again only if it leaves the window.
+
+### D319. Main window is a plain stack, not NavigationSplitView
+
+Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow)
+
+The one window: the sidebar on the window's paper and the page in front a step lighter, a hairline between them, with no inset card. A plain stack rather than a NavigationSplitView, whose sidebar is a floating card that cannot be flattened; the sidebar's lists keep the arrow keys and VoiceOver, and the window keeps its toolbar for the traffic lights; the search of Takes and of the Dictionary sits in the page's header. Every page opens with its own `PageHeader` and sets its `navigationTitle`, which titles the window in the Window menu and Mission Control but is not drawn: the toolbar shows no title and no background of its own, so the paper runs up under it.
+
+### D320. Detail is clipped in a narrow window
+
+Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow.body)
+
+A page wider than the window, the Apps page in a narrow one, is clipped rather than pushing the sidebar out of the window.
+
+### D321. Toolbar kept empty on every page
+
+Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow.body)
+
+Keeps the toolbar, and so every page's top, the same on every page; no page puts a control in it.
+
+### D322. Deleted takes undoable until window closes
+
+Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow.body)
+
+Deleted takes can be put back until the window closes, whichever page is in front.
+
+### D323. Only one sidebar group shows a selection
+
+Where: `Sources/Awaaz/Window/Page.swift` (Page.selection(in:page:))
+
+Which of `rows` is selected while `page` is in front: its row, or none when the page sits in the other group, so only one group ever shows a selection.
+
+### D324. Sidebar is two Lists sharing the page
+
+Where: `Sources/Awaaz/Window/Sidebar.swift` (Sidebar)
+
+The window's sidebar: the wordmark, Today, Takes, Dictionary and Apps at the top, Privacy and Settings at the bottom, and the mini pill under them. Two lists share the page as their selection, so arrow keys move through each group and VoiceOver reads them as lists, and each row draws its own wash, the mock's, in place of the system's highlight. Today carries the count of today's takes that did not land; the row is the way in, and Today lists those takes with Paste again on them.
+
+### D325. Sidebar uses List for selection and accessibility
+
+Where: `Sources/Awaaz/Window/Sidebar.swift` (Sidebar.list)
+
+A List for its selection, arrow keys and accessibility, drawn as the mock's rows: no highlight of its own, each row washing itself.
+
+### D326. Awaaz Dev wordmark carries a DEV tag
+
+Where: `Sources/Awaaz/Window/Wordmark.swift` (Wordmark)
+
+The mark and the name at the top of the sidebar: the wave in the voice's amber ending at a caret in the text color, then `awaaz`, tight, as the brand sets the wordmark. Awaaz Dev puts a quiet DEV tag after it, in the slate blue of its icon, so its window never passes for Awaaz's.
+
+### D327. Wordmark wave copies the icon geometry
+
+Where: `Sources/Awaaz/Window/Wordmark.swift` (MarkWave)
+
+The mark's wave: one full period over 0.70 of the width, amplitude 0.16, on the middle line; the icon's geometry on a 100 unit square.
+
+### D328. Mark wave cubics approximate a sine
+
+Where: `Sources/Awaaz/Window/Wordmark.swift` (MarkWave.path)
+
+Quarter-period cubics: steepest at the middle line, flat only at the crests, as a sine.
+
+### D329. Wordmark caret proportions
+
+Where: `Sources/Awaaz/Window/Wordmark.swift` (MarkCaret)
+
+The mark's caret: 0.65 of the width tall, after a gap of 0.16.
+
+### D330. Selecting a take opens it in its row
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (select)
+
+Makes the take holding `text` the only selection, as a click does, which opens it in its row, and waits for the open take.
+
+### D331. What it heard shows only on differences
+
+Where: `Tests/AwaazE2ETests/TakesTests.swift` (aTakeWrittenAsHeardShowsNoWhatItHeard)
+
+What it heard shows only where the words differ from what was written; this take was written as heard, so the open take has none. The words struck through for a take that differs are `HistoryHeard`'s, covered offscreen.
+
+### D332. Layout checks caught Apps page bugs
+
+Where: `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks.check)
+
+`layout` for a page. Found by these checks and fixed since: the Apps page's Tone row squeezed a few letters to a line, and its editor running past the window's edge at the minimum width.
+
+### D333. Dynamic colors made only by Brand
+
+Where: `Tests/AwaazTests/ConcurrencyEscapesTests.swift` (ConcurrencyEscapesTests.everyDynamicColorIsMadeInOnePlace)
+
+Every dynamic color is made by `Brand.Color.appearance`, whose provider is nonisolated: a provider written in the app target is main actor and traps when an accessibility query resolves it off the main thread.
+
+### D334. Brand colors resolve on any thread
+
+Where: `Tests/AwaazTests/CrashSafetyTests.swift` (CrashSafetyTests.brandColorsResolveOffTheMainThread)
+
+2026-10-28: an Accessibility query off the main thread made SwiftUI resolve the brand colors there, and the main actor provider trapped. Every dynamic color now resolves on any thread.
+
+### D335. Dictionary rows sorted A to Z
+
+Where: `Tests/AwaazTests/DictionaryListingTests.swift` (replacements)
+
+A to Z, as the model keeps them: two learned rules, a typed one and two words.
+
+### D336. Fix bar fixture pane geometry
+
+Where: `Tests/AwaazTests/FixBarPlacementTests.swift` (bounds)
+
+A pane 400 pt wide showing the text from y 0, the text's lines 22 pt tall.
+
+### D337. Quiet gap counts from take end
+
+Where: `Tests/AwaazTests/HistoryQuietGapTests.swift` (HistoryQuietGapTests)
+
+An hour between the starts, but the earlier take spoke for a minute of it.
+
+### D338. Missed chip stays at zero
+
+Where: `Tests/AwaazTests/MissedTakeTests.swift` (MissedTakeTests)
+
+The chip in force stays, at 0, so the person sees the list emptied.
+
+### D339. Late store listing is not a landing
+
+Where: `Tests/AwaazTests/OnboardingFlowTests.swift` (OnboardingFlowTests)
+
+The store opening late and listing an older take is not a landing.
+
+### D340. Repeated outcome restarts its hold
+
+Where: `Tests/AwaazTests/PreviewModelHoldTests.swift` (PreviewModelHoldTests)
+
+A held outcome set again while it is up starts its hold over and is said again.
+
+### D341. Miss returns to carrying
+
+Where: `Tests/AwaazTests/PreviewModelHoldTests.swift` (PreviewModelHoldTests.aMissGoesBackToCarrying)
+
+A miss says so for a moment and goes back to carrying, not away: the take is still carried, and the ring starts full again with the carrier's clock.
+
+### D342. Caption swap never shows two at once
+
+Where: `Tests/AwaazTests/RowSwapTests.swift` (RowSwapTests)
+
+The caption row's swap must never show two captions legibly at once: a symmetric crossfade drew "Copied." over "Writing" for about 100 ms in a 60 fps recording (2026-11-12).
+
+### D343. Caption legible above 0.3 opacity
+
+Where: `Tests/AwaazTests/RowSwapTests.swift` (legible)
+
+Above this opacity a caption reads as a word.
+
+### D344. Row swaps come from Brand.Motion.rowSwap
+
+Where: `Tests/AwaazTests/RowSwapTests.swift` (RowSwapTests)
+
+Every swap in the caption row and its indicator comes from Brand.Motion.rowSwap, so no file builds its own crossfade that lets old and new overlap.
+
+### D345. Undated rows sort after dated ones
+
+Where: `Tests/AwaazUITests/FeatureTests.swift` (theSortOrdersTheReplacements)
+
+The header's sort orders the rows: newest first by when a row was added, any saved before awaaz kept track, which have no date, after them.
+
+### D346. Filter and sort only where rows allow
+
+Where: `Tests/AwaazUITests/FeatureTests.swift` (theFilterAndTheSortAreOffWhereATabHasNoneToPick)
+
+The filter is the Replacements rows' alone, and a tab offers only the sorts its rows can take: Snippets has neither to pick from.
+
+### D347. Search lives in page header
+
+Where: `Tests/AwaazUITests/FeatureTests.swift` (searchIsOnThePageNotInTheToolbar)
+
+The search is on the page, in the header of Dictionary and of Takes, never in the toolbar.
+
+### D348. Carried take Done lives in caption row
+
+Where: `Tests/AwaazUITests/FeatureTests.swift` (Features.aCarriedTakesDoneIsInTheCaptionRow)
+
+A carried take's Done sits in the caption row in place of the hint, so it fades with the card and arrives with the caption; while listening the row shows the hint.
+
+### D349. Designed ellipses mark asking buttons
+
+Where: `Tests/AwaazUITests/Harness/TextCheck.swift` (designedEllipses)
+
+The titles that end in an ellipsis on purpose: a button that asks something first.
+
+### D350. Return never confirms a deletion
+
+Where: `Tests/AwaazUITests/KeyboardTests.swift` (returnNeverConfirmsADeletion)
+
+Return never deletes: a confirmation's destructive button has no shortcut, and Cancel keeps Escape.
+
+### D351. Command F carried by search glass
+
+Where: `Tests/AwaazUITests/KeyboardTests.swift` (commandFFocusesTheDictionarySearch)
+
+Command F, carried by the search field's glass, puts the focus in the Dictionary's search.
+
+### D352. Lock badge overhangs the card
+
+Where: `Tests/AwaazUITests/LayoutCollisionTests.swift` (rules)
+
+The lock badge rides the card's top right corner by design.
+
+### D353. Takes table highlight off once
+
+Where: `Tests/AwaazUITests/OffscreenUI.swift` (OffscreenUI.theTakesListDrawsNoSelectionHighlightOfItsOwn)
+
+The journal draws its own selection: its table's highlight is off, turned off once from behind the list rather than by every row.
+
+### D354. Long day costs little more to open
+
+Where: `Tests/AwaazUITests/TakesBenchmark.swift` (todayOpens)
+
+Opening Today on a short day and on a long one: the list builds the rows in view only, so the long day should cost little more than its trace's extra bursts.
