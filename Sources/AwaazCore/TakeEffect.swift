@@ -8,8 +8,7 @@ public enum TakeEffect: Sendable, Equatable {
     case startRecognition(vocabulary: [String])
     /// Flush the recognizer and collect the final transcript.
     case finishRecognition
-    /// Run the shaping pass on the raw transcript: spoken commands in every mode, replacements
-    /// and snippets outside raw.
+    /// Run the shaping pass on the raw transcript: spoken commands in every mode, replacements and snippets outside raw.
     case shape(String, TakeMode)
     /// Run the writer on the shaped text.
     case write(shaped: String, TakeContext, TakeMode)

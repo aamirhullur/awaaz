@@ -1,10 +1,8 @@
 import AwaazCore
 
-/// The undo guard: pure rules that prove the pasted text is still where it went before anything
-/// is deleted.
+/// The undo guard: pure rules that prove the pasted text is still where it went before anything is deleted.
 public enum UndoPolicy {
-    /// Deletes only in the app the text went to, in an editable, non-secure element whose value
-    /// is readable and still holds the pasted text where it was pasted.
+    /// Deletes only in the app the text went to, in an editable, non-secure, readable element still holding the pasted text.
     public static func decide(
         receipt: Receipt, frontmostBundleID: String?, field: EditableField?
     ) -> UndoDecision {
@@ -29,13 +27,8 @@ public enum UndoPolicy {
         return .delete(range)
     }
 
-    /// The UTF-16 range of `pasted` in `value` when it still ends at `anchor`, the caret right
-    /// after the paste. Where the caret is now does not change the answer: if it has not moved
-    /// the text ends at it, and if it has, typing after the text leaves it at the same offset
-    /// while anything typed or deleted before it moves it, so the same offset is the proof that
-    /// the text before it is unchanged. A moved text is never looked for elsewhere. A pasted
-    /// space read back as a no-break space still matches: browsers' editable fields keep a
-    /// trailing space that way, and every take ends in one.
+    // ADR 0005 D249
+    /// The UTF-16 range of pasted in value when it still ends at anchor, the caret right after the paste.
     public static func range(of pasted: String, in value: String, anchor: Int?) -> Range<Int>? {
         guard let anchor, !pasted.isEmpty else { return nil }
         let units = Array(value.utf16)

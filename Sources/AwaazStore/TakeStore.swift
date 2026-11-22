@@ -4,11 +4,8 @@ import Foundation
 import GRDB
 import os
 
+// ADR 0007 D100
 /// The encrypted history: a SQLCipher database plus sealed audio files under one directory.
-///
-/// Layout: `<directory>/awaaz.sqlite` and `<directory>/takes/<uuid>.m4a.enc`. The database key
-/// and the file key are both derived from the custody's DataKey. Every method runs
-/// synchronously on the caller's thread; the app calls it from a background task.
 public final class TakeStore: Sendable {
     static let databaseName = "awaaz.sqlite"
     static let takesDirectoryName = "takes"
@@ -18,8 +15,7 @@ public final class TakeStore: Sendable {
     let queue: DatabaseQueue
     private let fileKey: SymmetricKey
 
-    /// Opens or creates the store in `directory` with the key `custody` provides and migrates
-    /// the schema to the current version.
+    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version.
     public init(directory: URL, custody: some KeyCustody) throws {
         self.directory = directory
         let key = try custody.loadOrCreate()
@@ -41,14 +37,12 @@ public final class TakeStore: Sendable {
         Log.store.info("Opened the store at \(path)")
     }
 
-    /// Seals `audio` into takes/ and inserts the row in one transaction: a failed insert never
-    /// leaves a sealed file behind, and a failed file write rolls the row back.
+    /// Seals `audio` into takes/ and inserts the row in one transaction: a failed insert or file write leaves neither behind.
     public func save(_ take: TakeRecord, audio: URL?) throws {
         try save(take, audioData: try audio.map { try Data(contentsOf: $0) })
     }
 
-    /// `save(_:audio:)` with the m4a already in memory, sealed from there so no plaintext copy
-    /// ever touches the disk.
+    /// `save(_:audio:)` with the m4a already in memory, sealed from there so no plaintext copy ever touches the disk.
     public func save(_ take: TakeRecord, audioData: Data?) throws {
         var stored = take
         var sealed: (url: URL, data: Data)?
@@ -96,9 +90,8 @@ public final class TakeStore: Sendable {
         }
     }
 
-    /// The newest `limit` takes that started before `before` and hold `query` in their final
-    /// text, their raw transcript or their app's name, newest first. ASCII letters match in
-    /// either case; `%` and `_` in the query stand for themselves.
+    // ADR 0007 D99
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first.
     public func takes(matching query: String, limit: Int, before: Date) throws -> [TakeRecord] {
         let escaped = query.replacing("\\", with: "\\\\").replacing("%", with: "\\%")
             .replacing("_", with: "\\_")
@@ -125,8 +118,7 @@ public final class TakeStore: Sendable {
         try row(for: id)?.record()
     }
 
-    /// Replaces one take's final text, as a fix in the take's detail does. The raw transcript,
-    /// the audio and everything else stay as they were; an unknown id throws `notFound`.
+    /// Replaces one take's final text, as a fix in the take's detail does; an unknown id throws `notFound`.
     public func update(id: UUID, finalText: String) throws {
         let changed = try queue.write { db -> Int in
             try db.execute(
@@ -138,9 +130,8 @@ public final class TakeStore: Sendable {
         Log.store.info("Updated the final text of take \(id.uuidString, privacy: .public)")
     }
 
-    /// Records a paste of one take made after it was stored, as Paste again on the Takes page
-    /// does for a take that did not land, and a carried take dropped by a click, which also
-    /// says so in `landing`. Everything else stays as it was. An unknown id throws `notFound`.
+    // ADR 0007 D98
+    /// Records a paste of one take made after it was stored; an unknown id throws `notFound`.
     public func update(id: UUID, receipt: Receipt, landing: Landing? = nil) throws {
         let json = try TakeRow.json(receipt)
         let landingJSON = try landing.map(TakeRow.json)
@@ -160,8 +151,7 @@ public final class TakeStore: Sendable {
         Log.store.info("Recorded a paste of take \(id.uuidString, privacy: .public)")
     }
 
-    /// Removes the row, what fixes to it did, the fixes to it not yet enough to learn from, and
-    /// its sealed audio; an unknown id is not an error.
+    /// Removes the row, its fix outcomes, its pending fixes and its sealed audio; an unknown id is not an error.
     public func delete(id: UUID) throws {
         let audioPath = try queue.write { db -> String? in
             try db.execute(

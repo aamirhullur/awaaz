@@ -384,12 +384,6 @@ Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.undoRows(of:_:))
 
 The undo counts of `pair`'s change in any phrase, which `countUndo` sums and `forgetUndos` deletes. Never learn matches the change alone, so undos count by it too: "squash march" to "squash merge" undone once and "please march" to "please merge" once is the same change undone twice.
 
-### D64. Vocabulary import carries removals over
-
-Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.merge(_:at:))
-
-MARK: Import
-
 ### D65. Every open restores owner-only permissions
 
 Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.init(directory:custody:))
@@ -461,3 +455,147 @@ A longer window never asks, and nor does a shorter one with nothing to delete: t
 Where: `Tests/AwaazUITests/FeatureTests.swift` (dontKeepAsksForEveryTake)
 
 Don't keep counts every take, and once on, only the take stored last stays.
+
+### D77. Unknown never-learn reason decodes as removed
+
+Where: `Sources/AwaazCore/NeverLearnPair.swift` (NeverLearnPair.init(from:))
+
+so a file from a newer build still imports.
+
+### D78. Legacy 90 days maps to keeping every take
+
+Where: `Sources/AwaazCore/TakeRetention.swift` (TakeRetention.init(legacyDays:))
+
+90 days, no longer offered, keeps every take.
+
+### D79. Don't keep holds the last take until quit
+
+Where: `Sources/AwaazCore/TakeRetention.swift` (TakeRetention.dontKeep)
+
+Only the take this launch stored last stays, until the next one is stored or the app quits, so Copy Last Take, Paste again and Fix a word still have it; every other take is deleted, all of them at launch and at quit.
+
+### D80. Retention never touches the dictionary or profiles
+
+Where: `Sources/AwaazCore/TakeRetention.swift` (TakeRetention)
+
+The dictionary, what it learned and the profiles are never part of it.
+
+### D81. Enclave custody files are bound to this Mac
+
+Where: `Sources/AwaazStore/EnclaveKeyCustody.swift` (EnclaveKeyCustody)
+
+Bound to this machine: the files are useless anywhere else. `enclave.key` holds the enclave private key's data representation, which only this Mac's enclave can use. `data.key.sealed` holds the DataKey sealed under a key derived from the enclave key's agreement with its own public key. Both live in the store directory.
+
+### D82. Export folder layout and file formats
+
+Where: `Sources/AwaazStore/Exporter.swift` (Exporter.export)
+
+holding `takes.json` (an array of TakeRecord with ISO 8601 dates) and `<uuid>.m4a` for every take with audio, each file written atomically. With `includingDictionary`, as Export All asks, it also holds `dictionary.json`, the vocabulary as `--export-vocabulary` writes it, and `fixes.json`. Returns that folder. An unknown id throws `TakeStoreError.notFound` before anything is written.
+
+### D83. Every launch relocks, skips links, tolerates vanishing
+
+Where: `Sources/AwaazStore/FolderLock.swift` (FolderLock.apply(to:))
+
+as every launch does so a folder an older build or another tool loosened is put right. Symbolic links are skipped, never followed. An item that vanishes on the way (a journal SQLite just removed) is not an error; one that refuses is logged and the rest go on.
+
+### D84. Journals inherit modes, protection classes untouched
+
+Where: `Sources/AwaazStore/FolderLock.swift` (FolderLock)
+
+(the database and its journal, the sealed audio, the key files, the scratch recordings). SQLite gives a journal or WAL file the mode of its database, so a database locked here keeps its later journals locked too. File protection classes are left alone. On this Mac (Apple silicon, macOS 27, checked 2026-10-06) every file in the user's folders already reports `completeUntilFirstUserAuthentication`, and asking for `.none` or writing with `.noFileProtection` still gives that class, so setting it changes nothing; `.complete` would make the store unreadable while the screen is locked, under a take or a prune.
+
+### D85. Which keychain statuses fall back to enclave
+
+Where: `Sources/AwaazStore/KeyCustodyError.swift` (KeyCustodyError.keychainUnavailable)
+
+either for lack of the entitlement (errSecMissingEntitlement) or because there is no keychain to talk to (errSecNotAvailable).
+
+### D86. Keychain item attributes and login retry
+
+Where: `Sources/AwaazStore/KeychainKeyCustody.swift` (KeychainKeyCustody)
+
+The item is a generic password for service "com.razah.awaaz", account "data-key", in the app's default data-protection access group (the application identifier from the embedded provisioning profile), readable after first unlock on this device only. Reads retry with backoff while the keychain is briefly locked at login. A missing entitlement surfaces as `KeyCustodyError.keychainUnavailable` so the app can fall back to `EnclaveKeyCustody`.
+
+### D87. Sealed blob layout, fresh nonce per seal
+
+Where: `Sources/AwaazStore/SealedFile.swift` (SealedFile)
+
+A sealed blob is `AES.GCM.SealedBox.combined`: a 12-byte nonce, then the ciphertext (the same length as the plaintext), then the 16-byte authentication tag. Every call to `seal` draws a fresh random nonce, so sealing the same bytes twice gives different blobs.
+
+### D88. Level byte is point height times 255
+
+Where: `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.levels)
+
+the drawn point's height as a fraction of the slot times 255.
+
+### D89. Which pass replaced the live text, by date
+
+Where: `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.liveText)
+
+Parakeet v3's final pass until 2026-10-19, and from 2026-10-26 Unified's whole-take pass, whose text is `rawText` while the preview showed this (with the dictionary put back). Nil when the two agree or on takes saved between those dates.
+
+### D90. Take JSON keeps mode readable, levels base64
+
+Where: `Sources/AwaazStore/TakeRecord.swift` (TakeRecord)
+
+Encodes `mode` as `{"kind": "dictate" | "raw" | "rewrite", "selection": ...}` so exports stay readable whatever shape TakeMode takes in Swift, and `levels` as base64 so a long take does not become hundreds of numbers.
+
+### D91. Blank text is never a miss
+
+Where: `Sources/AwaazStore/TakeStats.swift` (TakeStats.didNotLand)
+
+blank text has nothing to paste, so it is never a miss.
+
+### D92. Stats count every take in the span
+
+Where: `Sources/AwaazStore/TakeStats.swift` (TakeStats)
+
+read by `TakeStore.stats(from:to:calendar:)` over every stored take in the span, not only the newest the history lists.
+
+### D93. Import keeps learned status, carries removals
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.merge)
+
+words, replacements and snippets are added or updated, a learned replacement stays learned and never overwrites a typed one, and each pair the file never learns is added here and deletes the rule for it, so a removal on the exporting side carries over.
+
+### D94. Merge count skips learned rules typed ones keep
+
+Where: `Sources/AwaazStore/TakeStore+Learning.swift` (VocabularyMerge)
+
+a learned replacement a typed one kept out not counted.
+
+### D95. Next prune is oldest take plus window
+
+Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.oldestTakeStart)
+
+the next moment Keep takes for has anything to remove is this plus its window.
+
+### D96. Retention drops orphan outcomes, keeps vocabulary
+
+Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:))
+
+as Keep takes for does. Fix outcomes left by takes already gone and noted before `date` go too, since they hold the pasted and typed text. The dictionary, the replacements learned from these takes, the pending fixes and the profiles stay.
+
+### D97. Stats fold words and hours in Swift
+
+Where: `Sources/AwaazStore/TakeStore+Stats.swift` (TakeStore.stats(from:to:calendar:))
+
+The count and the time spoken are summed in SQL. Words, hours and misses are folded in Swift over a narrow projection of the span (start, final text, whether a receipt is there), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
+
+### D98. Late receipts: Paste again and carried takes
+
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.update(id:receipt:landing:))
+
+as Paste again on the Takes page does for a take that did not land, and a carried take dropped by a click, which also says so in `landing`. Everything else stays as it was.
+
+### D99. Search is ASCII case-blind, wildcards literal
+
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(matching:limit:before:))
+
+ASCII letters match in either case; `%` and `_` in the query stand for themselves.
+
+### D100. Store layout, derived keys, caller thread
+
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore)
+
+Layout: `<directory>/awaaz.sqlite` and `<directory>/takes/<uuid>.m4a.enc`. The database key and the file key are both derived from the custody's DataKey. Every method runs synchronously on the caller's thread; the app calls it from a background task.

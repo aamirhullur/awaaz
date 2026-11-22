@@ -929,3 +929,171 @@ With other audio muted (the default), a press over playing audio mutes it, the t
 Where: `Tests/AwaazTests/OtherAudioTakeTests.swift` (OtherAudioTakeTests.turningMutingOnAsksForTheGrantAtOnce)
 
 Turning muting on asks for the grant then, not at the next press.
+
+### D155. No pre-roll when the press muted audio
+
+Where: `Sources/AwaazAudio/AudioCapturing.swift` (AudioCapturing.start(device:pressed:preRoll:))
+
+a take that muted other audio at its press, where that audio is what was playing.
+
+### D156. Ready microphone starts a take before press
+
+Where: `Sources/AwaazAudio/AudioCapturing.swift` (AudioCapturing.start(device:pressed:))
+
+so a first word spoken with the press is whole.
+
+### D157. Capture stream: one format, one timeline
+
+Where: `Sources/AwaazAudio/AudioCapturing.swift` (AudioCapturing)
+
+The stream's promise, which every consumer relies on: one format for the whole take (`CaptureStream.format`, 16 kHz mono Float32), and buffers back to back, each one's sample time the frames sent before it. SpeechAnalyzer fails a session whose audio goes back in time.
+
+### D158. Transport raw value is stored in takes
+
+Where: `Sources/AwaazAudio/AudioDevice.swift` (AudioDevice.Transport)
+
+The raw value is what a stored take keeps.
+
+### D159. Bridge covers the headset's call profile switch
+
+Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.bridge(for:))
+
+opening its microphone switches it to the call profile, which delivers about half a second of silence first. Nil while the lid is closed.
+
+### D160. Bluetooth default yields to the built-in microphone
+
+Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.pick)
+
+A Bluetooth headset that is only the system default gives way to the Mac's own microphone while the lid is open: recording switches a headset to its call profile, which costs half a second at every take's start and hears at phone quality. On five sentences read both ways AirPods got 9.6 percent of words wrong to the Mac's 5.8, and lost a take's first two words (2026-10-20). A headset named in `priority` is still used.
+
+### D161. Tap ceiling at -45 dBFS from 503 takes
+
+Where: `Sources/AwaazAudio/AudioLevel.swift` (AudioLevel.tapCeiling)
+
+on 503 real takes of under 4 s (2026-10-12), all 67 under -45 dBFS pasted a lone word or two the engine made up, mostly "Yeah.", "Uh" and "you", and the quietest spoken sentence reached -43, on the MacBook's microphone; a whispered one reached -47. AirPods speech sat over -25.
+
+### D162. Fall back only when the pinned device failed
+
+Where: `Sources/AwaazAudio/CaptureRetry.swift` (CaptureRetry.fallsBackToDefault(after:pinned:))
+
+Never for the default input, which cannot fall back to itself, nor for a missing grant or a capture already running, which no other device fixes.
+
+### D163. One conversion, exact stamps, yields outside the lock
+
+Where: `Sources/AwaazAudio/CaptureStream.swift` (CaptureStream)
+
+Every consumer works at 16 kHz mono (the live recognizer, the take's samples, the recording), so the take is converted once, here, each source through its own resampler kept across its buffers. Every buffer out is stamped with the exact frames sent before it: SpeechAnalyzer fails a session whose audio goes back in time (SFSpeechErrorDomain 17, audioDisordered), which the first bridge's rounded stamps did at the handover. A bridged take runs its buffers through `BridgeHandover` first. Thread safe: the two inputs deliver on their own threads. Buffers are stamped and queued under one lock, so the order the handover chose holds, and handed to the stream outside it: a yield resumes the consumer's task and can wait on that task's own lock, so a yield under `state` made every reader of `sentThrough` wait on the consumer too (Awaaz froze for good on 2026-10-02, a cancel holding the task's lock while the stop read `sentThrough`).
+
+### D164. Buffer format inside capture and out of it
+
+Where: `Sources/AwaazAudio/CapturedBuffer.swift` (CapturedBuffer)
+
+Out of `AudioCapturing` every buffer is in one format, `CaptureStream.format`; inside capture a buffer is in its device's format.
+
+### D165. One format converter per stream, never shared
+
+Where: `Sources/AwaazAudio/FormatConverter.swift` (FormatConverter)
+
+Wraps one stateful `AVAudioConverter`, so use one converter per stream rather than sharing a copy between two.
+
+### D166. Partial buckets carry over, non-Float32 is silence
+
+Where: `Sources/AwaazAudio/LevelBucketer.swift` (LevelBucketer.add(_:))
+
+A partial bucket carries over to the next buffer; non Float32 data counts as silence.
+
+### D167. Level buckets counted in samples, not arrivals
+
+Where: `Sources/AwaazAudio/LevelBucketer.swift` (LevelBucketer)
+
+Buckets are counted in samples, not by arrival, so a level trace advances at the audio's own pace whatever buffer size the tap delivers; four 20 ms capture buffers complete one 80 ms bucket.
+
+### D168. keepReady is a no-op mid-take, called again after
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.keepReady(on:))
+
+Keeps `device` open between takes, so the next take on it begins before its press; nil, a Bluetooth headset, or a missing grant closes the one kept open. A no-op while a take runs: the take's end calls it again.
+
+### D169. Stop waits for the tail, ignores racing starts
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.stop())
+
+once everything they captured is in it. Returns what the take ran on. A no-op returning nil when nothing is running; a stop that races a start in progress is ignored.
+
+### D170. Ready microphone and Bluetooth bridge in capture
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture)
+
+16 kHz mono on one timeline. Nothing here runs on the main thread. The microphone can be kept ready between takes (`keepReady(on:)`): it stays open into the last second of audio, and a take on it begins `preRoll` before its key went down, then hears on live. A first word spoken with the press was cut when the take opened the microphone at the press, and Hex measured a take with 450 ms kept from before the press keeping its first word even when the voice began 300 ms early. The cost is the microphone indicator, on while the app runs. A Bluetooth headset is never kept ready: holding it open holds it in its call profile, which degrades its playback too. Without a ready microphone nothing is open between takes. A take on a Bluetooth headset also opens the Mac's microphone as a bridge, which carries the take for the half second the headset spends switching to its call profile and closes as soon as the headset delivers audio (`BridgeHandover`). The bridge starts first and `start` returns once it runs; the headset starts after it in the background.
+
+### D171. Press reads the route, the scan runs queued
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter.muteIfAudible(sparing:))
+
+Decides at the press from two quick reads, the output's route and whether anything is using it (about 1 ms), and leaves the per-process scan to the queue: asking the HAL about every process took 40 to 220 ms, too long on the main actor at a press.
+
+### D172. Muting tap needs a reader, an aggregate device
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter)
+
+A tap only mutes while something reads it (a tap alone left a test tone at full level), so each mute also makes a private aggregate device on the tap with an IO proc that reads and drops it. Made in 78 ms, lets go in 9 ms (bleedrec, 2026-10-26). The tap belongs to this process, so a crash or quit brings the audio back.
+
+### D173. Safari exception covers WebKit's GPU process
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (AudioProcess.belongs(to:))
+
+Safari plays through WebKit's shared GPU process, which runs from no app, so Safari's exception covers it (and with it any other app's web views).
+
+### D174. Headphone routes assumed not to reach the mic
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OutputRoute.headphones)
+
+since AirPods and USB headsets are the common case and a wrong mute is worse than a miss.
+
+### D175. Mute returns at once, holds 100 ms later
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuting.muteIfAudible(sparing:))
+
+Mutes the other apps' audio when the speakers are playing some, and says whether it did; the apps in `exceptions` (main bundle ids) keep playing. Returns at once: the mute itself takes hold about 100 ms later. Every true needs one `unmute`.
+
+### D176. Muting beat echo cancelling on the bleed bench
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuting)
+
+The speaker bleed bench (2026-10-26) found nothing else holds up: a Twitch stream at 69% volume reached the MacBook mic as loud as the voice and the take typed the stream (164% WER over 31 real takes); WebRTC's echo canceller removed the stream but deleted most of the voice with it (69%); muting kept the voice (12%, 7.7% with no video) and typed no word of the stream, live and on the bench.
+
+### D177. Release tail ends on quiet, measured bounds
+
+Where: `Sources/AwaazAudio/ReleaseTail.swift` (ReleaseTail)
+
+A release often lands on the last word's last sound, so the take hears on past it; but most releases come after the voice has stopped, and then the wait is only silence. So the tail ends once the voice has been quiet for `quiet`, never before `minimum` and never after `maximum`. Chosen on 99 takes on the Mac's microphone (2026-10-03): the voice was still going past the release in about one take in five, and in most of the rest it had stopped well before it. A tail of at least 80 ms, then 100 ms of quiet, cut the median tail from about 250 ms to 80, and Parakeet Unified heard the same words as with the whole tail in all but one word of 2,036: a lone "One" it dropped though the word ended 280 ms before the cut. A voice that had already been quiet for `settled` when the key was let go has nothing more to say: the tail then ends as soon as the audio reaches the release, without the minimum. On 120 takes (2026-10-07) the whole-take pass heard the same words with the last 190 ms cut from a take that ended quiet, 4.0 percent wrong either way.
+
+### D178. ExtAudioFile for the header reservation
+
+Where: `Sources/AwaazAudio/TakeRecorder.swift` (TakeRecorder)
+
+Built on ExtAudioFile rather than AVAudioFile because only the former exposes the header reservation: the default reserves 24 KB per file, which is three times the audio of a short take.
+
+### D179. Muting other audio is on by default
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.mutesOtherAudio)
+
+A video or music on the speakers reaches the microphone as loud as a voice and is typed as the take, so it is on by default (2026-10-26).
+
+### D180. Ready microphone off by default, key renamed
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.keepsMicrophoneReadyAfterTakes)
+
+Whether the microphone stays open for a few minutes after each take, so the next take hears the moment before its key went down and a first word spoken with the press is whole. Off by default: an open microphone keeps coreaudiod busy and the indicator on. Renamed from `keepsMicrophoneReady` so the old always-open default stored by earlier builds does not carry over.
+
+### D181. Mute exceptions cover helpers via the app bundle
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.MuteException)
+
+its helper processes are matched through the app bundle they run from.
+
+### D182. Bridge covers the headset call profile switch
+
+Where: `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.bridgedMs)
+
+while the headset switched to its call profile.

@@ -365,3 +365,9 @@ Groups the crash reports macOS wrote for Awaaz and Awaaz Dev by cause: the excep
 Where: `script/install-crash-digest.sh` (script/install-crash-digest.sh)
 
 Installs a launchd agent that runs script/crashes.sh --new every morning at 9: a crash cause not seen before posts a notification, so a crash that comes back is noticed the day it does. Run again after moving the checkout. `--remove` uninstalls it.
+
+### D61. Relaunch waits for reap, retries open
+
+Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch.open)
+
+Opens the bundle through Launch Services, so the app keeps its own grants. It first waits, 5 s at most, for the crashed process to be reaped, then tries `openDelays` times; true once open succeeds.

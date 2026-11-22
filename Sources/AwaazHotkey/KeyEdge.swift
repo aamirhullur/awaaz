@@ -1,11 +1,10 @@
 import Foundation
 
-/// What the push-to-talk key physically did, as the tap's thread saw it. The lock gesture is
-/// decoded from these on the main actor, beside the takes it locks. Which ordinary key went
-/// down never crosses.
+// ADR 0004 D81
+/// What the push-to-talk key physically did, as the tap's thread saw it.
 public enum KeyEdge: Sendable, Equatable {
-    /// The hotkey went down at `time`, in seconds on the uptime clock, which the tap and lock
-    /// windows measure; the tap saw it at `seen`, for the take's timings.
+    // ADR 0004 D80
+    /// The hotkey went down at time, in seconds on the uptime clock; the tap saw it at seen.
     case down(at: TimeInterval, seen: ContinuousClock.Instant)
     /// The hotkey came up, timed as `down` is.
     case up(at: TimeInterval, seen: ContinuousClock.Instant)

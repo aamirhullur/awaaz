@@ -1,5 +1,5 @@
-/// The characters on either side of the caret, or of the selection a paste would replace, read
-/// just before the paste so the text can be spaced to fit where it lands.
+// ADR 0005 D214
+/// The characters on either side of the caret, or of the selection a paste would replace.
 public struct CaretSurroundings: Sendable, Equatable {
     // ADR 0005 D59
     static let reach = 2

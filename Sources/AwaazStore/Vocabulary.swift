@@ -1,8 +1,6 @@
 import AwaazCore
 
-/// What the speech and shaping passes learn from the person: dictionary words for recognition
-/// bias, deterministic replacements, and spoken snippets, with which replacements were learned
-/// from fixes and the pairs never to learn.
+/// What the speech and shaping passes learn from the person: dictionary words, replacements and spoken snippets.
 public struct Vocabulary: Sendable, Equatable, Codable {
     /// Names, jargon and product terms, fed to the recognizer as bias.
     public var words: [String]
@@ -35,8 +33,7 @@ public struct Vocabulary: Sendable, Equatable, Codable {
         case neverLearn
     }
 
-    /// Decodes a vocabulary; a file exported before learning from fixes has no learned
-    /// replacements and no pairs never to learn.
+    /// Decodes a vocabulary; a file exported before learning from fixes has no learned replacements and no pairs never to learn.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(

@@ -19,8 +19,7 @@ extension Hotkey.ModifierKey {
         }
     }
 
-    /// The flag bit that is set while this one key is down: the device bits tell the sides
-    /// apart, and Fn has the one flag of its own.
+    /// The flag bit that is set while this one key is down: the device bits tell the sides apart, and Fn has the one flag of its own.
     public var flag: UInt64 {
         switch self {
         case .fn: CGEventFlags.maskSecondaryFn.rawValue
@@ -59,16 +58,16 @@ extension Hotkey.Modifier {
         }
     }
 
-    /// The modifiers held in AppKit `flags`, either side, Fn left out: arrows and function keys
-    /// report Fn on their own, and a key combo never needs it.
+    // ADR 0004 D72
+    /// The modifiers held in AppKit `flags`, either side, Fn left out.
     public static func held(in flags: NSEvent.ModifierFlags) -> Set<Self> {
         Set([Self.control, .option, .shift, .command].filter { flags.contains($0.eventFlag) })
     }
 }
 
 extension Hotkey {
-    /// The system hotkey a key combo registers, which delivers its press and release without
-    /// the app seeing any other keystroke, and keeps the combo from reaching the app in front.
+    // ADR 0004 D71
+    /// The system hotkey a key combo registers, which delivers its press and release without the app seeing any other keystroke.
     public var shortcut: KeyboardShortcuts.Shortcut? {
         guard case .keyCombo(let keyCode, _, let modifiers) = self else { return nil }
         return KeyboardShortcuts.Shortcut(

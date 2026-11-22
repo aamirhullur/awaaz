@@ -2,13 +2,8 @@ import Foundation
 import Security
 import os
 
+// ADR 0007 D86
 /// Keeps the DataKey in the data-protection keychain so only this signed app can read it.
-///
-/// The item is a generic password for service "com.razah.awaaz", account "data-key", in the
-/// app's default data-protection access group (the application identifier from the embedded
-/// provisioning profile), readable after first unlock on this device only. Reads retry with
-/// backoff while the keychain is briefly locked at login. A missing entitlement surfaces as
-/// `KeyCustodyError.keychainUnavailable` so the app can fall back to `EnclaveKeyCustody`.
 public struct KeychainKeyCustody: KeyCustody {
     static let service = "com.razah.awaaz"
     static let account = "data-key"

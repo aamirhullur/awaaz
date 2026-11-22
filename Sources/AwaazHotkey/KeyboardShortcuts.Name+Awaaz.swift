@@ -5,8 +5,8 @@ extension KeyboardShortcuts.Name {
     /// Held during a take to skip rewriting and paste the transcript verbatim. No default.
     public static let rawMode = Self("rawMode")
 
-    /// Removes the last text awaaz pasted, when it is still there. Control Option Z by default;
-    /// Control Option Shift Z in Awaaz Dev, so one press never undoes in both apps.
+    // ADR 0004 D85
+    /// Removes the last text awaaz pasted, when it is still there.
     public static let undoLastTake = Self(
         "undoLastTake",
         initial: Shortcut(
@@ -14,8 +14,8 @@ extension KeyboardShortcuts.Name {
             modifiers: Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
                 ? [.control, .option, .shift] : [.control, .option]))
 
-    /// Puts the last take's text on the clipboard. Control Option C by default; Control Option
-    /// Shift C in Awaaz Dev, so one press never copies from both apps.
+    // ADR 0004 D84
+    /// Puts the last take's text on the clipboard.
     public static let copyLastTake = Self(
         "copyLastTake",
         initial: Shortcut(

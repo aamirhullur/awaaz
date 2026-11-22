@@ -1,8 +1,7 @@
 import Foundation
 
-/// What the takes that started in one span of time add up to, for the Today page's numbers
-/// and its This week list: read by `TakeStore.stats(from:to:calendar:)` over every stored take
-/// in the span, not only the newest the history lists.
+// ADR 0007 D92
+/// What the takes that started in one span of time add up to, for the Today page's numbers and its This week list.
 public struct TakeStats: Sendable, Equatable {
     /// The span's start, included.
     public var from: Date
@@ -14,8 +13,7 @@ public struct TakeStats: Sendable, Equatable {
     public var words = 0
     /// Their recordings' length added up, in milliseconds.
     public var durationMs = 0
-    /// How many started in each hour of the day, 24 counts from midnight, in the calendar the
-    /// stats were read with.
+    /// How many started in each hour of the day, 24 counts from midnight, in the calendar the stats were read with.
     public var takesByHour = Array(repeating: 0, count: 24)
     /// How many did not land: no paste receipt and a final text with something in it.
     public var notLanded = 0
@@ -39,8 +37,8 @@ public struct TakeStats: Sendable, Equatable {
         from <= date && date < to
     }
 
-    /// Whether a take with `finalText` and no receipt did not land, the rule the Takes page's
-    /// marker uses: blank text has nothing to paste, so it is never a miss.
+    // ADR 0007 D91
+    /// Whether a take with `finalText` and no receipt did not land, the rule the Takes page's marker uses.
     public static func didNotLand(finalText: String, hasReceipt: Bool) -> Bool {
         !hasReceipt && !finalText.allSatisfy(\.isWhitespace)
     }

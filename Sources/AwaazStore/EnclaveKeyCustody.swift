@@ -2,12 +2,8 @@ import CryptoKit
 import Foundation
 import os
 
-/// Keeps the DataKey in a file sealed by a Secure Enclave key, for builds that lack the
-/// keychain entitlement. Bound to this machine: the files are useless anywhere else.
-///
-/// `enclave.key` holds the enclave private key's data representation, which only this Mac's
-/// enclave can use. `data.key.sealed` holds the DataKey sealed under a key derived from the
-/// enclave key's agreement with its own public key. Both live in the store directory.
+// ADR 0007 D81
+/// Keeps the DataKey in a file sealed by a Secure Enclave key, for builds that lack the keychain entitlement.
 public struct EnclaveKeyCustody: KeyCustody {
     static let enclaveKeyName = "enclave.key"
     static let sealedKeyName = "data.key.sealed"

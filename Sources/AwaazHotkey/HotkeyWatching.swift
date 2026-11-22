@@ -1,6 +1,5 @@
-/// What the take pipeline needs from the push-to-talk key: what it physically did, and a say in
-/// when ordinary keystrokes are watched. `HotkeyMonitor` is the real one; tests post keys through
-/// a scripted one, so the app's decoder and its takes are tested together.
+// ADR 0013 D313
+/// What the take pipeline needs from the push-to-talk key: what it physically did, and when keystrokes are watched.
 public protocol HotkeyWatching: Sendable {
     /// True while edges are being delivered.
     var isActive: Bool { get }
@@ -8,8 +7,7 @@ public protocol HotkeyWatching: Sendable {
     func edges() -> AsyncStream<KeyEdge>
     /// Ends delivery and finishes the stream. Safe to call more than once.
     func stop()
-    /// Watches ordinary keystrokes for Escape while `watched`, as of the first `read` presses
-    /// and releases since `edges()`, as well as while the key is held or a later one is unread.
+    /// Watches keystrokes for Escape while watched, as of the first read edges, or while the key is held or one is unread.
     func watchKeys(_ watched: Bool, read: Int)
 }
 

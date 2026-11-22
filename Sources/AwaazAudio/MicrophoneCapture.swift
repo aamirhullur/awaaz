@@ -15,23 +15,8 @@ protocol CaptureSource: Sendable {
 
 extension DeviceInput: CaptureSource {}
 
-/// Captures a take from one input device, opened straight from the HAL (`DeviceInput`), and
-/// streams it as `CaptureStream` makes it: 16 kHz mono on one timeline. Nothing here runs on the
-/// main thread.
-///
-/// The microphone can be kept ready between takes (`keepReady(on:)`): it stays open into the
-/// last second of audio, and a take on it begins `preRoll` before its key went down, then hears
-/// on live. A first word spoken with the press was cut when the take opened the microphone at
-/// the press, and Hex measured a take with 450 ms kept from before the press keeping its first
-/// word even when the voice began 300 ms early.
-/// The cost is the microphone indicator, on while the app runs. A Bluetooth headset is never
-/// kept ready: holding it open holds it in its call profile, which degrades its playback too.
-/// Without a ready microphone nothing is open between takes.
-///
-/// A take on a Bluetooth headset also opens the Mac's microphone as a bridge, which carries the
-/// take for the half second the headset spends switching to its call profile and closes as
-/// soon as the headset delivers audio (`BridgeHandover`). The bridge starts first and `start`
-/// returns once it runs; the headset starts after it in the background.
+// ADR 0003 D170
+/// Captures a take from one input device, opened straight from the HAL (`DeviceInput`), and streams it as `CaptureStream` makes it.
 public final class MicrophoneCapture: AudioCapturing {
     typealias Opener = @Sendable (AudioDevice) throws(CaptureError) -> any CaptureSource
 
@@ -133,8 +118,7 @@ public final class MicrophoneCapture: AudioCapturing {
         state.withLock { $0.failure }
     }
 
-    /// Checks the microphone grant without prompting and starts `device`, or the default input
-    /// when nil.
+    /// Checks the microphone grant without prompting and starts `device`, or the default input when nil.
     @concurrent
     public func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
         try await start(device: device, from: hostTime())
@@ -193,10 +177,8 @@ public final class MicrophoneCapture: AudioCapturing {
         }
     }
 
-    /// Stops the take's inputs once they have delivered the audio past the call that the
-    /// device's tail asks for, and ends its stream once everything they captured is in it.
-    /// Returns what the take ran on. A no-op returning nil when nothing is running; a stop that
-    /// races a start in progress is ignored.
+    // ADR 0003 D169
+    /// Stops the take's inputs once they have delivered the audio past the call that the device's tail asks for, and ends its stream.
     @concurrent
     @discardableResult
     public func stop() async -> CaptureSummary? {
@@ -267,9 +249,8 @@ public final class MicrophoneCapture: AudioCapturing {
         return (take, stream)
     }
 
-    /// Keeps `device` open between takes, so the next take on it begins before its press; nil,
-    /// a Bluetooth headset, or a missing grant closes the one kept open. A no-op while a take
-    /// runs: the take's end calls it again.
+    // ADR 0003 D168
+    /// Keeps `device` open between takes so the next take begins before its press; nil, a Bluetooth headset or no grant closes it.
     @concurrent
     public func keepReady(on device: AudioDevice?) async {
         let wanted = device.flatMap {

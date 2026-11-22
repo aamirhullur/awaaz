@@ -1,8 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The focused Accessibility element at one moment, enough to tell whether pasting is safe and
-/// where on screen the text will land.
+/// The focused Accessibility element at one moment, enough to tell whether pasting is safe and where on screen the text will land.
 public struct FocusSnapshot: Sendable, Equatable, Codable {
     /// The process that owns the element.
     public var pid: pid_t
@@ -14,8 +13,7 @@ public struct FocusSnapshot: Sendable, Equatable, Codable {
     public var isSecure: Bool
     /// The insertion point within the element, when known.
     public var caret: Int?
-    /// The element's frame in AppKit screen coordinates (origin at the bottom left of the primary
-    /// display, y up), when it reports a position and size.
+    /// The element's frame in AppKit screen coordinates (origin at the bottom left of the primary display, y up), when it reports one.
     public var frame: CGRect?
     /// The insertion point's bounds in the same coordinates, when the element reports them.
     public var caretFrame: CGRect?
@@ -34,9 +32,8 @@ public struct FocusSnapshot: Sendable, Equatable, Codable {
         self.caretFrame = caretFrame
     }
 
-    /// Where inserted text lands on screen: the caret when the element reports bounds for it that
-    /// sit within reach of its frame, otherwise a quarter of the way in from the frame's left edge,
-    /// at its vertical centre. Nil when the element reports neither.
+    // ADR 0005 D210
+    /// Where inserted text lands on screen: the caret when the element reports bounds for it near its frame; nil when it reports neither.
     public var insertionPoint: CGPoint? {
         if let caretFrame, !caretFrame.isNull, !caretFrame.isInfinite, caretFrame != .zero {
             let caret = CGPoint(x: caretFrame.midX, y: caretFrame.midY)

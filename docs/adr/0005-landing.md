@@ -1235,3 +1235,273 @@ Refuses the next write as a full pasteboard does, clearing it first.
 Where: `Tests/AwaazTests/TakeFakes.swift` (clickInField)
 
 Whether a click lands in the text field it focused; false for a click on a title bar or plain text that leaves an earlier focus where it was.
+
+### D206. A box is trusted only after several pastes
+
+Where: `Sources/AwaazCore/BoxMemory.swift` (BoxMemory)
+
+A box is trusted once it has `trustedAfter` pastes, so one stray paste into a search field teaches nothing.
+
+### D207. A named likeness beats shared classes
+
+Where: `Sources/AwaazCore/BoxPrint.swift` (BoxPrint.closest(in:))
+
+a box named alike wins over one that only shares its classes, so a search field styled like the composer is not taken for it. Nil when none is alike, or when two are alike at the best likeness.
+
+### D208. Box match survives changing names and focus classes
+
+Where: `Sources/AwaazCore/BoxPrint.swift` (BoxPrint.likeness(to:))
+
+A name that changes with the page, such as Slack's "Message #accounts" and "Message #general", still matches on the part that stays; a name that changes outright, such as T3 Code's suggested next prompt in the placeholder (2026-11-09), leaves the classes to decide. Classes an editor adds while it has focus (Tiptap's ProseMirror-focused) do not stop a match.
+
+### D209. Web boxes by DOM id, native by placeholder
+
+Where: `Sources/AwaazCore/BoxPrint.swift` (BoxPrint)
+
+A box in a web view usually has a DOM id or classes; a native one a placeholder or description.
+
+### D210. Insertion point falls back a quarter in
+
+Where: `Sources/AwaazCore/FocusSnapshot.swift` (FocusSnapshot.insertionPoint)
+
+Where inserted text lands on screen: the caret when the element reports bounds for it that sit within reach of its frame, otherwise a quarter of the way in from the frame's left edge, at its vertical centre. Nil when the element reports neither.
+
+### D211. Receipt pid proves the watched field's app
+
+Where: `Sources/AwaazCore/Receipt.swift` (Receipt.pid)
+
+so a watch on the field can prove it holds the same app's element. Nil in receipts stored before it was recorded.
+
+### D212. Field editor queries use 0.2 s timeout
+
+Where: `Sources/AwaazInsert/AccessibilityFieldEditor.swift` (AccessibilityFieldEditor)
+
+every query with the focus reader's 0.2 s messaging timeout. Each call looks the focused element up afresh.
+
+### D213. Focus reader timeout, AXManualAccessibility for Electron
+
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader)
+
+Every query carries a 0.2 s messaging timeout so a stalled app cannot block the take. The first time a process is seen its AXManualAccessibility attribute is set, which switches on the tree in Electron and Chromium apps; other apps ignore the attribute.
+
+### D214. Caret surroundings read just before paste
+
+Where: `Sources/AwaazInsert/CaretSurroundings.swift` (CaretSurroundings)
+
+read just before the paste so the text can be spaced to fit where it lands.
+
+### D215. Attempt checks isCurrent right before paste
+
+Where: `Sources/AwaazInsert/Carrier.swift` (Carrier.start)
+
+after each click, over `retries(settle:)`, `attempt` tries the paste at the click's point and returns whether it landed, which ends the carry. `attempt` must ask its `isCurrent` after its last wait and paste only when it is still true: a newer click, or a carry that replaced this one, makes it false, and nothing awaited may run between that answer and the paste. `missed` hears a click that never landed; `ended` hears the carry end without a drop.
+
+### D216. Click retries cover 0.6 s at 80 ms
+
+Where: `Sources/AwaazInsert/Carrier.swift` (Carrier.retries(settle:))
+
+which at the app's 80 ms covers about 0.6 s after the click.
+
+### D217. Carried clicks latest kept, rechecked later
+
+Where: `Sources/AwaazInsert/Carrier.swift` (Carrier)
+
+the click's field gets the paste. Escape, a paste by hand, `duration` running out, `finish` (the card's Done) or `cancel` (a new take) ends it with the text still on the clipboard. One take is carried at a time; a new carry ends the last. Clicks are checked one at a time, the latest kept: a click made while the last is still being checked replaces it rather than being thrown away. Each click is looked at again over `retries` after it, since an app can move the focus well after the click that asked for it (Electron, a web view, an app the click brought forward). A click that never lands is a miss: the clock starts again and `missed` hears it.
+
+### D218. Carrier only listens, Quartz click points
+
+Where: `Sources/AwaazInsert/Carrier.swift` (CarryEvents)
+
+A global monitor only listens: the click still reaches the app, and the keys still do what they do there. A click is reported with where it was let go, in Quartz coordinates; a drag is no click.
+
+### D219. Ellipsis marks share one range
+
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.marks)
+
+The folded characters of `text`, whitespace dropped. An ellipsis gives three periods that share its range.
+
+### D220. U+FFFC is Chromium embedded object stand-in
+
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.objectReplacement)
+
+Chromium's stand-in for an embedded object: a mention, an emoji, an image.
+
+### D221. Object replacement matches any pasted character
+
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.locate)
+
+An object replacement character in the field matches any one pasted character, since Chromium writes it for an emoji. Leading and trailing whitespace in `pasted` is part of the range where the field has whitespace there too. Nil when nothing matches, or when two different ranges match equally well.
+
+### D222. Which stand-ins the read-back folds
+
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.normalized)
+
+no-break and other fixed-width spaces become a space, dash variants a hyphen, curly quotes straight ones and the ellipsis three periods. The object replacement character, which stands in for a mention or an emoji, stays as it is.
+
+### D223. Read-back anchor slack in UTF-16 units
+
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText.anchorSlack)
+
+How far from the anchor the read-back accepts the pasted text's end, in UTF-16 units.
+
+### D224. Read-back folds stand-ins, counts UTF-16
+
+Where: `Sources/AwaazInsert/FieldText.swift` (FieldText)
+
+whitespace ignored, and the stand-ins Chromium and typographic apps put in place of plain characters folded back. Offsets are UTF-16 units, as Accessibility counts them.
+
+### D225. Read-back can differ from receipt text
+
+Where: `Sources/AwaazInsert/FieldWatchResult.swift` (FieldWatchResult.pasted)
+
+It can differ from the receipt's text in whitespace the app added and in the stand-ins `FieldText.normalized` folds.
+
+### D226. Watch result holds only region, in memory
+
+Where: `Sources/AwaazInsert/FieldWatchResult.swift` (FieldWatchResult)
+
+It carries the region's text before and after, and nothing else from the field; it lives in memory only.
+
+### D227. Paster and undoer report own writes
+
+Where: `Sources/AwaazInsert/FieldWatcher.swift` (FieldWatcher.awaazWillWrite)
+
+The paster and the undoer call it when given the watcher.
+
+### D228. Next press ends watches outside focus
+
+Where: `Sources/AwaazInsert/FieldWatcher.swift` (FieldWatcher.takeWillStart)
+
+before that take's paste lands, the watches in the focused element read their regions once more and go on, and every other watch ends with what its region holds now.
+
+### D229. Watch only if read-back finds the text
+
+Where: `Sources/AwaazInsert/FieldWatcher.swift` (FieldWatcher.watch)
+
+The element focused now is held, read back once the paste shows, and watched only if the text is found where it should be.
+
+### D230. Field watcher runs on its own thread
+
+Where: `Sources/AwaazInsert/FieldWatcher.swift` (FieldWatcher)
+
+Everything runs on its own thread and run loop, like the hotkey tap: one Accessibility call can block for 0.2 s and the main thread never makes one. Calls from the app only queue a command and return. A watch per paste: a message dictated in several takes has one for each take in its element, and they end together when it is sent.
+
+### D231. Secure fields get no clipboard copy
+
+Where: `Sources/AwaazInsert/InsertionDecision.swift` (InsertionDecision.refuse)
+
+and a copy of what was said into it would sit where every clipboard reader could see it.
+
+### D232. Paste follows focus at release
+
+Where: `Sources/AwaazInsert/InsertionPolicy.swift` (InsertionPolicy.decide)
+
+clicking into another field while holding the key is how a person picks where the text lands (2026-10-04). Until then the text went only into the app and kind of element focused at the press, and anywhere else onto the clipboard. A secure element gets nothing, not even a clipboard copy.
+
+### D233. Letter shortcuts follow the current layout
+
+Where: `Sources/AwaazInsert/KeyStroke.swift` (KeyStroke)
+
+A letter shortcut also names its letter, and is posted on whichever key types that letter in the current layout; the key code is then the US position, used when the layout has none.
+
+### D234. Boxes remembered by host in browsers
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder.site)
+
+what boxes are remembered by there, since one browser shows every site. Nil when it reports none.
+
+### D235. Carried ring drawn around the box frame
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder.ringFrame)
+
+what a carried take's ring is drawn around. Nil for no box, a password box, or one with no frame.
+
+### D236. Hit test over own windows traps SwiftUI
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder.element(at:))
+
+Never at a point one of this process's own windows covers, off the main thread: the system answers that hit test in this process, on the calling thread, and the window's SwiftUI accessibility traps there. The app checks first (`OwnWindows`).
+
+### D237. System-wide hit test, Electron menu bar
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder.field(at:))
+
+The hit test is system wide, so it answers with what is visible there: a window of another app over the point finds nothing. Electron answers an app-level hit test with its menu bar, so the app's own element cannot be asked.
+
+### D238. Window walk bounded in depth, size, time
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder)
+
+every query with the focus reader's 0.2 s messaging timeout. The walk of a window is bounded in depth, size and time, so a huge web page costs at most `walkBudget`.
+
+### D239. Carried take drops only on fresh focus
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (LandingFinding.clickFocusedField)
+
+a carried take drops only then, never into a field that kept its focus from before, and never over a selection the click or a drag made.
+
+### D240. Focus moves are read back after asking
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (LandingFinding.focus)
+
+Whether the focus moved is read afterwards, as for any paste.
+
+### D241. Minimum landing box size in points
+
+Where: `Sources/AwaazInsert/LandingFinder.swift` (LandingField.smallest)
+
+a page can hide a box that size or smaller under the pointer, and no one dictates into a box they cannot see.
+
+### D242. Own writes not taken as person edits
+
+Where: `Sources/AwaazInsert/OwnWriteObserving.swift` (OwnWriteObserving)
+
+so a watch on that field does not take the write for the person's own edit: the paster calls it before each Cmd+V, the undoer before it deletes. The field watcher is the real one.
+
+### D243. Takes end in a space, fit to caret
+
+Where: `Sources/AwaazInsert/PastedText.swift` (PastedText.of)
+
+so the next take or the next typed word starts clear of it (2026-10-05). A rewrite replaces a selection exactly, and text already ending in whitespace, such as a spoken new line, gets nothing. `around` fits the text to where it lands, when the field could be read: a space goes in front when the caret sits right after a word or closing punctuation, so a take said after typing does not run into it, and the space after is left out when a space or closing punctuation already follows. With nil the text is spaced as described above.
+
+### D244. Copy failure restores previous contents
+
+Where: `Sources/AwaazInsert/Paster.swift` (Paster.copyAsText)
+
+If the pasteboard refuses it, the previous contents go back, or nothing if they were concealed, and the error is thrown.
+
+### D245. Left takes are transient and concealed
+
+Where: `Sources/AwaazInsert/Paster.swift` (Paster.copy)
+
+marked transient and concealed so clipboard managers skip it, and as a take so a later paste puts it back. Nothing is restored afterwards. If the pasteboard refuses the text, the previous contents go back, or nothing if they were concealed, and the error is thrown.
+
+### D246. Paste context re-read at paste time
+
+Where: `Sources/AwaazInsert/Paster.swift` (Paster.paste)
+
+The context supplies the app and the caret the receipt records; pass it with the focus re-read at paste time. If the key stroke fails the text stays on the pasteboard and the error is thrown. What comes back afterwards is the previous contents, or nothing if they were concealed.
+
+### D247. Pasteboard restored, or cleared if concealed
+
+Where: `Sources/AwaazInsert/Paster.swift` (Paster)
+
+the pasteboard holds the text for the duration of a Cmd+V and gets its previous contents back a moment later, or is left cleared when the previous contents were concealed.
+
+### D248. Layout read at each key post
+
+Where: `Sources/AwaazInsert/SystemKeyEvents.swift` (SystemKeyEvents)
+
+A letter shortcut goes on the key that types its letter in the current layout, read at each post.
+
+### D249. Same end offset proves text unchanged
+
+Where: `Sources/AwaazInsert/UndoPolicy.swift` (UndoPolicy.range)
+
+Where the caret is now does not change the answer: if it has not moved the text ends at it, and if it has, typing after the text leaves it at the same offset while anything typed or deleted before it moves it, so the same offset is the proof that the text before it is unchanged. A moved text is never looked for elsewhere. A pasted space read back as a no-break space still matches: browsers' editable fields keep a trailing space that way, and every take ends in one.
+
+### D250. Undo selects range, deletes, Delete fallback
+
+Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
+
+selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable. Any failed check touches nothing.

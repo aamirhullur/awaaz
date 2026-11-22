@@ -2,12 +2,8 @@ import AwaazCore
 import CoreGraphics
 import Foundation
 
-/// The push-to-talk key as the tap's thread sees it: raw key events in, edges out. It knows only
-/// whether the key is held and whether the app watches keystrokes, never the lock gesture, which
-/// the app decodes from the edges. Modifier keys alone are pressed when the last of them goes
-/// down and released when the first comes up. A key combo's press and release come from its
-/// system hotkey through `comboKey(isDown:at:seen:)`. Pure: the monitor keeps one reader and
-/// hands it each event with the times it arrived.
+// ADR 0004 D83
+/// The push-to-talk key as the tap's thread sees it: raw key events in, edges out.
 public struct KeyEdgeReader: Sendable, Equatable {
     /// The key being watched.
     public let hotkey: Hotkey
@@ -26,9 +22,8 @@ public struct KeyEdgeReader: Sendable, Equatable {
         self.hotkey = hotkey
     }
 
-    /// Whether keystrokes count, which is when the monitor needs to see them at all: also
-    /// while the app has yet to read a press or release, which may have locked a take whose
-    /// Escape it will want.
+    // ADR 0004 D82
+    /// Whether keystrokes count, which is when the monitor needs to see them at all.
     public var watchesKeys: Bool {
         isHeld || watched || read < sent
     }
@@ -39,8 +34,7 @@ public struct KeyEdgeReader: Sendable, Equatable {
         self.read = read
     }
 
-    /// The edge an event makes that arrived at `time`, in seconds on the uptime clock, and was
-    /// seen at `seen`, or nil when it makes none.
+    /// The edge an event makes that arrived at time, in seconds on the uptime clock, and was seen at seen, or nil.
     public mutating func edge(
         keyCode: Int64, flags: CGEventFlags, type: CGEventType, at time: TimeInterval,
         seen: ContinuousClock.Instant
@@ -63,8 +57,7 @@ public struct KeyEdgeReader: Sendable, Equatable {
         }
     }
 
-    /// The key combo's system hotkey went down or up, or nil when that changes nothing. Modifier
-    /// keys alone never come this way.
+    /// The key combo's system hotkey went down or up, or nil when that changes nothing; never for modifier keys alone.
     public mutating func comboKey(
         isDown: Bool, at time: TimeInterval, seen: ContinuousClock.Instant
     ) -> KeyEdge? {

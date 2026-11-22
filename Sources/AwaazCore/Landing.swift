@@ -1,7 +1,6 @@
 import Foundation
 
-/// How a take found its field when nothing had focus at release: the pill says which, and the
-/// take keeps it for its line in Takes.
+/// How a take found its field when nothing had focus at release: the pill says which, and the take keeps it for its line in Takes.
 public enum Landing: Sendable, Equatable, Codable {
     /// The text field under the pointer.
     case pointed

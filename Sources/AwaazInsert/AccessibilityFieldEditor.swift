@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// `FieldEditing` over NSWorkspace and AXUIElement, every query with the focus reader's 0.2 s
-/// messaging timeout. Each call looks the focused element up afresh.
+// ADR 0005 D212
+/// FieldEditing over NSWorkspace and AXUIElement.
 public struct AccessibilityFieldEditor: FieldEditing {
     public init() {}
 

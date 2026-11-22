@@ -6,9 +6,8 @@ import os
 public struct SpeechAssets: Sendable {
     public init() {}
 
+    // ADR 0002 D174
     /// Whether the model for the closest supported locale is usable now.
-    ///
-    /// `AssetInventory` reports `.installed` only for locales this app has reserved, so a model macOS already has (one in `installedLocales`) counts as installed here too; `install` reserves it.
     public static func status(locale: Locale) async -> SpeechAssetStatus {
         guard let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
             return .unsupported

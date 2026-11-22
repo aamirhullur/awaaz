@@ -3,8 +3,7 @@ import Foundation
 import GRDB
 
 extension TakeStore {
-    /// The dictionary, replacements and snippets, which replacements were learned, and the pairs
-    /// never to learn, read in one transaction, each sorted.
+    /// The dictionary, replacements, snippets, learned replacements and pairs never to learn, read in one transaction, each sorted.
     public func vocabulary() throws -> Vocabulary {
         try queue.read { db in
             Vocabulary(
@@ -35,9 +34,7 @@ extension TakeStore {
         }
     }
 
-    /// Adds a dictionary word a fix in `takeID` wrote over `heard`, made in the app
-    /// `appBundleID` and `appName`; one that is already there is left alone. Returns whether
-    /// it was added.
+    /// Adds a dictionary word a fix in `takeID` wrote over `heard`, made in the app `appBundleID` and `appName`; returns whether it was added.
     @discardableResult
     public func learnWord(
         _ word: String, heard: String?, appBundleID: String? = nil, appName: String? = nil,
@@ -74,9 +71,8 @@ extension TakeStore {
         }
     }
 
-    /// Removes a word a fix added, as Remove on the Dictionary page does, and puts the pair
-    /// it was learned from on never learn, so the same fix never adds it again. A word with
-    /// no learned pair is only removed.
+    // ADR 0009 D188
+    /// Removes a word a fix added, as Remove on the Dictionary page does, and puts the pair it was learned from on never learn.
     public func removeLearnedWord(_ word: String, at date: Date = .now) throws {
         try queue.write { db in
             let heard = try String.fetchOne(
@@ -98,12 +94,8 @@ extension TakeStore {
         }
     }
 
-    /// Adds a replacement the person typed, or changes what an existing spoken form is written
-    /// as; Fix a word, the Dictionary page and an import all save this way. A typed rule always
-    /// wins: it replaces a learned rule whose spoken form differs only in case, and clears the
-    /// pair from never learn. Changing a typed rule keeps its history; changing a learned rule
-    /// with the same spoken form makes it typed, added now, and keeps its firings and reverts;
-    /// what only a learned rule has, the app and take it was learned from, goes.
+    // ADR 0009 D187
+    /// Adds a replacement the person typed, or changes what an existing spoken form is written as.
     public func setReplacement(_ replacement: Replacement, at date: Date = .now) throws {
         try queue.write { db in
             let key = Replacement.key(replacement.spoken)

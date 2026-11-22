@@ -510,11 +510,11 @@ Where: `script/verify.py` (script/verify.py SKIPPED)
 
 The sanitizers see only code that runs on several threads; the UI suite renders on the main thread alone, and E2E drives the real app and runs only from script/e2e.sh.
 
-### D85. AwaazTests hashes all of Sources
+### D85. AwaazTests hashes every file its scans read
 
-Where: `script/verify.py` (script/verify.py EXTRA_TREES)
+Where: `script/verify.py` (script/verify.py EXTRA_TREES, EXTRA_FILES)
 
-Inputs a target reads beyond its own tests and the sources it depends on: AwaazTests holds the guards that scan every file under Sources.
+Inputs a target reads beyond its own tests and the sources it depends on: AwaazTests holds the guards that scan every file under Sources, and `CommentRuleTests`, which also reads Tests, script, .github, .claude, docs/adr and Package.swift.
 
 ### D86. Per bundle time limits
 
@@ -587,3 +587,21 @@ Background priority: throttled CPU and disk, so it never competes with dictation
 Where: `script/verify.py` (script/verify.py toolchain)
 
 The toolchain is the Xcode in use and its build, read from a file rather than by running the compiler, which costs seconds.
+
+### D98. Model archive pinned by package-model.sh
+
+Where: `Sources/AwaazParakeet/Download/ModelArchive.swift` (ModelArchive)
+
+pinned by script/package-model.sh so the app knows exactly what to expect.
+
+### D99. Model source overrides for test runs
+
+Where: `Sources/AwaazParakeet/Download/ModelSource.swift` (ModelSource)
+
+the pinned release URL, unless the environment (`AWAAZ_MODEL_URL`, for a test run) or the defaults (`modelSourceURL`) name another, such as a file:// archive made by script/package-model.sh.
+
+### D100. No models with AWAAZ_NO_MODELS
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.bundled)
+
+(a build made with AWAAZ_NO_MODELS=1).

@@ -12,8 +12,8 @@ public struct Receipt: Sendable, Equatable, Codable {
     public var insertedAt: Date
     /// The caret position right after the paste, when the field reported one.
     public var anchorCaret: Int?
-    /// The process that owned the focused element at paste time, so a watch on the field can
-    /// prove it holds the same app's element. Nil in receipts stored before it was recorded.
+    // ADR 0005 D211
+    /// The process that owned the focused element at paste time; nil in receipts stored before it was recorded.
     public var pid: pid_t?
 
     /// Creates a receipt for one paste.

@@ -1,5 +1,4 @@
-/// Picks the profile for a bundle identifier: exact match, then the longest `.*` wildcard,
-/// then the default.
+/// Picks the profile for a bundle identifier: exact match, then the longest `.*` wildcard, then the default.
 public struct AppProfileResolver: Sendable, Equatable {
     private let profiles: [AppProfile]
     private let fallback: AppProfile

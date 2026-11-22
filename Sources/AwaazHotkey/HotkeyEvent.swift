@@ -8,7 +8,6 @@ public enum HotkeyEvent: Sendable, Equatable {
     case lock
     /// Escape while the key is held or a take is locked.
     case escape
-    /// Another key while the hotkey's modifier keys were held, as for Command C with Command
-    /// as the hotkey: the take those modifiers started is cancelled.
+    /// Another key while the hotkey's modifier keys were held, as Command C with Command as the hotkey: the take they started is cancelled.
     case abandon
 }

@@ -18,14 +18,13 @@ public enum LearnOutcome: Sendable, Equatable {
 public enum LearnUndoOutcome: Sendable, Equatable {
     /// No learned rule has that spoken form; a typed one is never undone.
     case notLearned
-    /// The learned rule is gone and `restored`, the learned rule it replaced, is back when there
-    /// was one. `neverLearn` is true when this was the second undo of the same pair, which adds
-    /// it to never learn.
+    // ADR 0009 D186
+    /// The learned rule is gone and `restored`, the learned rule it replaced, is back when there was one.
     case undone(Replacement, restored: Replacement?, neverLearn: Bool)
 }
 
-/// What merging an exported vocabulary brought in: how many of each the file held and were
-/// saved, a learned replacement a typed one kept out not counted, and how many rules went.
+// ADR 0007 D94
+/// What merging an exported vocabulary brought in: how many of each the file held and were saved, and how many rules went.
 public struct VocabularyMerge: Sendable, Equatable {
     public var words = 0
     public var replacements = 0
@@ -44,10 +43,8 @@ extension TakeStore {
         }
     }
 
+    // ADR 0009 D185
     /// Saves a rule learned from a fix in `takeID`, made in the app `appBundleID` and `appName`.
-    /// A typed rule for the same heard words, in any case, is never overwritten; a learned one is
-    /// replaced, keeping its written side for undo. The pending fixes for the heard words were
-    /// the evidence and are spent.
     @discardableResult
     public func learnReplacement(
         _ replacement: Replacement, appBundleID: String? = nil, appName: String? = nil,
@@ -103,9 +100,8 @@ extension TakeStore {
         return previous.map { .replaced(previous: $0) } ?? .added
     }
 
-    /// Undoes the learned rule for `spoken`: removes it, and puts back the learned rule it
-    /// replaced when there was one. The second undo of the same pair adds it to never learn; one
-    /// undo alone does not.
+    // ADR 0009 D184
+    /// Undoes the learned rule for `spoken`: removes it, and puts back the learned rule it replaced when there was one.
     @discardableResult
     public func undoLearned(spoken: String, at date: Date = .now) throws -> LearnUndoOutcome {
         try queue.write { db in
@@ -139,9 +135,8 @@ extension TakeStore {
         }
     }
 
-    /// Undoes a dictionary word a fix added for `heard`: removes it, and counts the undo against
-    /// the pair as `undoLearned` does. Returns whether this was the second undo, which adds the
-    /// pair to never learn.
+    // ADR 0009 D183
+    /// Undoes a dictionary word a fix added for `heard`; returns whether this was the second undo, which adds the pair to never learn.
     @discardableResult
     public func undoAddedWord(_ word: String, heard: String, at date: Date = .now) throws -> Bool {
         try queue.write { db in
@@ -168,9 +163,8 @@ extension TakeStore {
         return neverLearn
     }
 
-    /// Removes the replacement for a spoken form, as Remove on the Dictionary page does, and
-    /// with `neverLearn` adds its pair to never learn so a fix never teaches it again. Removing
-    /// a learned rule that way counts toward the health line.
+    // ADR 0009 D182
+    /// Removes the replacement for a spoken form, as Remove on the Dictionary page does; `neverLearn` adds its pair to never learn.
     public func removeReplacement(spoken: String, neverLearn: Bool, at date: Date = .now) throws {
         try queue.write { db in
             let row = try Row.fetchOne(
@@ -187,10 +181,8 @@ extension TakeStore {
         }
     }
 
-    /// Removes every learned rule and every word a fix added, and returns how many went: a
-    /// clean slate, so none goes on never learn and their undos are forgotten, and the same
-    /// fixes can teach them again. What the person typed, never learn and the pending fixes
-    /// stay.
+    // ADR 0009 D181
+    /// Removes every learned rule and every word a fix added, and returns how many went.
     @discardableResult
     public func removeLearnedReplacements() throws -> Int {
         try queue.write { db in
@@ -226,8 +218,7 @@ extension TakeStore {
         try queue.write { db in try Self.insertNeverLearn(pair, db) }
     }
 
-    /// Lets a pair be learned again, its undos forgotten with it; one that is not there is not
-    /// an error.
+    /// Lets a pair be learned again, its undos forgotten with it; one that is not there is not an error.
     public func removeNeverLearn(heard: String, written: String) throws {
         try queue.write { db in try Self.deleteNeverLearn(heard: heard, written: written, db) }
     }
@@ -270,8 +261,7 @@ extension TakeStore {
         }
     }
 
-    /// The pending fixes, oldest first; with `heard`, only those of the same heard words in any
-    /// case.
+    /// The pending fixes, oldest first; with `heard`, only those of the same heard words in any case.
     public func pendingFixes(heard: String? = nil) throws -> [PendingFix] {
         try queue.read { db in
             let rows =
@@ -310,8 +300,7 @@ extension TakeStore {
             at: Date(timeIntervalSinceReferenceDate: row["at"]))
     }
 
-    /// Drops the pending fixes made before `date`, which are too old to count, and returns how
-    /// many went.
+    /// Drops the pending fixes made before `date`, which are too old to count, and returns how many went.
     @discardableResult
     public func expirePendingFixes(before date: Date) throws -> Int {
         try queue.write { db in
@@ -356,8 +345,7 @@ extension TakeStore {
         }
     }
 
-    /// What the fixes to the takes `ids` did, oldest first. An outcome whose kind this build does
-    /// not know is skipped.
+    /// What the fixes to the takes `ids` did, oldest first, skipping outcomes of a kind this build does not know.
     public func fixOutcomes(takes ids: [UUID]) throws -> [FixOutcome] {
         guard !ids.isEmpty else { return [] }
         return try queue.read { db in
@@ -382,9 +370,8 @@ extension TakeStore {
         }
     }
 
-    /// Notes whether a notice said what the fixes to the takes `ids` taught: a learned rule or
-    /// added word the notice showed gets a shorter line or none, and one whose notice never
-    /// showed after all gets its full line.
+    // ADR 0009 D180
+    /// Notes whether a notice said what the fixes to the takes `ids` taught.
     public func setFixOutcomesNoticed(_ noticed: Bool, takes ids: [UUID]) throws {
         try queue.write { db in
             for id in ids {
@@ -399,8 +386,8 @@ extension TakeStore {
         }
     }
 
-    /// Counts one firing of each rule in `spoken`, the spoken forms of the rules that changed a
-    /// take's text; a learned rule's firing counts toward the health line too.
+    // ADR 0009 D179
+    /// Counts one firing of each rule in `spoken`, the spoken forms of the rules that changed a take's text.
     public func recordFirings(spoken: [String], at date: Date = .now) throws {
         try queue.write { db in
             for spoken in spoken {
@@ -417,9 +404,8 @@ extension TakeStore {
         }
     }
 
-    /// Counts one revert of the rule for `spoken`, the person changing what it wrote back, and
-    /// returns how many it now has; 0 when there is no such rule. A learned rule's revert counts
-    /// toward the health line too.
+    // ADR 0009 D178
+    /// Counts one revert of the rule for `spoken` and returns how many it now has; 0 when there is no such rule.
     @discardableResult
     public func recordRevert(spoken: String, at date: Date = .now) throws -> Int {
         try queue.write { db in
@@ -462,8 +448,7 @@ extension TakeStore {
         }
     }
 
-    /// Every stored take's transcript as heard, newest first; with `since`, only the takes that
-    /// started then or later.
+    /// Every stored take's transcript as heard, newest first; with `since`, only the takes that started then or later.
     public func heardTranscripts(since date: Date? = nil) throws -> [HeardTranscript] {
         try queue.read { db in
             let rows = try Row.fetchAll(
@@ -485,12 +470,8 @@ extension TakeStore {
         }
     }
 
-    // ADR 0007 D64
-
-    /// Merges an exported vocabulary into this store, as `--import-vocabulary` does: words,
-    /// replacements and snippets are added or updated, a learned replacement stays learned and
-    /// never overwrites a typed one, and each pair the file never learns is added here and
-    /// deletes the rule for it, so a removal on the exporting side carries over.
+    // ADR 0007 D93
+    /// Merges an exported vocabulary into this store, as `--import-vocabulary` does.
     @discardableResult
     public func merge(_ vocabulary: Vocabulary, at date: Date = .now) throws -> VocabularyMerge {
         var merge = VocabularyMerge()

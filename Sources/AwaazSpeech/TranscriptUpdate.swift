@@ -2,8 +2,8 @@
 public struct TranscriptUpdate: Sendable, Equatable {
     public var committed: String
     public var volatile: String
-    /// For each word of `volatile`, the engine's lowest token confidence in it, 0 to 1, when the
-    /// engine reports one (Unified's early words); empty otherwise.
+    // ADR 0002 D176
+    /// For each word of `volatile`, the engine's lowest token confidence in it, 0 to 1, or empty when the engine reports none.
     public var volatileConfidence: [Float]
 
     public init(committed: String, volatile: String, volatileConfidence: [Float] = []) {

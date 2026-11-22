@@ -1,11 +1,8 @@
 import CryptoKit
 import Foundation
 
+// ADR 0007 D87
 /// AES-256-GCM sealing for files at rest.
-///
-/// A sealed blob is `AES.GCM.SealedBox.combined`: a 12-byte nonce, then the ciphertext
-/// (the same length as the plaintext), then the 16-byte authentication tag. Every call to
-/// `seal` draws a fresh random nonce, so sealing the same bytes twice gives different blobs.
 public enum SealedFile {
     /// Bytes of nonce at the start of a sealed blob.
     public static let nonceLength = 12

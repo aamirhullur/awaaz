@@ -1,8 +1,7 @@
 import Foundation
 
-/// Where the app fetches a model archive: the pinned release URL, unless the environment
-/// (`AWAAZ_MODEL_URL`, for a test run) or the defaults (`modelSourceURL`) name another, such as
-/// a file:// archive made by script/package-model.sh.
+// ADR 0014 D99
+/// Where the app fetches a model archive: the pinned release URL, unless the environment or defaults name another.
 public enum ModelSource {
     /// The environment variable that overrides the source.
     public static let environmentKey = "AWAAZ_MODEL_URL"

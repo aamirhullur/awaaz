@@ -1871,3 +1871,15 @@ Where: `script/motion-strip.sh` (script/motion-strip.sh frame extraction)
 Where: `script/snapshot-review.sh` (script/snapshot-review.sh)
 
 Writes one review sheet for every snapshot under Tests/AwaazUITests/__Snapshots__ that differs between two versions: before | after | diff, each at 3x with nearest neighbour sampling, the changed pixels' box outlined on all three. A new image shows after only. Snapshots are 1x and the comparison forgives 0.5% of pixels, so a 2 pt change passes the tests and is invisible at a normal size (2026-11-12: Done sat on the countdown bar); the sheets are what a reviewer looks at before the PR opens. Usage: script/snapshot-review.sh [\<base ref>] [\<head ref>] base defaults to origin/main; with no head the working tree is the after side. Sheets go to .build/snapshot-review/, one path printed per sheet.
+
+### D312. Stopwatch keeps instants inside the clock's type
+
+Where: `Sources/AwaazAudio/Clock+Stopwatch.swift` (Clock.stopwatch())
+
+An injected `any Clock<Duration>` cannot subtract its instants, which it holds only as existentials; this keeps them inside the clock's own type.
+
+### D313. Scripted hotkey tests decoder with takes
+
+Where: `Sources/AwaazHotkey/HotkeyWatching.swift` (HotkeyWatching)
+
+`HotkeyMonitor` is the real one; tests post keys through a scripted one, so the app's decoder and its takes are tested together.

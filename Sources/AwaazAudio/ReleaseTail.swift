@@ -1,30 +1,15 @@
 import AVFAudio
 
-/// How long a take keeps listening after the key is let go. A release often lands on the last
-/// word's last sound, so the take hears on past it; but most releases come after the voice has
-/// stopped, and then the wait is only silence. So the tail ends once the voice has been quiet
-/// for `quiet`, never before `minimum` and never after `maximum`.
-///
-/// Chosen on 99 takes on the Mac's microphone (2026-10-03): the voice was still going past the
-/// release in about one take in five, and in most of the rest it had stopped well before it. A
-/// tail of at least 80 ms, then 100 ms of quiet, cut the median tail from about 250 ms to 80,
-/// and Parakeet Unified heard the same words as with the whole tail in all but one word of
-/// 2,036: a lone "One" it dropped though the word ended 280 ms before the cut.
-///
-/// A voice that had already been quiet for `settled` when the key was let go has nothing more
-/// to say: the tail then ends as soon as the audio reaches the release, without the minimum.
-/// On 120 takes (2026-10-07) the whole-take pass heard the same words with the last 190 ms cut
-/// from a take that ended quiet, 4.0 percent wrong either way.
+// ADR 0003 D177
+/// How long a take keeps listening after the key is let go.
 public struct ReleaseTail: Sendable, Equatable {
     /// Always heard past the release, whatever the level.
     public let minimum: Duration
-    /// Past the minimum, the take ends once the voice has been quiet this long; nil for a tail
-    /// of fixed length.
+    /// Past the minimum, the take ends once the voice has been quiet this long; nil for a tail of fixed length.
     public let quiet: Duration?
     /// Never heard longer than this past the release.
     public let maximum: Duration
-    /// A voice last heard this long before the release needs no tail at all; nil to always
-    /// hear the minimum.
+    /// A voice last heard this long before the release needs no tail at all; nil to always hear the minimum.
     public let settled: Duration?
 
     public init(
@@ -41,8 +26,7 @@ public struct ReleaseTail: Sendable, Equatable {
         ReleaseTail(minimum: length, quiet: nil, maximum: length)
     }
 
-    /// Whether a take released at host time `release` has heard enough: its audio reaches
-    /// `through`, and its voice was last heard up to `lastVoice`.
+    /// Whether a take released at host time `release` has heard enough: audio reaching `through`, voice last heard at `lastVoice`.
     public func isComplete(release: UInt64, through: UInt64, lastVoice: UInt64) -> Bool {
         let heard = Self.span(from: release, to: through)
         if let settled, through >= release,

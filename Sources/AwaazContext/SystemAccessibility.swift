@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// `AccessibilityReading` over NSWorkspace and AXUIElement, every query with a 0.2 s
-/// messaging timeout so a stalled app cannot block the take.
+// ADR 0006 D44
+/// `AccessibilityReading` over NSWorkspace and AXUIElement, every query with a 0.2 s messaging timeout.
 public struct SystemAccessibility: AccessibilityReading {
     static let messagingTimeout: Float = 0.2
 
@@ -47,10 +47,8 @@ public struct SystemAccessibility: AccessibilityReading {
     static let elementLimit = 20000
     static let textRoles: Set<String> = [kAXStaticTextRole, kAXTextAreaRole, kAXTextFieldRole]
 
-    /// The text of the front window of `pid`, walked depth first in reading order. Texts with the
-    /// same parent, such as the runs of one paragraph split by a link, are joined by a space,
-    /// others by a line break. Never this app's own windows: the system answers that walk inside
-    /// this process, on the calling thread (2026-10-28, the hit test crash).
+    // ADR 0006 D43
+    /// The text of the front window of `pid`, walked depth first in reading order.
     public func windowText(pid: pid_t) -> String {
         guard pid != getpid() else { return "" }
         let app = AXUIElementCreateApplication(pid)

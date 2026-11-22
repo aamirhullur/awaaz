@@ -1,5 +1,4 @@
-/// The general pasteboard as the paster needs it: read everything, replace everything, and
-/// tell whether someone else wrote in between.
+/// The general pasteboard as the paster needs it: read everything, replace everything, and tell whether someone else wrote.
 public protocol PasteboardWriting: Sendable {
     /// The pasteboard's change count, which moves on every write.
     var changeCount: Int { get }

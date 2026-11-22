@@ -395,3 +395,9 @@ The same through the router: the abandoned finish's engine must still hear the c
 Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)
 
 The abandoned finish returns as soon as its cancel begins, while the engine still holds the session it is putting away. The next take waits for the cancel, not the finish: let through on the finish, its start met the open session and failed as Recognition failed.
+
+### D66. Shaped text shows volatile before the writer
+
+Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.previewText)
+
+While the writer has produced nothing yet, the shaped text shows as volatile.

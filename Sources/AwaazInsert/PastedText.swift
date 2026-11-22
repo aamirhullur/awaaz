@@ -2,17 +2,10 @@ import AwaazCore
 
 /// What a paste writes for a take's text.
 public enum PastedText {
-    /// Punctuation that sits against the word before it, so no space goes in front of it.
     static let closing: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}"]
 
-    /// The take's text with one space after it, so the next take or the next typed word starts
-    /// clear of it (2026-10-05). A rewrite replaces a selection exactly,
-    /// and text already ending in whitespace, such as a spoken new line, gets nothing.
-    ///
-    /// `around` fits the text to where it lands, when the field could be read: a space goes in
-    /// front when the caret sits right after a word or closing punctuation, so a take said
-    /// after typing does not run into it, and the space after is left out when a space or
-    /// closing punctuation already follows. With nil the text is spaced as described above.
+    // ADR 0005 D243
+    /// The take's text with one space after it, fitted to the caret surroundings; none for a rewrite or text ending in whitespace.
     public static func of(
         _ text: String, mode: TakeMode, around: CaretSurroundings? = nil
     ) -> String {

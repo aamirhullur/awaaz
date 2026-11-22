@@ -1,17 +1,10 @@
 import Foundation
 
-/// Turns the push-to-talk key's edges into hotkey events, with the lock gesture: a tap is a press
-/// released within `tapLimit`, and a press within `lockWindow` of a tap's release locks the take,
-/// reported as `.lock` instead of `.down`. While locked the next press is reported as `.up` and
-/// its release is swallowed, as is the release of the press that locked. With `toggles` every
-/// press that starts a take locks it, so a tap starts and the next press stops. Escape counts
-/// while the key is held or a take is locked, and ends the lock. Another key while the hotkey's
-/// modifier keys are held means they were the start of some other shortcut, and the take they
-/// started is abandoned. Pure: the app keeps one decoder on the main actor, beside the takes it
-/// locks, and hands it each edge from the tap.
+// ADR 0004 D75
+/// Turns the push-to-talk key's edges into hotkey events, with the lock gesture.
 public struct HotkeyDecoder: Sendable, Equatable {
-    /// Whether a press locks the take on its own, with no hold and no double tap. Changing it
-    /// keeps a locked take locked: its next press still ends it.
+    // ADR 0004 D74
+    /// Whether a press locks the take on its own, with no hold and no double tap.
     public var toggles: Bool
     // ADR 0004 D26
     private enum State: Sendable, Equatable {
@@ -94,8 +87,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
         }
     }
 
-    /// Ends a lock the app ended itself, at its time limit or on a failure, so the next press
-    /// starts a take again. Does nothing when no take is locked.
+    /// Ends a lock the app ended itself, at its time limit or on a failure, so the next press starts a take again.
     public mutating func unlock() {
         switch state {
         case .locked: state = .idle
@@ -104,9 +96,8 @@ public struct HotkeyDecoder: Sendable, Equatable {
         }
     }
 
-    /// The tap that saw the key go down stopped, so its release never comes: a take the press
-    /// holds ends as on a release that is no tap, and a lock it made is kept. Returns what the
-    /// take should hear.
+    // ADR 0004 D73
+    /// The tap that saw the key go down stopped, so its release never comes. Returns what the take should hear.
     public mutating func forgetPress() -> HotkeyEvent? {
         switch state {
         case .holding, .escaped:

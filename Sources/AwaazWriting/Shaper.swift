@@ -1,14 +1,12 @@
 import AwaazCore
 import Foundation
 
-/// The deterministic shaping pass: the spoken inline commands in every mode, then, outside raw
-/// mode, whole-word, case-insensitive replacements and snippet expansion, longest trigger first,
-/// with the punctuation around a trigger kept.
+// ADR 0008 D119
+/// The deterministic shaping pass: spoken inline commands in every mode, then, outside raw mode, replacements and snippet expansion.
 public struct Shaper: Sendable, Equatable {
     private let rules: [Rule]
 
-    /// Creates a shaper. A replacement whose written form is all lowercase follows the spoken
-    /// word's capitalization; any other written form and every snippet are inserted verbatim.
+    /// Creates a shaper; an all lowercase written form follows the spoken word's case, other forms and every snippet go in verbatim.
     public init(replacements: [Replacement], snippets: [Snippet]) {
         let fromReplacements = replacements.compactMap { replacement in
             Rule(
@@ -36,25 +34,23 @@ public struct Shaper: Sendable, Equatable {
             .map(\.element)
     }
 
-    /// Applies the spoken commands, then every rule once, left to right, and returns the shaped
-    /// text. Raw mode gets the commands only: its text is otherwise pasted as heard.
+    // ADR 0008 D118
+    /// Applies the spoken commands, then every rule once, left to right, and returns the shaped text.
     public func shape(_ transcript: String, mode: TakeMode) -> String {
         let commanded = SpokenCommands.apply(transcript)
         return mode == .raw ? commanded : expand(commanded)
     }
 
-    /// `shape(_:mode:)` as a pass over shaped text, so the result keeps where every part of it
-    /// came from: the words a replacement or snippet wrote are one span over the words it
-    /// matched, and the line breaks a spoken command put in are one span over the command.
+    // ADR 0008 D117
+    /// `shape(_:mode:)` as a pass over shaped text, so the result keeps where every part of it came from.
     public func shape(_ text: ShapedText, mode: TakeMode) -> ShapedText {
         let commanded = SpokenCommands.apply(text)
         guard mode != .raw, !rules.isEmpty else { return commanded }
         return commanded.passed(through: expanded(commanded.text).pieces)
     }
 
-    /// The text a take pastes, with where every part of it came from: `transcript` as the engine
-    /// heard it, with the dictionary's words put in by `dictionary` when the take has one, then
-    /// shaped. Its text is what `dictionary.correct` then `shape(_:mode:)` give.
+    // ADR 0008 D116
+    /// The text a take pastes, with where every part of it came from.
     public func shapedWithProvenance(
         _ transcript: String, mode: TakeMode, dictionary: DictionaryMatcher?
     ) -> ShapedText {

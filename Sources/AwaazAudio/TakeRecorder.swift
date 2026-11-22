@@ -1,9 +1,8 @@
 import AVFAudio
 import AudioToolbox
 
+// ADR 0003 D178
 /// Writes a take as AAC 32 kbps mono at 16 kHz, the m4a that History stores and replays.
-///
-/// Built on ExtAudioFile rather than AVAudioFile because only the former exposes the header reservation: the default reserves 24 KB per file, which is three times the audio of a short take.
 public struct TakeRecorder {
     /// Where the m4a is being written.
     public let url: URL

@@ -1,9 +1,7 @@
 import AVFAudio
 
+// ADR 0003 D167
 /// Cuts a stream of buffers into fixed-length buckets and reports the RMS of channel 0 in each.
-/// Buckets are counted in samples, not by arrival, so a level trace advances at the audio's own
-/// pace whatever buffer size the tap delivers; four 20 ms capture buffers complete one 80 ms
-/// bucket.
 public struct LevelBucketer: Sendable {
     /// The length of one bucket in seconds.
     public let duration: Double
@@ -19,8 +17,8 @@ public struct LevelBucketer: Sendable {
         self.duration = duration
     }
 
-    /// Adds one buffer and returns the RMS of every bucket it completed, oldest first. A partial
-    /// bucket carries over to the next buffer; non Float32 data counts as silence.
+    // ADR 0003 D166
+    /// Adds one buffer and returns the RMS of every bucket it completed, oldest first.
     public mutating func add(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let rate = buffer.format.sampleRate
         guard rate > 0 else { return [] }

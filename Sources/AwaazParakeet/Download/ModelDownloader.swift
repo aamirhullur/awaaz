@@ -4,15 +4,8 @@ import Foundation
 import System
 import os
 
-/// Downloads a model archive into the models folder, checks its SHA-256 against the pin and
-/// unpacks it, for a build that does not carry the model (script/build.sh with
-/// AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so
-/// a dropped connection, a quit or a crash resumes from where it stopped with a Range request
-/// rather than from zero. The models folder is in Application Support, never Caches, which
-/// macOS purges when the disk runs low.
-///
-/// A dropped connection is tried again a few times on its own; no connection at all, a server
-/// error or a second damaged archive ends in `failed`, and `start()` tries again.
+// ADR 0002 D151
+/// Downloads a model archive into the models folder, checks its SHA-256 against the pin and unpacks it.
 public actor ModelDownloader {
     /// Where the download is.
     public enum State: Equatable, Sendable {
@@ -53,8 +46,7 @@ public actor ModelDownloader {
     private var watchers: [UUID: AsyncStream<State>.Continuation] = [:]
     private var job: Task<Void, Never>?
 
-    /// A downloader for `archive` from `source` into `folder`; tests pass a configuration whose
-    /// protocol classes answer every request, and no delay before a resume.
+    /// A downloader for archive from source into folder.
     public init(
         archive: ModelArchive, source: URL, folder: URL,
         configuration: URLSessionConfiguration = .default,
@@ -91,8 +83,7 @@ public actor ModelDownloader {
         return stream
     }
 
-    /// Starts the download, unless one is running or the model is ready; after a failure it
-    /// starts again from what the part file holds.
+    /// Starts the download, unless one is running or the model is ready; after a failure it resumes from the part file.
     public func start() {
         guard job == nil else { return }
         if case .ready = state { return }

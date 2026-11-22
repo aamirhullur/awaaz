@@ -26,9 +26,8 @@ public struct ContextCapture: Sendable {
         self.clipboard = clipboard
     }
 
-    /// The frontmost app, its focused window title, the focus, selection, field text and the
-    /// clipboard text if its change count moved past `clipboardSince`. A secure focus yields no
-    /// selection, field text or clipboard: none of them is even read.
+    // ADR 0006 D42
+    /// The frontmost app, its focused window title, the focus, selection, field text and the clipboard text if it moved past `clipboardSince`.
     public func snapshot(clipboardSince: Int?) -> TakeContext {
         let focus = focus()
         let app = reader.frontmostApp()

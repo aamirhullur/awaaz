@@ -6,8 +6,8 @@ public struct Settings: Sendable, Equatable, Codable {
     /// The push-to-talk key.
     public typealias Hotkey = AwaazCore.Hotkey
 
-    /// An app that keeps playing while a take mutes the others, by its main bundle id; its
-    /// helper processes are matched through the app bundle they run from.
+    // ADR 0003 D181
+    /// An app that keeps playing while a take mutes the others, by its main bundle id.
     public struct MuteException: Sendable, Equatable, Hashable, Codable {
         public var bundleID: String
         /// The app's name as it was added, for when it is no longer on this Mac.
@@ -19,8 +19,7 @@ public struct Settings: Sendable, Equatable, Codable {
         }
     }
 
-    /// The call apps the old "Mute, except calls" choice kept playing; that choice becomes
-    /// these exceptions.
+    /// The call apps the old "Mute, except calls" choice kept playing; that choice becomes these exceptions.
     public static let legacyCallApps = [
         MuteException(bundleID: "us.zoom.xos", name: "zoom.us"),
         MuteException(bundleID: "com.microsoft.teams2", name: "Microsoft Teams"),
@@ -51,15 +50,11 @@ public struct Settings: Sendable, Equatable, Codable {
     public var hotkey: Hotkey
     /// Microphone uids in order of preference, for when devices come and go.
     public var microphonePriority: [String]
-    /// Whether the microphone stays open for a few minutes after each take, so the next take
-    /// hears the moment before its key went down and a first word spoken with the press is
-    /// whole. Off by default: an open microphone keeps coreaudiod busy and the indicator on.
-    /// Renamed from `keepsMicrophoneReady` so the old always-open default stored by earlier
-    /// builds does not carry over.
+    // ADR 0003 D180
+    /// Whether the microphone stays open for a few minutes after each take, so the next take hears the moment before its key went down.
     public var keepsMicrophoneReadyAfterTakes: Bool
-    /// Whether other apps' audio is muted while dictating. A video or music on the speakers
-    /// reaches the microphone as loud as a voice and is typed as the take, so it is on by
-    /// default (2026-10-26).
+    // ADR 0003 D179
+    /// Whether other apps' audio is muted while dictating.
     public var mutesOtherAudio: Bool
     /// The apps that keep playing while the others are muted; kept while muting is off.
     public var neverMute: [MuteException]
@@ -75,27 +70,21 @@ public struct Settings: Sendable, Equatable, Codable {
     public var keepTakes: TakeRetention
     /// Whether each take's audio is kept in history alongside its text.
     public var saveAudio: Bool
-    /// Whether Awaaz watches the text it pastes and learns from the person's fixes to it. Off,
-    /// nothing reads a field after a paste.
+    /// Whether Awaaz watches the text it pastes and learns from the person's fixes to it. Off, nothing reads a field after a paste.
     public var learnFromFixes: Bool
-    /// With no text field focused at release, whether a take lands in the text field under the
-    /// pointer in the app in front.
+    /// With no text field focused at release, whether a take lands in the text field under the pointer in the app in front.
     public var landsWherePointed: Bool
-    /// With no text field focused at release, whether a take lands in the box the app's takes
-    /// usually go into, and whether those boxes are learned at all.
+    /// With nothing focused at release, whether a take lands in the box the app's takes usually go into, and whether those boxes are learned.
     public var remembersBoxes: Bool
-    /// When a take finds nowhere to land, whether the next click into a text field drops it
-    /// there.
+    /// When a take finds nowhere to land, whether the next click into a text field drops it there.
     public var carriesToClick: Bool
-    /// Whether a tap of the key starts a take and the next tap ends it, instead of holding it
-    /// for as long as the take lasts. On by default: Awaaz Dev ran it for weeks and it stayed
-    /// (2026-10-27).
+    // ADR 0004 D70
+    /// Whether a tap of the key starts a take and the next tap ends it, instead of holding it for as long as the take lasts.
     public var tapsToToggle: Bool
-    /// Whether a long take is heard whole as it goes (the rolling pass, every 12 s), so the
-    /// wait after a long take is no longer than after a short one.
+    /// Whether a long take is heard whole as it goes (the rolling pass, every 12 s), so its wait is no longer than a short one's.
     public var hearsLongTakesAsYouGo: Bool
-    /// Whether a take reads the names and uncommon words in the front window as it starts, and
-    /// may write them over sound-alike words it heard. Nothing read is kept past the take.
+    // ADR 0006 D45
+    /// Whether a take reads the names and uncommon words in the front window as it starts, and may write them over sound-alike words it heard.
     public var usesScreenWords: Bool
 
     /// Creates settings; every argument defaults to the shipped value.

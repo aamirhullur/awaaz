@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// Posts key strokes as HID system state CGEvents, a key down followed by a key up. A letter
-/// shortcut goes on the key that types its letter in the current layout, read at each post.
+// ADR 0005 D248
+/// Posts key strokes as HID system state CGEvents, a key down followed by a key up.
 public struct SystemKeyEvents: KeyEventPosting {
     public init() {}
 

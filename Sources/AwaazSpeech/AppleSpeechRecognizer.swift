@@ -5,9 +5,8 @@ import Speech
 import Synchronization
 import os
 
-/// Streams `SpeechTranscriber` results from a `SpeechAnalyzer`, with volatile results on and the vocabulary as contextual strings.
-///
-/// The analyzer format is chosen at `start` from `preferredFormat` when one was given; each fed buffer is then converted from its own format, so a capture format that differs from the preference still works.
+// ADR 0002 D172
+/// Streams SpeechTranscriber results from a SpeechAnalyzer, with volatile results on and the vocabulary as contextual strings.
 public actor AppleSpeechRecognizer: SpeechRecognizing {
     // ADR 0002 D100
     private final class Committed: Sendable {
@@ -195,17 +194,15 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
         Log.speech.info("recognition cancelled")
     }
 
-    /// The module a file pass runs: the SpeechTranscriber every live session uses, with or
-    /// without its fast results option, or the older DictationTranscriber, with or without its
-    /// hint for a heavy accent; both for comparing engines on the same audio.
+    // ADR 0002 D171
+    /// The module a file pass runs, for comparing engines on the same audio.
     public enum FilePassEngine: Sendable {
         case transcriber(fastResults: Bool)
         case dictation(atypicalSpeech: Bool)
     }
 
-    /// Transcribes a whole audio file in one pass, for replay and for checking the module without
-    /// a microphone. `vocabulary` goes to the analyzer as contextual strings, as a live take's
-    /// dictionary does.
+    // ADR 0002 D170
+    /// Transcribes a whole audio file in one pass, for replay and for checking the module without a microphone.
     public func transcribe(
         file url: URL, locale: Locale, engine: FilePassEngine = .transcriber(fastResults: true),
         vocabulary: [String] = []

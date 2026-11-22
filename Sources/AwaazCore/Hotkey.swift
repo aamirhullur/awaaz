@@ -1,11 +1,9 @@
-/// The push-to-talk key: modifier keys pressed on their own, like Fn or Right Option, or an
-/// ordinary key held with modifiers, like Command Shift D.
+/// The push-to-talk key: modifier keys pressed on their own, like Fn or Right Option, or an ordinary key held with modifiers.
 public enum Hotkey: Sendable, Hashable {
-    /// Modifier keys alone, all down together. Each key is one side of the keyboard, so Right
-    /// Option leaves Left Option to the app in front.
+    // ADR 0004 D69
+    /// Modifier keys alone, all down together, each one side of the keyboard.
     case modifierKeys(Set<ModifierKey>)
-    /// An ordinary key held with modifiers, either side of each, by its virtual key code and
-    /// the name printed on it when it was recorded.
+    /// An ordinary key held with modifiers, either side of each, by its virtual key code and the name printed on it when it was recorded.
     case keyCombo(keyCode: Int, key: String, modifiers: Set<Modifier>)
 
     /// A modifier key, by the side of the keyboard it sits on.
@@ -74,8 +72,7 @@ public enum Hotkey: Sendable, Hashable {
     /// Right Option: Awaaz Dev's key, and the usual pick on a keyboard with no Fn.
     public static let rightOption = Hotkey.modifierKeys([.rightOption])
 
-    /// Whether the key involves Fn, which macOS acts on by itself unless the Globe key is set to
-    /// Do Nothing.
+    /// Whether the key involves Fn, which macOS acts on by itself unless the Globe key is set to Do Nothing.
     public var usesFn: Bool {
         switch self {
         case .modifierKeys(let keys): keys.contains(.fn)
@@ -83,8 +80,7 @@ public enum Hotkey: Sendable, Hashable {
         }
     }
 
-    /// The keys one by one, as they are printed and in the order macOS prints them: `Fn`,
-    /// `Right Option`, or `Command`, `Shift`, `D`.
+    /// The keys one by one, as they are printed and in the order macOS prints them: `Fn`, `Right Option`, or `Command`, `Shift`, `D`.
     public var parts: [String] {
         switch self {
         case .modifierKeys(let keys): keys.sorted().map(\.name)

@@ -1,5 +1,5 @@
-/// Tells whether the clipboard changed since a mark, without polling: the mark is a change
-/// count taken when a take is armed and compared once when the context is captured.
+// ADR 0006 D41
+/// Tells whether the clipboard changed since a mark, without polling.
 public struct ClipboardWatcher: Sendable {
     private let pasteboard: any PasteboardReading
 

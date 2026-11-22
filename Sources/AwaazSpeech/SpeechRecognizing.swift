@@ -9,15 +9,15 @@ public protocol SpeechRecognizing: Sendable {
     ) async throws -> AsyncThrowingStream<TranscriptUpdate, Error>
     /// Feeds one captured buffer to the session; buffers fed before `start` or after `finish` are dropped.
     func feed(_ buffer: CapturedBuffer) async
-    /// Tells the session the key was let go, while capture still hears the take's tail, so a
-    /// recognizer may begin its last work on what it has; `finish` still follows.
+    // ADR 0002 D175
+    /// Tells the session the key was let go, so a recognizer may begin its last work; `finish` still follows.
     func released() async
     /// Ends the input, waits for the recognizer to flush, and returns the full committed transcript.
     func finish() async throws -> String
     /// Abandons the session without waiting for results.
     func cancel() async
-    /// Whether the last `finish` returned words another engine heard, because this one heard
-    /// none; learning from fixes never learns from them.
+    // ADR 0009 D175
+    /// Whether the last `finish` returned words another engine heard, because this one heard none.
     var lastFinishUsedFallback: Bool { get async }
 }
 

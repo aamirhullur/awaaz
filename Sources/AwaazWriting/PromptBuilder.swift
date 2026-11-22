@@ -1,8 +1,8 @@
 import AwaazCore
 import Foundation
 
-/// Builds the system and user prompts for one write request: the bake-off prompt extended per
-/// profile, swapped for a rewrite task in rewrite mode, plus the vocabulary, context and text.
+// ADR 0008 D113
+/// Builds the system and user prompts for one write request.
 public struct PromptBuilder: Sendable, Equatable {
     /// The system prompt the writer bake-off chose.
     public static let bakeoffSystemPrompt =

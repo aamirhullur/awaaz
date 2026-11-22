@@ -10,8 +10,8 @@ public struct TakeMachine: Sendable, Equatable {
         self.vocabulary = vocabulary
     }
 
-    /// The text to show for the current phase, so the app never pattern matches phases to
-    /// display it. While the writer has produced nothing yet, the shaped text shows as volatile.
+    // ADR 0001 D66
+    /// The text to show for the current phase, so the app never pattern matches phases to display it.
     public var previewText: (committed: String, volatile: String) {
         switch phase {
         case .idle, .armed, .failed:
@@ -29,8 +29,7 @@ public struct TakeMachine: Sendable, Equatable {
         }
     }
 
-    /// Applies `event` and returns the effects to perform, in order. An event that does not
-    /// apply to the current phase changes nothing and returns no effects.
+    /// Applies `event` and returns the effects to perform, in order. An event that does not apply to the current phase changes nothing.
     public mutating func handle(_ event: TakeEvent) -> [TakeEffect] {
         switch (phase, event) {
         case (.idle, .escape):

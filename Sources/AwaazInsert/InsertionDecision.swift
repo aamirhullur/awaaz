@@ -2,7 +2,7 @@
 public enum InsertionDecision: Sendable, Equatable {
     case paste
     case clipboardOnly(reason: String)
-    /// Neither pasted nor copied: the focused field is secure, and a copy of what was said into
-    /// it would sit where every clipboard reader could see it.
+    // ADR 0005 D231
+    /// Neither pasted nor copied: the focused field is secure.
     case refuse(reason: String)
 }

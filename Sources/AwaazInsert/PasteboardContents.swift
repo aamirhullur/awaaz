@@ -8,8 +8,7 @@ public struct PasteboardContents: Sendable, Equatable {
     public static let transientType = "org.nspasteboard.TransientType"
     /// Marks the item as concealed so clipboard managers and history skip it.
     public static let concealedType = "org.nspasteboard.ConcealedType"
-    /// Marks a take awaaz left on the clipboard for the person to paste, so a later paste puts
-    /// it back.
+    /// Marks a take awaaz left on the clipboard for the person to paste, so a later paste puts it back.
     public static let takeType = "com.razah.awaaz.take"
     public var items: [[String: Data]]
 

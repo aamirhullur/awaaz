@@ -89,15 +89,11 @@ public struct AudioLevel: Sendable, Equatable {
         return from + (to - from) * min(max(fraction, 0), 1)
     }
 
-    /// The loudest 100 ms of a take must reach this RMS, in dBFS, for it to hold a voice: below
-    /// it the take was a tap or room noise.
+    /// The loudest 100 ms of a take must reach this RMS, in dBFS, for it to hold a voice: below it the take was a tap or room noise.
     public static let speechFloor: Float = -50
 
-    /// A take whose loudest 100 ms stays under this, in dBFS, was a tap or a whisper, though
-    /// over the speech floor: on 503 real takes of under 4 s (2026-10-12), all 67 under
-    /// -45 dBFS pasted a lone word or two the engine made up, mostly "Yeah.", "Uh" and "you",
-    /// and the quietest spoken sentence reached -43, on the MacBook's microphone; a whispered
-    /// one reached -47. AirPods speech sat over -25.
+    // ADR 0003 D161
+    /// A take whose loudest 100 ms stays under this, in dBFS, was a tap or a whisper, though over the speech floor.
     public static let tapCeiling: Float = -45
 
     /// The RMS of the loudest 100 ms of `samples`, in dBFS.

@@ -1,20 +1,13 @@
 import AwaazCore
 
-/// The spoken inline commands, applied left to right before anything else touches the text:
-/// "new line" (or "newline") becomes a newline, "new paragraph" a blank line, and "scratch that"
-/// removes the sentence before it. Case-insensitive. A command is a whole phrase: it follows the
-/// start of the text or a character that is not a letter or digit, and is followed by the end of
-/// the text, by punctuation the transcriber added (dropped with the command), or by whitespace
-/// then a capital or the end of the text, so "scratch that idea" and "a new line of code" stay
-/// as spoken.
+// ADR 0008 D121
+/// The spoken inline commands, applied left to right before anything else touches the text.
 public enum SpokenCommands {
     /// Applies every command in `text`, left to right, and returns the result.
     public static func apply(_ text: String) -> String {
         String(applied(text).characters)
     }
 
-    /// `text` with every command applied, as a pass over shaped text: what is kept is copied,
-    /// and the line breaks a command puts in are written over the command's words.
     static func apply(_ text: ShapedText) -> ShapedText {
         let output = applied(text.text)
         var pieces = ShapedPieces()
