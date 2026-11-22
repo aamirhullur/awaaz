@@ -605,3 +605,9 @@ the pinned release URL, unless the environment (`AWAAZ_MODEL_URL`, for a test ru
 Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.bundled)
 
 (a build made with AWAAZ_NO_MODELS=1).
+
+### D101. A sanitized pass with failed tests is not kept
+
+Where: `script/verify.py` (script/verify.py result check)
+
+Under a sanitizer, failed tests do not fail the check yet, because tests that wait on real time miss their deadlines in a build 5 to 15 times slower (#53). The pass line names each failed test instead, and the pass is not kept, so the next run runs the target again and names them again rather than reporting nothing to run (2026-11-22: the verify log showed four sanitized passes that hid a failed bundle with no test named).
