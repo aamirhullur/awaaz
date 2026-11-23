@@ -106,7 +106,7 @@ The box the ring is around, in AppKit screen coordinates, so an unchanged box is
 
 Where: `Sources/Awaaz/Take/CarryOutline.swift` (CarryOutline.refresh)
 
-Whether a lookup is still out; a slow app skips refreshes rather than queueing them.
+Whether a lookup is still out; a slow app skips refreshes rather than queueing them. A move while one is out is remembered, and the pointer is looked up once more when it returns, so the ring ends on the box the pointer stopped over.
 
 ### D18. Ring hit test runs off the main thread
 
@@ -1505,3 +1505,9 @@ Where the caret is now does not change the answer: if it has not moved the text 
 Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
 
 selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable. Any failed check touches nothing.
+
+### D252. Carry ring follows pointer events
+
+Where: `Sources/Awaaz/Take/CarryOutline.swift` (CarryOutline.moves)
+
+The ring looks up the box under the pointer when the pointer moves, drags or scrolls, from global and local event monitors, so nothing runs while the pointer is still (it was a 100 ms timer). A window that moves or a page that scrolls itself under a still pointer leaves the ring where it was until the pointer next moves.

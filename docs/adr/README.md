@@ -10,7 +10,7 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0002](0002-recognition.md) | Recognition | 177 |
 | [0003](0003-audio.md) | Audio capture | 182 |
 | [0004](0004-hotkey.md) | Hotkey | 85 |
-| [0005](0005-landing.md) | Landing | 250 |
+| [0005](0005-landing.md) | Landing | 251 |
 | [0006](0006-context.md) | Context and app profiles | 44 |
 | [0007](0007-store.md) | Store | 100 |
 | [0008](0008-writing.md) | Writing | 118 |
