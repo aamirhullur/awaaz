@@ -30,6 +30,33 @@ extension OffscreenUI {
             }
         }
 
+        @Test func theKeyboardMovesTheDayRightAfterAHeaderJump() async throws {
+            try await UIWorld.run { world in
+                let model = world.appState.history
+                let calendar = AppClock.calendar
+                let today = calendar.startOfDay(for: UIWorld.now)
+                let oldest = try #require(calendar.date(byAdding: .day, value: -3, to: today))
+                Offscreen.host(
+                    world.environment(HistoryView(model: model)),
+                    size: .fixed(CGSize(width: 700, height: 320)), appearance: .light
+                ) { host in
+                    let table = Self.table(in: host)
+                    host.window?.makeFirstResponder(table)
+                    model.show(day: oldest, scroll: true)
+                    Self.pump(0.2)
+                    #expect(model.shownDay == oldest)
+                    Self.press(.home, in: host)
+                    Self.pump(0.2)
+                    #expect(model.shownDay == today, "Home takes the header back to today")
+                    model.show(day: today, scroll: true)
+                    Self.pump(0.2)
+                    Self.press(.end, in: host)
+                    Self.pump(0.2)
+                    #expect(model.shownDay != today, "End takes the header to an older day")
+                }
+            }
+        }
+
         @Test func aJumpToATakeKeepsItsDayWhileNewerRowsShowAboveIt() async throws {
             try await UIWorld.run { world in
                 let model = world.appState.history
@@ -54,8 +81,32 @@ extension OffscreenUI {
         }
 
         private static func scrollView(in view: NSView) -> NSScrollView? {
-            if let table = view as? NSTableView { return table.enclosingScrollView }
-            return view.subviews.lazy.compactMap(scrollView(in:)).first
+            table(in: view)?.enclosingScrollView
+        }
+
+        private static func table(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            return view.subviews.lazy.compactMap(table(in:)).first
+        }
+
+        private enum Key {
+            case home, end
+        }
+
+        private static func press(_ key: Key, in view: NSView) {
+            let (function, code): (Int, UInt16) =
+                switch key {
+                case .home: (NSHomeFunctionKey, 115)
+                case .end: (NSEndFunctionKey, 119)
+                }
+            let characters = UnicodeScalar(function).map { String(Character($0)) } ?? ""
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: view.window?.windowNumber ?? 0, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code)
+            if let event { view.window?.sendEvent(event) }
         }
 
         private static func wheel(by points: Int32) -> NSEvent {
