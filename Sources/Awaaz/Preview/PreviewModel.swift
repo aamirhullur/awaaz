@@ -56,6 +56,7 @@ final class PreviewModel {
     @ObservationIgnored private var noticeLeft: Duration?
     @ObservationIgnored private var noticeElapsed: (() -> Duration)?
     // ADR 0013 D74
+    @ObservationIgnored var wordClock: () -> Date = { .now }
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let stopwatch: () -> () -> Duration
 
@@ -83,14 +84,14 @@ final class PreviewModel {
     func setTranscript(committed: String, volatile: String) {
         let motion = Self.motion
         text.show(
-            committed: committed, volatile: volatile, at: .now, firm: motion.firm,
+            committed: committed, volatile: volatile, at: wordClock(), firm: motion.firm,
             arrive: motion.arrive)
         textChanged()
     }
 
     func write(_ written: String, isFinal: Bool) {
         let motion = Self.motion
-        text.write(written, isFinal: isFinal, at: .now, out: motion.out, in: motion.in)
+        text.write(written, isFinal: isFinal, at: wordClock(), out: motion.out, in: motion.in)
         textChanged()
     }
 
@@ -191,7 +192,7 @@ final class PreviewModel {
         case .finalizing, .writing:
             if previous == .armed || previous == .listening {
                 levels.release(at: .now)
-                text.firmAll(at: .now, firm: Self.motion.firm)
+                text.firmAll(at: wordClock(), firm: Self.motion.firm)
             }
             // ADR 0011 D249
             guard isShown || !text.isEmpty else {

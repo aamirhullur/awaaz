@@ -444,11 +444,11 @@ Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.carryStartedAt)
 
 When the take on the card started being carried, for the ring that counts it down; a snapshot sets it ahead of now to hold the ring full.
 
-### D74. Preview holds sleep on an injected clock
+### D74. Preview holds and word motion run on injected time
 
-Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.clock)
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.wordClock, PreviewModel.clock)
 
-What the holds and the armed delay sleep on: real time in the app, a clock a test moves by hand in the coordinator's tests.
+What the holds and the armed delay sleep on, and the time the words' motion starts from: real time in the app, a clock a test moves by hand in the coordinator's tests, and a time long past in the snapshot tests, so every word has settled whenever the render runs and no test waits on real time for the stagger (issue #52). The trace keeps real time: released at a time long past, it scrolls so far that each frame of a motion strip draws several times slower.
 
 ### D75. Tests drive the panel off every screen
 
