@@ -21,7 +21,6 @@ import Testing
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
         "AwaazInsert/FieldWatcher.swift": (1, "inside DispatchQueue.main.async"),
-        "AwaazInsert/SystemKeyEvents.swift": (1, "behind a Thread.isMainThread check"),
     ]
 
     // ADR 0012 D46
