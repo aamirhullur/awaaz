@@ -371,3 +371,15 @@ Installs a launchd agent that runs script/crashes.sh --new every morning at 9: a
 Where: `Sources/AwaazRelaunch/RelaunchWatch.swift` (RelaunchWatch.open)
 
 Opens the bundle through Launch Services, so the app keeps its own grants. It first waits, 5 s at most, for the crashed process to be reaped, then tries `openDelays` times; true once open succeeds.
+
+### D62. Every repeating timer and sleep in a loop reviewed
+
+Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests)
+
+Awaaz is idle-free: nothing wakes on a timer or polls while nothing happens. A repeating timer or a sleep inside a loop fails this test until it is made event driven or reviewed and listed with why. The open workaround issues it names leave the list when they are fixed. A one-shot sleep, a deadline, is not scanned.
+
+### D63. Sleeps found inside loops by their braces
+
+Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
+
+Reads the code with comments and strings blanked, and keeps a stack of open braces, each marked a loop when the text before it holds `while`, `repeat` or `for` (not the `for:` label): a sleep counts when any open brace is a loop. A brace inside parentheses, a closure in a loop's condition, keeps the header. The lexer leaves an interpolation's closing parenthesis in the code, so the depth never goes below zero, and the condition after a `repeat` block ends with its line.

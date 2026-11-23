@@ -31,6 +31,16 @@ nonisolated enum SourceScan {
         return found
     }
 
+    static func files() -> [String] {
+        let root = sources.path(percentEncoded: false)
+        guard
+            let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
+        else { return [] }
+        return files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map {
+            String(String($0.path(percentEncoded: false).dropFirst(root.count)).trimmingPrefix("/"))
+        }
+    }
+
     static func text(of file: String) throws -> String {
         try String(contentsOf: sources.appending(path: file), encoding: .utf8)
     }
