@@ -40,7 +40,7 @@ final class AudioPlayback {
 
     private func play(take id: UUID, audio: () throws -> Data) throws {
         stop()
-        var made: (any Player)?
+        weak var made: (any Player)?
         let player = try makePlayer(try audio()) { [weak self] in
             guard let self, let made, made === self.player else { return }
             finished()
@@ -78,7 +78,13 @@ final class AudioPlayback {
     private func resume() {
         guard let player else { return }
         player.play()
-        isPlaying = true
+        isPlaying = player.isPlaying
+    }
+
+    func reconcile() {
+        guard isPlaying, let player, !player.isPlaying else { return }
+        position = player.currentTime
+        isPlaying = false
     }
 
     private func finished() {
