@@ -51,6 +51,8 @@ extension OffscreenUI {
                 base = 0
                 finished()
             }
+
+            func cutOff() { pause() }
         }
 
         final class Players {
@@ -158,6 +160,27 @@ extension OffscreenUI {
                     Self.changed($0, $1) > 0
                 }
                 #expect(moved.count >= images.count / 2, "moved in \(moved.count) frames")
+            }
+        }
+
+        @Test func aCutOffTakeStopsTheTimeline() async throws {
+            try await UIWorld.run { world in
+                let (playback, players) = Self.playback()
+                let take = try #require(world.take(6)).id
+                try playback.toggle(take: take) { Data() }
+                let player = try #require(players.made.first)
+                let frames = Offscreen.frames(
+                    of: try Self.detail(world, playback: playback), size: .width(620),
+                    appearance: .dark, change: { player.cutOff() },
+                    every: .milliseconds(50), for: .milliseconds(400))
+
+                #expect(frames.count >= 5, "captured \(frames.count) frames")
+                #expect(!playback.isPlaying, "still playing after the player stopped")
+                #expect(playback.takeID == take)
+                let ticks = try Self.schedules(Self.detail(world, playback: playback)).map {
+                    Self.ticks($0)
+                }
+                #expect(ticks == [0, 0], "cut off")
             }
         }
     }
