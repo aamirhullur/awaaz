@@ -154,4 +154,35 @@ import Testing
             """
         #expect(Self.sleepsInLoops(text) == 3)
     }
+
+    @Test func aTimerCountsInEveryForm() {
+        let text = """
+            let a = Timer(timeInterval: 1, repeats: true) { _ in tick() }
+            let b = Timer.init(timeInterval: 1, repeats: true) { _ in tick() }
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in tick() }
+            let c = DispatchSource.makeTimerSource(queue: queue)
+            let d = Timer.publish(every: 1, on: .main, in: .common)
+            let timerCount = timers.count
+            let e = MyTimer(seconds: 1)
+            """
+        let found = text.components(separatedBy: "\n").filter { $0.contains(Self.timer) }
+        #expect(found.count == 5)
+    }
+
+    @Test func aSleepInALoopsConditionCounts() {
+        let text = """
+            func a() async {
+                try? await Task.sleep(for: .seconds(1))
+                while (try? await Task.sleep(for: .seconds(1))) != nil {
+                    tick()
+                }
+                repeat {
+                    tick()
+                } while (try? await clock.sleep(for: wait)) != nil
+                if (try? await Task.sleep(for: .seconds(1))) != nil { tick() }
+                while busy, items.contains(where: { $0 > 1 }) { tick() }
+            }
+            """
+        #expect(Self.sleepsInLoops(text) == 2)
+    }
 }
