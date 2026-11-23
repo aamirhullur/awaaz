@@ -996,11 +996,11 @@ Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.export)
 
 Exports the take the context menu opened on, or the whole selection when it is part of it. Export left the toolbar on 2026-09-24: a per take export beside Copy and Replay read as a share button; everything at once is on the Privacy page.
 
-### D166. Only the person's scroll lets the list lead the day
+### D166. Only a scroll after the header's jump lets the list lead the day
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling), `Sources/Awaaz/Window/ListLiveScroll.swift` (ListLiveScroll)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling), `Sources/Awaaz/History/DayTracker.swift` (DayTracker), `Sources/Awaaz/Window/ListScrollWatch.swift` (ListScrollWatch), `Sources/Awaaz/Window/NextWake.swift` (NextWake)
 
-After the header scrolls the list to a day or a take, the rows it brings into view do not move the shown day; the list leads again at the person's next scroll. A centred take can sit under a newer day's rows, so the rows on screen are not the header's day. The person's scroll is told by the scroll view's live scroll notification, which a wheel tick, a trackpad gesture and a scroller drag post and a scroll the code asks for never does. SwiftUI's scroll phase was tried first and stays idle for a List on macOS (measured 2026-11-22 offscreen). It replaced a fixed 0.8 s mute, which dropped a scroll the person made inside it.
+After the header scrolls the list to a day or a take, the rows it brings into view do not move the shown day; the list leads again at the next scroll that is not the jump's own. A centred take can sit under a newer day's rows, so the rows on screen are not the header's day. Any move of the list's clip view counts, so a wheel, a trackpad, the scroller, Home and End, Page Up and Page Down, and a selection the arrow keys move off screen all lead. SwiftUI applies the jump in its next update, not inside the scrollTo call, and measured offscreen on 2026-11-22 always before the main run loop next sleeps, so the jump has settled when the run loop next wakes; a move before that is the jump's. SwiftUI's scroll phase was tried first and stays idle for a List on macOS, and the live scroll notification misses the keyboard (measured 2026-11-22 offscreen). It replaced a fixed 0.8 s mute, which dropped a scroll the person made inside it.
 
 ### D167. Take line action keeps link colour
 

@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 // ADR 0011 D166
-struct ListLiveScroll: NSViewRepresentable {
+struct ListScrollWatch: NSViewRepresentable {
     let scrolled: () -> Void
 
     func makeNSView(context: Context) -> ListTableProbe {
         let watcher = context.coordinator
         let probe = ListTableProbe()
-        probe.found = { table in watcher.watch(table.enclosingScrollView) }
+        probe.found = { table in watcher.watch(table.enclosingScrollView?.contentView) }
         return probe
     }
 
@@ -23,22 +23,31 @@ struct ListLiveScroll: NSViewRepresentable {
 
     final class Watcher {
         var scrolled: () -> Void
-        private weak var watched: NSScrollView?
+        private weak var watched: NSClipView?
+        private var origin = CGPoint.zero
         private var observer: (any NSObjectProtocol)?
 
         init(scrolled: @escaping () -> Void) {
             self.scrolled = scrolled
         }
 
-        func watch(_ scroll: NSScrollView?) {
-            guard let scroll, scroll !== watched else { return }
+        func watch(_ clip: NSClipView?) {
+            guard let clip, clip !== watched else { return }
             if let observer { NotificationCenter.default.removeObserver(observer) }
-            watched = scroll
+            watched = clip
+            origin = clip.bounds.origin
+            clip.postsBoundsChangedNotifications = true
             observer = NotificationCenter.default.addObserver(
-                forName: NSScrollView.didLiveScrollNotification, object: scroll, queue: .main
+                forName: NSView.boundsDidChangeNotification, object: clip, queue: nil
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scrolled() }
+                MainActor.assumeIsolated { self?.moved() }
             }
+        }
+
+        private func moved() {
+            guard let clip = watched, clip.bounds.origin != origin else { return }
+            origin = clip.bounds.origin
+            scrolled()
         }
 
         isolated deinit {

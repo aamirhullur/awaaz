@@ -1,13 +1,22 @@
 struct DayTracker {
-    private var visibleRows: Set<HistoryRow.ID> = []
-    private var listLeads = true
-
-    mutating func headerScrolled() {
-        listLeads = false
+    private enum Lead {
+        case list, jump, header
     }
 
-    mutating func personScrolled(in rows: [HistoryRow]) -> HistoryRow? {
-        listLeads = true
+    private var visibleRows: Set<HistoryRow.ID> = []
+    private var lead = Lead.list
+
+    mutating func headerScrolled() {
+        lead = .jump
+    }
+
+    mutating func jumpSettled() {
+        if lead == .jump { lead = .header }
+    }
+
+    mutating func listScrolled(in rows: [HistoryRow]) -> HistoryRow? {
+        guard lead == .header else { return nil }
+        lead = .list
         return top(in: rows)
     }
 
@@ -23,7 +32,7 @@ struct DayTracker {
     }
 
     private func top(in rows: [HistoryRow]) -> HistoryRow? {
-        guard listLeads else { return nil }
+        guard lead == .list else { return nil }
         return rows.first { visibleRows.contains($0.id) }
     }
 }
