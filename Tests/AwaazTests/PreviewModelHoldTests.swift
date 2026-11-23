@@ -28,6 +28,18 @@ import Testing
         #expect(preview.phase == .idle)
     }
 
+    @Test func aNoticeHoldWakesOnceWhileThePointerIsAway() async {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let preview = PreviewModel(clock: clock)
+        let notice = PreviewNotice.removed
+        preview.phase = .notice(notice)
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: notice.hold)
+        #expect(preview.phase == .idle)
+        #expect(clock.woken == 1)
+    }
+
     // ADR 0011 D341
     @Test func aMissGoesBackToCarrying() async throws {
         let clock = TestClock()
