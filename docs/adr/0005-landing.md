@@ -1008,11 +1008,11 @@ Where: `Tests/AwaazInsertTests/CarryKeysTests.swift` (CarryKeysTests.thePasteKey
 
 On Dvorak, Paste is Command with the key that types V, 47, and Command with 9 is Command K; Dvorak - QWERTY Command keeps Paste on 9.
 
-### D168. Live input clock reads uptime
+### D168. Input clock moves only when the test moves it
 
 Where: `Tests/AwaazInsertTests/FakeField.swift` (FakeInputClock)
 
-A clock the test moves, with the time of the last key or mouse down and a key down counter. A live clock reads the uptime clock instead.
+A clock the test moves, with the time of the last key or mouse down and a key down counter. The watcher's read-back deadline is on it too, so a test advances past the half second instead of sleeping it.
 
 ### D169. Smart space shifts paste end by one
 
