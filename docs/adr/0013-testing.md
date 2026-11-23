@@ -1306,7 +1306,7 @@ Monday 29 September 2025, midnight UTC: the start of a week.
 
 Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock)
 
-A clock that moves only when a test moves it, for the coordinator's deadlines, the pill's holds and the microphone's release tail: a sleep on it waits until `advance` or `run` reaches its deadline, so a test never waits on real time for a hold to pass, and a deadline never fires because a loaded machine (or a sanitizer) ran the real work slowly. Written here rather than taken from swift-clocks: its TestClock finds new sleepers by yielding a fixed number of times, where `run` here waits for a due sleeper on real time, which holds up under a 15 times slower sanitizer run, and it brings two more packages for one small type.
+A clock that moves only when a test moves it, for the coordinator's deadlines, the pill's holds and the microphone's release tail: a sleep on it waits until `advance` or `run` reaches its deadline, so a test never waits on real time for a hold to pass, and a deadline never fires because a loaded machine (or a sanitizer) ran the real work slowly. Written here rather than taken from swift-clocks: its TestClock finds new sleepers only by yielding a fixed number of times, where `run` here waits for a due sleeper on real time, which holds up under a 15 times slower sanitizer run, and it brings two more packages for one small type. `advance` here yields a fixed number of times too (D219), for the same missing API.
 
 ### D218. Cancel before register sets flag first
 
@@ -1318,7 +1318,7 @@ A cancel that came first found no sleeper to end, and it sets the flag before it
 
 Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:))
 
-Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is woken too.
+Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is woken too. It lets them run by yielding a fixed 20 times, because Swift Concurrency has no public way to learn that every task a wake resumed has suspended again or finished: the executor is opaque, and the only hooks into it (`swift_task_enqueueGlobal_hook`) are private runtime API that changes scheduling for the whole test process. A test that asserts after a wake should use `run(until:)`, which waits on its condition rather than on the yields (issue #48, closed for this reason).
 
 ### D220. TestClock.run never jumps during real work
 
