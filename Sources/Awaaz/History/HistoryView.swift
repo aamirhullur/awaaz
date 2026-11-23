@@ -63,7 +63,7 @@ struct HistoryView: View {
             .scrollContentBackground(.hidden)
             .contentMargins(.vertical, Brand.Spacing.sm, for: .scrollContent)
             .background { ListSelectionHighlightOff() }
-            .background { ListLiveScroll(scrolled: personScrolled) }
+            .background { ListScrollWatch(scrolled: listScrolled) }
             .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
             .accessibilityIdentifier("takes.list")
             .focused($listFocused)
@@ -194,8 +194,8 @@ struct HistoryView: View {
         if let top { model.show(day: top.startedAt, scroll: false) }
     }
 
-    private func personScrolled() {
-        if let top = scrolling.days.personScrolled(in: model.filteredRows) {
+    private func listScrolled() {
+        if let top = scrolling.days.listScrolled(in: model.filteredRows) {
             model.show(day: top.startedAt, scroll: false)
         }
     }
@@ -203,6 +203,7 @@ struct HistoryView: View {
     private func scroll(_ proxy: ScrollViewProxy, to request: HistoryScrollRequest?) {
         guard let request else { return }
         scrolling.days.headerScrolled()
+        NextWake.perform { [scrolling] in scrolling.days.jumpSettled() }
         // ADR 0011 D161
         var still = Transaction()
         still.disablesAnimations = true
