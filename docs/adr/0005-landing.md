@@ -1492,7 +1492,7 @@ the pasteboard holds the text for the duration of a Cmd+V and gets its previous 
 
 Where: `Sources/AwaazInsert/SystemKeyEvents.swift` (SystemKeyEvents)
 
-A letter shortcut goes on the key that types its letter in the current layout, read at each post.
+A letter shortcut goes on the key that types its letter in the current layout, read at each post. The input source state is read on the main thread only, so posting is main actor in the type: the compiler, not a run time check, keeps every post where the layout can be read.
 
 ### D249. Same end offset proves text unchanged
 

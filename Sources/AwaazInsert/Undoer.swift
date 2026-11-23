@@ -24,7 +24,7 @@ public struct Undoer: Sendable {
     }
 
     /// Undoes the paste `receipt` records; nil is nothing to undo.
-    public func undo(_ receipt: Receipt?) -> UndoOutcome {
+    @MainActor public func undo(_ receipt: Receipt?) -> UndoOutcome {
         guard let receipt else { return .nothingToUndo }
         let interval = Log.takes.beginInterval("undo")
         defer { Log.takes.endInterval("undo", interval) }
