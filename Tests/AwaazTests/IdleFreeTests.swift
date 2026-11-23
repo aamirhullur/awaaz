@@ -193,4 +193,16 @@ import Testing
             """
         #expect(Self.sleepsInLoops(text) == 3)
     }
+
+    @Test func aSleepEvaluatedOnceBesideALoopDoesNotCount() {
+        let text = """
+            func a() async {
+                repeat { tick() } while busy; try? await Task.sleep(for: .seconds(1))
+                for item in await loaded(after: Task.sleep(for: wait)) { tick() }
+                for item in items where (try? await Task.sleep(for: wait)) != nil { tick() }
+                repeat { tick() } while (try? await clock.sleep(for: wait)) != nil; tick()
+            }
+            """
+        #expect(Self.sleepsInLoops(text) == 2)
+    }
 }
