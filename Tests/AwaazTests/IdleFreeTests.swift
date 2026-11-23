@@ -65,6 +65,13 @@ import Testing
         pattern(#"(^|[^\w.])(while|repeat|for\b(?!\s*:))\b"#)
     }
     static var repeatLoop: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])repeat\b"#) }
+    static var whereClause: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])where\b"#) }
+
+    static func condition(_ keyword: Regex<AnyRegexOutput>.Match, of header: String) -> Substring {
+        let rest = header[keyword.range.upperBound...]
+        guard header[keyword.range].hasSuffix("for") else { return rest }
+        return rest.firstMatch(of: whereClause).map { rest[$0.range.upperBound...] } ?? ""
+    }
 
     // ADR 0012 D63
     static func sleepsInLoops(_ text: String) -> Int {
@@ -90,7 +97,7 @@ import Testing
                     let text = String(decoding: header, as: UTF8.self)
                     let keyword = text.matches(of: loop).last
                     if parens == 0, let keyword, !loops.contains(where: \.isLoop) {
-                        found += text[keyword.range.upperBound...].matches(of: sleep).count
+                        found += Self.condition(keyword, of: text).matches(of: sleep).count
                     }
                     loops.append((keyword != nil, text.contains(repeatLoop), parens))
                     if parens == 0 { header = [] }
@@ -98,6 +105,9 @@ import Testing
                     let open = loops.popLast()
                     if (open?.parens ?? 0) == 0 { header = [] }
                     afterRepeat = open?.isRepeat ?? false
+                case UInt8(ascii: ";") where parens == 0:
+                    header = []
+                    afterRepeat = false
                 default:
                     if byte == UInt8(ascii: "(") { parens += 1 }
                     if byte == UInt8(ascii: ")") { parens = max(0, parens - 1) }
