@@ -2123,3 +2123,9 @@ The journal draws its own selection: its table's highlight is off, turned off on
 Where: `Tests/AwaazUITests/TakesBenchmark.swift` (todayOpens)
 
 Opening Today on a short day and on a long one: the list builds the rows in view only, so the long day should cost little more than its trace's extra bursts.
+
+### D355. Playback redraws per frame only while playing
+
+Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView.audioBar), `Sources/Awaaz/History/AudioPlayback.swift` (AudioPlayback.elapsed)
+
+The playhead and the time read the player's position when they are drawn, inside a `TimelineView(.animation(paused:))` that is paused unless a take plays, so nothing reads or wakes while playback is paused, stopped or never started. The end of a take comes from AVAudioPlayer's delegate, which rewinds the playhead to the start. The delegate is not called when the player stops for an interruption; the button then still shows Pause, and the next press plays again from where it stopped.

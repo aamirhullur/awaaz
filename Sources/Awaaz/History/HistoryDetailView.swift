@@ -184,10 +184,13 @@ struct HistoryDetailView: View {
             .accessibilityLabel(isPlaying ? "Pause" : "Play take from \(row.time)")
             .accessibilityIdentifier("takes.play")
             .keyboardShortcut(.space, modifiers: [])
-            TakeWaveform(
-                levels: row.levels, progress: isLoaded ? playback.progress : nil,
-                seek: { playback.seek(to: $0) }
-            )
+            // ADR 0011 D355
+            TimelineView(.animation(paused: !isPlaying)) { _ in
+                TakeWaveform(
+                    levels: row.levels, progress: isLoaded ? playback.progress : nil,
+                    seek: { playback.seek(to: $0) }
+                )
+            }
             .opacity(row.hasAudio ? 1 : Brand.Control.disabledOpacity)
             if let playbackError {
                 Text(playbackError)
@@ -195,9 +198,11 @@ struct HistoryDetailView: View {
                     .foregroundStyle(Brand.Color.danger)
                     .lineLimit(1)
             }
-            Text("\(clock(isLoaded ? playback.elapsed : 0)) / \(clock(total))")
-                .font(.system(size: Brand.Window.audioTimeSize, design: .monospaced))
-                .foregroundStyle(Brand.Color.textTertiary)
+            TimelineView(.animation(paused: !isPlaying)) { _ in
+                Text("\(clock(isLoaded ? playback.elapsed : 0)) / \(clock(total))")
+                    .font(.system(size: Brand.Window.audioTimeSize, design: .monospaced))
+                    .foregroundStyle(Brand.Color.textTertiary)
+            }
         }
     }
 
