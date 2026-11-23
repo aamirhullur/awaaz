@@ -57,6 +57,26 @@ extension OffscreenUI {
             }
         }
 
+        @Test func aResizeKeepsTheHeadersDay() async throws {
+            try await UIWorld.run { world in
+                let model = world.appState.history
+                let calendar = AppClock.calendar
+                let today = calendar.startOfDay(for: UIWorld.now)
+                let oldest = try #require(calendar.date(byAdding: .day, value: -3, to: today))
+                Offscreen.host(
+                    world.environment(HistoryView(model: model)),
+                    size: .fixed(CGSize(width: 700, height: 520)), appearance: .light
+                ) { host in
+                    model.show(day: oldest, scroll: true)
+                    Self.pump(0.2)
+                    #expect(model.shownDay == oldest)
+                    host.window?.setContentSize(CGSize(width: 700, height: 680))
+                    Self.pump(0.2)
+                    #expect(model.shownDay == oldest, "a taller window keeps the header's day")
+                }
+            }
+        }
+
         @Test func aJumpToATakeKeepsItsDayWhileNewerRowsShowAboveIt() async throws {
             try await UIWorld.run { world in
                 let model = world.appState.history
