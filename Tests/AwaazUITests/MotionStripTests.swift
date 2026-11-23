@@ -11,12 +11,12 @@ extension OffscreenUI {
         @Test func writingToCopied() async throws {
             try await UIWorld.run { _ in
                 let model = PreviewModel()
+                model.wordClock = { .distantPast }
                 model.autoHides = false
                 model.phase = .listening
                 model.setTranscript(committed: "Look at the done button", volatile: "")
                 model.phase = .writing
                 model.isPresented = true
-                try await Task.sleep(for: .seconds(2))
                 let pill = PreviewView(model: model).padding(24)
                 let size = Offscreen.Size.width(Brand.Panel.cardWidth + 48)
                 let frames = Offscreen.frames(
