@@ -928,7 +928,7 @@ The day's midnight, which is also the header's scroll id.
 
 Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.scrolling)
 
-The rows on screen and when the list leads the shown day again: written on every row that scrolls in or out, and read by nothing drawn, so not state the page redraws for.
+The rows on screen and whether the list leads the shown day: written on every row that scrolls in or out, and read by nothing drawn, so not state the page redraws for.
 
 ### D155. Takes list takes focus when page opens
 
@@ -996,11 +996,11 @@ Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.export)
 
 Exports the take the context menu opened on, or the whole selection when it is part of it. Export left the toolbar on 2026-09-24: a per take export beside Copy and Replay read as a share button; everything at once is on the Privacy page.
 
-### D166. Header scroll mutes the list's day tracking
+### D166. Only the person's scroll lets the list lead the day
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling.listLeadsAfter)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling), `Sources/Awaaz/Window/ListLiveScroll.swift` (ListLiveScroll)
 
-Until when the list's own scrolling does not move the shown day, after the header scrolled the list.
+After the header scrolls the list to a day or a take, the rows it brings into view do not move the shown day; the list leads again at the person's next scroll. A centred take can sit under a newer day's rows, so the rows on screen are not the header's day. The person's scroll is told by the scroll view's live scroll notification, which a wheel tick, a trackpad gesture and a scroller drag post and a scroll the code asks for never does. SwiftUI's scroll phase was tried first and stays idle for a List on macOS (measured 2026-11-22 offscreen). It replaced a fixed 0.8 s mute, which dropped a scroll the person made inside it.
 
 ### D167. Take line action keeps link colour
 
@@ -1904,7 +1904,7 @@ Turns off the table's own selection highlight for a List, so its rows draw their
 
 ### D318. Covered table search runs until found
 
-Where: `Sources/Awaaz/Window/ListSelectionHighlightOff.swift` (ListSelectionHighlightOff.Probe)
+Where: `Sources/Awaaz/Window/ListTableProbe.swift` (ListTableProbe.find)
 
 Behind a List: no table above, so the one lying over this view, looked for until it is found and again only if it leaves the window.
 
