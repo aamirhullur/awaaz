@@ -1,4 +1,3 @@
-import AVFAudio
 import Foundation
 import Observation
 
@@ -9,10 +8,17 @@ final class AudioPlayback {
     private(set) var isPlaying = false
     private(set) var elapsed: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
-    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var player: (any Player)?
+    @ObservationIgnored private let makePlayer: Factory
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
     private static let tick: Duration = .milliseconds(100)
+
+    typealias Factory = (_ audio: Data, _ finished: @escaping () -> Void) throws -> any Player
+
+    init(makePlayer: @escaping Factory = { try SystemPlayer(data: $0, finished: $1) }) {
+        self.makePlayer = makePlayer
+    }
 
     var progress: Double {
         duration > 0 ? elapsed / duration : 0
@@ -32,8 +38,7 @@ final class AudioPlayback {
 
     private func play(take id: UUID, audio: () throws -> Data) throws {
         stop()
-        let player = try AVAudioPlayer(data: try audio())
-        player.prepareToPlay()
+        let player = try makePlayer(try audio()) {}
         self.player = player
         takeID = id
         duration = player.duration
