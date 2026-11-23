@@ -57,7 +57,8 @@ import Testing
 
     static var timer: Regex<AnyRegexOutput> {
         pattern(
-            #"\bTimer\(|scheduledTimer|CFRunLoopTimerCreate|makeTimerSource|Timer\.publish"#)
+            #"\bTimer(\.init)?\(|scheduledTimer|CFRunLoopTimerCreate|makeTimerSource|Timer\.publish"#
+        )
     }
     static var sleep: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])u?sleep\(|\.sleep\("#) }
     static var loop: Regex<AnyRegexOutput> {
@@ -81,13 +82,17 @@ import Testing
                         line.utf8.distance(from: line.startIndex, to: $0.range.upperBound) - 1
                     } : [])
             for (offset, byte) in line.utf8.enumerated() {
-                if starts.contains(offset), loops.contains(where: \.isLoop) {
+                if starts.contains(offset), afterRepeat || loops.contains(where: \.isLoop) {
                     found += 1
                 }
                 switch byte {
                 case UInt8(ascii: "{"):
                     let text = String(decoding: header, as: UTF8.self)
-                    loops.append((text.contains(loop), text.contains(repeatLoop), parens))
+                    let keyword = text.matches(of: loop).last
+                    if parens == 0, let keyword, !loops.contains(where: \.isLoop) {
+                        found += text[keyword.range.upperBound...].matches(of: sleep).count
+                    }
+                    loops.append((keyword != nil, text.contains(repeatLoop), parens))
                     if parens == 0 { header = [] }
                 case UInt8(ascii: "}"):
                     let open = loops.popLast()
@@ -181,8 +186,11 @@ import Testing
                 } while (try? await clock.sleep(for: wait)) != nil
                 if (try? await Task.sleep(for: .seconds(1))) != nil { tick() }
                 while busy, items.contains(where: { $0 > 1 }) { tick() }
+                for item in items {
+                    while (try? await Task.sleep(for: .seconds(1))) != nil { tick() }
+                }
             }
             """
-        #expect(Self.sleepsInLoops(text) == 2)
+        #expect(Self.sleepsInLoops(text) == 3)
     }
 }
