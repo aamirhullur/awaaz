@@ -63,6 +63,7 @@ struct HistoryView: View {
             .scrollContentBackground(.hidden)
             .contentMargins(.vertical, Brand.Spacing.sm, for: .scrollContent)
             .background { ListSelectionHighlightOff() }
+            .background { ListLiveScroll(scrolled: personScrolled) }
             .environment(\.defaultMinListRowHeight, Brand.Journal.quietHeight)
             .accessibilityIdentifier("takes.list")
             .focused($listFocused)
@@ -162,10 +163,8 @@ struct HistoryView: View {
         Button("Copy") { copy(row.finalText, of: row.id) }
         Button("Copy Raw Transcript") { copy(row.rawText, of: row.id) }
         if row.didNotLand {
-            Button("Paste Again") {
-                Task { await model.pasteAgain(row.id) }
-            }
-            .disabled(model.pastingAgain != nil)
+            Button("Paste Again") { model.startPasteAgain(row.id) }
+                .disabled(model.pastingAgain != nil)
         }
         Button("Export...") { export(row) }
         Button("Open \(model.profile(for: row).name) Profile in Apps") {
@@ -191,20 +190,19 @@ struct HistoryView: View {
     }
 
     private func rowVisibility(_ id: HistoryRow.ID, isVisible: Bool) {
-        if isVisible {
-            scrolling.visibleRows.insert(id)
-        } else {
-            scrolling.visibleRows.remove(id)
+        let top = scrolling.days.row(id, isVisible: isVisible, in: model.filteredRows)
+        if let top { model.show(day: top.startedAt, scroll: false) }
+    }
+
+    private func personScrolled() {
+        if let top = scrolling.days.personScrolled(in: model.filteredRows) {
+            model.show(day: top.startedAt, scroll: false)
         }
-        guard Date.now > scrolling.listLeadsAfter,
-            let top = model.filteredRows.first(where: { scrolling.visibleRows.contains($0.id) })
-        else { return }
-        model.show(day: top.startedAt, scroll: false)
     }
 
     private func scroll(_ proxy: ScrollViewProxy, to request: HistoryScrollRequest?) {
         guard let request else { return }
-        scrolling.listLeadsAfter = .now.addingTimeInterval(Self.scrollSettle)
+        scrolling.days.headerScrolled()
         // ADR 0011 D161
         var still = Transaction()
         still.disablesAnimations = true
@@ -284,12 +282,9 @@ struct HistoryView: View {
             confirmTitle: "Delete", identifier: "takes.delete.sheet")
     }
 
-    private static let scrollSettle: TimeInterval = 0.8
-
+    // ADR 0011 D166
     private final class Scrolling {
-        var visibleRows: Set<HistoryRow.ID> = []
-        // ADR 0011 D166
-        var listLeadsAfter = Date.distantPast
+        var days = DayTracker()
     }
 }
 
