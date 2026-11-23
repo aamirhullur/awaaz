@@ -40,18 +40,31 @@ final class PreviewModel {
     var carryDoneFrame = CGRect.null
     // ADR 0011 D241
     var standsAside = false
-    @ObservationIgnored var isPointerOnCard: () -> Bool = { false }
+    // ADR 0011 D355
+    @ObservationIgnored var isPointerOnCard = false {
+        didSet {
+            guard isPointerOnCard != oldValue else { return }
+            if isPointerOnCard { pauseNoticeHold() } else { runNoticeHold() }
+        }
+    }
     // ADR 0011 D242
     @ObservationIgnored var announce: @MainActor (String) -> Void = {
         PreviewModel.postAnnouncement($0)
     }
     @ObservationIgnored private var delayedShow: Task<Void, Never>?
     @ObservationIgnored private var hold: Task<Void, Never>?
+    @ObservationIgnored private var noticeLeft: Duration?
+    @ObservationIgnored private var noticeElapsed: (() -> Duration)?
     // ADR 0013 D74
     @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let stopwatch: () -> () -> Duration
 
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    init(clock: some Clock<Duration> = ContinuousClock()) {
         self.clock = clock
+        stopwatch = {
+            let start = clock.now
+            return { start.duration(to: clock.now) }
+        }
     }
 
     var caption: String {
@@ -114,8 +127,6 @@ final class PreviewModel {
         card.contains(pointer) && !done.contains(pointer)
     }
 
-    static let noticeTick: Duration = .milliseconds(100)
-
     // ADR 0011 D246
     func push(_ heights: [Double]) {
         levels.push(heights, at: .now)
@@ -142,6 +153,8 @@ final class PreviewModel {
         guard phase != previous || phase.hold != nil else { return }
         hold?.cancel()
         hold = nil
+        noticeLeft = nil
+        noticeElapsed = nil
         if phase != .idle {
             shownPhase = phase
         }
@@ -190,15 +203,8 @@ final class PreviewModel {
         case .notice(let notice):
             show()
             if autoHides {
-                hold = Task {
-                    var left = notice.hold
-                    while left > .zero {
-                        try? await clock.sleep(for: Self.noticeTick)
-                        guard !Task.isCancelled else { return }
-                        if !isPointerOnCard() { left -= Self.noticeTick }
-                    }
-                    phase = .idle
-                }
+                noticeLeft = notice.hold
+                runNoticeHold()
             }
         case .inserted, .landed, .carrying, .carryMissed, .leftOnClipboard, .clipboardFallback,
             .nothingHeard, .undone, .copied, .error:
@@ -219,6 +225,24 @@ final class PreviewModel {
         if let announcement = phase.announcement {
             announce(announcement)
         }
+    }
+
+    private func runNoticeHold() {
+        guard let left = noticeLeft, noticeElapsed == nil, !isPointerOnCard else { return }
+        noticeElapsed = stopwatch()
+        hold = Task {
+            try? await clock.sleep(for: left)
+            guard !Task.isCancelled else { return }
+            phase = .idle
+        }
+    }
+
+    private func pauseNoticeHold() {
+        guard let left = noticeLeft, let noticeElapsed else { return }
+        hold?.cancel()
+        hold = nil
+        self.noticeElapsed = nil
+        noticeLeft = max(.zero, left - noticeElapsed())
     }
 
     // ADR 0011 D250
