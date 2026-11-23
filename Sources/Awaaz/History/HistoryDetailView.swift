@@ -185,11 +185,12 @@ struct HistoryDetailView: View {
             .accessibilityIdentifier("takes.play")
             .keyboardShortcut(.space, modifiers: [])
             // ADR 0011 D355
-            TimelineView(.animation(paused: !isPlaying)) { _ in
+            TimelineView(.animation(paused: !isPlaying)) { timeline in
                 TakeWaveform(
                     levels: row.levels, progress: isLoaded ? playback.progress : nil,
                     seek: { playback.seek(to: $0) }
                 )
+                .onChange(of: timeline.date) { playback.reconcile() }
             }
             .opacity(row.hasAudio ? 1 : Brand.Control.disabledOpacity)
             if let playbackError {
