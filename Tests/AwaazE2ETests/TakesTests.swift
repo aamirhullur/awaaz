@@ -23,13 +23,9 @@ extension E2E {
         static func select(_ app: AppSession, holding text: String) async throws {
             let row = try await row(app, holding: text)
             let list = try await app.element(.id("takes.list"))
-            func shown() -> Bool {
-                app.mainWindowNow?.first(.id("takes.detail"))?.first(.containing(text)) != nil
-            }
+            try list.set("AXSelectedRows", [row.raw] as CFArray)
             try await Wait.until("the detail of \(text)", timeout: .seconds(8)) {
-                if shown() { return true }
-                try list.set("AXSelectedRows", [row.raw] as CFArray)
-                return false
+                app.mainWindowNow?.first(.id("takes.detail"))?.first(.containing(text)) != nil
             }
         }
 
