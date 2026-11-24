@@ -29,7 +29,7 @@ public struct Paster: Sendable {
 
     // ADR 0005 D246
     /// Pastes the text into the focused field and returns the receipt.
-    public func paste(_ text: String, context: TakeContext) throws -> Receipt {
+    @MainActor public func paste(_ text: String, context: TakeContext) throws -> Receipt {
         let interval = Log.takes.beginInterval("insert")
         defer { Log.takes.endInterval("insert", interval) }
         let previous = pasteboard.contents().restorable
