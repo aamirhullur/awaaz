@@ -384,7 +384,13 @@ Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
 
 Reads the code with comments and strings blanked, and keeps a stack of open braces, each marked a loop when the text before it holds `while`, `repeat` or `for` (not the `for:` label): a sleep counts when any open brace is a loop, or when it sits in a loop's condition: after the loop's keyword and before its brace, or after a `repeat` block's closing brace. A `for` loop's sequence is evaluated once, so only its `where` clause is a condition. A brace inside parentheses, a closure in a loop's condition, keeps the header. The lexer leaves an interpolation's closing parenthesis in the code, so the depth never goes below zero, and the condition after a `repeat` block ends with its statement, at a semicolon or the end of its line.
 
-### D64. Every request to another app's Accessibility reviewed
+### D64. A call that schedules its own function again is a timer
+
+Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.selfReschedulingCalls)
+
+A function that hands itself to `asyncAfter`, or to a task that sleeps first, runs again and again on a clock like a repeating timer, and neither the timer scan nor the sleep scan sees it (the #72 review). Each `asyncAfter` call with its trailing closure, and each task closure that sleeps, counts when it names the function it sits in. A call that runs once more and stops, as Presence's Dock hop does, is reviewed and listed with why.
+
+### D65. Every request to another app's Accessibility reviewed
 
 Where: `Tests/AwaazTests/BlockingCallsTests.swift` (BlockingCallsTests.accessibilityRequests)
 
