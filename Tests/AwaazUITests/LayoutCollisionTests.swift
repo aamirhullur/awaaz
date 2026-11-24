@@ -82,6 +82,7 @@ extension OffscreenUI {
             try await UIWorld.run { _ in
                 let models = Self.states.map { state in
                     let model = PreviewModel()
+                    model.wordClock = { .distantPast }
                     model.autoHides = false
                     state.setUp(model)
                     // ADR 0013 D286
@@ -89,7 +90,6 @@ extension OffscreenUI {
                     model.isPresented = true
                     return (state, model)
                 }
-                try await Task.sleep(for: .seconds(2))
                 for (state, model) in models {
                     let name = state.name
                     for appearance in Offscreen.Appearance.allCases {
