@@ -12,11 +12,14 @@ import Testing
         Undoer(field: editor, events: events)
     }
 
-    func editor(settable: Bool = true, value: String = "Hi. Hello there. More") -> FakeFieldEditor {
+    func editor(
+        settable: Bool = true, value: String = "Hi. Hello there. More", web: Bool = false
+    ) -> FakeFieldEditor {
         FakeFieldEditor(
             bundleID: "com.apple.Notes",
             field: EditableField(
-                isEditable: true, isSecure: false, isSelectedTextSettable: settable, value: value),
+                isEditable: true, isSecure: false, isSelectedTextSettable: settable, value: value,
+                isWebContent: web),
             log: log)
     }
 
@@ -37,6 +40,12 @@ import Testing
         #expect(outcome == .undone)
         #expect(log.actions == [.select(4..<16), .post(.delete)])
         #expect(KeyStroke.delete == KeyStroke(keyCode: 51, flags: []))
+    }
+
+    @Test func webContentDeletesWithOneDeleteKeyThoughTheSelectedTextIsSettable() {
+        let outcome = undoer(editor(web: true), FakeKeyEvents(log: log)).undo(receipt)
+        #expect(outcome == .undone)
+        #expect(log.actions == [.select(4..<16), .post(.delete)])
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheSelection() {
