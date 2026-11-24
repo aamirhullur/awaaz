@@ -46,7 +46,7 @@ Gives the keyboard focus back to the app that had it before awaaz came to the fr
 
 Where: `Sources/Awaaz/Take/FocusReturn.swift` (PreviousAppFocus)
 
-The real focus return: remembers the last app other than awaaz to become active, and on Paste again yields awaaz's activation to it, the cooperative activation of macOS 14 and later that an active app may always do. awaaz stays open behind it, the Takes page where it was, rather than hiding, so the next miss is a click away. It listens to the workspace's activation notifications from the coordinator's start: one note per app switch and nothing between, so idle still costs nothing.
+The real focus return: remembers the last app other than awaaz to become active, and on Paste again yields awaaz's activation to it, the cooperative activation of macOS 14 and later that an active app may always do. awaaz stays open behind it, the Takes page where it was, rather than hiding, so the next miss is a click away. It listens to the workspace's activation notifications from the coordinator's start: one note per app switch and nothing between, so idle still costs nothing. The same notes tell Paste again that the app came to the front: `AppActivations` starts listening before asking for the activation, so a note that arrives at once is not missed, then waits for that app's note or 600 ms on its clock, whichever comes first, with one look at the frontmost app at the end as the last word. Nothing is checked between notes.
 
 ### D8. Wait 120 ms for the field to come back
 

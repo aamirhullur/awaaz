@@ -100,7 +100,7 @@ A take cancelled meanwhile needs no second try.
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.releaseCapture)
 
-Stops the take's capture once, whether its release or a cancel gets there first, keeps what it ran on for the store, and lets the next take in line have the microphone. A start still under way finishes first, since the engine ignores a stop that races its start; a take that never started capture has nothing to stop.
+Stops the take's capture once, whether its release, a cancel or the take's end gets there first, keeps what it ran on for the store, and lets the next take in line have the microphone. A start still under way finishes first, since the engine ignores a stop that races its start; a take that never started capture has nothing to stop.
 
 ### D17. Unmute only after the tail
 
