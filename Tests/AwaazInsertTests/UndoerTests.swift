@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -46,6 +47,44 @@ import Testing
         let outcome = undoer(editor(web: true), FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .undone)
         #expect(log.actions == [.select(4..<16), .post(.delete)])
+    }
+
+    static let deletions: [(settable: Bool, web: Bool, deletion: PasteAction)] = [
+        (true, false, .replaceSelection("")), (true, true, .post(.delete)),
+        (false, false, .post(.delete)),
+    ]
+
+    @Test(arguments: deletions)
+    func deletesOnlyOnceTheFieldShowsTheSelection(
+        settable: Bool, web: Bool, deletion: PasteAction
+    ) async {
+        let editor = editor(settable: settable, web: web)
+        editor.update { $0.selectsAtOnce = false }
+        let clock = TestClock()
+        let undoer = Undoer(field: editor, events: FakeKeyEvents(log: log), clock: clock)
+        let undo = Task { await undoer.undo(receipt) }
+        _ = await clock.run(budget: .zero) { clock.sleeping == 1 || log.actions.count > 1 }
+        #expect(log.actions == [.select(4..<16)])
+        editor.land()
+        #expect(await undo.value == .undone)
+        #expect(log.actions == [.select(4..<16), deletion])
+    }
+
+    @Test(arguments: deletions)
+    func aSelectionTheFieldNeverShowsIsRefusedAtTheDeadline(
+        settable: Bool, web: Bool, deletion: PasteAction
+    ) async {
+        let editor = editor(settable: settable, web: web)
+        editor.update { $0.selectsAtOnce = false }
+        let clock = TestClock()
+        let undoer = Undoer(field: editor, events: FakeKeyEvents(log: log), clock: clock)
+        let undo = Task { await undoer.undo(receipt) }
+        _ = await clock.run(budget: .zero) { clock.sleeping == 1 || log.actions.count > 1 }
+        await clock.advance(by: Undoer.selectionDeadline)
+        #expect(
+            await undo.value
+                == .refused(reason: "The field did not show the pasted text selected."))
+        #expect(log.actions == [.select(4..<16)])
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheSelection() {

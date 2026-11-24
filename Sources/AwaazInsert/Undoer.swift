@@ -7,6 +7,10 @@ public struct Undoer: Sendable {
     private let field: any FieldEditing
     private let events: any KeyEventPosting
     private let writes: (any OwnWriteObserving)?
+    private let clock: any Clock<Duration>
+
+    /// How long the field may take to show the pasted text selected before the undo is refused.
+    public static let selectionDeadline: Duration = .milliseconds(500)
 
     /// The production undoer: the Accessibility API and CGEvent key strokes; writes hears of each deletion before it.
     public init(writes: (any OwnWriteObserving)? = nil) {
@@ -16,11 +20,12 @@ public struct Undoer: Sendable {
     /// An undoer over the given seams; tests pass fakes.
     public init(
         field: some FieldEditing, events: some KeyEventPosting,
-        writes: (any OwnWriteObserving)? = nil
+        writes: (any OwnWriteObserving)? = nil, clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.field = field
         self.events = events
         self.writes = writes
+        self.clock = clock
     }
 
     /// Undoes the paste `receipt` records; nil is nothing to undo.
