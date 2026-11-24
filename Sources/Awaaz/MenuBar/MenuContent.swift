@@ -85,11 +85,9 @@ struct MenuContent: View {
                 appState.coordinator.copyLastTake()
             }
             .globalKeyboardShortcut(.copyLastTake)
+            // ADR 0010 D98
             Button("Undo Last Take") {
-                Task {
-                    try? await Task.sleep(for: Self.menuCloseDelay)
-                    appState.coordinator.undoLastTake()
-                }
+                appState.coordinator.undoLastTake()
             }
             .globalKeyboardShortcut(.undoLastTake)
             .disabled(!appState.coordinator.canUndo)
@@ -121,8 +119,6 @@ struct MenuContent: View {
         }
         return appState.settings.hotkey.menuStatus(toggles: appState.settings.tapsToToggle)
     }
-
-    private static let menuCloseDelay: Duration = .milliseconds(150)
 
     // ADR 0010 D60
     private func show(_ page: Page) {

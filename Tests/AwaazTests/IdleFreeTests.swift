@@ -13,13 +13,8 @@ import Testing
 
     static let sleepsInLoops: Reviewed = [
         "Awaaz/FixAWord/FixLearning.swift": (1, "#24: fix notices wait for a free pill on a tick"),
-        "Awaaz/History/AudioPlayback.swift": (1, "#26: the playhead reads elapsed time on a tick"),
-        "Awaaz/Preview/PreviewModel.swift": (
-            1, "#34: a notice's hold counts down only while the pointer is off the card"
-        ),
-        "Awaaz/Take/FocusReturn.swift": (1, "#36: focus return waits for the app to come in front"),
         "Awaaz/Take/TakeCoordinator.swift": (
-            2, "#37: the live finish waits for the recognizer; #39: landing re-reads the focus"
+            1, "the live finish starts one deadline per budget, each sleeping once"
         ),
         "AwaazInsert/Carrier.swift": (
             1,

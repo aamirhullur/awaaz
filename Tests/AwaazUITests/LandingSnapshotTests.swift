@@ -30,6 +30,7 @@ extension OffscreenUI {
         private func pill(name: String, phase: PreviewPhase, aside: Bool) async throws {
             try await UIWorld.run { _ in
                 let model = PreviewModel()
+                model.wordClock = { .distantPast }
                 model.autoHides = false
                 model.phase = .listening
                 model.setTranscript(committed: Self.text, volatile: "")
@@ -38,7 +39,6 @@ extension OffscreenUI {
                 // ADR 0013 D284
                 model.carryStartedAt = .distantFuture
                 model.isPresented = true
-                try await Task.sleep(for: .seconds(2))
                 Snapshots.assertScreens(
                     PreviewView(model: model).padding(24),
                     size: .width(Brand.Panel.cardWidth + 48), named: "pill-\(name)",
