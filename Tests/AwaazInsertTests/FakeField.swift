@@ -157,15 +157,13 @@ final class FakeInputClock: InputClock, Sendable {
     }
 
     private let state: Mutex<State>
-    private let live: Bool
 
-    init(now: Double = 1000, live: Bool = false) {
+    init(now: Double = 1000) {
         state = Mutex(State(now: now))
-        self.live = live
     }
 
     var now: Double {
-        live ? ProcessInfo.processInfo.systemUptime : state.withLock { $0.now }
+        state.withLock { $0.now }
     }
 
     func advance(by seconds: Double) {

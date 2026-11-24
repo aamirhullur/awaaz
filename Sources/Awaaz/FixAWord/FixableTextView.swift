@@ -8,6 +8,7 @@ final class FixableTextView: NSTextView {
     var onEscape: (() -> Bool)?
     var onResign: (() -> Void)?
     private var isSelectingWithMouse = false
+    private var keyObserver: NotificationCenter.ObservationToken?
     var wantsFocus = false {
         didSet { focusIfWanted() }
     }
@@ -67,6 +68,11 @@ final class FixableTextView: NSTextView {
         super.setFrameSize(newSize)
         textContainer?.containerSize = NSSize(
             width: newSize.width, height: .greatestFiniteMagnitude)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        stopWaitingForKey()
     }
 
     override func viewDidMoveToWindow() {
@@ -161,16 +167,27 @@ final class FixableTextView: NSTextView {
     }
 
     private func focusIfWanted() {
-        guard wantsFocus, window != nil else { return }
+        guard wantsFocus, let window else { return }
         wantsFocus = false
-        Task { [weak self] in
-            try? await Task.sleep(for: Self.focusDelay)
-            guard let self, let window = self.window else { return }
+        stopWaitingForKey()
+        if window.isKeyWindow {
             window.makeFirstResponder(self)
+            return
+        }
+        keyObserver = NotificationCenter.default.addObserver(of: window, for: .didBecomeKey) {
+            [weak self] message in
+            guard let self else { return }
+            self.stopWaitingForKey()
+            message.window.makeFirstResponder(self)
         }
     }
 
-    private static let focusDelay: Duration = .milliseconds(150)
+    private func stopWaitingForKey() {
+        if let keyObserver {
+            NotificationCenter.default.removeObserver(keyObserver)
+        }
+        keyObserver = nil
+    }
 
     // ADR 0009 D42
     private static let returnKeys: Set<UInt16> = [36, 76]

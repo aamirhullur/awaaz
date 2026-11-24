@@ -6,11 +6,12 @@ import Foundation
 public struct SystemKeyEvents: KeyEventPosting {
     public init() {}
 
-    public func post(_ stroke: KeyStroke) throws {
+    @MainActor public func post(_ stroke: KeyStroke) throws {
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             throw PasteFailure.keyEventUnavailable(stroke)
         }
-        let keyCode = Self.keyCode(for: stroke, in: Self.currentLayout(for: stroke))
+        let keyCode = Self.keyCode(
+            for: stroke, in: stroke.character == nil ? nil : KeyLayout.current())
         guard
             let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
             let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
@@ -26,10 +27,5 @@ public struct SystemKeyEvents: KeyEventPosting {
     static func keyCode(for stroke: KeyStroke, in layout: KeyLayout?) -> CGKeyCode {
         guard let character = stroke.character, let layout else { return stroke.keyCode }
         return layout.keyCode(typing: character, preferring: stroke.keyCode) ?? stroke.keyCode
-    }
-
-    private static func currentLayout(for stroke: KeyStroke) -> KeyLayout? {
-        guard stroke.character != nil, Thread.isMainThread else { return nil }
-        return MainActor.assumeIsolated { KeyLayout.current() }
     }
 }

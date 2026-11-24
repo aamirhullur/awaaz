@@ -53,6 +53,8 @@ public protocol LandingFinding: Sendable {
     // ADR 0005 D240
     /// Asks the field's app to focus it; true when the app took the request.
     func focus(_ field: LandingField) -> Bool
+    /// Each change of the focused element in the app pid from now until the stream is dropped; it ends at once when the app cannot be watched.
+    @MainActor func focusChanges(in pid: pid_t) -> AsyncStream<Void>
     // ADR 0005 D239
     /// Whether a click at point (Accessibility coordinates) put the focus in the text field there with nothing selected.
     func clickFocusedField(at point: CGPoint) -> Bool
@@ -138,6 +140,11 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return AXUIElementSetAttributeValue(
             element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             == .success
+    }
+
+    /// Each change of the focused element in the app pid from now until the stream is dropped; it ends at once when the app cannot be watched.
+    @MainActor public func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
+        FocusChanges.stream(in: pid)
     }
 
     // ADR 0005 D236

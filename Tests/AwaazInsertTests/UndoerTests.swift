@@ -6,7 +6,7 @@ import Testing
 
 @testable import AwaazInsert
 
-@Suite struct UndoerTests {
+@MainActor @Suite struct UndoerTests {
     let log = ActionLog()
     let receipt = UndoPolicyTests.receipt
     static let focused = FieldElement(AXUIElementCreateApplication(1))

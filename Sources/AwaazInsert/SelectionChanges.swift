@@ -1,6 +1,6 @@
 import ApplicationServices
 
-// ADR 0005 D251
+// ADR 0005 D253
 @MainActor
 final class SelectionChanges {
     private let observer: AXObserver

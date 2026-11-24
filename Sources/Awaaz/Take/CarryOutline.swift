@@ -13,35 +13,60 @@ protocol CarryOutlining: AnyObject {
 final class CarryOutline: CarryOutlining {
     private let finder = AccessibilityLandingFinder()
     private var panel: NSPanel?
-    private var timer: Timer?
+    private var monitors: [Any] = []
+    private var isCarrying = false
     // ADR 0005 D16
     private var shown: CGRect?
     // ADR 0005 D17
     private var looking = false
+    private var movedWhileLooking = false
 
-    static let interval: TimeInterval = 0.1
+    // ADR 0005 D252
+    static let moves: NSEvent.EventTypeMask = [
+        .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel,
+    ]
     static let inset: CGFloat = -3
 
     func start() {
         stop()
-        let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+        isCarrying = true
+        if let global = NSEvent.addGlobalMonitorForEvents(
+            matching: Self.moves,
+            handler: { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+        {
+            monitors.append(global)
         }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        if let local = NSEvent.addLocalMonitorForEvents(
+            matching: Self.moves,
+            handler: { [weak self] event in
+                self?.refresh()
+                return event
+            })
+        {
+            monitors.append(local)
+        }
         refresh()
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        isCarrying = false
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        movedWhileLooking = false
         panel?.orderOut(nil)
         shown = nil
     }
 
     // ADR 0005 D18
     private func refresh() {
-        guard !looking, timer != nil, let point = CGEvent(source: nil)?.location else { return }
+        guard isCarrying else { return }
+        guard !looking else {
+            movedWhileLooking = true
+            return
+        }
+        guard let point = CGEvent(source: nil)?.location else { return }
         // ADR 0005 D19
         guard !OwnWindows.cover(point) else {
             show(nil)
@@ -53,8 +78,12 @@ final class CarryOutline: CarryOutlining {
         Task {
             let frame = await Task.detached { finder.ringFrame(at: point, excluding: own) }.value
             looking = false
-            guard timer != nil else { return }
+            guard isCarrying else { return }
             show(frame)
+            if movedWhileLooking {
+                movedWhileLooking = false
+                refresh()
+            }
         }
     }
 

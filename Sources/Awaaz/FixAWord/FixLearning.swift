@@ -671,7 +671,7 @@ final class FixLearning {
         let putting = UUID()
         puttingBack = putting
         let outcome = await putBackShowing(receipt, old: old)
-        // ADR 0005 D251
+        // ADR 0005 D253
         guard puttingBack == putting else {
             logger.info("put back outcome not shown: a newer take or undo started")
             return

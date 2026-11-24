@@ -928,7 +928,7 @@ The day's midnight, which is also the header's scroll id.
 
 Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.scrolling)
 
-The rows on screen and when the list leads the shown day again: written on every row that scrolls in or out, and read by nothing drawn, so not state the page redraws for.
+The rows on screen and whether the list leads the shown day: written on every row that scrolls in or out, and read by nothing drawn, so not state the page redraws for.
 
 ### D155. Takes list takes focus when page opens
 
@@ -996,11 +996,11 @@ Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.export)
 
 Exports the take the context menu opened on, or the whole selection when it is part of it. Export left the toolbar on 2026-09-24: a per take export beside Copy and Replay read as a share button; everything at once is on the Privacy page.
 
-### D166. Header scroll mutes the list's day tracking
+### D166. Only a scroll after the header's jump lets the list lead the day
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling.listLeadsAfter)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling), `Sources/Awaaz/History/DayTracker.swift` (DayTracker), `Sources/Awaaz/Window/ListScrollWatch.swift` (ListScrollWatch), `Sources/Awaaz/Window/NextWake.swift` (NextWake)
 
-Until when the list's own scrolling does not move the shown day, after the header scrolled the list.
+After the header scrolls the list to a day or a take, the rows it brings into view do not move the shown day; the list leads again at the next scroll that is not the jump's own. A centred take can sit under a newer day's rows, so the rows on screen are not the header's day. Any move of the list's clip view counts, so a wheel, a trackpad, the scroller, Home and End, Page Up and Page Down, and a selection the arrow keys move off screen all lead. A move the clip view makes itself, to keep its bounds inside the list when the window or the list changes size, is not a scroll: measured offscreen on 2026-11-23, a window 520 to 680 points tall moved the clip from 368 to 208, exactly where constraining the old origin puts it, and that released the header's day. SwiftUI applies the jump in its next update, not inside the scrollTo call, and measured offscreen on 2026-11-22 always before the main run loop next sleeps, so the jump has settled when the run loop next wakes; a move before that is the jump's. SwiftUI's scroll phase was tried first and stays idle for a List on macOS, and the live scroll notification misses the keyboard (measured 2026-11-22 offscreen). It replaced a fixed 0.8 s mute, which dropped a scroll the person made inside it.
 
 ### D167. Take line action keeps link colour
 
@@ -1904,7 +1904,7 @@ Turns off the table's own selection highlight for a List, so its rows draw their
 
 ### D318. Covered table search runs until found
 
-Where: `Sources/Awaaz/Window/ListSelectionHighlightOff.swift` (ListSelectionHighlightOff.Probe)
+Where: `Sources/Awaaz/Window/ListTableProbe.swift` (ListTableProbe.find)
 
 Behind a List: no table above, so the one lying over this view, looked for until it is found and again only if it leaves the window.
 
@@ -2123,3 +2123,15 @@ The journal draws its own selection: its table's highlight is off, turned off on
 Where: `Tests/AwaazUITests/TakesBenchmark.swift` (todayOpens)
 
 Opening Today on a short day and on a long one: the list builds the rows in view only, so the long day should cost little more than its trace's extra bursts.
+
+### D355. Playback redraws per frame only while playing
+
+Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView.audioBar), `Sources/Awaaz/History/AudioPlayback.swift` (AudioPlayback.elapsed, AudioPlayback.reconcile)
+
+The playhead and the time read the player's position when they are drawn, inside a `TimelineView(.animation(paused:))` that is paused unless a take plays, so nothing reads or wakes while playback is paused, stopped or never started. The end of a take comes from AVAudioPlayer's delegate, which rewinds the playhead to the start. The delegate is not called when the player stops on its own, as when the output device goes away or playback is interrupted, so each tick of the running timeline asks the player whether it still plays and, if not, settles on paused where it stopped, which pauses the timeline too. No timer is added: the check rides the frames that already run while playing. The play state comes from the player after `play()`, so a refused start stays on Play.
+
+### D356. Notice hold pauses while the pointer is on the card
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.isPointerOnCard); `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.trackCard)
+
+A notice waits while the pointer is on the card, so it can be read and its button reached, and runs on for what is left of its hold once the pointer goes. The panel tells the model through a tracking area over the card, active even though the panel is never key, set again as the card changes size, with the pointer read once each time it is set, since a tracking area sends no enter for a pointer already inside it. The hold is one sleep for what is left, so nothing runs while the pointer is away; the hold used to wake every 100 ms to ask where the pointer was (issue #34).
