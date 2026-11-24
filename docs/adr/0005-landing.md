@@ -106,7 +106,7 @@ The box the ring is around, in AppKit screen coordinates, so an unchanged box is
 
 Where: `Sources/Awaaz/Take/CarryOutline.swift` (CarryOutline.refresh)
 
-Whether a lookup is still out; a slow app skips refreshes rather than queueing them.
+Whether a lookup is still out; a slow app skips refreshes rather than queueing them. A move while one is out is remembered, and the pointer is looked up once more when it returns, so the ring ends on the box the pointer stopped over.
 
 ### D18. Ring hit test runs off the main thread
 
@@ -196,7 +196,7 @@ A password field: nothing is pasted or copied.
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.land(in:))
 
-Looks for a field in the app in front with nothing focused: the one under the pointer, then the app's usual box. A field counts once the app's focus is seen in an editable element after asking it to move.
+Looks for a field in the app in front with nothing focused: the one under the pointer, then the app's usual box. A field counts once the app's focus is seen in an editable element after asking it to move: read at once, again each time the app says its focus changed, and a last time at the deadline, four landing settles after the request, for a web view that moves its focus a few frames later without saying so. It once slept and read the focus up to four times on real time (#39).
 
 ### D33. Landing lookups run off the main thread
 
@@ -1008,11 +1008,11 @@ Where: `Tests/AwaazInsertTests/CarryKeysTests.swift` (CarryKeysTests.thePasteKey
 
 On Dvorak, Paste is Command with the key that types V, 47, and Command with 9 is Command K; Dvorak - QWERTY Command keeps Paste on 9.
 
-### D168. Live input clock reads uptime
+### D168. Input clock moves only when the test moves it
 
 Where: `Tests/AwaazInsertTests/FakeField.swift` (FakeInputClock)
 
-A clock the test moves, with the time of the last key or mouse down and a key down counter. A live clock reads the uptime clock instead.
+A clock the test moves, with the time of the last key or mouse down and a key down counter. The watcher's read-back deadline is on it too, so a test advances past the half second instead of sleeping it.
 
 ### D169. Smart space shifts paste end by one
 
@@ -1492,7 +1492,7 @@ the pasteboard holds the text for the duration of a Cmd+V and gets its previous 
 
 Where: `Sources/AwaazInsert/SystemKeyEvents.swift` (SystemKeyEvents)
 
-A letter shortcut goes on the key that types its letter in the current layout, read at each post.
+A letter shortcut goes on the key that types its letter in the current layout, read at each post. The input source state is read on the main thread only, so posting is main actor in the type: the compiler, not a run time check, keeps every post where the layout can be read.
 
 ### D249. Same end offset proves text unchanged
 
@@ -1505,3 +1505,15 @@ Where the caret is now does not change the answer: if it has not moved the text 
 Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
 
 selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable. Any failed check touches nothing.
+
+### D251. Focus changes heard for one landing
+
+Where: `Sources/AwaazInsert/FocusChanges.swift` (FocusChanges)
+
+The app's focused-element changes, heard by an observer added to the main run loop before the focus request, so a change that comes before the wait starts is kept. The callback holds its sink unretained: the watch keeps the sink, the stream's end keeps the watch until it stops on the main actor, and the callback runs only on the main run loop, so none comes after the stop.
+
+### D252. Carry ring follows pointer events
+
+Where: `Sources/Awaaz/Take/CarryOutline.swift` (CarryOutline.moves)
+
+The ring looks up the box under the pointer when the pointer moves, drags or scrolls, from global and local event monitors, so nothing runs while the pointer is still (it was a 100 ms timer). A window that moves or a page that scrolls itself under a still pointer leaves the ring where it was until the pointer next moves.

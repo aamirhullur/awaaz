@@ -139,6 +139,7 @@ final class FixLearning {
     private var noticed: [UUID] = []
     private var noticeTimes: [Date] = []
     private var gathering: [UUID: Queued] = [:]
+    private var weighs: [UUID: Task<Void, Never>] = [:]
     private var queued: [Queued] = []
     private var queueTask: Task<Void, Never>?
     private var shown: Shown?
@@ -281,9 +282,17 @@ final class FixLearning {
         gathered.endedAt = max(gathered.endedAt, result.endedAt)
         gathered.weighing += 1
         gathering[message] = gathered
-        Task {
+        let weigh = UUID()
+        weighs[weigh] = Task {
             await learn(from: result)
             settle(message)
+            weighs[weigh] = nil
+        }
+    }
+
+    func weighed() async {
+        while let weigh = weighs.values.first {
+            await weigh.value
         }
     }
 

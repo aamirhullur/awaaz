@@ -19,6 +19,8 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 ### Fixed
 
 - On Takes, scrolling right after picking a day or opening a take from Today now moves the day in the header at once; before, the list ignored your scroll for almost a second.
+- A carried take's ring around the box under the pointer now follows the pointer as it moves, and costs nothing while the pointer is still; before, it redrew ten times a second the whole time a take was carried.
+- A take's playhead on the Takes page moves smoothly with every frame while it plays, and does no work while paused; before, it stepped ten times a second.
 - Today's numbers and the missed-takes badge beside Takes start over at midnight; before, they described the day before until the window reloaded.
 - Awaaz no longer opens Something changed, or shows a missing setup in the menu, when only Apple's speech model is missing for a language Awaaz hears with its own English model. That model is asked for only where Apple's recognizer hears your takes.
 - A dictionary file name heard wrong in one part, such as cloud.md or clot.md for claude.md, is now written as the dictionary has it. Other file names, and the word cloud on its own, stay as heard.

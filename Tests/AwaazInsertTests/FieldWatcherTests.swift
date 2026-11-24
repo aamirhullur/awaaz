@@ -20,7 +20,7 @@ import Testing
 
 @Suite struct FieldWatcherTests {
     let field = FakeField(text: "Hi. ")
-    let clock = FakeInputClock(live: true)
+    let clock = FakeInputClock()
 
     func watcher(_ delivered: DeliveredResults) -> FieldWatcher {
         let field = field
@@ -39,21 +39,37 @@ import Testing
             anchorCaret: 16, pid: 42)
     }
 
+    func readBack(_ watcher: FieldWatcher, take: UUID = UUID()) async throws {
+        watcher.watch(receipt(), take: take)
+        clock.advance(by: FieldWatchEngine.readBackWait)
+        try #require(await eventually { field.countReads > 0 })
+    }
+
+    // ADR 0013 D314
+    func polledAgain() async throws {
+        let reads = field.countReads
+        try #require(await eventually { field.countReads > reads + 1 })
+    }
+
+    @MainActor func mainQueueRan() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
     @Test @MainActor func watchesOnItsOwnThreadAndDeliversOnTheMainActor() async throws {
         let delivered = DeliveredResults()
         let watcher = watcher(delivered)
         defer { watcher.stop() }
         let take = UUID()
         field.insert("Hello there.", at: 4)
-        watcher.watch(receipt(), take: take)
-        try await Task.sleep(for: .milliseconds(700))
+        try await readBack(watcher, take: take)
         clock.press()
         field.replace(10..<15, with: "there")
         field.replace(4..<5, with: "J")
-        try await Task.sleep(for: .milliseconds(100))
+        try await polledAgain()
         // ADR 0005 D178
         watcher.takeWillStart()
-        try await Task.sleep(for: .milliseconds(100))
+        try await polledAgain()
+        await mainQueueRan()
         #expect(delivered.all.isEmpty)
         field.delete(0..<16)
         let arrived = await eventually { !delivered.all.isEmpty }
@@ -69,12 +85,11 @@ import Testing
         let watcher = watcher(delivered)
         defer { watcher.stop() }
         field.insert("Hello there.", at: 4)
-        watcher.watch(receipt(), take: UUID())
-        try await Task.sleep(for: .milliseconds(700))
+        try await readBack(watcher)
         watcher.awaazWillWrite(pid: 42)
-        try await Task.sleep(for: .milliseconds(20))
+        try await polledAgain()
         field.insert("Oh. ", at: 0)
-        try await Task.sleep(for: .milliseconds(100))
+        try await polledAgain()
         field.delete(0..<20)
         let arrived = await eventually { !delivered.all.isEmpty }
         #expect(arrived)
@@ -85,8 +100,7 @@ import Testing
         let delivered = DeliveredResults()
         let watcher = watcher(delivered)
         field.insert("Hello there.", at: 4)
-        watcher.watch(receipt(), take: UUID())
-        try await Task.sleep(for: .milliseconds(700))
+        try await readBack(watcher)
         watcher.stop()
         watcher.stop()
         watcher.takeWillStart()
