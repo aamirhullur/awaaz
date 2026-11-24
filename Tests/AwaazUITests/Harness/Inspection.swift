@@ -30,16 +30,3 @@ extension InspectableView {
             || !findAll(where: { carries($0.content.medium.viewModifiers) }).isEmpty
     }
 }
-
-@MainActor
-func eventually(
-    within limit: Duration = .seconds(2), _ condition: () -> Bool
-) async -> Bool {
-    let clock = ContinuousClock()
-    let deadline = clock.now + limit
-    while clock.now < deadline {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return condition()
-}

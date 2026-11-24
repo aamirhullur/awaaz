@@ -15,7 +15,7 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0007](0007-store.md) | Store | 100 |
 | [0008](0008-writing.md) | Writing | 118 |
 | [0009](0009-fix-learning.md) | Learning from fixes | 200 |
-| [0010](0010-app-shell.md) | App shell | 97 |
+| [0010](0010-app-shell.md) | App shell | 98 |
 | [0011](0011-interface.md) | Interface | 353 |
 | [0012](0012-reliability.md) | Reliability | 61 |
 | [0013](0013-testing.md) | Testing | 313 |

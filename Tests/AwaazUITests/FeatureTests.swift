@@ -565,6 +565,19 @@ extension OffscreenUI {
             }
         }
 
+        @Test func theKeepTakesSheetShowsTheQuestionAskedAndNoOther() async throws {
+            try await UIWorld.run { world in
+                let section = world.environment(SettingsHistorySection())
+                #expect(throws: (any Error).self) {
+                    try section.inspect().find(AwaazConfirmSheet.self)
+                }
+                world.appState.chooseKeepTakes(.oneDay)
+                let sheet = try world.environment(SettingsHistorySection()).inspect()
+                    .find(AwaazConfirmSheet.self).actualView()
+                #expect(sheet.confirmation.title == "Delete 3 takes older than 24 hours?")
+            }
+        }
+
         @Test func cancellingKeepTakesForKeepsTheSettingAndTheTakes() async throws {
             try await UIWorld.run { world in
                 world.appState.chooseKeepTakes(.oneDay)
@@ -602,7 +615,8 @@ extension OffscreenUI {
                 #expect(world.appState.keepTakesQuestion == nil)
                 #expect(AwaazCore.Settings.load(from: world.defaults).keepTakes == .oneDay)
                 let remaining = world.fixture.takes.count - 3
-                #expect(await eventually { world.appState.history.rows.count == remaining })
+                await world.appState.pruner.pruning?.value
+                #expect(world.appState.history.rows.count == remaining)
                 #expect(try world.store.takes(limit: 20).count == remaining)
                 #expect(try world.store.vocabulary() == vocabulary)
             }
@@ -631,7 +645,8 @@ extension OffscreenUI {
                 #expect(question.count == world.fixture.takes.count)
                 #expect(question.confirmation.title == "Delete 9 takes?")
                 world.appState.confirmKeepTakes(question)
-                #expect(await eventually { !world.appState.history.hasTakes })
+                await world.appState.pruner.pruning?.value
+                #expect(!world.appState.history.hasTakes)
                 #expect(try world.store.takes(limit: 20).isEmpty)
             }
         }
@@ -657,7 +672,7 @@ extension OffscreenUI {
                     return .copied(focusReturned: false)
                 }
                 try world.environment(TodayPage()).inspect().find(button: "Paste again").tap()
-                #expect(await eventually { history.pasteAgainNote != nil })
+                await history.pasteAgainTask?.value
                 #expect(asked == [E2EFixture.missedTodayID])
                 #expect(history.pasteAgainNote?.caption == "Copied, paste with Cmd-V")
             }
@@ -674,7 +689,7 @@ extension OffscreenUI {
                 let row = try #require(world.take(4))
                 try HistoryMissedMarker(row: row, model: history).inspect()
                     .find(viewWithAccessibilityIdentifier: "takes.pasteAgain").button().tap()
-                #expect(await eventually { history.pasteAgainNote != nil })
+                await history.pasteAgainTask?.value
                 #expect(asked == [row.id])
                 #expect(history.pasteAgainNote?.caption == PasteAgainOutcome.refused.caption)
             }

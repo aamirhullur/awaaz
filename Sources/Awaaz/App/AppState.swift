@@ -98,6 +98,7 @@ final class AppState {
     @ObservationIgnored private var demo: PreviewDemo?
     @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var quitObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var launchObserver: NotificationCenter.ObservationToken?
 
     // ADR 0010 D14
     var status: AppStatus {
@@ -414,10 +415,11 @@ final class AppState {
                 return CGPoint(x: center.x, y: center.y - Self.demoDispatchDrop)
             }
             let preview = preview
-            Task {
-                try? await Task.sleep(for: Self.demoTakeLead)
-                await take.run(on: preview)
-                NSApplication.shared.terminate(nil)
+            whenLaunched {
+                Task {
+                    await take.run(on: preview)
+                    NSApplication.shared.terminate(nil)
+                }
             }
             return true
         }
@@ -429,6 +431,11 @@ final class AppState {
             NSApplication.shared.terminate(nil)
         }
         return true
+    }
+
+    private func whenLaunched(_ run: @escaping @MainActor () -> Void) {
+        guard !NSRunningApplication.current.isFinishedLaunching else { return run() }
+        launchObserver = NotificationCenter.default.addObserver(for: Launched.self) { _ in run() }
     }
 
     // ADR 0010 D19
@@ -569,10 +576,6 @@ final class AppState {
         argument(after: "--history-day").flatMap { Int($0) }
     }
 
-    static var fixWordAtLaunch: String? {
-        argument(after: "--fix-word")
-    }
-
     static func argument(after flag: String) -> String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1)
@@ -581,6 +584,11 @@ final class AppState {
     }
 
     private static let launchDemoHold: Duration = .seconds(3)
-    private static let demoTakeLead: Duration = .seconds(1)
     private static let demoDispatchDrop: CGFloat = 200
+}
+
+private struct Launched: NotificationCenter.MainActorMessage {
+    typealias Subject = NSApplication
+    static var name: Notification.Name { NSApplication.didFinishLaunchingNotification }
+    static func makeMessage(_ notification: Notification) -> Launched? { Launched() }
 }
