@@ -41,6 +41,7 @@ nonisolated struct ClickOnlyLanding: LandingFinding {
     func focusedPrint() -> BoxPrint? { nil }
     func site(in pid: pid_t) -> String? { nil }
     func focus(_ field: LandingField) -> Bool { false }
+    func focusChanges(in pid: pid_t) -> AsyncStream<Void> { AsyncStream { $0.finish() } }
     // ADR 0013 D61
     func clickFocusedField(at point: CGPoint) -> Bool { real.clickFocusedField(at: point) }
 }
