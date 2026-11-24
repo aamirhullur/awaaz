@@ -1889,3 +1889,9 @@ Where: `Sources/AwaazHotkey/HotkeyWatching.swift` (HotkeyWatching)
 Where: `Tests/AwaazInsertTests/FieldWatcherTests.swift` (FieldWatcherTests.polledAgain)
 
 Each poll of the watcher's thread starts with one count read. Two count reads after the test's step mean one whole poll began after it, and so one pass of the thread's run loop, which runs the commands sent before it: a test waits on the field's reads, not on real time.
+
+### D315. A resume asks from what the part kept
+
+Where: `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (ModelDownloaderTests.aDroppedConnectionResumesWhereItStopped)
+
+URLSession can drop the last pieces a protocol loaded when the failure follows them at once: under full CPU load, 6 of 400 dropped connections handed the session 1 to 3 pieces fewer than were sent, and none of 400 that finished cleanly did (2026-11-24, #74). So the resume is checked against the part file's size when the second request comes, not against what the fake sent.
