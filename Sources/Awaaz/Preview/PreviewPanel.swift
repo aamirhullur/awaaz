@@ -125,7 +125,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         return CGPoint(x: frame.midX, y: frame.minY + Self.inset + height / 2)
     }
 
-    // ADR 0011 D355
+    // ADR 0011 D356
     private func trackCard() {
         guard let contentView else { return }
         let size = model.contentSize

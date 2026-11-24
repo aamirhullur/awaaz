@@ -462,6 +462,7 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         var checkDelay: TimeInterval = 0
         var page: String?
         var onFocus: (@Sendable (LandingField) -> Void)?
+        var focusWatches: [AsyncStream<Void>.Continuation] = []
     }
 
     private let state = Mutex(State())
@@ -549,8 +550,21 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
             state.focusRequests += 1
             return (state.accepts, state.onFocus)
         }
-        if accepts { onFocus?(field) }
+        if accepts, let onFocus {
+            onFocus(field)
+            focusChanged()
+        }
         return accepts
+    }
+
+    func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
+        let (changes, watch) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        state.withLock { $0.focusWatches.append(watch) }
+        return changes
+    }
+
+    func focusChanged() {
+        for watch in state.withLock({ $0.focusWatches }) { watch.yield() }
     }
 }
 

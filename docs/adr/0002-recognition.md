@@ -1067,3 +1067,9 @@ when the engine reports one (Unified's early words); empty otherwise.
 Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.windowStart)
 
 Where a window ending at `end` starts: `window` back, or further when the uncommitted stretch and its context need more (`hear` then hears it in more than one window).
+
+### D178. Live finish wakes only on a change
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.liveFinish)
+
+The wait decides again only when something changes: a live update, the finish, a budget's sleep on the take's clock, or the take's end. Its first wake is queued before it starts, since the finish can end, or the words arrive, before the wait is set up; it once polled every 20 ms of real time while its budgets read the injected clock (#37).

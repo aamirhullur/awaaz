@@ -40,7 +40,7 @@ final class PreviewModel {
     var carryDoneFrame = CGRect.null
     // ADR 0011 D241
     var standsAside = false
-    // ADR 0011 D355
+    // ADR 0011 D356
     @ObservationIgnored var isPointerOnCard = false {
         didSet {
             guard isPointerOnCard != oldValue else { return }
