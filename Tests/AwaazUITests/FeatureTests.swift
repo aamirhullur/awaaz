@@ -361,7 +361,7 @@ extension OffscreenUI {
                 let vocabulary = world.appState.vocabulary
                 let learned = vocabulary.learnedCount
                 try #require(learned > 0)
-                let page = try world.environment(DictionaryPage(removingAllLearned: true))
+                let page = try world.environment(DictionaryPage(removingAllLearned: learned))
                     .inspect()
                 try page.find(
                     viewWithAccessibilityIdentifier: "dictionary.removeAllLearned.sheet.confirm"

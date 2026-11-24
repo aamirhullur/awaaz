@@ -8,7 +8,7 @@ struct HistoryView: View {
     @Environment(\.undoManager) private var undoManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var playback = AudioPlayback()
-    @State private var confirmingDelete = false
+    @State private var deleting: DeleteQuestion?
     @State private var copiedTake: HistoryRow.ID?
     @State private var copiedReset: Task<Void, Never>?
     // ADR 0011 D154
@@ -18,7 +18,8 @@ struct HistoryView: View {
 
     init(model: HistoryModel, deletingSelection: Bool = false) {
         self.model = model
-        _confirmingDelete = State(initialValue: deletingSelection)
+        _deleting = State(
+            initialValue: deletingSelection ? DeleteQuestion(ids: model.selection) : nil)
     }
 
     var body: some View {
@@ -38,10 +39,9 @@ struct HistoryView: View {
         // ADR 0011 D156
         .onDisappear { playback.stop() }
         .awaazConfirmation(
-            Self.deleteConfirmation(count: model.selection.count), isPresented: $confirmingDelete
-        ) {
-            delete(model.selection)
-        }
+            item: $deleting, confirmation: { Self.deleteConfirmation(count: $0.ids.count) },
+            confirm: { delete($0.ids) }
+        )
     }
 
     // ADR 0011 D157
@@ -235,7 +235,7 @@ struct HistoryView: View {
     private func requestDelete() {
         guard !model.selection.isEmpty else { return }
         if model.selection.count > 1 {
-            confirmingDelete = true
+            deleting = DeleteQuestion(ids: model.selection)
         } else {
             delete(model.selection)
         }
@@ -286,6 +286,12 @@ struct HistoryView: View {
             message:
                 "Their text and audio are removed. Undo puts them back until the window closes.",
             confirmTitle: "Delete", identifier: "takes.delete.sheet")
+    }
+
+    struct DeleteQuestion: Hashable, Identifiable {
+        let ids: Set<HistoryRow.ID>
+
+        var id: Self { self }
     }
 
     // ADR 0011 D166
