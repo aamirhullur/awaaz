@@ -17,6 +17,6 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0009](0009-fix-learning.md) | Learning from fixes | 200 |
 | [0010](0010-app-shell.md) | App shell | 98 |
 | [0011](0011-interface.md) | Interface | 355 |
-| [0012](0012-reliability.md) | Reliability | 63 |
+| [0012](0012-reliability.md) | Reliability | 64 |
 | [0013](0013-testing.md) | Testing | 316 |
-| [0014](0014-build.md) | Build and release | 101 |
+| [0014](0014-build.md) | Build and release | 102 |

@@ -231,11 +231,15 @@ def unfinished(text):
 def failures(text):
     """The tests a log shows failed, each once, in the order they ended."""
     names = []
-    for line in text.splitlines():
-        ended = re.match(r"\S+ Test (.+?)(?: with \d+ test cases?)? failed after ", line)
+    # ADR 0014 D102
+    for event in re.split(r"\n(?=\S+ (?:Test|Suite) )", text):
+        ended = (re.match(r"\S+ Test (.+?)(?: with \d+ test cases?)? failed after ", event)
+                 or re.match(r'\S+ Test (".+?")(?: with \d+ test cases?)? failed after ', event,
+                             re.S))
         if ended and not ended.group(1).startswith(("run with ", "case ")):
-            if ended.group(1) not in names:
-                names.append(ended.group(1))
+            name = ended.group(1).replace("\n", "\\n")
+            if name not in names:
+                names.append(name)
     return names
 
 
