@@ -31,6 +31,7 @@ final class HistoryModel {
     var store: TakeStore? {
         didSet { reload() }
     }
+    private(set) var today = AppClock.calendar.startOfDay(for: AppClock.now)
     private(set) var shownDay = AppClock.calendar.startOfDay(for: AppClock.now) {
         didSet { derive() }
     }
@@ -55,13 +56,26 @@ final class HistoryModel {
     private(set) var pasteAgainNote: PasteAgainNote?
     private(set) var pastingAgain: HistoryRow.ID?
     @ObservationIgnored var pasteAgainAction: ((HistoryRow.ID) async -> PasteAgainOutcome)?
+    @ObservationIgnored private(set) var pasteAgainTask: Task<Void, Never>?
     @ObservationIgnored private var noteReset: Task<Void, Never>?
     private let profiles: ProfilesModel
+    private let center: NotificationCenter
+    @ObservationIgnored private var dayObserver: (any NSObjectProtocol)?
 
     private let calendar = AppClock.calendar
 
-    init(profiles: ProfilesModel) {
+    init(profiles: ProfilesModel, center: NotificationCenter = .default) {
         self.profiles = profiles
+        self.center = center
+        dayObserver = center.addObserver(
+            forName: .NSCalendarDayChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dayChanged() }
+        }
+    }
+
+    isolated deinit {
+        if let dayObserver { center.removeObserver(dayObserver) }
     }
 
     func reload() {
@@ -76,7 +90,7 @@ final class HistoryModel {
             return
         }
         do {
-            let today = calendar.startOfDay(for: AppClock.now)
+            today = calendar.startOfDay(for: AppClock.now)
             let deep = try store.takes(since: min(depth ?? today, today))
             let records = deep.count >= Self.limit ? deep : try store.takes(limit: Self.limit)
             hasOlder =
@@ -90,6 +104,17 @@ final class HistoryModel {
                 grouping: try store.fixOutcomes(takes: (rows + found).map(\.id)), by: \.takeID)
             error = nil
             selection = selection.filter { row(for: $0) != nil }
+        } catch {
+            fail("History could not be read", error)
+        }
+    }
+
+    private func dayChanged() {
+        today = calendar.startOfDay(for: AppClock.now)
+        derive()
+        guard let store else { return }
+        do {
+            try readStats(from: store)
         } catch {
             fail("History could not be read", error)
         }
@@ -152,9 +177,7 @@ final class HistoryModel {
 
     // ADR 0011 D146
     var missedTodayCount: Int {
-        let now = AppClock.now
-        if let todayStats, todayStats.covers(now) { return todayStats.notLanded }
-        return MissedTake.count(in: rows, on: now, calendar: calendar)
+        todayStats?.notLanded ?? 0
     }
 
     var shownDayTitle: String {
@@ -165,7 +188,7 @@ final class HistoryModel {
     }
 
     var canShowNextDay: Bool {
-        shownDay < calendar.startOfDay(for: AppClock.now)
+        shownDay < today
     }
 
     func showDay(offsetBy days: Int) {
@@ -362,6 +385,14 @@ final class HistoryModel {
         }
     }
 
+    func startPasteAgain(_ id: HistoryRow.ID) {
+        guard pasteAgainTask == nil else { return }
+        pasteAgainTask = Task {
+            await pasteAgain(id)
+            pasteAgainTask = nil
+        }
+    }
+
     func pasteAgain(_ id: HistoryRow.ID) async {
         guard pastingAgain == nil, let pasteAgainAction else { return }
         pastingAgain = id
@@ -500,11 +531,11 @@ final class HistoryModel {
     }
 
     private func isToday(_ day: Date) -> Bool {
-        calendar.isDate(day, inSameDayAs: AppClock.now)
+        calendar.isDate(day, inSameDayAs: today)
     }
 
     private func isYesterday(_ day: Date) -> Bool {
-        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: AppClock.now) else {
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today) else {
             return false
         }
         return calendar.isDate(day, inSameDayAs: yesterday)

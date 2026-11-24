@@ -5,15 +5,12 @@ struct AppsPage: View {
     @Environment(AppState.self) private var appState
     @State private var selection: String?
     @State private var addingApp = false
-    // ADR 0011 D196
     @State private var deleting: AppProfile?
-    @State private var confirmingDelete = false
 
     // ADR 0013 D69
     init(selection: String? = nil, deleting: AppProfile? = nil) {
         _selection = State(initialValue: selection)
         _deleting = State(initialValue: deleting)
-        _confirmingDelete = State(initialValue: deleting != nil)
     }
 
     var body: some View {
@@ -45,12 +42,9 @@ struct AppsPage: View {
                 marked: profileOwners, identifier: "apps.addApp", choose: addApp)
         }
         .awaazConfirmation(
-            Self.deleteConfirmation(for: deleting ?? .default), isPresented: $confirmingDelete
-        ) {
-            if let deleting {
-                delete(id: deleting.id)
-            }
-        }
+            item: $deleting, confirmation: Self.deleteConfirmation(for:),
+            confirm: { delete(id: $0.id) }
+        )
         .onAppear {
             openRequestedProfile()
             if selected == nil {
@@ -148,7 +142,6 @@ struct AppsPage: View {
     private func confirmDelete(_ profile: AppProfile) {
         guard ProfilesModel.canDelete(id: profile.id) else { return }
         deleting = profile
-        confirmingDelete = true
     }
 
     static func deleteConfirmation(for profile: AppProfile) -> AwaazConfirmation {

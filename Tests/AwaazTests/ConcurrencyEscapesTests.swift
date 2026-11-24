@@ -10,6 +10,7 @@ import Testing
         "Awaaz/App/AppState.swift": (2, "notification observers on queue .main"),
         "Awaaz/Take/CarryOutline.swift": (1, "a Timer added to RunLoop.main"),
         "Awaaz/FixAWord/FixableTextView.swift": (1, "a notification observer on queue .main"),
+        "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),

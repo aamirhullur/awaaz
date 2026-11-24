@@ -118,4 +118,14 @@ extension View {
             AwaazConfirmSheet(confirmation: confirmation, confirm: confirm)
         }
     }
+
+    // ADR 0011 D196
+    func awaazConfirmation<Item: Identifiable>(
+        item: Binding<Item?>, confirmation: @escaping (Item) -> AwaazConfirmation,
+        confirm: @escaping (Item) -> Void
+    ) -> some View {
+        sheet(item: item) { item in
+            AwaazConfirmSheet(confirmation: confirmation(item)) { confirm(item) }
+        }
+    }
 }
