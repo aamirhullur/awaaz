@@ -5,7 +5,7 @@ import Testing
 
 @testable import AwaazInsert
 
-@Suite struct PasterTests {
+@MainActor @Suite struct PasterTests {
     let log = ActionLog()
     let previous = PasteboardContents(items: [
         [PasteboardContents.stringType: Data("before".utf8), "public.rtf": Data([1, 2, 3])],

@@ -1,18 +1,26 @@
-import AVFAudio
 import Foundation
 import Observation
 
 // ADR 0007 D13
 @Observable
 final class AudioPlayback {
+    typealias Factory = (_ audio: Data, _ finished: @escaping () -> Void) throws -> any Player
+
     private(set) var takeID: UUID?
     private(set) var isPlaying = false
-    private(set) var elapsed: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
-    @ObservationIgnored private var player: AVAudioPlayer?
-    @ObservationIgnored private var ticker: Task<Void, Never>?
+    private var position: TimeInterval = 0
+    @ObservationIgnored private var player: (any Player)?
+    @ObservationIgnored private let makePlayer: Factory
 
-    private static let tick: Duration = .milliseconds(100)
+    init(makePlayer: @escaping Factory = { try SystemPlayer(data: $0, finished: $1) }) {
+        self.makePlayer = makePlayer
+    }
+
+    var elapsed: TimeInterval {
+        guard isPlaying, let player else { return position }
+        return player.currentTime
+    }
 
     var progress: Double {
         duration > 0 ? elapsed / duration : 0
@@ -32,52 +40,55 @@ final class AudioPlayback {
 
     private func play(take id: UUID, audio: () throws -> Data) throws {
         stop()
-        let player = try AVAudioPlayer(data: try audio())
-        player.prepareToPlay()
+        weak var made: (any Player)?
+        let player = try makePlayer(try audio()) { [weak self] in
+            guard let self, let made, made === self.player else { return }
+            finished()
+        }
+        made = player
         self.player = player
         takeID = id
         duration = player.duration
-        elapsed = 0
+        position = 0
         resume()
     }
 
     func seek(to fraction: Double) {
         guard let player else { return }
         player.currentTime = fraction * player.duration
-        elapsed = player.currentTime
+        position = player.currentTime
     }
 
     func stop() {
-        ticker?.cancel()
-        ticker = nil
         player?.stop()
         player = nil
         takeID = nil
         isPlaying = false
-        elapsed = 0
+        position = 0
         duration = 0
     }
 
     private func pause() {
-        ticker?.cancel()
-        ticker = nil
-        player?.pause()
+        guard let player else { return }
+        player.pause()
+        position = player.currentTime
         isPlaying = false
     }
 
     private func resume() {
         guard let player else { return }
         player.play()
-        isPlaying = true
-        ticker?.cancel()
-        ticker = Task {
-            while !Task.isCancelled, let player = self.player, player.isPlaying {
-                elapsed = player.currentTime
-                try? await Task.sleep(for: Self.tick)
-            }
-            guard !Task.isCancelled else { return }
-            isPlaying = false
-            elapsed = 0
-        }
+        isPlaying = player.isPlaying
+    }
+
+    func reconcile() {
+        guard isPlaying, let player, !player.isPlaying else { return }
+        position = player.currentTime
+        isPlaying = false
+    }
+
+    private func finished() {
+        isPlaying = false
+        position = 0
     }
 }

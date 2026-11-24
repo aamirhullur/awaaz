@@ -566,7 +566,7 @@ import Testing
         }
     }
 
-    // ADR 0005 D251
+    // ADR 0005 D253
     @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in
             try await speak(rig)
@@ -582,7 +582,7 @@ import Testing
         }
     }
 
-    // ADR 0005 D251
+    // ADR 0005 D253
     @Test func aStalePutBackLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in
             try await speak(rig)

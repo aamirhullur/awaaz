@@ -29,7 +29,7 @@ public struct Undoer: Sendable {
     }
 
     /// Undoes the paste `receipt` records; nil is nothing to undo.
-    public func undo(_ receipt: Receipt?) async -> UndoOutcome {
+    @MainActor public func undo(_ receipt: Receipt?) async -> UndoOutcome {
         guard let receipt else { return .nothingToUndo }
         let interval = Log.takes.beginInterval("undo")
         defer { Log.takes.endInterval("undo", interval) }
@@ -56,7 +56,7 @@ public struct Undoer: Sendable {
             Log.insert.notice("undo refused: the field changed before the deletion")
             return .refused(reason: "The field changed before the deletion.")
         }
-        // ADR 0005 D251
+        // ADR 0005 D253
         if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
             guard field.replaceSelection(with: "") else {
@@ -75,7 +75,7 @@ public struct Undoer: Sendable {
         return .undone
     }
 
-    // ADR 0005 D251
+    // ADR 0005 D253
     private func stillSelects(
         _ range: Range<Int>, startedIn started: EditableField, for receipt: Receipt
     ) -> Bool {
@@ -87,7 +87,7 @@ public struct Undoer: Sendable {
             == .delete(range)
     }
 
-    // ADR 0005 D251
+    // ADR 0005 D253
     private func shows(_ range: Range<Int>, in selections: AsyncStream<Range<Int>?>) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
             group.addTask {

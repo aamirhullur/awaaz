@@ -49,7 +49,6 @@ struct TakeTextView: NSViewRepresentable {
             if let fixed = coordinator.fixedRange(in: text) {
                 host.markFix(fixed)
             }
-            coordinator.fixAtLaunch(in: view)
             coordinator.underlines = []
         }
         if coordinator.underlines != underlines {
@@ -133,24 +132,6 @@ struct TakeTextView: NSViewRepresentable {
         func closePopover() {
             popover?.close()
         }
-
-        func fixAtLaunch(in view: FixableTextView) {
-            guard let words = Self.launchWords, let found = view.string.range(of: words) else {
-                return
-            }
-            Self.launchWords = nil
-            let range = NSRange(found, in: view.string)
-            Task {
-                try? await Task.sleep(for: Self.launchFixDelay)
-                view.window?.makeFirstResponder(view)
-                view.setSelectedRange(range)
-                guard let fix = view.selectedFix else { return }
-                showPopover(for: fix, at: view.selectionRect, in: view)
-            }
-        }
-
-        private static var launchWords = AppState.fixWordAtLaunch
-        private static let launchFixDelay: Duration = .seconds(1)
 
         func popoverDidClose(_ notification: Notification) {
             popover = nil

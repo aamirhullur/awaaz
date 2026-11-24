@@ -39,7 +39,7 @@ import Testing
     private func withRig(
         settings: AwaazCore.Settings = AwaazCore.Settings(
             locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
-        front: FrontApp = LandingTakeTests.app,
+        front: FrontApp = LandingTakeTests.app, landingSettle: Duration = .milliseconds(1),
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -77,7 +77,7 @@ import Testing
         parts.carryEvents = { events }
         let outline = FakeOutline()
         parts.carryOutline = { outline }
-        parts.landingSettle = .milliseconds(1)
+        parts.landingSettle = landingSettle
         let ownWindow = OwnWindowCover()
         parts.pointer = { Self.pointer }
         parts.ownWindowCovers = { _ in ownWindow.covers }
@@ -243,6 +243,24 @@ import Testing
             await take(rig)
             #expect(rig.pastes.strokes == 0)
             #expect(rig.pastes.texts.count == 1)
+        }
+    }
+
+    @Test func aFieldWhoseFocusMovesLateLandsWhenTheAppSaysSo() async throws {
+        try await withRig(landingSettle: .seconds(10)) { rig in
+            rig.landing.pointed = Self.field
+            rig.landing.onFocus = nil
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(await eventually { rig.landing.focusRequests == 1 })
+            rig.focus.now = FocusSnapshot(
+                pid: 42, role: Self.composer.role, isEditable: true, isSecure: false, caret: 0)
+            rig.landing.focusChanged()
+            #expect(await eventually(timeout: .seconds(2)) { rig.pastes.strokes == 1 })
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            let stored = try rig.store.takes(limit: 1).first
+            #expect(stored?.landing == .pointed)
         }
     }
 
