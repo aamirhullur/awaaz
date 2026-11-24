@@ -12,7 +12,6 @@ import Testing
     ]
 
     static let sleepsInLoops: Reviewed = [
-        "Awaaz/FixAWord/FixLearning.swift": (1, "#24: fix notices wait for a free pill on a tick"),
         "Awaaz/Take/TakeCoordinator.swift": (
             1, "the live finish starts one deadline per budget, each sleeping once"
         ),

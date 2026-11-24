@@ -2135,3 +2135,9 @@ The playhead and the time read the player's position when they are drawn, inside
 Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.isPointerOnCard); `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.trackCard)
 
 A notice waits while the pointer is on the card, so it can be read and its button reached, and runs on for what is left of its hold once the pointer goes. The panel tells the model through a tracking area over the card, active even though the panel is never key, set again as the card changes size, with the pointer read once each time it is set, since a tracking area sends no enter for a pointer already inside it. The hold is one sleep for what is left, so nothing runs while the pointer is away; the hold used to wake every 100 ms to ask where the pointer was (issue #34).
+
+### D357. The pill says it went idle last
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.phaseChanged)
+
+Going idle calls `wentIdle` after everything else the phase change does, announcement included. Its listener, the fix notice queue, may show a notice at once, which sets the phase again from inside this change; called any earlier, the rest of the idle change would run against the notice's phase.
