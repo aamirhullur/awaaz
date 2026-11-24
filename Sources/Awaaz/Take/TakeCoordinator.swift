@@ -257,6 +257,7 @@ final class TakeCoordinator {
     @ObservationIgnored private var carried: (text: String, takes: [UUID])?
     @ObservationIgnored let learning: FixLearning
     @ObservationIgnored private var errorReset: Task<Void, Never>?
+    @ObservationIgnored private var undoing: UUID?
     @ObservationIgnored private let logger = Logger.app
 
     init(
@@ -431,6 +432,8 @@ final class TakeCoordinator {
 
     // ADR 0001 D29
     func undoLastTake() async {
+        let undo = UUID()
+        undoing = undo
         if await learning.undoKeyPressed() { return }
         guard sessions.isEmpty else {
             logger.notice("undo ignored while a take is in flight")
@@ -446,6 +449,11 @@ final class TakeCoordinator {
             logger.info("undo with nothing to undo")
         case .refused(let reason):
             logger.notice("undo refused: \(reason, privacy: .public)")
+        }
+        // ADR 0005 D251
+        guard undoing == undo else {
+            logger.info("undo outcome not shown: a newer take or undo started")
+            return
         }
         preview.showAlone(PreviewPhase.afterUndo(outcome))
     }
@@ -681,6 +689,7 @@ final class TakeCoordinator {
         }
         // ADR 0009 D73
         learning.takeWillStart()
+        undoing = nil
         preview.autoHides = true
         let captured = context.snapshot(clipboardSince: nil)
         let mode = Self.mode(for: captured, rawShortcutHeld: rawShortcutHeld())

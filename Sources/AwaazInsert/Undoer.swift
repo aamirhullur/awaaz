@@ -52,6 +52,10 @@ public struct Undoer: Sendable {
             Log.insert.notice("undo refused: the field did not show the pasted text selected")
             return .refused(reason: "The field did not show the pasted text selected.")
         }
+        guard stillSelects(range, startedIn: focused, for: receipt) else {
+            Log.insert.notice("undo refused: the field changed before the deletion")
+            return .refused(reason: "The field changed before the deletion.")
+        }
         // ADR 0005 D251
         if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
@@ -69,6 +73,18 @@ public struct Undoer: Sendable {
         }
         Log.insert.info("undid a paste of \(receipt.text.count) characters")
         return .undone
+    }
+
+    // ADR 0005 D251
+    private func stillSelects(
+        _ range: Range<Int>, startedIn started: EditableField, for receipt: Receipt
+    ) -> Bool {
+        guard let element = started.element, let now = field.focusedField(),
+            now.element == element, now.selection == range
+        else { return false }
+        return UndoPolicy.decide(
+            receipt: receipt, frontmostBundleID: field.frontmostBundleID(), field: now)
+            == .delete(range)
     }
 
     // ADR 0005 D251

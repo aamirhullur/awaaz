@@ -143,6 +143,7 @@ final class FixLearning {
     private var queued: [Queued] = []
     private var queueTask: Task<Void, Never>?
     private var shown: Shown?
+    private var puttingBack: UUID?
     private let logger = Logger.learn
     private let clock: any Clock<Duration>
 
@@ -182,6 +183,7 @@ final class FixLearning {
             showWhenFree()
         }
         shown = nil
+        puttingBack = nil
     }
 
     func pasted(_ receipt: Receipt, take id: UUID, _ take: PastedTake) {
@@ -552,6 +554,7 @@ final class FixLearning {
 
     // ADR 0009 D33
     func undoKeyPressed() async -> Bool {
+        puttingBack = nil
         guard let shown, preview.phase == .notice(shown.notice), let latest = latestPaste(),
             shown.takes.contains(latest)
         else { return false }
@@ -665,11 +668,22 @@ final class FixLearning {
     }
 
     private func putBack(_ receipt: Receipt, old: String) async {
+        let putting = UUID()
+        puttingBack = putting
+        let outcome = await putBackShowing(receipt, old: old)
+        // ADR 0005 D251
+        guard puttingBack == putting else {
+            logger.info("put back outcome not shown: a newer take or undo started")
+            return
+        }
+        preview.showAlone(outcome)
+    }
+
+    private func putBackShowing(_ receipt: Receipt, old: String) async -> PreviewPhase {
         let outcome = await undoer.undo(receipt)
         guard outcome == .undone else {
             logger.notice("put back refused")
-            preview.showAlone(PreviewPhase.afterUndo(outcome))
-            return
+            return PreviewPhase.afterUndo(outcome)
         }
         do {
             _ = try paster.paste(
@@ -682,10 +696,10 @@ final class FixLearning {
             } catch {
                 logger.error("counting a put back failed: \(error)")
             }
-            preview.showAlone(.undone)
+            return .undone
         } catch {
             logger.error("put back could not paste, the word stays on the clipboard: \(error)")
-            preview.showAlone(.clipboardFallback)
+            return .clipboardFallback
         }
     }
 
