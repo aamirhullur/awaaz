@@ -2129,3 +2129,9 @@ Opening Today on a short day and on a long one: the list builds the rows in view
 Where: `Sources/Awaaz/History/HistoryDetailView.swift` (HistoryDetailView.audioBar), `Sources/Awaaz/History/AudioPlayback.swift` (AudioPlayback.elapsed, AudioPlayback.reconcile)
 
 The playhead and the time read the player's position when they are drawn, inside a `TimelineView(.animation(paused:))` that is paused unless a take plays, so nothing reads or wakes while playback is paused, stopped or never started. The end of a take comes from AVAudioPlayer's delegate, which rewinds the playhead to the start. The delegate is not called when the player stops on its own, as when the output device goes away or playback is interrupted, so each tick of the running timeline asks the player whether it still plays and, if not, settles on paused where it stopped, which pauses the timeline too. No timer is added: the check rides the frames that already run while playing. The play state comes from the player after `play()`, so a refused start stays on Play.
+
+### D356. Notice hold pauses while the pointer is on the card
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.isPointerOnCard); `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.trackCard)
+
+A notice waits while the pointer is on the card, so it can be read and its button reached, and runs on for what is left of its hold once the pointer goes. The panel tells the model through a tracking area over the card, active even though the panel is never key, set again as the card changes size, with the pointer read once each time it is set, since a tracking area sends no enter for a pointer already inside it. The hold is one sleep for what is left, so nothing runs while the pointer is away; the hold used to wake every 100 ms to ask where the pointer was (issue #34).
