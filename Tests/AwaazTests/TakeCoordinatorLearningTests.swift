@@ -134,7 +134,8 @@ import Testing
             take: watched.take, message: message, bundleID: "com.apple.Notes", appName: "Notes",
             pasted: watched.receipt.text, final: final, isAllUser: true, ending: ending,
             pastedAt: .now.addingTimeInterval(-ago), lastEditAfter: 0.5, endedAfter: 1,
-            range: ending == .fieldEmptied ? nil : 0..<final.utf16.count)
+            range: ending == .fieldEmptied ? nil : 0..<final.utf16.count,
+            pid: watched.receipt.pid)
     }
 
     // ADR 0009 D125

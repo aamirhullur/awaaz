@@ -35,8 +35,34 @@ public struct AccessibilityFieldEditor: FieldEditing {
             element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
-    @MainActor public func selections() -> AsyncStream<Range<Int>?> {
-        SelectionChanges.stream(of: AccessibilityFocusReader.focusedUIElement())
+    // ADR 0005 D253
+    public func selections() -> AsyncStream<Range<Int>?> {
+        let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        guard let element = AccessibilityFocusReader.focusedUIElement(),
+            let pid = AccessibilityLandingFinder.owner(of: element)
+        else {
+            changed.finish()
+            return selections
+        }
+        let field = FieldElement(element)
+        let changes = ElementChanges.stream(
+            of: element, posting: kAXSelectedTextChangedNotification)
+        let reader = Task {
+            changed.yield(await Self.selection(of: field, in: pid))
+            for await _ in changes {
+                changed.yield(await Self.selection(of: field, in: pid))
+            }
+            changed.finish()
+        }
+        changed.onTermination = { _ in reader.cancel() }
+        return selections
+    }
+
+    private static func selection(of field: FieldElement, in pid: pid_t) async -> Range<Int>? {
+        await AccessibilityRequests.ask(pid) {
+            AccessibilityFocusReader.selectedRange(field.element)
+        }
     }
 
     public func replaceSelection(with text: String) -> Bool {

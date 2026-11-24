@@ -37,8 +37,15 @@ import Testing
                 + "on its own thread or queue, as each declaration says"
         ),
         "AwaazAudio/MicrophoneCapture.swift": (2, "handed between threads only through its mutex"),
+        "AwaazInsert/ElementChanges.swift": (
+            1,
+            "an observer and its element, set once and used on one thread at a time: added off "
+                + "the main thread, its source on the main run loop, removed after the source leaves"
+        ),
         "AwaazInsert/FieldElement.swift": (
-            1, "an AXUIElement, which is safe on any thread, only compared with CFEqual"
+            1,
+            "an AXUIElement, which is safe on any thread, compared with CFEqual and read for its "
+                + "selection"
         ),
         "AwaazInsert/FieldWatcher.swift": (1, "set and read only on the watcher thread"),
         "AwaazInsert/LandingFinder.swift": (
@@ -52,9 +59,9 @@ import Testing
         "Awaaz/Pages/Apps/AppChooserSheet.swift": (1, "reads the Applications folders"),
         "Awaaz/Pages/Settings/NeverMuteList.swift": (1, "asks Core Audio which apps play"),
         "Awaaz/Take/TakeCoordinator.swift": (
-            6,
-            "the capture's stop, the microphone's open, and Accessibility in the app in front, "
-                + "which is never awaaz (FrontApp.now), or at a point after ownWindowCovers"
+            3,
+            "the capture's stop, the microphone's open, and the drop's hit test at a point after "
+                + "ownWindowCovers"
         ),
     ]
 

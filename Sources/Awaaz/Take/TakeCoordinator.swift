@@ -504,18 +504,19 @@ final class TakeCoordinator {
         }
         let text = record.finalText
         let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
+        let read = focusReturned ? await readTarget(in: frontApp()) : nil
         // ADR 0001 D30
-        guard focusReturned, sessions.isEmpty else {
+        guard focusReturned, sessions.isEmpty, let read else {
             return pasteAgainCopy(text, take: id, focusReturned: focusReturned)
         }
-        let now = focus.snapshot()
+        let now = read.focus
         let outcome: PasteAgainOutcome
         switch InsertionPolicy.decide(now: now) {
         case .paste:
-            var target = context.snapshot(clipboardSince: nil)
+            var target = read.context
             target.focus = now
             do {
-                let pasted = PastedText.of(text, mode: record.mode, around: focus.surroundings())
+                let pasted = PastedText.of(text, mode: record.mode, around: read.around)
                 let receipt = try paster.paste(pasted, context: target)
                 lastReceipt = receipt
                 logger.info("take \(id, privacy: .public) pasted again, \(text.count) characters")
@@ -1299,10 +1300,12 @@ final class TakeCoordinator {
             handle(.inserted(nil), take: id)
             return
         }
-        var now = focus.snapshot()
+        let front = frontApp()
+        let focus = focus
+        // ADR 0005 D254
+        var now = await AccessibilityRequests.ask(front?.pid) { focus.snapshot() }
         var decision = InsertionPolicy.decide(now: now)
         var landed: Landing?
-        let front = frontApp()
         // ADR 0005 D27
         if case .clipboardOnly = decision, let front {
             switch await land(in: front) {
@@ -1325,9 +1328,10 @@ final class TakeCoordinator {
                 refreshed.appBundleID = front.bundleID
                 refreshed.appName = front.name
             }
+            let around = await AccessibilityRequests.ask(front?.pid) { focus.surroundings() }
             do {
                 let pasted = PastedText.of(
-                    text, mode: sessions[id]?.mode ?? .dictate, around: focus.surroundings())
+                    text, mode: sessions[id]?.mode ?? .dictate, around: around)
                 let receipt = try paster.paste(pasted, context: refreshed)
                 lastReceipt = receipt
                 latestPaste = id
@@ -1420,25 +1424,29 @@ final class TakeCoordinator {
         if tries.isEmpty {
             logger.notice("landing: no way to try (switches off, or no box learned for this app)")
         }
+        let landing = landing
+        let focus = focus
+        let pid = front.pid
         for (way, find) in tries {
             // ADR 0005 D33
-            guard let field = await Task.detached(operation: find).value else {
+            guard let field = await AccessibilityRequests.ask(pid, find) else {
                 logger.notice("landing: \(way.caption, privacy: .public): no box found")
                 continue
             }
             if field.isSecure { return .secure }
-            let changes = landing.focusChanges(in: front.pid)
-            guard landing.focus(field) else {
+            let changes = await AccessibilityRequests.ask(pid) { landing.focusChanges(in: pid) }
+            guard await AccessibilityRequests.ask(pid, { landing.focus(field) }) else {
                 logger.notice(
                     "landing: \(way.caption, privacy: .public): the app refused the focus request")
                 continue
             }
-            if let now = await editableFocus(in: front.pid, hearing: changes) {
+            if let now = await editableFocus(in: pid, hearing: changes) {
                 logger.info("landed with nothing focused: \(way.caption, privacy: .public)")
                 return .landed(way, now)
             }
+            let stayed = await AccessibilityRequests.ask(pid) { focus.snapshot()?.role }
             logger.notice(
-                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(self.focus.snapshot()?.role ?? "nothing", privacy: .public)"
+                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(stayed ?? "nothing", privacy: .public)"
             )
         }
         return .nothing
@@ -1448,8 +1456,10 @@ final class TakeCoordinator {
     private func editableFocus(
         in pid: pid_t, hearing changes: AsyncStream<Void>
     ) async -> FocusSnapshot? {
-        let editable = { [focus] () -> FocusSnapshot? in
-            guard let now = focus.snapshot(), now.pid == pid, now.isEditable else { return nil }
+        let editable = { [focus] () async -> FocusSnapshot? in
+            guard let now = await AccessibilityRequests.ask(pid, { focus.snapshot() }),
+                now.pid == pid, now.isEditable
+            else { return nil }
             return now
         }
         let deadline = landingSettle * Self.landingChecks
@@ -1464,13 +1474,13 @@ final class TakeCoordinator {
                 wake.finish()
             }
             for await _ in wakes {
-                if let now = editable() {
+                if let now = await editable() {
                     group.cancelAll()
                     return now
                 }
             }
             group.cancelAll()
-            return editable()
+            return await editable()
         }
     }
 
@@ -1481,7 +1491,9 @@ final class TakeCoordinator {
         Task {
             guard let memory = await memoryKey(for: front) else { return }
             // ADR 0005 D34
-            guard let print = await Task.detached(operation: { landing.focusedPrint() }).value
+            guard
+                let print = await AccessibilityRequests.ask(
+                    front.pid, { landing.focusedPrint() })
             else { return }
             boxes.record(print, app: memory.key, name: memory.name)
         }
@@ -1494,7 +1506,7 @@ final class TakeCoordinator {
         guard BoxesModel.isBrowser(bundleID) else { return (bundleID, appName) }
         let landing = landing
         let pid = front.pid
-        guard let host = await Task.detached(operation: { landing.site(in: pid) }).value else {
+        guard let host = await AccessibilityRequests.ask(pid, { landing.site(in: pid) }) else {
             return nil
         }
         return (BoxesModel.key(bundleID: bundleID, site: host), BoxesModel.siteName(host))
@@ -1575,21 +1587,22 @@ final class TakeCoordinator {
             logger.notice("carried take not dropped: the click was not into a text field")
             return false
         }
+        let front = frontApp()
+        let read = await readTarget(in: front)
         // ADR 0001 D53
         guard isCurrent() else { return false }
-        let now = focus.snapshot()
+        let now = read.focus
         guard case .paste = InsertionPolicy.decide(now: now) else {
             logger.notice(
                 "carried take not dropped: the focus is on \(now?.role ?? "nothing", privacy: .public)"
             )
             return false
         }
-        let front = frontApp()
-        var target = context.snapshot(clipboardSince: nil)
+        var target = read.context
         target.focus = now
         do {
             let receipt = try paster.paste(
-                PastedText.of(text, mode: mode, around: focus.surroundings()), context: target)
+                PastedText.of(text, mode: mode, around: read.around), context: target)
             lastReceipt = receipt
             latestPaste = takes.last
             carried = nil
@@ -1606,6 +1619,17 @@ final class TakeCoordinator {
         } catch {
             logger.error("carried take drop failed: \(error)")
             return false
+        }
+    }
+
+    // ADR 0005 D254
+    private func readTarget(
+        in front: FrontApp?
+    ) async -> (focus: FocusSnapshot?, context: TakeContext, around: CaretSurroundings?) {
+        let focus = focus
+        let context = context
+        return await AccessibilityRequests.ask(front?.pid) {
+            (focus.snapshot(), context.snapshot(clipboardSince: nil), focus.surroundings())
         }
     }
 

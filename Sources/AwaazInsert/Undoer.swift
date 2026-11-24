@@ -33,7 +33,7 @@ public struct Undoer: Sendable {
         guard let receipt else { return .nothingToUndo }
         let interval = Log.takes.beginInterval("undo")
         defer { Log.takes.endInterval("undo", interval) }
-        let focused = field.focusedField()
+        let focused = await field.focusedField(for: receipt)
         let decision = UndoPolicy.decide(
             receipt: receipt, frontmostBundleID: field.frontmostBundleID(), field: focused)
         guard case .delete(let range) = decision, let focused else {
@@ -44,22 +44,22 @@ public struct Undoer: Sendable {
             return .refused(reason: "No element has keyboard focus.")
         }
         writes?.awaazWillWrite(pid: receipt.pid)
-        guard field.select(range) else {
+        guard await ask(receipt, { $0.select(range) }) else {
             Log.insert.notice("undo refused: the field would not select the pasted text")
             return .refused(reason: "The field would not select the pasted text.")
         }
-        guard await shows(range, in: field.selections()) else {
+        guard await shows(range, in: await ask(receipt, { $0.selections() })) else {
             Log.insert.notice("undo refused: the field did not show the pasted text selected")
             return .refused(reason: "The field did not show the pasted text selected.")
         }
-        guard stillSelects(range, startedIn: focused, for: receipt) else {
+        guard await stillSelects(range, startedIn: focused, for: receipt) else {
             Log.insert.notice("undo refused: the field changed before the deletion")
             return .refused(reason: "The field changed before the deletion.")
         }
         // ADR 0005 D253
         if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
-            guard field.replaceSelection(with: "") else {
+            guard await ask(receipt, { $0.replaceSelection(with: "") }) else {
                 Log.insert.error("undo failed: the field refused the deletion")
                 return .refused(reason: "The field refused the deletion.")
             }
@@ -75,11 +75,19 @@ public struct Undoer: Sendable {
         return .undone
     }
 
+    // ADR 0005 D254
+    private func ask<T: Sendable>(
+        _ receipt: Receipt, _ request: @Sendable (any FieldEditing) -> T
+    ) async -> T {
+        let field = field
+        return await AccessibilityRequests.ask(receipt.pid) { request(field) }
+    }
+
     // ADR 0005 D253
     private func stillSelects(
         _ range: Range<Int>, startedIn started: EditableField, for receipt: Receipt
-    ) -> Bool {
-        guard let element = started.element, let now = field.focusedField(),
+    ) async -> Bool {
+        guard let element = started.element, let now = await field.focusedField(for: receipt),
             now.element == element, now.selection == range
         else { return false }
         return UndoPolicy.decide(

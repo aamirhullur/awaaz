@@ -43,20 +43,15 @@ import Testing
         ),
         "AwaazInsert/AccessibilityWatchSystem.swift": (3, "the field watcher's, on its thread"),
         "AwaazInsert/AccessibilityWatchedField.swift": (3, "the field watcher's, on its thread"),
-        "AwaazInsert/FocusChanges.swift": (
+        "AwaazInsert/ElementChanges.swift": (
             2,
-            "added and removed through AccessibilityRequests; only the run loop source sits on "
-                + "the main run loop, and its callback asks nothing"
+            "added in the caller's request and removed through AccessibilityRequests; only the "
+                + "run loop source sits on the main run loop, and its callback asks nothing"
         ),
         "AwaazInsert/LandingFinder.swift": (
             3,
             "landing lookups and the focus request through AccessibilityRequests, the ring and "
                 + "drop hit tests in a detached task after OwnWindows"
-        ),
-        "AwaazInsert/SelectionChanges.swift": (
-            2,
-            "added and removed through AccessibilityRequests; the callback on the main run loop "
-                + "only wakes the reader"
         ),
     ]
 
