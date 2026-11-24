@@ -109,7 +109,7 @@ import Testing
     }
 
     @Test func productionInitialiserBuildsWithoutWatchingAnything() {
-        let watcher = FieldWatcher { _ in }
+        let watcher = FieldWatcher(keys: PersonKeys()) { _ in }
         watcher.stop()
     }
 }

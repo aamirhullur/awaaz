@@ -576,11 +576,11 @@ Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (FieldWatchEngine.resolve)
 
 Picks where an edit that could sit anywhere in `locations` really was, from the caret: it sits after inserted text and at a deletion. Without a caret, the latest place.
 
-### D96. User input after own synthesized stroke
+### D96. The person's input after Awaaz's latest write
 
 Where: `Sources/AwaazInsert/FieldWatchEngine.swift` (isUserInput)
 
-Whether the person pressed a key or the mouse in the last second, after Awaaz's own last synthesized stroke.
+Whether the person pressed or repeated a key, or pressed the mouse, in the last second and after Awaaz's latest write. Awaaz's own keys never count (ADR 0004 D86), so no slack follows the write: a Cmd+V that lands late under load stays Awaaz's, and a key the person holds through the paste is theirs from its first repeat. A key from before the write explains no change after it, such as the app reformatting the paste.
 
 ### D97. End all watches in an element
 
@@ -934,7 +934,7 @@ Starts delivering the element's and its app's notifications to `handler`; false 
 
 Where: `Sources/AwaazInsert/WatchableField.swift` (InputClock)
 
-The clock and input history the watcher judges by. The real one reads the uptime clock and CGEventSource; tests use a fake.
+The clock and input history the watcher judges by, which follows the person's keys while the watcher asks. The real one reads the uptime clock, the mouse from CGEventSource, and the person's keys from the hotkey tap through `PersonKeys`; tests use a fake.
 
 ### D156. now on a monotonic clock
 
@@ -942,17 +942,17 @@ Where: `Sources/AwaazInsert/WatchableField.swift` (now)
 
 Seconds on a monotonic clock.
 
-### D157. Seconds since latest input
+### D157. Time of the person's latest input
 
-Where: `Sources/AwaazInsert/WatchableField.swift` (secondsSinceInput)
+Where: `Sources/AwaazInsert/WatchableField.swift` (lastInput)
 
-Seconds since the last key down or mouse down in the session, whichever was later.
+When the person last pressed or repeated a key, or pressed the mouse, whichever was later, on the clock of `now`. Awaaz never clicks, so every mouse down in the session is the person's.
 
-### D158. Key down counter only increases
+### D158. Person's key down counter only increases
 
 Where: `Sources/AwaazInsert/WatchableField.swift` (keyDownCount)
 
-How many key downs the session has seen, a counter that only moves forward.
+How many key downs the person has made, autorepeats in and Awaaz's own keys out, a counter that only moves forward. A held Delete that clears the field counts each repeat, so its last read is stale; Awaaz's next Cmd+V does not count.
 
 ### D159. How edits move or lose the watched region
 
@@ -1012,7 +1012,7 @@ On Dvorak, Paste is Command with the key that types V, 47, and Command with 9 is
 
 Where: `Tests/AwaazInsertTests/FakeField.swift` (FakeInputClock)
 
-A clock the test moves, with the time of the last key or mouse down and a key down counter. The watcher's read-back deadline is on it too, so a test advances past the half second instead of sleeping it.
+A clock the test moves, over a real `PersonKeys` that each press records into as the person's, with the time of the last mouse down. The watcher's read-back deadline is on it too, so a test advances past the half second instead of sleeping it.
 
 ### D169. Smart space shifts paste end by one
 
@@ -1056,11 +1056,11 @@ Where: `Tests/AwaazInsertTests/FieldWatchEngineTests.swift` (FieldWatchEngineTes
 
 Same length: only the window read sees it.
 
-### D176. Synthesized Cmd+V is latest key down
+### D176. A key held from before the paste explains no change after it
 
 Where: `Tests/AwaazInsertTests/FieldWatchEngineTests.swift` (FieldWatchEngineTests)
 
-The synthesized Cmd+V is the latest key down when the app reformats the paste.
+The person's key went down just before the paste and repeats nothing after it, as a held modifier or a key with repeat off does: the app reformatting the paste is other software's.
 
 ### D177. Edit with focus elsewhere not extended
 

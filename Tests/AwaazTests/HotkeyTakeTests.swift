@@ -62,7 +62,7 @@ import Testing
             Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
         }
         parts.rawShortcutHeld = { false }
-        parts.hotkey = { _ in key }
+        parts.hotkey = { _, _ in key }
         parts.clock = clock
         let profiles = ProfilesModel()
         let preview = PreviewModel()

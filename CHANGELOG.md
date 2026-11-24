@@ -18,6 +18,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Learning from your fixes now tells Awaaz's own paste keystroke from your keys by marking the keys Awaaz sends, instead of by timing. A fix made with a key held through the paste, such as holding Delete, counts as yours from its first repeat; before, keys in the first 50 ms after a paste were taken as Awaaz's. A paste keystroke that lands late on a busy Mac is no longer taken as yours, so the app's own change to the pasted text, such as an emoji conversion, is not learned as your fix.
 - A take's playhead on the Takes page moves smoothly with every frame while it plays, and does no work while paused; before, it stepped ten times a second.
 - A carried take's ring around the box under the pointer now follows the pointer as it moves, and costs nothing while the pointer is still; before, it redrew ten times a second the whole time a take was carried.
 - On Takes, scrolling right after picking a day or opening a take from Today now moves the day in the header at once; before, the list ignored your scroll for almost a second.

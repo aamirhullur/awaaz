@@ -12,7 +12,7 @@ extension TakeCoordinator.Parts {
             carries
             ? LandingLog(file: E2EMode.landingLog(in: root), clipboard: PrivateClipboard())
             : LandingLog(file: E2EMode.landingLog(in: root))
-        hotkey = { PostedHotkey(hotkey: $0, listens: true) }
+        hotkey = { hotkey, _ in PostedHotkey(hotkey: hotkey, listens: true) }
         capture = ToneCapture()
         recognizer = FixedRecognizer(words: heard)
         focus = outside
@@ -21,7 +21,7 @@ extension TakeCoordinator.Parts {
         paster = { Paster(events: log, pasteboard: log, writes: $0) }
         undoer = { Undoer(field: outside, events: log, writes: $0) }
         fieldEditor = outside
-        watcher = { _ in outside }
+        watcher = { _, _ in outside }
         otherAudio = outside
         rawShortcutHeld = { false }
         frontApp = { nil }

@@ -24,12 +24,14 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
     // ADR 0005 D99
     private final class Worker {
         let engine: FieldWatchEngine
+        let clock: any InputClock
         var timer: CFRunLoopTimer?
         var ticking = false
         let interval: Double
 
-        init(engine: FieldWatchEngine, interval: Double) {
+        init(engine: FieldWatchEngine, clock: any InputClock, interval: Double) {
             self.engine = engine
+            self.clock = clock
             self.interval = interval
         }
 
@@ -43,6 +45,8 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
                 CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + interval)
                 ticking = true
             }
+            // ADR 0004 D86
+            clock.watchKeys(ticking)
         }
     }
 
@@ -62,10 +66,12 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
     private let onResult: @MainActor @Sendable (FieldWatchResult) -> Void
     private let workspaceObservers = Mutex<[any NSObjectProtocol]>([])
 
-    /// The production watcher; onResult gets each result on the main actor.
-    public convenience init(onResult: @escaping @MainActor @Sendable (FieldWatchResult) -> Void) {
+    /// The production watcher, judging edits by the person's keys; onResult gets each result on the main actor.
+    public convenience init(
+        keys: PersonKeys, onResult: @escaping @MainActor @Sendable (FieldWatchResult) -> Void
+    ) {
         self.init(
-            system: { AccessibilityWatchSystem() }, clock: SystemInputClock(),
+            system: { AccessibilityWatchSystem() }, clock: SystemInputClock(keys: keys),
             interval: Self.pollInterval, onResult: onResult)
         observeWorkspace()
     }
@@ -143,7 +149,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
                 MainActor.assumeIsolated { onResult(result) }
             }
         }
-        let worker = Worker(engine: engine, interval: interval)
+        let worker = Worker(engine: engine, clock: clock, interval: interval)
         engine.system.handler = { [unowned worker] event in
             worker.engine.handle(event)
             worker.reschedule()
@@ -166,6 +172,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         drain()
         CFRunLoopRun()
         engine.endAll(.stopped)
+        clock.watchKeys(false)
         CFRunLoopTimerInvalidate(timer)
         confined.worker = nil
         Log.watch.debug("field watcher thread finished")

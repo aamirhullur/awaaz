@@ -9,7 +9,7 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0001](0001-take-pipeline.md) | Take pipeline | 64 |
 | [0002](0002-recognition.md) | Recognition | 178 |
 | [0003](0003-audio.md) | Audio capture | 182 |
-| [0004](0004-hotkey.md) | Hotkey | 85 |
+| [0004](0004-hotkey.md) | Hotkey | 86 |
 | [0005](0005-landing.md) | Landing | 253 |
 | [0006](0006-context.md) | Context and app profiles | 44 |
 | [0007](0007-store.md) | Store | 100 |
@@ -18,5 +18,5 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0010](0010-app-shell.md) | App shell | 98 |
 | [0011](0011-interface.md) | Interface | 355 |
 | [0012](0012-reliability.md) | Reliability | 63 |
-| [0013](0013-testing.md) | Testing | 314 |
+| [0013](0013-testing.md) | Testing | 315 |
 | [0014](0014-build.md) | Build and release | 101 |

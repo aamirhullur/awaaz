@@ -246,11 +246,11 @@ Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (deliver)
 
 Streams `edge`, after the Escape tap follows the key.
 
-### D41. Escape tap is optional
+### D41. Key tap is optional
 
-Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (addEscapeTap)
+Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (addKeyTap)
 
-Starts watching keystrokes for Escape, on the tap thread's run loop, now that the key is down or the app watches them. Without it the take still runs; only Escape is lost.
+Starts watching keystrokes, on the tap thread's run loop: for Escape now that the key is down or the app watches them, and for the person's keys while a paste is watched. Without it the take still runs and only Escape is lost; a watched paste then sees none of the person's keys, so its edits count as other software's and teach nothing.
 
 ### D42. Watch keys while key up for lock
 
@@ -478,7 +478,7 @@ Finishes at once when the process is not trusted for Accessibility or the tap ca
 
 Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor)
 
-Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, so the main thread never sees the tap, and streams what the key did as edges. Ordinary keystrokes reach the process only while the key is held or the app watches them: a second listen-only keyDown tap, for Escape, lives exactly that long. A key combo is registered as a system hotkey instead, whose press and release arrive on the main thread; the modifier tap still runs, for the Escape tap's run loop.
+Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, so the main thread never sees the tap, and streams what the key did as edges. Ordinary keystrokes reach the process only while the key is held, the app watches them, or a paste is watched: a second listen-only keyDown tap, for Escape and the person's keys, lives exactly that long. A key combo is registered as a system hotkey instead, whose press and release arrive on the main thread; the modifier tap still runs, for the Escape tap's run loop.
 
 ### D80. Key edge times on the uptime clock
 
@@ -515,3 +515,9 @@ Control Option C by default; Control Option Shift C in Awaaz Dev, so one press n
 Where: `Sources/AwaazHotkey/KeyboardShortcuts.Name+Awaaz.swift` (KeyboardShortcuts.Name.undoLastTake)
 
 Control Option Z by default; Control Option Shift Z in Awaaz Dev, so one press never undoes in both apps.
+
+### D86. Awaaz's keys carry a tag; the key tap records the person's
+
+Where: `Sources/AwaazCore/PersonKeys.swift` (PersonKeys), `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor.syncKeyTap), `Sources/AwaazInsert/SystemKeyEvents.swift` (SystemKeyEvents.events), `Sources/AwaazInsert/FieldWatcher.swift` (Worker.reschedule)
+
+Every key event Awaaz posts carries `PersonKeys.awaazTag` as its event source user data, and the key tap records each key down without it, autorepeats included, as the person's: the time it arrived and a count, never which key. The tap is the one place that sees each event and who made it. The session's key counters and times cannot tell: they count Awaaz's posts, and their key down counter skips autorepeats, so every rule built on them misjudged a key held through a paste one way or the other. The key tap also runs while the field watcher watches a paste; the watcher asks through `PersonKeys.watch` from its own thread, and the monitor follows without the main actor. The tap runs on a thread of its own, so a key it has yet to record when the field's change reaches the watcher counts as no key: that edit is other software's, which loses the lesson and never teaches a wrong one.

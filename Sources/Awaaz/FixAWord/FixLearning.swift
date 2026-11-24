@@ -150,7 +150,7 @@ final class FixLearning {
     // ADR 0009 D17
     init(
         preview: PreviewModel, vocabulary: VocabularyModel, writes: OwnWriteRelay, paster: Paster,
-        undoer: Undoer, parts: TakeCoordinator.Parts
+        undoer: Undoer, keys: PersonKeys, parts: TakeCoordinator.Parts
     ) {
         self.preview = preview
         self.vocabulary = vocabulary
@@ -159,7 +159,8 @@ final class FixLearning {
         self.undoer = undoer
         fieldEditor = parts.fieldEditor
         learner = FixLearner(spellChecker: parts.spellChecker)
-        makeWatcher = parts.watcher
+        let watcher = parts.watcher
+        makeWatcher = { watcher(keys, $0) }
         let accessibility = parts.accessibility
         frontmostBundleID = { accessibility.frontmostApp()?.bundleID }
         let focus = parts.focus

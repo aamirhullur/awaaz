@@ -1,5 +1,6 @@
 import AwaazCore
 import CoreGraphics
+import Foundation
 import Testing
 
 @testable import AwaazHotkey
@@ -15,11 +16,42 @@ import Testing
         #expect(HotkeyMonitor.hotkeyMask & Self.bit(.keyUp) == 0)
     }
 
-    @Test func theEscapeTapSeesKeyDownsOnly() {
-        #expect(HotkeyMonitor.escapeMask == Self.bit(.keyDown))
+    @Test func theKeyTapSeesKeyDownsOnly() {
+        #expect(HotkeyMonitor.keyMask == Self.bit(.keyDown))
     }
 
     @Test func aNewMonitorHasNoTapUntilAskedForEvents() {
-        #expect(!HotkeyMonitor(hotkey: .fnGlobe).isActive)
+        #expect(!HotkeyMonitor(hotkey: .fnGlobe, keys: PersonKeys()).isActive)
+    }
+
+    func keyDown(tagged: Bool, repeating: Bool = false) throws -> CGEvent {
+        let source = try #require(CGEventSource(stateID: .hidSystemState))
+        if tagged {
+            source.userData = PersonKeys.awaazTag
+        }
+        let event = try #require(
+            CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true))
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
+        return event
+    }
+
+    @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {
+        let keys = PersonKeys()
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: true))
+        #expect(keys.downs == 0)
+        #expect(keys.lastDown == -.infinity)
+        let pressed = ProcessInfo.processInfo.systemUptime
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false))
+        #expect(keys.downs == 1)
+        #expect(keys.lastDown >= pressed)
+        let repeated = ProcessInfo.processInfo.systemUptime
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, repeating: true))
+        #expect(keys.downs == 2)
+        #expect(keys.lastDown >= repeated)
+        let shift = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: true))
+        shift.type = .flagsChanged
+        monitor.handle(type: .flagsChanged, event: shift)
+        #expect(keys.downs == 2)
     }
 }

@@ -11,8 +11,8 @@ import os
 public final class HotkeyMonitor: Sendable {
     private struct State {
         var tap: CFMachPort?
-        var escapeTap: CFMachPort?
-        var escapeSource: CFRunLoopSource?
+        var keyTap: CFMachPort?
+        var keySource: CFRunLoopSource?
         var runLoop: CFRunLoop?
         var continuation: AsyncStream<KeyEdge>.Continuation?
         var reader: KeyEdgeReader
@@ -22,13 +22,16 @@ public final class HotkeyMonitor: Sendable {
 
     // ADR 0004 D36
     static let hotkeyMask = mask(of: .flagsChanged)
-    static let escapeMask = mask(of: .keyDown)
+    static let keyMask = mask(of: .keyDown)
 
     private let hotkey: Hotkey
+    private let keys: PersonKeys
     private let state: Mutex<State>
 
-    public init(hotkey: Hotkey) {
+    /// A monitor for the key that records the person's key downs into keys.
+    public init(hotkey: Hotkey, keys: PersonKeys) {
         self.hotkey = hotkey
+        self.keys = keys
         state = Mutex(State(reader: KeyEdgeReader(hotkey: hotkey)))
     }
 
@@ -69,6 +72,7 @@ public final class HotkeyMonitor: Sendable {
             return stream
         }
         continuation.onTermination = { [weak self] _ in self?.stop() }
+        keys.onWatchChange { [weak self] in self?.pasteWatchChanged() }
         let thread = Thread { [self] in run() }
         thread.name = "com.razah.awaaz.hotkey"
         thread.qualityOfService = .userInteractive
@@ -84,7 +88,7 @@ public final class HotkeyMonitor: Sendable {
             state.stopping = true
             state.comboTask?.cancel()
             state.comboTask = nil
-            Self.removeEscapeTap(&state)
+            Self.removeKeyTap(&state)
             if let tap = state.tap {
                 CGEvent.tapEnable(tap: tap, enable: false)
                 CFMachPortInvalidate(tap)
@@ -106,7 +110,7 @@ public final class HotkeyMonitor: Sendable {
     public func watchKeys(_ watched: Bool, read: Int) {
         state.withLock { state in
             state.reader.watch(watched, read: read)
-            syncEscapeTap(&state)
+            syncKeyTap(&state)
         }
     }
 
@@ -118,7 +122,7 @@ public final class HotkeyMonitor: Sendable {
             CFRunLoopAddSource(runLoop, source, .commonModes)
             state.runLoop = runLoop
             // ADR 0004 D38
-            syncEscapeTap(&state)
+            syncKeyTap(&state)
             return true
         }
         guard ready else { return }
@@ -126,12 +130,19 @@ public final class HotkeyMonitor: Sendable {
         Log.hotkey.debug("hotkey tap thread finished")
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) {
+    func handle(type: CGEventType, event: CGEvent) {
+        if type == .keyDown,
+            !keys.keyDown(
+                userData: event.getIntegerValueField(.eventSourceUserData),
+                at: ProcessInfo.processInfo.systemUptime)
+        {
+            Log.hotkey.debug("a key Awaaz posted reached the key tap")
+        }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             Log.hotkey.notice("the system disabled a hotkey tap, re-enabling it")
             state.withLock { state in
-                for tap in [state.tap, state.escapeTap].compactMap(\.self) {
+                for tap in [state.tap, state.keyTap].compactMap(\.self) {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }
@@ -162,16 +173,21 @@ public final class HotkeyMonitor: Sendable {
 
     // ADR 0004 D40
     private func deliver(_ edge: KeyEdge?, _ state: inout State) {
-        syncEscapeTap(&state)
+        syncKeyTap(&state)
         guard let edge else { return }
         state.continuation?.yield(edge)
     }
 
-    private func syncEscapeTap(_ state: inout State) {
-        if state.reader.watchesKeys {
-            addEscapeTap(&state)
+    private func pasteWatchChanged() {
+        state.withLock { syncKeyTap(&$0) }
+    }
+
+    // ADR 0004 D86
+    private func syncKeyTap(_ state: inout State) {
+        if state.reader.watchesKeys || keys.isWatched {
+            addKeyTap(&state)
         } else {
-            Self.removeEscapeTap(&state)
+            Self.removeKeyTap(&state)
         }
     }
 
@@ -183,28 +199,29 @@ public final class HotkeyMonitor: Sendable {
     }
 
     // ADR 0004 D41
-    private func addEscapeTap(_ state: inout State) {
-        guard state.escapeTap == nil, let runLoop = state.runLoop else { return }
-        guard let escapeTap = tap(for: Self.escapeMask) else {
-            Log.hotkey.error("the Escape tap could not be created, Escape is off for this take")
+    private func addKeyTap(_ state: inout State) {
+        guard state.keyTap == nil, let runLoop = state.runLoop else { return }
+        guard let keyTap = tap(for: Self.keyMask) else {
+            Log.hotkey.error(
+                "the key tap could not be created, Escape and the person's keys go unseen")
             return
         }
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, escapeTap, 0)
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, keyTap, 0)
         CFRunLoopAddSource(runLoop, source, .commonModes)
-        state.escapeTap = escapeTap
-        state.escapeSource = source
+        state.keyTap = keyTap
+        state.keySource = source
     }
 
-    private static func removeEscapeTap(_ state: inout State) {
-        if let escapeTap = state.escapeTap {
-            CGEvent.tapEnable(tap: escapeTap, enable: false)
-            CFMachPortInvalidate(escapeTap)
+    private static func removeKeyTap(_ state: inout State) {
+        if let keyTap = state.keyTap {
+            CGEvent.tapEnable(tap: keyTap, enable: false)
+            CFMachPortInvalidate(keyTap)
         }
-        if let source = state.escapeSource, let runLoop = state.runLoop {
+        if let source = state.keySource, let runLoop = state.runLoop {
             CFRunLoopRemoveSource(runLoop, source, .commonModes)
         }
-        state.escapeTap = nil
-        state.escapeSource = nil
+        state.keyTap = nil
+        state.keySource = nil
     }
 
     private static func mask(of type: CGEventType) -> CGEventMask {

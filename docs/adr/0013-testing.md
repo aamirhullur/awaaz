@@ -1889,3 +1889,9 @@ Where: `Sources/AwaazHotkey/HotkeyWatching.swift` (HotkeyWatching)
 Where: `Tests/AwaazInsertTests/FieldWatcherTests.swift` (FieldWatcherTests.polledAgain)
 
 Each poll of the watcher's thread starts with one count read. Two count reads after the test's step mean one whole poll began after it, and so one pass of the thread's run loop, which runs the commands sent before it: a test waits on the field's reads, not on real time.
+
+### D315. Tap and watcher tests start the fake clock at the real uptime
+
+Where: `Tests/AwaazInsertTests/TapAndWatcherTests.swift` (TapAndWatcherTests)
+
+The real monitor stamps each key it records with the real uptime, on a thread of its own as the tap does, while the real watcher judges on the test's clock. That clock starts at the real uptime and only moves forward, so a key the tap saw after the paste is after the write and inside the input window, however slow the run.
