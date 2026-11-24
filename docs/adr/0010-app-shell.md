@@ -587,3 +587,9 @@ General with the Dock icon off: Show in menu bar is held on and says why.
 Where: `Tests/AwaazUITests/SettingsSnapshotTests.swift` (generalDockHeld)
 
 General with the menu bar icon off: Show in Dock is held on and says why.
+
+### D98. Menu Undo Last Take undoes at once
+
+Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.lastTake)
+
+The menu bar menu sends an item's action after it ends tracking, and the menu never takes the keyboard focus from the app in front, so Undo Last Take reads the field the text went to with no wait. Measured 2026-11-22 with a MenuBarExtra prototype over TextEdit, three runs: NSMenu.didEndTrackingNotification came 1 to 11 ms before the action, and at the action the system-wide focused element was TextEdit's text area. The item used to wait a fixed 150 ms first (#30).
