@@ -33,11 +33,13 @@ public final class PersonKeys: Sendable {
         state.withLock { $0.isWatched }
     }
 
-    /// A key went down or repeated at `time` on the uptime clock; it counts, and this is true, unless `userData` is Awaaz's tag.
-    @discardableResult public func keyDown(userData: Int64, at time: Double) -> Bool {
+    /// A key went down or repeated at `time` on the uptime clock, nil when unknown; it counts, and this is true, unless `userData` is Awaaz's tag.
+    @discardableResult public func keyDown(userData: Int64, at time: Double?) -> Bool {
         guard userData != Self.awaazTag else { return false }
         state.withLock { state in
-            state.lastDown = max(state.lastDown, time)
+            if let time {
+                state.lastDown = max(state.lastDown, time)
+            }
             state.downs &+= 1
         }
         return true

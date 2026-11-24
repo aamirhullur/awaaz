@@ -68,14 +68,17 @@ import Testing
         monitor.handle(type: .keyDown, event: try keyDown(tagged: true))
         #expect(keys.downs == 0)
         #expect(keys.lastDown == -.infinity)
-        let pressed = ProcessInfo.processInfo.systemUptime
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false))
+        let pressed = ProcessInfo.processInfo.systemUptime - 1
+        let press = try keyDown(tagged: false, stamped: EventStamp.nanoseconds.at(uptime: pressed))
+        monitor.handle(type: .keyDown, event: press)
         #expect(keys.downs == 1)
-        #expect(keys.lastDown >= pressed)
-        let repeated = ProcessInfo.processInfo.systemUptime
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, repeating: true))
+        #expect(abs(keys.lastDown - pressed) < 0.001)
+        let repeated = pressed + 0.5
+        let repetition = try keyDown(
+            tagged: false, repeating: true, stamped: EventStamp.nanoseconds.at(uptime: repeated))
+        monitor.handle(type: .keyDown, event: repetition)
         #expect(keys.downs == 2)
-        #expect(keys.lastDown >= repeated)
+        #expect(abs(keys.lastDown - repeated) < 0.001)
         let shift = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: true))
         shift.type = .flagsChanged
         monitor.handle(type: .flagsChanged, event: shift)
