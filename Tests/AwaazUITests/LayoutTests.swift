@@ -1,8 +1,10 @@
 import AppKit
 import AwaazCore
+import CoreML
 import Foundation
 import SwiftUI
 import Testing
+import Vision
 
 @testable import Awaaz
 
@@ -16,6 +18,25 @@ extension OffscreenUI {
             #expect(!TextCheck.isTruncated("Remove All Learned Words..."))
             #expect(TextCheck.isTruncated("Remove All Learn..."))
             #expect(TextCheck.isTruncated("Not pasted. The focused field is a passw\u{2026}"))
+        }
+
+        @Test func textIsReadOnTheCPU() throws {
+            let request = try TextCheck.request()
+            let stages = try request.supportedComputeStageDevices.keys
+            #expect(!stages.isEmpty)
+            for stage in stages {
+                let device = request.computeDevice(for: stage)
+                #expect(
+                    device.map { if case .cpu = $0 { true } else { false } } == true,
+                    "\(stage.rawValue) runs on \(String(describing: device))")
+            }
+        }
+
+        @Test func aCutLabelIsSeen() throws {
+            let label = Text("Remove every learned word from the dictionary now").lineLimit(1)
+                .frame(width: 160).padding()
+            let image = Offscreen.image(label, size: .width(200), appearance: .light)
+            #expect(try TextCheck.truncatedLines(in: image) == ["Remove every learned w..."])
         }
 
         @Test(arguments: Page.allCases)
