@@ -18,7 +18,7 @@ public final class PersonKeys: Sendable {
     /// No key downs yet, and no paste watched.
     public init() {}
 
-    /// When the person's latest key down reached the tap, in seconds on the uptime clock.
+    /// When the person's latest key went down, in seconds on the uptime clock.
     public var lastDown: Double {
         state.withLock { $0.lastDown }
     }

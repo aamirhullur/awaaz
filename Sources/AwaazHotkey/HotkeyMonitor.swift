@@ -23,6 +23,11 @@ public final class HotkeyMonitor: Sendable {
     // ADR 0004 D36
     static let hotkeyMask = mask(of: .flagsChanged)
     static let keyMask = mask(of: .keyDown)
+    static let secondsPerTick: Double = {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return Double(timebase.numer) / Double(timebase.denom) / 1e9
+    }()
 
     private let hotkey: Hotkey
     private let keys: PersonKeys
@@ -131,10 +136,13 @@ public final class HotkeyMonitor: Sendable {
     }
 
     func handle(type: CGEventType, event: CGEvent) {
+        // ADR 0004 D86
         if type == .keyDown,
             !keys.keyDown(
                 userData: event.getIntegerValueField(.eventSourceUserData),
-                at: ProcessInfo.processInfo.systemUptime)
+                at: min(
+                    Double(event.timestamp) * Self.secondsPerTick,
+                    ProcessInfo.processInfo.systemUptime))
         {
             Log.hotkey.debug("a key Awaaz posted reached the key tap")
         }

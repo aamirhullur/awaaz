@@ -53,6 +53,14 @@ import Testing
         #expect(abs(keys.lastDown - wentDown) < 0.001)
     }
 
+    @Test func aKeyStampedLaterThanTheTapSawItIsRecordedNoLater() throws {
+        let keys = PersonKeys()
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
+        let stamped = ProcessInfo.processInfo.systemUptime + 100
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, at: stamped))
+        #expect(keys.lastDown <= ProcessInfo.processInfo.systemUptime)
+    }
+
     @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)

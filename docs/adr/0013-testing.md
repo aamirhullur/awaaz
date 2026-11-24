@@ -1894,4 +1894,4 @@ Each poll of the watcher's thread starts with one count read. Two count reads af
 
 Where: `Tests/AwaazInsertTests/TapAndWatcherTests.swift` (TapAndWatcherTests)
 
-The real monitor stamps each key it records with the real uptime, on a thread of its own as the tap does, while the real watcher judges on the test's clock. That clock starts at the real uptime and only moves forward, so a key the tap saw after the paste is after the write and inside the input window, however slow the run.
+The real monitor records each key at its own timestamp on the real uptime clock, on a thread of its own as the tap does, while the real watcher judges on the test's clock. That clock starts at the real uptime and only moves forward, so a key stamped as the test runs is after the write and inside the input window, and one stamped before the clock's start is before the write, however slow the run.
