@@ -700,10 +700,11 @@ final class FixLearning {
         // ADR 0005 D254
         let read = await AccessibilityRequests.ask(deleted.pid) {
             () -> (isThere: Bool, focus: FocusSnapshot?) in
+            let now = focus()
             guard receipt.bundleID == fieldEditor.frontmostBundleID(),
                 fieldEditor.focusedField()?.element == deleted
             else { return (false, nil) }
-            return (true, focus())
+            return (true, now)
         }
         guard read.isThere, receipt.bundleID == fieldEditor.frontmostBundleID() else {
             logger.notice("put back left the word on the clipboard: the focus left its field")

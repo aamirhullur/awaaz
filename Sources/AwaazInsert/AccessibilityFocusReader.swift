@@ -22,27 +22,35 @@ public struct AccessibilityFocusReader: FocusReading {
     }
 
     func focusedElement() -> FocusedElement? {
-        let system = Self.systemWide()
-        enableTreeIfFirstSeen(system)
-        return Self.focusedUIElement(system).flatMap(Self.describe)
+        guard let app = Self.focusedApplication() else { return nil }
+        enableTreeIfFirstSeen(app)
+        return Self.focusedUIElement(in: app).flatMap(Self.describe)
+    }
+
+    static func focusedUIElement() -> AXUIElement? {
+        focusedApplication().flatMap(focusedUIElement(in:))
     }
 
     // ADR 0005 D254
-    static func focusedUIElement(_ system: AXUIElement = systemWide()) -> AXUIElement? {
-        if pthread_main_np() == 0, focusedApplicationPID(system) == getpid() { return nil }
-        return focusedUIElementOfAnyApp(system)
+    static func focusedApplication() -> AXUIElement? {
+        guard let app = element(systemWide(), kAXFocusedApplicationAttribute) else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(app, &pid) == .success, pid != getpid() || pthread_main_np() != 0
+        else { return nil }
+        AXUIElementSetMessagingTimeout(app, messagingTimeout)
+        return app
+    }
+
+    static func focusedUIElement(in app: AXUIElement) -> AXUIElement? {
+        guard let element = Self.element(app, kAXFocusedUIElementAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        return element
     }
 
     static func focusedUIElementOfAnyApp(_ system: AXUIElement = systemWide()) -> AXUIElement? {
         guard let element = Self.element(system, kAXFocusedUIElementAttribute) else { return nil }
         AXUIElementSetMessagingTimeout(element, messagingTimeout)
         return element
-    }
-
-    static func focusedApplicationPID(_ system: AXUIElement) -> pid_t? {
-        guard let app = Self.element(system, kAXFocusedApplicationAttribute) else { return nil }
-        var pid: pid_t = 0
-        return AXUIElementGetPid(app, &pid) == .success ? pid : nil
     }
 
     static func systemWide() -> AXUIElement {
@@ -79,13 +87,11 @@ public struct AccessibilityFocusReader: FocusReading {
             })
     }
 
-    private func enableTreeIfFirstSeen(_ system: AXUIElement) {
-        guard let app = Self.element(system, kAXFocusedApplicationAttribute) else { return }
+    private func enableTreeIfFirstSeen(_ app: AXUIElement) {
         var pid: pid_t = 0
         guard AXUIElementGetPid(app, &pid) == .success, seen.firstSighting(of: pid) else {
             return
         }
-        AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
         let result = AXUIElementSetAttributeValue(
             app, Self.manualAccessibility as CFString, kCFBooleanTrue)
         Log.insert.debug("manual accessibility for pid \(pid) answered \(result.rawValue)")

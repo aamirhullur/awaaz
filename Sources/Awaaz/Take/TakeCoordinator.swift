@@ -504,10 +504,15 @@ final class TakeCoordinator {
         }
         let text = record.finalText
         let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
-        let read = focusReturned ? await readTarget(in: frontApp()) : nil
+        let front = focusReturned ? frontApp() : nil
+        let read = focusReturned ? await readTarget(in: front) : nil
         // ADR 0001 D30
         guard focusReturned, sessions.isEmpty, let read else {
             return pasteAgainCopy(text, take: id, focusReturned: focusReturned)
+        }
+        // ADR 0005 D254
+        guard frontApp()?.pid == front?.pid else {
+            return pasteAgainCopy(text, take: id, focusReturned: true)
         }
         let now = read.focus
         let outcome: PasteAgainOutcome
@@ -1324,6 +1329,9 @@ final class TakeCoordinator {
             around = await AccessibilityRequests.ask(front?.pid) { focus.surroundings() }
         }
         // ADR 0005 D254
+        if case .paste = decision, let front, frontApp()?.pid != front.pid {
+            decision = .clipboardOnly(reason: "The app in front changed while its field was read.")
+        }
         guard let mode = sessions[id]?.mode else {
             logger.notice(
                 "take \(id, privacy: .public) not inserted: it ended while the field was read")
@@ -1599,6 +1607,11 @@ final class TakeCoordinator {
         let read = await readTarget(in: front)
         // ADR 0001 D53
         guard isCurrent() else { return false }
+        // ADR 0005 D254
+        guard frontApp()?.pid == front?.pid else {
+            logger.notice("carried take not dropped: the app in front changed while it was read")
+            return false
+        }
         let now = read.focus
         guard case .paste = InsertionPolicy.decide(now: now) else {
             logger.notice(
@@ -1634,11 +1647,16 @@ final class TakeCoordinator {
     private func readTarget(
         in front: FrontApp?
     ) async -> (focus: FocusSnapshot?, context: TakeContext, around: CaretSurroundings?) {
-        let focus = focus
-        let context = context
-        return await AccessibilityRequests.ask(front?.pid) {
-            (focus.snapshot(), context.snapshot(clipboardSince: nil), focus.surroundings())
+        guard let front else {
+            return (focus.snapshot(), context.snapshot(clipboardSince: nil), focus.surroundings())
         }
+        let focus = focus
+        let read = await AccessibilityRequests.ask(front.pid) {
+            (focus: focus.snapshot(), around: focus.surroundings())
+        }
+        let context = TakeContext(
+            appBundleID: front.bundleID, appName: front.name, focus: read.focus)
+        return (read.focus, context, read.around)
     }
 
     // ADR 0001 D54
