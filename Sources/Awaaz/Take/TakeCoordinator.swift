@@ -1319,6 +1319,16 @@ final class TakeCoordinator {
                 break
             }
         }
+        var around: CaretSurroundings?
+        if case .paste = decision {
+            around = await AccessibilityRequests.ask(front?.pid) { focus.surroundings() }
+        }
+        // ADR 0005 D254
+        guard let mode = sessions[id]?.mode else {
+            logger.notice(
+                "take \(id, privacy: .public) not inserted: it ended while the field was read")
+            return
+        }
         switch decision {
         case .paste:
             var refreshed = context
@@ -1328,10 +1338,8 @@ final class TakeCoordinator {
                 refreshed.appBundleID = front.bundleID
                 refreshed.appName = front.name
             }
-            let around = await AccessibilityRequests.ask(front?.pid) { focus.surroundings() }
             do {
-                let pasted = PastedText.of(
-                    text, mode: sessions[id]?.mode ?? .dictate, around: around)
+                let pasted = PastedText.of(text, mode: mode, around: around)
                 let receipt = try paster.paste(pasted, context: refreshed)
                 lastReceipt = receipt
                 latestPaste = id
@@ -1369,7 +1377,7 @@ final class TakeCoordinator {
             do {
                 try paster.copy(text)
                 if settings.carriesToClick {
-                    carry(text, mode: sessions[id]?.mode ?? .dictate, takes: joined + [id])
+                    carry(text, mode: mode, takes: joined + [id])
                     sessions[id]?.delivery = .carried
                     handle(.inserted(nil), take: id)
                     return

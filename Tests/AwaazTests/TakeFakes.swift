@@ -459,13 +459,13 @@ final class FakeFieldEditor: FieldEditing {
         }
     }
 
-    func select(_ range: Range<Int>) -> Bool {
+    func select(_ range: Range<Int>, in field: FieldElement) -> Bool {
         asks.note()
         state.withLock { $0.selection = range }
         return true
     }
 
-    func selections() -> AsyncStream<Range<Int>?> {
+    func selections(of field: FieldElement) -> AsyncStream<Range<Int>?> {
         asks.note()
         let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
@@ -476,7 +476,7 @@ final class FakeFieldEditor: FieldEditing {
         return selections
     }
 
-    func replaceSelection(with text: String) -> Bool {
+    func replaceSelection(with text: String, in field: FieldElement) -> Bool {
         asks.note()
         return state.withLock { state in
             guard let range = state.selection else { return false }

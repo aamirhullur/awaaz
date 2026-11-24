@@ -690,19 +690,36 @@ final class FixLearning {
     }
 
     private func putBackShowing(_ receipt: Receipt, old: String) async -> PreviewPhase {
-        let outcome = await undoer.undo(receipt)
-        guard outcome == .undone else {
+        let undo = await undoer.undoNamingField(receipt)
+        guard undo.outcome == .undone, let deleted = undo.field else {
             logger.notice("put back refused")
-            return PreviewPhase.afterUndo(outcome)
+            return PreviewPhase.afterUndo(undo.outcome)
         }
+        let fieldEditor = fieldEditor
         let focus = focus
         // ADR 0005 D254
-        let now = await AccessibilityRequests.ask(receipt.pid) { focus() }
+        let read = await AccessibilityRequests.ask(deleted.pid) {
+            () -> (isThere: Bool, focus: FocusSnapshot?) in
+            guard receipt.bundleID == fieldEditor.frontmostBundleID(),
+                fieldEditor.focusedField()?.element == deleted
+            else { return (false, nil) }
+            return (true, focus())
+        }
+        guard read.isThere, receipt.bundleID == fieldEditor.frontmostBundleID() else {
+            logger.notice("put back left the word on the clipboard: the focus left its field")
+            do {
+                try paster.copy(old)
+                return .clipboardFallback
+            } catch {
+                logger.error("put back could not copy the word: \(error)")
+                return .error(PreviewPhase.notCopiedCaption)
+            }
+        }
         do {
             _ = try paster.paste(
                 old,
                 context: TakeContext(
-                    appBundleID: receipt.bundleID, appName: receipt.appName, focus: now))
+                    appBundleID: receipt.bundleID, appName: receipt.appName, focus: read.focus))
             logger.info("put a fixed word back")
             do {
                 try store?.recordPutBack()

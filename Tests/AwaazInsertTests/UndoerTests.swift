@@ -124,7 +124,7 @@ import Testing
         editor.update { $0.field?.element = nil }
         let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .refused(reason: "The field changed before the deletion."))
-        #expect(log.actions == [.select(4..<16)])
+        #expect(log.actions.isEmpty)
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheSelection() async {
@@ -199,6 +199,7 @@ import Testing
         var receipt = receipt
         receipt.pid = getpid()
         let editor = editor()
+        editor.update { $0.field?.element = Self.awaaz }
         #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
         #expect(editor.asks > 0)
         #expect(editor.mainThreadAsks == editor.asks)

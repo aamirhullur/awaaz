@@ -6,12 +6,12 @@ public protocol FieldEditing: Sendable {
     func frontmostBundleID() -> String?
     /// The element with keyboard focus, or nil when nothing is focused.
     func focusedField() -> EditableField?
-    /// Selects the UTF-16 `range` in the focused element; false when it refused.
-    func select(_ range: Range<Int>) -> Bool
-    /// The focused element's selected UTF-16 range now, then after each change to it, nil when unreadable; the stream ends when the element cannot be watched.
-    func selections() -> AsyncStream<Range<Int>?>
-    /// Replaces the focused element's selection through its selected text attribute; false when the write failed.
-    func replaceSelection(with text: String) -> Bool
+    /// Selects the UTF-16 `range` in field; false when it refused.
+    func select(_ range: Range<Int>, in field: FieldElement) -> Bool
+    /// The selected UTF-16 range of field now, then after each change to it, nil when unreadable; the stream ends when field cannot be watched.
+    func selections(of field: FieldElement) -> AsyncStream<Range<Int>?>
+    /// Replaces the selection of field through its selected text attribute; false when the write failed.
+    func replaceSelection(with text: String, in field: FieldElement) -> Bool
 }
 
 extension FieldEditing {

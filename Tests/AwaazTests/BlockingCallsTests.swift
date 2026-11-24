@@ -61,6 +61,12 @@ import Testing
         )
     }
 
+    static var accessibilityHelper: Regex<AnyRegexOutput> {
+        try! Regex(
+            #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)\.(?!owner\()[a-z]\w*\("#
+        )
+    }
+
     static var accessibilityRequest: Regex<AnyRegexOutput> {
         try! Regex(
             #"AXUIElement(Copy[A-Za-z]+|SetAttributeValue|IsAttributeSettable|PerformAction|GetAttributeValueCount)\(|AXObserver(Add|Remove)Notification\("#
@@ -101,6 +107,16 @@ import Testing
         }
         for file in Self.accessibilityRequests.keys where found[file] == nil {
             Issue.record("\(file) no longer asks Accessibility; remove it from BlockingCallsTests")
+        }
+    }
+
+    @Test func noMainActorCodeReachesTheAccessibilityHelpers() throws {
+        for file in try SourceScan.count(Self.accessibilityHelper).keys {
+            let text = try SourceScan.text(of: file)
+            #expect(
+                !file.hasPrefix("Awaaz/") && !text.contains(Self.mainActorDeclaration),
+                "\(file) reaches a synchronous Accessibility helper from main actor code; ask it through AccessibilityRequests"
+            )
         }
     }
 }

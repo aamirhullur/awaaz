@@ -30,7 +30,14 @@ public struct Undoer: Sendable {
 
     /// Undoes the paste `receipt` records; nil is nothing to undo.
     @MainActor public func undo(_ receipt: Receipt?) async -> UndoOutcome {
-        guard let receipt else { return .nothingToUndo }
+        await undoNamingField(receipt).outcome
+    }
+
+    /// Undoes the paste `receipt` records, and names the field it deleted from when it did.
+    @MainActor public func undoNamingField(
+        _ receipt: Receipt?
+    ) async -> (outcome: UndoOutcome, field: FieldElement?) {
+        guard let receipt else { return (.nothingToUndo, nil) }
         let interval = Log.takes.beginInterval("undo")
         defer { Log.takes.endInterval("undo", interval) }
         let focused = await field.focusedField(for: receipt)
@@ -39,59 +46,75 @@ public struct Undoer: Sendable {
         guard case .delete(let range) = decision, let focused else {
             if case .refuse(let reason) = decision {
                 Log.insert.notice("undo refused: \(reason, privacy: .public)")
-                return .refused(reason: reason)
+                return (.refused(reason: reason), nil)
             }
-            return .refused(reason: "No element has keyboard focus.")
+            return (.refused(reason: "No element has keyboard focus."), nil)
+        }
+        // ADR 0005 D254
+        guard let target = focused.element else {
+            Log.insert.notice("undo refused: the field cannot be named")
+            return (.refused(reason: "The field changed before the deletion."), nil)
         }
         writes?.awaazWillWrite(pid: receipt.pid)
-        guard await ask(receipt, { $0.select(range) }) else {
+        guard await ask(target, { $0.select(range, in: target) }) else {
             Log.insert.notice("undo refused: the field would not select the pasted text")
-            return .refused(reason: "The field would not select the pasted text.")
+            return (.refused(reason: "The field would not select the pasted text."), nil)
         }
-        guard await shows(range, in: await ask(receipt, { $0.selections() })) else {
+        guard await shows(range, in: await ask(target, { $0.selections(of: target) })) else {
             Log.insert.notice("undo refused: the field did not show the pasted text selected")
-            return .refused(reason: "The field did not show the pasted text selected.")
-        }
-        guard await stillSelects(range, startedIn: focused, for: receipt) else {
-            Log.insert.notice("undo refused: the field changed before the deletion")
-            return .refused(reason: "The field changed before the deletion.")
+            return (.refused(reason: "The field did not show the pasted text selected."), nil)
         }
         // ADR 0005 D253
         if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
-            guard await ask(receipt, { $0.replaceSelection(with: "") }) else {
+            let deleted = await ask(target) { field -> Bool? in
+                guard Self.stillSelects(range, in: target, for: receipt, field) else { return nil }
+                return field.replaceSelection(with: "", in: target)
+            }
+            guard let deleted else { return (Self.changed(), nil) }
+            guard deleted else {
                 Log.insert.error("undo failed: the field refused the deletion")
-                return .refused(reason: "The field refused the deletion.")
+                return (.refused(reason: "The field refused the deletion."), nil)
             }
         } else {
+            // ADR 0005 D254
+            guard
+                await ask(target, { Self.stillSelects(range, in: target, for: receipt, $0) }),
+                field.frontmostBundleID() == receipt.bundleID
+            else { return (Self.changed(), nil) }
             do {
                 try events.post(.delete)
             } catch {
                 Log.insert.error("undo failed: the Delete key could not be sent: \(error)")
-                return .refused(reason: "The Delete key could not be sent.")
+                return (.refused(reason: "The Delete key could not be sent."), nil)
             }
         }
         Log.insert.info("undid a paste of \(receipt.text.count) characters")
-        return .undone
+        return (.undone, target)
     }
 
     // ADR 0005 D254
     private func ask<T: Sendable>(
-        _ receipt: Receipt, _ request: @Sendable (any FieldEditing) -> T
+        _ target: FieldElement, _ request: @Sendable (any FieldEditing) -> T
     ) async -> T {
         let field = field
-        return await AccessibilityRequests.ask(receipt.pid) { request(field) }
+        return await AccessibilityRequests.ask(target.pid) { request(field) }
+    }
+
+    private static func changed() -> UndoOutcome {
+        Log.insert.notice("undo refused: the field changed before the deletion")
+        return .refused(reason: "The field changed before the deletion.")
     }
 
     // ADR 0005 D253
-    private func stillSelects(
-        _ range: Range<Int>, startedIn started: EditableField, for receipt: Receipt
-    ) async -> Bool {
-        guard let element = started.element, let now = await field.focusedField(for: receipt),
-            now.element == element, now.selection == range
+    private static func stillSelects(
+        _ range: Range<Int>, in target: FieldElement, for receipt: Receipt,
+        _ field: any FieldEditing
+    ) -> Bool {
+        guard let bundleID = receipt.bundleID, bundleID == field.frontmostBundleID(),
+            let now = field.focusedField(), now.element == target, now.selection == range
         else { return false }
-        return UndoPolicy.decide(
-            receipt: receipt, frontmostBundleID: field.frontmostBundleID(), field: now)
+        return UndoPolicy.decide(receipt: receipt, frontmostBundleID: bundleID, field: now)
             == .delete(range)
     }
 

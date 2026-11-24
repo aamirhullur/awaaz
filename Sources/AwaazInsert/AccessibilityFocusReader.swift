@@ -27,10 +27,22 @@ public struct AccessibilityFocusReader: FocusReading {
         return Self.focusedUIElement(system).flatMap(Self.describe)
     }
 
+    // ADR 0005 D254
     static func focusedUIElement(_ system: AXUIElement = systemWide()) -> AXUIElement? {
+        if pthread_main_np() == 0, focusedApplicationPID(system) == getpid() { return nil }
+        return focusedUIElementOfAnyApp(system)
+    }
+
+    static func focusedUIElementOfAnyApp(_ system: AXUIElement = systemWide()) -> AXUIElement? {
         guard let element = Self.element(system, kAXFocusedUIElementAttribute) else { return nil }
         AXUIElementSetMessagingTimeout(element, messagingTimeout)
         return element
+    }
+
+    static func focusedApplicationPID(_ system: AXUIElement) -> pid_t? {
+        guard let app = Self.element(system, kAXFocusedApplicationAttribute) else { return nil }
+        var pid: pid_t = 0
+        return AXUIElementGetPid(app, &pid) == .success ? pid : nil
     }
 
     static func systemWide() -> AXUIElement {
