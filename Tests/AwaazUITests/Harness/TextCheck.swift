@@ -1,4 +1,5 @@
 import AppKit
+import CoreML
 import Vision
 
 // ADR 0013 D278
@@ -13,11 +14,21 @@ enum TextCheck {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return []
         }
+        let request = try request()
+        try VNImageRequestHandler(cgImage: cgImage).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    }
+
+    static func request() throws -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: cgImage).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        // ADR 0013 D316
+        for (stage, devices) in try request.supportedComputeStageDevices {
+            request.setComputeDevice(
+                devices.first { if case .cpu = $0 { true } else { false } }, for: stage)
+        }
+        return request
     }
 
     static func truncatedLines(in image: NSImage) throws -> [String] {
