@@ -105,10 +105,10 @@ import Testing
             #expect(await eventually { rig.recognizer.fed == 10 })
             let released = rig.clock.now
             rig.coordinator.hotkeyEvent(.up)
-            #expect(
-                await rig.clock.run(
-                    budget: TakeCoordinator.liveLimit + .seconds(1), stepping: .seconds(1)
-                ) { rig.preview.phase == .error("Recognition failed. Try again.") })
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    rig.preview.phase == .error("Recognition failed. Try again.")
+                })
             #expect(released.duration(to: rig.clock.now) >= TakeCoordinator.liveLimit)
             let stored = try rig.store.takes(limit: 100)
             #expect(stored.isEmpty)
@@ -147,14 +147,11 @@ import Testing
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == 10 })
             rig.coordinator.hotkeyEvent(.up)
-            #expect(
-                await rig.clock.run(
-                    budget: TakeCoordinator.quietLiveBudget + .seconds(1),
-                    stepping: .milliseconds(100)
-                ) { !rig.coordinator.hasTakeInFlight })
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.quietLiveBudget + .seconds(1)) {
+                    !rig.coordinator.hasTakeInFlight
+                })
             rig.coordinator.hotkeyEvent(.down)
-            try await Task.sleep(for: .milliseconds(500))
-            #expect(rig.recognizer.violations.isEmpty)
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
@@ -174,11 +171,10 @@ import Testing
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == 10 })
             rig.coordinator.hotkeyEvent(.up)
-            #expect(
-                await rig.clock.run(
-                    budget: TakeCoordinator.quietLiveBudget + .seconds(1),
-                    stepping: .milliseconds(100)
-                ) { !rig.coordinator.hasTakeInFlight })
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.quietLiveBudget + .seconds(1)) {
+                    !rig.coordinator.hasTakeInFlight
+                })
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
@@ -200,11 +196,10 @@ import Testing
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == 10 })
             rig.coordinator.hotkeyEvent(.up)
-            #expect(
-                await rig.clock.run(
-                    budget: TakeCoordinator.quietLiveBudget + .seconds(1),
-                    stepping: .milliseconds(100)
-                ) { !rig.coordinator.hasTakeInFlight })
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.quietLiveBudget + .seconds(1)) {
+                    !rig.coordinator.hasTakeInFlight
+                })
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)

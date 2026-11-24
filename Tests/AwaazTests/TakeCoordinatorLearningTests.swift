@@ -255,10 +255,7 @@ import Testing
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(try fixed(rig, to: written))
-            _ = await eventually(timeout: .seconds(1)) {
-                !rig.vocabulary.vocabulary.words.isEmpty || rig.notice != nil
-            }
-            await rig.clock.advance(by: .milliseconds(300))
+            await rig.coordinator.learning.weighed()
             #expect(rig.vocabulary.vocabulary.words.isEmpty)
             #expect(rig.notice == nil)
             #expect(try rig.store.fixOutcomes(takes: [take]).isEmpty)
@@ -297,10 +294,7 @@ import Testing
                 try madeBefore(heard, written)
                 try await speak(rig)
                 rig.watcher?.deliver(try fixed(rig, to: fix.1))
-                _ = await eventually(timeout: .seconds(1)) {
-                    !rig.records.isEmpty || rig.notice != nil
-                }
-                await rig.clock.advance(by: .milliseconds(300))
+                await rig.coordinator.learning.weighed()
                 #expect(rig.records.isEmpty)
                 #expect(rig.notice == nil)
             }
@@ -347,10 +341,7 @@ import Testing
             }
             try await speak(rig)
             rig.watcher?.deliver(try fixed(rig, to: fix))
-            _ = await eventually(timeout: .seconds(1)) {
-                !rig.records.isEmpty || rig.notice != nil
-            }
-            await rig.clock.advance(by: .milliseconds(300))
+            await rig.coordinator.learning.weighed()
             #expect(rig.records.isEmpty)
             #expect(rig.notice == nil)
         }

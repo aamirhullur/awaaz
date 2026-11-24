@@ -28,6 +28,52 @@ import Testing
         #expect(preview.phase == .idle)
     }
 
+    @Test func aNoticeHoldWakesOnceWhileThePointerIsAway() async {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let preview = PreviewModel(clock: clock)
+        let notice = PreviewNotice.removed
+        preview.phase = .notice(notice)
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: notice.hold)
+        #expect(preview.phase == .idle)
+        #expect(clock.woken == 1)
+    }
+
+    @Test func aNoticeWaitsWhileThePointerIsOnTheCard() async {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let preview = PreviewModel(clock: clock)
+        let notice = PreviewNotice.removed
+        preview.phase = .notice(notice)
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: notice.hold / 2)
+        preview.isPointerOnCard = true
+        await clock.advance(by: .seconds(10))
+        #expect(preview.phase == .notice(notice))
+        preview.isPointerOnCard = false
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: notice.hold / 2 - .milliseconds(1))
+        #expect(preview.phase == .notice(notice))
+        await clock.advance(by: .milliseconds(1))
+        #expect(preview.phase == .idle)
+    }
+
+    @Test func aNoticeShownUnderThePointerWaitsForItToGo() async {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let preview = PreviewModel(clock: clock)
+        let notice = PreviewNotice.removed
+        preview.isPointerOnCard = true
+        preview.phase = .notice(notice)
+        await clock.advance(by: .seconds(10))
+        #expect(preview.phase == .notice(notice))
+        preview.isPointerOnCard = false
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: notice.hold)
+        #expect(preview.phase == .idle)
+    }
+
     // ADR 0011 D341
     @Test func aMissGoesBackToCarrying() async throws {
         let clock = TestClock()

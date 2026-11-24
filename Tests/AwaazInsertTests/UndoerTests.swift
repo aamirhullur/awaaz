@@ -4,7 +4,7 @@ import Testing
 
 @testable import AwaazInsert
 
-@Suite struct UndoerTests {
+@MainActor @Suite struct UndoerTests {
     let log = ActionLog()
     let receipt = UndoPolicyTests.receipt
 

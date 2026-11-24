@@ -8,7 +8,9 @@ import Testing
     // ADR 0012 D45
     static let assumeIsolated: Reviewed = [
         "Awaaz/App/AppState.swift": (2, "notification observers on queue .main"),
-        "Awaaz/Take/CarryOutline.swift": (1, "a Timer added to RunLoop.main"),
+        "Awaaz/Take/CarryOutline.swift": (
+            1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
+        ),
         "Awaaz/FixAWord/FixableTextView.swift": (1, "a notification observer on queue .main"),
         "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
@@ -24,7 +26,6 @@ import Testing
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
         "AwaazInsert/FieldWatcher.swift": (1, "inside DispatchQueue.main.async"),
-        "AwaazInsert/SystemKeyEvents.swift": (1, "behind a Thread.isMainThread check"),
     ]
 
     // ADR 0012 D46
