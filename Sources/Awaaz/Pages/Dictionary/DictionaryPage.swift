@@ -10,6 +10,10 @@ struct DictionaryPage: View {
     @State private var confirmingRemoveAllLearned = false
     @State private var removeAllIsShort = false
 
+    init(removingAllLearned: Bool = false) {
+        _confirmingRemoveAllLearned = State(initialValue: removingAllLearned)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
