@@ -391,6 +391,11 @@ final class FakeFieldEditor: FieldEditing {
         return true
     }
 
+    func selections() -> AsyncStream<Range<Int>?> {
+        let selection = state.withLock { $0.selection }
+        return AsyncStream { $0.yield(selection) }
+    }
+
     func replaceSelection(with text: String) -> Bool {
         state.withLock { state in
             guard let range = state.selection else { return false }

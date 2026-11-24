@@ -36,6 +36,8 @@ nonisolated struct E2EOutside: FocusReading, AccessibilityReading, PasteboardRea
 
     func select(_ range: Range<Int>) -> Bool { false }
 
+    func selections() -> AsyncStream<Range<Int>?> { AsyncStream { $0.finish() } }
+
     func replaceSelection(with text: String) -> Bool { false }
 
     func muteIfAudible(sparing exceptions: Set<String>) -> Bool { false }

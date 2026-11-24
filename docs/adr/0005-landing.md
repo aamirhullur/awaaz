@@ -266,7 +266,7 @@ What `element` reports about itself, before any judgement.
 
 ### D44. Type id check guards unsafeDowncast
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader attribute); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.axValue); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.caret); `Sources/AwaazInsert/AccessibilityWatchedField.swift` (AccessibilityWatchedField range); `Sources/AwaazInsert/LandingFinder.swift` (LandingFinder selection)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader attribute); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.axValue); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.selectedRange); `Sources/AwaazInsert/AccessibilityWatchedField.swift` (AccessibilityWatchedField range); `Sources/AwaazInsert/LandingFinder.swift` (LandingFinder selection)
 
 The type id check above is the invariant the downcast relies on.
 
@@ -1504,10 +1504,12 @@ Where the caret is now does not change the answer: if it has not moved the text 
 
 Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
 
-selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable or the field is web content (D251). Any failed check touches nothing.
+selects exactly the pasted range, waits until the field shows that selection (D251), then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable or the field is web content (D251). Any failed check touches nothing.
 
-### D251. Web content deletes with the Delete key
+### D251. Delete only a selection the field shows; web content with the Delete key
 
-Where: `Sources/AwaazInsert/Undoer.swift` (Undoer.undo)
+Where: `Sources/AwaazInsert/Undoer.swift` (Undoer.undo); `Sources/AwaazInsert/Undoer.swift` (Undoer.shows); `Sources/AwaazInsert/SelectionChanges.swift` (SelectionChanges)
 
 A settable selected text does not mean the write lands. Chromium reports it settable and answers success to the write without deleting anything: on 2026-11-24 an undo in T3 Code's composer, an Electron text area, left the take selected and logged it as undone (issue #75). So a field that is a web page or sits in one (an AXWebArea at or above it, as in browsers, Electron apps and web views) deletes its confirmed selection with one Delete key stroke, as a person would, and never tries the write. Each undo still makes one deletion attempt, so D145 holds: no write is followed by a Delete. Native fields keep the write, which AppKit applies at once.
+
+A select that answers success has not always landed. Chromium returns success to the selected range write at once and forwards it to the renderer later, without an acknowledgement, while key strokes travel a separate input queue. A Delete posted at once can land before the selection: with the caret after the take's trailing text, it removes that text's last character, then the take is selected and undo reports success. So after the select the undo reads the focused element's selected range back, and deletes only when it is exactly the pasted range. If it is not yet, it waits for that element's selected text changed notifications, heard by an observer on the main run loop that is added before the first read so no change between them is lost, and reads again at each one. One deadline of 500 ms on the injected clock ends the wait and refuses the undo, touching nothing, and an element that cannot be watched is refused at once unless the first read already matches. Every deletion path waits this way, the write and both Delete paths, since each acts on whatever the selection is when it arrives. The deadline is a guess, not a measurement: it is far longer than one trip to a renderer and short enough that a refused undo still answers the press. Undo is a single press, so the wait is not idle work. The callback holds its sink unretained: the watch keeps the sink, the stream's end keeps the watch until it stops on the main actor, and the callback runs only on the main run loop, so none comes after the stop.

@@ -151,14 +151,19 @@ public struct AccessibilityFocusReader: FocusReading {
     }
 
     static func caret(_ element: AXUIElement) -> Int? {
+        selectedRange(element)?.lowerBound
+    }
+
+    static func selectedRange(_ element: AXUIElement) -> Range<Int>? {
         guard let value = attribute(element, kAXSelectedTextRangeAttribute),
             CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
         // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
         var range = CFRange()
-        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range)
+        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range),
+            range.length >= 0
         else { return nil }
-        return range.location
+        return range.location..<(range.location + range.length)
     }
 }

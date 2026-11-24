@@ -541,36 +541,41 @@ final class FixLearning {
     ) {
         let notice = notice.forVoiceOver(NSWorkspace.shared.isVoiceOverEnabled)
         shown = step.map { Shown(notice: notice, takes: takes, step: $0, source: source) }
-        preview.noticeAction = step == nil ? nil : { [weak self] in self?.tapped(notice) }
+        preview.noticeAction =
+            step == nil
+            ? nil
+            : { [weak self] in
+                Task.immediate { await self?.tapped(notice) }
+            }
         preview.showAlone(.notice(notice))
     }
 
     // ADR 0009 D33
-    func undoKeyPressed() -> Bool {
+    func undoKeyPressed() async -> Bool {
         guard let shown, preview.phase == .notice(shown.notice), let latest = latestPaste(),
             shown.takes.contains(latest)
         else { return false }
         switch shown.step {
         case .undo, .putBack:
-            take(shown)
+            await take(shown)
             return true
         case .remove:
             return false
         }
     }
 
-    private func tapped(_ notice: PreviewNotice) {
+    private func tapped(_ notice: PreviewNotice) async {
         guard let shown, shown.notice == notice, preview.phase == .notice(notice) else { return }
-        take(shown)
+        await take(shown)
     }
 
-    private func take(_ shown: Shown) {
+    private func take(_ shown: Shown) async {
         self.shown = nil
         switch shown.step {
         case .undo(let changes):
             undo(changes, takes: shown.takes)
         case .putBack(let receipt, let old):
-            putBack(receipt, old: old)
+            await putBack(receipt, old: old)
         case .remove(let record):
             remove(record)
         }
@@ -659,8 +664,8 @@ final class FixLearning {
         return false
     }
 
-    private func putBack(_ receipt: Receipt, old: String) {
-        let outcome = undoer.undo(receipt)
+    private func putBack(_ receipt: Receipt, old: String) async {
+        let outcome = await undoer.undo(receipt)
         guard outcome == .undone else {
             logger.notice("put back refused")
             preview.showAlone(PreviewPhase.afterUndo(outcome))
