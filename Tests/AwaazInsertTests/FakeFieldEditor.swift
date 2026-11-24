@@ -1,6 +1,8 @@
-import AwaazInsert
+import ApplicationServices
 import Foundation
 import Synchronization
+
+@testable import AwaazInsert
 
 final class FakeFieldEditor: FieldEditing, Sendable {
     struct State {
@@ -14,6 +16,11 @@ final class FakeFieldEditor: FieldEditing, Sendable {
         var watching: AsyncStream<Range<Int>?>.Continuation?
         var asks = 0
         var mainThreadAsks = 0
+        var ownAsksOffMain = 0
+        var reads = 0
+        var afterRead: (count: Int, change: @Sendable (inout State) -> Void)?
+        var onSelect: (@Sendable (inout State) -> Void)?
+        var replacedIn: [FieldElement?] = []
     }
 
     private let state: Mutex<State>
@@ -32,12 +39,25 @@ final class FakeFieldEditor: FieldEditing, Sendable {
 
     var mainThreadAsks: Int { state.withLock { $0.mainThreadAsks } }
 
-    private func noteAsk() {
+    var ownAsksOffMain: Int { state.withLock { $0.ownAsksOffMain } }
+
+    var replacedIn: [FieldElement?] { state.withLock { $0.replacedIn } }
+
+    private func noteAsk(of element: FieldElement?) {
         let onMain = pthread_main_np() != 0
+        var pid: pid_t = 0
+        let isOwn =
+            element.map { AXUIElementGetPid($0.element, &pid) == .success } == true
+            && pid == getpid()
         state.withLock { state in
             state.asks += 1
             if onMain { state.mainThreadAsks += 1 }
+            if isOwn, !onMain { state.ownAsksOffMain += 1 }
         }
+    }
+
+    private var focused: FieldElement? {
+        state.withLock { $0.field?.element }
     }
 
     func frontmostBundleID() -> String? {
@@ -45,21 +65,27 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func focusedField() -> EditableField? {
-        noteAsk()
+        noteAsk(of: focused)
         return state.withLock { state in
-            state.field.map {
+            let read = state.field.map {
                 var field = $0
                 field.selection = state.selection
                 return field
             }
+            state.reads += 1
+            if let after = state.afterRead, after.count == state.reads {
+                after.change(&state)
+            }
+            return read
         }
     }
 
     func select(_ range: Range<Int>) -> Bool {
-        noteAsk()
+        noteAsk(of: focused)
         guard state.withLock({ $0.selects }) else { return false }
         log.record(.select(range))
         state.withLock { state in
+            state.onSelect?(&state)
             if state.selectsAtOnce {
                 state.selection = range
                 state.watching?.yield(range)
@@ -78,7 +104,7 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func selections() -> AsyncStream<Range<Int>?> {
-        noteAsk()
+        noteAsk(of: focused)
         let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
         state.withLock { state in
@@ -89,9 +115,11 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func replaceSelection(with text: String) -> Bool {
-        noteAsk()
+        let target = focused
+        noteAsk(of: target)
         guard state.withLock({ $0.replaces }) else { return false }
         log.record(.replaceSelection(text))
+        state.withLock { $0.replacedIn.append(target) }
         return true
     }
 }

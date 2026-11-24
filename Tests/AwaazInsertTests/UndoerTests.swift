@@ -203,4 +203,43 @@ import Testing
         #expect(editor.asks > 0)
         #expect(editor.mainThreadAsks == editor.asks)
     }
+
+    static let awaaz = FieldElement(AXUIElementCreateApplication(getpid()))
+
+    @Test func theDeletionGoesToTheFieldItCheckedThoughTheFocusMovesRightAfter() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor()
+        let other = Self.other
+        editor.update { $0.afterRead = (2, { $0.field?.element = other }) }
+        #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
+        #expect(editor.replacedIn == [Self.focused])
+    }
+
+    @Test func awaazComingForwardAfterTheLastCheckPostsNoDelete() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor(web: true)
+        editor.update { $0.afterRead = (2, { $0.bundleID = "com.razah.awaaz" }) }
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        #expect(outcome == .refused(reason: "The field changed before the deletion."))
+        #expect(log.actions == [.select(4..<16)])
+    }
+
+    @Test func awaazComingForwardWhileTheSelectionIsPendingIsNeverAskedOffTheMainThread() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor()
+        let awaaz = Self.awaaz
+        editor.update {
+            $0.onSelect = {
+                $0.bundleID = "com.razah.awaaz"
+                $0.field?.element = awaaz
+            }
+        }
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        #expect(outcome == .refused(reason: "The field changed before the deletion."))
+        #expect(log.actions == [.select(4..<16)])
+        #expect(editor.ownAsksOffMain == 0)
+    }
 }

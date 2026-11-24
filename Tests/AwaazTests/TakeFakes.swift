@@ -265,6 +265,26 @@ nonisolated final class Asks: Sendable {
     }
 }
 
+nonisolated final class Gate: Sendable {
+    private let state = Mutex((holding: false, open: false))
+    private let opened = DispatchSemaphore(value: 0)
+
+    var isHolding: Bool { state.withLock { $0.holding } }
+
+    func hold() {
+        let open = state.withLock { state in
+            state.holding = true
+            return state.open
+        }
+        if !open { opened.wait() }
+    }
+
+    func release() {
+        state.withLock { $0.open = true }
+        opened.signal()
+    }
+}
+
 struct FakeFocus: FocusReading {
     static let field = FocusSnapshot(
         pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
@@ -396,9 +416,12 @@ final class FakeFieldEditor: FieldEditing {
         var selection: Range<Int>?
         var showsSelection = true
         var watching: AsyncStream<Range<Int>?>.Continuation?
+        var element = FakeFieldEditor.element
+        var movesFocusAfterDeletion = false
     }
 
     private static let element = FieldElement(AXUIElementCreateApplication(1))
+    private static let elsewhere = FieldElement(AXUIElementCreateApplication(2))
 
     private let state: Mutex<State>
     let asks = Asks()
@@ -421,12 +444,17 @@ final class FakeFieldEditor: FieldEditing {
 
     var isWatched: Bool { state.withLock { $0.watching != nil } }
 
+    var movesFocusAfterDeletion: Bool {
+        get { state.withLock { $0.movesFocusAfterDeletion } }
+        set { state.withLock { $0.movesFocusAfterDeletion = newValue } }
+    }
+
     func focusedField() -> EditableField? {
         asks.note()
         return state.withLock { state in
             EditableField(
                 isEditable: true, isSecure: false, isSelectedTextSettable: true,
-                value: state.value, element: Self.element,
+                value: state.value, element: state.element,
                 selection: state.showsSelection ? state.selection : nil)
         }
     }
@@ -456,6 +484,7 @@ final class FakeFieldEditor: FieldEditing {
             units.replaceSubrange(range, with: Array(text.utf16))
             state.value = String(decoding: units, as: UTF16.self)
             state.selection = nil
+            if state.movesFocusAfterDeletion { state.element = Self.elsewhere }
             return true
         }
     }
@@ -670,7 +699,13 @@ final class FakeCarryEvents: CarryEvents {
 
 final class MovableFocus: FocusReading, @unchecked Sendable {
     private let state = Mutex<FocusSnapshot?>(nil)
+    private let gated = Mutex<Gate?>(nil)
     let asks = Asks()
+
+    var gate: Gate? {
+        get { gated.withLock { $0 } }
+        set { gated.withLock { $0 = newValue } }
+    }
 
     var now: FocusSnapshot? {
         get { state.withLock { $0 } }
@@ -679,6 +714,7 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
 
     func snapshot() -> FocusSnapshot? {
         asks.note()
+        if pthread_main_np() == 0, let gate { gate.hold() }
         return now
     }
 }

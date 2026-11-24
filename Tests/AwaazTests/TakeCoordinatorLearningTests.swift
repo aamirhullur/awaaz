@@ -589,6 +589,26 @@ import Testing
         }
     }
 
+    @Test func aPutBackLeavesTheWordOnTheClipboardWhenTheFocusMovesAfterTheDeletion()
+        async throws
+    {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            rig.field.movesFocusAfterDeletion = true
+            let strokes = rig.pastes.strokes
+            await rig.coordinator.undoLastTake()
+            #expect(rig.field.value == "log into  and check the claim")
+            #expect(rig.pastes.strokes == strokes)
+            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.preview.phase == .clipboardFallback)
+        }
+    }
+
     // ADR 0005 D253
     @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in

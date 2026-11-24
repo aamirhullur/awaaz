@@ -145,6 +145,26 @@ import Testing
         }
     }
 
+    @Test func anEscapeWhileTheFieldIsReadDeliversNothing() async throws {
+        try await withRig { rig in
+            rig.focus.now = FakeFocus.field
+            let gate = Gate()
+            rig.focus.gate = gate
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { gate.isHolding })
+            rig.coordinator.hotkeyEvent(.escape)
+            gate.release()
+            let delivered = await eventually(timeout: .milliseconds(500)) {
+                rig.pastes.strokes > 0 || !rig.pastes.texts.isEmpty
+            }
+            #expect(!delivered)
+            #expect(!rig.coordinator.canUndo)
+        }
+    }
+
     @Test func aDropIntoAnotherAppNeverAsksItOnTheMainThread() async throws {
         try await withRig { rig in
             await take(rig)
