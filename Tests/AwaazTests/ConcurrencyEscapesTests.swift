@@ -15,6 +15,9 @@ import Testing
         "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
+        "Awaaz/Window/ListScrollWatch.swift": (
+            1, "a clip view's bounds observer, which AppKit posts on the main thread"
+        ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
