@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import CoreGraphics
 import Foundation
 import Testing
@@ -43,12 +44,6 @@ import Testing
     func polledAgain() async throws {
         let reads = field.countReads
         try #require(await eventually { field.countReads > reads + 1 })
-    }
-
-    static func ticks(atUptime uptime: Double) -> UInt64 {
-        var timebase = mach_timebase_info_data_t()
-        mach_timebase_info(&timebase)
-        return UInt64(uptime * 1e9 * Double(timebase.denom) / Double(timebase.numer))
     }
 
     func personsKey(
@@ -103,7 +98,10 @@ import Testing
         #expect(!result.isAllUser)
     }
 
-    @Test @MainActor func aHeldKeysRepeatReachingTheTapBeforeTheEditMakesItThePersons()
+    @Test(arguments: EventStamp.allCases) @MainActor
+    func aHeldKeysRepeatReachingTheTapBeforeTheEditMakesItThePersons(
+        _ stamp: EventStamp
+    )
         async throws
     {
         let delivered = DeliveredResults()
@@ -112,7 +110,8 @@ import Testing
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
         try await paste(into: watcher)
         try await readBack()
-        #expect(await personsKey(monitor, wentDownAt: mach_absolute_time(), repeating: true))
+        let now = ProcessInfo.processInfo.systemUptime
+        #expect(await personsKey(monitor, wentDownAt: stamp.at(uptime: now), repeating: true))
         let end = field.text.utf16.count
         field.delete((end - 1)..<end)
         try await polledAgain()
@@ -121,17 +120,39 @@ import Testing
         #expect(result.isAllUser)
     }
 
-    @Test @MainActor func aKeyPressedBeforeThePasteWhoseCallbackRunsLateIsNotThePersons()
+    @Test(arguments: EventStamp.allCases) @MainActor
+    func aKeyPressedBeforeThePasteWhoseCallbackRunsLateIsNotThePersons(
+        _ stamp: EventStamp
+    )
         async throws
     {
         let delivered = DeliveredResults()
         let watcher = watcher(delivered)
         defer { watcher.stop() }
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
-        let wentDown = Self.ticks(atUptime: clock.now - 0.2)
+        let wentDown = stamp.at(uptime: clock.now - 0.2)
         try await paste(into: watcher)
         try await readBack()
         #expect(await personsKey(monitor, wentDownAt: wentDown))
+        let smile = try #require(field.range(of: ":smile:"))
+        field.replace(smile, with: "\u{FFFC}")
+        try await polledAgain()
+        let result = try await sent(delivered)
+        #expect(result.final == "Hello \u{FFFC} to Edne")
+        #expect(!result.isAllUser)
+    }
+
+    @Test(arguments: [
+        0, EventStamp.nanoseconds.at(uptime: ProcessInfo.processInfo.systemUptime + 3600),
+    ])
+    @MainActor func aKeyStampedOnNeitherClockIsNoInput(_ timestamp: UInt64) async throws {
+        let delivered = DeliveredResults()
+        let watcher = watcher(delivered)
+        defer { watcher.stop() }
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
+        try await paste(into: watcher)
+        try await readBack()
+        #expect(await personsKey(monitor, wentDownAt: timestamp))
         let smile = try #require(field.range(of: ":smile:"))
         field.replace(smile, with: "\u{FFFC}")
         try await polledAgain()

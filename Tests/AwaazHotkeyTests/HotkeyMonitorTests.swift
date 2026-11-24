@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import CoreGraphics
 import Foundation
 import Testing
@@ -24,15 +25,10 @@ import Testing
         #expect(!HotkeyMonitor(hotkey: .fnGlobe, keys: PersonKeys()).isActive)
     }
 
-    static func ticks(atUptime uptime: Double) -> UInt64 {
-        var timebase = mach_timebase_info_data_t()
-        mach_timebase_info(&timebase)
-        return UInt64(uptime * 1e9 * Double(timebase.denom) / Double(timebase.numer))
-    }
-
     func keyDown(
         tagged: Bool, repeating: Bool = false,
-        at uptime: Double = ProcessInfo.processInfo.systemUptime
+        stamped timestamp: UInt64 = EventStamp.nanoseconds.at(
+            uptime: ProcessInfo.processInfo.systemUptime)
     ) throws -> CGEvent {
         let source = try #require(CGEventSource(stateID: .hidSystemState))
         if tagged {
@@ -41,24 +37,29 @@ import Testing
         let event = try #require(
             CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true))
         event.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
-        event.timestamp = Self.ticks(atUptime: uptime)
+        event.timestamp = timestamp
         return event
     }
 
-    @Test func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt() throws {
+    @Test(arguments: EventStamp.allCases)
+    func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt(_ stamp: EventStamp) throws {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
         let wentDown = ProcessInfo.processInfo.systemUptime - 2
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, at: wentDown))
+        monitor.handle(
+            type: .keyDown, event: try keyDown(tagged: false, stamped: stamp.at(uptime: wentDown)))
         #expect(abs(keys.lastDown - wentDown) < 0.001)
     }
 
-    @Test func aKeyStampedLaterThanTheTapSawItIsRecordedNoLater() throws {
+    @Test(arguments: [
+        0, EventStamp.nanoseconds.at(uptime: ProcessInfo.processInfo.systemUptime + 3600),
+    ])
+    func aKeyStampedOnNeitherClockCountsWithNoTime(_ timestamp: UInt64) throws {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
-        let stamped = ProcessInfo.processInfo.systemUptime + 100
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, at: stamped))
-        #expect(keys.lastDown <= ProcessInfo.processInfo.systemUptime)
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, stamped: timestamp))
+        #expect(keys.downs == 1)
+        #expect(keys.lastDown == -.infinity)
     }
 
     @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {
