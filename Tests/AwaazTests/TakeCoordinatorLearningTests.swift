@@ -70,7 +70,7 @@ import Testing
         parts.paster = {
             Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
         }
-        parts.undoer = { Undoer(field: field, events: pastes, writes: $0) }
+        parts.undoer = { Undoer(field: field, events: pastes, writes: $0, clock: clock) }
         parts.fieldEditor = field
         parts.watcher = { onResult in made.make(onResult) }
         parts.spellChecker = KnowingSpellChecker()
@@ -564,6 +564,48 @@ import Testing
             #expect(rig.preview.phase == .undone)
             #expect(rig.coordinator.canUndo)
         }
+    }
+
+    // ADR 0005 D251
+    @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.edne + " "
+            rig.field.showsSelection = false
+            let undo = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.isWatched })
+            await startsATakeAsTheWaitEnds(rig)
+            await undo.value
+            #expect(rig.preview.phase == .listening)
+            rig.coordinator.hotkeyEvent(.up)
+            await finish(rig, stored: 2)
+        }
+    }
+
+    // ADR 0005 D251
+    @Test func aStalePutBackLeavesANewerTakesPillAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.caption == "Removed from your dictionary")
+            rig.field.showsSelection = false
+            let putBack = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.isWatched })
+            await startsATakeAsTheWaitEnds(rig)
+            await putBack.value
+            #expect(rig.preview.phase == .listening)
+            rig.coordinator.hotkeyEvent(.up)
+            await finish(rig, stored: 2)
+        }
+    }
+
+    func startsATakeAsTheWaitEnds(_ rig: Rig) async {
+        rig.coordinator.hotkeyEvent(.down)
+        #expect(await eventually { rig.preview.phase == .listening })
+        await rig.clock.advance(by: Undoer.selectionDeadline)
     }
 
     // ADR 0009 D144

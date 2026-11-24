@@ -22,7 +22,9 @@ public struct AccessibilityFieldEditor: FieldEditing {
             value: focused.isSecure
                 ? nil : AccessibilityFocusReader.string(element, kAXValueAttribute),
             isWebContent: focused.role == FocusedElement.webAreaRole
-                || AccessibilityFocusReader.page(containing: element) != nil)
+                || AccessibilityFocusReader.page(containing: element) != nil,
+            element: FieldElement(element),
+            selection: AccessibilityFocusReader.selectedRange(element))
     }
 
     public func select(_ range: Range<Int>) -> Bool {

@@ -1,4 +1,5 @@
 import AVFAudio
+import ApplicationServices
 import AwaazAudio
 import AwaazContext
 import AwaazCore
@@ -366,7 +367,11 @@ final class FakeFieldEditor: FieldEditing {
     private struct State {
         var value: String
         var selection: Range<Int>?
+        var showsSelection = true
+        var watching: AsyncStream<Range<Int>?>.Continuation?
     }
+
+    private static let element = FieldElement(AXUIElementCreateApplication(1))
 
     private let state: Mutex<State>
 
@@ -381,9 +386,20 @@ final class FakeFieldEditor: FieldEditing {
 
     func frontmostBundleID() -> String? { "com.apple.Notes" }
 
+    var showsSelection: Bool {
+        get { state.withLock { $0.showsSelection } }
+        set { state.withLock { $0.showsSelection = newValue } }
+    }
+
+    var isWatched: Bool { state.withLock { $0.watching != nil } }
+
     func focusedField() -> EditableField? {
-        EditableField(
-            isEditable: true, isSecure: false, isSelectedTextSettable: true, value: value)
+        state.withLock { state in
+            EditableField(
+                isEditable: true, isSecure: false, isSelectedTextSettable: true,
+                value: state.value, element: Self.element,
+                selection: state.showsSelection ? state.selection : nil)
+        }
     }
 
     func select(_ range: Range<Int>) -> Bool {
@@ -392,8 +408,13 @@ final class FakeFieldEditor: FieldEditing {
     }
 
     func selections() -> AsyncStream<Range<Int>?> {
-        let selection = state.withLock { $0.selection }
-        return AsyncStream { $0.yield(selection) }
+        let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        state.withLock { state in
+            state.watching = changed
+            changed.yield(state.showsSelection ? state.selection : nil)
+        }
+        return selections
     }
 
     func replaceSelection(with text: String) -> Bool {

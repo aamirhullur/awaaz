@@ -1,3 +1,4 @@
+import ApplicationServices
 import AwaazCore
 import AwaazTestSupport
 import Foundation
@@ -8,6 +9,8 @@ import Testing
 @Suite struct UndoerTests {
     let log = ActionLog()
     let receipt = UndoPolicyTests.receipt
+    static let focused = FieldElement(AXUIElementCreateApplication(1))
+    static let other = FieldElement(AXUIElementCreateApplication(2))
 
     func undoer(_ editor: FakeFieldEditor, _ events: FakeKeyEvents) -> Undoer {
         Undoer(field: editor, events: events)
@@ -20,7 +23,7 @@ import Testing
             bundleID: "com.apple.Notes",
             field: EditableField(
                 isEditable: true, isSecure: false, isSelectedTextSettable: settable, value: value,
-                isWebContent: web),
+                isWebContent: web, element: Self.focused),
             log: log)
     }
 
@@ -49,7 +52,7 @@ import Testing
         #expect(log.actions == [.select(4..<16), .post(.delete)])
     }
 
-    static let deletions: [(settable: Bool, web: Bool, deletion: PasteAction)] = [
+    nonisolated static let deletions: [(settable: Bool, web: Bool, deletion: PasteAction)] = [
         (true, false, .replaceSelection("")), (true, true, .post(.delete)),
         (false, false, .post(.delete)),
     ]
@@ -84,6 +87,43 @@ import Testing
         #expect(
             await undo.value
                 == .refused(reason: "The field did not show the pasted text selected."))
+        #expect(log.actions == [.select(4..<16)])
+    }
+
+    @Test(arguments: deletions)
+    func aFocusMoveDuringTheWaitTouchesNothing(
+        settable: Bool, web: Bool, deletion: PasteAction
+    ) async {
+        let editor = editor(settable: settable, web: web)
+        editor.update { $0.selectsAtOnce = false }
+        let clock = TestClock()
+        let undoer = Undoer(field: editor, events: FakeKeyEvents(log: log), clock: clock)
+        let undo = Task { await undoer.undo(receipt) }
+        _ = await clock.run(budget: .zero) { clock.sleeping == 1 || log.actions.count > 1 }
+        editor.update { $0.field?.element = Self.other }
+        editor.land()
+        #expect(await undo.value == .refused(reason: "The field changed before the deletion."))
+        #expect(log.actions == [.select(4..<16)])
+    }
+
+    @Test func textChangedDuringTheWaitTouchesNothing() async {
+        let editor = editor()
+        editor.update { $0.selectsAtOnce = false }
+        let clock = TestClock()
+        let undoer = Undoer(field: editor, events: FakeKeyEvents(log: log), clock: clock)
+        let undo = Task { await undoer.undo(receipt) }
+        _ = await clock.run(budget: .zero) { clock.sleeping == 1 || log.actions.count > 1 }
+        editor.update { $0.field?.value = "Hi. Hello, there. More" }
+        editor.land()
+        #expect(await undo.value == .refused(reason: "The field changed before the deletion."))
+        #expect(log.actions == [.select(4..<16)])
+    }
+
+    @Test func aFieldWithoutAnElementIsRefused() async {
+        let editor = editor()
+        editor.update { $0.field?.element = nil }
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        #expect(outcome == .refused(reason: "The field changed before the deletion."))
         #expect(log.actions == [.select(4..<16)])
     }
 
