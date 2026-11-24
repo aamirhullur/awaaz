@@ -7,6 +7,10 @@ final class FakeFieldEditor: FieldEditing, Sendable {
         var field: EditableField?
         var selects = true
         var replaces = true
+        var selectsAtOnce = true
+        var selection: Range<Int>?
+        var pending: Range<Int>?
+        var watching: AsyncStream<Range<Int>?>.Continuation?
     }
 
     private let state: Mutex<State>
@@ -32,7 +36,32 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     func select(_ range: Range<Int>) -> Bool {
         guard state.withLock({ $0.selects }) else { return false }
         log.record(.select(range))
+        state.withLock { state in
+            if state.selectsAtOnce {
+                state.selection = range
+                state.watching?.yield(range)
+            } else {
+                state.pending = range
+            }
+        }
         return true
+    }
+
+    func land() {
+        state.withLock { state in
+            state.selection = state.pending
+            state.watching?.yield(state.pending)
+        }
+    }
+
+    func selections() -> AsyncStream<Range<Int>?> {
+        let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        state.withLock { state in
+            state.watching = changed
+            changed.yield(state.selection)
+        }
+        return selections
     }
 
     func replaceSelection(with text: String) -> Bool {

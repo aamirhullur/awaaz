@@ -94,7 +94,8 @@ let package = Package(
             name: "AwaazHotkeyTests", dependencies: ["AwaazCore", "AwaazHotkey"],
             swiftSettings: library),
         .testTarget(
-            name: "AwaazInsertTests", dependencies: ["AwaazInsert"], swiftSettings: library),
+            name: "AwaazInsertTests", dependencies: ["AwaazInsert", "AwaazTestSupport"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazContextTests", dependencies: ["AwaazContext"], swiftSettings: library),
         .testTarget(
