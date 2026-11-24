@@ -1883,3 +1883,9 @@ An injected `any Clock<Duration>` cannot subtract its instants, which it holds o
 Where: `Sources/AwaazHotkey/HotkeyWatching.swift` (HotkeyWatching)
 
 `HotkeyMonitor` is the real one; tests post keys through a scripted one, so the app's decoder and its takes are tested together.
+
+### D314. Two reads prove a whole poll
+
+Where: `Tests/AwaazInsertTests/FieldWatcherTests.swift` (FieldWatcherTests.polledAgain)
+
+Each poll of the watcher's thread starts with one count read. Two count reads after the test's step mean one whole poll began after it, and so one pass of the thread's run loop, which runs the commands sent before it: a test waits on the field's reads, not on real time.
