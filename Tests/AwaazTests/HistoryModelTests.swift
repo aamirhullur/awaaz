@@ -28,6 +28,90 @@ import Testing
         }
     }
 
+    @Test func aNewDayReadsTheStatsOfTheNewDay() async throws {
+        let calendar = Calendar.current
+        let day = calendar.date(from: DateComponents(year: 2026, month: 10, day: 6))!
+        let lateNight = day.addingTimeInterval(24 * 3600 - 60)
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        try save(1, endingAt: lateNight.addingTimeInterval(-60), in: store)
+        let center = NotificationCenter()
+        let history = await AppClock.freeze(at: lateNight, calendar: calendar) {
+            let history = HistoryModel(profiles: ProfilesModel(), center: center)
+            history.store = store
+            return history
+        }
+        #expect(history.todayStats?.takes == 1)
+        let morning = lateNight.addingTimeInterval(120)
+        await AppClock.freeze(at: morning, calendar: calendar) {
+            center.post(name: .NSCalendarDayChanged, object: nil)
+            #expect(history.todayStats?.covers(morning) == true)
+            #expect(history.todayStats?.takes == 0)
+            #expect(history.missedTodayCount == 0)
+        }
+    }
+
+    @Test func aNewDayKeepsTheTakesListedAndTheSelection() async throws {
+        let calendar = Calendar.current
+        let day = calendar.date(from: DateComponents(year: 2026, month: 10, day: 6))!
+        let lateNight = day.addingTimeInterval(24 * 3600 - 60)
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        try save(HistoryModel.limit + 50, endingAt: lateNight.addingTimeInterval(-60), in: store)
+        let center = NotificationCenter()
+        let history = await AppClock.freeze(at: lateNight, calendar: calendar) {
+            let history = HistoryModel(profiles: ProfilesModel(), center: center)
+            history.store = store
+            return history
+        }
+        let listed = history.rows.map(\.id)
+        let oldest = try #require(history.rows.last)
+        history.select(oldest.id, scroll: false)
+        #expect(listed.count == HistoryModel.limit + 50)
+        #expect(history.sections.first?.title == "Today")
+        let morning = lateNight.addingTimeInterval(120)
+        await AppClock.freeze(at: morning, calendar: calendar) {
+            center.post(name: .NSCalendarDayChanged, object: nil)
+            #expect(history.selected?.id == oldest.id)
+            #expect(history.rows.map(\.id) == listed)
+            #expect(history.todayStats?.covers(morning) == true)
+            #expect(history.todayStats?.takes == 0)
+            #expect(history.missedTodayCount == 0)
+            #expect(history.sections.first?.title == "Yesterday")
+            #expect(history.shownDayTitle.hasPrefix("Yesterday"))
+            #expect(history.canShowNextDay)
+        }
+    }
+
+    @Test func aReloadAfterAMissedMidnightNamesTheNewDay() async throws {
+        let calendar = Calendar.current
+        let day = calendar.date(from: DateComponents(year: 2026, month: 10, day: 6))!
+        let lateNight = day.addingTimeInterval(24 * 3600 - 60)
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        try save(3, endingAt: lateNight.addingTimeInterval(-60), in: store)
+        let history = await AppClock.freeze(at: lateNight, calendar: calendar) {
+            let history = HistoryModel(profiles: ProfilesModel(), center: NotificationCenter())
+            history.store = store
+            return history
+        }
+        #expect(history.sections.first?.title == "Today")
+        await AppClock.freeze(at: lateNight.addingTimeInterval(120), calendar: calendar) {
+            history.reload()
+            #expect(history.sections.first?.title == "Yesterday")
+            #expect(history.canShowNextDay)
+        }
+    }
+
     @Test func aLongDayIsListedWhole() throws {
         try withHistory { history, store in
             let calendar = AppClock.calendar

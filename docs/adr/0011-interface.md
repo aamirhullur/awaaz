@@ -880,7 +880,7 @@ All, then one chip per app used on the shown day, busiest first, then Did not la
 
 Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.missedTodayCount)
 
-How many of today's takes did not land, for the sidebar's badge beside Takes: from `todayStats`, so takes older than the list count too, or over the listed takes when the stats are from an earlier day.
+How many of today's takes did not land, for the sidebar's badge beside Takes: from `todayStats`, so takes older than the list count too. The model reads its stats and day titles again when the calendar day changes (`NSCalendarDayChanged`), so they always cover today, and leaves the listed takes and the selection as they were.
 
 ### D147. Scrolling the list does not request a scroll
 
@@ -1176,11 +1176,11 @@ Where: `Sources/Awaaz/Pages/Apps/AppCatalog.swift` (AppCatalog.installedApps)
 
 The apps in /Applications, /System/Applications, their Utilities and ~/Applications. Reads the disk, so it runs off the main actor.
 
-### D196. Delete confirmation keeps its profile while leaving
+### D196. A confirmation keeps its question while leaving
 
-Where: `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.deleting)
+Where: `Sources/Awaaz/Components/AwaazSheet.swift` (View.awaazConfirmation(item:confirmation:confirm:))
 
-The profile the delete confirmation names; kept while the sheet leaves, so its title does not change on the way out.
+A confirmation about one thing (the profile to delete, the Keep takes question) is presented from that optional value with `sheet(item:)`, which keeps the last value's content while the sheet leaves, so its title does not change on the way out and no stand-in value is needed while nothing is asked.
 
 ### D197. Sample text is one ignored accessibility element
 
