@@ -87,7 +87,7 @@ struct MenuContent: View {
             .globalKeyboardShortcut(.copyLastTake)
             // ADR 0010 D98
             Button("Undo Last Take") {
-                appState.coordinator.undoLastTake()
+                Task.immediate { await appState.coordinator.undoLastTake() }
             }
             .globalKeyboardShortcut(.undoLastTake)
             .disabled(!appState.coordinator.canUndo)

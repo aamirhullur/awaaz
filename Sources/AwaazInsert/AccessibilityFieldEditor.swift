@@ -20,7 +20,11 @@ public struct AccessibilityFieldEditor: FieldEditing {
             isSelectedTextSettable: focused.isSelectedTextSettable,
             // ADR 0005 D42
             value: focused.isSecure
-                ? nil : AccessibilityFocusReader.string(element, kAXValueAttribute))
+                ? nil : AccessibilityFocusReader.string(element, kAXValueAttribute),
+            isWebContent: focused.role == FocusedElement.webAreaRole
+                || AccessibilityFocusReader.page(containing: element) != nil,
+            element: FieldElement(element),
+            selection: AccessibilityFocusReader.selectedRange(element))
     }
 
     public func select(_ range: Range<Int>) -> Bool {
@@ -29,6 +33,10 @@ public struct AccessibilityFieldEditor: FieldEditing {
         guard let value = AXValueCreate(.cfRange, &selection) else { return false }
         return AXUIElementSetAttributeValue(
             element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+    }
+
+    @MainActor public func selections() -> AsyncStream<Range<Int>?> {
+        SelectionChanges.stream(of: AccessibilityFocusReader.focusedUIElement())
     }
 
     public func replaceSelection(with text: String) -> Bool {

@@ -266,7 +266,7 @@ What `element` reports about itself, before any judgement.
 
 ### D44. Type id check guards unsafeDowncast
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader attribute); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.axValue); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.caret); `Sources/AwaazInsert/AccessibilityWatchedField.swift` (AccessibilityWatchedField range); `Sources/AwaazInsert/LandingFinder.swift` (LandingFinder selection)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader attribute); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.axValue); `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.selectedRange); `Sources/AwaazInsert/AccessibilityWatchedField.swift` (AccessibilityWatchedField range); `Sources/AwaazInsert/LandingFinder.swift` (LandingFinder selection)
 
 The type id check above is the invariant the downcast relies on.
 
@@ -1504,7 +1504,7 @@ Where the caret is now does not change the answer: if it has not moved the text 
 
 Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
 
-selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable. Any failed check touches nothing.
+selects exactly the pasted range, waits until the field shows that selection and checks again that focus has not moved (D253), then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable or the field is web content (D253). Any failed check touches nothing.
 
 ### D251. Focus changes heard for one landing
 
@@ -1517,3 +1517,15 @@ The app's focused-element changes, heard by an observer added to the main run lo
 Where: `Sources/Awaaz/Take/CarryOutline.swift` (CarryOutline.moves)
 
 The ring looks up the box under the pointer when the pointer moves, drags or scrolls, from global and local event monitors, so nothing runs while the pointer is still (it was a 100 ms timer). A window that moves or a page that scrolls itself under a still pointer leaves the ring where it was until the pointer next moves.
+
+### D253. Delete only a selection the field shows; web content with the Delete key
+
+Where: `Sources/AwaazInsert/Undoer.swift` (Undoer.undo); `Sources/AwaazInsert/Undoer.swift` (Undoer.shows); `Sources/AwaazInsert/Undoer.swift` (Undoer.stillSelects); `Sources/AwaazInsert/FieldElement.swift` (FieldElement); `Sources/AwaazInsert/SelectionChanges.swift` (SelectionChanges); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.undoLastTake); `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.putBack)
+
+A settable selected text does not mean the write lands. Chromium reports it settable and answers success to the write without deleting anything: on 2026-11-24 an undo in T3 Code's composer, an Electron text area, left the take selected and logged it as undone (issue #75). So a field that is a web page or sits in one (an AXWebArea at or above it, as in browsers, Electron apps and web views) deletes its confirmed selection with one Delete key stroke, as a person would, and never tries the write. Each undo still makes one deletion attempt, so D145 holds: no write is followed by a Delete. Native fields keep the write, which AppKit applies at once.
+
+A select that answers success has not always landed. Chromium returns success to the selected range write at once and forwards it to the renderer later, without an acknowledgement, while key strokes travel a separate input queue. A Delete posted at once can land before the selection: with the caret after the take's trailing text, it removes that text's last character, then the take is selected and undo reports success. So after the select the undo reads the focused element's selected range back, and deletes only when it is exactly the pasted range. If it is not yet, it waits for that element's selected text changed notifications, heard by an observer on the main run loop that is added before the first read so no change between them is lost, and reads again at each one. One deadline of 500 ms on the injected clock ends the wait and refuses the undo, touching nothing, and an element that cannot be watched is refused at once unless the first read already matches. Every deletion path waits this way, the write and both Delete paths, since each acts on whatever the selection is when it arrives. The deadline is a guess, not a measurement: it is far longer than one trip to a renderer and short enough that a refused undo still answers the press. Undo is a single press, so the wait is not idle work. The callback holds its sink unretained: the watch keeps the sink, the stream's end keeps the watch until it stops on the main actor, and the callback runs only on the main run loop, so none comes after the stop.
+
+The wait watches one element, but the Delete key goes to whatever has focus when it is posted, and the write to whatever is focused when it is made. Focus can move while the wait runs: an undo started in one field, moved to another, then the first reported the take selected, and the Delete went into the second as a success. So right before deleting, the undo reads the focused field again and deletes only when it is the same element it started on (CFEqual on the two AXUIElements, carried in FieldElement), UndoPolicy still decides to delete the same range, and the field's selected range is exactly that range. A field whose element cannot be named fails this check. Anything else refuses and touches nothing. FieldElement is unchecked Sendable: an AXUIElement is safe to use from any thread, and FieldElement only compares it.
+
+The wait also suspends the press that asked for the undo, and a take or another undo can start in that time. Each undo, and each put back from a fix notice, keeps a token from before it awaits; a take's start and a newer undo replace it. The outcome is shown only while the token is still its own, so a late refusal never covers the pill of the take that came after it. A put back whose deletion went through still pastes the word back, so the text is whole; only its pill is dropped.

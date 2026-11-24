@@ -98,6 +98,17 @@ public struct AccessibilityFocusReader: FocusReading {
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
+    static func page(containing element: AXUIElement) -> AXUIElement? {
+        var current = element
+        for _ in 0..<64 {
+            guard let parent = Self.element(current, kAXParentAttribute) else { return nil }
+            AXUIElementSetMessagingTimeout(parent, messagingTimeout)
+            if string(parent, kAXRoleAttribute) == FocusedElement.webAreaRole { return parent }
+            current = parent
+        }
+        return nil
+    }
+
     static func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
         var settable = DarwinBoolean(false)
         let result = AXUIElementIsAttributeSettable(element, name as CFString, &settable)
@@ -140,14 +151,19 @@ public struct AccessibilityFocusReader: FocusReading {
     }
 
     static func caret(_ element: AXUIElement) -> Int? {
+        selectedRange(element)?.lowerBound
+    }
+
+    static func selectedRange(_ element: AXUIElement) -> Range<Int>? {
         guard let value = attribute(element, kAXSelectedTextRangeAttribute),
             CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
         // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
         var range = CFRange()
-        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range)
+        guard AXValueGetType(axValue) == .cfRange, AXValueGetValue(axValue, .cfRange, &range),
+            range.length >= 0
         else { return nil }
-        return range.location
+        return range.location..<(range.location + range.length)
     }
 }
