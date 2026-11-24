@@ -30,6 +30,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         var now = Instant(offset: .zero)
         var sleepers: [Sleeper] = []
         var nextID = 0
+        var woken = 0
     }
 
     private let state = Mutex(State())
@@ -39,6 +40,8 @@ public nonisolated final class TestClock: Clock, Sendable {
     public var minimumResolution: Duration { .zero }
 
     public var sleeping: Int { state.withLock { $0.sleepers.count } }
+
+    public var woken: Int { state.withLock { $0.woken } }
 
     public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         try Task.checkCancellation()
@@ -137,6 +140,7 @@ public nonisolated final class TestClock: Clock, Sendable {
             else { return nil }
             let sleeper = state.sleepers.remove(at: index)
             state.now = max(state.now, sleeper.deadline)
+            state.woken += 1
             return sleeper
         }
     }

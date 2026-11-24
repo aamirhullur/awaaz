@@ -18,6 +18,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     private var drag: Drag?
     private var dispatch: Dispatch?
     private var asideMonitors: [Any] = []
+    private var cardTracking: NSTrackingArea?
     // ADR 0013 D75
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     var fixedFrame: CGRect?
@@ -82,7 +83,6 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         container.addSubview(host)
         contentView = container
         delegate = self
-        model.isPointerOnCard = { [weak self] in self?.isPointerOnCard ?? false }
         observe()
     }
 
@@ -125,13 +125,32 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         return CGPoint(x: frame.midX, y: frame.minY + Self.inset + height / 2)
     }
 
-    private var isPointerOnCard: Bool {
-        guard isVisible else { return false }
+    // ADR 0011 D356
+    private func trackCard() {
+        guard let contentView else { return }
         let size = model.contentSize
         let card = CGRect(
-            x: frame.midX - size.width / 2, y: frame.minY + Self.inset, width: size.width,
+            x: contentView.bounds.midX - size.width / 2, y: Self.inset, width: size.width,
             height: size.height)
-        return card.contains(pointer())
+        if cardTracking?.rect != card {
+            if let cardTracking { contentView.removeTrackingArea(cardTracking) }
+            let area = NSTrackingArea(
+                rect: card, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+            contentView.addTrackingArea(area)
+            cardTracking = area
+        }
+        let onScreen = card.offsetBy(dx: frame.minX, dy: frame.minY)
+        model.isPointerOnCard = isVisible && onScreen.contains(pointer())
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard event.trackingArea === cardTracking else { return super.mouseEntered(with: event) }
+        model.isPointerOnCard = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard event.trackingArea === cardTracking else { return super.mouseExited(with: event) }
+        model.isPointerOnCard = false
     }
 
     func place() {
@@ -165,8 +184,8 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         withObservationTracking {
             _ = model.isShown
             _ = model.phase
+            _ = model.contentSize
             if model.phase.isCarrying {
-                _ = model.contentSize
                 _ = model.carryDoneFrame
             }
         } onChange: { [weak self] in
@@ -180,7 +199,10 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
 
     private func sync() {
         defer { followPointerWhileCarrying(model.isShown && model.phase.isCarrying) }
-        guard model.isShown != lastShown else { return }
+        guard model.isShown != lastShown else {
+            if model.isShown { trackCard() }
+            return
+        }
         lastShown = model.isShown
         if model.isShown {
             present()
@@ -206,12 +228,14 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
             orderFrontRegardless()
             contentView?.layoutSubtreeIfNeeded()
         }
+        trackCard()
         withAnimation(Self.animation(Brand.Motion.panelShow, Brand.Motion.Reduced.panelShow)) {
             model.isPresented = true
         }
     }
 
     private func dismiss() {
+        model.isPointerOnCard = false
         if model.leavesByDispatch, let target = model.dispatchTarget, !Self.reduceMotion {
             startDispatch(to: target)
             return

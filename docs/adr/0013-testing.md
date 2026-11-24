@@ -444,11 +444,11 @@ Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.carryStartedAt)
 
 When the take on the card started being carried, for the ring that counts it down; a snapshot sets it ahead of now to hold the ring full.
 
-### D74. Preview holds sleep on an injected clock
+### D74. Preview holds and word motion run on injected time
 
-Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.clock)
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.wordClock, PreviewModel.clock)
 
-What the holds and the armed delay sleep on: real time in the app, a clock a test moves by hand in the coordinator's tests.
+What the holds and the armed delay sleep on, and the time the words' motion starts from: real time in the app, a clock a test moves by hand in the coordinator's tests, and a time long past in the snapshot tests, so every word has settled whenever the render runs and no test waits on real time for the stagger (issue #52). The trace keeps real time: released at a time long past, it scrolls so far that each frame of a motion strip draws several times slower.
 
 ### D75. Tests drive the panel off every screen
 
@@ -1306,7 +1306,7 @@ Monday 29 September 2025, midnight UTC: the start of a week.
 
 Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock)
 
-A clock that moves only when a test moves it, for the coordinator's deadlines, the pill's holds and the microphone's release tail: a sleep on it waits until `advance` or `run` reaches its deadline, so a test never waits on real time for a hold to pass, and a deadline never fires because a loaded machine (or a sanitizer) ran the real work slowly. Written here rather than taken from swift-clocks: its TestClock finds new sleepers by yielding a fixed number of times, where `run` here waits for a due sleeper on real time, which holds up under a 15 times slower sanitizer run, and it brings two more packages for one small type.
+A clock that moves only when a test moves it, for the coordinator's deadlines, the pill's holds and the microphone's release tail: a sleep on it waits until `advance` or `run` reaches its deadline, so a test never waits on real time for a hold to pass, and a deadline never fires because a loaded machine (or a sanitizer) ran the real work slowly. Written here rather than taken from swift-clocks: its TestClock finds new sleepers only by yielding a fixed number of times, where `run` here waits for a due sleeper on real time, which holds up under a 15 times slower sanitizer run, and it brings two more packages for one small type. `advance` here yields a fixed number of times too (D219), for the same missing API.
 
 ### D218. Cancel before register sets flag first
 
@@ -1318,7 +1318,7 @@ A cancel that came first found no sleeper to end, and it sets the flag before it
 
 Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:))
 
-Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is woken too.
+Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is woken too. It lets them run by yielding a fixed 20 times, because Swift Concurrency has no public way to learn that every task a wake resumed has suspended again or finished: the executor is opaque, and the only hooks into it (`swift_task_enqueueGlobal_hook`) are private runtime API that changes scheduling for the whole test process. A test that asserts after a wake should use `run(until:)`, which waits on its condition rather than on the yields (issue #48, closed for this reason).
 
 ### D220. TestClock.run never jumps during real work
 
