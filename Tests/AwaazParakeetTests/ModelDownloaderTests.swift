@@ -1,8 +1,15 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 
 @testable import AwaazParakeet
+
+private final class Kept: Sendable {
+    private let bytes = Mutex<Int64?>(nil)
+    var size: Int64? { bytes.withLock { $0 } }
+    func record(_ size: Int64?) { bytes.withLock { $0 = size } }
+}
 
 @Suite struct ModelDownloaderTests {
     let root = FileManager.default.temporaryDirectory.appending(
@@ -95,16 +102,25 @@ import Testing
     @Test func aDroppedConnectionResumesWhereItStopped() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, bytes) = try await packed()
-        let half = bytes.count / 2
+        let part = folder.appending(path: archive.partName).path(percentEncoded: false)
+        let kept = Kept()
         let source = FakeServer.serve { request, index in
-            guard index == 0 else { return .serving(bytes, to: request) }
-            return FakeServer.Reply(body: bytes.prefix(half), failure: .networkConnectionLost)
+            guard index == 0 else {
+                kept.record(
+                    (try? FileManager.default.attributesOfItem(atPath: part))?[.size] as? Int64)
+                return .serving(bytes, to: request)
+            }
+            return FakeServer.Reply(
+                body: bytes.prefix(bytes.count / 2), failure: .networkConnectionLost)
         }
         let seen = await states(of: downloader(archive, from: source))
         #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
         let requests = FakeServer.requests(to: source)
         #expect(requests.count == 2)
-        #expect(requests.last?.value(forHTTPHeaderField: "Range") == "bytes=\(half)-")
+        // ADR 0013 D315
+        let resumedFrom = try #require(kept.size)
+        #expect(resumedFrom > 0)
+        #expect(requests.last?.value(forHTTPHeaderField: "Range") == "bytes=\(resumedFrom)-")
     }
 
     // ADR 0014 D35
