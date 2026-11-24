@@ -98,6 +98,17 @@ public struct AccessibilityFocusReader: FocusReading {
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
+    static func page(containing element: AXUIElement) -> AXUIElement? {
+        var current = element
+        for _ in 0..<64 {
+            guard let parent = Self.element(current, kAXParentAttribute) else { return nil }
+            AXUIElementSetMessagingTimeout(parent, messagingTimeout)
+            if string(parent, kAXRoleAttribute) == FocusedElement.webAreaRole { return parent }
+            current = parent
+        }
+        return nil
+    }
+
     static func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
         var settable = DarwinBoolean(false)
         let result = AXUIElementIsAttributeSettable(element, name as CFString, &settable)

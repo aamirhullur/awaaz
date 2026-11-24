@@ -1504,4 +1504,10 @@ Where the caret is now does not change the answer: if it has not moved the text 
 
 Where: `Sources/AwaazInsert/Undoer.swift` (Undoer)
 
-selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable. Any failed check touches nothing.
+selects exactly the pasted range, then deletes it by setting the selected text to nothing, or with one Delete key stroke where that attribute is not settable or the field is web content (D251). Any failed check touches nothing.
+
+### D251. Web content deletes with the Delete key
+
+Where: `Sources/AwaazInsert/Undoer.swift` (Undoer.undo)
+
+A settable selected text does not mean the write lands. Chromium reports it settable and answers success to the write without deleting anything: on 2026-11-24 an undo in T3 Code's composer, an Electron text area, left the take selected and logged it as undone (issue #75). So a field that is a web page or sits in one (an AXWebArea at or above it, as in browsers, Electron apps and web views) deletes its confirmed selection with one Delete key stroke, as a person would, and never tries the write. Each undo still makes one deletion attempt, so D145 holds: no write is followed by a Delete. Native fields keep the write, which AppKit applies at once.

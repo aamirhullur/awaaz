@@ -43,7 +43,8 @@ public struct Undoer: Sendable {
             Log.insert.notice("undo refused: the field would not select the pasted text")
             return .refused(reason: "The field would not select the pasted text.")
         }
-        if focused.isSelectedTextSettable {
+        // ADR 0005 D251
+        if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
             guard field.replaceSelection(with: "") else {
                 Log.insert.error("undo failed: the field refused the deletion")

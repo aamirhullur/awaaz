@@ -20,7 +20,9 @@ public struct AccessibilityFieldEditor: FieldEditing {
             isSelectedTextSettable: focused.isSelectedTextSettable,
             // ADR 0005 D42
             value: focused.isSecure
-                ? nil : AccessibilityFocusReader.string(element, kAXValueAttribute))
+                ? nil : AccessibilityFocusReader.string(element, kAXValueAttribute),
+            isWebContent: focused.role == FocusedElement.webAreaRole
+                || AccessibilityFocusReader.page(containing: element) != nil)
     }
 
     public func select(_ range: Range<Int>) -> Bool {
