@@ -30,7 +30,13 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func focusedField() -> EditableField? {
-        state.withLock { $0.field }
+        state.withLock { state in
+            state.field.map {
+                var field = $0
+                field.selection = state.selection
+                return field
+            }
+        }
     }
 
     func select(_ range: Range<Int>) -> Bool {

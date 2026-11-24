@@ -33,6 +33,9 @@ import Testing
                 + "on its own thread or queue, as each declaration says"
         ),
         "AwaazAudio/MicrophoneCapture.swift": (2, "handed between threads only through its mutex"),
+        "AwaazInsert/FieldElement.swift": (
+            1, "an AXUIElement, which is safe on any thread, only compared with CFEqual"
+        ),
         "AwaazInsert/FieldWatcher.swift": (1, "set and read only on the watcher thread"),
         "AwaazInsert/LandingFinder.swift": (
             1, "a field's immutable values and its AXUIElement, which is safe on any thread"

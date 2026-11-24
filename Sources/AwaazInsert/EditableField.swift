@@ -10,15 +10,21 @@ public struct EditableField: Sendable, Equatable {
     public var value: String?
     /// Whether it is part of a web page (a browser, an Electron app, a web view), or the page itself.
     public var isWebContent: Bool
+    /// The element itself, nil when it cannot be named.
+    public var element: FieldElement?
+    /// Its selected UTF-16 range, nil when unreadable.
+    public var selection: Range<Int>?
 
     public init(
         isEditable: Bool, isSecure: Bool, isSelectedTextSettable: Bool, value: String?,
-        isWebContent: Bool = false
+        isWebContent: Bool = false, element: FieldElement? = nil, selection: Range<Int>? = nil
     ) {
         self.isEditable = isEditable
         self.isSecure = isSecure
         self.isSelectedTextSettable = isSelectedTextSettable
         self.value = value
         self.isWebContent = isWebContent
+        self.element = element
+        self.selection = selection
     }
 }
