@@ -137,11 +137,74 @@ import Testing
 
                       echo again
                   # after block
-                  - run: echo 'x # y' # end
+                  - run: 'x # y' # end
             """
         #expect(
             CommentLexer.yaml(text).map { "\($0.line) \($0.trailing) \($0.text)" } == [
                 "1 true # trailing", "2 false # whole", "12 false # after block", "13 true # end",
+            ])
+    }
+
+    @Test func pythonFormatFieldsHoldComments() {
+        let text = #"""
+            x = f"""{
+                1  # in a field
+            }"""
+            y = f"{x!r:>{width}} # no" + rf'{a}' + f"{{# no}}" + f"{d['k']:#x}" + b"{# no}"
+            z = t"""{
+                2  # in a template
+            }"""  # after
+            """#
+        #expect(
+            CommentLexer.python(text).map { "\($0.line) \($0.text)" } == [
+                "2 # in a field", "6 # in a template", "7 # after",
+            ])
+    }
+
+    @Test func shellBackticksHoldComments() {
+        let text = #"""
+            x=`echo a # inside`
+            echo "`date # quoted`" # after
+            y=`printf '%s' \`echo b\`` # last
+            """#
+        #expect(
+            CommentLexer.shell(text).map { "\($0.line) \($0.text)" } == [
+                "1 # inside", "2 # quoted", "2 # after", "3 # last",
+            ])
+    }
+
+    @Test func yamlQuotesInPlainTextHideNoLaterComment() {
+        let text = """
+            a: say 'hello
+            # actual comment
+            b: 1 # trailing
+            c: say, "hello
+            # another
+            d: foo:"hello
+            e: &anchor "x # not" # real
+            f: !!str 'x # not' # tagged
+            g: [x, 'y # no'] # list
+            - "z" # item
+            """
+        #expect(
+            CommentLexer.yaml(text).map { "\($0.line) \($0.trailing) \($0.text)" } == [
+                "2 false # actual comment", "3 true # trailing", "5 false # another",
+                "7 true # real", "8 true # tagged", "9 true # list", "10 true # item",
+            ])
+    }
+
+    @Test func pythonFieldsAfterABackslashHoldComments() {
+        let text = #"""
+            x = f"""\{
+                1  # after a backslash
+            }"""
+            y = rf"""\{
+                2  # raw
+            }""" + f"\N{BULLET} # no" + f"\\{z} # no"
+            """#
+        #expect(
+            CommentLexer.python(text).map { "\($0.line) \($0.text)" } == [
+                "2 # after a backslash", "5 # raw",
             ])
     }
 }

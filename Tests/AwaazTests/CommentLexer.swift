@@ -111,6 +111,7 @@ nonisolated private struct Scanner {
     let bytes: [UInt8]
     var blanked: [UInt8]
     var index = 0
+    var end: Int
     var line = 1
     var codeOnLine = false
     var comments: [CodeComment] = []
@@ -121,6 +122,7 @@ nonisolated private struct Scanner {
     init(_ text: String) {
         bytes = Array(text.utf8)
         blanked = bytes
+        end = bytes.count
     }
 
     var codeLines: [String] {
@@ -128,13 +130,13 @@ nonisolated private struct Scanner {
     }
 
     func byte(_ offset: Int = 0) -> UInt8? {
-        index + offset < bytes.count ? bytes[index + offset] : nil
+        index + offset < end ? bytes[index + offset] : nil
     }
 
     func has(_ text: String, at offset: Int = 0) -> Bool {
         let wanted = Array(text.utf8)
         let start = index + offset
-        return start + wanted.count <= bytes.count
+        return start + wanted.count <= end
             && bytes[start..<start + wanted.count].elementsEqual(wanted)
     }
 
@@ -314,33 +316,78 @@ nonisolated private struct Scanner {
         blank(from: start)
     }
 
-    mutating func pythonCode() {
+    mutating func pythonCode(field: Bool = false) {
+        var depth = 0
         while let next = byte() {
             if next == .hash {
                 lineComment(.hash)
             } else if next == .quote || next == .doubleQuote {
-                let triple = byte(1) == next && byte(2) == next
+                pythonString()
+            } else if field, depth == 0, next == .closeBrace || next == .colon {
+                return
+            } else {
+                if Array("([{".utf8).contains(next) { depth += 1 }
+                if Array(")]}".utf8).contains(next) { depth -= 1 }
+                step()
+            }
+        }
+    }
+
+    func pythonPrefix() -> (fields: Bool, raw: Bool) {
+        var start = index
+        while start > 0, bytes[start - 1].isWordByte { start -= 1 }
+        let prefix = String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
+        let fields =
+            prefix.count <= 2 && prefix.contains(where: { "ft".contains($0) })
+            && prefix.allSatisfy { "rft".contains($0) }
+        return (fields, prefix.contains("r"))
+    }
+
+    mutating func pythonString() {
+        let quote = bytes[index]
+        let formats = pythonPrefix()
+        let triple = byte(1) == quote && byte(2) == quote
+        step(triple ? 3 : 1)
+        while let inner = byte() {
+            if inner == .backslash, formats.fields, byte(1) == .openBrace {
+                step()
+            } else if inner == .backslash, formats.fields, !formats.raw,
+                byte(1) == UInt8(ascii: "N"), byte(2) == .openBrace
+            {
+                while let name = byte(), name != .closeBrace, name != .newline { step() }
+                step()
+            } else if inner == .backslash {
+                step(2)
+            } else if inner == quote, !triple || (byte(1) == quote && byte(2) == quote) {
                 step(triple ? 3 : 1)
-                while let inner = byte() {
-                    if inner == .backslash {
-                        step(2)
-                    } else if inner == next, !triple || (byte(1) == next && byte(2) == next) {
-                        step(triple ? 3 : 1)
-                        break
-                    } else if inner == .newline, !triple {
-                        break
-                    } else {
-                        step()
-                    }
-                }
+                return
+            } else if inner == .newline, !triple {
+                return
+            } else if formats.fields, inner == .openBrace, byte(1) == .openBrace {
+                step(2)
+            } else if formats.fields, inner == .openBrace {
+                step()
+                replacementField()
             } else {
                 step()
             }
         }
     }
 
+    mutating func replacementField() {
+        pythonCode(field: true)
+        if byte() == .colon {
+            step()
+            while let next = byte(), next != .closeBrace {
+                step()
+                if next == .openBrace { replacementField() }
+            }
+        }
+        step()
+    }
+
     func startsWord() -> Bool {
-        index == 0 || Array(" \t\n;|&()<>".utf8).contains(bytes[index - 1])
+        index == 0 || Array(" \t\n;|&()<>`".utf8).contains(bytes[index - 1])
     }
 
     mutating func shellCode(closing: UInt8?) {
@@ -405,8 +452,14 @@ nonisolated private struct Scanner {
 
     mutating func backticked() {
         step()
-        while let next = byte(), next != .backtick { step(next == .backslash ? 2 : 1) }
-        step()
+        var close = index
+        while close < end, bytes[close] != .backtick { close += bytes[close] == .backslash ? 2 : 1 }
+        let outer = end
+        end = min(close, outer)
+        shellCode(closing: nil)
+        end = outer
+        while index < min(close, end) { step() }
+        if index == close { step() }
     }
 
     mutating func heredocStart() {
@@ -464,6 +517,8 @@ nonisolated fileprivate extension UInt8 {
     static let openParen = UInt8(ascii: "(")
     static let closeParen = UInt8(ascii: ")")
     static let dollar = UInt8(ascii: "$")
+    static let openBrace = UInt8(ascii: "{")
+    static let closeBrace = UInt8(ascii: "}")
     static let dash = UInt8(ascii: "-")
     static let colon = UInt8(ascii: ":")
     static let comma = UInt8(ascii: ",")

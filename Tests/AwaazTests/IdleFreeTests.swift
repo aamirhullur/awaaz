@@ -11,6 +11,12 @@ import Testing
         )
     ]
 
+    static let selfRescheduling: Reviewed = [
+        "Awaaz/App/Presence.swift": (
+            1, "activates once more after the hop to the Dock; the flag set first stops it there"
+        )
+    ]
+
     static let sleepsInLoops: Reviewed = [
         "Awaaz/FixAWord/FixLearning.swift": (1, "#24: fix notices wait for a free pill on a tick"),
         "Awaaz/Take/TakeCoordinator.swift": (
@@ -60,6 +66,9 @@ import Testing
         pattern(#"(^|[^\w.])(while|repeat|for\b(?!\s*:))\b"#)
     }
     static var repeatLoop: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])repeat\b"#) }
+    static var deferred: Regex<AnyRegexOutput> {
+        pattern(#"\.asyncAfter\(|\bTask(\.detached)?\s*(\([^)]*\))?\s*\{"#)
+    }
     static var whereClause: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])where\b"#) }
 
     static func condition(_ keyword: Regex<AnyRegexOutput>.Match, of header: String) -> Substring {
@@ -118,6 +127,55 @@ import Testing
         return found
     }
 
+    static func closing(_ code: [UInt8], from open: Int) -> Int {
+        let pairs: [UInt8: UInt8] = [
+            UInt8(ascii: "("): UInt8(ascii: ")"), UInt8(ascii: "{"): UInt8(ascii: "}"),
+        ]
+        guard let close = pairs[code[open]] else { return open }
+        var depth = 0
+        for position in open..<code.count {
+            if code[position] == code[open] { depth += 1 }
+            if code[position] == close { depth -= 1 }
+            if depth == 0 { return position }
+        }
+        return code.count - 1
+    }
+
+    // ADR 0012 D64
+    static func selfReschedulingCalls(_ text: String) -> Int {
+        let deferred = Self.deferred
+        guard text.contains(deferred) else { return 0 }
+        let code = CommentLexer.swift(text).code.joined(separator: "\n")
+        let bytes = Array(code.utf8)
+        func offset(_ index: String.Index) -> Int {
+            code.utf8.distance(from: code.startIndex, to: index)
+        }
+        var found = Set<Int>()
+        for function in code.matches(of: #/\bfunc\s+(\w+)[^{]*\{/#) {
+            let name = String(function.output.1)
+            let open = offset(function.range.upperBound) - 1
+            let body = open..<closing(bytes, from: open)
+            for call in code.matches(of: deferred) {
+                let start = offset(call.range.upperBound) - 1
+                guard body.contains(start), !found.contains(start) else { continue }
+                var end = closing(bytes, from: start)
+                var next = end + 1
+                while next < bytes.count, bytes[next] == UInt8(ascii: " ") { next += 1 }
+                if bytes[start] == UInt8(ascii: "("), next < bytes.count,
+                    bytes[next] == UInt8(ascii: "{")
+                {
+                    end = closing(bytes, from: next)
+                }
+                let extent = String(decoding: bytes[start...end], as: UTF8.self)
+                if bytes[start] == UInt8(ascii: "{"), !extent.contains(sleep) { continue }
+                if extent.contains(try! Regex("\\b\(name)\\b").wordBoundaryKind(.simple)) {
+                    found.insert(start)
+                }
+            }
+        }
+        return found.count
+    }
+
     private func check(_ found: [String: Int], against reviewed: Reviewed, what: String) {
         for (file, count) in found {
             #expect(
@@ -133,6 +191,17 @@ import Testing
         check(
             try SourceScan.count(Self.timer), against: Self.repeatingTimers,
             what: "repeating timers")
+    }
+
+    @Test func everyCallThatSchedulesItsOwnFunctionIsReviewed() throws {
+        var found: [String: Int] = [:]
+        for file in SourceScan.files() {
+            let count = Self.selfReschedulingCalls(try SourceScan.text(of: file))
+            if count > 0 { found[file] = count }
+        }
+        check(
+            found, against: Self.selfRescheduling,
+            what: "calls that schedule their own function again")
     }
 
     @Test func everySleepInALoopIsReviewed() throws {
@@ -209,5 +278,35 @@ import Testing
             }
             """
         #expect(Self.sleepsInLoops(text) == 2)
+    }
+
+    @Test func aCallThatSchedulesItsOwnFunctionAgainCounts() {
+        let text = """
+            func tick() {
+                work()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.tick() }
+            }
+            func poll() {
+                queue.asyncAfter(deadline: .now() + 1, execute: poll)
+            }
+            func retry() {
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    retry()
+                }
+            }
+            func later() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { fatalError("tick") }
+                // DispatchQueue.main.asyncAfter(deadline: .now()) { later() }
+            }
+            func start() {
+                Task { await retry() }
+                Task { start() }
+            }
+            func ticking() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tick() }
+            }
+            """
+        #expect(Self.selfReschedulingCalls(text) == 3)
     }
 }
