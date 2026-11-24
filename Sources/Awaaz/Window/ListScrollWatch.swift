@@ -46,8 +46,9 @@ struct ListScrollWatch: NSViewRepresentable {
 
         private func moved() {
             guard let clip = watched, clip.bounds.origin != origin else { return }
+            let clamped = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size))
             origin = clip.bounds.origin
-            scrolled()
+            if clamped.origin != origin { scrolled() }
         }
 
         isolated deinit {
