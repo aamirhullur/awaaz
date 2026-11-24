@@ -23,6 +23,7 @@ public final class HotkeyMonitor: Sendable {
     // ADR 0004 D36
     static let hotkeyMask = mask(of: .flagsChanged)
     static let keyMask = mask(of: .keyDown)
+    static let keyTimeWindow: UInt64 = 10_000_000_000
 
     private let hotkey: Hotkey
     private let keys: PersonKeys
@@ -132,13 +133,14 @@ public final class HotkeyMonitor: Sendable {
 
     func handle(type: CGEventType, event: CGEvent) {
         if type == .keyDown {
-            let wentDown = EventClocks.now().uptime(of: event.timestamp)
+            let wentDown = Self.uptime(
+                of: event.timestamp, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
             if !keys.keyDown(
                 userData: event.getIntegerValueField(.eventSourceUserData), at: wentDown)
             {
                 Log.hotkey.debug("a key Awaaz posted reached the key tap")
             } else if wentDown == nil {
-                Log.hotkey.debug("a key's timestamp fits neither clock, it is no input")
+                Log.hotkey.debug("a key's timestamp is not recent nanoseconds, it is no input")
             }
         }
         switch type {
@@ -163,6 +165,12 @@ public final class HotkeyMonitor: Sendable {
                 deliver(edge, &state)
             }
         }
+    }
+
+    // ADR 0004 D86
+    static func uptime(of timestamp: UInt64, at now: UInt64) -> Double? {
+        guard timestamp <= now, now - timestamp <= keyTimeWindow else { return nil }
+        return Double(timestamp) / 1e9
     }
 
     private func comboKey(isDown: Bool) {

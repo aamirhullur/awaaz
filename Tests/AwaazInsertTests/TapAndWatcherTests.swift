@@ -98,10 +98,7 @@ import Testing
         #expect(!result.isAllUser)
     }
 
-    @Test(arguments: EventStamp.allCases) @MainActor
-    func aHeldKeysRepeatReachingTheTapBeforeTheEditMakesItThePersons(
-        _ stamp: EventStamp
-    )
+    @Test @MainActor func aHeldKeysRepeatReachingTheTapBeforeTheEditMakesItThePersons()
         async throws
     {
         let delivered = DeliveredResults()
@@ -111,7 +108,8 @@ import Testing
         try await paste(into: watcher)
         try await readBack()
         let now = ProcessInfo.processInfo.systemUptime
-        #expect(await personsKey(monitor, wentDownAt: stamp.at(uptime: now), repeating: true))
+        let stamp = EventStamp.nanoseconds.at(uptime: now)
+        #expect(await personsKey(monitor, wentDownAt: stamp, repeating: true))
         let end = field.text.utf16.count
         field.delete((end - 1)..<end)
         try await polledAgain()

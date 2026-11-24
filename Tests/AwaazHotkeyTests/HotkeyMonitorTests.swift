@@ -41,14 +41,36 @@ import Testing
         return event
     }
 
-    @Test(arguments: EventStamp.allCases)
-    func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt(_ stamp: EventStamp) throws {
+    @Test func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt() throws {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
         let wentDown = ProcessInfo.processInfo.systemUptime - 2
-        monitor.handle(
-            type: .keyDown, event: try keyDown(tagged: false, stamped: stamp.at(uptime: wentDown)))
+        let stamp = EventStamp.nanoseconds.at(uptime: wentDown)
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, stamped: stamp))
         #expect(abs(keys.lastDown - wentDown) < 0.001)
+    }
+
+    static let now: UInt64 = 1000 * 1_000_000_000
+    static let offWindow: [UInt64] = [0, 989 * 1_000_000_000, now + 1, .max]
+
+    @Test func aRecentNanosecondStampReadsOnTheUptimeClock() {
+        #expect(HotkeyMonitor.uptime(of: 998 * 1_000_000_000, at: Self.now) == 998)
+        #expect(HotkeyMonitor.uptime(of: Self.now, at: Self.now) == 1000)
+    }
+
+    @Test(arguments: offWindow)
+    func aStampOutsideTheWindowGetsNoTime(_ stamp: UInt64) {
+        #expect(HotkeyMonitor.uptime(of: stamp, at: Self.now) == nil)
+    }
+
+    @Test(arguments: [(1000.0, UInt64(23_995_000_000)), (10.5, UInt64(251_000_000))])
+    func aStaleNanosecondStampThatFitsTheTickWindowGetsNoTime(uptime: Double, stamp: UInt64) {
+        #expect(HotkeyMonitor.uptime(of: stamp, at: UInt64(uptime * 1e9)) == nil)
+    }
+
+    @Test func aHostTickStampJustAfterBootReadsEarlierThanTheKeyWentDown() {
+        let reading = HotkeyMonitor.uptime(of: 4 * 24_000_000, at: 5 * 1_000_000_000)
+        #expect(reading.map { $0 < 4 } ?? true)
     }
 
     @Test(arguments: [
