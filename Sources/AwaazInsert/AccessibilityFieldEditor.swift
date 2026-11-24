@@ -33,6 +33,10 @@ public struct AccessibilityFieldEditor: FieldEditing {
             element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
+    @MainActor public func selections() -> AsyncStream<Range<Int>?> {
+        SelectionChanges.stream(of: AccessibilityFocusReader.focusedUIElement())
+    }
+
     public func replaceSelection(with text: String) -> Bool {
         guard let element = AccessibilityFocusReader.focusedUIElement() else { return false }
         return AXUIElementSetAttributeValue(

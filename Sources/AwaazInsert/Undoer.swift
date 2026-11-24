@@ -29,7 +29,7 @@ public struct Undoer: Sendable {
     }
 
     /// Undoes the paste `receipt` records; nil is nothing to undo.
-    public func undo(_ receipt: Receipt?) -> UndoOutcome {
+    public func undo(_ receipt: Receipt?) async -> UndoOutcome {
         guard let receipt else { return .nothingToUndo }
         let interval = Log.takes.beginInterval("undo")
         defer { Log.takes.endInterval("undo", interval) }
@@ -48,6 +48,10 @@ public struct Undoer: Sendable {
             Log.insert.notice("undo refused: the field would not select the pasted text")
             return .refused(reason: "The field would not select the pasted text.")
         }
+        guard await shows(range, in: field.selections()) else {
+            Log.insert.notice("undo refused: the field did not show the pasted text selected")
+            return .refused(reason: "The field did not show the pasted text selected.")
+        }
         // ADR 0005 D251
         if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
@@ -65,5 +69,22 @@ public struct Undoer: Sendable {
         }
         Log.insert.info("undid a paste of \(receipt.text.count) characters")
         return .undone
+    }
+
+    // ADR 0005 D251
+    private func shows(_ range: Range<Int>, in selections: AsyncStream<Range<Int>?>) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for await selection in selections where selection == range { return true }
+                return false
+            }
+            group.addTask { [clock] in
+                try? await clock.sleep(for: Self.selectionDeadline)
+                return false
+            }
+            let shown = await group.next() ?? false
+            group.cancelAll()
+            return shown
+        }
     }
 }

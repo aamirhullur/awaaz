@@ -425,18 +425,20 @@ final class TakeCoordinator {
 
     func startUndoShortcut() {
         KeyboardShortcuts.onKeyDown(for: .undoLastTake) { [weak self] in
-            self?.undoLastTake()
+            Task.immediate { await self?.undoLastTake() }
         }
     }
 
     // ADR 0001 D29
-    func undoLastTake() {
-        if learning.undoKeyPressed() { return }
+    func undoLastTake() async {
+        if await learning.undoKeyPressed() { return }
         guard sessions.isEmpty else {
             logger.notice("undo ignored while a take is in flight")
             return
         }
-        let outcome = undoer.undo(lastReceipt)
+        let receipt = lastReceipt
+        lastReceipt = nil
+        let outcome = await undoer.undo(receipt)
         switch outcome {
         case .undone:
             logger.info("undid the last take")
@@ -444,9 +446,6 @@ final class TakeCoordinator {
             logger.info("undo with nothing to undo")
         case .refused(let reason):
             logger.notice("undo refused: \(reason, privacy: .public)")
-        }
-        if outcome != .nothingToUndo {
-            lastReceipt = nil
         }
         preview.showAlone(PreviewPhase.afterUndo(outcome))
     }

@@ -24,27 +24,27 @@ import Testing
             log: log)
     }
 
-    @Test func nothingToUndoWithoutAReceipt() {
-        let outcome = undoer(editor(), FakeKeyEvents(log: log)).undo(nil)
+    @Test func nothingToUndoWithoutAReceipt() async {
+        let outcome = await undoer(editor(), FakeKeyEvents(log: log)).undo(nil)
         #expect(outcome == .nothingToUndo)
         #expect(log.actions.isEmpty)
     }
 
-    @Test func selectsExactlyThePastedRangeThenClearsTheSelection() {
-        let outcome = undoer(editor(), FakeKeyEvents(log: log)).undo(receipt)
+    @Test func selectsExactlyThePastedRangeThenClearsTheSelection() async {
+        let outcome = await undoer(editor(), FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .undone)
         #expect(log.actions == [.select(4..<16), .replaceSelection("")])
     }
 
-    @Test func fallsBackToOneDeleteKeyWhenTheSelectedTextIsNotSettable() {
-        let outcome = undoer(editor(settable: false), FakeKeyEvents(log: log)).undo(receipt)
+    @Test func fallsBackToOneDeleteKeyWhenTheSelectedTextIsNotSettable() async {
+        let outcome = await undoer(editor(settable: false), FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .undone)
         #expect(log.actions == [.select(4..<16), .post(.delete)])
         #expect(KeyStroke.delete == KeyStroke(keyCode: 51, flags: []))
     }
 
-    @Test func webContentDeletesWithOneDeleteKeyThoughTheSelectedTextIsSettable() {
-        let outcome = undoer(editor(web: true), FakeKeyEvents(log: log)).undo(receipt)
+    @Test func webContentDeletesWithOneDeleteKeyThoughTheSelectedTextIsSettable() async {
+        let outcome = await undoer(editor(web: true), FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .undone)
         #expect(log.actions == [.select(4..<16), .post(.delete)])
     }
@@ -87,26 +87,26 @@ import Testing
         #expect(log.actions == [.select(4..<16)])
     }
 
-    @Test func ownWriteIsAnnouncedBeforeTheSelection() {
+    @Test func ownWriteIsAnnouncedBeforeTheSelection() async {
         var receipt = receipt
         receipt.pid = 9
         let undoer = Undoer(
             field: editor(), events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log))
-        #expect(undoer.undo(receipt) == .undone)
+        #expect(await undoer.undo(receipt) == .undone)
         #expect(log.actions == [.ownWrite(9), .select(4..<16), .replaceSelection("")])
     }
 
-    @Test func aRefusedUndoAnnouncesNoWrite() {
+    @Test func aRefusedUndoAnnouncesNoWrite() async {
         let editor = editor(value: "Hi. Hello, there. More")
         let undoer = Undoer(
             field: editor, events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log))
-        _ = undoer.undo(receipt)
+        _ = await undoer.undo(receipt)
         #expect(log.actions.isEmpty)
     }
 
-    @Test func changedTextTouchesNothing() {
+    @Test func changedTextTouchesNothing() async {
         let editor = editor(value: "Hi. Hello, there. More")
-        let outcome = undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
         guard case .refused = outcome else {
             Issue.record("expected a refusal, got \(outcome)")
             return
@@ -114,34 +114,34 @@ import Testing
         #expect(log.actions.isEmpty)
     }
 
-    @Test func anotherAppInFrontTouchesNothing() {
+    @Test func anotherAppInFrontTouchesNothing() async {
         let editor = editor()
         editor.update { $0.bundleID = "com.apple.mail" }
-        let outcome = undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .refused(reason: "The app the text went to is not in front."))
         #expect(log.actions.isEmpty)
     }
 
-    @Test func aRefusedSelectionDeletesNothing() {
+    @Test func aRefusedSelectionDeletesNothing() async {
         let editor = editor()
         editor.update { $0.selects = false }
-        let outcome = undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .refused(reason: "The field would not select the pasted text."))
         #expect(log.actions.isEmpty)
     }
 
-    @Test func aRefusedWriteIsNotRetriedWithDelete() {
+    @Test func aRefusedWriteIsNotRetriedWithDelete() async {
         let editor = editor()
         editor.update { $0.replaces = false }
-        let outcome = undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .refused(reason: "The field refused the deletion."))
         #expect(log.actions == [.select(4..<16)])
     }
 
-    @Test func aDeleteKeyThatCannotBeSentFails() {
+    @Test func aDeleteKeyThatCannotBeSentFails() async {
         let events = FakeKeyEvents(log: log)
         events.fail()
-        let outcome = undoer(editor(settable: false), events).undo(receipt)
+        let outcome = await undoer(editor(settable: false), events).undo(receipt)
         #expect(outcome == .refused(reason: "The Delete key could not be sent."))
         #expect(log.actions == [.select(4..<16)])
     }

@@ -88,7 +88,7 @@ struct MenuContent: View {
             Button("Undo Last Take") {
                 Task {
                     try? await Task.sleep(for: Self.menuCloseDelay)
-                    appState.coordinator.undoLastTake()
+                    await appState.coordinator.undoLastTake()
                 }
             }
             .globalKeyboardShortcut(.undoLastTake)
