@@ -89,7 +89,7 @@ struct TodayPage: View {
                     isHighlighted: row.id == highlighted,
                     select: { highlighted = row.id },
                     open: { open(row.id) },
-                    pasteAgain: { Task { await appState.history.pasteAgain(row.id) } },
+                    pasteAgain: { appState.history.startPasteAgain(row.id) },
                     pasteAgainNote: appState.history.pasteAgainNote.flatMap {
                         $0.take == row.id ? $0.caption : nil
                     }

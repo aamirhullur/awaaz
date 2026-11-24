@@ -15,6 +15,7 @@ final class TakePruner {
     var pruned: () -> Void = {}
     // ADR 0007 D31
     private var wake: Task<Void, Never>?
+    private(set) var pruning: Task<Void, Never>?
     private let logger = Logger.app
 
     func count(for retention: TakeRetention) -> Int {
@@ -35,6 +36,7 @@ final class TakePruner {
     func prune() {
         wake?.cancel()
         wake = nil
+        pruning = nil
         guard let store else { return }
         let cutoff = retention.cutoff(now: AppClock.now)
         guard !isTakeInFlight() else {
@@ -44,7 +46,7 @@ final class TakePruner {
         let retention = retention
         let kept = kept(for: retention)
         let stale = AppClock.now.addingTimeInterval(-FixLearner.evidenceWindow)
-        Task {
+        pruning = Task {
             do {
                 let expired = try await Self.expireFixes(in: store, before: stale)
                 if expired > 0 { logger.info("dropped \(expired) pending fixes too old to count") }

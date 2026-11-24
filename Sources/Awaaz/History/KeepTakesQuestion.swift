@@ -1,9 +1,11 @@
 import AwaazCore
 import Foundation
 
-struct KeepTakesQuestion: Equatable {
+struct KeepTakesQuestion: Hashable, Identifiable {
     let retention: TakeRetention
     let count: Int
+
+    var id: Self { self }
 
     var confirmation: AwaazConfirmation {
         let takes = count == 1 ? "1 take" : "\(count) takes"
