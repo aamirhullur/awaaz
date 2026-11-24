@@ -1,4 +1,5 @@
 import AppKit
+import AwaazContext
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
@@ -22,11 +23,23 @@ import Testing
         let recognizer: FakeRecognizer
         let store: TakeStore
         let ownWindow: OwnWindowCover
+        let front: FrontCover
+        let accessibility: MovableAccessibility
     }
 
     final class OwnWindowCover {
         var covers = false
     }
+
+    final class FrontCover {
+        var app: FrontApp?
+
+        init(_ app: FrontApp?) {
+            self.app = app
+        }
+    }
+
+    static let awaaz = FrontmostApp(bundleID: "com.razah.awaaz", name: "Awaaz", pid: getpid())
 
     static let pointer = CGPoint(x: 120, y: 340)
 
@@ -65,7 +78,8 @@ import Testing
         parts.recognizer = recognizer
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.focus = focus
-        parts.accessibility = FakeAccessibility()
+        let accessibility = MovableAccessibility()
+        parts.accessibility = accessibility
         parts.pasteboard = QuietPasteboard()
         parts.paster = {
             Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
@@ -73,7 +87,8 @@ import Testing
         parts.rawShortcutHeld = { false }
         parts.defaults = defaults
         parts.landing = landing
-        parts.frontApp = { front }
+        let frontCover = FrontCover(front)
+        parts.frontApp = { frontCover.app }
         parts.carryEvents = { events }
         let outline = FakeOutline()
         parts.carryOutline = { outline }
@@ -92,7 +107,7 @@ import Testing
                 coordinator: coordinator, preview: preview, focus: focus, landing: landing,
                 events: events, outline: outline, pastes: pastes, recognizer: recognizer,
                 store: store,
-                ownWindow: ownWindow))
+                ownWindow: ownWindow, front: frontCover, accessibility: accessibility))
     }
 
     private func take(_ rig: Rig, count: Int = 1) async {
@@ -162,6 +177,46 @@ import Testing
             }
             #expect(!delivered)
             #expect(!rig.coordinator.canUndo)
+        }
+    }
+
+    @Test func awaazComingForwardWhileATakesFieldIsReadCopiesTheTake() async throws {
+        try await withRig { rig in
+            rig.focus.now = FakeFocus.field
+            let gate = Gate()
+            rig.focus.gate = gate
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { gate.isHolding })
+            rig.front.app = nil
+            rig.accessibility.front = Self.awaaz
+            gate.release()
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.pastes.texts.contains { $0.contains("hello there") })
+            #expect(rig.accessibility.ownAsksOffMain == 0)
+        }
+    }
+
+    @Test func awaazComingForwardDuringADropsReadIsNeverAskedOffTheMainThread() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            let gate = Gate()
+            rig.focus.gate = gate
+            rig.events.click()
+            let held = await eventually { gate.isHolding }
+            #expect(held)
+            rig.front.app = nil
+            rig.accessibility.front = Self.awaaz
+            rig.focus.now = nil
+            gate.release()
+            let pastes = rig.pastes
+            let dropped = await eventually(timeout: .milliseconds(500)) { pastes.strokes > 0 }
+            #expect(!dropped)
+            #expect(rig.accessibility.ownAsksOffMain == 0)
         }
     }
 

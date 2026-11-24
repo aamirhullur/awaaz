@@ -266,8 +266,12 @@ nonisolated final class Asks: Sendable {
 }
 
 nonisolated final class Gate: Sendable {
-    private let state = Mutex((holding: false, open: false))
+    private let state: Mutex<(holding: Bool, open: Bool)>
     private let opened = DispatchSemaphore(value: 0)
+
+    init(open: Bool = false) {
+        state = Mutex((false, open))
+    }
 
     var isHolding: Bool { state.withLock { $0.holding } }
 
@@ -283,6 +287,44 @@ nonisolated final class Gate: Sendable {
         state.withLock { $0.open = true }
         opened.signal()
     }
+
+    func close() {
+        state.withLock { $0 = (false, false) }
+    }
+}
+
+final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
+    private let state = Mutex(
+        (front: FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42), ownAsks: 0))
+
+    var front: FrontmostApp {
+        get { state.withLock { $0.front } }
+        set { state.withLock { $0.front = newValue } }
+    }
+
+    var ownAsksOffMain: Int { state.withLock { $0.ownAsks } }
+
+    func frontmostApp() -> FrontmostApp? { front }
+
+    func windowTitle(pid: pid_t) -> String? {
+        noteAsk(of: pid)
+        return "Untitled"
+    }
+
+    func focusedText() -> FocusedText {
+        noteAsk(of: front.pid)
+        return FocusedText()
+    }
+
+    func windowText(pid: pid_t) -> String {
+        noteAsk(of: pid)
+        return ""
+    }
+
+    private func noteAsk(of pid: pid_t) {
+        guard pid == getpid(), pthread_main_np() == 0 else { return }
+        state.withLock { $0.ownAsks += 1 }
+    }
 }
 
 struct FakeFocus: FocusReading {
@@ -291,9 +333,11 @@ struct FakeFocus: FocusReading {
 
     var around: CaretSurroundings?
     let asks = Asks()
+    let gate = Gate(open: true)
 
     func snapshot() -> FocusSnapshot? {
         asks.note()
+        if pthread_main_np() == 0 { gate.hold() }
         return Self.field
     }
 
@@ -447,6 +491,10 @@ final class FakeFieldEditor: FieldEditing {
     var movesFocusAfterDeletion: Bool {
         get { state.withLock { $0.movesFocusAfterDeletion } }
         set { state.withLock { $0.movesFocusAfterDeletion = newValue } }
+    }
+
+    func moveFocus() {
+        state.withLock { $0.element = Self.elsewhere }
     }
 
     func focusedField() -> EditableField? {
@@ -714,8 +762,9 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
 
     func snapshot() -> FocusSnapshot? {
         asks.note()
+        let answer = now
         if pthread_main_np() == 0, let gate { gate.hold() }
-        return now
+        return answer
     }
 }
 

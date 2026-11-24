@@ -609,6 +609,26 @@ import Testing
         }
     }
 
+    @Test func aPutBackChecksTheFieldLastBeforePasting() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            let strokes = rig.pastes.strokes
+            rig.focus.gate.close()
+            let putBack = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.focus.gate.isHolding })
+            rig.field.moveFocus()
+            rig.focus.gate.release()
+            await putBack.value
+            #expect(rig.pastes.strokes == strokes)
+            #expect(rig.preview.phase == .clipboardFallback)
+        }
+    }
+
     // ADR 0005 D253
     @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in
