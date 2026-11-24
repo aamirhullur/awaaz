@@ -245,15 +245,42 @@ final class FakeRecognizer: SpeechRecognizing {
     }
 }
 
+nonisolated final class Asks: Sendable {
+    private let counts = Mutex((all: 0, onMain: 0))
+
+    var all: Int { counts.withLock { $0.all } }
+
+    var onMain: Int { counts.withLock { $0.onMain } }
+
+    func note() {
+        let onMain = pthread_main_np() != 0
+        counts.withLock { counts in
+            counts.all += 1
+            if onMain { counts.onMain += 1 }
+        }
+    }
+
+    func clear() {
+        counts.withLock { $0 = (0, 0) }
+    }
+}
+
 struct FakeFocus: FocusReading {
     static let field = FocusSnapshot(
         pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
 
     var around: CaretSurroundings?
+    let asks = Asks()
 
-    func snapshot() -> FocusSnapshot? { Self.field }
+    func snapshot() -> FocusSnapshot? {
+        asks.note()
+        return Self.field
+    }
 
-    func surroundings() -> CaretSurroundings? { around }
+    func surroundings() -> CaretSurroundings? {
+        asks.note()
+        return around
+    }
 }
 
 struct FakeAccessibility: AccessibilityReading {
@@ -374,6 +401,7 @@ final class FakeFieldEditor: FieldEditing {
     private static let element = FieldElement(AXUIElementCreateApplication(1))
 
     private let state: Mutex<State>
+    let asks = Asks()
 
     init(value: String = "") {
         state = Mutex(State(value: value))
@@ -394,7 +422,8 @@ final class FakeFieldEditor: FieldEditing {
     var isWatched: Bool { state.withLock { $0.watching != nil } }
 
     func focusedField() -> EditableField? {
-        state.withLock { state in
+        asks.note()
+        return state.withLock { state in
             EditableField(
                 isEditable: true, isSecure: false, isSelectedTextSettable: true,
                 value: state.value, element: Self.element,
@@ -403,11 +432,13 @@ final class FakeFieldEditor: FieldEditing {
     }
 
     func select(_ range: Range<Int>) -> Bool {
+        asks.note()
         state.withLock { $0.selection = range }
         return true
     }
 
     func selections() -> AsyncStream<Range<Int>?> {
+        asks.note()
         let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
         state.withLock { state in
@@ -418,7 +449,8 @@ final class FakeFieldEditor: FieldEditing {
     }
 
     func replaceSelection(with text: String) -> Bool {
-        state.withLock { state in
+        asks.note()
+        return state.withLock { state in
             guard let range = state.selection else { return false }
             var units = Array(state.value.utf16)
             units.replaceSubrange(range, with: Array(text.utf16))
@@ -492,6 +524,7 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
     }
 
     private let state = Mutex(State())
+    let asks = Asks()
 
     var pointed: LandingField? {
         get { state.withLock { $0.pointed } }
@@ -537,6 +570,7 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
     }
 
     func clickFocusedField(at point: CGPoint) -> Bool {
+        asks.note()
         let (delay, inField) = state.withLock { state in
             state.clickChecks += 1
             var inField = state.clickInField
@@ -549,29 +583,38 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
     }
 
     func field(at point: CGPoint, in pid: pid_t) -> LandingField? {
-        state.withLock {
+        asks.note()
+        return state.withLock {
             $0.pointedAt.append(point)
             return $0.pointed
         }
     }
 
     func field(matching prints: [BoxPrint], in pid: pid_t) -> LandingField? {
+        asks.note()
         guard let remembered, prints.contains(where: { $0.matches(remembered.print) }) else {
             return nil
         }
         return remembered
     }
 
-    func focusedPrint() -> BoxPrint? { focused }
+    func focusedPrint() -> BoxPrint? {
+        asks.note()
+        return focused
+    }
 
     var page: String? {
         get { state.withLock { $0.page } }
         set { state.withLock { $0.page = newValue } }
     }
 
-    func site(in pid: pid_t) -> String? { page }
+    func site(in pid: pid_t) -> String? {
+        asks.note()
+        return page
+    }
 
     func focus(_ field: LandingField) -> Bool {
+        asks.note()
         let (accepts, onFocus) = state.withLock { state in
             state.focusRequests += 1
             return (state.accepts, state.onFocus)
@@ -584,6 +627,7 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
     }
 
     func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
+        asks.note()
         let (changes, watch) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         state.withLock { $0.focusWatches.append(watch) }
         return changes
@@ -626,13 +670,17 @@ final class FakeCarryEvents: CarryEvents {
 
 final class MovableFocus: FocusReading, @unchecked Sendable {
     private let state = Mutex<FocusSnapshot?>(nil)
+    let asks = Asks()
 
     var now: FocusSnapshot? {
         get { state.withLock { $0 } }
         set { state.withLock { $0 = newValue } }
     }
 
-    func snapshot() -> FocusSnapshot? { now }
+    func snapshot() -> FocusSnapshot? {
+        asks.note()
+        return now
+    }
 }
 
 extension TakeCoordinator.Parts {

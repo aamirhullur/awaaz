@@ -185,4 +185,22 @@ import Testing
         #expect(outcome == .refused(reason: "The Delete key could not be sent."))
         #expect(log.actions == [.select(4..<16)])
     }
+
+    @Test func anUndoInAnotherAppNeverAsksItOnTheMainThread() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor()
+        #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
+        #expect(editor.asks > 0)
+        #expect(editor.mainThreadAsks == 0)
+    }
+
+    @Test func anUndoInAwaazItselfAsksOnTheMainThread() async {
+        var receipt = receipt
+        receipt.pid = getpid()
+        let editor = editor()
+        #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
+        #expect(editor.asks > 0)
+        #expect(editor.mainThreadAsks == editor.asks)
+    }
 }

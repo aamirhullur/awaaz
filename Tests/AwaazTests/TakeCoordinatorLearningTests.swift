@@ -23,6 +23,7 @@ import Testing
         let recognizer: FakeRecognizer
         let pastes: PasteLog
         let field: FakeFieldEditor
+        let focus: FakeFocus
         let clock: TestClock
         let watchers: () -> [FakeWatcher]
 
@@ -54,6 +55,7 @@ import Testing
         let recognizer = FakeRecognizer(takes: takes, fallback: fallback)
         let pastes = PasteLog()
         let field = FakeFieldEditor()
+        let focus = FakeFocus()
         let made = MadeWatchers()
         let clock = TestClock()
         defer { clock.stop() }
@@ -64,7 +66,7 @@ import Testing
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = FakeCapture()
         parts.recognizer = recognizer
-        parts.focus = FakeFocus()
+        parts.focus = focus
         parts.accessibility = FakeAccessibility()
         parts.pasteboard = QuietPasteboard()
         parts.paster = {
@@ -91,7 +93,7 @@ import Testing
             Rig(
                 coordinator: coordinator, preview: preview, store: store,
                 vocabulary: vocabulary, recognizer: recognizer, pastes: pastes, field: field,
-                clock: clock, watchers: { made.all }))
+                focus: focus, clock: clock, watchers: { made.all }))
         #expect(recognizer.violations.isEmpty)
     }
 
@@ -563,6 +565,26 @@ import Testing
             #expect(rig.pastes.texts.last == "Edne")
             #expect(rig.preview.phase == .undone)
             #expect(rig.coordinator.canUndo)
+        }
+    }
+
+    @Test func aPutBackNeverAsksTheAppOnTheMainThread() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            rig.field.asks.clear()
+            rig.focus.asks.clear()
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            await rig.coordinator.undoLastTake()
+            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.preview.phase == .undone)
+            #expect(rig.field.asks.all > 0)
+            #expect(rig.field.asks.onMain == 0)
+            #expect(rig.focus.asks.all > 0)
+            #expect(rig.focus.asks.onMain == 0)
         }
     }
 

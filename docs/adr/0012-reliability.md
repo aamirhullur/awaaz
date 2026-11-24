@@ -383,3 +383,9 @@ Awaaz is idle-free: nothing wakes on a timer or polls while nothing happens. A r
 Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
 
 Reads the code with comments and strings blanked, and keeps a stack of open braces, each marked a loop when the text before it holds `while`, `repeat` or `for` (not the `for:` label): a sleep counts when any open brace is a loop, or when it sits in a loop's condition: after the loop's keyword and before its brace, or after a `repeat` block's closing brace. A `for` loop's sequence is evaluated once, so only its `where` clause is a condition. A brace inside parentheses, a closure in a loop's condition, keeps the header. The lexer leaves an interpolation's closing parenthesis in the code, so the depth never goes below zero, and the condition after a `repeat` block ends with its statement, at a semicolon or the end of its line.
+
+### D64. Every request to another app's Accessibility reviewed
+
+Where: `Tests/AwaazTests/BlockingCallsTests.swift` (BlockingCallsTests.accessibilityRequests)
+
+A request to another app's Accessibility waits for that app's answer, up to the 0.2 s messaging timeout each (ADR 0005 D213), so it blocks its thread like any wait: an app that stops answering held Awaaz's main thread for that long per read at every paste and undo (issue #77). So each file that makes one is listed with the thread it runs on, and none is main actor code: not in the app target, whose code defaults to the main actor, and not in a file that declares `@MainActor`. The scan sees the calls, not who reaches them, so callers name the app they ask through `AccessibilityRequests` (ADR 0005 D254), which runs the request off the main thread for any app but this one.

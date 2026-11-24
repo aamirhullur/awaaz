@@ -128,6 +128,37 @@ import Testing
         }
     }
 
+    @Test func landingInAnotherAppNeverAsksItOnTheMainThread() async throws {
+        try await withRig { rig in
+            rig.landing.pointed = Self.field
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.focus.asks.clear()
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.preview.phase == .landed(.pointed))
+            #expect(rig.focus.asks.all > 0)
+            #expect(rig.focus.asks.onMain == 0)
+            #expect(rig.landing.asks.all > 0)
+            #expect(rig.landing.asks.onMain == 0)
+        }
+    }
+
+    @Test func aDropIntoAnotherAppNeverAsksItOnTheMainThread() async throws {
+        try await withRig { rig in
+            await take(rig)
+            rig.focus.now = FakeFocus.field
+            rig.focus.asks.clear()
+            rig.landing.asks.clear()
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.focus.asks.all > 0)
+            #expect(rig.focus.asks.onMain == 0)
+            #expect(rig.landing.asks.onMain == 0)
+        }
+    }
+
     // ADR 0005 D187
     @Test func thePointerIsReadOnceAndLookedUpThere() async throws {
         try await withRig { rig in

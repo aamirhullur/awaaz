@@ -1,4 +1,5 @@
 import AwaazInsert
+import Foundation
 import Synchronization
 
 final class FakeFieldEditor: FieldEditing, Sendable {
@@ -11,6 +12,8 @@ final class FakeFieldEditor: FieldEditing, Sendable {
         var selection: Range<Int>?
         var pending: Range<Int>?
         var watching: AsyncStream<Range<Int>?>.Continuation?
+        var asks = 0
+        var mainThreadAsks = 0
     }
 
     private let state: Mutex<State>
@@ -25,12 +28,25 @@ final class FakeFieldEditor: FieldEditing, Sendable {
         state.withLock { change(&$0) }
     }
 
+    var asks: Int { state.withLock { $0.asks } }
+
+    var mainThreadAsks: Int { state.withLock { $0.mainThreadAsks } }
+
+    private func noteAsk() {
+        let onMain = pthread_main_np() != 0
+        state.withLock { state in
+            state.asks += 1
+            if onMain { state.mainThreadAsks += 1 }
+        }
+    }
+
     func frontmostBundleID() -> String? {
         state.withLock { $0.bundleID }
     }
 
     func focusedField() -> EditableField? {
-        state.withLock { state in
+        noteAsk()
+        return state.withLock { state in
             state.field.map {
                 var field = $0
                 field.selection = state.selection
@@ -40,6 +56,7 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func select(_ range: Range<Int>) -> Bool {
+        noteAsk()
         guard state.withLock({ $0.selects }) else { return false }
         log.record(.select(range))
         state.withLock { state in
@@ -61,6 +78,7 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func selections() -> AsyncStream<Range<Int>?> {
+        noteAsk()
         let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
         state.withLock { state in
@@ -71,6 +89,7 @@ final class FakeFieldEditor: FieldEditing, Sendable {
     }
 
     func replaceSelection(with text: String) -> Bool {
+        noteAsk()
         guard state.withLock({ $0.replaces }) else { return false }
         log.record(.replaceSelection(text))
         return true
