@@ -24,7 +24,16 @@ import Testing
         #expect(!HotkeyMonitor(hotkey: .fnGlobe, keys: PersonKeys()).isActive)
     }
 
-    func keyDown(tagged: Bool, repeating: Bool = false) throws -> CGEvent {
+    static func ticks(atUptime uptime: Double) -> UInt64 {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return UInt64(uptime * 1e9 * Double(timebase.denom) / Double(timebase.numer))
+    }
+
+    func keyDown(
+        tagged: Bool, repeating: Bool = false,
+        at uptime: Double = ProcessInfo.processInfo.systemUptime
+    ) throws -> CGEvent {
         let source = try #require(CGEventSource(stateID: .hidSystemState))
         if tagged {
             source.userData = PersonKeys.awaazTag
@@ -32,7 +41,16 @@ import Testing
         let event = try #require(
             CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true))
         event.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
+        event.timestamp = Self.ticks(atUptime: uptime)
         return event
+    }
+
+    @Test func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt() throws {
+        let keys = PersonKeys()
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
+        let wentDown = ProcessInfo.processInfo.systemUptime - 2
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, at: wentDown))
+        #expect(abs(keys.lastDown - wentDown) < 0.001)
     }
 
     @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {

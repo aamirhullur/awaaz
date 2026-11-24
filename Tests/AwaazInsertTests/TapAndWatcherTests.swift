@@ -45,6 +45,26 @@ import Testing
         try #require(await eventually { field.countReads > reads + 1 })
     }
 
+    static func ticks(atUptime uptime: Double) -> UInt64 {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return UInt64(uptime * 1e9 * Double(timebase.denom) / Double(timebase.numer))
+    }
+
+    func personsKey(
+        _ monitor: HotkeyMonitor, wentDownAt ticks: UInt64, repeating: Bool = false
+    ) async -> Bool {
+        await onTapThread {
+            guard let source = CGEventSource(stateID: .hidSystemState),
+                let key = CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)
+            else { return false }
+            key.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
+            key.timestamp = ticks
+            monitor.handle(type: .keyDown, event: key)
+            return true
+        }
+    }
+
     func onTapThread<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { done in
             Thread { done.resume(returning: body()) }.start()
@@ -92,20 +112,31 @@ import Testing
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
         try await paste(into: watcher)
         try await readBack()
-        let seen = await onTapThread {
-            guard let source = CGEventSource(stateID: .hidSystemState),
-                let delete = CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)
-            else { return false }
-            delete.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
-            monitor.handle(type: .keyDown, event: delete)
-            return true
-        }
-        #expect(seen)
+        #expect(await personsKey(monitor, wentDownAt: mach_absolute_time(), repeating: true))
         let end = field.text.utf16.count
         field.delete((end - 1)..<end)
         try await polledAgain()
         let result = try await sent(delivered)
         #expect(result.final == "Hello :smile: to Edn")
         #expect(result.isAllUser)
+    }
+
+    @Test @MainActor func aKeyPressedBeforeThePasteWhoseCallbackRunsLateIsNotThePersons()
+        async throws
+    {
+        let delivered = DeliveredResults()
+        let watcher = watcher(delivered)
+        defer { watcher.stop() }
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
+        let wentDown = Self.ticks(atUptime: clock.now - 0.2)
+        try await paste(into: watcher)
+        try await readBack()
+        #expect(await personsKey(monitor, wentDownAt: wentDown))
+        let smile = try #require(field.range(of: ":smile:"))
+        field.replace(smile, with: "\u{FFFC}")
+        try await polledAgain()
+        let result = try await sent(delivered)
+        #expect(result.final == "Hello \u{FFFC} to Edne")
+        #expect(!result.isAllUser)
     }
 }
