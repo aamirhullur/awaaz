@@ -70,7 +70,7 @@ import Testing
         parts.paster = {
             Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
         }
-        parts.undoer = { Undoer(field: field, events: pastes, writes: $0) }
+        parts.undoer = { Undoer(field: field, events: pastes, writes: $0, clock: clock) }
         parts.fieldEditor = field
         parts.watcher = { onResult in made.make(onResult) }
         parts.spellChecker = KnowingSpellChecker()
@@ -192,7 +192,7 @@ import Testing
             #expect(notice.caption.hasPrefix("edne to Aedne, learned in Slack, "))
             #expect(notice.action == "Remove")
             #expect(!notice.showsKeys)
-            #expect(!rig.coordinator.learning.undoKeyPressed())
+            #expect(await !rig.coordinator.learning.undoKeyPressed())
             rig.preview.noticeActionFrame = CGRect(x: 0, y: 0, width: 10, height: 10)
             #expect(rig.preview.tapNotice(at: CGPoint(x: 5, y: 5)))
             #expect(rig.records.isEmpty)
@@ -212,7 +212,7 @@ import Testing
             let notice = try #require(rig.notice)
             #expect(notice.changes == [PreviewNotice.Change(old: "post grass", new: "Postgres")])
             #expect(notice.caption == "Added to your dictionary")
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.vocabulary.vocabulary.words.isEmpty)
             #expect(rig.notice?.caption == "Removed from your dictionary")
         }
@@ -240,7 +240,7 @@ import Testing
                 try await speak(rig)
                 rig.watcher?.deliver(try fixed(rig, to: written))
                 #expect(await eventually { rig.notice?.caption == "Added to your dictionary" })
-                rig.coordinator.undoLastTake()
+                await rig.coordinator.undoLastTake()
                 #expect(rig.vocabulary.vocabulary.words.isEmpty)
                 undone.append(rig.notice?.caption)
                 rig.preview.phase = .idle
@@ -280,7 +280,7 @@ import Testing
                 rig.watcher?.deliver(try fixed(rig, to: squash.1))
                 #expect(await eventually { rig.records.count == 1 })
                 #expect(await eventually { rig.notice != nil })
-                rig.coordinator.undoLastTake()
+                await rig.coordinator.undoLastTake()
                 #expect(rig.records.isEmpty)
                 rig.preview.phase = .idle
             }
@@ -322,7 +322,7 @@ import Testing
                 rig.watcher?.deliver(try fixed(rig, to: fix))
                 #expect(await eventually { rig.records.count == 1 })
                 #expect(await eventually { rig.notice != nil })
-                rig.coordinator.undoLastTake()
+                await rig.coordinator.undoLastTake()
                 #expect(rig.records.isEmpty)
                 undone.append(rig.notice?.caption)
                 rig.preview.phase = .idle
@@ -359,7 +359,7 @@ import Testing
             let notice = try #require(rig.notice)
             #expect(notice.changes == [PreviewNotice.Change(old: "post grass", new: "Postgres")])
             #expect(notice.caption == "Added to your dictionary")
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.vocabulary.vocabulary.words.isEmpty)
             #expect(try rig.store.neverLearnPairs().isEmpty)
         }
@@ -517,7 +517,7 @@ import Testing
             #expect(notice.showsKeys)
             await rig.clock.advance(by: .milliseconds(300))
             #expect(rig.notice == notice)
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.records.isEmpty)
             #expect(rig.notice?.caption == "Removed from your dictionary")
             #expect(rig.coordinator.canUndo)
@@ -550,20 +550,62 @@ import Testing
             rig.field.value = Self.aedne
             rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.records.isEmpty)
             #expect(rig.coordinator.canUndo)
             let removed = try #require(rig.notice)
             #expect(removed.caption == "Removed from your dictionary")
             #expect(removed.action == "Put back \"Edne\"")
             let pasted = rig.pastes.texts.count
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.field.value == "log into  and check the claim")
             #expect(rig.pastes.texts.count == pasted + 1)
             #expect(rig.pastes.texts.last == "Edne")
             #expect(rig.preview.phase == .undone)
             #expect(rig.coordinator.canUndo)
         }
+    }
+
+    // ADR 0005 D253
+    @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.edne + " "
+            rig.field.showsSelection = false
+            let undo = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.isWatched })
+            await startsATakeAsTheWaitEnds(rig)
+            await undo.value
+            #expect(rig.preview.phase == .listening)
+            rig.coordinator.hotkeyEvent(.up)
+            await finish(rig, stored: 2)
+        }
+    }
+
+    // ADR 0005 D253
+    @Test func aStalePutBackLeavesANewerTakesPillAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.caption == "Removed from your dictionary")
+            rig.field.showsSelection = false
+            let putBack = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.isWatched })
+            await startsATakeAsTheWaitEnds(rig)
+            await putBack.value
+            #expect(rig.preview.phase == .listening)
+            rig.coordinator.hotkeyEvent(.up)
+            await finish(rig, stored: 2)
+        }
+    }
+
+    func startsATakeAsTheWaitEnds(_ rig: Rig) async {
+        rig.coordinator.hotkeyEvent(.down)
+        #expect(await eventually { rig.preview.phase == .listening })
+        await rig.clock.advance(by: Undoer.selectionDeadline)
     }
 
     // ADR 0009 D144
@@ -575,7 +617,7 @@ import Testing
             rig.watcher?.deliver(first)
             #expect(await eventually { rig.notice != nil })
             #expect(rig.notice?.showsKeys == false)
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.records.count == 1)
             #expect(!rig.coordinator.canUndo)
         }
@@ -592,7 +634,7 @@ import Testing
             rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
             #expect(await eventually { rig.notice != nil })
             #expect(rig.records.map(\.replacement.written) == ["Aedne"])
-            rig.coordinator.undoLastTake()
+            await rig.coordinator.undoLastTake()
             #expect(rig.records.map(\.replacement.written) == ["Aidne"])
             #expect(rig.notice?.caption == "Removed. Edne is written as Aidne again.")
         }

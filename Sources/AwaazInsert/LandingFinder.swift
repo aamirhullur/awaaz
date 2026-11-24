@@ -302,19 +302,7 @@ public struct AccessibilityLandingFinder: LandingFinding {
 
     // ADR 0005 D132
     static func isInPage(_ page: AXUIElement, _ element: AXUIElement) -> Bool {
-        var current = element
-        for _ in 0..<64 {
-            guard let parent = AccessibilityFocusReader.element(current, kAXParentAttribute) else {
-                return false
-            }
-            if AccessibilityFocusReader.string(parent, kAXRoleAttribute)
-                == FocusedElement.webAreaRole
-            {
-                return CFEqual(parent, page)
-            }
-            current = parent
-        }
-        return false
+        AccessibilityFocusReader.page(containing: element).map { CFEqual($0, page) } ?? false
     }
 
     // ADR 0005 D133
