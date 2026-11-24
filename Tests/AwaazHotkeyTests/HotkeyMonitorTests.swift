@@ -62,6 +62,15 @@ import Testing
         #expect(keys.lastDown == -.infinity)
     }
 
+    @Test func aKeyStampedInHostTicksGetsNoTime() throws {
+        let keys = PersonKeys()
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
+        let stamp = EventStamp.hostTicks.at(uptime: ProcessInfo.processInfo.systemUptime)
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, stamped: stamp))
+        #expect(keys.downs == 1)
+        #expect(keys.lastDown == -.infinity)
+    }
+
     @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)

@@ -160,4 +160,21 @@ import Testing
         #expect(result.final == "Hello \u{FFFC} to Edne")
         #expect(!result.isAllUser)
     }
+
+    @Test @MainActor func aKeyStampedInHostTicksAfterThePasteIsNoInput() async throws {
+        let delivered = DeliveredResults()
+        let watcher = watcher(delivered)
+        defer { watcher.stop() }
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
+        try await paste(into: watcher)
+        try await readBack()
+        let stamp = EventStamp.hostTicks.at(uptime: ProcessInfo.processInfo.systemUptime)
+        #expect(await personsKey(monitor, wentDownAt: stamp))
+        let smile = try #require(field.range(of: ":smile:"))
+        field.replace(smile, with: "\u{FFFC}")
+        try await polledAgain()
+        let result = try await sent(delivered)
+        #expect(result.final == "Hello \u{FFFC} to Edne")
+        #expect(!result.isAllUser)
+    }
 }

@@ -28,6 +28,14 @@ import Testing
         #expect(clocks.uptime(of: timestamp) == nil)
     }
 
+    @Test(arguments: [(1000.0, UInt64(23_995_000_000)), (10.5, UInt64(251_000_000))])
+    func aStaleNanosecondStampThatFitsTheTickWindowGetsNoTime(uptime: Double, stamp: UInt64) {
+        let clocks = EventClocks(
+            ticks: UInt64(uptime * 24_000_000), nanoseconds: UInt64(uptime * 1e9), numer: 125,
+            denom: 3)
+        #expect(clocks.uptime(of: stamp) == nil)
+    }
+
     @Test func aStampBothUnitsFitJustAfterBootGetsNoTime() {
         let early = Self.appleSilicon(uptime: 5)
         #expect(early.uptime(of: 4 * 24_000_000) == nil)
