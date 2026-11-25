@@ -231,7 +231,7 @@ def unfinished(text):
 def failures(text):
     """The tests a log shows failed, each once, in the order they ended."""
     names = []
-    # ADR 0014 D102
+    # ADR 0014 D101
     for event in re.split(r"\n(?=\S+ (?:Test|Suite) )", text):
         ended = (re.match(r"\S+ Test (.+?)(?: with \d+ test cases?)? failed after ", event)
                  or re.match(r'\S+ Test (".+?")(?: with \d+ test cases?)? failed after ', event,
@@ -311,19 +311,12 @@ def verify(check, args, root_tree, targets, toolchain):
         crashed = [status for status in failed if status < 0]
         # ADR 0014 D95
         ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
-        good = not hung and ran and not crashed and (reports == 0 if check in MARKERS else not failed)
-        if good and not failed:
+        good = not hung and ran and not failed and reports == 0
+        if good:
             remember(check, digests[name], seconds)
+            say(f"    pass {name} in {seconds:.0f} s")
         else:
             forget(check, digests[name])
-        if good:
-            # ADR 0014 D101
-            missed = failures(text) if failed else []
-            note = (f", failed tests not counted under a sanitizer: "
-                    f"{', '.join(missed)}" if missed
-                    else f", {len(failed)} test runs failed" if failed else "")
-            say(f"    pass {name} in {seconds:.0f} s{note}")
-        else:
             ok = False
             stuck = [test for log in hung
                      for test in unfinished(Path(log).read_text(errors="replace"))]
@@ -331,9 +324,10 @@ def verify(check, args, root_tree, targets, toolchain):
                     f"{', '.join(stuck) or 'no test, before or after the run'}" if hung
                     else f"{reports} sanitizer reports" if reports
                     else f"the tests crashed (signal {-crashed[0]})" if crashed
-                    else "tests failed" if ran else "the tests did not run")
+                    else f"tests failed: {', '.join(failures(text)) or 'none named'}" if ran
+                    else "the tests did not run")
             say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log in runs)}")
-            first = MARKERS.get(check)
+            first = MARKERS.get(check) if reports else None
             lines = text.splitlines()
             for line in lines:
                 if (first and first in line) or (not first and "recorded an issue" in line):

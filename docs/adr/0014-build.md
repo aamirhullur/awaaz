@@ -606,14 +606,8 @@ Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.bundle
 
 (a build made with AWAAZ_NO_MODELS=1).
 
-### D101. A sanitized pass with failed tests is not kept
-
-Where: `script/verify.py` (script/verify.py result check)
-
-Under a sanitizer, failed tests do not fail the check yet, because tests that wait on real time miss their deadlines in a build 5 to 15 times slower (#53). The pass line names each failed test instead, and the pass is not kept, so the next run runs the target again and names them again rather than reporting nothing to run (2026-11-22: the verify log showed four sanitized passes that hid a failed bundle with no test named).
-
-### D102. A failed test is read from its whole event
+### D101. A failed test is read from its whole event
 
 Where: `script/verify.py` (failures)
 
-Swift Testing prints a test's display name as written, so a name holding a newline puts its event across lines: `Test "two` on one and `lines" failed after` on the next. The log is cut into events at each line that starts a test or suite event, and a quoted name may run over the event's lines; it is named with its newline written as `\n`, so the pass line stays one line.
+Swift Testing prints a test's display name as written, so a name holding a newline puts its event across lines: `Test "two` on one and `lines" failed after` on the next. The log is cut into events at each line that starts a test or suite event, and a quoted name may run over the event's lines; it is named with its newline written as `\n`, so the FAIL line stays one line.
