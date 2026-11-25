@@ -1,5 +1,6 @@
 import AVFAudio
 import AwaazAudio
+import AwaazTestSupport
 import Foundation
 import Synchronization
 import Testing
@@ -37,13 +38,6 @@ private final class Loads: Sendable {
             level: AudioLevel(measuring: buffer))
     }
 
-    private func becomesReady(_ recognizer: UnifiedRecognizer) async -> Bool {
-        for _ in 0..<1_000 {
-            if await recognizer.currentReadiness == .ready { return true }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        return false
-    }
 
     // ADR 0002 D129
     @Test func aFailedTakeLoadsTheModelsAgain() async throws {
@@ -59,7 +53,7 @@ private final class Loads: Sendable {
             _ = try await recognizer.finish()
             Issue.record("a take on engines without models finished")
         } catch {}
-        #expect(await becomesReady(recognizer))
+        #expect(await eventually { await recognizer.currentReadiness == .ready })
         #expect(loads.value == 2)
     }
 
@@ -79,10 +73,10 @@ private final class Loads: Sendable {
             })
         await recognizer.warmUp()
         #expect(wholeLoads.value == 1)
-        for _ in 0..<1_000 where wholeLoads.value < 2 {
-            await recognizer.setWholeTake(true)
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(wholeLoads.value == 2)
+        #expect(
+            await eventually {
+                await recognizer.setWholeTake(true)
+                return wholeLoads.value == 2
+            })
     }
 }

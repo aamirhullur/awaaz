@@ -119,6 +119,7 @@ import Testing
     // ADR 0013 D237
     func finish(_ rig: Rig, stored: Int) async {
         #expect(await eventually { (try? rig.store.takes(limit: 100).count) == stored })
+        #expect(await eventually { !rig.coordinator.hasTakeInFlight })
         #expect(await rig.clock.run { rig.preview.phase == .idle })
     }
 

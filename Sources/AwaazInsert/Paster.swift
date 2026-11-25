@@ -8,6 +8,7 @@ public struct Paster: Sendable {
     private let events: any KeyEventPosting
     private let pasteboard: any PasteboardWriting
     private let restoreDelay: Duration
+    private let clock: any Clock<Duration>
     private let writes: (any OwnWriteObserving)?
 
     /// The production paster: CGEvent key strokes and the general pasteboard; writes hears of each paste before its Cmd+V.
@@ -16,14 +17,16 @@ public struct Paster: Sendable {
             events: SystemKeyEvents(), pasteboard: GeneralPasteboardWriter(), writes: writes)
     }
 
-    /// A paster over the given seams; tests pass fakes and a short restore delay.
+    /// A paster over the given seams; tests pass fakes, a short restore delay or a test clock.
     public init(
         events: some KeyEventPosting, pasteboard: some PasteboardWriting,
-        restoreDelay: Duration = .milliseconds(250), writes: (any OwnWriteObserving)? = nil
+        restoreDelay: Duration = .milliseconds(250), clock: any Clock<Duration> = ContinuousClock(),
+        writes: (any OwnWriteObserving)? = nil
     ) {
         self.events = events
         self.pasteboard = pasteboard
         self.restoreDelay = restoreDelay
+        self.clock = clock
         self.writes = writes
     }
 
@@ -86,8 +89,9 @@ public struct Paster: Sendable {
     private func scheduleRestore(of previous: PasteboardContents, unlessMovedFrom written: Int) {
         let pasteboard = self.pasteboard
         let delay = restoreDelay
+        let clock = clock
         Task { @MainActor in
-            try? await Task.sleep(for: delay)
+            try? await clock.sleep(for: delay)
             guard pasteboard.changeCount == written else {
                 Log.insert.notice("pasteboard changed during the paste, leaving it alone")
                 return

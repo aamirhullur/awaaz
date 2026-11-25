@@ -99,11 +99,11 @@ public nonisolated final class TestClock: Clock, Sendable {
     // ADR 0013 D220
     public func run(
         budget: Duration = .seconds(5), stepping step: Duration? = nil,
-        timeout: Duration = .seconds(30), until condition: () -> Bool
+        until condition: () -> Bool
     ) async -> Bool {
         let limit = now.advanced(by: budget)
         let real = ContinuousClock()
-        let giveUp = real.now + timeout
+        let giveUp = real.now + realWorkGiveUp
         while !condition() {
             if let next = wakeNext(until: limit) {
                 next.continuation.resume()

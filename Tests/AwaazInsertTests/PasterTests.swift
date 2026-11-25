@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import CoreGraphics
 import Foundation
 import Testing
@@ -7,6 +8,7 @@ import Testing
 
 @MainActor @Suite struct PasterTests {
     let log = ActionLog()
+    let clock = TestClock()
     let previous = PasteboardContents(items: [
         [PasteboardContents.stringType: Data("before".utf8), "public.rtf": Data([1, 2, 3])],
         ["public.png": Data([9, 9])],
@@ -18,7 +20,12 @@ import Testing
         selection: nil, fieldText: nil, clipboard: nil, startedAt: .now)
 
     func paster(_ pasteboard: FakePasteboard, _ events: FakeKeyEvents) -> Paster {
-        Paster(events: events, pasteboard: pasteboard, restoreDelay: .milliseconds(20))
+        Paster(
+            events: events, pasteboard: pasteboard, restoreDelay: .milliseconds(20), clock: clock)
+    }
+
+    func mainQueueRan() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
     }
 
     @Test func snapshotsWritesTextThenPostsCommandV() throws {
@@ -69,8 +76,8 @@ import Testing
         let events = FakeKeyEvents(log: log)
         _ = try paster(pasteboard, events).paste("hello", context: context)
         #expect(pasteboard.current == .text("hello"))
-        let restored = await eventually { pasteboard.current == previous }
-        #expect(restored)
+        try #require(await clock.run { pasteboard.current == previous })
+        #expect(clock.now.offset == .milliseconds(20))
         #expect(log.actions.last == .write(previous))
         #expect(log.actions.count == 4)
     }
@@ -85,8 +92,7 @@ import Testing
         let pasteboard = FakePasteboard(contents: secret, changeCount: 5, log: log)
         let events = FakeKeyEvents(log: log)
         _ = try paster(pasteboard, events).paste("hello", context: context)
-        let cleared = await eventually { pasteboard.current.items.isEmpty }
-        #expect(cleared)
+        try #require(await clock.run { pasteboard.current.items.isEmpty })
         #expect(log.actions.last == .write(PasteboardContents(items: [])))
         #expect(log.actions.count == 4)
     }
@@ -122,7 +128,7 @@ import Testing
         _ = try paster(pasteboard, events).paste("hello", context: context)
         let theirs = PasteboardContents.text("theirs")
         pasteboard.writeFromElsewhere(theirs)
-        try await Task.sleep(for: .milliseconds(100))
+        try #require(await clock.run { pasteboard.changeCountReads == 1 })
         #expect(pasteboard.current == theirs)
         #expect(log.actions.count == 3)
     }
@@ -134,7 +140,8 @@ import Testing
         #expect(throws: PasteFailure.keyEventUnavailable(.commandV)) {
             try paster(pasteboard, events).paste("hello", context: context)
         }
-        try await Task.sleep(for: .milliseconds(100))
+        await mainQueueRan()
+        #expect(clock.sleeping == 0 && clock.woken == 0, "no restore was scheduled")
         #expect(pasteboard.current == .text("hello"))
         #expect(log.actions == [.snapshot, .write(.text("hello"))])
     }
@@ -164,7 +171,8 @@ import Testing
         let pasteboard = FakePasteboard(contents: previous, changeCount: 5, log: log)
         let events = FakeKeyEvents(log: log)
         try paster(pasteboard, events).copy("hello")
-        try await Task.sleep(for: .milliseconds(100))
+        await mainQueueRan()
+        #expect(clock.sleeping == 0 && clock.woken == 0, "no restore was scheduled")
         #expect(log.actions == [.snapshot, .write(.copiedTake("hello"))])
         #expect(pasteboard.current == .copiedTake("hello"))
         let item = try #require(pasteboard.current.items.first)
@@ -189,8 +197,7 @@ import Testing
         let events = FakeKeyEvents(log: log)
         _ = try paster(pasteboard, events).paste("hello", context: context)
         // ADR 0013 D202
-        let restored = await eventually { pasteboard.current == .copiedTake("carried") }
-        #expect(restored)
+        try #require(await clock.run { pasteboard.current == .copiedTake("carried") })
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheKeyStroke() throws {
@@ -198,7 +205,7 @@ import Testing
         let events = FakeKeyEvents(log: log)
         let writes = FakeOwnWrites(log: log)
         let paster = Paster(
-            events: events, pasteboard: pasteboard, restoreDelay: .milliseconds(20),
+            events: events, pasteboard: pasteboard, restoreDelay: .milliseconds(20), clock: clock,
             writes: writes)
         _ = try paster.paste("hello", context: context)
         #expect(

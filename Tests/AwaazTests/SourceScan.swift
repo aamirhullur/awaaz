@@ -5,14 +5,15 @@ nonisolated enum SourceScan {
     static let root = URL(filePath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     static let sources = root.appending(path: "Sources")
+    static let tests = root.appending(path: "Tests")
 
     static func count(
-        _ pattern: Regex<AnyRegexOutput>, in folder: String = "",
+        _ pattern: Regex<AnyRegexOutput>, in folder: String = "", under tree: URL = sources,
         keeping keep: (String) -> Bool = { _ in true }
     ) throws -> [String: Int] {
-        let root = sources.path(percentEncoded: false)
+        let root = tree.path(percentEncoded: false)
         guard
-            let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
+            let files = FileManager.default.enumerator(at: tree, includingPropertiesForKeys: nil)
         else { return [:] }
         var found: [String: Int] = [:]
         for case let file as URL in files where file.pathExtension == "swift" {
