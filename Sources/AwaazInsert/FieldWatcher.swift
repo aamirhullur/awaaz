@@ -19,6 +19,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         var runLoop: CFRunLoop?
         var commands: [Command] = []
         var stopped = false
+        var finished = false
     }
 
     // ADR 0005 D99
@@ -103,6 +104,8 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
         send(.ownWrite(pid, at: clock.now))
     }
 
+    var isFinished: Bool { inbox.withLock { $0.finished } }
+
     /// Ends every watch without a result and stops the thread. Safe to call more than once.
     public func stop() {
         send(.endAll(.stopped))
@@ -137,6 +140,7 @@ public final class FieldWatcher: OwnWriteObserving, Sendable {
     }
 
     private func run() {
+        defer { inbox.withLock { $0.finished = true } }
         let onResult = onResult
         let engine = FieldWatchEngine(system: makeSystem(), clock: clock) { result in
             DispatchQueue.main.async {

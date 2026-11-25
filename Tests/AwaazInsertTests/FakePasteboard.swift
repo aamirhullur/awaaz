@@ -7,6 +7,7 @@ final class FakePasteboard: PasteboardWriting, Sendable {
         var changeCount: Int
         var rejectsWrites = false
         var rejectsNextWrite = false
+        var changeCountReads = 0
     }
 
     private let state: Mutex<State>
@@ -18,7 +19,14 @@ final class FakePasteboard: PasteboardWriting, Sendable {
     }
 
     var changeCount: Int {
-        state.withLock { $0.changeCount }
+        state.withLock { state in
+            state.changeCountReads += 1
+            return state.changeCount
+        }
+    }
+
+    var changeCountReads: Int {
+        state.withLock { $0.changeCountReads }
     }
 
     var current: PasteboardContents {

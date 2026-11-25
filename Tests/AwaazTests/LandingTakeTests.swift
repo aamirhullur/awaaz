@@ -3,6 +3,7 @@ import AwaazCore
 import AwaazHotkey
 import AwaazInsert
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -54,6 +55,7 @@ import Testing
         let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
         let focus = MovableFocus()
         let landing = FakeLanding()
+        defer { landing.releaseChecks() }
         landing.onFocus = { [focus] field in
             focus.now = FocusSnapshot(
                 pid: field.pid, role: field.print.role, isEditable: true,
@@ -155,7 +157,7 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.ownWindow.covers = true
             rig.events.click()
-            try await Task.sleep(for: .milliseconds(30))
+            #expect(await eventually { rig.preview.phase == .carryMissed })
             #expect(rig.pastes.strokes == 0)
             #expect(rig.events.isListening)
         }
@@ -257,7 +259,7 @@ import Testing
             rig.focus.now = FocusSnapshot(
                 pid: 42, role: Self.composer.role, isEditable: true, isSecure: false, caret: 0)
             rig.landing.focusChanged()
-            #expect(await eventually(timeout: .seconds(2)) { rig.pastes.strokes == 1 })
+            #expect(await eventually { rig.pastes.strokes == 1 })
             #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
             let stored = try rig.store.takes(limit: 1).first
             #expect(stored?.landing == .pointed)
@@ -273,7 +275,7 @@ import Testing
             #expect(rig.events.isListening)
             #expect(rig.outline.isShowing)
             rig.events.click()
-            try await Task.sleep(for: .milliseconds(20))
+            #expect(await eventually { rig.preview.phase == .carryMissed })
             #expect(rig.pastes.strokes == 0)
             #expect(rig.events.isListening)
             rig.focus.now = FakeFocus.field
@@ -295,7 +297,7 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.landing.clickInField = false
             rig.events.click()
-            try await Task.sleep(for: .milliseconds(30))
+            #expect(await eventually { rig.preview.phase == .carryMissed })
             #expect(rig.pastes.strokes == 0)
             #expect(rig.events.isListening)
         }
@@ -308,7 +310,7 @@ import Testing
             rig.events.click()
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes >= 1 })
-            try await Task.sleep(for: .milliseconds(30))
+            #expect(!rig.events.isListening, "the carry is over, so no click can paste again")
             #expect(rig.pastes.strokes == 1)
         }
     }
@@ -332,10 +334,11 @@ import Testing
             rig.focus.now = FakeFocus.field
             let box = CGPoint(x: 300, y: 500)
             rig.landing.fieldAt = box
-            rig.landing.checkDelay = 0.03
+            rig.landing.holdChecks()
             rig.events.click(at: CGPoint(x: 5, y: 5))
             #expect(await eventually { rig.landing.clickChecks >= 1 })
             rig.events.click(at: box)
+            rig.landing.releaseChecks()
             #expect(await eventually { rig.pastes.strokes == 1 })
         }
     }
@@ -350,7 +353,7 @@ import Testing
             #expect(rig.preview.phase == .idle)
             rig.focus.now = FakeFocus.field
             rig.events.click()
-            try await Task.sleep(for: .milliseconds(30))
+            #expect(rig.landing.clickChecks == 0, "a carry that ended hears no click")
             #expect(rig.pastes.strokes == 0)
         }
     }
@@ -438,10 +441,11 @@ import Testing
             rig.focus.now = FakeFocus.field
             let box = CGPoint(x: 300, y: 500)
             rig.landing.fieldAt = box
-            rig.landing.checkDelay = 0.05
+            rig.landing.holdChecks()
             rig.events.click(at: box)
             #expect(await eventually { rig.landing.clickChecks >= 1 })
             rig.events.click(at: CGPoint(x: 5, y: 5))
+            rig.landing.releaseChecks()
             #expect(await eventually { rig.preview.phase == .carryMissed })
             #expect(rig.pastes.strokes == 0)
             #expect(rig.events.isListening)
@@ -452,14 +456,15 @@ import Testing
     @Test func aCheckFromAReplacedCarryDoesNotPaste() async throws {
         try await withRig { rig in
             await take(rig)
-            rig.landing.checkDelay = 1
+            rig.landing.holdChecks()
             rig.events.click()
             #expect(await eventually { rig.landing.clickChecks >= 1 })
-            rig.landing.checkDelay = 0
+            let staleCheck = try #require(rig.coordinator.carryCheck)
             await take(rig, count: 2)
             #expect(rig.events.isListening)
             rig.focus.now = FakeFocus.field
-            try await Task.sleep(for: .milliseconds(1200))
+            rig.landing.releaseChecks()
+            await staleCheck.value
             #expect(rig.pastes.strokes == 0, "the old click is not the new carry's")
             #expect(rig.events.isListening)
             #expect(rig.outline.isShowing)
@@ -525,7 +530,10 @@ import Testing
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed >= fed + 10 })
             rig.coordinator.hotkeyEvent(.escape)
-            try await Task.sleep(for: .milliseconds(50))
+            #expect(
+                await eventually {
+                    !rig.coordinator.hasTakeInFlight && rig.preview.phase == .carrying
+                })
             #expect(rig.events.isListening)
             #expect(rig.preview.phase == .carrying, "the pill says the carry goes on")
         }
@@ -570,7 +578,8 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.landing.focused = Self.composer
             await take(rig)
-            try await Task.sleep(for: .milliseconds(50))
+            let learning = try #require(rig.coordinator.boxLearning)
+            await learning.value
             #expect(rig.coordinator.boxes.memory.boxes.isEmpty)
         }
     }

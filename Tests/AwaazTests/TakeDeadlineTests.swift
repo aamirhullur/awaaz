@@ -99,7 +99,7 @@ import Testing
     }
 
     @Test func aVoicedTakeWhoseFinishNeverComesFailsAtTheLiveLimit() async throws {
-        let recognizer = FakeRecognizer(takes: ["", "hello"], finishDelay: .seconds(30))
+        let recognizer = FakeRecognizer(takes: ["", "hello"], finishHangs: true)
         try await withRig(recognizer: recognizer) { rig in
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == 10 })
@@ -117,7 +117,7 @@ import Testing
 
     @Test func aTakeStillRunningAtTheDeadlineIsDroppedAndTheNextOneRecords() async throws {
         let recognizer = FakeRecognizer(
-            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
+            takes: ["", "hello"], finishHangs: true, slowFinishes: 1)
         try await withRig(
             recognizer: recognizer,
             liveBudgets: (quiet: .seconds(60), words: .seconds(60), limit: .seconds(60))
@@ -142,7 +142,7 @@ import Testing
     // ADR 0001 D63
     @Test func aPressRightAfterAQuietTapWithASlowFinishRecords() async throws {
         let recognizer = FakeRecognizer(
-            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
+            takes: ["", "hello"], finishHangs: true, slowFinishes: 1)
         try await withRig(recognizer: recognizer, capture: FakeCapture(amplitude: 0.001)) { rig in
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == 10 })
@@ -152,7 +152,7 @@ import Testing
                     !rig.coordinator.hasTakeInFlight
                 })
             rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
+            #expect(await eventually { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
             let newest = try rig.store.takes(limit: 1).first
@@ -164,7 +164,7 @@ import Testing
     // ADR 0001 D64
     @Test func aPressRightAfterAQuietTapRecordsBehindTheRouter() async throws {
         let recognizer = FakeRecognizer(
-            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1)
+            takes: ["", "hello"], finishHangs: true, slowFinishes: 1)
         try await withRig(
             recognizer: recognizer, capture: FakeCapture(amplitude: 0.001), routed: true
         ) { rig in
@@ -176,7 +176,7 @@ import Testing
                     !rig.coordinator.hasTakeInFlight
                 })
             rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
+            #expect(await eventually { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
             let newest = try rig.store.takes(limit: 1).first
@@ -188,8 +188,8 @@ import Testing
     // ADR 0001 D65
     @Test func aPressRightAfterAQuietTapWaitsForTheCancel() async throws {
         let recognizer = FakeRecognizer(
-            takes: ["", "hello"], finishDelay: .seconds(30), slowFinishes: 1,
-            cancelDelay: .seconds(1))
+            takes: ["", "hello"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
         try await withRig(
             recognizer: recognizer, capture: FakeCapture(amplitude: 0.001), routed: true
         ) { rig in
@@ -200,8 +200,11 @@ import Testing
                 await rig.clock.run(budget: TakeCoordinator.quietLiveBudget + .seconds(1)) {
                     !rig.coordinator.hasTakeInFlight
                 })
+            try #require(await eventually { rig.recognizer.cancelsWaiting == 1 })
             rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually(timeout: .seconds(5)) { rig.recognizer.fed >= 20 })
+            try #require(await eventually { rig.coordinator.hasTakeInFlight })
+            rig.recognizer.endCancels()
+            #expect(await eventually { rig.recognizer.fed >= 20 })
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
             let newest = try rig.store.takes(limit: 1).first

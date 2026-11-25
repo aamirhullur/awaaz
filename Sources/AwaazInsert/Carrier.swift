@@ -123,6 +123,9 @@ public final class Carrier {
     /// Whether a take is carried now.
     public var isCarrying: Bool { attempt != nil }
 
+    /// The check of the clicks heard so far, while one runs; it ends once they dropped, missed or went stale.
+    public var currentCheck: Task<Void, Never>? { checking }
+
     public init(events: any CarryEvents, duration: Duration) {
         self.events = events
         self.duration = duration

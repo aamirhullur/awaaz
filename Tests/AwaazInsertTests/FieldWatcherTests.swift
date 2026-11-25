@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import Foundation
 import Synchronization
 import Testing
@@ -43,6 +44,7 @@ import Testing
         watcher.watch(receipt(), take: take)
         clock.advance(by: FieldWatchEngine.readBackWait)
         try #require(await eventually { field.countReads > 0 })
+        try await polledAgain()
     }
 
     // ADR 0013 D314
@@ -104,7 +106,8 @@ import Testing
         watcher.stop()
         watcher.stop()
         watcher.takeWillStart()
-        try await Task.sleep(for: .milliseconds(100))
+        try #require(await eventually { watcher.isFinished })
+        await mainQueueRan()
         #expect(delivered.all.isEmpty)
     }
 

@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -28,16 +29,21 @@ import Testing
         #expect(UnifiedRecognizer.voice(in: tone(-30, seconds: 0.25)) == .clear)
     }
 
-    @Test func theBudgetEndsTheWaitWhileThePassRunsOn() async {
+    @Test func theBudgetEndsTheWaitWhileThePassRunsOn() async throws {
+        let clock = TestClock()
+        defer { clock.stop() }
         let slow = Task<String?, Never> {
-            try? await Task.sleep(for: .seconds(2))
+            try? await clock.sleep(for: .seconds(2))
             return "late"
         }
-        let started = ContinuousClock.now
-        let value = await UnifiedRecognizer.value(of: slow, within: .milliseconds(50))
-        #expect(value == nil)
-        #expect(ContinuousClock.now - started < .milliseconds(500))
-        slow.cancel()
+        let waited = Task {
+            await UnifiedRecognizer.value(of: slow, within: .milliseconds(50), clock: clock)
+        }
+        try #require(await eventually { clock.sleeping == 2 })
+        try #require(await clock.run { clock.woken == 1 })
+        #expect(await waited.value == nil)
+        #expect(clock.now.offset == .milliseconds(50))
+        #expect(clock.sleeping == 1, "the pass runs on")
     }
 
     @Test func aPassInsideTheBudgetIsUsed() async {

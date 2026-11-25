@@ -1324,7 +1324,7 @@ Moves the clock on by `duration`, waking each sleep due on the way in deadline o
 
 Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.run)
 
-Moves the clock on from one sleep's deadline to the next, at most `budget` in all, until `condition` holds; returns whether it held. When no sleep is due within the budget, the awaited work is real, so it waits on real time, up to `timeout`, for the condition or a new sleep; with `stepping`, it moves the clock on by that step instead, for code that reads the clock while it polls on real time. The clock never jumps while real work could still change what is due.
+Moves the clock on from one sleep's deadline to the next, at most `budget` in all, until `condition` holds; returns whether it held. When no sleep is due within the budget, the awaited work is real, so it waits on real time, up to `realWorkGiveUp` (D319), for the condition or a new sleep; with `stepping`, it moves the clock on by that step instead, for code that reads the clock while it polls on real time. The clock never jumps while real work could still change what is due.
 
 ### D221. Stop ends sleeps to free captures
 
@@ -1426,7 +1426,7 @@ A file with no match anywhere is passed over in one search, and lines are split 
 
 Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.finish)
 
-Waits for the released take to be the `stored`th in the store, then moves the clock through the pill's hold until it goes. The clock stays put until the take is stored, so no deadline of the take's can fire while the fakes are still at work.
+Waits for the released take to be the `stored`th in the store and for the coordinator to hold no take in flight, then moves the clock through the pill's hold until it goes. The clock stays put until then, so no deadline of the take's can fire while the fakes are still at work. The take is stored before its session ends, and an undo while a take is in flight is ignored: under Thread Sanitizer on 2026-11-24 a test's undo arrived in that gap and never reached the field.
 
 ### D238. Deadline tests run behind the router
 
@@ -1436,9 +1436,9 @@ Behind the router the app uses, which has its own idea of the engine in use.
 
 ### D239. eventually only for real work
 
-Where: `Tests/AwaazTests/TakeFakes.swift` (eventually)
+Where: `Tests/AwaazTestSupport/Eventually.swift` (eventually)
 
-Polls a condition on the main actor until it holds or the timeout passes; returns whether it held. For waits on real work only: a wait on a deadline or a hold moves a `TestClock`. The timeout is long since only a failing test reaches it, and a sanitizer run is many times slower than a plain one.
+Polls a condition on the caller's actor until it holds or `realWorkGiveUp` passes (D319); returns whether it held. For waits on real work only: a wait on a deadline or a hold moves a `TestClock`. One copy serves every target, where each had its own shorter give-up (2 s in AwaazInsertTests, 3 s in AwaazAudioTests).
 
 ### D240. FakeCapture is one device
 
@@ -1458,29 +1458,17 @@ Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer)
 
 A live recognizer that commits its take's text as soon as it starts and returns it from `finish`: `live` for every take, or the next of `takes` for each. Strict as the real one is about what the stream promises: a start while a session is open throws, and a buffer fed before a session started, after it finished, or in another format than the session's first is counted. Buffers after a cancel are not: Escape races the pump by design.
 
-### D243. Fake finish mirrors Unified's suspension
-
-Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.publishesAtFinish)
-
-Whether `finish` behaves as Unified's does: it yields the finished words as one last update before it returns, and asking whether a fallback heard the take suspends, as the real hop to the recognizer's actor does.
-
 ### D244. Fake cancel mirrors Unified's reset
 
-Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.cancelDelay)
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.holdsCancels)
 
-How long `cancel` takes to put an open session away, as Unified's waits for the fed work and resets the models. Meanwhile a finish in flight throws at once, as Unified's does once it finds its take cancelled, and the session stays open, so a start throws.
-
-### D245. Finished ending lives on the heap
-
-Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.finishedEnding)
-
-What `finish` returns and, publishing at finish, yields last: the take's words with an ending long enough that the string lives on the heap.
+Whether `cancel` holds an open session until the test calls `endCancels`, as Unified's waits for the fed work and resets the models. Meanwhile a finish in flight throws at once, as Unified's does once it finds its take cancelled, and the session stays open, so a start throws. The test ends the hold once the next take is waiting on it, where a cancel that lasted a second of real time let a slow run reach the next take after the cancel had ended, and so never test the wait.
 
 ### D246. Slow finishes ended at test end
 
 Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.endSlowFinishes)
 
-Returns every slow finish still waiting. A take dropped behind one abandons it, as the coordinator does a real stuck finish, and it would otherwise hold the coordinator and its store for its whole delay, past the test and into the process's exit.
+Returns every slow finish still waiting, and lets every held cancel go. A take dropped behind one abandons it, as the coordinator does a real stuck finish, and it would otherwise hold the coordinator and its store until the process exits.
 
 ### D247. FakeWatcher delivers like the watcher thread
 
@@ -1901,3 +1889,21 @@ URLSession can drop the last pieces a protocol loaded when the failure follows t
 Where: `Tests/AwaazUITests/Harness/TextCheck.swift` (TextCheck.request)
 
 Left to choose, Vision reads text with a model on the Neural Engine, its first choice of the devices it lists, and a layout check failed once with CoreML's `e5rtError` while other builds ran on the Mac (#68). The Neural Engine is shared with every other process, so the check pins each stage to the CPU, which reads the same lines in about the same time: the six pages took 5 to 8 s against 8 to 10 s (2026-11-24).
+
+### D317. Click checks held until the test lets them go
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeLanding.holdChecks)
+
+A click check that is still running when the next click comes is held, on the detached thread the coordinator runs it on, until the test calls `releaseChecks`, instead of sleeping a set time. A check that slept 50 ms let a slow run (a sanitizer, a loaded Mac) finish it before the test's next click, so the test raced the check instead of testing a click that overtakes it. `withRig` releases every held check at the end, so no thread is left waiting.
+
+### D318. Real-time waits in sanitized targets are reviewed
+
+Where: `Tests/AwaazTests/RealTimeWaitsTests.swift` (RealTimeWaitsTests)
+
+Lists every sleep and read of the real clock in the test targets the sanitizers run, with why it is sound. A test that waits a set time for something to happen, or for long enough that it would have, fails or passes too early under a sanitizer, which runs 5 to 15 times slower (issue #59); such a wait moves to a `TestClock` or awaits the event instead. A new one fails here until it is moved or reviewed. It reads each file's code with comments and string text taken out, joined across lines, so a sleep split over two lines, `Task<Never, Never>.sleep(nanoseconds:)`, `asyncAfter` and a `Date()` deadline are found, and a fixture in a string is not; `RealTimeWaitsTests` holds a case for each form.
+
+### D319. Real work is given up on only after 2 minutes
+
+Where: `Tests/AwaazTestSupport/Eventually.swift` (realWorkGiveUp)
+
+How long `eventually` and `TestClock.run` wait on real work before they report it never came. Only a failing test reaches it, so it is long: a test bundle starts every test at once, and the main actor they share runs the work of all of them, so a wait counts down while other suites' work runs. Under Thread Sanitizer on 2026-11-24, 26 take tests in AwaazTests gave up at 30 s while the main actor was busy for about 50 s at the start of the run, and every one of them passes alone. 2 minutes is more than twice that stall, and short enough that a stuck take test, whose helpers chain three such waits, still ends inside verify.py's 15 minute limit for a sanitized bundle and is named as a failed test rather than a hung bundle (5 minutes did not: 2026-11-24 under Address Sanitizer).

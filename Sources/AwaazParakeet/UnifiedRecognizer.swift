@@ -604,7 +604,10 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         max(.zero, wholeTakeBudget - (ContinuousClock.now - called))
     }
 
-    static func value(of task: Task<String?, Never>, within budget: Duration) async -> String? {
+    static func value(
+        of task: Task<String?, Never>, within budget: Duration,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) async -> String? {
         await withCheckedContinuation { continuation in
             let pending = OSAllocatedUnfairLock<CheckedContinuation<String?, Never>?>(
                 initialState: continuation)
@@ -616,7 +619,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             }
             Task { resume(await task.value) }
             Task {
-                try? await Task.sleep(for: budget)
+                try? await clock.sleep(for: budget)
                 resume(nil)
             }
         }

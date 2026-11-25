@@ -12,17 +12,6 @@ import Synchronization
 
 @testable import Awaaz
 
-// ADR 0013 D239
-func eventually(timeout: Duration = .seconds(30), _ condition: () -> Bool) async -> Bool {
-    let clock = ContinuousClock()
-    let deadline = clock.now + timeout
-    while clock.now < deadline {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return condition()
-}
-
 // ADR 0013 D240
 final class FakeCapture: AudioCapturing {
     private struct State {
@@ -102,59 +91,54 @@ final class FakeRecognizer: SpeechRecognizing {
         var cancelled = false
         var violations: [String] = []
         var slowFinishesEnded = false
+        var slowFinishWaiters: [Int: CheckedContinuation<Void, Never>] = [:]
+        var nextWaiter = 0
         var cancelling = false
+        var cancelsHeld = false
+        var heldCancels: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state = Mutex(State())
     private let takes: [String]
     // ADR 0002 D139
-    private let finishDelay: Duration
+    private let finishHangs: Bool
     // ADR 0002 D140
     private let fallback: Bool
-    // ADR 0013 D243
-    private let publishesAtFinish: Bool
     // ADR 0002 D141
     private let refusals: Int
     private let slowFinishes: Int
     // ADR 0013 D244
-    private let cancelDelay: Duration
+    private let holdsCancels: Bool
 
     init(live: String) {
         takes = [live]
-        finishDelay = .zero
+        finishHangs = false
         fallback = false
-        publishesAtFinish = false
         refusals = 0
         slowFinishes = .max
-        cancelDelay = .zero
+        holdsCancels = false
     }
 
     init(
-        takes: [String], finishDelay: Duration = .zero, fallback: Bool = false,
-        publishesAtFinish: Bool = false, refusals: Int = 0, slowFinishes: Int = .max,
-        cancelDelay: Duration = .zero
+        takes: [String], finishHangs: Bool = false, fallback: Bool = false, refusals: Int = 0,
+        slowFinishes: Int = .max, holdsCancels: Bool = false
     ) {
         self.takes = takes
-        self.finishDelay = finishDelay
+        self.finishHangs = finishHangs
         self.fallback = fallback
-        self.publishesAtFinish = publishesAtFinish
         self.refusals = refusals
         self.slowFinishes = slowFinishes
-        self.cancelDelay = cancelDelay
+        self.holdsCancels = holdsCancels
+        state.withLock { $0.cancelsHeld = holdsCancels }
     }
 
-    // ADR 0013 D245
-    static let finishedEnding = " and the last words the live engine heard after the release"
-
     var lastFinishUsedFallback: Bool {
-        get async {
-            if publishesAtFinish { try? await Task.sleep(for: .milliseconds(20)) }
-            return fallback
-        }
+        get async { fallback }
     }
 
     var fed: Int { state.withLock { $0.fed } }
     var violations: [String] { state.withLock { $0.violations } }
+    var cancelsWaiting: Int { state.withLock { $0.heldCancels.count } }
 
     func start(
         locale: Locale, vocabulary: [String]
@@ -199,37 +183,63 @@ final class FakeRecognizer: SpeechRecognizing {
     func finish() async throws -> String {
         // ADR 0002 D143
         let (own, text, take) = state.withLock { ($0.output, $0.text, $0.started) }
-        if finishDelay > .zero, take <= slowFinishes {
-            let until = ContinuousClock.now + finishDelay
-            while ContinuousClock.now < until, !Task.isCancelled,
-                !state.withLock({ $0.slowFinishesEnded || $0.cancelling })
-            {
-                try? await Task.sleep(for: .milliseconds(5))
-            }
+        if finishHangs, take <= slowFinishes {
+            await slowFinish()
         }
-        if cancelDelay > .zero, state.withLock({ $0.cancelling }) {
+        if holdsCancels, state.withLock({ $0.cancelling }) {
             throw CancellationError()
         }
-        let ending = publishesAtFinish ? Self.finishedEnding : ""
         return state.withLock {
-            let finished = text + ending
-            guard let own, let output = $0.output, own == output else { return finished }
-            if !ending.isEmpty {
-                output.yield(TranscriptUpdate(committed: finished, volatile: ""))
-            }
+            guard let own, let output = $0.output, own == output else { return text }
             output.finish()
             $0.output = nil
-            return finished
+            return text
         }
     }
 
-    func cancel() async {
-        if cancelDelay > .zero {
-            let open = state.withLock { state in
-                state.cancelling = state.output != nil
-                return state.cancelling
+    private func slowFinish() async {
+        let id = state.withLock { state in
+            defer { state.nextWaiter += 1 }
+            return state.nextWaiter
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let over = state.withLock { state -> Bool in
+                    guard !state.slowFinishesEnded, !state.cancelling, !Task.isCancelled else {
+                        return true
+                    }
+                    state.slowFinishWaiters[id] = waiter
+                    return false
+                }
+                if over { waiter.resume() }
             }
-            if open { try? await Task.sleep(for: cancelDelay) }
+        } onCancel: {
+            state.withLock { $0.slowFinishWaiters.removeValue(forKey: id) }?.resume()
+        }
+    }
+
+    private func endSlowFinishWaits(_ state: inout State) -> [CheckedContinuation<Void, Never>] {
+        defer { state.slowFinishWaiters.removeAll() }
+        return Array(state.slowFinishWaiters.values)
+    }
+
+    func cancel() async {
+        if holdsCancels {
+            let (open, finishes) = state.withLock { state in
+                state.cancelling = state.output != nil
+                return (state.cancelling, state.cancelling ? endSlowFinishWaits(&state) : [])
+            }
+            for finish in finishes { finish.resume() }
+            if open {
+                await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                    let held = state.withLock { state -> Bool in
+                        guard state.cancelsHeld else { return false }
+                        state.heldCancels.append(waiter)
+                        return true
+                    }
+                    if !held { waiter.resume() }
+                }
+            }
         }
         state.withLock {
             $0.cancelling = false
@@ -239,9 +249,23 @@ final class FakeRecognizer: SpeechRecognizing {
         }
     }
 
+    func endCancels() {
+        let held = state.withLock { state in
+            state.cancelsHeld = false
+            defer { state.heldCancels.removeAll() }
+            return state.heldCancels
+        }
+        for cancel in held { cancel.resume() }
+    }
+
     // ADR 0013 D246
     func endSlowFinishes() {
-        state.withLock { $0.slowFinishesEnded = true }
+        let finishes = state.withLock { state in
+            state.slowFinishesEnded = true
+            return endSlowFinishWaits(&state)
+        }
+        for finish in finishes { finish.resume() }
+        endCancels()
     }
 }
 
@@ -485,13 +509,15 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         var clickChecks = 0
         var focusArrivesOnCheck: Int?
         var fieldAt: CGPoint?
-        var checkDelay: TimeInterval = 0
+        var checksHeld = false
+        var heldChecks = 0
         var page: String?
         var onFocus: (@Sendable (LandingField) -> Void)?
         var focusWatches: [AsyncStream<Void>.Continuation] = []
     }
 
     private let state = Mutex(State())
+    private let checkGate = DispatchSemaphore(value: 0)
 
     var pointed: LandingField? {
         get { state.withLock { $0.pointed } }
@@ -531,20 +557,30 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
         get { state.withLock { $0.fieldAt } }
         set { state.withLock { $0.fieldAt = newValue } }
     }
-    var checkDelay: TimeInterval {
-        get { state.withLock { $0.checkDelay } }
-        set { state.withLock { $0.checkDelay = newValue } }
+    // ADR 0013 D317
+    func holdChecks() {
+        state.withLock { $0.checksHeld = true }
+    }
+
+    func releaseChecks() {
+        let held = state.withLock { state in
+            state.checksHeld = false
+            defer { state.heldChecks = 0 }
+            return state.heldChecks
+        }
+        for _ in 0..<held { checkGate.signal() }
     }
 
     func clickFocusedField(at point: CGPoint) -> Bool {
-        let (delay, inField) = state.withLock { state in
+        let (held, inField) = state.withLock { state in
             state.clickChecks += 1
             var inField = state.clickInField
             if let arrives = state.focusArrivesOnCheck { inField = state.clickChecks >= arrives }
             if let at = state.fieldAt { inField = inField && at == point }
-            return (state.checkDelay, inField)
+            if state.checksHeld { state.heldChecks += 1 }
+            return (state.checksHeld, inField)
         }
-        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        if held { checkGate.wait() }
         return inField
     }
 

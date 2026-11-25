@@ -60,6 +60,14 @@ final class ScriptedSource: CaptureSource {
 }
 
 // ADR 0013 D101
+final class Tally: Sendable {
+    private let count = Atomic<Int>(0)
+
+    var value: Int { count.load(ordering: .acquiring) }
+
+    func add() { count.add(1, ordering: .releasing) }
+}
+
 final class ThreadedSource: CaptureSource, @unchecked Sendable {
     private let stopping = Atomic<Bool>(false)
     private let exited = DispatchSemaphore(value: 0)
@@ -148,22 +156,17 @@ final class ThreadedSource: CaptureSource, @unchecked Sendable {
             let microphone = ThreadedSource(pcm: pcm)
             let capture = capture([Self.builtIn.id: microphone])
             let stream = try await capture.start(device: Self.builtIn)
-            let consumer = Task { for await _ in stream {} }
-            try await Task.sleep(for: .milliseconds(10))
-            let cancelled = DispatchSemaphore(value: 0)
+            let delivered = Tally()
+            let consumer = Task { for await _ in stream { delivered.add() } }
+            try #require(await eventually { delivered.value > 0 })
+            let cancelled = Tally()
             Thread.detachNewThread {
                 consumer.cancel()
-                cancelled.signal()
+                cancelled.add()
             }
-            let deadline = ContinuousClock.now + .seconds(10)
-            var returned = false
-            while !returned || microphone.stops == 0, ContinuousClock.now < deadline {
-                returned = returned || cancelled.wait(timeout: .now()) == .success
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            #expect(returned, "the cancel hung")
-            #expect(microphone.stops == 1, "the microphone was never stopped")
-            guard microphone.stops == 1 else { return }
+            #expect(await eventually { cancelled.value == 1 }, "the cancel hung")
+            #expect(await eventually { microphone.stops == 1 }, "the microphone was never stopped")
+            guard cancelled.value == 1, microphone.stops == 1 else { return }
         }
     }
 
@@ -175,23 +178,20 @@ final class ThreadedSource: CaptureSource, @unchecked Sendable {
             let microphone = ThreadedSource(pcm: pcm)
             let capture = capture([Self.builtIn.id: microphone])
             let stream = try await capture.start(device: Self.builtIn)
-            let consumer = Task { for await _ in stream {} }
-            try await Task.sleep(for: .milliseconds(round % 7))
-            let cancelled = DispatchSemaphore(value: 0)
+            let delivered = Tally()
+            let consumer = Task { for await _ in stream { delivered.add() } }
+            try #require(await eventually { delivered.value >= round % 7 })
+            let cancelled = Tally()
             let stopped = Task { _ = await capture.stop() }
             Thread.detachNewThread {
                 consumer.cancel()
-                cancelled.signal()
+                cancelled.add()
             }
-            let deadline = ContinuousClock.now + .seconds(10)
-            var returned = false
-            while !returned || microphone.stops == 0, ContinuousClock.now < deadline {
-                returned = returned || cancelled.wait(timeout: .now()) == .success
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            #expect(returned, "the cancel hung in round \(round)")
-            #expect(microphone.stops == 1, "the microphone was never stopped in round \(round)")
-            guard returned, microphone.stops == 1 else { return }
+            #expect(await eventually { cancelled.value == 1 }, "the cancel hung in round \(round)")
+            #expect(
+                await eventually { microphone.stops == 1 },
+                "the microphone was never stopped in round \(round)")
+            guard cancelled.value == 1, microphone.stops == 1 else { return }
             await stopped.value
         }
     }
@@ -532,24 +532,20 @@ extension MicrophoneCaptureTests {
     }
 }
 
-func eventually(timeout: Duration = .seconds(3), _ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return condition()
-}
-
 extension MicrophoneCaptureTests {
     // ADR 0013 D105
     @Test(.enabled(if: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized))
     func theDefaultInputCapturesInTheTakesFormat() async throws {
         let capture = MicrophoneCapture()
         let stream = try await capture.start(device: nil)
-        try await Task.sleep(for: .milliseconds(500))
+        var heard = 0.0
+        for await buffer in stream {
+            #expect(buffer.buffer.format == CaptureStream.format)
+            heard += Double(buffer.buffer.frameLength) / CaptureStream.format.sampleRate
+            if heard > 0.3 { break }
+        }
         await capture.stop()
-        #expect(await drain(stream) > 0.3)
+        #expect(heard > 0.3)
         #expect(capture.failure == nil)
     }
 }

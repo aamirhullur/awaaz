@@ -834,11 +834,11 @@ Where: `Tests/AwaazTests/TakeFakes.swift` (refused)
 
 Starts refused so far, as Unified refuses a take while its models load.
 
-### D139. Finish delay mirrors analyzer finalizing
+### D139. Hanging finish mirrors stuck finalizing
 
-Where: `Tests/AwaazTests/TakeFakes.swift` (finishDelay)
+Where: `Tests/AwaazTests/TakeFakes.swift` (finishHangs)
 
-How long `finish` takes, as the real analyzer's finalizing does on a long take.
+Whether `finish` hangs, as the real analyzer's finalizing can on a long or empty take: it returns only when the test ends it (`endSlowFinishes`), a held cancel begins, or its task is cancelled. It is a suspension, not a delay on real time, so a sanitizer run that is 15 times slower cannot outrun it.
 
 ### D140. Fallback words after empty Parakeet take
 

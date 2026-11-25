@@ -2,6 +2,7 @@ import AwaazCore
 import AwaazHotkey
 import AwaazInsert
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Synchronization
 import Testing

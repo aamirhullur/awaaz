@@ -254,6 +254,8 @@ final class TakeCoordinator {
     @ObservationIgnored private let landingSettle: Duration
     @ObservationIgnored let boxes: BoxesModel
     @ObservationIgnored private let carrier: Carrier
+    var carryCheck: Task<Void, Never>? { carrier.currentCheck }
+    @ObservationIgnored private(set) var boxLearning: Task<Void, Never>?
     @ObservationIgnored private let outline: any CarryOutlining
     @ObservationIgnored private var carried: (text: String, takes: [UUID])?
     @ObservationIgnored let learning: FixLearning
@@ -1478,7 +1480,7 @@ final class TakeCoordinator {
         guard settings.remembersBoxes, let front else { return }
         let landing = landing
         let boxes = boxes
-        Task {
+        boxLearning = Task {
             guard let memory = await memoryKey(for: front) else { return }
             // ADR 0005 D34
             guard let print = await Task.detached(operation: { landing.focusedPrint() }).value
