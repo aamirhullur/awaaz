@@ -6,8 +6,8 @@ import Testing
 @Suite struct WireTests {
     static let requests: [Request] = [
         .status, .cancel,
-        .transcribe(TranscribeRequest(path: "/a/b.m4a")),
-        .transcribe(TranscribeRequest(path: "/a.wav", locale: "hi-IN", shaped: false, live: true)),
+        .transcribe(TranscribeRequest()),
+        .transcribe(TranscribeRequest(locale: "hi-IN", shaped: false, live: true)),
     ]
 
     static let events: [Event] = [
@@ -33,20 +33,15 @@ import Testing
     }
 
     @Test func aLineReadsAsAPersonWouldTypeIt() {
-        let line = String(
-            decoding: Wire.line(.transcribe(TranscribeRequest(path: "/a/b.wav"))), as: UTF8.self)
-        #expect(
-            line == #"{"live":false,"path":"/a/b.wav","shaped":true,"type":"transcribe","v":1}"#
-                + "\n")
-        let typed = Array(#"{"v":1,"type":"transcribe","path":"/a/b.wav"}"#.utf8)
-        #expect(
-            Wire.request(from: typed) == .success(.transcribe(TranscribeRequest(path: "/a/b.wav"))))
+        let line = String(decoding: Wire.line(.transcribe(TranscribeRequest())), as: UTF8.self)
+        #expect(line == #"{"live":false,"shaped":true,"type":"transcribe","v":1}"# + "\n")
+        let typed = Array(#"{"v":1,"type":"transcribe"}"#.utf8)
+        #expect(Wire.request(from: typed) == .success(.transcribe(TranscribeRequest())))
     }
 
     @Test(arguments: [
         #"{"type":"status"}"#, #"{"v":0,"type":"status"}"#, #"{"v":"1","type":"status"}"#,
-        #"{"v":1,"type":"sing"}"#, #"{"v":1,"type":"transcribe"}"#,
-        #"{"v":1,"type":"transcribe","path":"relative.wav"}"#,
+        #"{"v":1,"type":"sing"}"#, #"{"v":1,"type":"transcribe","shaped":"yes"}"#,
         #"{"v":1,"type":"update","committed":"a","tentative":"b"}"#, "[]", "",
     ])
     func aLineThatIsNoRequestIsUnreadable(line: String) {

@@ -3,7 +3,7 @@ import Foundation
 /// Turns requests and events into JSON lines and back.
 public enum Wire {
     enum Field: String, CodingKey {
-        case v, type, path, locale, shaped, live, app, english, take
+        case v, type, locale, shaped, live, app, english, take
         case committed, tentative, text, heard, engine, reason
     }
 
@@ -70,12 +70,9 @@ public enum Wire {
             case .status: self = .request(.status)
             case .cancel: self = .request(.cancel)
             case .transcribe:
-                let path = try fields.decode(String.self, forKey: .path)
-                guard path.hasPrefix("/") else { throw Rejection.unreadableLine }
                 self = .request(
                     .transcribe(
                         TranscribeRequest(
-                            path: path,
                             locale: try fields.decodeIfPresent(String.self, forKey: .locale),
                             shaped: try fields.decodeIfPresent(Bool.self, forKey: .shaped) ?? true,
                             live: try fields.decodeIfPresent(Bool.self, forKey: .live) ?? false)))
@@ -111,7 +108,6 @@ public enum Wire {
                 try fields.encode(Kind.cancel, forKey: .type)
             case .request(.transcribe(let request)):
                 try fields.encode(Kind.transcribe, forKey: .type)
-                try fields.encode(request.path, forKey: .path)
                 try fields.encodeIfPresent(request.locale, forKey: .locale)
                 try fields.encode(request.shaped, forKey: .shaped)
                 try fields.encode(request.live, forKey: .live)

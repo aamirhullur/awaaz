@@ -352,7 +352,7 @@ final class TakeCoordinator {
     }
 
     func hear(
-        file: URL, locale: Locale, shaped: Bool,
+        audio: Int32, locale: Locale, shaped: Bool,
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<FileFeed.Heard, TranscribeFailure> {
         guard recognizerHolder == .nobody else { return .failure(.busy) }
@@ -361,7 +361,8 @@ final class TakeCoordinator {
         let task = Task { [recognizer] in
             await turn.previous?.value
             let heard = await FileFeed.hear(
-                file, with: recognizer, locale: locale, vocabulary: words, updates: updates)
+                audio: audio, with: recognizer, locale: locale, vocabulary: words,
+                updates: updates)
             turn.done.finish()
             return heard
         }
@@ -378,7 +379,7 @@ final class TakeCoordinator {
         }
         remote = nil
         guard shaped, case .success(let raw) = heard else { return heard }
-        let text = shaper.shapedWithProvenance(
+        let text = shaper(expandsSnippets: false).shapedWithProvenance(
             raw.text, mode: .dictate, dictionary: dictionary(for: locale)
         ).text
         return .success(FileFeed.Heard(text: text, duration: raw.duration))
@@ -400,10 +401,11 @@ final class TakeCoordinator {
             words: words.words, replacements: learning.matcherReplacements(words), screen: screen)
     }
 
-    private var shaper: Shaper {
+    // ADR 0008 D123
+    private func shaper(expandsSnippets: Bool) -> Shaper {
         Shaper(
             replacements: vocabulary.vocabulary.replacements,
-            snippets: vocabulary.vocabulary.snippets)
+            snippets: expandsSnippets ? vocabulary.vocabulary.snippets : [])
     }
 
     var isHotkeyActive: Bool {
@@ -1306,7 +1308,8 @@ final class TakeCoordinator {
                 before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
             dictionary = withScreen
         }
-        let shaped = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: dictionary)
+        let shaped = shaper(expandsSnippets: true).shapedWithProvenance(
+            transcript, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
     }

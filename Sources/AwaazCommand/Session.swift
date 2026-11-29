@@ -9,6 +9,15 @@ struct Session {
     let terminal = isatty(STDOUT_FILENO) == 1
 
     func run() async -> Outcome {
+        var audio: Int32?
+        if case .transcribe(let file, _) = invocation.action {
+            let opened = open(file, O_RDONLY | O_CLOEXEC)
+            guard opened >= 0 else {
+                return complain(Outcome.message(.fileUnreadable), Outcome(.fileUnreadable))
+            }
+            audio = opened
+        }
+        defer { if let audio { close(audio) } }
         let client: RemoteClient
         do {
             client = try RemoteClient(path: socket)
@@ -28,9 +37,9 @@ struct Session {
         switch invocation.action {
         case .status:
             client.send(.status)
-        case .transcribe(let request):
+        case .transcribe(_, let request):
             signal(SIGINT, SIG_IGN)
-            client.send(.transcribe(request))
+            client.send(.transcribe(request), file: audio)
         }
         var redrawn = false
         do {

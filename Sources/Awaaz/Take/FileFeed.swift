@@ -15,15 +15,17 @@ nonisolated enum FileFeed {
 
     @concurrent
     static func hear(
-        _ file: URL, with recognizer: any SpeechRecognizing, locale: Locale, vocabulary: [String],
-        updates: @escaping @Sendable (TranscriptUpdate) -> Void
+        audio: Int32, with recognizer: any SpeechRecognizing, locale: Locale,
+        vocabulary: [String], updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<Heard, TranscribeFailure> {
-        guard FileManager.default.isReadableFile(atPath: file.path(percentEncoded: false)) else {
-            return .failure(.fileUnreadable)
-        }
+        var info = stat()
+        guard fstat(audio, &info) == 0 else { return .failure(.fileUnreadable) }
+        // ADR 0010 D101
+        guard info.st_mode & S_IFMT == S_IFREG else { return .failure(.unsupportedAudio) }
+        guard lseek(audio, 0, SEEK_SET) == 0 else { return .failure(.fileUnreadable) }
         let samples: [Float]
         do {
-            samples = try Self.samples(of: file)
+            samples = try Self.samples(of: URL(filePath: "/dev/fd/\(audio)"))
         } catch {
             return .failure(.unsupportedAudio)
         }

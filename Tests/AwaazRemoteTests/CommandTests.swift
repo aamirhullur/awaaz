@@ -20,13 +20,14 @@ extension SocketTests {
             private let output = Pipe()
             private let errors = Pipe()
 
-            init(_ arguments: [String]) throws {
+            init(_ arguments: [String], in directory: URL? = nil) throws {
                 let executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
                     .appending(path: "AwaazCommand")
                 let (finished, sink) = AsyncStream.makeStream(of: Run.self)
                 self.finished = finished
                 process.executableURL = executable
                 process.arguments = arguments
+                process.currentDirectoryURL = directory
                 process.standardOutput = output
                 process.standardError = errors
                 let (output, errors) = (output, errors)
@@ -63,18 +64,23 @@ extension SocketTests {
             )
         }
 
-        @Test func transcribePrintsTheTextOfARelativePath() async throws {
+        func audio(named name: String = "note.wav") throws -> URL {
+            let folder = URL(filePath: try Rig.makeFolder())
+            let file = folder.appending(path: name)
+            try Data("audio bytes".utf8).write(to: file)
+            return file
+        }
+
+        @Test func transcribeSendsTheFileOfARelativePathAndPrintsTheText() async throws {
             let rig = try Rig()
-            let command = try Command([
-                "--socket", rig.path, "transcribe", "note.wav", "--raw", "--locale", "en-GB",
-            ])
+            let file = try audio()
+            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            let command = try Command(
+                ["--socket", rig.path, "transcribe", "note.wav", "--raw", "--locale", "en-GB"],
+                in: file.deletingLastPathComponent())
             let call = try #require(await rig.nextCall())
-            let here = URL(filePath: FileManager.default.currentDirectoryPath).appending(
-                path: "note.wav")
-            #expect(
-                call.request
-                    == TranscribeRequest(
-                        path: here.path(percentEncoded: false), locale: "en-GB", shaped: false))
+            #expect(call.request == TranscribeRequest(locale: "en-GB", shaped: false))
+            #expect(call.content == Array("audio bytes".utf8))
             call.steps.yield(.finish(heard))
             let run = try #require(await command.run())
             #expect(run.status == 0)
@@ -83,8 +89,10 @@ extension SocketTests {
 
         @Test func liveJSONPrintsEveryEventAsALine() async throws {
             let rig = try Rig()
+            let file = try audio()
             let command = try Command([
-                "--socket", rig.path, "transcribe", "/a.wav", "--live", "--json",
+                "--socket", rig.path, "transcribe", file.path(percentEncoded: false), "--live",
+                "--json",
             ])
             let call = try #require(await rig.nextCall())
             call.steps.yield(.update(TranscriptUpdate(committed: "Hello", tentative: " wor")))
@@ -106,13 +114,29 @@ extension SocketTests {
             failure: TranscribeFailure, outcome: Outcome
         ) async throws {
             let rig = try Rig()
-            let command = try Command(["--socket", rig.path, "transcribe", "/a.wav"])
+            let file = try audio()
+            let command = try Command([
+                "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
+            ])
             let call = try #require(await rig.nextCall())
             call.steps.yield(.fail(failure))
             let run = try #require(await command.run())
             #expect(run.status == outcome.rawValue)
             #expect(run.output.isEmpty)
             #expect(run.errors == Outcome.message(failure) + "\n")
+        }
+
+        @Test func aFileTheCallerCannotOpenFailsBeforeAwaazIsAsked() async throws {
+            let rig = try Rig()
+            let file = try audio()
+            chmod(file.path(percentEncoded: false), 0)
+            let run = try #require(
+                await Command([
+                    "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
+                ]).run())
+            #expect(run.status == Outcome.failed.rawValue)
+            #expect(run.errors == Outcome.message(.fileUnreadable) + "\n")
+            #expect(try await rig.connect().ask(.status) == .status(rig.hearing.report))
         }
 
         @Test func noAppExitsAsNotRunning() async throws {
@@ -125,7 +149,10 @@ extension SocketTests {
 
         @Test func controlCCancelsTheRequest() async throws {
             let rig = try Rig()
-            let command = try Command(["--socket", rig.path, "transcribe", "/a.wav"])
+            let file = try audio()
+            let command = try Command([
+                "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
+            ])
             let call = try #require(await rig.nextCall())
             command.process.interrupt()
             #expect(await call.ending.first() == .failed(.cancelled))

@@ -713,3 +713,9 @@ Where: `Sources/AwaazWriting/SpokenCommands.swift` (SpokenCommands)
 Where: `Sources/AwaazWriting/ShapedPiece.swift` (ShapedPiece)
 
 One part of what a shaping pass wrote: text copied from its input, or text it wrote over part of its input. Ranges count UTF-16 code units of the pass's input.
+
+### D123. Text for other apps never expands snippets
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shaper(expandsSnippets:))
+
+The store is encrypted so that other programs run by the same user cannot read it, and a snippet can hold anything the person keeps there, an address or a signature. If shaped text for a remote request expanded snippets, any program could read a snippet back by playing audio that says its trigger. So text for another app gets spoken commands, dictionary words and replacements, and never snippets; it never gets screen words either, since a remote request reads nothing from the app in front. Takes and remote requests build their shaper in this one place, and only a take asks for snippets.

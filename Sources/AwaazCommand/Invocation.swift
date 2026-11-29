@@ -4,7 +4,7 @@ import Foundation
 struct Invocation: Equatable {
     enum Action: Equatable {
         case status
-        case transcribe(TranscribeRequest)
+        case transcribe(file: String, TranscribeRequest)
     }
 
     let action: Action
@@ -42,9 +42,10 @@ struct Invocation: Equatable {
         case ("transcribe", 2):
             let file = URL(filePath: loose[1], relativeTo: directory).standardizedFileURL
             let request = TranscribeRequest(
-                path: file.path(percentEncoded: false), locale: locale,
-                shaped: !flags.contains("--raw"), live: flags.contains("--live"))
-            return Invocation(action: .transcribe(request), json: json, socket: socket)
+                locale: locale, shaped: !flags.contains("--raw"), live: flags.contains("--live"))
+            return Invocation(
+                action: .transcribe(file: file.path(percentEncoded: false), request), json: json,
+                socket: socket)
         default:
             return nil
         }

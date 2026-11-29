@@ -63,4 +63,18 @@ final class Connection {
         client.send(request)
         return try await next()
     }
+
+    func transcribe(_ request: TranscribeRequest = TranscribeRequest(), file: Int32? = nil) {
+        guard let file else {
+            let null = open("/dev/null", O_RDONLY)
+            defer { close(null) }
+            return client.send(.transcribe(request), file: null)
+        }
+        client.send(.transcribe(request), file: file)
+    }
+
+    func askTranscribe(_ request: TranscribeRequest = TranscribeRequest()) async throws -> Event? {
+        transcribe(request)
+        return try await next()
+    }
 }

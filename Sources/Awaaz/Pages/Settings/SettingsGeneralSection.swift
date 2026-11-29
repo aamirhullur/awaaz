@@ -57,7 +57,7 @@ struct SettingsGeneralSection: View {
             SettingToggle(
                 "Let other apps use awaaz",
                 detail:
-                    "Programs on this Mac can transcribe audio files with the awaaz command, and nothing leaves the Mac.",
+                    "Programs on this Mac can transcribe audio with the awaaz command, cleaned with your dictionary, and nothing leaves the Mac.",
                 isOn: $appState.settings.answersOtherApps
             )
             .accessibilityIdentifier("settings.general.answersOtherApps")

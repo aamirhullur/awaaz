@@ -35,7 +35,7 @@ enum Outcome: Int32 {
     static func message(_ rejection: Rejection) -> String {
         switch rejection {
         case .newerProtocol: "This awaaz command is newer than the running app; update Awaaz."
-        case .unreadableLine, .lineTooLong:
+        case .unreadableLine, .lineTooLong, .noFile:
             "Awaaz and this awaaz command do not understand each other."
         }
     }
