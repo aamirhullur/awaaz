@@ -25,6 +25,7 @@ final class LineSocket: Sendable {
         var onClose: (@Sendable () -> Void)?
     }
 
+    // ADR 0015 D5
     static let outboxLimit = 1024 * 1024
     static let filesPerRead = 4
     private static let headerSize = 12

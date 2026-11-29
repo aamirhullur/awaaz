@@ -47,6 +47,7 @@ enum Posix {
         guard result == 0 else { throw failure("bind") }
     }
 
+    // ADR 0015 D6
     static func connect(_ fd: Int32, to path: String) throws(RemoteError) {
         var address = try address(path)
         let result = withUnsafePointer(to: &address) {
@@ -88,6 +89,7 @@ enum Posix {
         else { throw .unsafeFolder(folder) }
     }
 
+    // ADR 0015 D4
     static func openLock(_ path: String) throws(RemoteError) -> Int32 {
         let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
         guard fd >= 0 else {
