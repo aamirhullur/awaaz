@@ -48,6 +48,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         try state.withLock { state throws(RemoteError) in
             guard state.listening == nil else { return }
             try Posix.requireOwnFolder(Posix.folder(of: path), owner: geteuid())
+            // ADR 0015 D1
             let lock = try Posix.openLock(path + ".lock")
             guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
                 let code = errno
@@ -84,6 +85,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
     }
 
+    // ADR 0015 D2
     private func listen() throws(RemoteError) -> any DispatchSourceRead {
         let staging = path + ".new"
         for place in [staging, path] {
@@ -109,6 +111,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         return accepter
     }
 
+    // ADR 0015 D3
     private func acceptAll(from listener: Int32) {
         while true {
             let fd = accept(listener, nil, nil)
