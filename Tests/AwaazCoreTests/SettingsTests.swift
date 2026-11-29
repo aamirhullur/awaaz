@@ -27,6 +27,7 @@ import Testing
         #expect(settings.neverMute.isEmpty)
         #expect(settings.tapsToToggle)
         #expect(settings.hearsLongTakesAsYouGo)
+        #expect(!settings.answersOtherApps)
     }
 
     @Test("loading from an empty suite gives the defaults")
@@ -61,7 +62,8 @@ import Testing
             saveAudio: false,
             learnFromFixes: false,
             tapsToToggle: false,
-            hearsLongTakesAsYouGo: false
+            hearsLongTakesAsYouGo: false,
+            answersOtherApps: true
         )
         settings.save(to: defaults)
         #expect(Settings.load(from: defaults) == settings)
@@ -73,6 +75,20 @@ import Testing
         #expect(stored?["learnFromFixes"] as? Bool == false)
         #expect(stored?["mutesOtherAudio"] as? Bool == false)
         #expect(stored?["tapsToToggle"] as? Bool == false)
+        #expect(stored?["answersOtherApps"] as? Bool == true)
+    }
+
+    @Test("settings stored before other apps could ask keep other apps out")
+    func otherAppsAreOutForOlderSettings() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["hotkey": "fnGlobe", "saveAudio": true], forKey: Settings.defaultsKey)
+        #expect(!Settings.load(from: defaults).answersOtherApps)
+        defaults.set(
+            ["hotkey": "fnGlobe", "answersOtherApps": "yes"], forKey: Settings.defaultsKey)
+        let loaded = Settings.load(from: defaults)
+        #expect(!loaded.answersOtherApps)
+        #expect(loaded.hotkey == .fnGlobe)
     }
 
     @Test("unreadable stored settings fall back to the defaults")

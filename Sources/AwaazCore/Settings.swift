@@ -86,6 +86,9 @@ public struct Settings: Sendable, Equatable, Codable {
     // ADR 0006 D45
     /// Whether a take reads the names and uncommon words in the front window as it starts, and may write them over sound-alike words it heard.
     public var usesScreenWords: Bool
+    // ADR 0010 D99
+    /// Whether programs on this Mac can ask Awaaz to hear audio files through the awaaz command and the socket in its data folder.
+    public var answersOtherApps: Bool
 
     /// Creates settings; every argument defaults to the shipped value.
     public init(
@@ -106,7 +109,8 @@ public struct Settings: Sendable, Equatable, Codable {
         carriesToClick: Bool = true,
         tapsToToggle: Bool = true,
         hearsLongTakesAsYouGo: Bool = true,
-        usesScreenWords: Bool = true
+        usesScreenWords: Bool = true,
+        answersOtherApps: Bool = false
     ) {
         self.hotkey = hotkey
         self.microphonePriority = microphonePriority
@@ -126,6 +130,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.tapsToToggle = tapsToToggle
         self.hearsLongTakesAsYouGo = hearsLongTakesAsYouGo
         self.usesScreenWords = usesScreenWords
+        self.answersOtherApps = answersOtherApps
     }
 
     /// Decodes leniently: a key missing from older stored settings takes its default.
@@ -189,6 +194,9 @@ public struct Settings: Sendable, Equatable, Codable {
         usesScreenWords =
             (try? container.decodeIfPresent(Bool.self, forKey: .usesScreenWords))
             ?? defaults.usesScreenWords
+        answersOtherApps =
+            (try? container.decodeIfPresent(Bool.self, forKey: .answersOtherApps))
+            ?? defaults.answersOtherApps
     }
 
     // ADR 0007 D38
