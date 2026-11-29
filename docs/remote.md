@@ -4,7 +4,7 @@ Any script, agent or app on your Mac can ask the running Awaaz to hear an audio 
 
 ## Turn it on
 
-Open Awaaz, then Settings, General, and turn on **Let other apps use awaaz**. Awaaz makes `remote.sock` in its data folder (`~/Library/Application Support/Awaaz`, or `Awaaz Dev` for the development build) and listens there. Turn it off and the socket is gone. The setting survives a restart.
+Open Awaaz, then Settings, General, and turn on **Let other apps use awaaz**. Awaaz makes `remote.sock` in its data folder (`~/Library/Application Support/Awaaz`, or `~/Library/Application Support/Awaaz Dev` for the development build, Awaaz Dev) and listens there. Turn it off and the socket is gone. The setting survives a restart. Beside the socket, `remote.sock.lock` stays in the folder for good: its lock keeps two copies of the app from listening on one socket. Quitting Awaaz leaves `remote.sock` behind, answering no one (a command finds it not running, exit code 3), until the next launch replaces it.
 
 The command ships inside the app at `Awaaz.app/Contents/Helpers/awaaz` and finds the socket of the app it sits in, so the copy inside Awaaz Dev.app talks only to Awaaz Dev. To call it by name, link it onto your path:
 
@@ -23,7 +23,7 @@ $ awaaz status --json
 {"app":"0.1.0","english":"ready","take":false,"type":"status","v":1}
 ```
 
-`awaaz transcribe <file> [--raw] [--locale <id>] [--live] [--json]` opens an audio file (any format macOS reads: wav, aiff, m4a, mp3, caf), hands the open file to Awaaz, and prints the text. Awaaz never opens a path itself, so it can hear only a file you could open. By default the text goes through your dictionary words, replacements and spoken commands as a take's does, but never expands snippets, so no program can read your snippets back by playing their triggers; `--raw` prints what the recognizer heard. `--locale en-US` picks the language, otherwise Awaaz uses its own. `--live` redraws the text as it is heard when the output is a terminal; with `--json` every event is one JSON line. Press Control-C to cancel.
+`awaaz transcribe <file> [--raw] [--locale <id>] [--live] [--json]` opens an audio file (any format macOS reads: wav, aiff, m4a, mp3, caf), hands the open file to Awaaz, and prints the text. Awaaz never opens a path itself, so it can hear only a file you could open. By default the text goes through your dictionary words, replacements and spoken commands as a take's does, but never expands snippets, so no program can read your snippets back by playing their triggers; `--raw` prints what the recognizer heard. `--locale en-US` picks the language, otherwise Awaaz uses its own. Awaaz hears English with its own models, and another language only when macOS has a speech model for it installed; any other locale ends with `Awaaz cannot hear fr-FR on this Mac.` `--live` redraws the text as it is heard when the output is a terminal; with `--json` every event is one JSON line, and a file the command itself cannot open is one `failed` line with reason `fileUnreadable` too. Press Control-C to cancel: the request stops at once, and Awaaz is free for the next take or request within about a tenth of a second (on a 265 s file, Control-C ended the command in 13 to 60 ms and Awaaz was idle again within 82 ms; measured on Awaaz Dev, 2026-11-29).
 
 ```console
 $ say -o hello.aiff "Testing one two three"
@@ -45,19 +45,19 @@ A request never pastes, never reads the app in front and never saves a take. If 
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | the file could not be heard, or something else failed |
+| 1 | the file could not be opened or heard, Awaaz cannot hear the locale asked for, or something else failed |
 | 2 | usage: the arguments were wrong, or `awaaz` is outside the app and has no `--socket` |
 | 3 | Awaaz is not reachable: not running, or Let other apps use awaaz is off |
 | 4 | Awaaz answered that requests from other apps are off (kept for older and newer apps; with the setting off this app has no socket, so you get 3) |
 | 5 | busy with a take or another request |
-| 6 | the models are still preparing |
+| 6 | the models are still preparing: for a few seconds after Awaaz starts, or while it downloads them; try again shortly |
 | 130 | cancelled |
 
-Each failure also prints one plain line on stderr.
+Each failure also prints one plain line on stderr. When the command cannot open the file it names the file and says why, for example `awaaz could not open /tmp/memo.m4a: it does not exist.`, and Awaaz is never asked. Failures before Awaaz is reached for any other reason (exit codes 2 and 3) print only that line, even with `--json`.
 
 ## The protocol
 
-One JSON object per line in each direction, UTF-8, ending in a newline. Every message carries `v`, the protocol version, now 1. A line over 64 KB is refused. You can drive it by hand with `nc -U`:
+One JSON object per line in each direction, UTF-8, ending in a newline. Every message carries `v`, the protocol version, now 1. A line over 64 KB is refused. The socket is `~/Library/Application Support/Awaaz/remote.sock` for Awaaz and `~/Library/Application Support/Awaaz Dev/remote.sock` for Awaaz Dev. You can drive it by hand with `nc -U`, here talking to Awaaz:
 
 ```console
 $ nc -U ~/Library/Application\ Support/Awaaz/remote.sock
@@ -93,7 +93,7 @@ Requests:
 {"v":1,"type":"cancel"}
 ```
 
-A transcribe line carries no path: the audio file goes with it as exactly one open file descriptor in the same `sendmsg` (SCM_RIGHTS), and a line without one is refused as `noFile`. Awaaz reads only through that descriptor, only a regular file, and closes it when the request ends. `shaped` defaults to true, `live` to false, and `locale` to the app's own. `cancel` stops the request on this connection; closing the connection does too. One connection runs one request at a time.
+A transcribe line carries no path: the audio file goes with it as exactly one open file descriptor in the same `sendmsg` (SCM_RIGHTS), and a line without one is refused as `noFile`. Awaaz reads only through that descriptor and closes it when the request ends. It hears only a regular file: a pipe, socket or other kind of file is answered `unsupportedAudio`. A transcribe line with more than one descriptor is refused as `noFile` and every descriptor it carried is closed; descriptors sent with a status or cancel line are closed unused. `shaped` defaults to true, `live` to false, and `locale` to the app's own. `cancel` stops the request on this connection; closing the connection does too. Either way the hearing stops at the audio in flight, not the end of the file, and the request ends `cancelled`; Awaaz is free again within about a tenth of a second (82 ms at most on a 265 s file, for a cancel and for a killed client alike). One connection runs one request at a time.
 
 Events:
 
@@ -108,7 +108,7 @@ Events:
 - `status` answers a status request: `english` is `ready`, `preparing` or `missing`, and `take` is true while a take or a request holds the recognizer.
 - `update` comes only when `live` was true, zero or more times before the end: `committed` text stays, `tentative` text may still change.
 - `finished` ends a transcribe with the text, the seconds of audio heard and the engine (`parakeet` or `apple`).
-- `failed` ends a transcribe without text. `reason` is `busy`, `modelsPreparing`, `fileUnreadable`, `unsupportedAudio`, `off`, `cancelled` or `internal`.
+- `failed` ends a transcribe without text. `reason` is `busy`, `modelsPreparing`, `fileUnreadable`, `unsupportedAudio`, `unsupportedLocale` (no speech model on this Mac for the locale asked for), `off`, `cancelled` or `internal`. A newer app may add reasons without a new `v`: read one you do not know as `internal`, as `awaaz` does.
 - `rejected` answers a line that is not a request: `unreadableLine`, `lineTooLong`, `noFile` for a transcribe sent without its file, or `newerProtocol` when `v` is higher than the app knows.
 
 Awaaz admits only processes run by your user, and closes a connection that stops reading its events.
