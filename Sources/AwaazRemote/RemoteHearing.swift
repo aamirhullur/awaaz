@@ -5,6 +5,6 @@ public protocol RemoteHearing: Sendable {
 
     /// Hears a file, calling updates before it returns; throws cancelled when its task is cancelled.
     func transcribe(
-        _ request: TranscribeRequest, updates: @Sendable (TranscriptUpdate) -> Void
+        _ request: TranscribeRequest, updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript
 }

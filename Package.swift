@@ -32,7 +32,7 @@ let package = Package(
             name: "Awaaz",
             dependencies: [
                 "AwaazCore", "AwaazAudio", "AwaazSpeech", "AwaazHotkey", "AwaazInsert",
-                "AwaazContext", "AwaazStore", "AwaazWriting", "AwaazParakeet",
+                "AwaazContext", "AwaazStore", "AwaazWriting", "AwaazParakeet", "AwaazRemote",
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             resources: [.copy("Resources")],

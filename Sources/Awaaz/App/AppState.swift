@@ -115,7 +115,7 @@ final class AppState {
     // ADR 0002 D1
     var englishModel: UnifiedRecognizer.Readiness?
     let englishDownload: EnglishDownload
-    @ObservationIgnored private var unified: UnifiedRecognizer?
+    @ObservationIgnored private(set) var unified: UnifiedRecognizer?
     // ADR 0002 D2
     @ObservationIgnored private var router: RoutedRecognizer?
 

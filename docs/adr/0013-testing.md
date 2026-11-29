@@ -564,11 +564,11 @@ Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
 
 `--release-tail <ms>` lets the key go that long before the audio ends, as a take hears on past its release, and reports the wait from there; `--no-head-start` keeps the recognizer from being told, to compare.
 
-### D94. Replay feeds 20 ms buffers like capture
+### D94. Files are fed in 20 ms buffers like capture
 
-Where: `Sources/Awaaz/Tools/Replay.swift` (Replay.hear)
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.chunk)
 
-20 ms buffers, as capture delivers them.
+20 ms buffers, as capture delivers them, for replay, transcribe and a remote request alike.
 
 ### D95. Realtime flag paces buffers like a mic
 

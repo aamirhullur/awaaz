@@ -18,6 +18,7 @@ import Testing
         let preview: PreviewModel
         let key: PostedHotkey
         let recognizer: FakeRecognizer
+        let vocabulary: VocabularyModel
         let store: TakeStore
         let clock: TestClock
 
@@ -39,14 +40,17 @@ import Testing
         }
     }
 
-    func withRig(_ body: (Rig) async throws -> Void) async throws {
+    func withRig(
+        recognizer: FakeRecognizer = FakeRecognizer(
+            takes: Array(repeating: "hello there", count: 6)),
+        _ body: (Rig) async throws -> Void
+    ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-hotkey-take-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         let key = PostedHotkey(hotkey: Self.hotkey)
-        let recognizer = FakeRecognizer(takes: Array(repeating: "hello there", count: 6))
         let pastes = PasteLog()
         let clock = TestClock()
         defer { clock.stop() }
@@ -66,9 +70,10 @@ import Testing
         parts.clock = clock
         let profiles = ProfilesModel()
         let preview = PreviewModel()
+        let vocabulary = VocabularyModel()
         let coordinator = TakeCoordinator(
             preview: preview, history: HistoryModel(profiles: profiles),
-            vocabulary: VocabularyModel(), profiles: profiles,
+            vocabulary: vocabulary, profiles: profiles,
             settings: Settings(
                 hotkey: Self.hotkey, locale: Locale(identifier: "en_US"), saveAudio: false,
                 learnFromFixes: false),
@@ -79,7 +84,7 @@ import Testing
         try #require(key.isActive)
         let rig = Rig(
             coordinator: coordinator, preview: preview, key: key, recognizer: recognizer,
-            store: store, clock: clock)
+            vocabulary: vocabulary, store: store, clock: clock)
         try await body(rig)
         #expect(await eventually { rig.isAtRest })
     }

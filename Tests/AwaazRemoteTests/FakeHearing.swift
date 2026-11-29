@@ -33,7 +33,7 @@ final class FakeHearing: RemoteHearing {
     func status() async -> RemoteStatus { report }
 
     func transcribe(
-        _ request: TranscribeRequest, updates: @Sendable (TranscriptUpdate) -> Void
+        _ request: TranscribeRequest, updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript {
         let (steps, stepSink) = AsyncStream.makeStream(of: Step.self)
         let (ending, endingSink) = AsyncStream.makeStream(of: Ending.self)
