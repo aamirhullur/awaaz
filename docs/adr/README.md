@@ -6,7 +6,7 @@ When you change code that has a pointer, read the decision first. If the change 
 
 | Record | Area | Decisions |
 |---|---|---|
-| [0001](0001-take-pipeline.md) | Take pipeline | 64 |
+| [0001](0001-take-pipeline.md) | Take pipeline | 67 |
 | [0002](0002-recognition.md) | Recognition | 178 |
 | [0003](0003-audio.md) | Audio capture | 182 |
 | [0004](0004-hotkey.md) | Hotkey | 85 |

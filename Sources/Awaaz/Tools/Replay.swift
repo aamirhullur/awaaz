@@ -159,7 +159,7 @@ nonisolated enum Replay {
         latency: UnifiedLatency?, updatesFile: URL? = nil
     ) async -> Heard? {
         do {
-            let samples = try samples(of: file)
+            let samples = try FileFeed.samples(of: file)
             if let latency {
                 await recognizer.setLatency(latency)
             }
@@ -194,32 +194,15 @@ nonisolated enum Replay {
                 .flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
             let releaseAt = tail.map { samples.count - Int($0 / 1000 * SpeechAudio.sampleRate) }
             var releasedAt: ContinuousClock.Instant?
-            // ADR 0013 D94
-            let chunk = Int(SpeechAudio.sampleRate / 50)
-            var start = 0
-            while start < samples.count {
+            for start in FileFeed.starts(in: samples) {
                 if let releaseAt, releasedAt == nil, start >= releaseAt {
                     releasedAt = .now
                     if !CommandLine.arguments.contains("--no-head-start") {
                         await recognizer.released()
                     }
                 }
-                let slice = Array(samples[start..<min(start + chunk, samples.count)])
-                guard
-                    let pcm = AVAudioPCMBuffer(
-                        pcmFormat: CaptureStream.format,
-                        frameCapacity: AVAudioFrameCount(slice.count)),
-                    let channel = pcm.floatChannelData?[0]
-                else { break }
-                pcm.frameLength = AVAudioFrameCount(slice.count)
-                slice.withUnsafeBufferPointer {
-                    channel.update(from: $0.baseAddress!, count: slice.count)
-                }
-                let time = AVAudioTime(
-                    sampleTime: AVAudioFramePosition(start), atRate: SpeechAudio.sampleRate)
-                await recognizer.feed(
-                    CapturedBuffer(buffer: pcm, time: time, level: AudioLevel(measuring: pcm)))
-                start += chunk
+                guard let buffer = FileFeed.buffer(of: samples, from: start) else { break }
+                await recognizer.feed(buffer)
                 // ADR 0013 D95
                 if realtime { try await Task.sleep(for: .milliseconds(20)) }
             }
@@ -267,13 +250,6 @@ nonisolated enum Replay {
         }
     }
 
-    private static func samples(of file: URL) throws -> [Float] {
-        let input = try AVAudioFile(forReading: file)
-        var samples = TakeSamples(takeID: UUID())
-        try forEachBuffer(of: input) { samples.append($0) }
-        return samples.finish()
-    }
-
     // ADR 0013 D98
     private static func transcode(
         _ file: URL, into scratch: URL, take id: UUID
@@ -288,7 +264,7 @@ nonisolated enum Replay {
         var bucketer = LevelBucketer(duration: Brand.Timing.meterBucket.seconds)
         var levels: [UInt8] = []
         var samples = TakeSamples(takeID: id)
-        try forEachBuffer(of: input) { buffer in
+        try FileFeed.forEachBuffer(of: input) { buffer in
             try recorder.append(buffer)
             samples.append(buffer)
             levels += bucketer.add(buffer).map {
@@ -300,18 +276,4 @@ nonisolated enum Replay {
         return (RecordedAudio(url: url, duration: recorder.duration), levels, samples.finish())
     }
 
-    private static func forEachBuffer(
-        of input: AVAudioFile, _ body: (AVAudioPCMBuffer) throws -> Void
-    ) throws {
-        let frames = AVAudioFrameCount(input.processingFormat.sampleRate / 10)
-        while input.framePosition < input.length {
-            guard
-                let buffer = AVAudioPCMBuffer(
-                    pcmFormat: input.processingFormat, frameCapacity: frames)
-            else { break }
-            try input.read(into: buffer, frameCount: frames)
-            guard buffer.frameLength > 0 else { break }
-            try body(buffer)
-        }
-    }
 }

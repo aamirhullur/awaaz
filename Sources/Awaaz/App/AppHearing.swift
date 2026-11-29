@@ -1,0 +1,59 @@
+import AwaazCore
+import AwaazParakeet
+import AwaazRemote
+import AwaazSpeech
+import Foundation
+
+nonisolated struct AppHearing: RemoteHearing {
+    let app: AppState
+
+    func status() async -> RemoteStatus {
+        await Self.status(of: app)
+    }
+
+    func transcribe(
+        _ request: TranscribeRequest,
+        updates: @escaping @Sendable (AwaazRemote.TranscriptUpdate) -> Void
+    ) async throws(TranscribeFailure) -> Transcript {
+        try await Self.transcribe(request, in: app, updates: updates).get()
+    }
+
+    @MainActor static func status(of app: AppState) -> RemoteStatus {
+        RemoteStatus(
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+                as? String ?? "unknown",
+            english: english(in: app), takeRunning: app.coordinator.recognizerHolder != .nobody)
+    }
+
+    @MainActor static func english(in app: AppState) -> ModelState {
+        switch app.englishModel {
+        case .ready: return .ready
+        case .preparing: return .preparing
+        case .failed: return .missing
+        case nil: break
+        }
+        switch app.englishDownload.phase {
+        case .waiting, .downloading, .preparing: return .preparing
+        case .notNeeded, .ready, .failed: return app.unified == nil ? .missing : .preparing
+        }
+    }
+
+    @MainActor static func transcribe(
+        _ request: TranscribeRequest, in app: AppState,
+        updates: @escaping @Sendable (AwaazRemote.TranscriptUpdate) -> Void
+    ) async -> Result<Transcript, TranscribeFailure> {
+        let locale =
+            request.locale.map(Locale.init(identifier:)) ?? app.settings.locale ?? .current
+        let engine: AwaazRemote.Engine =
+            RoutedRecognizer.hearsWithApple(locale, unified: app.unified != nil)
+            ? .apple : .parakeet
+        let heard = await app.coordinator.hear(
+            file: URL(filePath: request.path), locale: locale, shaped: request.shaped
+        ) { update in
+            updates(
+                AwaazRemote.TranscriptUpdate(
+                    committed: update.committed, tentative: update.volatile))
+        }
+        return heard.map { Transcript(text: $0.text, heard: $0.duration, engine: engine) }
+    }
+}

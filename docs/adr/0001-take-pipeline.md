@@ -389,3 +389,21 @@ The same through the router: the abandoned finish's engine must still hear the c
 Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)
 
 The abandoned finish returns as soon as its cancel begins, while the engine still holds the session it is putting away. The next take waits for the cancel, not the finish: let through on the finish, its start met the open session and failed as Recognition failed.
+
+### D66. Takes and remote requests share one recognizer line
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RecognizerHolder)
+
+The recognizers allow one session at a time, so a request from another app (`awaaz transcribe`) joins the same recognizer line a take joins, and who holds the recognizer is read from the coordinator's own state: any take in `sessions` holds it, else a remote request in `remote`, else nobody. A remote request that arrives while anyone holds it is answered busy at once; it never queues behind a take.
+
+### D67. A press takes the recognizer back from a remote request
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RemoteUse.handingOver)
+
+The person holding the key must never get a failed take because of an outside request. A press cancels the remote request, which ends as cancelled, and the take goes ahead at once: its capture starts on the press and its recognizer start waits on the line for the request to put its session away, as it waits for an earlier take (D17 of ADR 0002). The coordinator logs how long that hand-over took.
+
+### D68. A remote request releases the line only after its cancel ends
+
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.feed)
+
+A cancel that reaches the recognizer after the line moves on lands on the take that started next and kills it. The cancel that a press starts during the finish is awaited before the request lets the line go.
