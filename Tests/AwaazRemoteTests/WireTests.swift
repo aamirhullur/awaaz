@@ -12,7 +12,7 @@ import Testing
 
     static let events: [Event] = [
         .status(RemoteStatus(appVersion: "1.2.3", english: .preparing, takeRunning: true)),
-        .update(TranscriptUpdate(committed: "Hello", tentative: " wor")),
+        .update(TranscriptUpdate(text: "Hello wor")),
         .finished(
             Transcript(text: "Line one\nline \"two\"", heard: .milliseconds(1250), engine: .apple)),
         .failed(.internal), .failed(.modelsPreparing), .failed(.unsupportedLocale),
@@ -43,7 +43,7 @@ import Testing
     @Test(arguments: [
         #"{"type":"status"}"#, #"{"v":0,"type":"status"}"#, #"{"v":"1","type":"status"}"#,
         #"{"v":1,"type":"sing"}"#, #"{"v":1,"type":"transcribe","shaped":"yes"}"#,
-        #"{"v":1,"type":"update","committed":"a","tentative":"b"}"#, "[]", "",
+        #"{"v":1,"type":"update","text":"a"}"#, "[]", "",
     ])
     func aLineThatIsNoRequestIsUnreadable(line: String) {
         #expect(Wire.request(from: Array(line.utf8)) == .failure(.unreadableLine))

@@ -4,7 +4,7 @@ import Foundation
 public enum Wire {
     enum Field: String, CodingKey {
         case v, type, locale, shaped, live, app, english, take
-        case committed, tentative, text, heard, engine, reason
+        case text, heard, engine, reason
     }
 
     /// One request as a JSON line, newline included.
@@ -79,9 +79,7 @@ public enum Wire {
             case .update:
                 self = .event(
                     .update(
-                        TranscriptUpdate(
-                            committed: try fields.decode(String.self, forKey: .committed),
-                            tentative: try fields.decode(String.self, forKey: .tentative))))
+                        TranscriptUpdate(text: try fields.decode(String.self, forKey: .text))))
             case .finished:
                 let seconds = try fields.decode(Double.self, forKey: .heard)
                 guard seconds.isFinite, seconds >= 0 else { throw Rejection.unreadableLine }
@@ -120,8 +118,7 @@ public enum Wire {
                 try fields.encode(status.takeRunning, forKey: .take)
             case .event(.update(let update)):
                 try fields.encode(Kind.update, forKey: .type)
-                try fields.encode(update.committed, forKey: .committed)
-                try fields.encode(update.tentative, forKey: .tentative)
+                try fields.encode(update.text, forKey: .text)
             case .event(.finished(let transcript)):
                 try fields.encode(Kind.finished, forKey: .type)
                 try fields.encode(transcript.text, forKey: .text)
