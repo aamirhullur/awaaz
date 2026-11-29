@@ -144,7 +144,7 @@ extension SocketTests {
             rig.server.stop()
             let run = try #require(await Command(["--socket", rig.path, "status"]).run())
             #expect(run.status == Outcome.notRunning.rawValue)
-            #expect(run.errors == "Awaaz is not running.\n")
+            #expect(run.errors == Session.notReachable + "\n")
         }
 
         @Test func controlCCancelsTheRequest() async throws {

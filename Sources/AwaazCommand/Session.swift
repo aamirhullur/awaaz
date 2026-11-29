@@ -8,6 +8,9 @@ struct Session {
     let socket: String
     let terminal = isatty(STDOUT_FILENO) == 1
 
+    static let notReachable =
+        "Awaaz is not running, or Let other apps use awaaz is off in its Settings, General."
+
     func run() async -> Outcome {
         var audio: Int32?
         if case .transcribe(let file, _) = invocation.action {
@@ -22,7 +25,7 @@ struct Session {
         do {
             client = try RemoteClient(path: socket)
         } catch .notRunning {
-            return complain("Awaaz is not running.", .notRunning)
+            return complain(Self.notReachable, .notRunning)
         } catch {
             return complain("Could not reach Awaaz at \(socket): \(error).", .failed)
         }
@@ -81,7 +84,7 @@ struct Session {
             case .preparing: "English models preparing"
             case .missing: "English models missing"
             }
-        let take = status.takeRunning ? "a take is running" : "idle"
+        let take = status.takeRunning ? "busy with a take or a request" : "idle"
         return "Awaaz \(status.appVersion), protocol \(remoteProtocolVersion): \(english), \(take)"
     }
 
