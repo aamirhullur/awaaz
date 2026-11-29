@@ -14,6 +14,8 @@ import KeyboardShortcuts
 import Observation
 import os
 
+import enum AwaazRemote.TranscribeFailure
+
 // ADR 0001 D12
 @Observable
 final class TakeCoordinator {
@@ -156,6 +158,19 @@ final class TakeCoordinator {
         return now.timeIntervalSince(releasedAt) > stuckAfter.seconds
     }
 
+    // ADR 0001 D66
+    enum RecognizerHolder: Equatable {
+        case nobody
+        case takes
+        case remote
+    }
+
+    private enum RemoteUse {
+        case hearing(Task<Result<FileFeed.Heard, TranscribeFailure>, Never>)
+        // ADR 0001 D67
+        case handingOver(since: ContinuousClock.Instant)
+    }
+
     private(set) var activity: Activity = .idle
     var settings: Settings {
         didSet {
@@ -223,6 +238,7 @@ final class TakeCoordinator {
     // ADR 0001 D28
     @ObservationIgnored private var captureLine: Task<Void, Never>?
     @ObservationIgnored private var recognizerLine: Task<Void, Never>?
+    @ObservationIgnored private var remote: RemoteUse?
     @ObservationIgnored private var insertLine: Task<Void, Never>?
     @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
@@ -328,6 +344,68 @@ final class TakeCoordinator {
             for await _ in signal {}
         }
         return Turn(previous: previous, done: done)
+    }
+
+    var recognizerHolder: RecognizerHolder {
+        if !sessions.isEmpty { return .takes }
+        return remote == nil ? .nobody : .remote
+    }
+
+    func hear(
+        audio: Int32, locale: Locale, shaped: Bool,
+        updates: @escaping @Sendable (TranscriptUpdate) -> Void
+    ) async -> Result<FileFeed.Heard, TranscribeFailure> {
+        guard recognizerHolder == .nobody else { return .failure(.busy) }
+        let words = vocabulary.vocabulary.words
+        let turn = Self.join(&recognizerLine)
+        let task = Task { [recognizer] in
+            await turn.previous?.value
+            let heard = await FileFeed.hear(
+                audio: audio, with: recognizer, locale: locale, vocabulary: words,
+                updates: updates)
+            turn.done.finish()
+            return heard
+        }
+        remote = .hearing(task)
+        let heard = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if case .handingOver(let since) = remote {
+            logger.notice(
+                "remote request gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after a press"
+            )
+        }
+        remote = nil
+        guard shaped, case .success(let raw) = heard else { return heard }
+        let text = shaper(expandsSnippets: false).shapedWithProvenance(
+            raw.text, mode: .dictate, dictionary: dictionary(for: locale)
+        ).text
+        return .success(FileFeed.Heard(text: text, duration: raw.duration))
+    }
+
+    private func handOverRemote() {
+        guard case .hearing(let task) = remote else { return }
+        remote = .handingOver(since: .now)
+        task.cancel()
+        logger.notice("hotkey down cancels the remote request")
+    }
+
+    private func dictionary(
+        for locale: Locale, screen: ScreenWords = ScreenWords()
+    ) -> DictionaryMatcher? {
+        guard DictionaryMatcher.applies(to: locale) else { return nil }
+        let words = vocabulary.vocabulary
+        return DictionaryMatcher(
+            words: words.words, replacements: learning.matcherReplacements(words), screen: screen)
+    }
+
+    // ADR 0008 D123
+    private func shaper(expandsSnippets: Bool) -> Shaper {
+        Shaper(
+            replacements: vocabulary.vocabulary.replacements,
+            snippets: expandsSnippets ? vocabulary.vocabulary.snippets : [])
     }
 
     var isHotkeyActive: Bool {
@@ -690,6 +768,7 @@ final class TakeCoordinator {
                 "take \(self.currentID?.uuidString ?? "", privacy: .public) finishes in the background"
             )
         }
+        handOverRemote()
         // ADR 0009 D73
         learning.takeWillStart()
         undoing = nil
@@ -702,11 +781,7 @@ final class TakeCoordinator {
             capture: Self.join(&captureLine), recognizer: Self.join(&recognizerLine),
             insert: Self.join(&insertLine))
         var session = Session(
-            id: id, mode: mode, locale: locale,
-            dictionary: DictionaryMatcher.applies(to: locale)
-                ? DictionaryMatcher(
-                    words: vocabulary.vocabulary.words,
-                    replacements: learning.matcherReplacements(vocabulary.vocabulary)) : nil,
+            id: id, mode: mode, locale: locale, dictionary: dictionary(for: locale),
             isLocked: locked,
             audioURL: store.map {
                 StoreOpener.scratchDirectory(in: $0.directory).appending(
@@ -1225,18 +1300,16 @@ final class TakeCoordinator {
     // ADR 0008 D12
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
         await sessions[id]?.screenRead?.value
-        let words = vocabulary.vocabulary
-        let shaper = Shaper(replacements: words.replacements, snippets: words.snippets)
         var dictionary = sessions[id]?.dictionary
-        if let plain = dictionary, let screen = sessions[id]?.screen, !screen.isEmpty {
-            let withScreen = DictionaryMatcher(
-                words: words.words, replacements: learning.matcherReplacements(words),
-                screen: screen)
+        if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
+            let withScreen = self.dictionary(for: session.locale, screen: session.screen)
+        {
             logScreenWords(
                 before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
             dictionary = withScreen
         }
-        let shaped = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: dictionary)
+        let shaped = shaper(expandsSnippets: true).shapedWithProvenance(
+            transcript, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
     }

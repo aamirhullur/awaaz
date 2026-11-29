@@ -69,6 +69,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         var shownWords: Set<Int> = []
         // ADR 0002 D47
         var headStart: (heard: Int, pass: Task<String?, Never>)?
+        var finishPass: Task<String?, Never>?
         var rolling: Rolling?
     }
 
@@ -274,7 +275,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
 
     public func feed(_ buffer: CapturedBuffer) async {
         // ADR 0002 D66
-        guard let manager = session?.engine, session?.isCancelled == false else { return }
+        guard let manager = session?.engine, let take = session?.id, session?.isCancelled == false
+        else { return }
         let pcm = buffer.buffer
         guard let channel = pcm.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
@@ -286,6 +288,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         let previous = session?.work
         session?.work = Task {
             try await previous?.value
+            // ADR 0002 D179
+            try self.stillOwn(take)
             guard let audio = Self.buffer(of: chunk) else { return }
             try await manager.appendAudio(audio)
             try await manager.processBufferedAudio()
@@ -348,12 +352,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
     }
 
     // ADR 0002 D73
-    private func owns(_ take: Session) -> Bool {
-        session?.id == take.id && session?.isCancelled == false
+    private func owns(_ take: UUID) -> Bool {
+        session?.id == take && session?.isCancelled == false
     }
 
     // ADR 0002 D74
-    private func stillOwn(_ take: Session) throws {
+    private func stillOwn(_ take: UUID) throws {
         guard owns(take) else { throw CancellationError() }
     }
 
@@ -362,8 +366,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             throw RecognitionError.notStarted
         }
         finishing = current.id
+        var wholeTake: Task<String?, Never>?
         defer {
             if finishing == current.id { finishing = nil }
+            // ADR 0002 D180
+            current.headStart?.pass.cancel()
+            wholeTake?.cancel()
             Log.takes.endInterval("unified", current.interval)
         }
         do {
@@ -374,13 +382,15 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                     ? $0 : nil
             }
             try await current.work?.value
-            try stillOwn(current)
+            try stillOwn(current.id)
             // ADR 0002 D75
             let shownLive = !(session?.shownWords.isEmpty ?? true)
             let trusted = voice == .clear || shownLive
-            let wholeTake =
+            wholeTake =
                 voice == .faint && !shownLive
                 ? nil : early?.pass ?? wholeTakePass(over: current.samples)
+            // ADR 0002 D180
+            session?.finishPass = wholeTake
             let manager = current.engine
             if voice == .faint, !shownLive {
                 Log.parakeet.notice(
@@ -391,7 +401,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             if trusted, let early,
                 let text = await Self.value(of: early.pass, within: Self.budgetLeft(since: called))
             {
-                try stillOwn(current)
+                try stillOwn(current.id)
                 // ADR 0002 D76
                 Log.parakeet.notice(
                     "unified whole take: head start used, \(Double(current.samples.count - early.heard) / SpeechAudio.sampleRate * 1000, format: .fixed(precision: 0), privacy: .public) ms of quiet tail, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
@@ -401,17 +411,17 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 logDrift(text, source: "head start")
                 return await end(text, of: current)
             }
-            try stillOwn(current)
+            try stillOwn(current.id)
             let caughtUp = ContinuousClock.now
             if let silence = Self.silence(seconds: Self.trailingSilence(for: loadedLatency)) {
                 try await manager.appendAudio(silence)
-                try stillOwn(current)
+                try stillOwn(current.id)
                 try await manager.processBufferedAudio()
-                try stillOwn(current)
+                try stillOwn(current.id)
             }
             let padded = ContinuousClock.now
             var text = try await manager.finish().trimmingCharacters(in: .whitespacesAndNewlines)
-            try stillOwn(current)
+            try stillOwn(current.id)
             Log.parakeet.notice(
                 "unified finish: caught up in \((caughtUp - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, silence in \((padded - caughtUp).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, last window in \((ContinuousClock.now - padded).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
             )
@@ -420,7 +430,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             if let wholeTake {
                 let streamed = ContinuousClock.now
                 let heard = await Self.value(of: wholeTake, within: Self.budgetLeft(since: called))
-                try stillOwn(current)
+                try stillOwn(current.id)
                 Log.parakeet.notice(
                     "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms past the streaming finish, \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms since release"
                 )
@@ -433,7 +443,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             return await end(text, of: current)
         } catch {
             // ADR 0002 D78
-            guard owns(current) else {
+            guard owns(current.id) else {
                 Log.parakeet.notice("unified finish abandoned: its take was cancelled")
                 throw RecognitionError.analyzerFailed(String(describing: error))
             }
@@ -448,7 +458,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
 
     // ADR 0002 D79
     private func end(_ text: String, of take: Session) async -> String {
-        guard owns(take) else { return text }
+        guard owns(take.id) else { return text }
         publish(text)
         session?.continuation.finish()
         await putAway(take)
@@ -464,6 +474,9 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         if !current.isCancelled, puttingAway?.take != current.id {
             session?.isCancelled = true
             current.work?.cancel()
+            // ADR 0002 D180
+            current.headStart?.pass.cancel()
+            current.finishPass?.cancel()
             current.continuation.finish()
             // ADR 0002 D81
             if finishing != current.id {
@@ -561,6 +574,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                 // ADR 0002 D86
                 await rolling?.chain?.value
                 let hear: (Range<Int>) async throws -> [RollingPass.Token] = { range in
+                    try Task.checkCancellation()
                     let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
                     let heard = try await whole.transcribeWithTimings(Array(samples[range]))
                     let tokens = heard.tokenTimings.map {
@@ -592,6 +606,11 @@ public actor UnifiedRecognizer: SpeechRecognizing {
                     "unified whole take heard \(end, format: .fixed(precision: 1), privacy: .public) s in \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
                 )
                 return text.isEmpty ? nil : text
+            } catch is CancellationError {
+                Log.parakeet.notice(
+                    "unified whole take stopped \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms in: its take was cancelled"
+                )
+                return nil
             } catch {
                 Log.parakeet.error("unified whole take failed: \(error)")
                 return nil

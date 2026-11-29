@@ -9,7 +9,7 @@ nonisolated enum AppFlavor: Sendable, Equatable {
     // ADR 0010 D3
     case unbundled
 
-    static let prodBundleID = "com.razah.awaaz"
+    static let prodBundleID = DataFolder.awaaz.bundleID
 
     static let current = AppFlavor(bundleID: Bundle.main.bundleIdentifier)
 
@@ -26,8 +26,8 @@ nonisolated enum AppFlavor: Sendable, Equatable {
 
     var dataFolderName: String {
         switch self {
-        case .prod: "Awaaz"
-        case .dev: "Awaaz Dev"
+        case .prod: DataFolder.awaaz.name
+        case .dev: DataFolder.awaazDev.name
         case .unbundled: "Awaaz-dev"
         }
     }

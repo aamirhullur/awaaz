@@ -5,6 +5,8 @@ set -euo pipefail
 PRODUCT="Awaaz"
 # ADR 0014 D45
 HELPER="AwaazRelaunch"
+# ADR 0014 D102
+COMMAND="AwaazCommand"
 FLAVOR="${AWAAZ_FLAVOR:-dev}"
 case "$FLAVOR" in
   dev) APP_NAME="Awaaz Dev"; BUNDLE_ID="com.razah.awaaz.dev" ;;
@@ -57,6 +59,7 @@ fi
 echo "==> swift build ($CONFIG, $FLAVOR${AWAAZ_SANITIZE:+, $AWAAZ_SANITIZE sanitizer})"
 swift build -c "$CONFIG" --product "$PRODUCT" "${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}"
 swift build -c "$CONFIG" --product "$HELPER" "${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}"
+swift build -c "$CONFIG" --product "$COMMAND" "${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}"
 BIN_DIR="$(swift build -c "$CONFIG" "${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}" --show-bin-path)"
 
 echo "==> assemble $APP_BUNDLE"
@@ -66,6 +69,8 @@ cp "$BIN_DIR/$PRODUCT" "$CONTENTS/MacOS/$APP_NAME"
 chmod +x "$CONTENTS/MacOS/$APP_NAME"
 cp "$BIN_DIR/$HELPER" "$CONTENTS/Helpers/$HELPER"
 chmod +x "$CONTENTS/Helpers/$HELPER"
+cp "$BIN_DIR/$COMMAND" "$CONTENTS/Helpers/awaaz"
+chmod +x "$CONTENTS/Helpers/awaaz"
 
 for bundle in "$BIN_DIR"/*.bundle; do
   [ -d "$bundle" ] || continue
@@ -90,7 +95,7 @@ if [ -n "${AWAAZ_SANITIZE:-}" ]; then
 fi
 if [ "${#FRAMEWORKS[@]}" -gt 0 ]; then
   # ADR 0014 D49
-  for BINARY in "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER"; do
+  for BINARY in "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER" "$CONTENTS/Helpers/awaaz"; do
     for rpath in $(otool -l "$BINARY" | awk '/LC_RPATH/{getline; getline; print $2}' | grep '^/' || true); do
       install_name_tool -delete_rpath "$rpath" "$BINARY"
     done
@@ -111,7 +116,7 @@ for framework in "${FRAMEWORKS[@]+"${FRAMEWORKS[@]}"}"; do
   done
 done
 if [ "$CONFIG" = "release" ] && [ -z "${AWAAZ_SANITIZE:-}" ]; then
-  strip -S "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER"
+  strip -S "$CONTENTS/MacOS/$APP_NAME" "$CONTENTS/Helpers/$HELPER" "$CONTENTS/Helpers/awaaz"
 fi
 
 if [ "${AWAAZ_NO_MODELS:-0}" != "1" ] && [ "$BUNDLE_MODELS" = "1" ]; then
@@ -170,6 +175,8 @@ for framework in "${FRAMEWORKS[@]+"${FRAMEWORKS[@]}"}"; do
 done
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.relaunch" --options runtime \
   --timestamp=none "$CONTENTS/Helpers/$HELPER"
+codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.command" --options runtime \
+  --timestamp=none "$CONTENTS/Helpers/awaaz"
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --options runtime \
   --timestamp=none --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
 codesign --verify --strict --verbose=1 "$APP_BUNDLE"

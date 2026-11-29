@@ -8,8 +8,8 @@ import Testing
 @testable import Awaaz
 @testable import AwaazParakeet
 
-private actor EncoderGate {
-    private var calls = 0
+actor EncoderGate {
+    private(set) var calls = 0
     private var held: CheckedContinuation<Void, Never>?
     private var released = false
     private let entered: AsyncStream<Void>.Continuation
@@ -33,7 +33,7 @@ private actor EncoderGate {
     }
 }
 
-nonisolated private final class GatedEncoder: WindowEncoding {
+nonisolated final class GatedEncoder: WindowEncoding {
     let gate: EncoderGate
 
     init(gate: EncoderGate) {

@@ -1,0 +1,23 @@
+/// A request a client sends, one JSON line each.
+public enum Request: Sendable, Equatable {
+    case status
+    case transcribe(TranscribeRequest)
+    case cancel
+}
+
+/// Asks the app to hear the audio file sent with the request as an open file descriptor.
+public struct TranscribeRequest: Sendable, Equatable {
+    /// A locale identifier such as en-US, or nil for the app's own choice.
+    public let locale: String?
+    /// True for text with the dictionary, replacements and snippets applied, false for raw text.
+    public let shaped: Bool
+    /// True to receive update events while the file is heard.
+    public let live: Bool
+
+    /// Makes a request; the file goes with it as a descriptor.
+    public init(locale: String? = nil, shaped: Bool = true, live: Bool = false) {
+        self.locale = locale
+        self.shaped = shaped
+        self.live = live
+    }
+}
