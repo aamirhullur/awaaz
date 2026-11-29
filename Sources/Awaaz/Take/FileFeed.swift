@@ -60,16 +60,11 @@ nonisolated enum FileFeed {
         return heard
     }
 
-    private enum Fed {
-        case all(samples: Int)
-        case failed(TranscribeFailure)
-    }
-
     // ADR 0001 D70
     private static func decode(
         _ input: AVAudioFile, through converter: FormatConverter, limit: Int,
         into recognizer: any SpeechRecognizing
-    ) async -> Fed {
+    ) async -> Result<Int, TranscribeFailure> {
         var pending: [Float] = []
         var fed = 0
         var ended = false
@@ -84,13 +79,14 @@ nonisolated enum FileFeed {
                 }
                 if let channel = block.floatChannelData?[0] {
                     pending.append(
-                        contentsOf: UnsafeBufferPointer(start: channel, count: Int(block.frameLength)))
+                        contentsOf: UnsafeBufferPointer(
+                            start: channel, count: Int(block.frameLength)))
                 }
                 while pending.count >= chunk || (ended && !pending.isEmpty) {
                     let count = min(chunk, pending.count)
-                    guard fed + count <= limit else { return .failed(.tooLong) }
+                    guard fed + count <= limit else { return .failure(.tooLong) }
                     guard let buffer = buffer(of: pending[..<count], at: fed) else {
-                        return .failed(.internal)
+                        return .failure(.internal)
                     }
                     await recognizer.feed(buffer)
                     fed += count
@@ -99,12 +95,12 @@ nonisolated enum FileFeed {
             }
         } catch {
             Logger.app.error("remote request could not decode its file: \(error)")
-            return .failed(.unsupportedAudio)
+            return .failure(.unsupportedAudio)
         }
         guard fed > 0 || input.length == 0 || Task.isCancelled else {
-            return .failed(.unsupportedAudio)
+            return .failure(.unsupportedAudio)
         }
-        return .all(samples: fed)
+        return .success(fed)
     }
 
     private static func feed(
@@ -113,9 +109,9 @@ nonisolated enum FileFeed {
     ) async -> Result<Heard, TranscribeFailure> {
         let samples: Int
         switch await decode(input, through: converter, limit: limit, into: recognizer) {
-        case .all(let count):
+        case .success(let count):
             samples = count
-        case .failed(let failure):
+        case .failure(let failure):
             await recognizer.cancel()
             return .failure(failure)
         }
@@ -165,16 +161,7 @@ nonisolated enum FileFeed {
     static func forEachBuffer(
         of input: AVAudioFile, _ body: (AVAudioPCMBuffer) throws -> Void
     ) throws {
-        let frames = AVAudioFrameCount(input.processingFormat.sampleRate / 10)
-        while input.framePosition < input.length {
-            guard
-                let buffer = AVAudioPCMBuffer(
-                    pcmFormat: input.processingFormat, frameCapacity: frames)
-            else { break }
-            try input.read(into: buffer, frameCount: frames)
-            guard buffer.frameLength > 0 else { break }
-            try body(buffer)
-        }
+        while let buffer = try nextBuffer(of: input) { try body(buffer) }
     }
 
     static func starts(in samples: [Float]) -> StrideTo<Int> {
