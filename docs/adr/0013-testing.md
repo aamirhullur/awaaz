@@ -1907,3 +1907,10 @@ Lists every sleep and read of the real clock in the test targets the sanitizers 
 Where: `Tests/AwaazTestSupport/Eventually.swift` (realWorkGiveUp)
 
 How long `eventually` and `TestClock.run` wait on real work before they report it never came. Only a failing test reaches it, so it is long: a test bundle starts every test at once, and the main actor they share runs the work of all of them, so a wait counts down while other suites' work runs. Under Thread Sanitizer on 2026-11-24, 26 take tests in AwaazTests gave up at 30 s while the main actor was busy for about 50 s at the start of the run, and every one of them passes alone. 2 minutes is more than twice that stall, and short enough that a stuck take test, whose helpers chain three such waits, still ends inside verify.py's 15 minute limit for a sanitized bundle and is named as a failed test rather than a hung bundle (5 minutes did not: 2026-11-24 under Address Sanitizer).
+
+### D320. A cancelled file stops within a window, not at its end
+
+Where: `Tests/AwaazTests/FileFeedTests.swift` (FileFeedTests)
+
+The real `FileFeed` feeds a minute of tone to the real `UnifiedRecognizer`, whose encoder stand-in counts the windows it is asked for and holds the first. The test cancels once the whole file is fed (the whole-take pass has begun, which comes after the last buffer) and the recognizer has seen the cancel, then lets the encoder go, and expects the request to end cancelled after at most 2 windows and the recognizer to start again. The remote tests' stand-in recognizer ended at once, so they proved the order of the hand-over and never its time; on the old code this one counts 106 windows.
+
