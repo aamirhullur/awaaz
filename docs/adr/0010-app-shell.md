@@ -593,3 +593,15 @@ General with the menu bar icon off: Show in Dock is held on and says why.
 Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.lastTake)
 
 The menu bar menu sends an item's action after it ends tracking, and the menu never takes the keyboard focus from the app in front, so Undo Last Take reads the field the text went to with no wait. Measured 2026-11-22 with a MenuBarExtra prototype over TextEdit, three runs: NSMenu.didEndTrackingNotification came 1 to 11 ms before the action, and at the action the system-wide focused element was TextEdit's text area. The item used to wait a fixed 150 ms first (#30).
+
+### D99. Other apps are kept out until the person lets them in
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.answersOtherApps)
+
+Letting other programs ask Awaaz to hear files is off by default, and settings stored before it existed decode as off. With it off there is no socket at all, so a program finds nothing to connect to and `awaaz` says the app is not reachable. Any program the person runs can then use the loaded models; that is the person's choice to make, in General.
+
+### D100. The door to other apps opens off the main actor, one change at a time
+
+Where: `Sources/Awaaz/App/RemoteDoor.swift` (RemoteDoor)
+
+Starting the server makes the data folder, takes the lock file and binds the socket, all system calls that may block, so each change runs on the concurrent pool. Changes chain on one task, so turning the setting on and off quickly ends in the state last chosen. The folder is prepared as the store prepares it, owner-only, so the server's own folder check passes on a first launch before the store has opened.
