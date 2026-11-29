@@ -1,6 +1,7 @@
 import Darwin
 import Dispatch
 import Synchronization
+import os
 
 final class LineSocket: Sendable {
     private struct IO {
@@ -12,13 +13,17 @@ final class LineSocket: Sendable {
         var onClose: (@Sendable () -> Void)?
     }
 
+    static let outboxLimit = 1024 * 1024
+
     let fd: Int32
     private let queue: DispatchQueue
+    private let outboxLimit: Int
     private let io = Mutex(IO())
 
-    init(fd: Int32, queue: DispatchQueue) {
+    init(fd: Int32, queue: DispatchQueue, outboxLimit: Int = LineSocket.outboxLimit) {
         self.fd = fd
         self.queue = queue
+        self.outboxLimit = outboxLimit
         Posix.nonBlocking(fd)
         var on: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
@@ -45,9 +50,15 @@ final class LineSocket: Sendable {
 
     func write(_ bytes: [UInt8]) {
         queue.async { [self] in
-            io.withLock { io in
-                guard !io.closed else { return }
+            let fits = io.withLock { io in
+                guard !io.closed else { return true }
+                guard io.outbox.count + bytes.count <= outboxLimit else { return false }
                 io.outbox += bytes
+                return true
+            }
+            guard fits else {
+                Log.remote.error("closed a connection that stopped reading")
+                return shut()
             }
             flush()
         }

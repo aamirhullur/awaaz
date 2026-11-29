@@ -5,6 +5,12 @@ public enum RemoteError: Error, Sendable, Equatable {
     case pathTooLong
     case alreadyRunning
     case notRunning
+    /// The path holds something that is not this server's socket; it is left alone.
+    case occupied(String)
+    /// The socket's folder is missing, a link, not the user's own, or open to others.
+    case unsafeFolder(String)
+    /// The client was sent more events than it took, so the connection was closed.
+    case tooManyEvents
     case system(call: String, errno: Int32)
 }
 
@@ -53,6 +59,47 @@ enum Posix {
             if code == ENOENT || code == ECONNREFUSED { throw .notRunning }
             throw .system(call: "connect", errno: code)
         }
+    }
+
+    enum Entry: Equatable {
+        case nothing
+        case socket
+        case other
+    }
+
+    static func entry(at path: String) throws(RemoteError) -> Entry {
+        var info = stat()
+        guard lstat(path, &info) == 0 else {
+            if errno == ENOENT { return .nothing }
+            throw failure("lstat")
+        }
+        return info.st_mode & S_IFMT == S_IFSOCK ? .socket : .other
+    }
+
+    static func folder(of path: String) -> String {
+        guard let slash = path.lastIndex(of: "/") else { return "." }
+        return slash == path.startIndex ? "/" : String(path[..<slash])
+    }
+
+    static func requireOwnFolder(_ folder: String, owner: uid_t) throws(RemoteError) {
+        var info = stat()
+        guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == owner,
+            info.st_mode & 0o077 == 0
+        else { throw .unsafeFolder(folder) }
+    }
+
+    static func openLock(_ path: String) throws(RemoteError) -> Int32 {
+        let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else {
+            if errno == ELOOP { throw .occupied(path) }
+            throw failure("open")
+        }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(fd)
+            throw .occupied(path)
+        }
+        return fd
     }
 
     static func nonBlocking(_ fd: Int32) {
