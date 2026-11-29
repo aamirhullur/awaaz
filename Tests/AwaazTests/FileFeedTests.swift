@@ -92,4 +92,21 @@ private actor HeldWhole: WholeTakeHearing {
         _ = try await recognizer.start(locale: HotkeyTakeTests.english, vocabulary: [])
         await recognizer.cancel()
     }
+
+    @Test func aLocaleTheRecognizerCannotHearIsNamedAsSuch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-file-feed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recognizer = try await unified(encoder: EncoderGate(), whole: HeldWhole(), in: folder)
+        let tone = try HotkeyTakeTests.toneFile(seconds: 1)
+        let file = try HotkeyTakeTests.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let heard = await FileFeed.hear(
+            audio: file, with: recognizer, locale: Locale(identifier: "fr_FR"), vocabulary: []
+        ) { _ in }
+        #expect(heard == .failure(.unsupportedLocale))
+    }
 }

@@ -20,4 +20,4 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0012](0012-reliability.md) | Reliability | 64 |
 | [0013](0013-testing.md) | Testing | 318 |
 | [0014](0014-build.md) | Build and release | 102 |
-| [0015](0015-remote.md) | Outside API | 6 |
+| [0015](0015-remote.md) | Outside API | 7 |

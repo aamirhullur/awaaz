@@ -35,6 +35,8 @@ nonisolated enum FileFeed {
             stream = try await recognizer.start(locale: locale, vocabulary: vocabulary)
         } catch RecognitionError.modelsPreparing {
             return .failure(.modelsPreparing)
+        } catch RecognitionError.localeUnsupported, RecognitionError.assetsMissing {
+            return .failure(.unsupportedLocale)
         } catch {
             Logger.app.error("remote request could not start the recognizer: \(error)")
             return .failure(.internal)

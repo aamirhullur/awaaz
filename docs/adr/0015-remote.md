@@ -41,3 +41,10 @@ A client that stops reading would make the server keep every event it could not 
 Where: `Sources/AwaazRemote/Posix.swift` (Posix.connect)
 
 A reviewer asked whether `connect` blocks when the server's accept backlog is full. Measured 2026-11-29 on macOS 27 with a listener that never accepts: with a backlog of 1 and of 16, the connect past the backlog returned ECONNREFUSED in 0.007 to 0.010 ms, and each one before it connected in 0.002 to 0.013 ms. A Unix stream connect on macOS never waits for the backlog, so it needs no non-blocking dance; a full backlog reads as notRunning, which the server's eager accept makes rare.
+
+### D7. A failure reason a client does not know reads as internal
+
+Where: `Sources/AwaazRemote/Wire.swift` (Wire.Coded.init)
+
+A newer app may end a request with a reason this client has never heard of, as `unsupportedLocale` was added after the first version 1 clients. Decoding it strictly would make the whole event unreadable, and the client would report that it and Awaaz do not understand each other. A reason it does not know reads as `internal`, so an older client still ends the request as a plain failure, exit code 1, with the line every client knows. A new reason so never needs a new protocol version.
+
