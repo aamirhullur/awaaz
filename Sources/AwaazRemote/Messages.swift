@@ -103,6 +103,8 @@ public enum TranscribeFailure: String, Error, Sendable, Codable {
     case modelsPreparing
     case fileUnreadable
     case unsupportedAudio
+    /// The app has no speech model on this Mac for the locale asked for.
+    case unsupportedLocale
     case off
     case cancelled
     case `internal`

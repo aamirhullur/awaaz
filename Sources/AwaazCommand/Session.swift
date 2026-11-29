@@ -16,7 +16,13 @@ struct Session {
         if case .transcribe(let file, _) = invocation.action {
             let opened = open(file, O_RDONLY | O_CLOEXEC)
             guard opened >= 0 else {
-                return complain(Outcome.message(.fileUnreadable), Outcome(.fileUnreadable))
+                let reason =
+                    errno == ENOENT
+                    ? "it does not exist" : String(cString: strerror(errno)).lowercased()
+                if invocation.json {
+                    write(Wire.line(.failed(.fileUnreadable)), to: .standardOutput)
+                }
+                return complain("awaaz could not open \(file): \(reason).", .failed)
             }
             audio = opened
         }
@@ -64,7 +70,7 @@ struct Session {
                     return .done
                 case .failed(let failure):
                     if redrawn { write(Array("\n".utf8), to: .standardOutput) }
-                    return complain(Outcome.message(failure), Outcome(failure))
+                    return complain(Outcome.message(failure, locale: locale), Outcome(failure))
                 case .rejected(let rejection):
                     return complain(Outcome.message(rejection), .failed)
                 }
@@ -75,6 +81,11 @@ struct Session {
         } catch {
             return complain("Lost Awaaz: \(error).", .failed)
         }
+    }
+
+    var locale: String? {
+        guard case .transcribe(_, let request) = invocation.action else { return nil }
+        return request.locale
     }
 
     func describe(_ status: RemoteStatus) -> String {

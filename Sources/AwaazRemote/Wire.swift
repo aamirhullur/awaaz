@@ -92,7 +92,9 @@ public enum Wire {
                             heard: .seconds(seconds),
                             engine: try fields.decode(Engine.self, forKey: .engine))))
             case .failed:
-                self = .event(.failed(try fields.decode(TranscribeFailure.self, forKey: .reason)))
+                // ADR 0015 D7
+                let reason = try fields.decode(String.self, forKey: .reason)
+                self = .event(.failed(TranscribeFailure(rawValue: reason) ?? .internal))
             case .rejected:
                 self = .event(.rejected(try fields.decode(Rejection.self, forKey: .reason)))
             }

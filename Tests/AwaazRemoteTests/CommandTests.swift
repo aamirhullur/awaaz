@@ -108,7 +108,7 @@ extension SocketTests {
 
         @Test(arguments: [
             (TranscribeFailure.busy, Outcome.busy), (.off, .off), (.modelsPreparing, .notReady),
-            (.fileUnreadable, .failed),
+            (.fileUnreadable, .failed), (.unsupportedAudio, .failed), (.unsupportedLocale, .failed),
         ])
         func aFailureExitsWithItsCodeAndOneLine(
             failure: TranscribeFailure, outcome: Outcome
@@ -135,8 +135,41 @@ extension SocketTests {
                     "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
                 ]).run())
             #expect(run.status == Outcome.failed.rawValue)
-            #expect(run.errors == Outcome.message(.fileUnreadable) + "\n")
+            #expect(
+                run.errors
+                    == "awaaz could not open \(file.path(percentEncoded: false)): permission denied.\n"
+            )
             #expect(try await rig.connect().ask(.status) == .status(rig.hearing.report))
+        }
+
+        @Test func aMissingFileIsNamedAndStillAJSONLine() async throws {
+            let rig = try Rig()
+            let file = try audio()
+            try FileManager.default.removeItem(at: file)
+            let run = try #require(
+                await Command([
+                    "--socket", rig.path, "transcribe", file.path(percentEncoded: false), "--json",
+                ]).run())
+            #expect(run.status == Outcome.failed.rawValue)
+            #expect(run.output == #"{"reason":"fileUnreadable","type":"failed","v":1}"# + "\n")
+            #expect(
+                run.errors
+                    == "awaaz could not open \(file.path(percentEncoded: false)): it does not exist.\n"
+            )
+        }
+
+        @Test func aLocaleAwaazCannotHearIsNamed() async throws {
+            let rig = try Rig()
+            let file = try audio()
+            let command = try Command([
+                "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
+                "--locale", "fr-FR",
+            ])
+            let call = try #require(await rig.nextCall())
+            call.steps.yield(.fail(.unsupportedLocale))
+            let run = try #require(await command.run())
+            #expect(run.status == Outcome.failed.rawValue)
+            #expect(run.errors == "Awaaz cannot hear fr-FR on this Mac.\n")
         }
 
         @Test func noAppExitsAsNotRunning() async throws {

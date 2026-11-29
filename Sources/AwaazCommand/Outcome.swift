@@ -16,18 +16,19 @@ enum Outcome: Int32 {
         case .off: self = .off
         case .modelsPreparing: self = .notReady
         case .cancelled: self = .cancelled
-        case .fileUnreadable, .unsupportedAudio, .internal: self = .failed
+        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .internal: self = .failed
         }
     }
 
-    static func message(_ failure: TranscribeFailure) -> String {
+    static func message(_ failure: TranscribeFailure, locale: String? = nil) -> String {
         switch failure {
         case .busy: "Awaaz is busy with another take or request; try again when it ends."
         case .off: "Requests from other apps are off in Awaaz Settings."
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
-        case .fileUnreadable: "Awaaz could not read the file."
+        case .fileUnreadable: "Awaaz could not read the file it was sent."
         case .unsupportedAudio: "Awaaz cannot hear this kind of audio file."
+        case .unsupportedLocale: "Awaaz cannot hear \(locale ?? "its own language") on this Mac."
         case .internal: "Awaaz could not hear the file."
         }
     }

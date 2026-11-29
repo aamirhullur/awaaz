@@ -15,7 +15,8 @@ import Testing
         .update(TranscriptUpdate(committed: "Hello", tentative: " wor")),
         .finished(
             Transcript(text: "Line one\nline \"two\"", heard: .milliseconds(1250), engine: .apple)),
-        .failed(.internal), .failed(.modelsPreparing), .rejected(.newerProtocol),
+        .failed(.internal), .failed(.modelsPreparing), .failed(.unsupportedLocale),
+        .rejected(.newerProtocol),
     ]
 
     func body(_ line: [UInt8]) -> ArraySlice<UInt8> {
@@ -52,6 +53,11 @@ import Testing
         let line = Array(#"{"v":7,"shape":"unknown"}"#.utf8)
         #expect(Wire.request(from: line) == .failure(.newerProtocol))
         #expect(Wire.event(from: line) == .failure(.newerProtocol))
+    }
+
+    @Test func aReasonFromANewerAppReadsAsInternal() {
+        let line = Array(#"{"v":1,"type":"failed","reason":"tooLoud"}"#.utf8)
+        #expect(Wire.event(from: line) == .success(.failed(.internal)))
     }
 
     @Test func linesSplitOnNewlinesAndRefuseALongOne() {
