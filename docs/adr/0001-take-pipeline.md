@@ -400,7 +400,7 @@ The recognizers allow one session at a time, so a request from another app (`awa
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RemoteUse.handingOver)
 
-The person holding the key must never get a failed take because of an outside request. A press cancels the remote request, which ends as cancelled, and the take goes ahead at once: its capture starts on the press and its recognizer start waits on the line for the request to put its session away, as it waits for an earlier take (D17 of ADR 0002). The coordinator logs how long that hand-over took.
+The person holding the key must never get a failed take because of an outside request. A press cancels the remote request, which ends as cancelled, and the take goes ahead at once: its capture starts on the press and its recognizer start waits on the line for the request to put its session away, as it waits for an earlier take (D17 of ADR 0002). The coordinator logs how long that hand-over took. A press cancels the same task a client's cancel does, and on a 265 s file that cancel left the app idle 27 to 82 ms later (D179 of ADR 0002, 2026-11-29).
 
 ### D68. A remote request releases the line only after its cancel ends
 
