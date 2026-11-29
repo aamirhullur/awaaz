@@ -111,6 +111,7 @@ extension SocketTests {
         @Test(arguments: [
             (TranscribeFailure.busy, Outcome.busy), (.off, .off), (.modelsPreparing, .notReady),
             (.fileUnreadable, .failed), (.unsupportedAudio, .failed), (.unsupportedLocale, .failed),
+            (.tooLong, .failed),
         ])
         func aFailureExitsWithItsCodeAndOneLine(
             failure: TranscribeFailure, outcome: Outcome
@@ -244,6 +245,11 @@ extension SocketTests {
             #expect(fitted.hasPrefix("...") && fitted.hasSuffix("word end"))
             let wide = LiveLine.fitting(String(repeating: "\u{4F60}", count: 100), columns: 21)
             #expect(wide == "..." + String(repeating: "\u{4F60}", count: 8))
+            #expect(LiveLine.fitting("abc\u{202E}def\u{200B}", columns: 80) == "abc def ")
+            for columns in 1...6 {
+                let narrow = LiveLine.fitting(long, columns: columns)
+                #expect(narrow.count <= max(columns - 1, 0), "\(columns) columns: \(narrow)")
+            }
         }
 
         @Test(arguments: [

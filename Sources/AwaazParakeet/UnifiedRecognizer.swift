@@ -366,8 +366,12 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             throw RecognitionError.notStarted
         }
         finishing = current.id
+        var wholeTake: Task<String?, Never>?
         defer {
             if finishing == current.id { finishing = nil }
+            // ADR 0002 D180
+            current.headStart?.pass.cancel()
+            wholeTake?.cancel()
             Log.takes.endInterval("unified", current.interval)
         }
         do {
@@ -382,7 +386,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             // ADR 0002 D75
             let shownLive = !(session?.shownWords.isEmpty ?? true)
             let trusted = voice == .clear || shownLive
-            let wholeTake =
+            wholeTake =
                 voice == .faint && !shownLive
                 ? nil : early?.pass ?? wholeTakePass(over: current.samples)
             // ADR 0002 D180

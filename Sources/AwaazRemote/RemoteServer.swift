@@ -191,7 +191,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                     if state.holder == id { state.holder = nil }
                     state.peers[id]?.task = nil
                 }
-                socket.write(Wire.line(ending))
+                socket.write(Wire.line(ending), as: .end)
             }
         }
         state.withLock { $0.peers[id]?.task = task }
@@ -202,7 +202,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     ) async -> Event {
         do {
             let transcript = try await hearing.transcribe(request, audio: audio) { update in
-                if request.live { socket.write(Wire.line(.update(update)), replacingUnsent: true) }
+                if request.live { socket.write(Wire.line(.update(update)), as: .update) }
             }
             return .finished(transcript)
         } catch {

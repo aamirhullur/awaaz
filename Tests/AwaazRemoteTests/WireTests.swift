@@ -16,7 +16,7 @@ import Testing
         .finished(
             Transcript(text: "Line one\nline \"two\"", heard: .milliseconds(1250), engine: .apple)),
         .failed(.internal), .failed(.modelsPreparing), .failed(.unsupportedLocale),
-        .rejected(.newerProtocol),
+        .failed(.tooLong), .rejected(.newerProtocol),
     ]
 
     func body(_ line: [UInt8]) -> ArraySlice<UInt8> {
@@ -53,6 +53,12 @@ import Testing
         let line = Array(#"{"v":7,"shape":"unknown"}"#.utf8)
         #expect(Wire.request(from: line) == .failure(.newerProtocol))
         #expect(Wire.event(from: line) == .failure(.newerProtocol))
+    }
+
+    @Test func aFileTooLongIsNamedOnTheWire() {
+        #expect(
+            String(decoding: Wire.line(.failed(.tooLong)), as: UTF8.self)
+                == #"{"reason":"tooLong","type":"failed","v":1}"# + "\n")
     }
 
     @Test func aReasonFromANewerAppReadsAsInternal() {

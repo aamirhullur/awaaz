@@ -34,7 +34,7 @@ The app starts other processes (the relaunch helper among them). A child that in
 
 Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.outboxLimit)
 
-A client that stops reading would make the server keep every event it could not send. Past 1 MiB waiting, the server closes the connection, which cancels its request. A live update does not count against a slow client: it replaces an update still waiting unsent (D9). The client's own event stream holds at most 1024 events a caller has not taken; past that it closes the connection and ends with tooManyEvents, rather than drop events silently.
+A client that stops reading would make the server keep every event it could not send. Past 8 MiB waiting, the server closes the connection, which cancels its request. The limit is twice the longest event line a client reads (D8), so the line that ends a request fits behind an update already partly sent, and a slow reader still gets its transcript; at 1 MiB a long live request that ended behind a partly sent update and the newest one held three copies of its text, and its finished line could be refused. A live update does not count against a slow client: it replaces an update still waiting unsent (D9). The client's own event stream holds at most 1024 events a caller has not taken; past that it closes the connection and ends with tooManyEvents, rather than drop events silently.
 
 ### D6. Connect stays a blocking call
 
@@ -52,13 +52,13 @@ A newer app may end a request with a reason this client has never heard of, as `
 
 Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.requestLineLimit, LineSocket.eventLineLimit)
 
-The server reads lines from any program the user runs, and a request is a few dozen bytes, so it refuses a line over 64 KB rather than hold what a peer sends without a newline. The client reads lines from the app it chose, and an event carries the whole transcript in one line: with the old 64 KB limit on both sides a file of about 11,000 words made the finished line too long, and the client lost a transcript the app had heard. The client's limit is 16 MiB, over 100 times the longest transcript two hours of audio can make (D69 of ADR 0001), so it only stops a peer that never ends a line.
+The server reads lines from any program the user runs, and a request is a few dozen bytes, so it refuses a line over 64 KB rather than hold what a peer sends without a newline. The client reads lines from the app it chose, and an event carries the whole transcript in one line: with the old 64 KB limit on both sides a file of about 11,000 words made the finished line too long, and the client lost a transcript the app had heard. The client's limit is 4 MiB. Two hours of audio (D69 of ADR 0001) at a fast 200 words a minute is 24,000 words, about 145 KB at the 6 bytes a word measured above, and a script outside ASCII takes at most three times that, so the limit is over nine times the longest transcript and only stops a peer that never ends a line. The server's outbox is sized from it (D5).
 
-### D9. The newest live update replaces one not yet sent
+### D9. The newest live update, or the end, replaces an update not yet sent
 
 Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.write)
 
-Each update carries all the text so far and replaces the one before it, so an update still waiting unsent is worthless once a newer one comes. Queuing them all grew what a slow reader made the server hold with the square of the text's length, and a long live request into a reader that kept up only now and then passed the 1 MiB limit and was dropped. An update replaces the last item in the outbox only when that item is an update none of whose bytes has gone out yet, so the line on the wire is never cut, and the `finished` after the updates is never replaced.
+Each update carries all the text so far and replaces the one before it, so an update still waiting unsent is worthless once a newer one comes. Queuing them all grew what a slow reader made the server hold with the square of the text's length, and a long live request into a reader that kept up only now and then passed the 1 MiB limit and was dropped. An update replaces the last item in the outbox only when that item is an update none of whose bytes has gone out yet, so the line on the wire is never cut. The line that ends the request (`finished` or `failed`) replaces such an update too, since `finished` carries the whole text, but is never replaced itself, and neither is an answer to another request on the connection. An update that carries a descriptor is never replaceable, so a replaced item never holds an open file.
 
 ### D10. Descriptors without a line close the connection past four
 
@@ -76,7 +76,7 @@ Dispatch requires every source on a descriptor to finish cancelling before the d
 
 Where: `Sources/AwaazCommand/LiveLine.swift` (LiveLine.fitting)
 
-`--live` redraws the text in place with a carriage return and a clear of the line, which reaches only the row the cursor is on; once the text wrapped past one row, every redraw left the rows above it, and the screen filled with copies. The live line so shows only the end of the text that fits in one row less a column, behind `...`, with newlines and control characters as spaces. Any character outside ASCII counts as two columns, so a wide one can never push the line onto a second row; the finished text prints whole.
+`--live` redraws the text in place with a carriage return and a clear of the line, which reaches only the row the cursor is on; once the text wrapped past one row, every redraw left the rows above it, and the screen filled with copies. The live line so shows only the end of the text that fits in one row less a column, behind `...` when the row has room for more than it, with newlines, control and format characters as spaces (a format character such as U+202E would reorder the rest of the row). Any character outside ASCII counts as two columns, so a wide one can never push the line onto a second row; the finished text prints whole.
 
 ### D13. A request a take cut off exits as busy, not as Control-C
 
