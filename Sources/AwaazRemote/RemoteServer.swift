@@ -27,13 +27,19 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private let hearing: Hearing
     private let user: uid_t
     private let queue = DispatchQueue(label: "awaaz.remote.server")
+    private let outboxLimit: Int
     private let state = Mutex(State())
 
     /// Makes a server for the socket at path that admits only the given user.
-    public init(path: String, hearing: Hearing, user: uid_t = geteuid()) {
+    public convenience init(path: String, hearing: Hearing, user: uid_t = geteuid()) {
+        self.init(path: path, hearing: hearing, user: user, outboxLimit: LineSocket.outboxLimit)
+    }
+
+    init(path: String, hearing: Hearing, user: uid_t, outboxLimit: Int) {
         self.path = path
         self.hearing = hearing
         self.user = user
+        self.outboxLimit = outboxLimit
     }
 
     /// Takes the socket's path and listens; throws alreadyRunning when another server holds it.
@@ -41,8 +47,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         _ = try Posix.address(path)
         try state.withLock { state throws(RemoteError) in
             guard state.listening == nil else { return }
-            let lock = open(path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-            guard lock >= 0 else { throw Posix.failure("open") }
+            try Posix.requireOwnFolder(Posix.folder(of: path), owner: geteuid())
+            let lock = try Posix.openLock(path + ".lock")
             guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
                 let code = errno
                 close(lock)
@@ -80,6 +86,9 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
     private func listen() throws(RemoteError) -> any DispatchSourceRead {
         let staging = path + ".new"
+        for place in [staging, path] {
+            guard try Posix.entry(at: place) != .other else { throw .occupied(place) }
+        }
         unlink(staging)
         let fd = try Posix.streamSocket()
         do throws(RemoteError) {
@@ -113,7 +122,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 close(fd)
                 continue
             }
-            admit(LineSocket(fd: fd, queue: queue))
+            admit(LineSocket(fd: fd, queue: queue, outboxLimit: outboxLimit))
         }
     }
 

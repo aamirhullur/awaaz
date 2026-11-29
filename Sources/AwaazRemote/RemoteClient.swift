@@ -9,7 +9,11 @@ public final class RemoteClient: Sendable {
     private let socket: LineSocket
 
     /// Connects to the socket at path; throws notRunning when no server listens there.
-    public init(path: String) throws(RemoteError) {
+    public convenience init(path: String) throws(RemoteError) {
+        try self.init(path: path, eventLimit: 1024)
+    }
+
+    init(path: String, eventLimit: Int) throws(RemoteError) {
         let fd = try Posix.streamSocket()
         do throws(RemoteError) {
             try Posix.connect(fd, to: path)
@@ -18,7 +22,8 @@ public final class RemoteClient: Sendable {
             throw error
         }
         let socket = LineSocket(fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"))
-        let (events, continuation) = AsyncThrowingStream.makeStream(of: Event.self)
+        let (events, continuation) = AsyncThrowingStream.makeStream(
+            of: Event.self, bufferingPolicy: .bufferingOldest(eventLimit))
         self.socket = socket
         self.events = events
         continuation.onTermination = { _ in socket.close() }
@@ -28,7 +33,10 @@ public final class RemoteClient: Sendable {
                     return continuation.finish(throwing: Rejection.lineTooLong)
                 }
                 switch Wire.event(from: bytes) {
-                case .success(let event): continuation.yield(event)
+                case .success(let event):
+                    guard case .dropped = continuation.yield(event) else { return }
+                    continuation.finish(throwing: RemoteError.tooManyEvents)
+                    socket.close()
                 case .failure(let rejection): continuation.finish(throwing: rejection)
                 }
             },
