@@ -106,7 +106,7 @@ extension SocketTests {
             #expect(await call.ending.first() == .failed(.cancelled))
         }
 
-        @Test func aSlowLiveReaderGetsTheNewestUpdateAndTheEnd() async throws {
+        @Test func aSlowLiveReaderGetsFewUpdatesAndTheEnd() async throws {
             let rig = try Rig(outboxLimit: 16 * 1024)
             let fd = try rawConnection(to: rig, live: true)
             defer { close(fd) }
@@ -118,17 +118,32 @@ extension SocketTests {
             #expect(await call.ending.first() == .finished)
             let events = await Task.detached { Self.events(from: fd) }.value
             #expect(events.last == .finished(transcript))
-            #expect(events.dropLast().last == .update(TranscriptUpdate(text: texts[199])))
+            #expect(events.dropLast().allSatisfy { if case .update = $0 { true } else { false } })
             #expect(events.count < 100)
         }
 
-        @Test func aTranscriptLongerThanARequestLineReachesTheClient() async throws {
+        @Test func theEndFitsBehindAPartlySentUpdateAndTheNewestOne() async throws {
+            let rig = try Rig(outboxLimit: 256 * 1024)
+            let fd = try rawConnection(to: rig, live: true)
+            defer { close(fd) }
+            let call = try #require(await rig.nextCall())
+            let text = String(repeating: "word ", count: 20_000)
+            for _ in 0..<100 { call.steps.yield(.update(TranscriptUpdate(text: text))) }
+            let transcript = Transcript(text: text, heard: .seconds(1), engine: .parakeet)
+            call.steps.yield(.finish(transcript))
+            #expect(await call.ending.first() == .finished)
+            let events = await Task.detached { Self.events(from: fd) }.value
+            #expect(events.last == .finished(transcript))
+        }
+
+        @Test(arguments: [30_000, 600_000])
+        func aTranscriptLongerThanARequestLineReachesTheClient(words: Int) async throws {
             let rig = try Rig()
             let connection = try rig.connect()
             connection.transcribe()
             let call = try #require(await rig.nextCall())
             let long = Transcript(
-                text: String(repeating: "word ", count: 30_000), heard: .seconds(9_000),
+                text: String(repeating: "word ", count: words), heard: .seconds(7_200),
                 engine: .parakeet)
             call.steps.yield(.finish(long))
             #expect(try await connection.next() == .finished(long))

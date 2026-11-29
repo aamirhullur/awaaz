@@ -1,6 +1,8 @@
 import AVFAudio
 import AwaazRemote
+import AwaazSpeech
 import AwaazTestSupport
+import CoreML
 import Darwin
 import Foundation
 import Testing
@@ -41,10 +43,26 @@ private actor HeldWhole: WholeTakeHearing {
     }
 }
 
+nonisolated private struct BrokenEncoder: WindowEncoding {
+    struct Broken: Error {}
+
+    func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider {
+        throw Broken()
+    }
+}
+
 // ADR 0013 D320
 @Suite struct FileFeedTests {
     private func unified(
         encoder: EncoderGate, whole: HeldWhole, in folder: URL
+    ) async throws
+        -> UnifiedRecognizer
+    {
+        try await unified(encoding: { GatedEncoder(gate: encoder) }, whole: whole, in: folder)
+    }
+
+    private func unified(
+        encoding: @escaping @Sendable () -> any WindowEncoding, whole: HeldWhole, in folder: URL
     ) async throws
         -> UnifiedRecognizer
     {
@@ -57,8 +75,7 @@ private actor HeldWhole: WholeTakeHearing {
         let recognizer = UnifiedRecognizer(
             modelsDirectory: folder,
             loadLive: { @concurrent _, latency in
-                try LiveUnifiedEngine(
-                    config: latency.config, encoder: GatedEncoder(gate: encoder), vocab: vocab)
+                try LiveUnifiedEngine(config: latency.config, encoder: encoding(), vocab: vocab)
             },
             loadWhole: { @concurrent _ in whole })
         await recognizer.warmUp()
@@ -102,19 +119,14 @@ private actor HeldWhole: WholeTakeHearing {
         let tone = try HotkeyTakeTests.toneFile(seconds: 3)
         defer { try? FileManager.default.removeItem(at: tone) }
         let url = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-file-feed-\(UUID().uuidString).m4a")
+            path: "awaaz-file-feed-\(UUID().uuidString).caf")
         let input = try AVAudioFile(forReading: tone)
         let buffer = try #require(
             AVAudioPCMBuffer(
                 pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(input.length)))
         try input.read(into: buffer)
         do {
-            let output = try AVAudioFile(
-                forWriting: url,
-                settings: [
-                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000,
-                    AVNumberOfChannelsKey: 1,
-                ])
+            let output = try AVAudioFile(forWriting: url, settings: input.processingFormat.settings)
             try output.write(from: buffer)
         }
         let data = try Data(contentsOf: url)
@@ -130,6 +142,8 @@ private actor HeldWhole: WholeTakeHearing {
         await encoder.release()
         let recognizer = try await unified(encoder: encoder, whole: HeldWhole(), in: folder)
         let broken = try brokenFile()
+        let opened = try AVAudioFile(forReading: broken)
+        #expect(opened.length > 24_000, "the header claims more than the half the file holds")
         let file = try HotkeyTakeTests.opened(broken)
         defer {
             close(file)
@@ -139,6 +153,7 @@ private actor HeldWhole: WholeTakeHearing {
             audio: file, with: recognizer, locale: HotkeyTakeTests.english, vocabulary: []
         ) { _ in }
         #expect(heard == .failure(.unsupportedAudio))
+        #expect(await recognizer.cancelCalls == 1)
         _ = try await recognizer.start(locale: HotkeyTakeTests.english, vocabulary: [])
         await recognizer.cancel()
     }
@@ -160,6 +175,32 @@ private actor HeldWhole: WholeTakeHearing {
         ) { _ in }
         #expect(heard == .failure(.tooLong))
         #expect(await recognizer.cancelCalls == 0)
+    }
+
+    @Test func aFinishThatFailsStopsTheWholeTakePassItsTakeStarted() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-file-feed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = HeldWhole()
+        let recognizer = try await unified(
+            encoding: { BrokenEncoder() }, whole: whole, in: folder)
+        let tone = try HotkeyTakeTests.toneFile(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: tone) }
+        let samples = try FileFeed.samples(of: tone)
+        _ = try await recognizer.start(locale: HotkeyTakeTests.english, vocabulary: [])
+        for start in FileFeed.starts(in: samples) {
+            await recognizer.feed(try #require(FileFeed.buffer(of: samples, from: start)))
+        }
+        await recognizer.released()
+        for await _ in whole.firstEntered { break }
+        await #expect(throws: RecognitionError.self) { try await recognizer.finish() }
+        await whole.release()
+        var cancelled = false
+        for await seen in whole.firstReturnedCancelled {
+            cancelled = seen
+            break
+        }
+        #expect(cancelled, "the pass a failed finish leaves behind is cancelled")
     }
 
     @Test func aCancelDuringFinishStopsTheWholeTakePassTheFinishStarted() async throws {

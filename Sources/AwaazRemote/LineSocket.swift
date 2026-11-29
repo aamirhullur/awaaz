@@ -27,17 +27,23 @@ final class LineSocket: Sendable {
         var onClose: (@Sendable () -> Void)?
     }
 
+    enum Kind {
+        case event
+        case update
+        case end
+    }
+
     private enum Queued {
         case queued
         case closed
         case full
     }
 
-    // ADR 0015 D5
-    static let outboxLimit = 1024 * 1024
     // ADR 0015 D8
     static let requestLineLimit = 64 * 1024
-    static let eventLineLimit = 16 * 1024 * 1024
+    static let eventLineLimit = 4 * 1024 * 1024
+    // ADR 0015 D5
+    static let outboxLimit = 2 * eventLineLimit
     static let filesPerRead = 4
     private static let headerSize = 12
 
@@ -81,18 +87,19 @@ final class LineSocket: Sendable {
         reader?.activate()
     }
 
-    func write(_ bytes: [UInt8], file: Int32? = nil, replacingUnsent: Bool = false) {
+    func write(_ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event) {
         let copy = file.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }
         queue.async { [self] in
             let queued = io.withLock { io -> Queued in
                 guard !io.closed else { return .closed }
                 // ADR 0015 D9
-                if replacingUnsent, let last = io.outbox.last, last.replaceable, !last.started {
+                if kind != .event, let last = io.outbox.last, last.replaceable, !last.started {
                     io.outboxBytes -= last.bytes.count
                     io.outbox.removeLast()
                 }
                 guard io.outboxBytes + bytes.count <= outboxLimit else { return .full }
-                io.outbox.append(Outgoing(bytes: bytes[...], file: copy, replaceable: replacingUnsent))
+                let replaceable = kind == .update && copy == nil
+                io.outbox.append(Outgoing(bytes: bytes[...], file: copy, replaceable: replaceable))
                 io.outboxBytes += bytes.count
                 return .queued
             }

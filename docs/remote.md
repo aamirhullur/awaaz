@@ -57,7 +57,7 @@ Each failure also prints one plain line on stderr; a usage error (exit code 2) p
 
 ## The protocol
 
-One JSON object per line in each direction, UTF-8, ending in a newline. Every message carries `v`, the protocol version, now 1. A request line over 64 KB is refused; an event line is as long as its text needs. The socket is `~/Library/Application Support/Awaaz/remote.sock` for Awaaz and `~/Library/Application Support/Awaaz Dev/remote.sock` for Awaaz Dev. You can drive it by hand with `nc -U`, here talking to Awaaz:
+One JSON object per line in each direction, UTF-8, ending in a newline. Every message carries `v`, the protocol version, now 1. A request line over 64 KB is refused. An event line carries its whole text, and `awaaz` reads event lines up to 4 MiB, over nine times the text two hours of audio makes. The socket is `~/Library/Application Support/Awaaz/remote.sock` for Awaaz and `~/Library/Application Support/Awaaz Dev/remote.sock` for Awaaz Dev. You can drive it by hand with `nc -U`, here talking to Awaaz:
 
 ```console
 $ nc -U ~/Library/Application\ Support/Awaaz/remote.sock
