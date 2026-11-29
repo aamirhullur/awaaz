@@ -143,15 +143,17 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     }
 
     private func handle(_ received: LineSocket.Received, from id: Int, on socket: LineSocket) {
-        guard case .text(let bytes) = received.line,
-            case .success(let request) = Wire.request(from: bytes)
-        else {
+        let parsed: Result<Request, Rejection> =
+            switch received.line {
+            case .tooLong: .failure(.lineTooLong)
+            case .text(let bytes): Wire.request(from: bytes)
+            }
+        let request: Request
+        switch parsed {
+        case .success(let parsed):
+            request = parsed
+        case .failure(let rejection):
             Self.closeAll(received.files)
-            let rejection: Rejection =
-                switch received.line {
-                case .tooLong: .lineTooLong
-                case .text(let bytes): Wire.request(from: bytes).failure ?? .unreadableLine
-                }
             return socket.write(Wire.line(.rejected(rejection)))
         }
         switch request {
@@ -217,12 +219,5 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private func drop(_ id: Int) {
         let task = state.withLock { $0.peers.removeValue(forKey: id)?.task }
         task?.cancel()
-    }
-}
-
-extension Result {
-    fileprivate var failure: Failure? {
-        guard case .failure(let failure) = self else { return nil }
-        return failure
     }
 }

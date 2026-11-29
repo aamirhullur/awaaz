@@ -6,20 +6,18 @@ import os
 final class RemoteDoor {
     private let server: RemoteServer<AppHearing>
     private let folder: URL
-    private var line: Task<Void, Never>?
+    private(set) var settled: Task<Void, Never>?
 
     var isOpen = false {
         didSet {
             guard isOpen != oldValue else { return }
-            let (previous, server, folder, open) = (line, server, folder, isOpen)
-            line = Task {
+            let (previous, server, folder, open) = (settled, server, folder, isOpen)
+            settled = Task {
                 await previous?.value
                 await Self.set(server, open: open, in: folder)
             }
         }
     }
-
-    var settled: Task<Void, Never>? { line }
 
     init(folder: URL, hearing: AppHearing) {
         self.folder = folder
