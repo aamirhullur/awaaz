@@ -1,0 +1,51 @@
+import Darwin
+import Dispatch
+import Foundation
+
+/// One connection to a running server: send requests, read the events it answers with.
+public final class RemoteClient: Sendable {
+    /// The events the server sends, ending when the connection closes.
+    public let events: AsyncThrowingStream<Event, any Error>
+    private let socket: LineSocket
+
+    /// Connects to the socket at path; throws notRunning when no server listens there.
+    public init(path: String) throws(RemoteError) {
+        let fd = try Posix.streamSocket()
+        do throws(RemoteError) {
+            try Posix.connect(fd, to: path)
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
+        let socket = LineSocket(fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"))
+        let (events, continuation) = AsyncThrowingStream.makeStream(of: Event.self)
+        self.socket = socket
+        self.events = events
+        continuation.onTermination = { _ in socket.close() }
+        socket.start(
+            onLine: { line in
+                guard case .text(let bytes) = line else {
+                    return continuation.finish(throwing: Rejection.lineTooLong)
+                }
+                switch Wire.event(from: bytes) {
+                case .success(let event): continuation.yield(event)
+                case .failure(let rejection): continuation.finish(throwing: rejection)
+                }
+            },
+            onClose: { continuation.finish() })
+    }
+
+    /// Sends one request.
+    public func send(_ request: Request) {
+        send(line: Wire.line(request))
+    }
+
+    /// Closes the connection, which cancels a request still running.
+    public func close() {
+        socket.close()
+    }
+
+    func send(line: [UInt8]) {
+        socket.write(line)
+    }
+}

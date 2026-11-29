@@ -1,0 +1,146 @@
+import AwaazRemote
+import Foundation
+import Testing
+
+@testable import AwaazCommand
+
+extension SocketTests {
+    @Suite struct CommandTests {
+        final class Marker {}
+
+        struct Run: Sendable {
+            let status: Int32
+            let output: String
+            let errors: String
+        }
+
+        final class Command: Sendable {
+            let process = Process()
+            let finished: AsyncStream<Run>
+            private let output = Pipe()
+            private let errors = Pipe()
+
+            init(_ arguments: [String]) throws {
+                let executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
+                    .appending(path: "AwaazCommand")
+                let (finished, sink) = AsyncStream.makeStream(of: Run.self)
+                self.finished = finished
+                process.executableURL = executable
+                process.arguments = arguments
+                process.standardOutput = output
+                process.standardError = errors
+                let (output, errors) = (output, errors)
+                process.terminationHandler = { process in
+                    sink.yield(
+                        Run(
+                            status: process.terminationStatus,
+                            output: String(
+                                decoding: output.fileHandleForReading.readDataToEndOfFile(),
+                                as: UTF8.self),
+                            errors: String(
+                                decoding: errors.fileHandleForReading.readDataToEndOfFile(),
+                                as: UTF8.self)))
+                    sink.finish()
+                }
+                try process.run()
+            }
+
+            func run() async -> Run? { await finished.first() }
+        }
+
+        let heard = Transcript(text: "Hello world.", heard: .seconds(2), engine: .parakeet)
+
+        @Test func statusPrintsALine() async throws {
+            let rig = try Rig()
+            let run = try #require(await Command(["--socket", rig.path, "status"]).run())
+            #expect(run.status == 0)
+            #expect(run.output == "Awaaz 9.9, protocol 1: English models ready, idle\n")
+            let json = try #require(
+                await Command(["status", "--json", "--socket", rig.path]).run())
+            #expect(
+                json.output
+                    == #"{"app":"9.9","english":"ready","take":false,"type":"status","v":1}"# + "\n"
+            )
+        }
+
+        @Test func transcribePrintsTheTextOfARelativePath() async throws {
+            let rig = try Rig()
+            let command = try Command([
+                "--socket", rig.path, "transcribe", "note.wav", "--raw", "--locale", "en-GB",
+            ])
+            let call = try #require(await rig.nextCall())
+            let here = URL(filePath: FileManager.default.currentDirectoryPath).appending(
+                path: "note.wav")
+            #expect(
+                call.request
+                    == TranscribeRequest(
+                        path: here.path(percentEncoded: false), locale: "en-GB", shaped: false))
+            call.steps.yield(.finish(heard))
+            let run = try #require(await command.run())
+            #expect(run.status == 0)
+            #expect(run.output == "Hello world.\n")
+        }
+
+        @Test func liveJSONPrintsEveryEventAsALine() async throws {
+            let rig = try Rig()
+            let command = try Command([
+                "--socket", rig.path, "transcribe", "/a.wav", "--live", "--json",
+            ])
+            let call = try #require(await rig.nextCall())
+            call.steps.yield(.update(TranscriptUpdate(committed: "Hello", tentative: " wor")))
+            call.steps.yield(.finish(heard))
+            let run = try #require(await command.run())
+            #expect(run.status == 0)
+            #expect(
+                run.output.split(separator: "\n") == [
+                    #"{"committed":"Hello","tentative":" wor","type":"update","v":1}"#,
+                    #"{"engine":"parakeet","heard":2,"text":"Hello world.","type":"finished","v":1}"#,
+                ])
+        }
+
+        @Test(arguments: [
+            (TranscribeFailure.busy, Outcome.busy), (.off, .off), (.modelsPreparing, .notReady),
+            (.fileUnreadable, .failed),
+        ])
+        func aFailureExitsWithItsCodeAndOneLine(
+            failure: TranscribeFailure, outcome: Outcome
+        ) async throws {
+            let rig = try Rig()
+            let command = try Command(["--socket", rig.path, "transcribe", "/a.wav"])
+            let call = try #require(await rig.nextCall())
+            call.steps.yield(.fail(failure))
+            let run = try #require(await command.run())
+            #expect(run.status == outcome.rawValue)
+            #expect(run.output.isEmpty)
+            #expect(run.errors == Outcome.message(failure) + "\n")
+        }
+
+        @Test func noAppExitsAsNotRunning() async throws {
+            let rig = try Rig()
+            rig.server.stop()
+            let run = try #require(await Command(["--socket", rig.path, "status"]).run())
+            #expect(run.status == Outcome.notRunning.rawValue)
+            #expect(run.errors == "Awaaz is not running.\n")
+        }
+
+        @Test func controlCCancelsTheRequest() async throws {
+            let rig = try Rig()
+            let command = try Command(["--socket", rig.path, "transcribe", "/a.wav"])
+            let call = try #require(await rig.nextCall())
+            command.process.interrupt()
+            #expect(await call.ending.first() == .failed(.cancelled))
+            let run = try #require(await command.run())
+            #expect(run.status == Outcome.cancelled.rawValue)
+            #expect(run.errors == "Cancelled.\n")
+        }
+
+        @Test(arguments: [
+            ["status", "extra"], ["transcribe"], ["transcribe", "a.wav", "--loud"],
+            ["status", "--raw"],
+            ["--socket"], [],
+        ])
+        func aWrongInvocationIsUsage(arguments: [String]) {
+            #expect(Invocation.parse(arguments, directory: URL(filePath: "/tmp/")) == nil)
+        }
+    }
+}

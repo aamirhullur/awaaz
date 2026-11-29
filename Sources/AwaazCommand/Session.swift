@@ -1,0 +1,91 @@
+import AwaazRemote
+import Darwin
+import Dispatch
+import Foundation
+
+struct Session {
+    let invocation: Invocation
+    let socket: String
+    let terminal = isatty(STDOUT_FILENO) == 1
+
+    func run() async -> Outcome {
+        let client: RemoteClient
+        do {
+            client = try RemoteClient(path: socket)
+        } catch .notRunning {
+            return complain("Awaaz is not running.", .notRunning)
+        } catch {
+            return complain("Could not reach Awaaz at \(socket): \(error).", .failed)
+        }
+        defer { client.close() }
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        defer { interrupt.cancel() }
+        interrupt.setEventHandler {
+            client.send(.cancel)
+            signal(SIGINT, SIG_DFL)
+        }
+        interrupt.activate()
+        switch invocation.action {
+        case .status:
+            client.send(.status)
+        case .transcribe(let request):
+            signal(SIGINT, SIG_IGN)
+            client.send(.transcribe(request))
+        }
+        var redrawn = false
+        do {
+            for try await event in client.events {
+                if invocation.json { write(Wire.line(event), to: .standardOutput) }
+                switch event {
+                case .status(let status):
+                    if !invocation.json { say(describe(status)) }
+                    return .done
+                case .update(let update):
+                    guard !invocation.json, terminal else { continue }
+                    write(
+                        Array("\r\u{1B}[2K\(update.committed)\(update.tentative)".utf8),
+                        to: .standardOutput)
+                    redrawn = true
+                case .finished(let transcript):
+                    if redrawn { write(Array("\r\u{1B}[2K".utf8), to: .standardOutput) }
+                    if !invocation.json { say(transcript.text) }
+                    return .done
+                case .failed(let failure):
+                    if redrawn { write(Array("\n".utf8), to: .standardOutput) }
+                    return complain(Outcome.message(failure), Outcome(failure))
+                case .rejected(let rejection):
+                    return complain(Outcome.message(rejection), .failed)
+                }
+            }
+            return complain("Awaaz closed the connection.", .failed)
+        } catch let rejection as Rejection {
+            return complain(Outcome.message(rejection), .failed)
+        } catch {
+            return complain("Lost Awaaz: \(error).", .failed)
+        }
+    }
+
+    func describe(_ status: RemoteStatus) -> String {
+        let english =
+            switch status.english {
+            case .ready: "English models ready"
+            case .preparing: "English models preparing"
+            case .missing: "English models missing"
+            }
+        let take = status.takeRunning ? "a take is running" : "idle"
+        return "Awaaz \(status.appVersion), protocol \(remoteProtocolVersion): \(english), \(take)"
+    }
+
+    func say(_ text: String) {
+        write(Array((text + "\n").utf8), to: .standardOutput)
+    }
+
+    func complain(_ message: String, _ outcome: Outcome) -> Outcome {
+        write(Array((message + "\n").utf8), to: .standardError)
+        return outcome
+    }
+
+    func write(_ bytes: [UInt8], to handle: FileHandle) {
+        handle.write(Data(bytes))
+    }
+}
