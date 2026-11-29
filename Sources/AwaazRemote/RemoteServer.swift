@@ -135,45 +135,70 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
         guard let id else { return socket.close() }
         socket.start(
-            onLine: { [self] line in handle(line, from: id, on: socket) },
+            onLine: { [self] received in handle(received, from: id, on: socket) },
             onClose: { [self] in drop(id) })
     }
 
-    private func handle(_ line: LineBuffer.Line, from id: Int, on socket: LineSocket) {
-        guard case .text(let bytes) = line else {
-            return socket.write(Wire.line(.rejected(.lineTooLong)))
-        }
-        switch Wire.request(from: bytes) {
-        case .failure(let rejection):
-            socket.write(Wire.line(.rejected(rejection)))
-        case .success(.status):
-            Task { [hearing] in socket.write(Wire.line(.status(await hearing.status()))) }
-        case .success(.cancel):
-            state.withLock { $0.peers[id]?.task?.cancel() }
-        case .success(.transcribe(let request)):
-            let claimed = state.withLock { state in
-                guard state.holder == nil, state.peers[id] != nil else { return false }
-                state.holder = id
-                return true
-            }
-            guard claimed else { return socket.write(Wire.line(.failed(.busy))) }
-            let task = Task { [self] in
-                let ending = await transcribe(request, on: socket)
-                queue.async { [self] in
-                    state.withLock { state in
-                        if state.holder == id { state.holder = nil }
-                        state.peers[id]?.task = nil
-                    }
-                    socket.write(Wire.line(ending))
+    private func handle(_ received: LineSocket.Received, from id: Int, on socket: LineSocket) {
+        guard case .text(let bytes) = received.line,
+            case .success(let request) = Wire.request(from: bytes)
+        else {
+            received.files.forEach { _ = close($0) }
+            let rejection: Rejection =
+                switch received.line {
+                case .tooLong: .lineTooLong
+                case .text(let bytes): Wire.request(from: bytes).failure ?? .unreadableLine
                 }
-            }
-            state.withLock { $0.peers[id]?.task = task }
+            return socket.write(Wire.line(.rejected(rejection)))
+        }
+        switch request {
+        case .status:
+            received.files.forEach { _ = close($0) }
+            Task { [hearing] in socket.write(Wire.line(.status(await hearing.status()))) }
+        case .cancel:
+            received.files.forEach { _ = close($0) }
+            state.withLock { $0.peers[id]?.task?.cancel() }
+        case .transcribe(let transcribe):
+            start(transcribe, files: received.files, from: id, on: socket)
         }
     }
 
-    private func transcribe(_ request: TranscribeRequest, on socket: LineSocket) async -> Event {
+    private func start(
+        _ transcribe: TranscribeRequest, files: [Int32], from id: Int, on socket: LineSocket
+    ) {
+        // ADR 0010 D101
+        guard files.count == 1, let audio = files.first else {
+            files.forEach { _ = close($0) }
+            return socket.write(Wire.line(.rejected(.noFile)))
+        }
+        let claimed = state.withLock { state in
+            guard state.holder == nil, state.peers[id] != nil else { return false }
+            state.holder = id
+            return true
+        }
+        guard claimed else {
+            close(audio)
+            return socket.write(Wire.line(.failed(.busy)))
+        }
+        let task = Task { [self] in
+            let ending = await self.transcribe(transcribe, audio: audio, on: socket)
+            close(audio)
+            queue.async { [self] in
+                state.withLock { state in
+                    if state.holder == id { state.holder = nil }
+                    state.peers[id]?.task = nil
+                }
+                socket.write(Wire.line(ending))
+            }
+        }
+        state.withLock { $0.peers[id]?.task = task }
+    }
+
+    private func transcribe(
+        _ request: TranscribeRequest, audio: Int32, on socket: LineSocket
+    ) async -> Event {
         do {
-            let transcript = try await hearing.transcribe(request) { update in
+            let transcript = try await hearing.transcribe(request, audio: audio) { update in
                 if request.live { socket.write(Wire.line(.update(update))) }
             }
             return .finished(transcript)
@@ -185,5 +210,12 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private func drop(_ id: Int) {
         let task = state.withLock { $0.peers.removeValue(forKey: id)?.task }
         task?.cancel()
+    }
+}
+
+extension Result {
+    fileprivate var failure: Failure? {
+        guard case .failure(let failure) = self else { return nil }
+        return failure
     }
 }

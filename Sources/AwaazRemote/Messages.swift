@@ -10,10 +10,8 @@ public enum Request: Sendable, Equatable {
     case cancel
 }
 
-/// Asks the app to hear an audio file on the Mac.
+/// Asks the app to hear the audio file sent with the request as an open file descriptor.
 public struct TranscribeRequest: Sendable, Equatable {
-    /// An absolute path to the audio file.
-    public let path: String
     /// A locale identifier such as en-US, or nil for the app's own choice.
     public let locale: String?
     /// True for text with the dictionary, replacements and snippets applied, false for raw text.
@@ -21,9 +19,8 @@ public struct TranscribeRequest: Sendable, Equatable {
     /// True to receive update events while the file is heard.
     public let live: Bool
 
-    /// Makes a request for the file at an absolute path.
-    public init(path: String, locale: String? = nil, shaped: Bool = true, live: Bool = false) {
-        self.path = path
+    /// Makes a request; the file goes with it as a descriptor.
+    public init(locale: String? = nil, shaped: Bool = true, live: Bool = false) {
         self.locale = locale
         self.shaped = shaped
         self.live = live
@@ -116,4 +113,6 @@ public enum Rejection: String, Error, Sendable, Codable {
     case unreadableLine
     case newerProtocol
     case lineTooLong
+    /// A transcribe line came without exactly one open file descriptor.
+    case noFile
 }

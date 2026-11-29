@@ -1,4 +1,5 @@
 import AwaazRemote
+import Darwin
 import Foundation
 
 final class FakeHearing: RemoteHearing {
@@ -15,6 +16,8 @@ final class FakeHearing: RemoteHearing {
 
     struct Call: Sendable {
         let request: TranscribeRequest
+        let audio: Int32
+        let content: [UInt8]
         let steps: AsyncStream<Step>.Continuation
         let ending: AsyncStream<Ending>
     }
@@ -33,12 +36,18 @@ final class FakeHearing: RemoteHearing {
     func status() async -> RemoteStatus { report }
 
     func transcribe(
-        _ request: TranscribeRequest, updates: @escaping @Sendable (TranscriptUpdate) -> Void
+        _ request: TranscribeRequest, audio: Int32,
+        updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript {
+        var content = [UInt8](repeating: 0, count: 64)
+        let count = content.withUnsafeMutableBytes { pread(audio, $0.baseAddress, $0.count, 0) }
+        content = Array(content.prefix(max(count, 0)))
         let (steps, stepSink) = AsyncStream.makeStream(of: Step.self)
         let (ending, endingSink) = AsyncStream.makeStream(of: Ending.self)
         defer { endingSink.finish() }
-        sink.yield(Call(request: request, steps: stepSink, ending: ending))
+        sink.yield(
+            Call(
+                request: request, audio: audio, content: content, steps: stepSink, ending: ending))
         for await step in steps {
             switch step {
             case .update(let update):

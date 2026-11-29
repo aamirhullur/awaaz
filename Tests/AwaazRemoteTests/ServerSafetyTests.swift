@@ -76,8 +76,10 @@ extension SocketTests {
             let fd = try Posix.streamSocket()
             defer { close(fd) }
             try Posix.connect(fd, to: rig.path)
-            let line = Wire.line(.transcribe(TranscribeRequest(path: "/tmp/a.wav", live: true)))
-            #expect(line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == line.count)
+            let line = Wire.line(.transcribe(TranscribeRequest(live: true)))
+            let null = open("/dev/null", O_RDONLY)
+            defer { close(null) }
+            #expect(LineSocket.send(line[...], file: null, on: fd) == line.count)
             let call = try #require(await rig.nextCall())
             let big = TranscriptUpdate(
                 committed: String(repeating: "word ", count: 1000), tentative: "")
@@ -88,7 +90,7 @@ extension SocketTests {
         @Test func aClientThatStopsTakingEventsIsClosedAndThrows() async throws {
             let rig = try Rig()
             let connection = Connection(try RemoteClient(path: rig.path, eventLimit: 4))
-            connection.client.send(.transcribe(TranscribeRequest(path: "/tmp/a.wav", live: true)))
+            connection.transcribe(TranscribeRequest(live: true))
             let call = try #require(await rig.nextCall())
             let update = TranscriptUpdate(committed: "Hello", tentative: "")
             for _ in 0..<50 { call.steps.yield(.update(update)) }

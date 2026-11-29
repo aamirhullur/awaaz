@@ -28,8 +28,9 @@ public final class RemoteClient: Sendable {
         self.events = events
         continuation.onTermination = { _ in socket.close() }
         socket.start(
-            onLine: { line in
-                guard case .text(let bytes) = line else {
+            onLine: { received in
+                for file in received.files { Darwin.close(file) }
+                guard case .text(let bytes) = received.line else {
                     return continuation.finish(throwing: Rejection.lineTooLong)
                 }
                 switch Wire.event(from: bytes) {
@@ -43,9 +44,9 @@ public final class RemoteClient: Sendable {
             onClose: { continuation.finish() })
     }
 
-    /// Sends one request.
-    public func send(_ request: Request) {
-        send(line: Wire.line(request))
+    /// Sends one request, with an open file for a transcribe; the caller may close its file once this returns.
+    public func send(_ request: Request, file: Int32? = nil) {
+        send(line: Wire.line(request), file: file)
     }
 
     /// Closes the connection, which cancels a request still running.
@@ -53,7 +54,7 @@ public final class RemoteClient: Sendable {
         socket.close()
     }
 
-    func send(line: [UInt8]) {
-        socket.write(line)
+    func send(line: [UInt8], file: Int32? = nil) {
+        socket.write(line, file: file)
     }
 }

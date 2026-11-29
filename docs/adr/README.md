@@ -13,9 +13,9 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0005](0005-landing.md) | Landing | 253 |
 | [0006](0006-context.md) | Context and app profiles | 44 |
 | [0007](0007-store.md) | Store | 100 |
-| [0008](0008-writing.md) | Writing | 118 |
+| [0008](0008-writing.md) | Writing | 119 |
 | [0009](0009-fix-learning.md) | Learning from fixes | 200 |
-| [0010](0010-app-shell.md) | App shell | 100 |
+| [0010](0010-app-shell.md) | App shell | 101 |
 | [0011](0011-interface.md) | Interface | 355 |
 | [0012](0012-reliability.md) | Reliability | 64 |
 | [0013](0013-testing.md) | Testing | 317 |

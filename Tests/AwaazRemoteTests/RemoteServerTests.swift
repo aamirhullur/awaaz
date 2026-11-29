@@ -18,9 +18,8 @@ extension SocketTests {
         @Test func aLiveTranscribeSendsUpdatesThenFinishes() async throws {
             let rig = try Rig()
             let connection = try rig.connect()
-            let request = TranscribeRequest(
-                path: "/tmp/a b.wav", locale: "en-US", shaped: false, live: true)
-            connection.client.send(.transcribe(request))
+            let request = TranscribeRequest(locale: "en-US", shaped: false, live: true)
+            connection.transcribe(request)
             let call = try #require(await rig.nextCall())
             #expect(call.request == request)
             let first = TranscriptUpdate(committed: "", tentative: "hel")
@@ -36,7 +35,7 @@ extension SocketTests {
         @Test func aTranscribeThatIsNotLiveSendsNoUpdates() async throws {
             let rig = try Rig()
             let connection = try rig.connect()
-            connection.client.send(.transcribe(TranscribeRequest(path: "/tmp/a.wav")))
+            connection.transcribe()
             let call = try #require(await rig.nextCall())
             call.steps.yield(.update(TranscriptUpdate(committed: "Hello", tentative: "")))
             call.steps.yield(.finish(heard))
@@ -47,19 +46,18 @@ extension SocketTests {
             let rig = try Rig()
             let first = try rig.connect()
             let second = try rig.connect()
-            first.client.send(.transcribe(TranscribeRequest(path: "/tmp/a.wav")))
+            first.transcribe()
             let call = try #require(await rig.nextCall())
             #expect(
-                try await second.ask(.transcribe(TranscribeRequest(path: "/tmp/b.wav")))
+                try await second.askTranscribe()
                     == .failed(.busy))
             #expect(
-                try await first.ask(.transcribe(TranscribeRequest(path: "/tmp/c.wav")))
+                try await first.askTranscribe()
                     == .failed(.busy))
             call.steps.yield(.fail(.unsupportedAudio))
             #expect(try await first.next() == .failed(.unsupportedAudio))
-            second.client.send(.transcribe(TranscribeRequest(path: "/tmp/b.wav")))
+            second.transcribe()
             let next = try #require(await rig.nextCall())
-            #expect(next.request.path == "/tmp/b.wav")
             next.steps.yield(.finish(heard))
             #expect(try await second.next() == .finished(heard))
         }
@@ -67,7 +65,7 @@ extension SocketTests {
         @Test func cancelStopsTheRequest() async throws {
             let rig = try Rig()
             let connection = try rig.connect()
-            connection.client.send(.transcribe(TranscribeRequest(path: "/tmp/a.wav")))
+            connection.transcribe()
             let call = try #require(await rig.nextCall())
             #expect(try await connection.ask(.cancel) == .failed(.cancelled))
             #expect(await call.ending.first() == .failed(.cancelled))
@@ -76,7 +74,7 @@ extension SocketTests {
         @Test func closingTheConnectionCancelsTheRequest() async throws {
             let rig = try Rig()
             let connection = try rig.connect()
-            connection.client.send(.transcribe(TranscribeRequest(path: "/tmp/a.wav")))
+            connection.transcribe()
             let call = try #require(await rig.nextCall())
             connection.client.close()
             #expect(await call.ending.first() == .failed(.cancelled))
@@ -87,9 +85,8 @@ extension SocketTests {
             let connection = try rig.connect()
             connection.client.send(line: Array("not json\n".utf8))
             #expect(try await connection.next() == .rejected(.unreadableLine))
-            connection.client.send(
-                line: Array(#"{"v":1,"type":"transcribe","path":"a.wav"}"#.utf8) + [10])
-            #expect(try await connection.next() == .rejected(.unreadableLine))
+            connection.client.send(line: Array(#"{"v":1,"type":"transcribe"}"#.utf8) + [10])
+            #expect(try await connection.next() == .rejected(.noFile))
             connection.client.send(
                 line: [UInt8](repeating: UInt8(ascii: "x"), count: 70_000) + [10])
             #expect(try await connection.next() == .rejected(.lineTooLong))

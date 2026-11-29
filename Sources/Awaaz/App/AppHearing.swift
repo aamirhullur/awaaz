@@ -12,10 +12,10 @@ nonisolated struct AppHearing: RemoteHearing {
     }
 
     func transcribe(
-        _ request: TranscribeRequest,
+        _ request: TranscribeRequest, audio: Int32,
         updates: @escaping @Sendable (AwaazRemote.TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript {
-        try await Self.transcribe(request, in: app, updates: updates).get()
+        try await Self.transcribe(request, audio: audio, in: app, updates: updates).get()
     }
 
     @MainActor static func status(of app: AppState) -> RemoteStatus {
@@ -39,7 +39,7 @@ nonisolated struct AppHearing: RemoteHearing {
     }
 
     @MainActor static func transcribe(
-        _ request: TranscribeRequest, in app: AppState,
+        _ request: TranscribeRequest, audio: Int32, in app: AppState,
         updates: @escaping @Sendable (AwaazRemote.TranscriptUpdate) -> Void
     ) async -> Result<Transcript, TranscribeFailure> {
         let locale =
@@ -48,7 +48,7 @@ nonisolated struct AppHearing: RemoteHearing {
             RoutedRecognizer.hearsWithApple(locale, unified: app.unified != nil)
             ? .apple : .parakeet
         let heard = await app.coordinator.hear(
-            file: URL(filePath: request.path), locale: locale, shaped: request.shaped
+            audio: audio, locale: locale, shaped: request.shaped
         ) { update in
             updates(
                 AwaazRemote.TranscriptUpdate(

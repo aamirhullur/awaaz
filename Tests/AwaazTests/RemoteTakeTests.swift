@@ -2,6 +2,7 @@ import AVFAudio
 import AwaazRemote
 import AwaazStore
 import AwaazTestSupport
+import Darwin
 import Foundation
 import Testing
 
@@ -25,14 +26,25 @@ extension HotkeyTakeTests {
         return url
     }
 
+    static func opened(_ file: URL) throws -> Int32 {
+        let fd = open(file.path(percentEncoded: false), O_RDONLY | O_CLOEXEC)
+        try #require(fd >= 0)
+        return fd
+    }
+
     @Test func aPressDuringARemoteRequestCancelsItAndTheTakeGoesAhead() async throws {
-        let file = try Self.toneFile(seconds: 1)
-        defer { try? FileManager.default.removeItem(at: file) }
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
         let recognizer = FakeRecognizer(
             takes: ["from the file", "hello there"], finishHangs: true, slowFinishes: 1)
         try await withRig(recognizer: recognizer) { rig in
             let remote = Task {
-                await rig.coordinator.hear(file: file, locale: Self.english, shaped: false) { _ in }
+                await rig.coordinator.hear(audio: file, locale: Self.english, shaped: false) { _ in
+                }
             }
             #expect(
                 await eventually {
@@ -50,15 +62,20 @@ extension HotkeyTakeTests {
     }
 
     @Test func aRemoteRequestDuringATakeIsBusyAtOnce() async throws {
-        let file = try Self.toneFile(seconds: 1)
-        defer { try? FileManager.default.removeItem(at: file) }
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
         try await withRig { rig in
             rig.key.press(at: 0)
             #expect(
                 await eventually {
                     rig.coordinator.recognizerHolder == .takes && rig.recognizer.fed >= 5
                 })
-            let heard = await rig.coordinator.hear(file: file, locale: Self.english, shaped: true) {
+            let heard = await rig.coordinator.hear(audio: file, locale: Self.english, shaped: true)
+            {
                 _ in
             }
             #expect(heard == .failure(.busy))
@@ -69,18 +86,22 @@ extension HotkeyTakeTests {
     }
 
     @Test func aRemoteRequestShapesLikeATakeAndLeavesNoTrace() async throws {
-        let file = try Self.toneFile(seconds: 1)
-        defer { try? FileManager.default.removeItem(at: file) }
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
         try await withRig { rig in
             rig.vocabulary.store = rig.store
             rig.vocabulary.setReplacement(spoken: "hello there", written: "General Kenobi")
             let shaped = try await rig.coordinator.hear(
-                file: file, locale: Self.english, shaped: true
+                audio: file, locale: Self.english, shaped: true
             ) { _ in }.get()
             #expect(shaped.text.contains("General Kenobi"))
             #expect(shaped.duration == .seconds(1))
             let raw = try await rig.coordinator.hear(
-                file: file, locale: Self.english, shaped: false
+                audio: file, locale: Self.english, shaped: false
             ) { _ in }.get()
             #expect(raw.text == "hello there")
             #expect(rig.storedTakes() == 0)
@@ -93,17 +114,49 @@ extension HotkeyTakeTests {
         let text = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-remote-take-\(UUID().uuidString).wav")
         try Data("not audio".utf8).write(to: text)
-        defer { try? FileManager.default.removeItem(at: text) }
+        let file = try Self.opened(text)
+        var ends: [Int32] = [0, 0]
+        try #require(pipe(&ends) == 0)
+        defer {
+            close(file)
+            close(ends[0])
+            close(ends[1])
+            try? FileManager.default.removeItem(at: text)
+        }
         try await withRig { rig in
-            let missing = URL(filePath: "/nonexistent/awaaz-remote.wav")
-            #expect(
-                await rig.coordinator.hear(file: missing, locale: Self.english, shaped: true) {
-                    _ in
-                } == .failure(.fileUnreadable))
-            #expect(
-                await rig.coordinator.hear(file: text, locale: Self.english, shaped: true) {
-                    _ in
-                } == .failure(.unsupportedAudio))
+            for (audio, failure) in [
+                (file, TranscribeFailure.unsupportedAudio), (ends[0], .unsupportedAudio),
+                (-1, .fileUnreadable),
+            ] {
+                #expect(
+                    await rig.coordinator.hear(audio: audio, locale: Self.english, shaped: true) {
+                        _ in
+                    } == .failure(failure))
+            }
+        }
+    }
+
+    @Test func aRemoteRequestNeverExpandsASnippetThatATakeExpands() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        try await withRig { rig in
+            rig.vocabulary.store = rig.store
+            rig.vocabulary.setSnippet(trigger: "hello there", text: "my secret address")
+            let remote = try await rig.coordinator.hear(
+                audio: file, locale: Self.english, shaped: true
+            ) { _ in }.get()
+            #expect(!remote.text.contains("secret"))
+            #expect(remote.text.lowercased().contains("hello there"))
+            rig.key.press(at: 0)
+            #expect(await eventually { rig.recognizer.fed >= 5 })
+            rig.key.release(at: 1)
+            #expect(await eventually { rig.storedTakes() == 1 })
+            let stored = try rig.store.takes(limit: 1)
+            #expect(stored.first?.finalText.contains("my secret address") == true)
         }
     }
 }
