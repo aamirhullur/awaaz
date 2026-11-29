@@ -21,7 +21,9 @@ public final class RemoteClient: Sendable {
             Darwin.close(fd)
             throw error
         }
-        let socket = LineSocket(fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"))
+        let socket = LineSocket(
+            fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"),
+            lineLimit: LineSocket.eventLineLimit)
         let (events, continuation) = AsyncThrowingStream.makeStream(
             of: Event.self, bufferingPolicy: .bufferingOldest(eventLimit))
         self.socket = socket

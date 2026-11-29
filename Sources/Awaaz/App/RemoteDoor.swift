@@ -37,7 +37,7 @@ final class RemoteDoor {
             return Logger.app.notice("other apps can no longer ask")
         }
         do {
-            _ = try StoreOpener.prepare(folder, emptyingScratch: false)
+            try StoreOpener.prepareFolder(folder)
             try server.start()
             Logger.app.notice("other apps can ask at the socket in the data folder")
         } catch {

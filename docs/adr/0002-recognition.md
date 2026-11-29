@@ -1082,7 +1082,6 @@ Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed)
 
 ### D180. A cancel stops the whole-take pass at its next window
 
-Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel)
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel), `Tests/AwaazTests/FileFeedTests.swift` (FileFeedTests.aCancelDuringFinishStopsTheWholeTakePassTheFinishStarted)
 
-A cancelled take's head-start pass would hear the rest of its audio in the background, 4.4 s for a 265 s file, competing with the next take for the whole-take engine. The cancel cancels the pass, which checks before each 15 s window; a window already in the model cannot be stopped, about 210 ms on this Mac (4.4 s for the 21 windows of the 265 s file), and the pass logged its stop 6 to 34 ms after the cancel ended in the runs of 2026-11-29. The cancel does not wait for it, so the person's next take waits for that window only when its own pass reaches the engine.
-
+A cancelled take's head-start pass would hear the rest of its audio in the background, 4.4 s for a 265 s file, competing with the next take for the whole-take engine. The cancel cancels the head-start pass and the pass the finish starts itself when there was no head start (kept in the session as `finishPass`, since a local in the finish was out of the cancel's reach), and each pass checks before each 15 s window; a window already in the model cannot be stopped, about 210 ms on this Mac (4.4 s for the 21 windows of the 265 s file), and the pass logged its stop 6 to 34 ms after the cancel ended in the runs of 2026-11-29. The cancel does not wait for it, so the person's next take waits for that window only when its own pass reaches the engine. A take that ends normally never meets the cancel: its finish puts the session away before any later cancel could reach it.

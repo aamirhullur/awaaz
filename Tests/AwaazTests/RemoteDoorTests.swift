@@ -22,6 +22,7 @@ import Testing
         #expect(lstat(socket, &info) == 0)
         #expect(info.st_mode & S_IFMT == S_IFSOCK)
         #expect(info.st_mode & 0o777 == 0o600)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "tmp").path()))
         let client = try RemoteClient(path: socket)
         client.send(.status)
         var events = client.events.makeAsyncIterator()

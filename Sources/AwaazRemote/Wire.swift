@@ -1,5 +1,8 @@
 import Foundation
 
+/// The version of the line protocol every message carries as `v`.
+public let remoteProtocolVersion = 1
+
 /// Turns requests and events into JSON lines and back.
 public enum Wire {
     enum Field: String, CodingKey {

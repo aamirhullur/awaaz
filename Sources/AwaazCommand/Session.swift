@@ -2,6 +2,7 @@ import AwaazRemote
 import Darwin
 import Dispatch
 import Foundation
+import os
 
 struct Session {
     let invocation: Invocation
@@ -36,9 +37,11 @@ struct Session {
             return complain("Could not reach Awaaz at \(socket): \(error).", .failed)
         }
         defer { client.close() }
+        let interrupted = OSAllocatedUnfairLock(initialState: false)
         let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         defer { interrupt.cancel() }
         interrupt.setEventHandler {
+            interrupted.withLock { $0 = true }
             client.send(.cancel)
             signal(SIGINT, SIG_DFL)
         }
@@ -60,9 +63,8 @@ struct Session {
                     return .done
                 case .update(let update):
                     guard !invocation.json, terminal else { continue }
-                    write(
-                        Array("\r\u{1B}[2K\(update.text)".utf8),
-                        to: .standardOutput)
+                    let line = LiveLine.fitting(update.text, columns: columns)
+                    write(Array("\r\u{1B}[2K\(line)".utf8), to: .standardOutput)
                     redrawn = true
                 case .finished(let transcript):
                     if redrawn { write(Array("\r\u{1B}[2K".utf8), to: .standardOutput) }
@@ -70,6 +72,10 @@ struct Session {
                     return .done
                 case .failed(let failure):
                     if redrawn { write(Array("\n".utf8), to: .standardOutput) }
+                    // ADR 0015 D13
+                    if failure == .cancelled, !interrupted.withLock({ $0 }) {
+                        return complain(Outcome.takenBack, .busy)
+                    }
                     return complain(Outcome.message(failure, locale: locale), Outcome(failure))
                 case .rejected(let rejection):
                     return complain(Outcome.message(rejection), .failed)
@@ -77,10 +83,16 @@ struct Session {
             }
             return complain("Awaaz closed the connection.", .failed)
         } catch let rejection as Rejection {
-            return complain(Outcome.message(rejection), .failed)
+            return complain(Outcome.message(reading: rejection), .failed)
         } catch {
             return complain("Lost Awaaz: \(error).", .failed)
         }
+    }
+
+    var columns: Int {
+        var size = winsize()
+        guard ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0 else { return 80 }
+        return Int(size.ws_col)
     }
 
     var locale: String? {

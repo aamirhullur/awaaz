@@ -12,10 +12,12 @@ final class LineSocket: Sendable {
     private struct Outgoing {
         var bytes: ArraySlice<UInt8>
         var file: Int32?
+        let replaceable: Bool
+        var started = false
     }
 
     private struct IO {
-        var inbox = LineBuffer()
+        var inbox: LineBuffer
         var arrived: [Int32] = []
         var outbox: [Outgoing] = []
         var outboxBytes = 0
@@ -25,20 +27,34 @@ final class LineSocket: Sendable {
         var onClose: (@Sendable () -> Void)?
     }
 
+    private enum Queued {
+        case queued
+        case closed
+        case full
+    }
+
     // ADR 0015 D5
     static let outboxLimit = 1024 * 1024
+    // ADR 0015 D8
+    static let requestLineLimit = 64 * 1024
+    static let eventLineLimit = 16 * 1024 * 1024
     static let filesPerRead = 4
     private static let headerSize = 12
 
     let fd: Int32
     private let queue: DispatchQueue
     private let outboxLimit: Int
-    private let io = Mutex(IO())
+    private let io: Mutex<IO>
+    private let sources = DispatchGroup()
 
-    init(fd: Int32, queue: DispatchQueue, outboxLimit: Int = LineSocket.outboxLimit) {
+    init(
+        fd: Int32, queue: DispatchQueue, outboxLimit: Int = LineSocket.outboxLimit,
+        lineLimit: Int = LineSocket.requestLineLimit
+    ) {
         self.fd = fd
         self.queue = queue
         self.outboxLimit = outboxLimit
+        io = Mutex(IO(inbox: LineBuffer(limit: lineLimit)))
         Posix.nonBlocking(fd)
         var on: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
@@ -48,37 +64,48 @@ final class LineSocket: Sendable {
         onLine: @escaping @Sendable (Received) -> Void,
         onClose: @escaping @Sendable () -> Void
     ) {
-        let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        let fd = fd
-        reader.setEventHandler { [self] in
-            let (lines, ended) = drain()
-            for line in lines { onLine(line) }
-            if ended { shut() }
-        }
-        reader.setCancelHandler { Darwin.close(fd) }
-        io.withLock { io in
+        let reader = io.withLock { io -> (any DispatchSourceRead)? in
+            guard !io.closed else { return nil }
+            let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            reader.setEventHandler { [self] in
+                let (lines, ended) = drain()
+                for line in lines { onLine(line) }
+                if ended { shut() }
+            }
+            sources.enter()
+            reader.setCancelHandler { [sources] in sources.leave() }
             io.reader = reader
             io.onClose = onClose
+            return reader
         }
-        reader.activate()
+        reader?.activate()
     }
 
-    func write(_ bytes: [UInt8], file: Int32? = nil) {
+    func write(_ bytes: [UInt8], file: Int32? = nil, replacingUnsent: Bool = false) {
         let copy = file.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }
         queue.async { [self] in
-            let fits = io.withLock { io in
-                guard !io.closed else { return true }
-                guard io.outboxBytes + bytes.count <= outboxLimit else { return false }
-                io.outbox.append(Outgoing(bytes: bytes[...], file: copy))
+            let queued = io.withLock { io -> Queued in
+                guard !io.closed else { return .closed }
+                // ADR 0015 D9
+                if replacingUnsent, let last = io.outbox.last, last.replaceable, !last.started {
+                    io.outboxBytes -= last.bytes.count
+                    io.outbox.removeLast()
+                }
+                guard io.outboxBytes + bytes.count <= outboxLimit else { return .full }
+                io.outbox.append(Outgoing(bytes: bytes[...], file: copy, replaceable: replacingUnsent))
                 io.outboxBytes += bytes.count
-                return true
+                return .queued
             }
-            guard fits else {
+            switch queued {
+            case .queued:
+                flush()
+            case .closed:
+                if let copy { Darwin.close(copy) }
+            case .full:
                 if let copy { Darwin.close(copy) }
                 Log.remote.error("closed a connection that stopped reading")
-                return shut()
+                shut()
             }
-            flush()
         }
     }
 
@@ -157,12 +184,19 @@ final class LineSocket: Sendable {
             if count > 0 {
                 for file in files { _ = fcntl(file, F_SETFD, FD_CLOEXEC) }
                 let read = chunk[..<count]
-                lines += io.withLock { io in
+                let (received, overflowed) = io.withLock { io in
                     io.arrived += files
-                    return io.inbox.append(read).map { line in
+                    let received = io.inbox.append(read).map { line in
                         defer { io.arrived = [] }
                         return Received(line: line, files: io.arrived)
                     }
+                    return (received, io.arrived.count > Self.filesPerRead)
+                }
+                lines += received
+                // ADR 0015 D10
+                guard !overflowed else {
+                    Log.remote.error("closed a connection that sent files without a line")
+                    return (lines, true)
                 }
                 continue
             }
@@ -183,6 +217,7 @@ final class LineSocket: Sendable {
                 if count > 0 {
                     if let file = head.file { Darwin.close(file) }
                     head.file = nil
+                    head.started = true
                     head.bytes = head.bytes.dropFirst(count)
                     io.outboxBytes -= count
                     if head.bytes.isEmpty {
@@ -197,6 +232,8 @@ final class LineSocket: Sendable {
                 if io.writer == nil {
                     let writer = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
                     writer.setEventHandler { [self] in flush() }
+                    sources.enter()
+                    writer.setCancelHandler { [sources] in sources.leave() }
                     io.writer = writer
                     writer.activate()
                 }
@@ -209,9 +246,10 @@ final class LineSocket: Sendable {
         if failed { shut() }
     }
 
+    // ADR 0015 D11
     private func shut() {
-        let onClose = io.withLock { io -> (@Sendable () -> Void)? in
-            guard !io.closed else { return nil }
+        let (first, onClose) = io.withLock { io -> (Bool, (@Sendable () -> Void)?) in
+            guard !io.closed else { return (false, nil) }
             io.closed = true
             for file in io.arrived + io.outbox.compactMap(\.file) { Darwin.close(file) }
             io.arrived = []
@@ -219,14 +257,13 @@ final class LineSocket: Sendable {
             io.outboxBytes = 0
             io.writer?.cancel()
             io.writer = nil
-            if let reader = io.reader {
-                reader.cancel()
-            } else {
-                Darwin.close(fd)
-            }
+            io.reader?.cancel()
+            io.reader = nil
             defer { io.onClose = nil }
-            return io.onClose
+            return (true, io.onClose)
         }
+        guard first else { return }
+        sources.notify(queue: queue) { [fd] in Darwin.close(fd) }
         onClose?()
     }
 }

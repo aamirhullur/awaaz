@@ -6,7 +6,7 @@ When you change code that has a pointer, read the decision first. If the change 
 
 | Record | Area | Decisions |
 |---|---|---|
-| [0001](0001-take-pipeline.md) | Take pipeline | 67 |
+| [0001](0001-take-pipeline.md) | Take pipeline | 69 |
 | [0002](0002-recognition.md) | Recognition | 180 |
 | [0003](0003-audio.md) | Audio capture | 182 |
 | [0004](0004-hotkey.md) | Hotkey | 85 |
@@ -20,4 +20,4 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0012](0012-reliability.md) | Reliability | 64 |
 | [0013](0013-testing.md) | Testing | 318 |
 | [0014](0014-build.md) | Build and release | 102 |
-| [0015](0015-remote.md) | Outside API | 7 |
+| [0015](0015-remote.md) | Outside API | 13 |

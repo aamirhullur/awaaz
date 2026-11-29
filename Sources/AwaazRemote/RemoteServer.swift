@@ -202,7 +202,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     ) async -> Event {
         do {
             let transcript = try await hearing.transcribe(request, audio: audio) { update in
-                if request.live { socket.write(Wire.line(.update(update))) }
+                if request.live { socket.write(Wire.line(.update(update)), replacingUnsent: true) }
             }
             return .finished(transcript)
         } catch {

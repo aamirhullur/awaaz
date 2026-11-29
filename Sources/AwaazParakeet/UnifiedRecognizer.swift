@@ -69,6 +69,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         var shownWords: Set<Int> = []
         // ADR 0002 D47
         var headStart: (heard: Int, pass: Task<String?, Never>)?
+        var finishPass: Task<String?, Never>?
         var rolling: Rolling?
     }
 
@@ -384,6 +385,8 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             let wholeTake =
                 voice == .faint && !shownLive
                 ? nil : early?.pass ?? wholeTakePass(over: current.samples)
+            // ADR 0002 D180
+            session?.finishPass = wholeTake
             let manager = current.engine
             if voice == .faint, !shownLive {
                 Log.parakeet.notice(
@@ -469,6 +472,7 @@ public actor UnifiedRecognizer: SpeechRecognizing {
             current.work?.cancel()
             // ADR 0002 D180
             current.headStart?.pass.cancel()
+            current.finishPass?.cancel()
             current.continuation.finish()
             // ADR 0002 D81
             if finishing != current.id {

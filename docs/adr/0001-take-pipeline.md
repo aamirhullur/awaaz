@@ -407,3 +407,15 @@ The person holding the key must never get a failed take because of an outside re
 Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.feed)
 
 A cancel that reaches the recognizer after the line moves on lands on the take that started next and kills it. The cancel that a press starts during the finish is awaited before the request lets the line go.
+
+### D69. A remote request hears at most two hours of audio
+
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.longest)
+
+The recognizer keeps every sample of a take for its whole-take pass, and the buffers fed ahead of the live engine wait in its queue (D179 of ADR 0002), so a file costs the app about 128 KB of memory per second of audio while it is heard: about 920 MB for two hours, and gigabytes for a day-long file that a hotkey take never reaches. A file whose length says it is longer is answered `tooLong` before the recognizer starts, and one whose length was wrong stops with `tooLong` when the audio fed passes the limit.
+
+### D70. A remote request decodes its file as it feeds it
+
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.decode)
+
+The file is read and converted a tenth of a second at a time and each block fed at once, with a cancel check before each block, so the request never holds the decoded file and a press during the decode takes the recognizer back within one block, as D67 promises. Decoding the whole file first held it all in memory and kept a press waiting until the last block was read. A block that fails to read or convert cancels the recognizer and ends the request as unsupported audio; so does a file with frames that yields no samples, where the old sample collector returned an empty array and the request finished with no text.
