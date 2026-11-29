@@ -389,3 +389,33 @@ The same through the router: the abandoned finish's engine must still hear the c
 Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)
 
 The abandoned finish returns as soon as its cancel begins, while the engine still holds the session it is putting away. The next take waits for the cancel, not the finish: let through on the finish, its start met the open session and failed as Recognition failed.
+
+### D66. Takes and remote requests share one recognizer line
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RecognizerHolder)
+
+The recognizers allow one session at a time, so a request from another app (`awaaz transcribe`) joins the same recognizer line a take joins, and who holds the recognizer is read from the coordinator's own state: any take in `sessions` holds it, else a remote request in `remote`, else nobody. A remote request that arrives while anyone holds it is answered busy at once; it never queues behind a take.
+
+### D67. A press takes the recognizer back from a remote request
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RemoteUse.handingOver)
+
+The person holding the key must never get a failed take because of an outside request. A press cancels the remote request, which ends as cancelled, and the take goes ahead at once: its capture starts on the press and its recognizer start waits on the line for the request to put its session away, as it waits for an earlier take (D17 of ADR 0002). The coordinator logs how long that hand-over took. A press cancels the same task a client's cancel does, and on a 265 s file that cancel left the app idle 27 to 82 ms later (D179 of ADR 0002, 2026-11-29).
+
+### D68. A remote request releases the line only after its cancel ends
+
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.feed)
+
+A cancel that reaches the recognizer after the line moves on lands on the take that started next and kills it. The cancel that a press starts during the finish is awaited before the request lets the line go.
+
+### D69. A remote request hears at most two hours of audio
+
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.longest)
+
+The recognizer keeps every sample of a take for its whole-take pass, and the buffers fed ahead of the live engine wait in its queue (D179 of ADR 0002), so a file costs the app about 128 KB of memory per second of audio while it is heard: about 920 MB for two hours, and gigabytes for a day-long file that a hotkey take never reaches. A file whose length says it is longer is answered `tooLong` before the recognizer starts, and one whose length was wrong stops with `tooLong` when the audio fed passes the limit.
+
+### D70. A remote request decodes its file as it feeds it
+
+Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.decode)
+
+The file is read and converted a tenth of a second at a time and each block fed at once, with a cancel check before each block, so the request never holds the decoded file and a press during the decode takes the recognizer back within one block, as D67 promises. Decoding the whole file first held it all in memory and kept a press waiting until the last block was read. A block that fails to read or convert cancels the recognizer and ends the request as unsupported audio; so does a file with frames that yields no samples, where the old sample collector returned an empty array and the request finished with no text.

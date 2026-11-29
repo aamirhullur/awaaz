@@ -8,6 +8,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 - A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
 - Names on screen: as a take starts, Awaaz reads the names and uncommon words in the window you're dictating into and uses them to fix sound-alike words for that take only, such as cloud for Claude while a chat shows Claude, or groc for Grok. Nothing read is kept. Settings, Dictionary has a switch to turn it off.
+- Let other apps use awaaz, in Settings, General, off by default: scripts and agents on your Mac can have Awaaz transcribe an audio file with the bundled `awaaz` command, over a socket in its data folder that only you can open, with the models it already has loaded, for files up to two hours long. Nothing leaves the Mac, a request never pastes or saves a take, and pressing your dictation key always wins. See docs/remote.md.
 - Show Pill in Screenshots in the menu bar menu, so a screenshot or recording of a bug can show the pill. It stays on until you turn it off, across restarts.
 
 ### Changed

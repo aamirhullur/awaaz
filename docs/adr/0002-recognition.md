@@ -1073,3 +1073,15 @@ Where a window ending at `end` starts: `window` back, or further when the uncomm
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.liveFinish)
 
 The wait decides again only when something changes: a live update, the finish, a budget's sleep on the take's clock, or the take's end. Its first wake is queued before it starts, since the finish can end, or the words arrive, before the wait is set up; it once polled every 20 ms of real time while its budgets read the injected clock (#37).
+
+### D179. A buffer's work stops once its take is cancelled
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed)
+
+`feed` queues each buffer's work behind the last one's and returns before it runs, so a file fed at once (`FileFeed`) queues the whole file. A cancel cancels only the newest link, a task's cancel does not reach the tasks it awaits, and the put-away waits for the chain, so the whole queue ran before the line moved on: on a 265 s file a Control-C at 2 s ended the request 12.3 s later (2026-11-29). Each link checks that its take still owns the session before its work, so a cancel waits only for the window in flight: the same Control-C now ends the request in 13 to 62 ms and the app is idle again 27 to 82 ms after it. The link captures only the take's id: an earlier try that captured the session held a copy of its samples in every queued link, so each append copied them all, and the 265 s file grew the app to 27 GB.
+
+### D180. A cancel stops the whole-take pass at its next window
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel, UnifiedRecognizer.finish), `Tests/AwaazTests/FileFeedTests.swift` (FileFeedTests.aCancelDuringFinishStopsTheWholeTakePassTheFinishStarted, FileFeedTests.aFinishThatFailsStopsTheWholeTakePassItsTakeStarted)
+
+A cancelled take's head-start pass would hear the rest of its audio in the background, 4.4 s for a 265 s file, competing with the next take for the whole-take engine. The cancel cancels the head-start pass and the pass the finish starts itself when there was no head start (kept in the session as `finishPass`, since a local in the finish was out of the cancel's reach), and each pass checks before each 15 s window; a window already in the model cannot be stopped, about 210 ms on this Mac (4.4 s for the 21 windows of the 265 s file), and the pass logged its stop 6 to 34 ms after the cancel ended in the runs of 2026-11-29. The cancel does not wait for it, so the person's next take waits for that window only when its own pass reaches the engine. A take that ends normally never meets the cancel: its finish puts the session away before any later cancel could reach it. So the finish itself cancels both passes as it returns or throws: a pass whose text it used has already ended, and one it gave up on (past the time budget, or a finish that failed) would otherwise hear the rest of the take in the background.

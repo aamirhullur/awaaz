@@ -611,3 +611,9 @@ Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.bundle
 Where: `script/verify.py` (failures)
 
 Swift Testing prints a test's display name as written, so a name holding a newline puts its event across lines: `Test "two` on one and `lines" failed after` on the next. The log is cut into events at each line that starts a test or suite event, and a quoted name may run over the event's lines; it is named with its newline written as `\n`, so the FAIL line stays one line.
+
+### D102. The awaaz command ships in Contents/Helpers
+
+Where: `script/build.sh` (script/build.sh COMMAND)
+
+The `AwaazCommand` product is copied to `Contents/Helpers/awaaz`, stripped and signed with the hardened runtime as the relaunch helper is, under its own identifier (`<bundle id>.command`). It works out the socket from the bundle it sits in, so the copy inside Awaaz Dev.app talks only to Awaaz Dev. Contents/Helpers holds only `AwaazRelaunch` and `awaaz`, so the case-insensitive disk sees no clash; the app's own `Awaaz` binary is in Contents/MacOS.

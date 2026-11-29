@@ -593,3 +593,21 @@ General with the menu bar icon off: Show in Dock is held on and says why.
 Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.lastTake)
 
 The menu bar menu sends an item's action after it ends tracking, and the menu never takes the keyboard focus from the app in front, so Undo Last Take reads the field the text went to with no wait. Measured 2026-11-22 with a MenuBarExtra prototype over TextEdit, three runs: NSMenu.didEndTrackingNotification came 1 to 11 ms before the action, and at the action the system-wide focused element was TextEdit's text area. The item used to wait a fixed 150 ms first (#30).
+
+### D99. Other apps are kept out until the person lets them in
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.answersOtherApps)
+
+Letting other programs ask Awaaz to hear files is off by default, and settings stored before it existed decode as off. With it off there is no socket at all, so a program finds nothing to connect to and `awaaz` says the app is not reachable. Any program the person runs can then use the loaded models; that is the person's choice to make, in General.
+
+### D100. The door to other apps opens off the main actor, one change at a time
+
+Where: `Sources/Awaaz/App/RemoteDoor.swift` (RemoteDoor)
+
+Starting the server makes the data folder, takes the lock file and binds the socket, all system calls that may block, so each change runs on the concurrent pool. Changes chain on one task, so turning the setting on and off quickly ends in the state last chosen. The data folder is prepared as the store prepares it, owner-only (`StoreOpener.prepareFolder`), so the server's own folder check passes on a first launch before the store has opened. The door never touches the scratch folder inside it: at launch the store removes and remakes that folder while the door opens, and when the door also made it and then set its mode, a remove that landed between the two made the mode change throw, and the server never started while the switch showed on.
+
+### D101. A remote request hears only the file its caller opened
+
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.start), `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.hear)
+
+The app never opens a path for a caller. If it did, a program could get a transcript of a file it cannot read itself, with Awaaz's rights, and a file in Documents or Desktop would make macOS ask the person about Awaaz for a request they did not make. So the caller opens the file and sends the open descriptor with the transcribe line (SCM_RIGHTS); a transcribe line without exactly one descriptor is refused as `noFile`, and every descriptor the server receives is closed on every path: after the request ends however it ends, with a busy answer, with a refused or unreadable line, with any other request, and when the client goes with a line unfinished. The app reads the audio straight through the descriptor by opening `/dev/fd/<n>`, which on macOS duplicates the descriptor rather than opening the file again, so no path, permission or privacy check of Awaaz's own is involved; tried 2026-11-29 with aiff and m4a, both read whole. That shares the caller's file offset, so the app seeks to the start first. Only a regular file is heard: a pipe, socket or device could leave the read waiting forever, so it is unsupported audio. No scratch copy is made.

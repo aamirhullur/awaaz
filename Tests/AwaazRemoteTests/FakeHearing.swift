@@ -1,0 +1,73 @@
+import AwaazRemote
+import Darwin
+import Foundation
+
+final class FakeHearing: RemoteHearing {
+    enum Step: Sendable {
+        case update(TranscriptUpdate)
+        case finish(Transcript)
+        case fail(TranscribeFailure)
+    }
+
+    enum Ending: Sendable, Equatable {
+        case finished
+        case failed(TranscribeFailure)
+    }
+
+    struct Call: Sendable {
+        let request: TranscribeRequest
+        let audio: Int32
+        let content: [UInt8]
+        let steps: AsyncStream<Step>.Continuation
+        let ending: AsyncStream<Ending>
+    }
+
+    let calls: AsyncStream<Call>
+    private let sink: AsyncStream<Call>.Continuation
+    let report: RemoteStatus
+
+    init(
+        report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false)
+    ) {
+        (calls, sink) = AsyncStream.makeStream(of: Call.self)
+        self.report = report
+    }
+
+    func status() async -> RemoteStatus { report }
+
+    func transcribe(
+        _ request: TranscribeRequest, audio: Int32,
+        updates: @escaping @Sendable (TranscriptUpdate) -> Void
+    ) async throws(TranscribeFailure) -> Transcript {
+        var content = [UInt8](repeating: 0, count: 64)
+        let count = content.withUnsafeMutableBytes { pread(audio, $0.baseAddress, $0.count, 0) }
+        content = Array(content.prefix(max(count, 0)))
+        let (steps, stepSink) = AsyncStream.makeStream(of: Step.self)
+        let (ending, endingSink) = AsyncStream.makeStream(of: Ending.self)
+        defer { endingSink.finish() }
+        sink.yield(
+            Call(
+                request: request, audio: audio, content: content, steps: stepSink, ending: ending))
+        for await step in steps {
+            switch step {
+            case .update(let update):
+                updates(update)
+            case .finish(let transcript):
+                endingSink.yield(.finished)
+                return transcript
+            case .fail(let failure):
+                endingSink.yield(.failed(failure))
+                throw failure
+            }
+        }
+        endingSink.yield(.failed(.cancelled))
+        throw .cancelled
+    }
+}
+
+extension AsyncStream {
+    func first() async -> Element? {
+        for await element in self { return element }
+        return nil
+    }
+}

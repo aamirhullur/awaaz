@@ -30,6 +30,17 @@ extension OffscreenUI {
             }
         }
 
+        @Test func theOtherAppsToggleTurnsTheSettingOn() async throws {
+            try await UIWorld.run { world in
+                #expect(!world.appState.settings.answersOtherApps)
+                let section = world.environment(SettingsGeneralSection())
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.general.answersOtherApps")
+                    .find(ViewType.Toggle.self).tap()
+                #expect(world.appState.settings.answersOtherApps)
+            }
+        }
+
         @Test func allTakesOnTodayOpensTakes() async throws {
             try await UIWorld.run { world in
                 let page = world.environment(TodayPage())

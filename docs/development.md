@@ -14,6 +14,8 @@
 | `AwaazContext` | the app in front, its window, the selection and field text |
 | `AwaazStore` | the encrypted history: SQLCipher, sealed audio, the key, export |
 | `AwaazWriting` | the shaper (spoken commands, replacements, snippets), the dictionary matcher, learning from fixes |
+| `AwaazRemote` | the outside API: JSON lines over a Unix domain socket in the data folder, with the audio file passed as an open descriptor; its server and client ([remote.md](remote.md)) |
+| `AwaazCommand` | the `awaaz` command in `Contents/Helpers`, which opens the file and speaks to the running app through `AwaazRemote` |
 | `AwaazRelaunch` | the helper that reopens the app after a crash and says so |
 
 Tests sit in `Tests/<Target>Tests`, with shared doubles in `Tests/AwaazTestSupport`. Swift 6 language mode, macOS 27 and Apple Silicon only (`Package.swift`). The package needs swift-tools-version 6.2 at least; the build uses the toolchain of Xcode 27.
