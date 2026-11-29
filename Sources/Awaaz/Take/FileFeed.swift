@@ -116,9 +116,7 @@ nonisolated enum FileFeed {
             let channel = pcm.floatChannelData?[0]
         else { return nil }
         pcm.frameLength = AVAudioFrameCount(slice.count)
-        slice.withUnsafeBufferPointer {
-            channel.update(from: $0.baseAddress!, count: slice.count)
-        }
+        for (offset, sample) in slice.enumerated() { channel[offset] = sample }
         let time = AVAudioTime(
             sampleTime: AVAudioFramePosition(start), atRate: SpeechAudio.sampleRate)
         return CapturedBuffer(buffer: pcm, time: time, level: AudioLevel(measuring: pcm))
