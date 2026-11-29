@@ -146,7 +146,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         guard case .text(let bytes) = received.line,
             case .success(let request) = Wire.request(from: bytes)
         else {
-            received.files.forEach { _ = close($0) }
+            Self.closeAll(received.files)
             let rejection: Rejection =
                 switch received.line {
                 case .tooLong: .lineTooLong
@@ -156,10 +156,10 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
         switch request {
         case .status:
-            received.files.forEach { _ = close($0) }
+            Self.closeAll(received.files)
             Task { [hearing] in socket.write(Wire.line(.status(await hearing.status()))) }
         case .cancel:
-            received.files.forEach { _ = close($0) }
+            Self.closeAll(received.files)
             state.withLock { $0.peers[id]?.task?.cancel() }
         case .transcribe(let transcribe):
             start(transcribe, files: received.files, from: id, on: socket)
@@ -171,7 +171,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     ) {
         // ADR 0010 D101
         guard files.count == 1, let audio = files.first else {
-            files.forEach { _ = close($0) }
+            Self.closeAll(files)
             return socket.write(Wire.line(.rejected(.noFile)))
         }
         let claimed = state.withLock { state in
@@ -208,6 +208,10 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         } catch {
             return .failed(error)
         }
+    }
+
+    private static func closeAll(_ files: [Int32]) {
+        for file in files { Darwin.close(file) }
     }
 
     private func drop(_ id: Int) {
