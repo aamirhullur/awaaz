@@ -81,8 +81,7 @@ extension SocketTests {
             defer { close(null) }
             #expect(LineSocket.send(line[...], file: null, on: fd) == line.count)
             let call = try #require(await rig.nextCall())
-            let big = TranscriptUpdate(
-                committed: String(repeating: "word ", count: 1000), tentative: "")
+            let big = TranscriptUpdate(text: String(repeating: "word ", count: 1000))
             for _ in 0..<200 { call.steps.yield(.update(big)) }
             #expect(await call.ending.first() == .failed(.cancelled))
         }
@@ -92,7 +91,7 @@ extension SocketTests {
             let connection = Connection(try RemoteClient(path: rig.path, eventLimit: 4))
             connection.transcribe(TranscribeRequest(live: true))
             let call = try #require(await rig.nextCall())
-            let update = TranscriptUpdate(committed: "Hello", tentative: "")
+            let update = TranscriptUpdate(text: "Hello")
             for _ in 0..<50 { call.steps.yield(.update(update)) }
             #expect(await call.ending.first() == .failed(.cancelled))
             for _ in 0..<4 { #expect(try await connection.next() == .update(update)) }

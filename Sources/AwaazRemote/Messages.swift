@@ -60,17 +60,14 @@ public enum ModelState: String, Sendable, Codable {
     case missing
 }
 
-/// Text heard so far: committed text stays, tentative text may still change.
+/// The text heard so far; a later update may change any of it.
 public struct TranscriptUpdate: Sendable, Equatable, Codable {
-    /// Text that will not change.
-    public let committed: String
-    /// Text after the committed text that may still change.
-    public let tentative: String
+    /// Everything heard so far, replacing the text of the update before it.
+    public let text: String
 
     /// Makes an update.
-    public init(committed: String, tentative: String) {
-        self.committed = committed
-        self.tentative = tentative
+    public init(text: String) {
+        self.text = text
     }
 }
 

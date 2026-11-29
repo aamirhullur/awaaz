@@ -95,13 +95,13 @@ extension SocketTests {
                 "--json",
             ])
             let call = try #require(await rig.nextCall())
-            call.steps.yield(.update(TranscriptUpdate(committed: "Hello", tentative: " wor")))
+            call.steps.yield(.update(TranscriptUpdate(text: "Hello wor")))
             call.steps.yield(.finish(heard))
             let run = try #require(await command.run())
             #expect(run.status == 0)
             #expect(
                 run.output.split(separator: "\n") == [
-                    #"{"committed":"Hello","tentative":" wor","type":"update","v":1}"#,
+                    #"{"text":"Hello wor","type":"update","v":1}"#,
                     #"{"engine":"parakeet","heard":2,"text":"Hello world.","type":"finished","v":1}"#,
                 ])
         }

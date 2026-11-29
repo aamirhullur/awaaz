@@ -30,11 +30,11 @@ $ say -o hello.aiff "Testing one two three"
 $ awaaz transcribe hello.aiff
 Testing 123
 $ awaaz transcribe hello.aiff --live --json
-{"committed":"Testing 123","tentative":"","type":"update","v":1}
+{"text":"Testing 123","type":"update","v":1}
 {"engine":"parakeet","heard":1.497625,"text":"Testing 123","type":"finished","v":1}
 ```
 
-The models stay loaded in the app, so a short file comes back in about 0.2 s, where `Awaaz.app/Contents/MacOS/Awaaz --transcribe <file>` starts a second process that loads them first and takes about 0.9 s.
+The models stay loaded in the app, so a short file comes back in 0.1 to 0.2 s, where `Awaaz.app/Contents/MacOS/Awaaz --transcribe <file>` starts a second process that loads them first and takes about 0.9 s.
 
 `--socket <path>` before or after the command connects to another socket, for a copy of `awaaz` outside the app.
 
@@ -53,7 +53,7 @@ A request never pastes, never reads the app in front and never saves a take. If 
 | 6 | the models are still preparing: for a few seconds after Awaaz starts, or while it downloads them; try again shortly |
 | 130 | cancelled |
 
-Each failure also prints one plain line on stderr. When the command cannot open the file it names the file and says why, for example `awaaz could not open /tmp/memo.m4a: it does not exist.`, and Awaaz is never asked. Failures before Awaaz is reached for any other reason (exit codes 2 and 3) print only that line, even with `--json`.
+Each failure also prints one plain line on stderr; a usage error (exit code 2) prints the usage instead. When the command cannot open the file it names the file and says why, for example `awaaz could not open /tmp/memo.m4a: it does not exist.`, and Awaaz is never asked. Failures before Awaaz is reached for any other reason (exit codes 2 and 3) print only that line, even with `--json`.
 
 ## The protocol
 
@@ -77,7 +77,7 @@ with open(sys.argv[1], "rb") as audio, socket.socket(socket.AF_UNIX) as conn:
     socket.send_fds(conn, [line.encode()], [audio.fileno()])
     for event in map(json.loads, conn.makefile()):
         if event["type"] == "update":
-            print("...", event["committed"] + event["tentative"], file=sys.stderr)
+            print("...", event["text"], file=sys.stderr)
         elif event["type"] == "finished":
             print(event["text"])
             break
@@ -93,23 +93,23 @@ Requests:
 {"v":1,"type":"cancel"}
 ```
 
-A transcribe line carries no path: the audio file goes with it as exactly one open file descriptor in the same `sendmsg` (SCM_RIGHTS), and a line without one is refused as `noFile`. Awaaz reads only through that descriptor and closes it when the request ends. It hears only a regular file: a pipe, socket or other kind of file is answered `unsupportedAudio`. A transcribe line with more than one descriptor is refused as `noFile` and every descriptor it carried is closed; descriptors sent with a status or cancel line are closed unused. `shaped` defaults to true, `live` to false, and `locale` to the app's own. `cancel` stops the request on this connection; closing the connection does too. Either way the hearing stops at the audio in flight, not the end of the file, and the request ends `cancelled`; Awaaz is free again within about a tenth of a second (82 ms at most on a 265 s file, for a cancel and for a killed client alike). One connection runs one request at a time.
+A transcribe line carries no path: the audio file goes with it as exactly one open file descriptor in the same `sendmsg` (SCM_RIGHTS), and a line without one is refused as `noFile`. Awaaz reads only through that descriptor and closes it when the request ends. It hears only a regular file: a pipe, socket or other kind of file is answered `unsupportedAudio`. A transcribe line with more than one descriptor is refused as `noFile` and every descriptor it carried is closed; descriptors sent with a status or cancel line are closed unused. `shaped` defaults to true, `live` to false, and `locale` to the app's own. `cancel` stops the request on this connection; closing the connection does too. Either way the hearing stops at the audio in flight, not the end of the file, and the request ends `cancelled`; Awaaz is free again within about a tenth of a second (82 ms at most on a 265 s file, for a cancel and for a killed client alike). A `cancel` with nothing running gets no answer. One connection runs one request at a time.
 
 Events:
 
 ```json
 {"app":"0.1.0","english":"ready","take":false,"type":"status","v":1}
-{"committed":"Testing 1, 2","tentative":"","type":"update","v":1}
+{"text":"Testing 1, 2","type":"update","v":1}
 {"engine":"parakeet","heard":1.497625,"text":"Testing 123","type":"finished","v":1}
 {"reason":"busy","type":"failed","v":1}
 {"reason":"unreadableLine","type":"rejected","v":1}
 ```
 
 - `status` answers a status request: `english` is `ready`, `preparing` or `missing`, and `take` is true while a take or a request holds the recognizer.
-- `update` comes only when `live` was true, zero or more times before the end: `committed` text stays, `tentative` text may still change.
+- `update` comes only when `live` was true, zero or more times before the end: `text` is everything heard so far and replaces the update before it. A later update may change any of it, so show the newest and never append.
 - `finished` ends a transcribe with the text, the seconds of audio heard and the engine (`parakeet` or `apple`).
 - `failed` ends a transcribe without text. `reason` is `busy`, `modelsPreparing`, `fileUnreadable`, `unsupportedAudio`, `unsupportedLocale` (no speech model on this Mac for the locale asked for), `off`, `cancelled` or `internal`. A newer app may add reasons without a new `v`: read one you do not know as `internal`, as `awaaz` does.
-- `rejected` answers a line that is not a request: `unreadableLine`, `lineTooLong`, `noFile` for a transcribe sent without its file, or `newerProtocol` when `v` is higher than the app knows.
+- `rejected` answers a line that is not a request: `unreadableLine` (also for a `type` the app does not know), `lineTooLong`, `noFile` for a transcribe sent without its file, or `newerProtocol` when `v` is higher than the app knows.
 
 Awaaz admits only processes run by your user, and closes a connection that stops reading its events.
 

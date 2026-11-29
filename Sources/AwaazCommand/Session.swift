@@ -61,7 +61,7 @@ struct Session {
                 case .update(let update):
                     guard !invocation.json, terminal else { continue }
                     write(
-                        Array("\r\u{1B}[2K\(update.committed)\(update.tentative)".utf8),
+                        Array("\r\u{1B}[2K\(update.text)".utf8),
                         to: .standardOutput)
                     redrawn = true
                 case .finished(let transcript):

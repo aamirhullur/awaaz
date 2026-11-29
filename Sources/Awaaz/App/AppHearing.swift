@@ -51,8 +51,7 @@ nonisolated struct AppHearing: RemoteHearing {
             audio: audio, locale: locale, shaped: request.shaped
         ) { update in
             updates(
-                AwaazRemote.TranscriptUpdate(
-                    committed: update.committed, tentative: update.volatile))
+                AwaazRemote.TranscriptUpdate(text: update.text))
         }
         return heard.map { Transcript(text: $0.text, heard: $0.duration, engine: engine) }
     }
