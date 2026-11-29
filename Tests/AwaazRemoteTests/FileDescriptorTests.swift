@@ -1,5 +1,6 @@
 import AwaazRemote
 import Darwin
+import Dispatch
 import Foundation
 import Testing
 
@@ -104,6 +105,38 @@ extension SocketTests {
             #expect(try await second.next() == .failed(.busy))
             #expect(await closedEverywhere(ends.read))
             call.steps.yield(.finish(heard))
+        }
+
+        @Test(.timeLimit(.minutes(1)))
+        func filesThatPileUpWithoutALineCloseTheConnection() async throws {
+            let rig = try Rig()
+            let connection = try rig.connect()
+            var reads: [Int32] = []
+            for _ in 0...LineSocket.filesPerRead {
+                let ends = try pipe()
+                connection.client.send(line: Array("x".utf8), file: ends.write)
+                close(ends.write)
+                reads.append(ends.read)
+            }
+            #expect(try await connection.next() == nil)
+            for read in reads { #expect(await closedEverywhere(read)) }
+        }
+
+        @Test func aFileWrittenToAClosedSocketIsClosed() throws {
+            var pair: [Int32] = [0, 0]
+            try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+            defer { close(pair[1]) }
+            let queue = DispatchQueue(label: "awaaz.remote.test")
+            let socket = LineSocket(fd: pair[0], queue: queue)
+            socket.close()
+            let ends = try pipe()
+            defer { close(ends.read) }
+            socket.write(Wire.line(.status), file: ends.write)
+            close(ends.write)
+            queue.sync {}
+            Posix.nonBlocking(ends.read)
+            var byte: UInt8 = 0
+            #expect(Darwin.read(ends.read, &byte, 1) == 0)
         }
 
         @Test func aFileWhoseLineNeverEndsIsClosedWhenTheClientGoes() async throws {

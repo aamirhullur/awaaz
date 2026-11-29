@@ -604,7 +604,7 @@ Letting other programs ask Awaaz to hear files is off by default, and settings s
 
 Where: `Sources/Awaaz/App/RemoteDoor.swift` (RemoteDoor)
 
-Starting the server makes the data folder, takes the lock file and binds the socket, all system calls that may block, so each change runs on the concurrent pool. Changes chain on one task, so turning the setting on and off quickly ends in the state last chosen. The folder is prepared as the store prepares it, owner-only, so the server's own folder check passes on a first launch before the store has opened.
+Starting the server makes the data folder, takes the lock file and binds the socket, all system calls that may block, so each change runs on the concurrent pool. Changes chain on one task, so turning the setting on and off quickly ends in the state last chosen. The data folder is prepared as the store prepares it, owner-only (`StoreOpener.prepareFolder`), so the server's own folder check passes on a first launch before the store has opened. The door never touches the scratch folder inside it: at launch the store removes and remakes that folder while the door opens, and when the door also made it and then set its mode, a remove that landed between the two made the mode change throw, and the server never started while the switch showed on.
 
 ### D101. A remote request hears only the file its caller opened
 

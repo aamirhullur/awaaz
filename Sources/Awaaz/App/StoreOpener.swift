@@ -81,12 +81,8 @@ nonisolated enum StoreOpener {
 
     // ADR 0007 D11
     static func prepare(_ directory: URL, emptyingScratch: Bool) throws -> Int {
+        try prepareFolder(directory)
         let files = FileManager.default
-        try files.createDirectory(
-            at: directory, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try files.setAttributes(
-            [.posixPermissions: 0o700], ofItemAtPath: directory.path(percentEncoded: false))
         let scratch = scratchDirectory(in: directory)
         let scratchPath = scratch.path(percentEncoded: false)
         var removed = 0
@@ -99,6 +95,15 @@ nonisolated enum StoreOpener {
             attributes: [.posixPermissions: 0o700])
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scratchPath)
         return removed
+    }
+
+    static func prepareFolder(_ directory: URL) throws {
+        let files = FileManager.default
+        try files.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try files.setAttributes(
+            [.posixPermissions: 0o700], ofItemAtPath: directory.path(percentEncoded: false))
     }
 
     // ADR 0007 D12

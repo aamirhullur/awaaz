@@ -71,19 +71,67 @@ extension SocketTests {
             #expect(throws: RemoteError.unsafeFolder(missing)) { try server(in: missing).start() }
         }
 
-        @Test func aClientThatStopsReadingIsClosedAndItsRequestCancelled() async throws {
-            let rig = try Rig(outboxLimit: 16 * 1024)
+        func rawConnection(to rig: Rig, live: Bool) throws -> Int32 {
             let fd = try Posix.streamSocket()
-            defer { close(fd) }
             try Posix.connect(fd, to: rig.path)
-            let line = Wire.line(.transcribe(TranscribeRequest(live: true)))
+            let line = Wire.line(.transcribe(TranscribeRequest(live: live)))
             let null = open("/dev/null", O_RDONLY)
             defer { close(null) }
             #expect(LineSocket.send(line[...], file: null, on: fd) == line.count)
+            return fd
+        }
+
+        static func events(from fd: Int32) -> [Event] {
+            var buffer = LineBuffer(limit: LineSocket.eventLineLimit)
+            var events: [Event] = []
+            var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                let count = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+                guard count > 0 else { return events }
+                for case .text(let line) in buffer.append(chunk[..<count]) {
+                    guard case .success(let event) = Wire.event(from: line) else { return events }
+                    events.append(event)
+                    if case .finished = event { return events }
+                }
+            }
+        }
+
+        @Test func aClientThatStopsReadingIsClosedAndItsRequestCancelled() async throws {
+            let rig = try Rig(outboxLimit: 16 * 1024)
+            let fd = try rawConnection(to: rig, live: false)
+            defer { close(fd) }
             let call = try #require(await rig.nextCall())
-            let big = TranscriptUpdate(text: String(repeating: "word ", count: 1000))
-            for _ in 0..<200 { call.steps.yield(.update(big)) }
+            let flood = [UInt8](repeating: UInt8(ascii: "\n"), count: 64 * 1024)
+            _ = flood.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
             #expect(await call.ending.first() == .failed(.cancelled))
+        }
+
+        @Test func aSlowLiveReaderGetsTheNewestUpdateAndTheEnd() async throws {
+            let rig = try Rig(outboxLimit: 16 * 1024)
+            let fd = try rawConnection(to: rig, live: true)
+            defer { close(fd) }
+            let call = try #require(await rig.nextCall())
+            let texts = (0..<200).map { String(repeating: "word ", count: 1000) + "\($0)" }
+            for text in texts { call.steps.yield(.update(TranscriptUpdate(text: text))) }
+            let transcript = Transcript(text: texts[199], heard: .seconds(1), engine: .parakeet)
+            call.steps.yield(.finish(transcript))
+            #expect(await call.ending.first() == .finished)
+            let events = await Task.detached { Self.events(from: fd) }.value
+            #expect(events.last == .finished(transcript))
+            #expect(events.dropLast().last == .update(TranscriptUpdate(text: texts[199])))
+            #expect(events.count < 100)
+        }
+
+        @Test func aTranscriptLongerThanARequestLineReachesTheClient() async throws {
+            let rig = try Rig()
+            let connection = try rig.connect()
+            connection.transcribe()
+            let call = try #require(await rig.nextCall())
+            let long = Transcript(
+                text: String(repeating: "word ", count: 30_000), heard: .seconds(9_000),
+                engine: .parakeet)
+            call.steps.yield(.finish(long))
+            #expect(try await connection.next() == .finished(long))
         }
 
         @Test func aClientThatStopsTakingEventsIsClosedAndThrows() async throws {

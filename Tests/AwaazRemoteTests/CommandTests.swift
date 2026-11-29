@@ -1,8 +1,10 @@
 import AwaazRemote
+import Darwin
 import Foundation
 import Testing
 
 @testable import AwaazCommand
+@testable import AwaazRemote
 
 extension SocketTests {
     @Suite struct CommandTests {
@@ -192,6 +194,56 @@ extension SocketTests {
             let run = try #require(await command.run())
             #expect(run.status == Outcome.cancelled.rawValue)
             #expect(run.errors == "Cancelled.\n")
+        }
+
+        @Test func aRequestATakeCutOffSaysToTryAgainNotCancelled() async throws {
+            let rig = try Rig()
+            let file = try audio()
+            let command = try Command([
+                "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
+            ])
+            let call = try #require(await rig.nextCall())
+            call.steps.yield(.fail(.cancelled))
+            let run = try #require(await command.run())
+            #expect(run.status == Outcome.busy.rawValue)
+            #expect(run.errors == Outcome.takenBack + "\n")
+        }
+
+        @Test func anAppNewerThanTheCommandSaysToUseTheAppsCommand() async throws {
+            let folder = try Rig.makeFolder()
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let path = folder + "/" + SocketPlace.fileName
+            let listener = try Posix.streamSocket()
+            defer { close(listener) }
+            try Posix.bind(listener, to: path)
+            try #require(Darwin.listen(listener, 1) == 0)
+            let app = Task.detached {
+                let fd = accept(listener, nil, nil)
+                let line = Array(
+                    #"{"v":2,"type":"status","app":"9.9","english":"ready","take":false}"#.utf8)
+                _ = (line + [10]).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                var byte: UInt8 = 0
+                while read(fd, &byte, 1) > 0 {}
+                close(fd)
+            }
+            let run = try #require(await Command(["--socket", path, "status"]).run())
+            await app.value
+            #expect(run.status == Outcome.failed.rawValue)
+            #expect(
+                run.errors
+                    == "This awaaz command is older than the running app; use the awaaz inside Awaaz.app.\n"
+            )
+        }
+
+        @Test func aLiveLineStaysOnOneRow() {
+            #expect(LiveLine.fitting("Hello there", columns: 80) == "Hello there")
+            #expect(LiveLine.fitting("one\ntwo\u{1B}[2J", columns: 80) == "one two [2J")
+            let long = String(repeating: "word ", count: 100) + "end"
+            let fitted = LiveLine.fitting(long, columns: 40)
+            #expect(fitted.count == 39)
+            #expect(fitted.hasPrefix("...") && fitted.hasSuffix("word end"))
+            let wide = LiveLine.fitting(String(repeating: "\u{4F60}", count: 100), columns: 21)
+            #expect(wide == "..." + String(repeating: "\u{4F60}", count: 8))
         }
 
         @Test(arguments: [

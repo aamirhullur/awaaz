@@ -34,7 +34,7 @@ The app starts other processes (the relaunch helper among them). A child that in
 
 Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.outboxLimit)
 
-A client that stops reading would make the server keep every event it could not send. Past 1 MiB waiting, the server closes the connection, which cancels its request. The client's own event stream holds at most 1024 events a caller has not taken; past that it closes the connection and ends with tooManyEvents, rather than drop events silently.
+A client that stops reading would make the server keep every event it could not send. Past 1 MiB waiting, the server closes the connection, which cancels its request. A live update does not count against a slow client: it replaces an update still waiting unsent (D9). The client's own event stream holds at most 1024 events a caller has not taken; past that it closes the connection and ends with tooManyEvents, rather than drop events silently.
 
 ### D6. Connect stays a blocking call
 
@@ -48,3 +48,38 @@ Where: `Sources/AwaazRemote/Wire.swift` (Wire.Coded.init)
 
 A newer app may end a request with a reason this client has never heard of, as `unsupportedLocale` was added after the first version 1 clients. Decoding it strictly would make the whole event unreadable, and the client would report that it and Awaaz do not understand each other. A reason it does not know reads as `internal`, so an older client still ends the request as a plain failure, exit code 1, with the line every client knows. A new reason so never needs a new protocol version.
 
+### D8. Each side bounds the lines it reads by what the other may send
+
+Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.requestLineLimit, LineSocket.eventLineLimit)
+
+The server reads lines from any program the user runs, and a request is a few dozen bytes, so it refuses a line over 64 KB rather than hold what a peer sends without a newline. The client reads lines from the app it chose, and an event carries the whole transcript in one line: with the old 64 KB limit on both sides a file of about 11,000 words made the finished line too long, and the client lost a transcript the app had heard. The client's limit is 16 MiB, over 100 times the longest transcript two hours of audio can make (D69 of ADR 0001), so it only stops a peer that never ends a line.
+
+### D9. The newest live update replaces one not yet sent
+
+Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.write)
+
+Each update carries all the text so far and replaces the one before it, so an update still waiting unsent is worthless once a newer one comes. Queuing them all grew what a slow reader made the server hold with the square of the text's length, and a long live request into a reader that kept up only now and then passed the 1 MiB limit and was dropped. An update replaces the last item in the outbox only when that item is an update none of whose bytes has gone out yet, so the line on the wire is never cut, and the `finished` after the updates is never replaced.
+
+### D10. Descriptors without a line close the connection past four
+
+Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.drain)
+
+A descriptor that arrives is kept for the line it came with, and a line that has not ended yet keeps collecting them. A client that sent descriptors and never a newline could make the app hold every one of them and run it out of descriptors. More than four waiting for one line is never a request (a transcribe carries exactly one), so the connection is closed and every one of them with it.
+
+### D11. A connection's descriptor closes after all its sources have cancelled
+
+Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.shut)
+
+Dispatch requires every source on a descriptor to finish cancelling before the descriptor is closed; closing it sooner lets its number be reused while a source still watches it. A connection has a read source and, while its outbox waits, a write source, each cancelled in its own time, and the read source's cancel handler used to close the descriptor while the write source could still be live. Each source enters a group when it is made and leaves it from its cancel handler, and the descriptor closes when the group empties.
+
+### D12. A live line never wraps
+
+Where: `Sources/AwaazCommand/LiveLine.swift` (LiveLine.fitting)
+
+`--live` redraws the text in place with a carriage return and a clear of the line, which reaches only the row the cursor is on; once the text wrapped past one row, every redraw left the rows above it, and the screen filled with copies. The live line so shows only the end of the text that fits in one row less a column, behind `...`, with newlines and control characters as spaces. Any character outside ASCII counts as two columns, so a wide one can never push the line onto a second row; the finished text prints whole.
+
+### D13. A request a take cut off exits as busy, not as Control-C
+
+Where: `Sources/AwaazCommand/Session.swift` (Session.run)
+
+The wire ends both a client's own cancel and a press that took the recognizer back (D67 of ADR 0001) as `failed` with reason `cancelled`, but the command knows whether it sent a cancel. A cancel it did not send can only be the app's, so it exits 5, busy, and says to try again when the take ends; a script retries it as it retries a busy answer, and only Control-C exits 130.

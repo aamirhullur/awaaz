@@ -68,9 +68,9 @@ Opens or creates the store: keychain custody when the profile is embedded, falli
 
 ### D11. Store folder tightened to owner only
 
-Where: `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.prepare)
+Where: `Sources/Awaaz/App/StoreOpener.swift` (StoreOpener.prepare, StoreOpener.prepareFolder)
 
-Creates the store directory and its scratch folder, owner only, tightening a store directory an older build made, and empties the scratch folder first when asked. Returns how many leftovers it removed.
+Creates the store directory and its scratch folder, owner only, tightening a store directory an older build made, and empties the scratch folder first when asked. Returns how many leftovers it removed. `prepareFolder` makes and tightens only the store directory, for the door to other apps, which opens while the store is opening (ADR 0010 D100).
 
 ### D12. Sweep legacy temp recordings
 
