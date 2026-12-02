@@ -16,6 +16,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size.
 - A take waiting for a click now shows the time left as a small ring where the clipboard icon was, instead of a bar along the bottom, and esc is shown inside the Done button, which now fades with the card and arrives with the caption.
 - The English model is one 601 MB file instead of 1.1 GB: its whole-take pass and its live words share one set of weights, and on 3,947 real takes it heard exactly what the two files did.
+- The pill widens a little ahead of growing taller as it becomes the card, and its words fade in once there is room for them. When the card flies to where the text went or goes back to the pill, the words fade first and the card follows, and the finished check leaves a little sooner. With Reduce Motion on, it still only fades.
 
 ### Fixed
 

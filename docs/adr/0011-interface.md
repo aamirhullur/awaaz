@@ -1424,9 +1424,9 @@ What the panel draws: the last phase that was not idle, so a leaving panel keeps
 
 ### D237. Dispatch progress runs from 0 to 1
 
-Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.dispatchProgress)
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.dispatch)
 
-How far the dispatch has gone, 0 to 1; the view scales toward the target on it.
+How far the dispatch has gone, 0 to 1, with the card's and the words' opacity (D358); the view scales toward the target on it.
 
 ### D238. Dispatch target uses AppKit screen coordinates
 
@@ -2135,3 +2135,39 @@ The playhead and the time read the player's position when they are drawn, inside
 Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.isPointerOnCard); `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.trackCard)
 
 A notice waits while the pointer is on the card, so it can be read and its button reached, and runs on for what is left of its hold once the pointer goes. The panel tells the model through a tracking area over the card, active even though the panel is never key, set again as the card changes size, with the pointer read once each time it is set, since a tracking area sends no enter for a pointer already inside it. The hold is one sleep for what is left, so nothing runs while the pointer is away; the hold used to wake every 100 ms to ask where the pointer was (issue #34).
+
+### D357. Pill widens before it grows taller
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.Growth, Brand.Motion.panelOpen, Brand.Motion.panelClose), `Sources/Awaaz/Preview/PreviewView.swift` (PanelLength), `Sources/Awaaz/Preview/PreviewRoot.swift` (Transaction.panelGrowth)
+
+When the pill becomes the card its width moves on a 0.23 s spring and its height on panelGrow (0.28 s); back to the pill, the width moves on 0.20 s and the height on panelHide (0.24 s). All are critically damped, so the shape leads with its width and never overshoots: measured offscreen 107 ms in, the width was 77% of the way and the height 68%. Each side is its own animatable frame, PanelLength, which takes its animation from a transaction value set only when the pill and card swap, so a height change as lines are added keeps panelGrow (D68). A scoped transaction around a plain frame did not change how the clipped surface moved, even forced to a 1 s linear curve, so each side interpolates its own length. The corner radius stays fixed (D90). Under Reduce Motion both sides take Reduced.panelGrow.
+
+### D358. Words leave before the card flies
+
+Where: `Sources/Awaaz/Preview/DispatchFrame.swift` (DispatchFrame.at), `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.contentOut, Brand.Timing.dispatchLead)
+
+When the card flies to the insertion point (D76), its words and check fade first, on a critically damped 0.09 s spring, and the card waits 70 ms, by when they are under 5%, before it shrinks and fades over Timing.dispatch; by the time the card is 5% smaller they are under 2%. Shrinking with the words in it drew a smudge of tiny text on the way out, and a 40 ms wait with a 0.16 s spring still left them readable at a quarter strength in a card 85% of its size. The empty card still flies, so it still shows where the words went. The frame is worked out from the elapsed time on each display frame of the dispatch, and nothing runs outside one.
+
+### D359. Inserted holds 340 ms when the card flies
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.dispatchHold), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold(dispatching:)), `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.reduceMotion)
+
+Inserted holds 350 ms instead of insertedHold's 420 when the card will fly to the insertion point. The check comes in on the row swap (D69), 60 ms late and on a spring, so it reads solid (above 0.9) from about 196 ms; holding 350 ms and then letting the words leave first (D358) keeps it solid for about 160 ms, and the words are unreadable (under 30%) about 385 ms after Inserted instead of about 590; the empty card is gone at 660 ms, as before. A 160 ms hold was tried and dropped: the check never passed 0.8 before it left. insertedHold stays where nothing flies: an outcome shown alone, a field that reported no position, Reduce Motion, where the card fades on Reduced.dispatch, and the fix mark (D121), which shares it. The model reads Reduce Motion the way the panel does, so the shorter hold comes only with the flight.
+
+### D360. Card rows arrive without a stagger
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content)
+
+The card's growth is its entrance: what arrives in it does not stagger or come in from a scale or a blur. The written words already arrive word by word (D73) and the microphone hint waits for the card to have room (D11), and the only other row is the caption row, which was the pill. The pill opens from the dictation key many times a day, where a stagger would slow every take.
+
+### D361. No Starting caption
+
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.caption)
+
+The pill says Listening from the moment it shows, with no Starting caption for a slow start, because Listening is true from the press: the microphone stays ready between takes (ADR 0003 D8) and a ready one keeps the audio from before the press (ADR 0003 D156), a Bluetooth start is covered by the Mac's microphone (ADR 0003 D1), and a closed one opens in about 70 ms (ADR 0003 D12), inside the 150 ms the pill waits before it shows (D83). A Starting caption would tell people to wait when nothing they say is lost.
+
+### D362. Words wait for room and leave first
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content), `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.Growth.words)
+
+The written words show only while the panel is the card. When the pill grows into the card they fade in on Motion.fade after 100 ms, once the card is about two thirds of the way taller, so the rising top edge never cuts through the first line; when the card goes back to the pill they fade on Motion.contentOut, under 10% within about 60 ms, before the falling top edge reaches them. The shape still moves at once both ways (D357). Without this the first line showed cut by the card's top edge for about 30 ms on every take, and on the way back the words were cut by the closing edges while still readable. The opacity takes its animation from the same transaction value as the card's sides, so a line added while the card is open does not fade. Under Reduce Motion the words ease with Reduced.panelGrow, with no wait.

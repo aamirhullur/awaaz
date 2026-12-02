@@ -62,7 +62,31 @@ extension Brand.Motion {
     static let easeOutControlPoints: (Float, Float, Float, Float) = (0.23, 1, 0.32, 1)
 }
 
+extension Brand.Motion {
+    // ADR 0011 D357
+    struct Growth: Equatable {
+        let width: Animation
+        let height: Animation
+        // ADR 0011 D362
+        let words: Animation
+
+        static func panel(opening: Bool, reduceMotion: Bool) -> Growth {
+            guard !reduceMotion else { return Reduced.panelGrowth }
+            return opening ? panelOpen : panelClose
+        }
+    }
+
+    static let panelOpen = Growth(
+        width: .spring(response: 0.23, dampingFraction: 1.0), height: panelGrow,
+        words: fade.delay(0.1))
+    static let panelClose = Growth(
+        width: .spring(response: 0.20, dampingFraction: 1.0), height: panelHide,
+        words: .spring(contentOut))
+}
+
 extension Brand.Motion.Reduced {
+    static let panelGrowth = Brand.Motion.Growth(
+        width: panelGrow, height: panelGrow, words: panelGrow)
     static let stepChange: Animation = .easeInOut(duration: 0.15)
     static let dayChange: Animation = .easeInOut(duration: 0.15)
     static let rowChange: Animation = .easeInOut(duration: 0.15)

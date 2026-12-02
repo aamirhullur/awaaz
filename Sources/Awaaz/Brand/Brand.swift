@@ -140,6 +140,8 @@ public enum Brand {
             curve: .easeInOut, duration: 0.15, stagger: 0.028)
         // ADR 0011 D76
         public static let dispatch = Spring(response: 0.24, dampingRatio: 1.0)
+        // ADR 0011 D358
+        public static let contentOut = Spring(response: 0.09, dampingRatio: 1.0)
         // ADR 0011 D77
         public static let standAside: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
         public static let dragSettle: Animation = .spring(response: 0.30, dampingFraction: 1.0)
@@ -190,6 +192,10 @@ public enum Brand {
         // ADR 0011 D83
         public static let armedShowDelay: Duration = .milliseconds(150)
         public static let insertedHold: Duration = .milliseconds(420)
+        // ADR 0011 D359
+        public static let dispatchHold: Duration = .milliseconds(350)
+        // ADR 0011 D358
+        public static let dispatchLead: Duration = .milliseconds(70)
         public static let dispatch: Duration = .milliseconds(240)
         public static let clipboardHold: Duration = .milliseconds(2500)
         public static let errorHold: Duration = .milliseconds(3000)

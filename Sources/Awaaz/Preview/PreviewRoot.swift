@@ -6,6 +6,7 @@ struct PreviewRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let growth = growth
         PreviewView(model: model)
             .padding(PreviewPanel.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -20,6 +21,7 @@ struct PreviewRoot: View {
                 value: model.caption
             )
             .animation(grow, value: model.isCard)
+            .transaction(value: model.isCard) { $0.panelGrowth = growth }
             .animation(grow, value: model.textHeight)
     }
 
@@ -27,4 +29,13 @@ struct PreviewRoot: View {
         Brand.Motion.animation(
             Brand.Motion.panelGrow, Brand.Motion.Reduced.panelGrow, reduceMotion: reduceMotion)
     }
+
+    private var growth: Brand.Motion.Growth {
+        .panel(opening: model.isCard, reduceMotion: reduceMotion)
+    }
+}
+
+extension Transaction {
+    // ADR 0011 D357
+    @Entry var panelGrowth: Brand.Motion.Growth?
 }

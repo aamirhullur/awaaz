@@ -53,6 +53,7 @@ enum PreviewPhase: Equatable {
     func caption(rawMode: Bool) -> String {
         switch self {
         case .idle: ""
+        // ADR 0011 D361
         case .armed, .listening: "Listening"
         case .finalizing, .writing: rawMode ? "Inserting" : "Writing"
         case .inserted: "Inserted"
@@ -110,6 +111,11 @@ enum PreviewPhase: Equatable {
         case .notice(let notice): notice.hold
         case .idle, .armed, .listening, .finalizing, .writing: nil
         }
+    }
+
+    // ADR 0011 D359
+    func hold(dispatching: Bool) -> Duration? {
+        self == .inserted && dispatching ? Brand.Timing.dispatchHold : hold
     }
 
     var announcement: String? {

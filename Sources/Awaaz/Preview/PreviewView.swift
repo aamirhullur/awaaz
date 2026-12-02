@@ -49,7 +49,7 @@ struct PreviewView: View {
                 model.contentSize = size
             }
             .scaleEffect(dispatchScale, anchor: .center)
-            .opacity(model.dispatchOpacity)
+            .opacity(model.dispatch.opacity)
             .opacity(model.isPresented ? 1 : 0)
             .scaleEffect(
                 model.isPresented || reduceMotion ? 1 : Brand.Panel.showScale, anchor: .bottom
@@ -68,13 +68,23 @@ struct PreviewView: View {
                 .background(Brand.Color.surfaceElevated, in: shape)
         } else {
             content
-                .frame(width: panelWidth, height: panelHeight, alignment: .bottomLeading)
+                .transaction {
+                    $0.animation = $0.panelGrowth?.width ?? $0.animation
+                } body: {
+                    $0.modifier(PanelLength(axis: .horizontal, length: panelWidth))
+                }
+                .transaction {
+                    $0.animation = $0.panelGrowth?.height ?? $0.animation
+                } body: {
+                    $0.modifier(PanelLength(axis: .vertical, length: panelHeight))
+                }
                 .layoutProbe("card")
                 .clipShape(shape)
                 .background(Brand.Color.surfaceElevated, in: shape)
         }
     }
 
+    // ADR 0011 D360
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             PreviewTextBlock(
@@ -83,6 +93,12 @@ struct PreviewView: View {
                 if natural != model.textHeight {
                     model.textHeight = natural
                 }
+            }
+            // ADR 0011 D362
+            .transaction {
+                $0.animation = $0.panelGrowth?.words ?? $0.animation
+            } body: {
+                $0.opacity(model.isCard ? 1 : 0)
             }
             .layoutProbe("text", drawn: model.isCard)
             PreviewCaptionRow(
@@ -97,6 +113,7 @@ struct PreviewView: View {
         .padding(.top, Brand.Panel.textTop)
         .padding(.horizontal, Brand.Panel.paddingHorizontal)
         .frame(width: model.cardWidth, alignment: .leading)
+        .opacity(model.dispatch.contentOpacity)
     }
 
     private var badgeTransition: AnyTransition {
@@ -141,7 +158,7 @@ struct PreviewView: View {
     }
 
     private var dispatchScale: CGFloat {
-        1 - (1 - Brand.Panel.dispatchScale) * model.dispatchProgress
+        1 - (1 - Brand.Panel.dispatchScale) * model.dispatch.progress
     }
 
     private var shape: RoundedRectangle {
@@ -203,5 +220,23 @@ struct CarryActions: View {
 
     private var hintColor: Color {
         contrast == .increased ? Brand.Color.textSecondary : Brand.Color.textTertiary
+    }
+}
+
+// ADR 0011 D357
+private nonisolated struct PanelLength: ViewModifier, Animatable {
+    let axis: Axis
+    var length: CGFloat
+
+    var animatableData: CGFloat {
+        get { length }
+        set { length = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        switch axis {
+        case .horizontal: content.frame(width: length, alignment: .bottomLeading)
+        case .vertical: content.frame(height: length, alignment: .bottomLeading)
+        }
     }
 }
