@@ -2148,7 +2148,7 @@ Where: `Sources/Awaaz/Preview/DispatchFrame.swift` (DispatchFrame.at), `Sources/
 
 When the card flies to the insertion point (D76), its words and check fade first, on a critically damped 0.09 s spring, and the card waits 70 ms, by when they are under 5%, before it shrinks and fades over Timing.dispatch; by the time the card is 5% smaller they are under 2%. Shrinking with the words in it drew a smudge of tiny text on the way out, and a 40 ms wait with a 0.16 s spring still left them readable at a quarter strength in a card 85% of its size. The empty card still flies, so it still shows where the words went. The frame is worked out from the elapsed time on each display frame of the dispatch, and nothing runs outside one.
 
-### D359. Inserted holds 340 ms when the card flies
+### D359. Inserted holds 350 ms when the card flies
 
 Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.dispatchHold), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold(dispatching:)), `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.reduceMotion)
 
