@@ -26,7 +26,7 @@ The native messaging host is named `com.razah.awaaz.meet`. Its manifest goes in 
 
 What the host can count on:
 
-- The browser starts one host process per call, when the person joins, and passes `chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/` as its first argument. Two calls in two tabs are two processes, and a tab that moves to another meeting code ends the old call with `left` and starts a new process for the new one (ADR 0018 D11).
+- The browser starts one host process per call, when the person joins, and passes `chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/` as its first argument. Two calls in two tabs are two processes, and a tab that moves to another meeting code ends the old call with `left`, then starts a new process for the new one once Meet draws its tiles (ADR 0018 D11).
 - Each message is a 32-bit length in the Mac's byte order (little-endian), then that many bytes of UTF-8 JSON. The first message is always a `roster`.
 - The host never needs to answer, and the extension ignores any message it sends. The browser reads the host's standard output as framed messages and drops the connection on anything else (a plain text line arrives as a length of 1953722216 bytes and ends the call's connection at once), so the host writes nothing to standard output and logs to standard error or `os_log`.
 - `left` is the last message. The host must exit after it: the extension never closes the connection, because the browser drops messages still queued to a host it closes (ADR 0018 D6), so a host that stays keeps its process for the life of the browser. If input ends without a `left` (the browser quit, the extension was reloaded), treat it as `left` at that moment and close any open turn then.
@@ -53,7 +53,7 @@ Meet has no public API for this, so the extension reads the page. Every selector
 | Role | Selectors, in order | Where it comes from |
 |---|---|---|
 | A person's tile, and in a call | `[data-participant-id]` that holds an audio indicator: `[data-audio-level]`, `.gjg47c`, `.Oaajhc`, `.HX2H7`, `.wEsLMd` or `.OgVli`. Chat, caption and People list rows carry the id too, but no indicator (ADR 0018 D9) | Vexa: tiles appear only once admitted; the leave, microphone and Present now buttons are on the waiting screen too |
-| The person's own tile and name | `data-self-name` on the tile itself, else inside it, and only when one participant carries it (ADR 0018 D4) | anarlog (inside the tile); the Meet emulator (PR #110) draws it inside every tile as one more source reports |
+| The person's own tile and name | `data-self-name` on the tile itself when one participant carries it there; else inside a tile, when one of at least two participants carries it. Kept for the rest of the call once found (ADR 0018 D4) | anarlog (inside the tile); the Meet emulator (PR #110) draws it inside every tile as one more source reports |
 | A name | the tile's `span.notranslate`, then `.zWGUib` | Vexa, anarlog |
 | Speaking | any of `[data-audio-level]` not `0`, `.Oaajhc`, `.HX2H7`, `.wEsLMd`, `.OgVli`, on the tile or inside it | Vexa (the attribute and the classes), anarlog (the classes) |
 | Microphone | `[data-is-muted]` whose `aria-label` or `data-tooltip` says microphone, read only as `true` or `false` (ADR 0018 D10) | mutesync, Vexa |
@@ -66,7 +66,8 @@ When Meet changes its page, fix the table and the fixtures in `test/fixtures` to
 - The roster is the tiles Meet draws. A large call draws only some tiles, so a person off screen can be missing until Meet draws them. The People panel is not read.
 - Meet may stop updating its speaking indicator while its tab is hidden, which would leave no speaking marks for that time.
 - The microphone is read only when its label says microphone in English; with Meet in another language no `muted` is sent.
-- When the person's own tile cannot be told apart (no self marker, or one inside every tile and on none itself), the call sends no `speaking` or `stopped`, and the roster has Meet's label for that tile (`You`) instead of the person's name.
+- When the person's own tile cannot be told apart (no self marker, or one inside every tile and on none itself), the call sends no `speaking` or `stopped`, and the roster has Meet's label for that tile (`You`) instead of the person's name. With the marker only inside the person's tile, that is also so while they are alone in the call.
+- After a move to another meeting code, the new call starts only once none of the old call's tiles is still drawn. A tile Meet never removed would keep that call silent.
 - Two people with the same display name are one name.
 
 ## Tests
