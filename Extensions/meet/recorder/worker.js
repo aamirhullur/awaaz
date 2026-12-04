@@ -1,4 +1,4 @@
-importScripts("background.js");
+importScripts("background.js", "call.js");
 
 // ADR 0018 D13
 const RECORDER = "com.razah.awaaz.meet.recorder";
@@ -32,35 +32,112 @@ function nameAlias(name) {
   return selves.has(alias) ? `${alias} (self)` : alias;
 }
 
+// ADR 0018 D13
+const number = (value) => (Number.isFinite(value) ? value : undefined);
+const flag = (value) => (typeof value === "boolean" ? value : undefined);
+const oneOf = (values) => (value) => (values.includes(value) ? value : undefined);
+const knownOr = (values) => (value) => (value === null || values.includes(value) ? value : "other");
+const matching = (pattern) => (value) => (typeof value === "string" && pattern.test(value) ? value : undefined);
+const nullable = (check) => (value, drop) => (value === null ? null : check(value, drop));
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const hash = matching(/^h:[0-9a-f]{16}$/);
+const DRAWN = oneOf(["drawn", "hidden", "no box"]);
+const PHRASE = oneOf(SELECTORS.screen.texts);
+const CHANGE = new RegExp(`^(added|removed|text|${WATCH.attributeFilter.join("|")}) (tile|mic|screen|other)$`);
 
-function fromPage(entry) {
-  const out = { ...entry };
-  if (typeof out.code === "string") out.code = aliasIn(codes, "c", out.code);
-  if (Array.isArray(out.tiles)) {
-    out.tiles = out.tiles.map((tile) => {
-      if (!tile.self) return tile;
-      const { name, ...flags } = tile.self;
-      if (typeof name !== "string") return { ...tile, self: { alias: null, ...flags } };
-      const alias = aliasIn(names, "n", name);
-      selves.add(alias);
-      return { ...tile, self: { alias, ...flags } };
-    });
+function shape(fields) {
+  return (value, drop) => {
+    if (!isObject(value)) return undefined;
+    const out = {};
+    for (const [key, inner] of Object.entries(value)) {
+      const kept = Object.hasOwn(fields, key) ? fields[key](inner, drop) : undefined;
+      if (kept === undefined) drop();
+      else out[key] = kept;
+    }
+    return out;
+  };
+}
+
+function list(check) {
+  return (value, drop) => {
+    if (!Array.isArray(value)) return undefined;
+    const out = [];
+    for (const item of value) {
+      const kept = check(item, drop);
+      if (kept === undefined) drop();
+      else out.push(kept);
+    }
+    return out;
+  };
+}
+
+function changes(value, drop) {
+  if (!isObject(value)) return undefined;
+  const out = {};
+  for (const [key, count] of Object.entries(value)) {
+    if (CHANGE.test(key) && Number.isFinite(count)) out[key] = count;
+    else drop();
   }
   return out;
 }
 
-const PLAIN = ["type", "value", "start", "end"];
+const selfFields = shape({ name: hash, empty: flag, first: flag });
+
+function self(value, drop) {
+  const kept = selfFields(value, drop);
+  if (kept === undefined) return undefined;
+  const { name, ...flags } = kept;
+  if (name === undefined) return { alias: null, ...flags };
+  const alias = aliasIn(names, "n", name);
+  selves.add(alias);
+  return { alias, ...flags };
+}
+
+const timing = shape({ max: number, total: number });
+const callName = (value) => (typeof value === "string" ? nameAlias(value) : undefined);
+
+const PAGE_ENTRIES = {
+  start: { version: matching(/^\d+(\.\d+){0,3}$/) },
+  navigate: { phaseMs: number, pageMs: number },
+  batches: { batches: number, records: number, changes, phaseMs: timing, pageMs: timing, changesMs: timing },
+  page: {
+    code: nullable((value) => (hash(value) === undefined ? undefined : aliasIn(codes, "c", value))),
+    phase: oneOf(["away", "outside", "in", "between"]),
+    screen: nullable(shape({ words: PHRASE, tag: knownOr(["h1", "h2", "button", "div", "span"]), role: knownOr(["heading", "button"]) })),
+    near: list(shape({ words: PHRASE, source: oneOf(["text", "label"]), extra: number, panel: flag, drawn: DRAWN })),
+    tiles: list(shape({ p: matching(/^p\d+$/), drawn: DRAWN, self: nullable(self), selfInside: number, speaks: flag, label: nullable(oneOf(["self label", "name"])) })),
+    mic: nullable(shape({ muted: knownOr(["true", "false"]), drawn: DRAWN })),
+  },
+};
+
+const PAGE = new Map(Object.entries(PAGE_ENTRIES).map(([kind, fields]) => [kind, shape({ t: number, kind: oneOf([kind]), ...fields })]));
+
+const MESSAGE = shape({
+  type: oneOf(["roster", "muted", "speaking", "stopped", "left"]),
+  value: flag,
+  start: number,
+  end: number,
+  name: callName,
+  names: list(callName),
+  code: (value) => (typeof value === "string" ? aliasIn(codes, "c", token(value)) : undefined),
+});
+
+function passed(check, value) {
+  let dropped = 0;
+  const kept = check(value, () => {
+    dropped += 1;
+  });
+  if (kept === undefined) return { dropped: dropped + 1 };
+  return dropped === 0 ? kept : { ...kept, dropped };
+}
+
+function fromPage(entry) {
+  const check = isObject(entry) ? PAGE.get(entry.kind) : undefined;
+  return check ? passed(check, entry) : { t: Date.now(), kind: "unknown" };
+}
 
 function fromCall(message) {
-  const out = {};
-  for (const [key, value] of Object.entries(message)) {
-    if (PLAIN.includes(key)) out[key] = value;
-    else if (key === "name" && typeof value === "string") out.name = nameAlias(value);
-    else if (key === "names" && Array.isArray(value)) out.names = value.map((name) => nameAlias(String(name)));
-    else if (key === "code" && typeof value === "string") out.code = aliasIn(codes, "c", token(value));
-    else (out.dropped ??= []).push(key);
-  }
-  return out;
+  return passed(MESSAGE, message);
 }
 
 function record(entry) {

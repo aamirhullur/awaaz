@@ -71,7 +71,9 @@ function recorderWorker() {
       },
     },
   });
-  context.importScripts = (file) => vm.runInContext(source(file), context, { filename: file });
+  context.importScripts = (...files) => {
+    for (const file of files) vm.runInContext(source(file), context, { filename: file });
+  };
   vm.runInContext(readFileSync(recorderFile("worker.js"), "utf8"), context, { filename: "recorder/worker.js" });
   return {
     natives,
@@ -206,6 +208,7 @@ test("the recorder keeps no chat or caption text, no name, no participant id and
   assert.ok(sw.log.some((entry) => entry.kind === "page" && entry.tiles?.some((tile) => tile.self)));
   assertNoSecrets(log, "the log");
   assertNoSecrets(summary(log), "the summary");
+  assert.deepEqual(sw.log.filter((entry) => "dropped" in entry || "dropped" in (entry.message ?? {}) || entry.kind === "unknown"), []);
 });
 
 test("in the log every name is an alias in order of first sight, the same in tiles and messages, with the person's own marked self, and the meeting code is c1", () => {
@@ -265,6 +268,53 @@ test("the recorder's worker gives its host every recorder entry and every messag
     { t: 7, kind: "sent", message: { type: "left" } },
     { t: 7, kind: "port", event: "closed" },
   ]);
+});
+
+test("the worker writes a page entry only as its table allows: a field it does not know, or text where a fixed word, number, alias or hash belongs, is dropped and counted, never written", () => {
+  const sw = recorderWorker();
+  const recorder = sw.connect("meet-recorder");
+  recorder.deliver({
+    t: 1,
+    kind: "page",
+    code: "abc-defg-hij",
+    phase: "in",
+    url: "https://meet.google.com/abc-defg-hij?authuser=sam@x",
+    screen: { words: "Sam Rivera", tag: "Ada", role: "Okafor" },
+    near: [{ words: "You left the meeting", source: "text", extra: "Lunch at noon?", panel: true, drawn: "drawn" }, "secret caption text"],
+    tiles: [{ p: "spaces/fixture/devices/1", drawn: "drawn", self: { name: "h:0123456789abcdef", raw: "Sam Rivera", empty: false, first: true }, selfInside: 1, speaks: true, label: "Priya Raman" }],
+    mic: { muted: "Tomas", drawn: "drawn" },
+  });
+  recorder.deliver({ t: 2, kind: "batches", batches: 1, records: 3, changes: { "added tile": 2, "Caption Speaker tile": 1 }, phaseMs: { max: 0.1, total: "Lindqvist" }, pageMs: { max: 0.2, total: 0.2 }, changesMs: { max: 0, total: 0 } });
+  recorder.deliver({ t: 3, kind: "Chat Only Person", text: "secret caption text" });
+  assert.deepEqual(sw.log, [
+    { t: 7, kind: "aliases", event: "new" },
+    {
+      t: 1,
+      kind: "page",
+      phase: "in",
+      screen: { tag: "other", role: "other" },
+      near: [{ words: "You left the meeting", source: "text", panel: true, drawn: "drawn" }],
+      tiles: [{ drawn: "drawn", self: { alias: "n1", empty: false, first: true }, selfInside: 1, speaks: true }],
+      mic: { muted: "other", drawn: "drawn" },
+      dropped: 8,
+    },
+    { t: 2, kind: "batches", batches: 1, records: 3, changes: { "added tile": 2 }, phaseMs: { max: 0.1 }, pageMs: { max: 0.2, total: 0.2 }, changesMs: { max: 0, total: 0 }, dropped: 2 },
+    { t: 7, kind: "unknown" },
+  ]);
+  assertNoSecrets(JSON.stringify(sw.log), "the log");
+});
+
+test("the worker writes a message on the call's connection only as its table allows: a known type, a true or false value, numeric times, and names and code as aliases", () => {
+  const sw = recorderWorker();
+  const page = sw.connect("meet");
+  page.deliver({ type: "Sam Rivera", value: "secret caption text", start: "abc-defg-hij", end: 5, name: { first: "Ada" }, names: ["Priya Raman", 7], code: "xyz-wxyz-xyz", note: "Lunch at noon?" });
+  page.deliver({ type: "muted", value: true });
+  page.deliver("Tomas Lindqvist");
+  assert.deepEqual(
+    sw.log.filter((entry) => entry.kind === "sent").map((entry) => entry.message),
+    [{ end: 5, names: ["n1"], code: "c1", dropped: 6 }, { type: "muted", value: true }, { dropped: 1 }],
+  );
+  assertNoSecrets(JSON.stringify(sw.log), "the log");
 });
 
 test("with no recorder host the worker stops recording at once, tries no more and logs nothing", () => {
