@@ -25,6 +25,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         var startupHeld = false
         var heldStartups: [DispatchSemaphore] = []
         var mainThreadStartups = 0
+        var startUps = 0
     }
 
     private let state = Mutex(State())
@@ -51,8 +52,10 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     var finishWaits: Bool { state.withLock { $0.heldFinish != nil } }
     var startingUp: Int { state.withLock { $0.heldStartups.count } }
     var mainThreadStartups: Int { state.withLock { $0.mainThreadStartups } }
+    var startUps: Int { state.withLock { $0.startUps } }
 
     func startUp() -> FakeVoices {
+        state.withLock { $0.startUps += 1 }
         guard !Thread.isMainThread else {
             state.withLock { $0.mainThreadStartups += 1 }
             Issue.record("speaker startup ran on the main thread, where it would block a press")
@@ -160,6 +163,12 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             return state.heldStartups
         }
         for gate in held { gate.signal() }
+    }
+
+    func releaseHolds() {
+        releaseStartup()
+        releaseAdds()
+        releaseFinish()
     }
 
     func holdFinish() {
