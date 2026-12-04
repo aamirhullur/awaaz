@@ -300,8 +300,11 @@ button {
 }
 
 [role="listitem"] .google-material-icons {
-  font-size: 12px;
-  color: var(--danger);
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
 }
 
 .bar {
