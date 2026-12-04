@@ -63,6 +63,17 @@ function admitted(doc) {
   return tiles(doc).length > 0;
 }
 
+/** Each participant tile drawn now, with its participant id. */
+function drawnTiles(doc) {
+  return new Map(tiles(doc).map((tile) => [tile, tile.getAttribute("data-participant-id")]));
+}
+
+// ADR 0018 D11
+/** Whether a tile recorded earlier is still drawn as the same element with the same participant id. */
+function stillDrawn(doc, recorded) {
+  return tiles(doc).some((tile) => recorded.get(tile) === tile.getAttribute("data-participant-id"));
+}
+
 function tileLabel(tile) {
   for (const css of SELECTORS.name.css) {
     const name = cleanName(tile.querySelector(css)?.textContent);
@@ -72,12 +83,11 @@ function tileLabel(tile) {
 }
 
 // ADR 0018 D4
-function selfId(people) {
-  for (const place of ["onTile", "inTile"]) {
-    const marked = [...people.keys()].filter((id) => people.get(id)[place] !== null);
-    if (marked.length > 0) return marked.length === 1 ? marked[0] : null;
-  }
-  return null;
+function selfId(found) {
+  const onTile = [...found.keys()].filter((id) => found.get(id).onTile !== null);
+  if (onTile.length > 0) return onTile.length === 1 ? onTile[0] : null;
+  const inTile = [...found.keys()].filter((id) => found.get(id).inTile !== null);
+  return inTile.length === 1 && found.size > 1 ? inTile[0] : null;
 }
 
 function micMuted(doc) {
@@ -85,32 +95,27 @@ function micMuted(doc) {
   return value === "true" ? true : value === "false" ? false : null;
 }
 
-/** Reads a call Meet draws: the names, who speaks, which tile is the person's, and the mic. */
+/** Reads a call Meet draws: each participant's label, the self name it carries and whether it speaks; which one is the person's; and the mic. */
 function readCall(doc, code) {
   const marker = SELECTORS.selfName.attribute;
-  const people = new Map();
+  const found = new Map();
   for (const tile of tiles(doc)) {
     const id = tile.getAttribute("data-participant-id");
     if (!id) continue;
-    const person = people.get(id) ?? { label: null, onTile: null, inTile: null, speaks: false };
-    person.label ??= tileLabel(tile);
-    person.onTile ??= tile.hasAttribute(marker) ? tile : null;
-    person.inTile ??= tile.querySelector(`[${marker}]`);
-    person.speaks ||= holds(tile, SELECTORS.speaking.css);
-    people.set(id, person);
+    const seen = found.get(id) ?? { label: null, onTile: null, inTile: null, speaks: false };
+    seen.label ??= tileLabel(tile);
+    seen.onTile ??= tile.hasAttribute(marker) ? tile : null;
+    seen.inTile ??= tile.querySelector(`[${marker}]`);
+    seen.speaks ||= holds(tile, SELECTORS.speaking.css);
+    found.set(id, seen);
   }
-  const self = selfId(people);
-  const names = new Set();
-  const speakers = [];
-  for (const [id, person] of people) {
-    const own = id === self ? (person.onTile ?? person.inTile) : null;
-    const name = cleanName(own?.getAttribute(marker)) ?? person.label;
-    if (name === null) continue;
-    names.add(name);
-    if (person.speaks) speakers.push({ id, name });
-  }
-  speakers.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { inCall: true, code, names: [...names].sort(), speakers, self, muted: micMuted(doc) };
+  const people = [...found].map(([id, seen]) => ({
+    id,
+    label: seen.label,
+    ownName: cleanName((seen.onTile ?? seen.inTile)?.getAttribute(marker)),
+    speaks: seen.speaks,
+  }));
+  return { inCall: true, code, people, self: selfId(found), muted: micMuted(doc) };
 }
 
 /** Turns successive reads of a call into the messages for Awaaz: roster, muted, speaking and stopped edges, left. */
@@ -119,6 +124,7 @@ class Call {
     this.hold = hold;
     this.code = null;
     this.self = null;
+    this.selfName = null;
     this.roster = null;
     this.muted = null;
     this.talking = new Map();
@@ -136,26 +142,36 @@ class Call {
   }
 
   next(read, now) {
-    const out = [];
     // ADR 0018 D11
-    if (this.code !== null && (!read.inCall || read.code !== this.code)) out.push(...this.end(now));
-    if (!read.inCall) return out;
+    if (this.code !== null && (!read.inCall || read.code !== this.code)) return this.end(now);
+    if (!read.inCall) return [];
+    const out = [];
     this.code = read.code;
 
-    const roster = read.names.join("\n");
+    // ADR 0018 D4
+    this.self ??= read.self;
+    this.selfName ??= read.people.find((person) => person.id === this.self)?.ownName ?? null;
+    const names = new Set();
+    const speaking = new Set();
+    for (const person of read.people) {
+      const own = person.id === this.self;
+      const name = own ? (this.selfName ?? person.label) : person.label;
+      if (name === null) continue;
+      names.add(name);
+      if (person.speaks && this.self !== null && !own) speaking.add(name);
+    }
+
+    const sorted = [...names].sort();
+    const roster = sorted.join("\n");
     if (roster !== this.roster) {
       this.roster = roster;
-      out.push({ type: "roster", code: read.code, names: read.names });
+      out.push({ type: "roster", code: read.code, names: sorted });
     }
     if (read.muted !== null && read.muted !== this.muted) {
       this.muted = read.muted;
       out.push({ type: "muted", value: read.muted });
     }
 
-    // ADR 0018 D4
-    this.self = read.self ?? this.self;
-    const self = this.self;
-    const speaking = new Set(self === null ? [] : read.speakers.filter((s) => s.id !== self).map((s) => s.name));
     for (const [name, turn] of this.talking) {
       if (speaking.has(name)) {
         turn.quietSince = null;
@@ -167,7 +183,7 @@ class Call {
         this.talking.delete(name);
       }
     }
-    for (const name of speaking) {
+    for (const name of [...speaking].sort()) {
       if (this.talking.has(name)) continue;
       this.talking.set(name, { start: now, quietSince: null });
       out.push({ type: "speaking", name, start: now });
@@ -182,6 +198,7 @@ class Call {
     out.push({ type: "left" });
     this.code = null;
     this.self = null;
+    this.selfName = null;
     this.roster = null;
     this.muted = null;
     this.talking.clear();

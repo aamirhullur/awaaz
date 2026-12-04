@@ -1,7 +1,7 @@
 (() => {
   // ADR 0018 D3
   const SCAN_DELAY_MS = 250;
-  const AT_THE_DOOR = { childList: true, subtree: true };
+  const AT_THE_DOOR = { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] };
   const IN_CALL = {
     childList: true,
     subtree: true,
@@ -17,6 +17,7 @@
   let timer = 0;
   let due = Infinity;
   let watching = null;
+  let leftBehind = new Map();
 
   function readAt(at) {
     if (stopped || at >= due) return;
@@ -31,14 +32,17 @@
     due = Infinity;
     if (stopped) return;
     const code = meetingCode(location.pathname);
-    const read = code !== null && admitted(document) ? readCall(document, code) : OUTSIDE;
+    // ADR 0018 D11
+    if (code !== null && leftBehind.size > 0 && !stillDrawn(document, leftBehind)) leftBehind.clear();
+    const read = code !== null && leftBehind.size === 0 && admitted(document) ? readCall(document, code) : OUTSIDE;
     for (const message of call.next(read, Date.now())) {
+      if (message.type === "left") leftBehind = drawnTiles(document);
       send(message);
       if (stopped) return;
     }
     const wakeAt = call.wakeAt;
     if (wakeAt !== null) readAt(wakeAt);
-    watch(code === null ? null : read.inCall ? IN_CALL : AT_THE_DOOR);
+    watch(code === null ? null : call.code !== null ? IN_CALL : AT_THE_DOOR);
   }
 
   function watch(options) {
@@ -69,6 +73,7 @@
   function stop() {
     stopped = true;
     port = null;
+    leftBehind.clear();
     watch(null);
     clearTimeout(timer);
     navigation.removeEventListener("currententrychange", routed);
