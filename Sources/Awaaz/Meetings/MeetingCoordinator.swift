@@ -48,6 +48,7 @@ final class MeetingCoordinator {
     nonisolated struct Cut: Sendable {
         let pieces: [PieceQueue.Piece]
         let settled: Double
+        let spoke: Bool
     }
 
     private struct Live {
@@ -279,7 +280,13 @@ final class MeetingCoordinator {
 
     private func received(_ cut: Cut, from track: Track) {
         guard live != nil else { return }
-        if track == .call { live?.callSettled = cut.settled }
+        if track == .call {
+            live?.callSettled = cut.settled
+            // ADR 0017 D10
+            if cut.spoke, live?.grace != nil, case .recording(let recording) = phase {
+                startGrace(ending: recording)
+            }
+        }
         var dropped = 0.0
         for piece in cut.pieces {
             dropped += live?.queue.add(piece).reduce(0) { $0 + $1.duration } ?? 0
@@ -329,12 +336,18 @@ final class MeetingCoordinator {
         }
         guard live.grace == nil else { return }
         logger.notice("meeting \(recording.id, privacy: .public) call app left the microphone")
-        self.live?.grace = Task { [weak self, clock] in
+        startGrace(ending: recording)
+    }
+
+    private func startGrace(ending recording: Recording) {
+        live?.grace?.cancel()
+        live?.grace = Task { [weak self, clock] in
             try? await clock.sleep(for: Self.endGrace)
             guard !Task.isCancelled, let self else { return }
             self.live?.grace = nil
             logger.notice(
-                "meeting \(recording.id, privacy: .public) ends: the call app left the microphone")
+                "meeting \(recording.id, privacy: .public) ends: the call app left the microphone and the call went quiet"
+            )
             await stop()
         }
     }
@@ -439,14 +452,20 @@ extension MeetingCoordinator {
             }
             var cutter = PauseCutter()
             var told = -Double.infinity
+            var toldSpeech = -Double.infinity
             for await event in events {
                 switch event {
                 case .audio(let buffer):
                     let pieces = cutter.add(buffer).map { piece($0, of: track, since: anchor) }
                     let settled = cutter.settled.map { seconds($0, since: anchor) } ?? told
-                    if !pieces.isEmpty || settled - told >= progressStep {
-                        sink.yield(Cut(pieces: pieces, settled: settled))
+                    let speech = cutter.lastSpeech.map { seconds($0, since: anchor) }
+                    let spoke = speech.map { $0 - toldSpeech >= progressStep } ?? false
+                    if !pieces.isEmpty || settled - told >= progressStep || spoke {
+                        sink.yield(Cut(pieces: pieces, settled: settled, spoke: spoke))
                         told = settled
+                    }
+                    if spoke, let speech {
+                        toldSpeech = speech
                     }
                 case .mark(.skip(let time)):
                     cutter.skip(from: time)
@@ -454,7 +473,7 @@ extension MeetingCoordinator {
                     cutter.keep(from: time)
                 case .ended:
                     let pieces = cutter.finish().map { piece($0, of: track, since: anchor) }
-                    sink.yield(Cut(pieces: pieces, settled: .infinity))
+                    sink.yield(Cut(pieces: pieces, settled: .infinity, spoke: false))
                     input.finish()
                 }
             }

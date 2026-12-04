@@ -68,6 +68,10 @@ public struct PauseCutter: Sendable {
     private var skips: [Skip] = []
     private var ready: [Piece] = []
 
+    // ADR 0017 D10
+    /// The host time the latest buffer holding speech ends at: a voice at least `AudioLevel.speechFloor` loud. Nil before any.
+    public private(set) var lastSpeech: UInt64?
+
     public init() {}
 
     /// Adds the track's next buffer, in `CaptureStream.format`, and returns the pieces finished so far, oldest first.
@@ -165,15 +169,20 @@ public struct PauseCutter: Sendable {
         let first = trimmed + audio.count
         spans.append(Span(time: time, firstFrame: first, endFrame: first + Int(pcm.frameLength)))
         audio.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(pcm.frameLength)))
+        var speech = false
         for rms in bucketer.add(pcm) {
-            judge(rms)
+            speech = judge(rms) || speech
+        }
+        if speech {
+            lastSpeech = time + Self.ticks(Int(pcm.frameLength))
         }
     }
 
-    private mutating func judge(_ rms: Float) {
+    private mutating func judge(_ rms: Float) -> Bool {
         let decibels = AudioLevel.decibels(rms)
         noise.add(decibels)
         let isVoice = decibels >= noise.voiceThreshold
+        let isSpeech = isVoice && decibels >= AudioLevel.speechFloor
         levels.append(rms)
         voiced.append(isVoice)
         let index = levels.count - 1
@@ -185,7 +194,7 @@ public struct PauseCutter: Sendable {
         let pad = Self.buckets(Self.pad)
         guard let first = firstVoice else {
             dropFront(levels.count - pad)
-            return
+            return isSpeech
         }
         if index - lastVoice >= Self.buckets(Self.pause),
             voiceBuckets >= Self.buckets(Self.speech)
@@ -195,6 +204,7 @@ public struct PauseCutter: Sendable {
         } else if levels.count >= Self.buckets(Self.longest) {
             cutAtLongestPause(after: first)
         }
+        return isSpeech
     }
 
     // ADR 0003 D198
