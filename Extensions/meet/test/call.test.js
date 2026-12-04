@@ -6,11 +6,11 @@ const { Call, HOLD_MS } = callScript();
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const CODE = "abc-defg-hij";
-const ME = { id: "me", label: "You", ownName: "Sam Rivera", marked: true, speaks: false };
+const ME = { id: "me", label: "You", ownName: "Sam Rivera", speaks: false };
 const BETWEEN = { people: null, muted: null };
 
 function read({ names = ["Ada Okafor", "Priya Raman"], speaking = [], muted = false, self = ME } = {}) {
-  const people = names.map((name) => ({ id: name, label: name, ownName: null, marked: false, speaks: speaking.includes(name) }));
+  const people = names.map((name) => ({ id: name, label: name, ownName: null, speaks: speaking.includes(name) }));
   return { people: self ? [...people, self] : people, muted };
 }
 
@@ -84,12 +84,12 @@ test("a new meeting code ends the call, and the next opens only from a screen ou
 
 test("no speaking edges and no own name until the self name on a tile itself confirms the person, then both are kept for the call", () => {
   const call = opened();
-  const you = { id: "me", label: "You", ownName: null, marked: false, speaks: true };
+  const you = { id: "me", label: "You", ownName: null, speaks: true };
   assert.deepEqual(plain(call.next(read({ self: you, speaking: ["Ada Okafor"] }), 0)), [
     { type: "roster", code: CODE, names: ["Ada Okafor", "Priya Raman", "You"] },
     { type: "muted", value: false },
   ]);
-  assert.deepEqual(plain(call.next(read({ self: { ...you, marked: true, ownName: "Sam Rivera" }, speaking: ["Ada Okafor"] }), 250)), [
+  assert.deepEqual(plain(call.next(read({ self: { ...you, ownName: "Sam Rivera" }, speaking: ["Ada Okafor"] }), 250)), [
     { type: "roster", code: CODE, names: ["Ada Okafor", "Priya Raman", "Sam Rivera"] },
     { type: "speaking", name: "Ada Okafor", start: 250 },
   ]);
@@ -98,7 +98,7 @@ test("no speaking edges and no own name until the self name on a tile itself con
 
 test("two tiles that each carry the self name on themselves confirm no one", () => {
   const call = opened();
-  const twin = { id: "twin", label: "Twin", ownName: "Sam Rivera", marked: true, speaks: true };
+  const twin = { id: "twin", label: "Twin", ownName: "Sam Rivera", speaks: true };
   const people = [...read({ speaking: ["Ada Okafor"] }).people, twin];
   assert.deepEqual(plain(call.next({ people, muted: false }, 0)), [
     { type: "roster", code: CODE, names: ["Ada Okafor", "Priya Raman", "Twin", "You"] },
@@ -109,20 +109,36 @@ test("two tiles that each carry the self name on themselves confirm no one", () 
 test("while the person's tile is drawn, a self name on another tile itself does not move the person there", () => {
   const call = opened();
   call.next(read({ speaking: ["Ada Okafor", "Priya Raman"] }), 0);
-  const people = read({ speaking: ["Ada Okafor", "Priya Raman"], self: { ...ME, marked: false } }).people.map((person) =>
-    person.id === "Priya Raman" ? { ...person, marked: true, ownName: "Sam Rivera" } : person,
+  const people = read({ speaking: ["Ada Okafor", "Priya Raman"], self: { ...ME, ownName: null } }).people.map((person) =>
+    person.id === "Priya Raman" ? { ...person, ownName: "Sam Rivera" } : person,
   );
   assert.deepEqual(plain(call.next({ people, muted: false }, 250)), []);
 });
 
-test("once the person's tile is gone, speaking waits, You is never a name, and only the self name on a new tile itself rebinds it, keeping the confirmed name", () => {
+test("once the person's tile is gone, speaking waits, You is never a name, and only the same self name on a new tile itself rebinds it", () => {
   const call = opened();
   call.next(read({ speaking: ["Ada Okafor"] }), 0);
-  const stand = { id: "me-again", label: "You", ownName: null, marked: false, speaks: true };
+  const stand = { id: "me-again", label: "You", ownName: null, speaks: true };
   assert.deepEqual(plain(call.next(read({ self: stand, speaking: ["Ada Okafor"] }), 250)), []);
   assert.deepEqual(plain(call.next(read({ self: stand, speaking: ["Ada Okafor"] }), 250 + HOLD_MS)), [{ type: "stopped", name: "Ada Okafor", end: 250 }]);
-  assert.deepEqual(plain(call.next(read({ self: { ...stand, marked: true, ownName: "Someone Else" }, speaking: ["Ada Okafor"] }), 2000)), [
-    { type: "speaking", name: "Ada Okafor", start: 2000 },
+  assert.deepEqual(plain(call.next(read({ self: { ...stand, ownName: "Someone Else" }, speaking: ["Ada Okafor"] }), 2000)), []);
+  assert.deepEqual(plain(call.next(read({ self: { ...stand, ownName: "Sam Rivera" }, speaking: ["Ada Okafor"] }), 2250)), [
+    { type: "speaking", name: "Ada Okafor", start: 2250 },
+  ]);
+});
+
+test("once the person is confirmed, their name, any label their own tile carried and Meet's You are never a roster name or a speaker", () => {
+  const call = opened();
+  const own = { ...ME, label: "Sam" };
+  call.next(read({ self: own }), 0);
+  const others = [
+    { id: "a", label: "You", ownName: null, speaks: true },
+    { id: "b", label: "Sam", ownName: null, speaks: true },
+    { id: "c", label: "Sam Rivera", ownName: null, speaks: true },
+  ];
+  const people = [...read({ self: { ...own, label: "You" }, speaking: ["Ada Okafor"] }).people, ...others];
+  assert.deepEqual(plain(call.next({ people, muted: false }, 250)), [
+    { type: "speaking", name: "Ada Okafor", start: 250 },
   ]);
 });
 
@@ -199,11 +215,13 @@ test("over any run of phases and reads, each name's edges alternate, end after s
       now += 50 + Math.floor(random() * 900);
       const phase = phases[Math.floor(random() * phases.length)];
       const code = phase === "away" ? null : random() > 0.1 ? CODE : "xyz-wxyz-xyz";
-      const self = random() > 0.3 ? { ...ME, speaks: true, marked: random() > 0.2 } : { ...ME, speaks: true, marked: false, ownName: null };
+      const self = random() > 0.3 ? { ...ME, speaks: true, ownName: random() > 0.2 ? ME.ownName : null } : { ...ME, speaks: true, ownName: null };
+      const stand = random() > 0.7 ? [{ id: `stand-${Math.floor(random() * 3)}`, label: "You", ownName: random() > 0.8 ? "" : null, speaks: true }] : [];
       const messages = [...call.enter(code, phase, now)];
       if (call.inCall) {
         const speaking = names.filter(() => random() > 0.6);
-        messages.push(...call.next(phase === "in" ? read({ names, speaking, muted: random() > 0.5, self }) : BETWEEN, now));
+        const drawn = read({ names, speaking, muted: random() > 0.5, self });
+        messages.push(...call.next(phase === "in" ? { ...drawn, people: [...drawn.people, ...stand] } : BETWEEN, now));
       }
       for (const message of plain(messages)) {
         assert.ok(onlyAllowedKeys(message), JSON.stringify(message));

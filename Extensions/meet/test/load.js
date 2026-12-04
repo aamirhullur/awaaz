@@ -16,6 +16,20 @@ export function extensionFiles() {
   return readdirSync(extensionDir);
 }
 
+const hiddenStyle = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:;|$)/;
+const emptyBox = /(?:^|;)\s*(?:width|height)\s*:\s*0(?:px)?\s*(?:;|$)/;
+const { Element } = parseHTML("");
+Element.prototype.checkVisibility = function () {
+  for (let element = this; element; element = element.parentElement) {
+    if (element.hasAttribute("hidden") || hiddenStyle.test(element.getAttribute("style") ?? "")) return false;
+  }
+  return this.isConnected;
+};
+Element.prototype.getBoundingClientRect = function () {
+  const size = emptyBox.test(this.getAttribute("style") ?? "") ? 0 : 100;
+  return { x: 0, y: 0, top: 0, left: 0, width: size, height: size, right: size, bottom: size };
+};
+
 export function fixture(name) {
   return parseHTML(readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8")).document;
 }
@@ -27,7 +41,7 @@ export function run(files, globals = {}) {
 }
 
 export function callScript() {
-  return vm.runInContext("({ SELECTORS, HOLD_MS, readCall, admitted, pagePhase, micToggle, meetingCode, Call })", run(["call.js"]));
+  return vm.runInContext("({ SELECTORS, WATCH, HOLD_MS, readCall, admitted, rendered, participantTiles, outsideScreen, pagePhase, micToggle, meetingCode, Call })", run(["call.js"]));
 }
 
 export function silentConsole() {
@@ -75,8 +89,9 @@ export function onlyAllowedKeys(message) {
   return allowed !== undefined && Object.keys(message).every((key) => allowed.includes(key));
 }
 
-export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {} } = {}) {
+export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}, recorder = false } = {}) {
   const ports = [];
+  const recorded = [];
   const observers = [];
   const timers = new Map();
   const routeListeners = [];
@@ -115,6 +130,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
     },
     MutationObserver: FakeObserver,
     Date: { now: () => now },
+    performance: { now: () => now },
     setTimeout: (callback, delay) => {
       const id = nextTimer++;
       timers.set(id, { at: now + Math.max(0, delay), callback });
@@ -127,9 +143,10 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
         id: "blcliebjnpmobfcgbkaaoobiebhcjmoa",
         connect: ({ name }) => {
           const port = fakePort(name);
-          ports.push(port);
+          (name === "meet-recorder" ? recorded : ports).push(port);
           return port;
         },
+        getManifest: () => JSON.parse(source("manifest.json")),
       },
     },
   });
@@ -145,6 +162,9 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
       return admitted(...args);
     };
   }
+  if (recorder) {
+    vm.runInContext(readFileSync(new URL("../recorder/page.js", import.meta.url), "utf8"), context, { filename: "recorder/page.js" });
+  }
   vm.runInContext(source("content.js"), context, { filename: "content.js" });
 
   const harness = {
@@ -153,10 +173,14 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
     doorChecks,
     console: quiet.calls,
     get observer() {
-      return observers[0];
+      return observers.at(-1);
     },
     get watching() {
-      return observers[0]?.options ?? null;
+      return observers.at(-1)?.options ?? null;
+    },
+    recorderPorts: recorded,
+    get recorded() {
+      return recorded.flatMap((port) => port.messages);
     },
     get messages() {
       return ports.flatMap((port) => port.messages);
@@ -167,14 +191,18 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
       edit(context.document);
       harness.mutate();
     },
-    mutate(attribute) {
-      const options = observers[0]?.options;
-      if (!options) return;
-      const seen =
-        attribute === undefined
-          ? options.childList
-          : options.attributes && (!options.attributeFilter || options.attributeFilter.includes(attribute));
-      if (seen) observers[0].callback([]);
+    mutate(change, records = []) {
+      for (const observer of [...observers]) {
+        const options = observer.options;
+        if (!options) continue;
+        const seen =
+          change === undefined
+            ? options.childList
+            : change === "text"
+              ? options.characterData === true
+              : options.attributes && (!options.attributeFilter || options.attributeFilter.includes(change));
+        if (seen) observer.callback(records);
+      }
     },
     navigate(pathname, documentName) {
       location.pathname = pathname;

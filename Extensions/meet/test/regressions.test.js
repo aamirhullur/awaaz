@@ -6,8 +6,9 @@ import { meetPage } from "./load.js";
 const WATCH = {
   childList: true,
   subtree: true,
+  characterData: true,
   attributes: true,
-  attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
+  attributeFilter: ["class", "hidden", "style", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
 };
 const SELF = "spaces/fixture/devices/1";
 const PRIYA = "spaces/fixture/devices/2";
@@ -343,6 +344,149 @@ test("a stop's wake and a change share one timer: reads land at the wake and 250
   assert.equal(meet.pendingTimers(), 1);
   meet.advance(1000);
   assert.deepEqual(meet.reads.slice(before), [quiet + 1000, quiet + 1350]);
+});
+
+test("an empty self name, on a remote's tile or on the person's own, confirms no one: no one speaks and the remote keeps their name", () => {
+  for (const id of [PRIYA, SELF]) {
+    const meet = joined("call.html", (doc) => {
+      const own = doc.querySelector(`[data-participant-id="${SELF}"]`);
+      own.removeAttribute("data-self-name");
+      for (const inner of own.querySelectorAll("[data-self-name]")) inner.remove();
+      doc.querySelector(`[data-participant-id="${id}"]`).setAttribute("data-self-name", "");
+    });
+    meet.advance(3000);
+    assert.deepEqual(rosters(meet.messages), [["Ada Okafor", "Priya Raman", "Tomas Lindqvist", "You"]], id);
+    assert.deepEqual(edges(meet.messages), [], id);
+  }
+});
+
+test("once the person is confirmed, a remote's tile marked with another name never takes their place, and their name never speaks", () => {
+  const meet = joined();
+  const doc = meet.document;
+  doc.querySelector(`[data-participant-id="${SELF}"]`).replaceWith(newTile(doc, "spaces/fixture/devices/5", "Sam Rivera"));
+  doc.querySelector(`[data-participant-id="${ADA}"]`).setAttribute("data-self-name", "Different Name");
+  meet.mutate();
+  meet.advance(3000);
+  for (const names of rosters(meet.messages)) assert.ok(names.includes("Ada Okafor"), JSON.stringify(names));
+  const speakers = edges(meet.messages).map(([, name]) => name);
+  assert.equal(speakers.includes("Sam Rivera") || speakers.includes("You"), false, JSON.stringify(speakers));
+});
+
+test("a confirmed tile labelled with the person's name and a speaking replacement labelled You, drawn at once, never put You in a message", () => {
+  const meet = joined("call.html", (doc) => {
+    doc.querySelector(`[data-participant-id="${SELF}"] .notranslate`).textContent = "Sam Rivera";
+  });
+  meet.document.querySelector(".grid").appendChild(newTile(meet.document, "spaces/fixture/devices/5", "You"));
+  meet.mutate();
+  meet.advance(3000);
+  assert.deepEqual(rosters(meet.messages), [ALL]);
+  assert.equal(JSON.stringify(meet.messages).includes("You"), false);
+});
+
+test("a chat heading that starts with the left screen's words, or has them exactly inside a side panel, ends nothing while the grid is redrawn", () => {
+  for (const words of ["You left the meeting early", "You left the meeting"]) {
+    const meet = joined();
+    const doc = meet.document;
+    const grid = doc.querySelector(".grid");
+    const parent = grid.parentNode;
+    grid.remove();
+    const heading = doc.createElement("h2");
+    heading.textContent = words;
+    doc.querySelector("aside").appendChild(heading);
+    meet.mutate();
+    meet.advance(100);
+    parent.prepend(grid);
+    meet.mutate();
+    meet.advance(5000);
+    assert.equal(meet.ports.length, 1, words);
+    assert.equal(meet.messages.some((message) => message.type === "left"), false, words);
+  }
+});
+
+test("a lobby in another language with an unrelated button that starts with Join now opens no call", () => {
+  const meet = meetPage("lobby.html", {
+    edit: (doc) => {
+      doc.querySelector("h1").textContent = "Bitte um Teilnahme...";
+      for (const button of doc.querySelectorAll("button")) {
+        if (button.textContent === "Join now") button.textContent = "Jetzt teilnehmen";
+      }
+      const decoy = doc.createElement("button");
+      decoy.textContent = "Join now to discuss";
+      doc.body.appendChild(decoy);
+    },
+  });
+  meet.show("call.html");
+  meet.advance(5000);
+  assert.equal(meet.ports.length, 0);
+});
+
+test("a grid that is hidden, not displayed, invisible or of no size under the left screen is no call: the call says left and the next grid opens a new one", () => {
+  const hides = {
+    hidden: (grid) => grid.setAttribute("hidden", ""),
+    "display none": (grid) => grid.setAttribute("style", "display: none"),
+    "visibility hidden": (grid) => grid.setAttribute("style", "visibility: hidden"),
+    "no size": (grid) => {
+      for (const tile of grid.querySelectorAll(".tile")) tile.setAttribute("style", "width: 0; height: 0");
+    },
+  };
+  for (const [how, hide] of Object.entries(hides)) {
+    const meet = joined();
+    const doc = meet.document;
+    hide(doc.querySelector(".grid"));
+    showLeft(doc);
+    meet.mutate();
+    meet.advance(250);
+    assert.equal(meet.ports[0].messages.at(-1).type, "left", how);
+    meet.show("call.html");
+    meet.advance(250);
+    assert.equal(meet.ports.length, 2, how);
+    assert.equal(meet.ports[1].messages[0].type, "roster", how);
+  }
+});
+
+test("a grid and a left screen that swap by a hidden or style attribute alone are seen", () => {
+  for (const [attribute, hide, show] of [
+    ["hidden", (element) => element.setAttribute("hidden", ""), (element) => element.removeAttribute("hidden")],
+    ["style", (element) => element.setAttribute("style", "display: none"), (element) => element.setAttribute("style", "")],
+  ]) {
+    const meet = joined("call.html", (doc) => hide(showLeft(doc)));
+    assert.equal(meet.ports.length, 1, attribute);
+    const doc = meet.document;
+    hide(doc.querySelector(".grid"));
+    show(doc.querySelector("h1"));
+    meet.mutate(attribute);
+    meet.advance(250);
+    assert.equal(meet.ports[0].messages.at(-1).type, "left", attribute);
+  }
+});
+
+test("a heading whose text alone turns into the left screen's words is seen", () => {
+  const meet = joined();
+  const doc = meet.document;
+  const heading = doc.createElement("h1");
+  heading.textContent = "Loading";
+  doc.querySelector(".grid").replaceWith(heading);
+  meet.mutate();
+  meet.advance(250);
+  heading.firstChild.textContent = "You left the meeting";
+  meet.mutate("text");
+  meet.advance(250);
+  assert.equal(meet.ports[0].messages.at(-1).type, "left");
+});
+
+test("a read due from the last call never reads the next one early: the new call's first read comes 250 ms after it opens", () => {
+  const meet = joined();
+  meet.document.querySelector(".Oaajhc").className = "gjg47c";
+  meet.mutate("class");
+  meet.advance(250);
+  meet.advance(950);
+  meet.show("left.html");
+  meet.advance(10);
+  const openedAt = meet.now;
+  meet.show("call.html");
+  meet.advance(300);
+  const starts = meet.ports[1].messages.filter((message) => message.type === "speaking").map((message) => message.start);
+  assert.deepEqual(starts, [openedAt + 250, openedAt + 250]);
 });
 
 test("node's test runner finds only tests and the shared loader under test", () => {

@@ -5,7 +5,7 @@ import { callScript, fixture } from "./load.js";
 const script = callScript();
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const readCall = (doc) => plain(script.readCall(doc));
-const marked = (doc) => readCall(doc).people.filter((person) => person.marked).map((person) => person.id);
+const marked = (doc) => readCall(doc).people.filter((person) => person.ownName !== null).map((person) => person.id);
 
 function rosterOf(read) {
   const call = new script.Call();
@@ -16,11 +16,11 @@ function rosterOf(read) {
 
 test("each participant is read once from its tiles: its label, the self name on the tile itself, and whether it speaks", () => {
   assert.deepEqual(readCall(fixture("call.html")).people, [
-    { id: "spaces/fixture/devices/1", label: "You", ownName: "Sam Rivera", marked: true, speaks: true },
-    { id: "spaces/fixture/devices/2", label: "Priya Raman", ownName: null, marked: false, speaks: true },
-    { id: "spaces/fixture/devices/3", label: "Tomas Lindqvist", ownName: null, marked: false, speaks: false },
-    { id: "spaces/fixture/devices/4", label: "Ada Okafor", ownName: null, marked: false, speaks: true },
-    { id: "spaces/fixture/devices/9", label: null, ownName: null, marked: false, speaks: true },
+    { id: "spaces/fixture/devices/1", label: "You", ownName: "Sam Rivera", speaks: true },
+    { id: "spaces/fixture/devices/2", label: "Priya Raman", ownName: null, speaks: true },
+    { id: "spaces/fixture/devices/3", label: "Tomas Lindqvist", ownName: null, speaks: false },
+    { id: "spaces/fixture/devices/4", label: "Ada Okafor", ownName: null, speaks: true },
+    { id: "spaces/fixture/devices/9", label: null, ownName: null, speaks: true },
   ]);
 });
 
@@ -43,6 +43,61 @@ test("only a self name on a tile itself is the sign; one inside a tile, copied o
   assert.deepEqual(rosterOf(readCall(fixture("call-self-inside-every-tile.html"))), ["Ada Okafor", "Priya Raman", "Tomas Lindqvist", "You"]);
 });
 
+test("a self name that is empty or only spaces is no self name", () => {
+  for (const value of ["", "   "]) {
+    const doc = fixture("call.html");
+    doc.querySelector('[data-participant-id="spaces/fixture/devices/1"]').setAttribute("data-self-name", value);
+    assert.deepEqual(marked(doc), [], JSON.stringify(value));
+  }
+});
+
+test("a tile counts only while it is drawn: hidden, not displayed, invisible or of no size, it is neither read nor a sign of the call", () => {
+  const hides = {
+    hidden: (element) => element.setAttribute("hidden", ""),
+    "display none": (element) => element.setAttribute("style", "display: none"),
+    "visibility hidden": (element) => element.setAttribute("style", "visibility: hidden"),
+    "no width": (element) => element.setAttribute("style", "width: 0"),
+  };
+  for (const [how, hide] of Object.entries(hides)) {
+    const doc = fixture("call.html");
+    hide(doc.querySelector('[data-participant-id="spaces/fixture/devices/3"]'));
+    assert.equal(readCall(doc).people.some((person) => person.id === "spaces/fixture/devices/3"), false, how);
+    assert.equal(script.participantTiles(doc).length, 6, how);
+    const grid = fixture("call.html");
+    hide(grid.querySelector(".grid"));
+    assert.equal(script.admitted(grid), how === "no width", how);
+  }
+});
+
+test("a screen outside the call is a drawn heading or button whose whole text or label is one of Meet's words, closing punctuation and a typographic apostrophe aside", () => {
+  const screen = (html) => {
+    const doc = fixture("landing.html");
+    doc.querySelector('[role="main"]').innerHTML = html;
+    return plain(script.outsideScreen(doc)?.words ?? null);
+  };
+  assert.equal(screen("<h1>Ready to join?</h1>"), "Ready to join");
+  assert.equal(screen("<h1>Asking to be let in\u2026</h1>"), "Asking to be let in");
+  assert.equal(screen("<div role=\"heading\">You\u2019ll join the call when someone lets you in</div>"), "You'll join the call when someone lets you in");
+  assert.equal(screen("<button>  Join   now </button>"), "Join now");
+  assert.equal(screen('<div role="button" aria-label="Rejoin"><i>refresh</i></div>'), "Rejoin");
+  assert.equal(screen("<h2>You left the meeting</h2>"), "You left the meeting");
+  for (const html of [
+    "<h1>You left the meeting early</h1>",
+    "<button>Join now to discuss</button>",
+    "<button>Rejoin later?</button>",
+    "<p>You left the meeting</p>",
+    "<h1 hidden>You left the meeting</h1>",
+    '<h1 style="display: none">You left the meeting</h1>',
+    '<aside><h2>You left the meeting</h2></aside>',
+    '<div role="complementary"><button>Join now</button></div>',
+    '<div role="log"><h2>Call ended</h2></div>',
+    '<div data-message-id="m1"><h2>Call ended</h2></div>',
+    '<div data-participant-id="p"><button>Rejoin</button></div>',
+  ]) {
+    assert.equal(screen(html), null, html);
+  }
+});
+
 test("the page's phase: away from a meeting, outside its call on the waiting and left screens, in it while a tile is drawn, between otherwise", () => {
   assert.equal(script.pagePhase(fixture("landing.html"), null), "away");
   assert.equal(script.pagePhase(fixture("lobby.html"), "abc-defg-hij"), "outside");
@@ -56,6 +111,8 @@ test("the page's phase: away from a meeting, outside its call on the waiting and
   heading.textContent = "You left the meeting";
   both.body.appendChild(heading);
   assert.equal(script.pagePhase(both, "abc-defg-hij"), "in");
+  both.querySelector(".grid").setAttribute("hidden", "");
+  assert.equal(script.pagePhase(both, "abc-defg-hij"), "outside");
 });
 
 test("mute is read only from a toggle labelled as the microphone, and only as true or false", () => {

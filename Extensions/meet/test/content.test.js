@@ -6,8 +6,9 @@ const page = (name) => meetPage(name);
 const WATCH = {
   childList: true,
   subtree: true,
+  characterData: true,
   attributes: true,
-  attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
+  attributeFilter: ["class", "hidden", "style", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
 };
 
 function joined() {
