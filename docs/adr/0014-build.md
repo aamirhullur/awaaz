@@ -174,7 +174,7 @@ Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:))
 
 The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Callers for the same destination take turns within a process from the first fingerprint check through publication. Without the lock, callers share the same PID-named staging folder and can interfere with its copy or replacement. English and speaker models have separate destinations, so settling the speaker models cannot gate a dictation model reload (ADR 0016 D17). Each process uses its own staging name, and a caller that finds another process has already settled the home keeps it and drops its clone.
 
-A matching fingerprint marker still needs a fingerprint of the settled files. A missing component or changed sampled bytes require a fresh clone even if the bundle and its marker did not change.
+The settled files' own fingerprint decides, whatever the marker beside them says (D105). A missing component or changed sampled bytes require a fresh clone even if the bundle and its marker did not change.
 
 ### D29. Downloaded models are not settled
 
@@ -210,7 +210,7 @@ Drops the staging folders a process that died mid-settle left beside `home`.
 
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.fingerprint(of:))
 
-Every file under `directory` as its relative path, size and a digest of its first and last `sampleBytes`, one per line, sorted. The sample catches a model converted again to the same size, which a size alone let through; hashing whole files would read 600 MB at every launch.
+Every file under `directory` as its relative path, size and a digest of its first and last `sampleBytes`, one per line, sorted. The sample catches a model converted again to the same size, which a size alone let through; hashing whole files would read 600 MB at every launch. The path catches a file moved or renamed with its bytes unchanged (`aFileMovedWithItsBytesUnchangedMovesInTheSettledCopy`).
 
 ### D35. Download resumes after a quit
 
@@ -635,3 +635,15 @@ A partial that has reached the expected size is reused only if it passes validat
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.fingerprint(of:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (theFingerprintIsTheSameHoweverTheFolderIsSpelled)
 
 Each file's path in the fingerprint is the one the directory enumerator gives, relative to the folder, never the folder's path cut off the front of the file's. `standardizedFileURL` keeps a trailing slash on a folder URL built from `Bundle.main.resourceURL` and none on one built from `URL.cachesDirectory`, so the bundle's lines read `vocab.json` and the settled copy's `/vocab.json`: they never matched, and every load cloned the models afresh. A fresh clone is a new file to CoreML, which compiles it again: every launch and every prewarm compiled both engines, 14 to 40 s for the live one and 17 to 71 s for the whole-take one, and each launch left about 35 MB more in the app's compile cache (2026-12-04). With the settled copy kept, only the first load of a new copy compiles; after it, a new process loaded the live engine in 0.4 to 1.1 s and the whole-take one in 0.4 to 0.9 s, both ready 1.9 s after launch.
+
+### D105. Matching settled files are kept whatever the marker says
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:into:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (settledFilesThatMatchAreKeptWhateverTheMarkerSays)
+
+Whether the settled copy stays is decided by fingerprinting the settled files themselves and comparing with the bundle's, never by the marker file beside them; a marker that differs is rewritten. Earlier builds wrote markers in other formats (the first held only path and size, and one written from a folder URL without a trailing slash reads `/vocab.json`), and a process that dies between publishing the copy and writing its marker leaves none. Each of those made the first launch after an update clone the models again and compile them for 60 to 77 s. Checking the settled files costs one fingerprint, 4 to 8 ms on the real models (16 files, 590 MB), and a whole settle that rewrites an older marker took 16 to 23 ms against 16 to 17 ms with a matching one (2026-12-04).
+
+### D106. The settled folder takes the shipped folder's name on disk
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.home(for:in:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aBundleURLInAnotherCaseSettlesUnderTheShippedName)
+
+The settled copy is named after the bundled folder's name as the volume stores it, never as the URL spells it. On a case-insensitive volume a URL in another case still finds the bundled folder; a home named after that URL was a second spelling, which the retired-model sweep, comparing against the bundle's own names (D31), removed at the next settle, so the models were cloned and compiled again at every launch.
