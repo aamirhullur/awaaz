@@ -6,8 +6,8 @@
   const options = boot.page;
   let state = null;
   let screen = null;
-  let peopleOpen = options.peoplePanel;
-  let cameraOff = true;
+  let peopleOpen;
+  let cameraOff;
 
   function el(tag, attributes = {}, ...children) {
     const node = document.createElement(tag);
@@ -218,8 +218,13 @@
   }
 
   function render(next) {
+    const fresh = state === null || next.resets !== state.resets;
     state = next;
-    if (!screen || screen.phase !== state.phase) {
+    if (fresh) {
+      peopleOpen = options.peoplePanel;
+      cameraOff = true;
+    }
+    if (fresh || screen.phase !== state.phase) {
       const built = { lobby, call, left }[state.phase]();
       built.phase = state.phase;
       if (screen) screen.node.replaceWith(built.node);

@@ -230,6 +230,23 @@ test("a test waits for the revision a control returns, so an update still on its
   assert.equal((await chrome.evaluate(READ)).mic.muted, "false");
 });
 
+test("a reset gives every open page a fresh call, with People closed and the camera off", { skip: why ?? false }, async (t) => {
+  const meet = await start({ scenario: new URL("standup.json", scenarios).pathname });
+  t.after(() => meet.stop());
+  meet.jump(5000);
+  await chrome.open(meet.callUrl);
+  const camera = `document.querySelector('[data-is-muted][aria-label*="camera" i]').getAttribute("data-is-muted")`;
+  const fresh = [(await chrome.evaluate(READ)).people, await chrome.evaluate(camera)];
+  assert.deepEqual(fresh, [[], "true"]);
+  await chrome.click('button[aria-label="People"]');
+  await chrome.click('[data-is-muted][aria-label*="camera" i]');
+  await chrome.waitFor(`document.querySelectorAll('[role="listitem"]').length === 3`);
+  assert.equal(await chrome.evaluate(camera), "false");
+  await settle(meet.reset());
+  const page = await show(meet, 5000);
+  assert.deepEqual([page.people, await chrome.evaluate(camera)], fresh, "after a reset the page shows what a fresh load shows");
+});
+
 test("a scenario can put the self name on every tile, as some Meet builds are reported to", { skip: why ?? false }, async (t) => {
   const meet = await start({
     scenario: {

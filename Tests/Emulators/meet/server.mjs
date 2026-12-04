@@ -72,8 +72,9 @@ export async function start(options = {}) {
   let shown = 0;
   let stopped = false;
   let revision = 0;
+  let resets = 0;
 
-  const stateFor = (at) => ({ ...stateAt(call, at, actions), revision, clock: { mode: clock, playing: time.playing } });
+  const stateFor = (at) => ({ ...stateAt(call, at, actions), revision, resets, clock: { mode: clock, playing: time.playing } });
   const snapshot = () => stateFor(time.now());
 
   const send = (state) => {
@@ -141,6 +142,7 @@ export async function start(options = {}) {
     },
     reset() {
       actions = [];
+      resets += 1;
       time.set(0);
       return publish(0);
     },
