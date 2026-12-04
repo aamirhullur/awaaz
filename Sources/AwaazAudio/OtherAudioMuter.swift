@@ -330,7 +330,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
         }
     }
 
-    static func processes() -> [AudioProcess] {
+    static func processes(runningInput: Bool = false) -> [AudioProcess] {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
@@ -342,7 +342,12 @@ public final class OtherAudioMuter: OtherAudioMuting {
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else {
             return []
         }
-        return objects.map { object in
+        return objects.compactMap { object in
+            let isRecording =
+                value(kAudioProcessPropertyIsRunningInput, of: object, initial: UInt32(0))
+                .map { $0 != 0 } ?? false
+            // ADR 0003 D207
+            guard isRecording || !runningInput else { return nil }
             let pid = value(kAudioProcessPropertyPID, of: object, initial: pid_t(-1)) ?? -1
             return AudioProcess(
                 object: object, pid: pid,
@@ -352,10 +357,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
                     kAudioProcessPropertyIsRunningOutput, of: object, initial: UInt32(0)
                 )
                 .map { $0 != 0 } ?? false,
-                isRecording: value(
-                    kAudioProcessPropertyIsRunningInput, of: object, initial: UInt32(0)
-                )
-                .map { $0 != 0 } ?? false)
+                isRecording: isRecording)
         }
     }
 

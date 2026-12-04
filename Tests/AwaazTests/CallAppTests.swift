@@ -2,6 +2,7 @@ import AppKit
 import AwaazAudio
 import AwaazTestSupport
 import CoreAudio
+import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -49,12 +50,10 @@ import Testing
         }
     }
 
-    static let avconferenced = "/usr/libexec/avconferenced"
-
     enum Case: String, CaseIterable, CustomTestStringConvertible {
-        case chromeHelperOnAMeetCall, accessorySoftphone, backgroundOnlyApp, coreSpeech
-        case avconferencedWithFaceTimeOpen, avconferencedWithPhoneOpen, avconferencedAlone
-        case awaazDev, regularAppThatIsNoCallApp
+        case chromeHelperOnAMeetCall, accessorySoftphone, softphoneAudioOutsideItsApp
+        case recorderToolWithNoOpenApp, backgroundOnlyApp, coreSpeech, avconferencedForFaceTime
+        case awaazDev, voiceMemos, granolaTakingNotes
 
         var testDescription: String { rawValue }
     }
@@ -77,6 +76,14 @@ import Testing
             mac.onMicrophone(
                 "com.example.softphone", inside: "Softphone", at: "Contents/MacOS/Softphone")
             expected = ["Record Softphone Call"]
+        case .softphoneAudioOutsideItsApp:
+            try mac.open("Softphone", id: "com.acme.softphone")
+            mac.onMicrophone(
+                "com.acme.softphone", at: "/Library/Application Support/Acme/SoftphoneAudio")
+            expected = ["Record Softphone Call"]
+        case .recorderToolWithNoOpenApp:
+            mac.onMicrophone("recorder", at: "/usr/local/bin/recorder")
+            expected = []
         case .backgroundOnlyApp:
             try mac.open("Sync Agent", id: "com.example.syncagent", policy: .prohibited)
             mac.onMicrophone(
@@ -87,28 +94,25 @@ import Testing
                 "com.apple.CoreSpeech",
                 at: "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd")
             expected = []
-        case .avconferencedWithFaceTimeOpen:
+        case .avconferencedForFaceTime:
             try mac.open("FaceTime", id: "com.apple.FaceTime")
-            try mac.open("Phone", id: "com.apple.mobilephone")
-            mac.onMicrophone("com.apple.avconferenced", at: Self.avconferenced)
-            expected = ["Record FaceTime Call"]
-        case .avconferencedWithPhoneOpen:
-            try mac.open("Phone", id: "com.apple.mobilephone")
-            mac.onMicrophone("com.apple.avconferenced", at: Self.avconferenced)
-            expected = ["Record Phone Call"]
-        case .avconferencedAlone:
-            mac.onMicrophone("com.apple.avconferenced", at: Self.avconferenced)
-            expected = ["Record FaceTime Call"]
+            mac.onMicrophone("com.apple.avconferenced", at: "/usr/libexec/avconferenced")
+            expected = []
         case .awaazDev:
             try mac.open("Awaaz Dev", id: "com.razah.awaaz.dev")
             mac.onMicrophone(
                 "com.razah.awaaz.dev", inside: "Awaaz Dev", at: "Contents/MacOS/Awaaz Dev")
             expected = []
-        case .regularAppThatIsNoCallApp:
+        case .voiceMemos:
             try mac.open("Voice Memos", id: "com.apple.VoiceMemos")
             mac.onMicrophone(
                 "com.apple.VoiceMemos", inside: "Voice Memos", at: "Contents/MacOS/VoiceMemos")
-            expected = ["Record Voice Memos Call"]
+            expected = []
+        case .granolaTakingNotes:
+            try mac.open("Granola", id: "com.granola.app")
+            try mac.open("Google Chrome", id: "com.google.Chrome")
+            mac.onMicrophone("com.granola.app", inside: "Granola", at: "Contents/MacOS/Granola")
+            expected = []
         }
         #expect(mac.offered() == expected)
     }
@@ -126,5 +130,17 @@ import Testing
         mac.onMicrophone("com.apple.CoreSpeech", at: "/usr/libexec/corespeechd")
         #expect(mac.offered() == ["Record Google Chrome Call"])
         #expect(mac.named == ["com.google.Chrome"])
+    }
+
+    // ADR 0010 D102
+    @Test @MainActor func theMicrophoneIsReadOffTheMainThread() async {
+        let onMain = Mutex<Bool?>(nil)
+        let offered = await CallApp.offeredNow(
+            reading: {
+                onMain.withLock { $0 = Thread.isMainThread }
+                return []
+            }, open: { [] }, name: { _ in nil })
+        #expect(offered.isEmpty)
+        #expect(onMain.withLock { $0 } == false)
     }
 }

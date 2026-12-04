@@ -9,34 +9,17 @@ public protocol InputUseWatching: Sendable {
     func changes() -> AsyncStream<Set<String>>
 }
 
-/// A daemon that runs the microphone for call apps, so its use counts as theirs.
-public struct CallDaemon: Sendable {
-    /// The path of its executable.
-    public let executable: String
-    /// The apps it runs calls for: its use counts as the first of them running, or the first when none is.
-    public let apps: [String]
-    /// The name of the first app, for when none of them is running.
-    public let name: String
-}
-
 // ADR 0003 D200
 /// Follows which apps run a microphone from the HAL's own events, never polling: helpers fold into their app and awaaz leaves itself out.
 public struct InputUse: InputUseWatching {
-    // ADR 0003 D208
-    /// The daemons whose microphone use is a call app's.
-    public static let callDaemons = [
-        CallDaemon(
-            executable: "/usr/libexec/avconferenced",
-            apps: ["com.apple.FaceTime", "com.apple.mobilephone"], name: "FaceTime")
-    ]
-
     private let ownPID: pid_t
     private let processes: @Sendable () -> [AudioProcess]
     private let isRunning: @Sendable (String) -> Bool
 
     /// Watches this Mac's processes; `isRunning` says whether an app with a bundle id is open.
     public init(isRunning: @escaping @Sendable (String) -> Bool) {
-        self.init(ownPID: getpid(), processes: OtherAudioMuter.processes, isRunning: isRunning)
+        self.init(
+            ownPID: getpid(), processes: { OtherAudioMuter.processes() }, isRunning: isRunning)
     }
 
     init(
@@ -59,12 +42,12 @@ public struct InputUse: InputUseWatching {
     }
 
     // ADR 0003 D207
-    /// The processes that have audio open now, read once from the HAL, as for a menu that is opening; it starts no watch.
-    public static func processesNow() -> [AudioProcess] {
-        OtherAudioMuter.processes()
+    /// The processes running an input now, read once from the HAL, as for a menu that is opening; it starts no watch.
+    public static func recordingNow() -> [AudioProcess] {
+        OtherAudioMuter.processes(runningInput: true)
     }
 
-    /// The apps among `processes` running an input now, by bundle id, without `ownPID`: a helper as the app it runs from, WebKit as Safari, a call daemon as its app, and a process in no app left out.
+    /// The apps among `processes` running an input now, by bundle id, without `ownPID`: a helper as the app it runs from, WebKit as Safari, a process outside any app as the open app with its bundle id, and any other left out.
     public static func apps(
         of processes: [AudioProcess], ownPID: pid_t, isRunning: (String) -> Bool
     ) -> Set<String> {
@@ -72,10 +55,10 @@ public struct InputUse: InputUseWatching {
             processes.compactMap { process in
                 guard process.isRecording, process.pid != ownPID else { return nil }
                 if process.bundleID.hasPrefix(AudioProcess.webKit) { return AudioProcess.safari }
-                if let daemon = callDaemons.first(where: { $0.executable == process.executable }) {
-                    return daemon.apps.first(where: isRunning) ?? daemon.apps.first
-                }
-                return process.app.isEmpty ? nil : process.app
+                if !process.app.isEmpty { return process.app }
+                // ADR 0003 D208
+                guard !process.bundleID.isEmpty, isRunning(process.bundleID) else { return nil }
+                return process.bundleID
             })
     }
 }

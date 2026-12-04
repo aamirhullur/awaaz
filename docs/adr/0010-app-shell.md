@@ -614,9 +614,9 @@ The app never opens a path for a caller. If it did, a program could get a transc
 
 ### D102. Which apps use a microphone is read when a menu opens
 
-Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened(), AppState.callAppsNow()), `Sources/Awaaz/MenuBar/CallApp.swift` (CallApp)
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened()), `Sources/Awaaz/MenuBar/CallApp.swift` (CallApp, CallApp.offeredNow(reading:open:name:)), `Tests/AwaazTests/CallAppTests.swift` (CallAppTests.theMicrophoneIsReadOffTheMainThread)
 
-The menu offers to record an app that is using a microphone, so it needs to know which apps are. Nothing runs between calls (ADR 0017 D9), so instead of watching, the app reads the HAL's process list once each time a menu begins tracking, with the time the menu shows a recording's length from, and offers the apps on it that ADR 0017 D24 allows. While a meeting records nothing is read.
+The menu offers to record an app that is using a microphone, so it needs to know which apps are. Nothing runs between calls (ADR 0017 D9), so instead of watching, the app reads the HAL's process list once each time a menu begins tracking, with the time the menu shows a recording's length from, and offers the apps on it that ADR 0017 D24 allows. The read runs off the main thread, because it asks coreaudiod about each process and reads the Info.plist of each app bundle on the microphone (ADR 0003 D207); the open apps and their names are read on the main thread once it lands, and the menu, already open, takes the list then. Before, the whole read ran on the main thread and took 9 to 13 ms per opening, and 107 to 188 ms the first time in a new process; now 0.1 to 0.2 ms of it is left there with nothing on the microphone (2026-12-04, 34 processes listed, other builds running). Opening the menu again drops the earlier read, and a read that lands once a meeting records is dropped. While a meeting records nothing is read.
 
 ### D103. The window does not open by itself at launch
 
