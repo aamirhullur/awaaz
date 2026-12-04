@@ -83,7 +83,7 @@ function changes(value, drop) {
 
 const selfFields = shape({ name: hash, empty: flag, first: flag });
 
-function self(value, drop) {
+function selfTile(value, drop) {
   const kept = selfFields(value, drop);
   if (kept === undefined) return undefined;
   const { name, ...flags } = kept;
@@ -105,7 +105,7 @@ const PAGE_ENTRIES = {
     phase: oneOf(["away", "outside", "in", "between"]),
     screen: nullable(shape({ words: PHRASE, tag: knownOr(["h1", "h2", "button", "div", "span"]), role: knownOr(["heading", "button"]) })),
     near: list(shape({ words: PHRASE, source: oneOf(["text", "label"]), extra: number, panel: flag, drawn: DRAWN })),
-    tiles: list(shape({ p: matching(/^p\d+$/), drawn: DRAWN, self: nullable(self), selfInside: number, speaks: flag, label: nullable(oneOf(["self label", "name"])) })),
+    tiles: list(shape({ p: matching(/^p\d{1,5}$/), drawn: DRAWN, self: nullable(selfTile), selfInside: number, speaks: flag, label: nullable(oneOf(["self label", "name"])) })),
     mic: nullable(shape({ muted: knownOr(["true", "false"]), drawn: DRAWN })),
   },
 };

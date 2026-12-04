@@ -71,12 +71,14 @@ function recorderWorker() {
       },
     },
   });
+  context.self = context;
   context.importScripts = (...files) => {
     for (const file of files) vm.runInContext(source(file), context, { filename: file });
   };
   vm.runInContext(readFileSync(recorderFile("worker.js"), "utf8"), context, { filename: "recorder/worker.js" });
   return {
     natives,
+    global: context,
     get log() {
       return natives.find((port) => port.name === LOG)?.messages ?? [];
     },
@@ -281,7 +283,10 @@ test("the worker writes a page entry only as its table allows: a field it does n
     url: "https://meet.google.com/abc-defg-hij?authuser=sam@x",
     screen: { words: "Sam Rivera", tag: "Ada", role: "Okafor" },
     near: [{ words: "You left the meeting", source: "text", extra: "Lunch at noon?", panel: true, drawn: "drawn" }, "secret caption text"],
-    tiles: [{ p: "spaces/fixture/devices/1", drawn: "drawn", self: { name: "h:0123456789abcdef", raw: "Sam Rivera", empty: false, first: true }, selfInside: 1, speaks: true, label: "Priya Raman" }],
+    tiles: [
+      { p: "spaces/fixture/devices/1", drawn: "drawn", self: { name: "h:0123456789abcdef", raw: "Sam Rivera", empty: false, first: true }, selfInside: 1, speaks: true, label: "Priya Raman" },
+      { p: "p1234567890123456789", drawn: "drawn", self: null, selfInside: 0, speaks: false, label: "name" },
+    ],
     mic: { muted: "Tomas", drawn: "drawn" },
   });
   recorder.deliver({ t: 2, kind: "batches", batches: 1, records: 3, changes: { "added tile": 2, "Caption Speaker tile": 1 }, phaseMs: { max: 0.1, total: "Lindqvist" }, pageMs: { max: 0.2, total: 0.2 }, changesMs: { max: 0, total: 0 } });
@@ -294,9 +299,12 @@ test("the worker writes a page entry only as its table allows: a field it does n
       phase: "in",
       screen: { tag: "other", role: "other" },
       near: [{ words: "You left the meeting", source: "text", panel: true, drawn: "drawn" }],
-      tiles: [{ drawn: "drawn", self: { alias: "n1", empty: false, first: true }, selfInside: 1, speaks: true }],
+      tiles: [
+        { drawn: "drawn", self: { alias: "n1", empty: false, first: true }, selfInside: 1, speaks: true },
+        { drawn: "drawn", self: null, selfInside: 0, speaks: false, label: "name" },
+      ],
       mic: { muted: "other", drawn: "drawn" },
-      dropped: 8,
+      dropped: 9,
     },
     { t: 2, kind: "batches", batches: 1, records: 3, changes: { "added tile": 2 }, phaseMs: { max: 0.1 }, pageMs: { max: 0.2, total: 0.2 }, changesMs: { max: 0, total: 0 }, dropped: 2 },
     { t: 7, kind: "unknown" },
@@ -315,6 +323,11 @@ test("the worker writes a message on the call's connection only as its table all
     [{ end: 5, names: ["n1"], code: "c1", dropped: 6 }, { type: "muted", value: true }, { dropped: 1 }],
   );
   assertNoSecrets(JSON.stringify(sw.log), "the log");
+});
+
+test("the recorder's worker leaves the service worker's own self in place", () => {
+  const sw = recorderWorker();
+  assert.equal(sw.global.self, sw.global);
 });
 
 test("with no recorder host the worker stops recording at once, tries no more and logs nothing", () => {
