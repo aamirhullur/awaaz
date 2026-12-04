@@ -93,6 +93,8 @@ final class MeetingCoordinator {
     // ADR 0017 D12
     private(set) var store: TakeStore?
     @ObservationIgnored var ended: ((UUID) -> Void)?
+    // ADR 0017 D23
+    @ObservationIgnored var takeBegins: (() -> Void)?
 
     @ObservationIgnored private let takes: TakeCoordinator
     @ObservationIgnored private let callTrack: (String) -> any TrackCapturing
@@ -345,6 +347,8 @@ final class MeetingCoordinator {
         guard let live else { return }
         switch edge {
         case .began(let pressed):
+            // ADR 0017 D23
+            takeBegins?()
             self.live?.dictations = live.dictations + 1
             guard live.dictations == 0, !isPaused else { return }
             let start = hostTime(pressed)

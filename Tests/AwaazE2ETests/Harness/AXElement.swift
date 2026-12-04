@@ -57,6 +57,12 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
         (attribute("AXWindows") as? [AXUIElement] ?? []).map(AXElement.init)
     }
 
+    var focusedWindow: AXElement? {
+        guard let value = attribute("AXFocusedWindow"), CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return AXElement(raw: value as! AXUIElement)
+    }
+
     // ADR 0013 D119
     var actions: [String] {
         var names: CFArray?

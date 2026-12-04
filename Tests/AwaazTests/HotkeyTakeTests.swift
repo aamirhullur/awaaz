@@ -45,7 +45,7 @@ import Testing
     func withRig(
         recognizer: FakeRecognizer = FakeRecognizer(
             takes: Array(repeating: "hello there", count: 6)),
-        pieces: (any PieceHearing)? = nil,
+        pieces: (any PieceHearing)? = nil, keyboard: KeyboardFocus? = nil,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -68,7 +68,14 @@ import Testing
         parts.accessibility = FakeAccessibility()
         parts.pasteboard = QuietPasteboard()
         parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            if let keyboard {
+                Paster(
+                    events: keyboard, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0
+                )
+            } else {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
         }
         parts.rawShortcutHeld = { false }
         parts.hotkey = { _ in key }

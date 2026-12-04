@@ -84,6 +84,11 @@ final class MeetingWindow: NSPanel {
         }
     }
 
+    func vanish() {
+        closes = {}
+        orderOut(nil)
+    }
+
     private func settled() {
         isMoving = false
         if frame != rest { setFrame(rest, display: true) }
