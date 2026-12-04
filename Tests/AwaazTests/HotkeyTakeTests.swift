@@ -23,6 +23,7 @@ import Testing
         let store: TakeStore
         let custody: InMemoryKeyCustody
         let clock: TestClock
+        let pastes: PasteLog
 
         var showsLockBadge: Bool {
             preview.isShown && preview.showsLockBadge
@@ -96,7 +97,7 @@ import Testing
         try #require(key.isActive)
         let rig = Rig(
             coordinator: coordinator, preview: preview, key: key, recognizer: recognizer,
-            vocabulary: vocabulary, store: store, custody: custody, clock: clock)
+            vocabulary: vocabulary, store: store, custody: custody, clock: clock, pastes: pastes)
         try await body(rig)
         #expect(await eventually { rig.isAtRest })
     }

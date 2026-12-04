@@ -2,6 +2,7 @@ import AVFAudio
 import AwaazAudio
 import AwaazCore
 import AwaazMeetings
+import AwaazSpeakers
 import AwaazSpeech
 import AwaazStore
 import Foundation
@@ -11,18 +12,19 @@ import os
 // ADR 0017 D9
 @Observable
 final class MeetingCoordinator {
-    struct Recording: Equatable {
+    nonisolated struct Recording: Equatable, Sendable {
         let id: UUID
         let appBundleID: String
         let appName: String
         let startedAt: Date
     }
 
-    enum Phase: Equatable {
+    nonisolated enum Phase: Equatable, Sendable {
         case idle
         case starting(appName: String)
         case recording(Recording)
         case stopping(Recording)
+        case sorting(Recording)
     }
 
     // ADR 0013 D80
@@ -37,6 +39,10 @@ final class MeetingCoordinator {
             let ago = AVAudioTime.hostTime(
                 forSeconds: max((ContinuousClock.now - instant).seconds, 0))
             return now > ago ? now - ago : 0
+        }
+        // ADR 0016 D14
+        var voices: @Sendable () -> (any VoiceSorting)? = {
+            SpeakerModels.bundled().map { SpeakerPass(models: $0) }
         }
     }
 
@@ -65,6 +71,7 @@ final class MeetingCoordinator {
         let wakes: AsyncStream<Void>.Continuation
         var queue = PieceQueue()
         var merger = LineMerger()
+        var speaker: SpeakerWorker?
         var callSettled = -Double.infinity
         var tracksOpen = 2
         var dictations = 0
@@ -106,7 +113,9 @@ final class MeetingCoordinator {
     @ObservationIgnored private let route: () -> OutputRoute
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
+    @ObservationIgnored private let voices: @Sendable () -> (any VoiceSorting)?
     @ObservationIgnored private var live: Live?
+    @ObservationIgnored private var speakerWorker: SpeakerWorker?
     @ObservationIgnored private let logger = Logger.app
 
     init(takes: TakeCoordinator, settings: Settings, parts: Parts = Parts()) {
@@ -118,11 +127,14 @@ final class MeetingCoordinator {
         route = parts.route
         clock = parts.clock
         hostTime = parts.hostTime
+        voices = parts.voices
     }
+
+    var hasRunningSpeakerWorker: Bool { speakerWorker?.isRunning == true }
 
     var recording: Recording? {
         switch phase {
-        case .recording(let recording), .stopping(let recording): recording
+        case .recording(let recording), .stopping(let recording), .sorting(let recording): recording
         case .idle, .starting: nil
         }
     }
@@ -189,6 +201,11 @@ final class MeetingCoordinator {
             startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
         live.watch = watch(callApp: bundleID)
+        if !hasRunningSpeakerWorker {
+            let worker = SpeakerWorker(voices: voices)
+            speakerWorker = worker
+            live.speaker = worker
+        }
         live.hearing = Task { [weak self] in await self?.hearPieces(wakes) }
         live.minutes = countMinutes()
         self.live = live
@@ -286,24 +303,59 @@ final class MeetingCoordinator {
         for task in live.cutting {
             await task.value
         }
+        guard self.live?.id == recording.id else { return }
         takes.dictating = nil
         self.live = nil
         if let store {
             do {
-                try await Self.end(recording.id, at: AppClock.now, in: store)
+                // ADR 0016 D16
+                if let speaker = live.speaker, speaker.canFinish {
+                    try await sort(recording, with: speaker, in: store)
+                } else {
+                    try await Self.end(recording.id, at: AppClock.now, state: .ready, in: store)
+                }
             } catch {
+                live.speaker?.cancel()
                 logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
             }
         }
+        guard self.recording?.id == recording.id else { return }
         isPaused = false
         phase = .idle
         logger.notice("meeting \(recording.id, privacy: .public) ended")
         ended?(recording.id)
     }
 
+    // ADR 0016 D16
+    private func sort(
+        _ recording: Recording, with speaker: SpeakerWorker, in store: TakeStore
+    ) async throws {
+        let deadline = clock.speakerDeadline(after: SpeakerWorker.finishBudget)
+        let endedAt = AppClock.now
+        do {
+            try await Self.end(recording.id, at: endedAt, state: .sorting, in: store)
+        } catch {
+            speaker.cancel()
+            guard phase == .stopping(recording) else { return }
+            logger.error("meeting \(recording.id, privacy: .public) sorting not stored: \(error)")
+            try await Self.finishUnsortedRecording(recording.id, at: endedAt, in: store)
+            return
+        }
+        guard phase == .stopping(recording) else { return }
+        phase = .sorting(recording)
+        let sorting = await speaker.awaitSorting(until: deadline)
+        guard phase == .sorting(recording) else { return }
+        await Self.completeSorting(of: recording.id, with: sorting, in: store)
+    }
+
     // ADR 0017 D14
     func endAtQuit() {
-        guard let recording, var live else { return }
+        speakerWorker?.cancel()
+        guard let recording else { return }
+        guard var live else {
+            phase = .idle
+            return
+        }
         let tasks = [live.watch, live.hearing, live.grace, live.minutes, live.tag]
         for task in live.cutting + tasks.compactMap({ $0 }) {
             task.cancel()
@@ -322,7 +374,7 @@ final class MeetingCoordinator {
         guard let store else { return }
         do {
             try Self.append(held, to: recording.id, in: store)
-            try store.endMeeting(id: recording.id, at: AppClock.now, state: .ready)
+            try store.endMeeting(id: recording.id, at: AppClock.now, state: .interrupted)
             logger.notice(
                 "meeting \(recording.id, privacy: .public) ended at quit, \(unheard, format: .fixed(precision: 1), privacy: .public) s unheard"
             )
@@ -465,6 +517,7 @@ final class MeetingCoordinator {
                 switch outcome {
                 case .heard(let heard):
                     await store(line(from: heard, of: piece), in: id)
+                    if piece.track == .call, live?.id == id { live?.speaker?.offer(piece) }
                 case .busy, .preempted:
                     live?.queue.putBack(piece)
                     await recognizerFree()
@@ -637,11 +690,16 @@ extension MeetingCoordinator {
 
     @concurrent
     private nonisolated static func end(
+        _ meeting: UUID, at date: Date, state: MeetingRecord.State, in store: TakeStore
+    ) async throws {
+        try store.endMeeting(id: meeting, at: date, state: state)
+    }
+
+    @concurrent
+    private nonisolated static func finishUnsortedRecording(
         _ meeting: UUID, at date: Date, in store: TakeStore
-    )
-        async throws
-    {
-        try store.endMeeting(id: meeting, at: date, state: .ready)
+    ) async throws {
+        try store.finishUnsortedRecording(meeting, at: date)
     }
 
     @concurrent

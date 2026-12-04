@@ -498,6 +498,34 @@ import Testing
         }
     }
 
+    @Test func speakerSortingCommitsAssignmentsAndReadyTogether() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .sorting)
+            try store.createMeeting(meeting)
+            let line = try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "x", text: "X")
+            let speaker = MeetingSpeakerRecord(label: 1)
+            let before = try #require(try store.meeting(id: meeting.id))
+            #expect(throws: TakeStoreError.lineNotFound(line + 1)) {
+                try store.completeSpeakerSorting(
+                    of: meeting.id, speakers: [speaker],
+                    lines: [line: speaker.id, line + 1: speaker.id])
+            }
+            #expect(try store.meeting(id: meeting.id) == before)
+            try store.completeSpeakerSorting(
+                of: meeting.id, speakers: [speaker], lines: [line: speaker.id])
+            try store.renameSpeaker(id: speaker.id, to: "Priya")
+            let ready = try #require(try store.meeting(id: meeting.id))
+            #expect(ready.meeting.state == .ready)
+            #expect(ready.lines.map(\.speakerID) == [speaker.id])
+            #expect(ready.speakers.map(\.name) == ["Priya"])
+            #expect(throws: TakeStoreError.meetingNotSorting(meeting.id)) {
+                try store.completeSpeakerSorting(of: meeting.id, speakers: [], lines: [:])
+            }
+            #expect(try store.meeting(id: meeting.id) == ready)
+        }
+    }
+
     @Test func renamingASpeakerRenamesEveryLineOfThatVoice() throws {
         try withStore { store in
             let first = MeetingSpeakerRecord(label: 1)

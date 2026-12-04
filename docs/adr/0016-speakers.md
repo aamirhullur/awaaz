@@ -2,7 +2,7 @@
 
 Status: accepted.
 
-Context: How Awaaz sorts the voices on a call track while the call goes on, keeping no audio: the `AwaazSpeakers` library, its copy of FluidAudio's offline diarizer, the speaker models, and how a voice is matched against saved voiceprints. Who feeds it pieces, and what is done with the sorting, is outside this record. Each decision below carries a pointer, `ADR 0016 Dn`, beside the code it governs.
+Context: How Awaaz sorts the voices on a call track while the call goes on, keeping no audio: the `AwaazSpeakers` library, its copy of FluidAudio's offline diarizer, the speaker models, and how a voice is matched against saved voiceprints. D14 to D19 cover how a meeting feeds it and stores what it sorts; the meeting itself is in ADR 0017. Each decision below carries a pointer, `ADR 0016 Dn`, beside the code it governs.
 
 ## Decisions
 
@@ -34,7 +34,7 @@ Upstream links fastcluster's C++ through a wrapper target. The pass ports the on
 
 Where: `Sources/AwaazSpeakers/WindowFeed.swift` (slices, append)
 
-A piece says where it starts in the call. A gap before it is filled with silence; the part of a piece before what has already arrived is dropped, so a repeated or overlapping piece lands once. A piece is cut into slices of at most one window, and the windows ready before a slice run before it is appended, so the retained tail stays under 20 s (`theFeedHoldsUnderTwoWindows`, and the pass's `mostHeldSeconds`). Models can also hold temporary copies of the windows they run. A piece whose call is cancelled can be sent again: the slices it appended are dropped as already arrived, and the windows left waiting run first (`aPieceRetriedAfterAStopLandsOnce` checks this in the feed). `aPrecancelledPieceCanBeSentAgain` checks the result of replaying a piece on the real models after cancellation at entry.
+A piece says where it starts in the call. A gap before it is filled with silence; the part of a piece before what has already arrived is dropped, so a repeated or overlapping piece lands once. A piece is cut into slices of at most one window, and the windows ready before a slice run before it is appended, so the retained tail stays under 20 s (`theFeedHoldsUnderTwoWindows`, and the pass's `mostHeldSeconds`). Models can also hold temporary copies of the windows they run. A piece that starts before the call, stamped a moment before the meeting's start, keeps only its part from the start on, by the same rule (`aPieceThatStartsBeforeTheCallKeepsOnlyItsPartAfter`), so a clock edge never stops the app. A piece whose call is cancelled can be sent again: the slices it appended are dropped as already arrived, and the windows left waiting run first (`aPieceRetriedAfterAStopLandsOnce` checks this in the feed). `aPrecancelledPieceCanBeSentAgain` checks the result of replaying a piece on the real models after cancellation at entry.
 
 ### D6. Windows deep in silence are skipped
 
@@ -83,3 +83,41 @@ Where: `script/fetch-models.sh` (speakers), `script/speakers.manifest`
 Where: `Tests/AwaazSpeakersTests/Fixture.swift` (models), `SpeakerPassTests.swift`, `script/verify.py` (Bundles)
 
 `SpeakerPassTests` runs the real models only with `AWAAZ_SPEAKER_MODELS` set to their folder, and skips otherwise, so an explicit `swift test` can run them. `verify.py` clears the variable for its test bundles so its content cache and CI never depend on what this Mac has. The fixture is 33 s cut from the bench's synthetic four-voice file, with its script.
+
+### D14. A bounded worker takes heard call pieces
+
+Where: `Sources/Awaaz/Meetings/SpeakerWorker.swift` (SpeakerWorker), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.hearPieces(_:))
+
+The hearing loop offers each heard call piece in order, including pieces that made no line. You pieces are never offered. An independent utility-priority task owns the pass and loads the bundled models off the main actor at the first window (D9). The worker holds at most eight pending pieces in addition to the one it is feeding and the pass's rolling tail (D3). If the backlog fills, the rest of the pass is discarded so a partial timeline cannot mislabel the transcript. A timed-out pass that still has not returned occupies the worker slot, so subsequent meetings record and stay unsorted without accumulating model work.
+
+### D15. A call line takes the voice that covers most of its span
+
+Where: `Sources/AwaazSpeakers/SpeakerSorting.swift` (SpeakerSorting.speaker(from:to:)), `Sources/Awaaz/Meetings/SpeakerAssignment.swift` (SpeakerAssignment)
+
+A call line's span is its piece's, start to end; the words' own times run late (ADR 0002 D182), so the piece is the surer span. The voice whose spans overlap it the longest wins, the first-numbered on a tie. A line no voice overlaps keeps no speaker and reads Them: on the real standup the 7 such pieces of 68 were noise or near silence (RMS 0.002 to 0.07) that a stand-in recognizer had turned into lines. Only voices that own a line are stored, labelled 1 to N in the order their first lines begin, so Speaker 1 is the first speaker the transcript shows. You lines are never assigned: the You track is the person.
+
+### D16. Stop gives speaker sorting five seconds after the transcript drains
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.stop()), `Sources/Awaaz/Meetings/SpeakerWorker.swift` (SpeakerWorker.awaitSorting(on:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.completeSpeakerSorting(of:speakers:lines:))
+
+After the transcript drain (ADR 0017 D13), a meeting with a running pass is stored with its end as `sorting`, then publishes that phase for the open Meetings page (ADR 0011 D367). Closing the worker's input lets its pending pieces drain, followed by the last windows and clustering (D7). An absolute deadline is captured on the injected clock when the transcript drains, before the sorting state is stored. A one-shot sleep closes the result stream at that deadline, and accepting a result checks the clock again even if the sleeping task has not run. The stopping coordinator marks the worker discarded, closes the streams immediately and requests task cancellation on a utility dispatch queue. The worker checks the discard flag before opening the models, feeding another piece or starting final clustering, even if task cancellation has yet to run. Swift runs cancellation handlers synchronously in the caller of cancel(), so a stuck handler cannot hold the main actor or delay ready. The worker still occupies its slot until it exits. Only the stopping coordinator can write the result. A late result has no path to the store. The store replaces the speakers and sets the meeting ready in one transaction guarded by `sorting`. If assignment fails, a separate state-only write makes the transcript ready where the store is still writable. Both writes require the stored state to remain sorting. A rejected initial sorting write falls back to one state-only write from recording to ready with the same end time. If the store also rejects that write, the saved lines remain for launch recovery. Quit abandons any result the coordinator has yet to hand off to the store. If the assignment transaction is already underway when Quit begins, SQLite either commits the assignments and ready state together or leaves the saved lines in sorting for launch recovery to mark interrupted (ADR 0017 D14). A name given after ready cannot be replaced by the sorting pass.
+
+Optimized benchmarks on a 10-core Apple M5 timed assignment plus ready, including the encrypted SQLite commit, in batches of 21 synthetic one-hour meetings with 640 call lines and four speakers. The previous implementation took 7.2 ms median and 48.1 ms worst in the higher-load batch (1-minute load average 5.63 to 5.37). The version without the Quit commit observer took 7.9 ms median and 35.0 ms worst with a release build running alongside it (1-minute load average 4.33 to 4.19). A second batch on that version measured 7.1 ms median and 10.4 ms worst (1-minute load average 3.65 at the end). At these measured durations the single transaction shares the store queue with the existing synchronous Meetings reads and edits. The page keeps the same selection, rename and undo semantics as main. Moving app-wide store calls off the main actor is separate work.
+
+### D17. Speaker work is independent of the recognizer line
+
+Where: `Sources/Awaaz/Meetings/SpeakerWorker.swift` (SpeakerWorker.sort(_:voices:)), `Tests/AwaazTests/MeetingSpeakersTests.swift`
+
+Only hearing the meeting's pieces uses the recognizer line (ADR 0001 D71 and D72). Model loading, live speaker inference and final clustering all run independently. The recognizer never waits for cancellation or completion of the speaker task. Model settlement takes turns only within each destination (ADR 0014 D28), so a reload of the English engine does not wait on the speaker model cache either. Core ML still schedules both models on shared hardware. The regressions hold the first feed and a later feed and require a real coordinator take to start recognition and post a paste stroke through the test pasteboard before the feed is released.
+
+### D18. A missing or failed pass costs the speakers, never a line
+
+Where: `Sources/Awaaz/Meetings/SpeakerWorker.swift` (SpeakerWorker), `Sources/Awaaz/Meetings/MeetingCoordinator+Speakers.swift` (MeetingCoordinator.completeSorting(of:with:in:))
+
+Missing models, a pass failure, a full speaker backlog or the sorting deadline leave the saved call lines as Them. A failed pass stops receiving audio and releases its state when its task returns. The transcript is stored as it is heard, and speaker work has no way to delay its drain. A quit or crash before the assignment transaction commits keeps the saved lines unsorted, and launch recovery marks a meeting left in recording or sorting interrupted (ADR 0017 D14, ADR 0007 D107).
+
+### D19. Real-call tests run only when pointed at a call
+
+Where: `Tests/AwaazTestSupport/CallRecording.swift` (CallRecording.folder), `Tests/AwaazTests/MeetingStandupTests.swift`, `Tests/AwaazSpeakersTests/RealCallTests.swift`
+
+A real call's audio is personal, so it is never committed: the tests read a folder of `.wav` files named by `AWAAZ_CALL_AUDIO`, with a reference `transcript-speakers.md` beside it, and skip without it or without `AWAAZ_SPEAKER_MODELS`. `MeetingStandupTests` plays the call through the real coordinator, cutter, worker and pass with a stand-in recognizer and checks each line's speaker against the reference. `RealCallTests` loops the call to an hour and measures the pass in isolation. The unit tests with a held worker cover the queue, deadline and paste ordering independently of model performance. verify.py clears the recording and model variables, as with the meetings soak (ADR 0017 D18, D13).

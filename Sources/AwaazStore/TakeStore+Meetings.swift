@@ -81,6 +81,16 @@ extension TakeStore {
         )
     }
 
+    // ADR 0016 D16
+    package func finishUnsortedRecording(_ meeting: UUID, at date: Date) throws {
+        guard Exporter.canRepresentDate(date) else { throw TakeStoreError.invalidMeetingTime }
+        try updateMeeting(
+            meeting,
+            sql:
+                "UPDATE meetings SET endedAt = ?, state = 'ready' WHERE id = ? AND state = 'recording'",
+            arguments: [date.timeIntervalSinceReferenceDate, meeting.uuidString])
+    }
+
     /// The newest `limit` meetings with counts and speakers. Pass the last start and id to continue through ties.
     public func meetings(
         limit: Int, before: Date? = nil, beforeID: UUID? = nil
@@ -348,28 +358,63 @@ extension TakeStore {
     public func replaceSpeakers(
         of meeting: UUID, with speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
     ) throws {
-        let given = Set(speakers.map(\.id))
-        if let unknown = lines.values.first(where: { !given.contains($0) }) {
-            throw TakeStoreError.speakerNotFound(unknown)
-        }
+        try Self.validateSpeakerAssignments(speakers: speakers, lines: lines)
         try queue.write { db in
             try Self.requireMeeting(meeting, db)
-            try db.execute(
-                sql: "DELETE FROM meeting_speakers WHERE meetingID = ?",
-                arguments: [meeting.uuidString])
-            for speaker in speakers {
-                try MeetingSpeakerRow(speaker, meetingID: meeting).insert(db)
-            }
-            for (line, speaker) in lines.sorted(by: { $0.key < $1.key }) {
-                try db.execute(
-                    sql: "UPDATE meeting_lines SET speakerID = ? WHERE id = ? AND meetingID = ?",
-                    arguments: [speaker.uuidString, line, meeting.uuidString])
-                guard db.changesCount > 0 else { throw TakeStoreError.lineNotFound(line) }
-            }
+            try Self.writeSpeakers(of: meeting, speakers: speakers, lines: lines, db)
         }
         Log.store.info(
             "Sorted meeting \(meeting.uuidString, privacy: .public) into \(speakers.count) speakers"
         )
+    }
+
+    // ADR 0016 D16
+    /// Writes a sorting meeting's speaker assignments and moves it to ready in one transaction.
+    public func completeSpeakerSorting(
+        of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
+    ) throws {
+        try Self.validateSpeakerAssignments(speakers: speakers, lines: lines)
+        try queue.write { db in
+            try Self.readyAfterSorting(meeting, db)
+            try Self.writeSpeakers(of: meeting, speakers: speakers, lines: lines, db)
+        }
+    }
+
+    package func completeUnsortedMeeting(_ meeting: UUID) throws {
+        try queue.write { db in try Self.readyAfterSorting(meeting, db) }
+    }
+
+    private static func readyAfterSorting(_ meeting: UUID, _ db: Database) throws {
+        try db.execute(
+            sql: "UPDATE meetings SET state = 'ready' WHERE id = ? AND state = 'sorting'",
+            arguments: [meeting.uuidString])
+        guard db.changesCount > 0 else { throw TakeStoreError.meetingNotSorting(meeting) }
+    }
+
+    private static func writeSpeakers(
+        of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID], _ db: Database
+    ) throws {
+        try db.execute(
+            sql: "DELETE FROM meeting_speakers WHERE meetingID = ?",
+            arguments: [meeting.uuidString])
+        for speaker in speakers {
+            try MeetingSpeakerRow(speaker, meetingID: meeting).insert(db)
+        }
+        for (line, speaker) in lines.sorted(by: { $0.key < $1.key }) {
+            try db.execute(
+                sql: "UPDATE meeting_lines SET speakerID = ? WHERE id = ? AND meetingID = ?",
+                arguments: [speaker.uuidString, line, meeting.uuidString])
+            guard db.changesCount > 0 else { throw TakeStoreError.lineNotFound(line) }
+        }
+    }
+
+    private static func validateSpeakerAssignments(
+        speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
+    ) throws {
+        let given = Set(speakers.map(\.id))
+        if let unknown = lines.values.first(where: { !given.contains($0) }) {
+            throw TakeStoreError.speakerNotFound(unknown)
+        }
     }
 
     /// Names one speaker, and so every line of that voice; nil takes the name away. An unknown id throws `speakerNotFound`.

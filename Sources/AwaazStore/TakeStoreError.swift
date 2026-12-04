@@ -8,6 +8,8 @@ public enum TakeStoreError: Error, Sendable, Equatable {
     case noAudio(UUID)
     /// No meeting has this id.
     case meetingNotFound(UUID)
+    /// The meeting is no longer being sorted.
+    case meetingNotSorting(UUID)
     /// No speaker of that meeting has this id.
     case speakerNotFound(UUID)
     /// No line of that meeting has this id.

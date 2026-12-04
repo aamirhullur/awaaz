@@ -777,7 +777,7 @@ struct MeetingSoakTests {
             }
             soak.meetings.endAtQuit()
             let after = soak.lines
-            #expect(soak.state == .ready)
+            #expect(soak.state == .interrupted)
             #expect(Array(after.prefix(before.count)).map(\.heard) == before.map(\.heard))
             soak.expected = CallSoak.expected(soak.call, track: .call, buffers: soak.sent)
             let unheard = soak.expected.reduce(0) { $0 + $1.duration } - soak.hearing.heardSeconds
@@ -789,7 +789,7 @@ struct MeetingSoakTests {
             let relaunched = MeetingCoordinator(
                 takes: soak.rig.coordinator, settings: soak.rig.coordinator.settings)
             await relaunched.open(soak.rig.store)
-            #expect(soak.state == .ready, "a quit is not a crash")
+            #expect(soak.state == .interrupted, "a relaunch leaves a quit meeting as quit left it")
         }
     }
 
