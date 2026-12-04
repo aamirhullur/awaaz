@@ -27,7 +27,7 @@ export function run(files, globals = {}) {
 }
 
 export function callScript() {
-  return vm.runInContext("({ SELECTORS, HOLD_MS, readCall, admitted, meetingCode, Call })", run(["call.js"]));
+  return vm.runInContext("({ SELECTORS, HOLD_MS, readCall, admitted, drawnTiles, stillDrawn, meetingCode, Call })", run(["call.js"]));
 }
 
 export function silentConsole() {
@@ -93,7 +93,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
       observers.push(this);
     }
     observe(_target, options) {
-      this.options = { ...options };
+      this.options = JSON.parse(JSON.stringify(options));
     }
     disconnect() {
       this.options = null;

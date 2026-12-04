@@ -4,12 +4,12 @@ import { meetPage, onlyAllowedKeys } from "./load.js";
 
 const page = (name) => meetPage(name);
 
-test("before a call it watches only for new elements and opens nothing", () => {
+test("before a call it watches only for new elements and participant ids, and opens nothing", () => {
   const meet = page("lobby.html");
   meet.mutate();
   meet.advance(5000);
   assert.equal(meet.ports.length, 0);
-  assert.deepEqual(meet.observer.options, { childList: true, subtree: true });
+  assert.deepEqual(meet.observer.options, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] });
 });
 
 test("joining opens one connection named meet and sends the roster, mute and who speaks", () => {
@@ -69,7 +69,7 @@ test("leaving closes open turns, says left, hangs up, and a rejoin opens a fresh
     { type: "left" },
   ]);
   assert.equal(meet.ports[0].connected, false);
-  assert.deepEqual(meet.observer.options, { childList: true, subtree: true });
+  assert.deepEqual(meet.observer.options, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] });
   meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.ports.length, 2);

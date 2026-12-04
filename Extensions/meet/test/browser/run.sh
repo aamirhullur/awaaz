@@ -141,6 +141,15 @@ await_line '"type":"roster"' 2
 ab eval "history.pushState({}, '', '/xyz-wxyz-xyz'); location.pathname"
 await_line '"type":"left"' 2
 await_line "host exits" 2
+ab eval "document.querySelector('.Oaajhc').className = 'gjg47c'; 'the old tiles change'"
+sleep 2
+if grep -q '"code":"xyz-wxyz-xyz"' "$record"; then
+  echo "FAIL: the new meeting was read from the old tiles" >&2
+  exit 1
+fi
+echo "nothing sent for the new meeting while the old tiles are drawn"
+echo "== Meet draws the new meeting's tiles"
+show call.html
 await_line '"code":"xyz-wxyz-xyz"'
 echo "== then the tab navigates away mid-call"
 ab open "https://meet.google.com/left.html" >/dev/null

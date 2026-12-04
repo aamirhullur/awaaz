@@ -10,6 +10,7 @@ function joined(name = "call.html", edit) {
 }
 
 const rosterOf = (meet) => meet.messages.find((message) => message.type === "roster");
+const AT_THE_DOOR = { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] };
 
 test("chat and caption rows that carry a participant id never put their text in the roster", () => {
   const meet = joined();
@@ -31,7 +32,7 @@ test("Meet's home page is neither watched nor read, and a call reached from it i
   meet.show("lobby.html");
   meet.navigate("/abc-defg-hij");
   meet.advance(250);
-  assert.deepEqual(meet.watching, { childList: true, subtree: true });
+  assert.deepEqual(meet.watching, AT_THE_DOOR);
   meet.show("call.html");
   meet.advance(250);
   assert.equal(rosterOf(meet).code, "abc-defg-hij");
@@ -43,7 +44,7 @@ test("a waiting screen with a Present now button and no tiles opens nothing and 
   meet.advance(5000);
   assert.equal(meet.ports.length, 0);
   assert.equal(meet.reads.length, 0);
-  assert.deepEqual(meet.watching, { childList: true, subtree: true });
+  assert.deepEqual(meet.watching, AT_THE_DOOR);
 });
 
 test("with the person's own tile unmarked, no one gets a speaking edge, and the tile labelled You least of all", () => {
@@ -75,7 +76,10 @@ test("with the self name inside every tile and on no tile itself, no one gets a 
   );
 });
 
-test("a move to another meeting code with the old tiles still drawn ends the old call and starts a new one", () => {
+const edgesOf = (meet) =>
+  meet.messages.filter((message) => message.type === "speaking" || message.type === "stopped").map((message) => [message.type, message.name]);
+
+function movedWithOldTilesDrawn() {
   const meet = joined();
   meet.navigate("/xyz-wxyz-xyz");
   meet.advance(250);
@@ -86,12 +90,75 @@ test("a move to another meeting code with the old tiles still drawn ends the old
     { type: "left" },
   ]);
   assert.equal(meet.ports[0].connected, false);
+  meet.document.querySelector(".Oaajhc").className = "gjg47c";
+  meet.document.querySelector('[data-is-muted="false"]').setAttribute("data-is-muted", "true");
+  meet.mutate();
+  meet.advance(5000);
+  assert.equal(meet.ports.length, 1, "nothing is sent for the new code while the old tiles are drawn");
+  assert.deepEqual(meet.watching, AT_THE_DOOR);
+  return meet;
+}
+
+test("a move to another meeting code ends the old call and sends nothing for the new one until Meet draws new tiles", () => {
+  const meet = movedWithOldTilesDrawn();
+  meet.show("call.html");
+  meet.advance(250);
   assert.equal(meet.ports.length, 2);
   assert.deepEqual(meet.ports[1].messages[0], {
     type: "roster",
     code: "xyz-wxyz-xyz",
     names: ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"],
   });
+});
+
+test("after a move to another meeting code, the old tiles taking new participant ids is a new call", () => {
+  const meet = movedWithOldTilesDrawn();
+  for (const tile of meet.document.querySelectorAll("[data-participant-id]")) {
+    tile.setAttribute("data-participant-id", tile.getAttribute("data-participant-id").replace("fixture", "other"));
+  }
+  meet.mutate();
+  meet.advance(250);
+  assert.equal(meet.ports.length, 2);
+  assert.equal(meet.ports[1].messages[0].code, "xyz-wxyz-xyz");
+});
+
+test("once the person's own tile is known it stays theirs: a copied self name on the last remote tile neither renames nor silences it, and You never speaks", () => {
+  const meet = joined("call-self-everywhere.html");
+  for (const tile of [...meet.document.querySelectorAll(".tile")]) {
+    if (tile.getAttribute("data-participant-id") !== "spaces/fixture/devices/4") tile.remove();
+  }
+  meet.mutate();
+  meet.advance(3000);
+  meet.show("call-self-inside-every-tile.html");
+  meet.advance(3000);
+  const all = ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"];
+  assert.deepEqual(
+    meet.messages.filter((message) => message.type === "roster").map((message) => message.names),
+    [all, ["Ada Okafor"], all],
+  );
+  assert.deepEqual(edgesOf(meet), [
+    ["speaking", "Ada Okafor"],
+    ["speaking", "Priya Raman"],
+    ["stopped", "Priya Raman"],
+    ["speaking", "Priya Raman"],
+  ]);
+});
+
+test("a lone tile with a copied self name is not taken for the person's own: it keeps its name, and no one speaks until the person's tile is known", () => {
+  const meet = joined("call-self-inside-every-tile.html", (doc) => {
+    for (const tile of [...doc.querySelectorAll(".tile")]) {
+      if (tile.getAttribute("data-participant-id") !== "spaces/fixture/devices/4") tile.remove();
+    }
+  });
+  assert.deepEqual(rosterOf(meet).names, ["Ada Okafor"]);
+  meet.advance(3000);
+  assert.deepEqual(edgesOf(meet), []);
+  meet.show("call-self-everywhere.html");
+  meet.advance(250);
+  assert.deepEqual(edgesOf(meet), [
+    ["speaking", "Ada Okafor"],
+    ["speaking", "Priya Raman"],
+  ]);
 });
 
 test("leaving the meeting's address with the old tiles still drawn says left and stops reading", () => {

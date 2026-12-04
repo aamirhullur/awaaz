@@ -6,8 +6,9 @@ const { Call, HOLD_MS } = callScript();
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-function read({ inCall = true, code = "abc-defg-hij", names = ["Ada Okafor", "Priya Raman"], speaking = [], muted = false, self = "me" } = {}) {
-  return { inCall, code, names, speakers: speaking.map((name) => ({ id: name, name })), self, muted };
+function read({ inCall = true, code = "abc-defg-hij", names = ["Ada Okafor", "Priya Raman"], speaking = [], muted = false, self = "me", people } = {}) {
+  people ??= names.map((name) => ({ id: name, label: name, ownName: null, speaks: speaking.includes(name) }));
+  return { inCall, code, people, self, muted };
 }
 
 test("joining sends the roster with the meeting code, then the mute state, once", () => {
@@ -26,23 +27,37 @@ test("the roster is sent again only when it changes", () => {
   assert.deepEqual(plain(call.next(read({ names: ["Ada Okafor"] }), 500)), []);
 });
 
-test("no speaking edges until the person's own tile is known, then never for it, even once its marker is gone", () => {
+test("no speaking edges until the person's own tile is known; then it is theirs for the rest of the call, by id and by name", () => {
   const call = new Call();
-  call.next(read({ self: null }), 0);
-  assert.deepEqual(plain(call.next(read({ self: null, speaking: ["Priya Raman", "me"] }), 250)), []);
-  assert.deepEqual(plain(call.next(read({ speaking: ["Priya Raman", "me"] }), 500)), [{ type: "speaking", name: "Priya Raman", start: 500 }]);
-  assert.deepEqual(plain(call.next(read({ self: null, speaking: ["Priya Raman", "me"] }), 750)), []);
+  const people = (ownName) => [
+    { id: "ada", label: "Ada Okafor", ownName, speaks: true },
+    { id: "me", label: "You", ownName, speaks: true },
+  ];
+  assert.deepEqual(plain(call.next(read({ self: null, people: people("Sam Rivera") }), 0)), [
+    { type: "roster", code: "abc-defg-hij", names: ["Ada Okafor", "You"] },
+    { type: "muted", value: false },
+  ]);
+  assert.deepEqual(plain(call.next(read({ self: "me", people: people("Sam Rivera") }), 250)), [
+    { type: "roster", code: "abc-defg-hij", names: ["Ada Okafor", "Sam Rivera"] },
+    { type: "speaking", name: "Ada Okafor", start: 250 },
+  ]);
+  assert.deepEqual(plain(call.next(read({ self: "ada", people: people(null) }), 500)), []);
+  assert.deepEqual(plain(call.next(read({ self: null, people: people("Sam Rivera").slice(0, 1) }), 750)), [
+    { type: "roster", code: "abc-defg-hij", names: ["Ada Okafor"] },
+  ]);
 });
 
-test("a new meeting code ends the old call, then starts the new one fresh", () => {
+test("a new meeting code ends the old call, and the new one starts fresh only from the next read", () => {
   const call = new Call();
   call.next(read({ speaking: ["Ada Okafor"] }), 0);
   assert.deepEqual(plain(call.next(read({ code: "xyz-wxyz-xyz", speaking: ["Ada Okafor"] }), 250)), [
     { type: "stopped", name: "Ada Okafor", end: 250 },
     { type: "left" },
+  ]);
+  assert.deepEqual(plain(call.next(read({ code: "xyz-wxyz-xyz", speaking: ["Ada Okafor"] }), 500)), [
     { type: "roster", code: "xyz-wxyz-xyz", names: ["Ada Okafor", "Priya Raman"] },
     { type: "muted", value: false },
-    { type: "speaking", name: "Ada Okafor", start: 250 },
+    { type: "speaking", name: "Ada Okafor", start: 500 },
   ]);
 });
 
