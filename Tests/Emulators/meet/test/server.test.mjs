@@ -196,6 +196,92 @@ test("a stalled real clock still shows every change, once each and in order", as
   assert.equal((await stream.next()).clock.playing, false, "no edge arrives twice");
 });
 
+test("pausing or acting after a stall first sends the changes the stall passed", async (t) => {
+  for (const step of ["pause", "act"]) {
+    const meet = await start({
+      clock: "real",
+      scenario: {
+        meeting: { code: "abc-defg-hij" },
+        self: { name: "Sam Example" },
+        participants: [{ id: "ana", name: "Ana Example" }],
+        timeline: [
+          { at: 0, join: ["self", "ana"] },
+          { from: "100ms", to: "140ms", speak: "ana" },
+        ],
+      },
+    });
+    const stream = messages(`${meet.url}/__emulator/events`);
+    t.after(async () => {
+      stream.close();
+      await meet.stop();
+    });
+    await stream.next();
+    meet.reset();
+    const until = performance.now() + 250;
+    while (performance.now() < until);
+    const result = step === "pause" ? meet.pause() : meet.act("mute");
+    const seen = [];
+    for (let index = 0; index < 4; index++) {
+      const state = await stream.next();
+      seen.push([state.time, state.people.filter((person) => person.speaking).length]);
+    }
+    assert.deepEqual(seen.slice(0, 3), [
+      [0, 0],
+      [100, 1],
+      [140, 0],
+    ], step);
+    assert.ok(seen[3][0] >= 250, `${step} lands at its own moment, after the edges`);
+    if (step === "pause") assert.equal(result.clock.playing, false);
+    else assert.equal(result.self.muted, true);
+  }
+});
+
+test("a change weeks away waits in capped timers, with no overflow warning", async (t) => {
+  const warnings = [];
+  const onWarning = (warning) => warnings.push(warning.name);
+  process.on("warning", onWarning);
+  const wakes = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay, ...rest) => {
+    if (callback.name === "catchUp") wakes.push({ callback, delay });
+    return realSetTimeout(callback, delay, ...rest);
+  };
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+    process.off("warning", onWarning);
+  });
+  const month = 720 * 3_600_000;
+  const meet = await start({
+    clock: "real",
+    scenario: {
+      meeting: { code: "abc-defg-hij" },
+      self: { name: "Sam Example" },
+      participants: [{ id: "ana", name: "Ana Example" }],
+      timeline: [
+        { at: 0, join: "self" },
+        { at: "720h", join: "ana" },
+      ],
+    },
+  });
+  const stream = messages(`${meet.url}/__emulator/events`);
+  t.after(async () => {
+    stream.close();
+    await meet.stop();
+  });
+  await stream.next();
+  await new Promise((resolve) => realSetTimeout(resolve, 50));
+  assert.deepEqual(warnings.filter((name) => name === "TimeoutOverflowWarning"), []);
+  assert.equal(wakes.length, 1, "one timer, not one a millisecond");
+  assert.ok(wakes[0].delay <= 2 ** 31 - 1 && wakes[0].delay > 20 * 86_400_000, `${wakes[0].delay} ms`);
+  wakes[0].callback();
+  assert.equal(wakes.length, 2, "an early wake sets the timer again");
+  assert.ok(wakes[1].delay > 20 * 86_400_000, "and sends nothing, since the change is still weeks away");
+  assert.equal(meet.jump(month - 50).people.length, 1);
+  assert.equal((await stream.next()).time, month - 50);
+  const arrived = await stream.next();
+  assert.deepEqual([arrived.time, arrived.people.length], [month, 2]);
+});
+
 test("the server listens on 127.0.0.1 only, and refuses an option to listen elsewhere", async () => {
   const meet = await start({ scenario: standup });
   const url = meet.url;
