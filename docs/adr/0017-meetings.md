@@ -60,17 +60,17 @@ Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator), `
 
 A meeting is started for one call app and runs both tracks, the mic-use watch, the hearing loop and the cutters only while it records. When none records, no track is open, nothing watches the call app and no sleep or task is pending, so the app stays idle between calls (ADR 0012 D62). All of a meeting's live state is one value, set at start and cleared at stop, so no part can outlive it.
 
-### D10. The meeting ends 15 s after the call app leaves the microphone
+### D10. The meeting ends once the call app has left the microphone and the call has been quiet for 15 s
 
-Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.endGrace, MeetingCoordinator.callApp(isUsingMicrophone:))
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.endGrace, MeetingCoordinator.callApp(isUsingMicrophone:), MeetingCoordinator.received(_:from:)), `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.lastSpeech), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aMutedCallThatKeepsTalkingNeverEnds, MeetingCoordinatorTests.callSpeechInsideTheGraceStartsItOver)
 
-When the call app stops using the microphone, one cancellable sleep on the coordinator's clock starts; if the app takes the microphone back first, the sleep is cancelled and the meeting goes on. Fifteen seconds covers a call app that drops the microphone to switch devices or rejoin. It is never a timer or a loop, so a meeting that is not ending schedules nothing.
+When the call app stops using the microphone, one cancellable sleep on the coordinator's clock starts; if the app takes the microphone back first, the sleep is cancelled and the meeting goes on. Speech on the call track while the sleep runs starts it over, so the meeting ends only once the app has left the microphone and the call has been quiet for the whole 15 s. A call app may let the microphone go while the person is muted (whether Meet in a Chromium browser does is unchecked), and ending on the microphone alone would lose the rest of a call the others are still talking in. When the person leaves the call and the call app goes quiet, the meeting still ends about 15 s after the last thing said. Fifteen seconds covers a call app that drops the microphone to switch devices or rejoin. Speech is the cutter's own judgment, a bucket it judges a voice (ADR 0003 D193) and at least `AudioLevel.speechFloor` (ADR 0003 D199), so silence, quiet room noise and a murmur do not hold a meeting open. Anything louder the call app plays does, such as a video in another tab of the browser a call ran in, since the call track hears the whole app; Stop ends it. The cutter reports speech with its progress, at most once per second of audio (D11), so the end can come up to a second early and costs no timer; each report while the sleep runs cancels it and starts a fresh one. A muted call in which nobody speaks for 15 s still ends. It is never a timer or a loop, so a meeting that is not ending schedules nothing.
 
 ### D11. A cutter reports progress at least every second of audio
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.progressStep)
 
-A held You line (D4) settles when the call track has been cut past it. The call cutter reports how far it has settled with its pieces, and also on its own once it has moved a second since the last report, so a silent call side still lets You lines through. The report rides on the audio as it arrives, so it costs no timer.
+A held You line (D4) settles when the call track has been cut past it. The call cutter reports how far it has settled with its pieces, and also on its own once it has moved a second since the last report, so a silent call side still lets You lines through. The same step paces the reports of speech the meeting's end waits on (D10). The report rides on the audio as it arrives, so it costs no timer.
 
 ### D12. The store is held only once unfinished meetings are marked
 

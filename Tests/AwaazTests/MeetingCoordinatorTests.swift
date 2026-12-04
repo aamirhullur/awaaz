@@ -125,6 +125,10 @@ final class FakeCall {
     var lines: [MeetingLineRecord] { transcript?.lines ?? [] }
 
     var heard: [String] { lines.map(\.heard) }
+
+    var isRecording: Bool {
+        if case .recording = meetings.phase { true } else { false }
+    }
 }
 
 // ADR 0017 D9
@@ -311,13 +315,21 @@ final class FakeCall {
 
     // ADR 0017 D10
     @Test func theMeetingEndsFifteenSecondsAfterTheCallAppLeavesTheMicrophone() async throws {
-        try await withCall { call in
+        try await withCall(route: .speakers) { call in
+            call.them.pause(20)
+            call.you.pause(15)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(3.5)
             try await call.start()
             let resting = call.rig.clock.sleeping
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            call.play(through: 20)
+            try #require(
+                await eventually { call.heard == ["yes I hear you"] },
+                "on speakers the You line waits until the quiet call track is cut past it")
             await call.rig.clock.advance(by: .seconds(14))
-            #expect(call.meetings.recording != nil)
+            #expect(call.isRecording)
             await call.rig.clock.advance(by: .seconds(1))
             #expect(await eventually { call.meetings.phase == .idle })
             #expect(call.transcript?.meeting.state == .ready)
@@ -328,6 +340,9 @@ final class FakeCall {
     // ADR 0017 D10
     @Test func aCallAppBackInsideTheGraceKeepsTheMeetingGoing() async throws {
         try await withCall { call in
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(1)
+            call.you.pause(3)
             try await call.start()
             let resting = call.rig.clock.sleeping
             call.inputUse.post([])
@@ -335,13 +350,93 @@ final class FakeCall {
             await call.rig.clock.advance(by: .seconds(10))
             call.inputUse.post([FakeCall.app, "com.example.other"])
             #expect(await eventually { call.rig.clock.sleeping == resting })
+            call.play(through: 3)
+            #expect(await eventually { call.rig.recognizer.piecesHeard == 1 })
+            #expect(call.rig.clock.sleeping == resting, "call speech alone starts no grace")
             await call.rig.clock.advance(by: .seconds(60))
-            #expect(call.meetings.recording != nil)
+            #expect(call.isRecording)
             #expect(call.callTrack.isRunning)
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             await call.rig.clock.advance(by: .seconds(15))
             #expect(await eventually { call.meetings.phase == .idle })
+        }
+    }
+
+    // ADR 0017 D10
+    @Test func aMutedCallThatKeepsTalkingNeverEnds() async throws {
+        try await withCall { call in
+            for _ in 0..<5 {
+                call.them.say(2, loudness: 0.3)
+                call.them.pause(1)
+            }
+            call.you.pause(15)
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            for turn in 1...5 {
+                call.play(through: Double(turn) * 3)
+                try #require(
+                    await eventually {
+                        call.rig.recognizer.piecesHeard == turn
+                            && call.rig.clock.sleeping == resting + 1
+                    })
+                await call.rig.clock.advance(by: .seconds(14))
+                try #require(call.isRecording, "still talking after \(turn * 14) s off the mic")
+            }
+            #expect(await eventually { call.heard.count == 5 })
+        }
+    }
+
+    // ADR 0017 D10
+    @Test func callSpeechInsideTheGraceStartsItOver() async throws {
+        try await withCall { call in
+            call.them.pause(1)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(1)
+            call.you.pause(4)
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            await call.rig.clock.advance(by: .seconds(10))
+            call.play(through: 4)
+            try #require(
+                await eventually {
+                    call.rig.recognizer.piecesHeard == 1 && call.rig.clock.sleeping == resting + 1
+                })
+            await call.rig.clock.advance(by: .seconds(14))
+            #expect(call.isRecording, "the call spoke 14 s ago")
+            await call.rig.clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.transcript?.meeting.state == .ready)
+        }
+    }
+
+    // ADR 0017 D10
+    @Test func theMicBackAfterCallSpeechCancelsTheRestartedGrace() async throws {
+        try await withCall { call in
+            call.them.pause(1)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(1)
+            call.you.pause(4)
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            await call.rig.clock.advance(by: .seconds(10))
+            call.play(through: 4)
+            try #require(
+                await eventually {
+                    call.rig.recognizer.piecesHeard == 1 && call.rig.clock.sleeping == resting + 1
+                })
+            call.inputUse.post([FakeCall.app])
+            #expect(await eventually { call.rig.clock.sleeping == resting })
+            await call.rig.clock.advance(by: .seconds(60))
+            #expect(call.isRecording)
+            #expect(call.callTrack.isRunning)
         }
     }
 

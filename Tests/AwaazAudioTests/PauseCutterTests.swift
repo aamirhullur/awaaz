@@ -245,6 +245,21 @@ struct Track {
         #expect(Track.seconds(try #require(cutter.settled)) >= end - 1e-3)
     }
 
+    // ADR 0017 D10
+    @Test func theLastSpeechIsWhereTheVoiceStopped() throws {
+        var cutter = PauseCutter()
+        var track = Track()
+        track.silence(2, noise: 0.00018)
+        track.tone(1, amplitude: 0.0025, noise: 0.00018)
+        _ = feed(track.buffers, to: &cutter)
+        #expect(cutter.lastSpeech == nil, "a murmur under the speech floor is no speech")
+        track.tone(1.5)
+        track.silence(3)
+        _ = feed(track.buffers.dropFirst(150), to: &cutter)
+        let spoke = Track.seconds(try #require(cutter.lastSpeech))
+        #expect(abs(spoke - 4.5) < Self.bucket)
+    }
+
     @Test func silenceAndSteadyRoomNoiseNeverMakeAPiece() {
         var track = Track()
         track.silence(5)
