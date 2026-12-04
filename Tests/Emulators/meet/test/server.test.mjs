@@ -42,10 +42,10 @@ function messages(url) {
   });
   return {
     opened,
-    next: () => {
+    next: (within = 5000) => {
       if (queue.length) return Promise.resolve(queue.shift());
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("no message within 5 s")), 5000);
+        const timer = setTimeout(() => reject(new Error(`no message within ${within} ms`)), within);
         waiting.push((data) => {
           clearTimeout(timer);
           resolve(data);
@@ -271,11 +271,11 @@ test("a change weeks away waits in capped timers, with no overflow warning", asy
   await stream.next();
   await new Promise((resolve) => realSetTimeout(resolve, 50));
   assert.deepEqual(warnings.filter((name) => name === "TimeoutOverflowWarning"), []);
-  assert.equal(wakes.length, 1, "one timer, not one a millisecond");
-  assert.ok(wakes[0].delay <= 2 ** 31 - 1 && wakes[0].delay > 20 * 86_400_000, `${wakes[0].delay} ms`);
-  wakes[0].callback();
-  assert.equal(wakes.length, 2, "an early wake sets the timer again");
-  assert.ok(wakes[1].delay > 20 * 86_400_000, "and sends nothing, since the change is still weeks away");
+  assert.equal(wakes.length, 2, "one timer when it starts and one again when the page connects, not one a millisecond");
+  for (const wake of wakes) assert.ok(wake.delay <= 2 ** 31 - 1 && wake.delay > 20 * 86_400_000, `${wake.delay} ms`);
+  wakes[1].callback();
+  assert.equal(wakes.length, 3, "an early wake sets the timer again");
+  assert.ok(wakes[2].delay > 20 * 86_400_000, "and sends nothing, since the change is still weeks away");
   assert.equal(meet.jump(month - 50).people.length, 1);
   assert.equal((await stream.next()).time, month - 50);
   const arrived = await stream.next();
@@ -362,6 +362,43 @@ test("a page that connects during a stall never sees time go back", async (t) =>
   const times = [];
   for (let index = 0; index < 3; index++) times.push((await first.next()).time);
   assert.deepEqual(times, [10_000, 10_001, 10_002], "the page already open hears both edges before the new one connects");
+});
+
+test("a page connecting during a catch-up leaves the timer set for the next change", async (t) => {
+  const source = steppedSource();
+  const meet = await start({
+    clock: "real",
+    timeSource: source.read,
+    scenario: {
+      meeting: { code: "abc-defg-hij" },
+      self: { name: "Sam Example" },
+      participants: [
+        { id: "ana", name: "Ana Example" },
+        { id: "bo", name: "Bo Example" },
+      ],
+      timeline: [
+        { at: 0, join: ["self", "ana", "bo"] },
+        { from: "10s", to: "10.001s", speak: "ana" },
+        { from: "10.003s", to: "10.1s", speak: "bo" },
+      ],
+    },
+  });
+  const first = messages(`${meet.url}/__emulator/events`);
+  t.after(async () => {
+    first.close();
+    await meet.stop();
+  });
+  assert.equal((await first.next()).time, 0);
+  source.at = 10_002;
+  const second = messages(`${meet.url}/__emulator/events`);
+  t.after(() => second.close());
+  assert.equal((await second.next()).time, 10_002);
+  assert.deepEqual([(await first.next()).time, (await first.next()).time], [10_000, 10_001]);
+  source.at = 10_003;
+  for (const stream of [first, second]) {
+    const state = await stream.next(1000);
+    assert.deepEqual([state.time, state.people.filter((person) => person.speaking).map((person) => person.name)], [10_003, ["Bo Example"]]);
+  }
 });
 
 test("a stopped server sets no more timers", async (t) => {
