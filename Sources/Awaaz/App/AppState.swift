@@ -76,7 +76,10 @@ final class AppState {
     // ADR 0010 D102
     private(set) var callApps: [CallApp] = []
     private(set) var menuOpenedAt = AppClock.now
-    @ObservationIgnored var appsUsingMicrophone: () -> [CallApp] = { AppState.callAppsNow() }
+    @ObservationIgnored var appsUsingMicrophone: () async -> [CallApp] = {
+        await CallApp.offeredNow()
+    }
+    @ObservationIgnored private var readingCallApps: Task<Void, Never>?
     // ADR 0010 D12
     var windowRequest: String?
     // ADR 0007 D2
@@ -170,7 +173,14 @@ final class AppState {
             meetingParts.youTrack = { _ in MeetingFixture.Audio(loudness: 0.2) }
             meetingParts.route = { .headphones }
             appsUsingMicrophone = {
-                [CallApp(bundleID: MeetingFixture.bundleID, name: MeetingFixture.appName)]
+                await CallApp.offeredNow(
+                    reading: { [MeetingFixture.process] },
+                    open: {
+                        [
+                            CallApp.OpenApp(
+                                pid: 0, bundleID: MeetingFixture.bundleID, policy: .regular)
+                        ]
+                    }, name: { _ in MeetingFixture.appName })
             }
         }
         coordinator = TakeCoordinator(
@@ -366,18 +376,20 @@ final class AppState {
     // ADR 0010 D102
     func menuOpened() {
         menuOpenedAt = AppClock.now
-        let apps = meetings.recording == nil ? appsUsingMicrophone() : []
-        if apps != callApps { callApps = apps }
-    }
-
-    static func callAppsNow() -> [CallApp] {
-        CallApp.offered(
-            processes: InputUse.processesNow(), ownPID: getpid(),
-            open: NSWorkspace.shared.runningApplications.compactMap(CallApp.OpenApp.init),
-            name: { NSRunningApplication(processIdentifier: $0.pid)?.localizedName })
+        readingCallApps?.cancel()
+        guard meetings.recording == nil else {
+            if !callApps.isEmpty { callApps = [] }
+            return
+        }
+        readingCallApps = Task.immediate {
+            let apps = await appsUsingMicrophone()
+            guard !Task.isCancelled, meetings.recording == nil, apps != callApps else { return }
+            callApps = apps
+        }
     }
 
     func record(_ app: CallApp) async {
+        readingCallApps?.cancel()
         callApps = []
         await meetings.start(app: app.bundleID, name: app.name)
     }

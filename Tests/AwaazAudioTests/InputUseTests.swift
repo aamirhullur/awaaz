@@ -30,9 +30,9 @@ import Testing
         InputUse.apps(of: processes, ownPID: 1, isRunning: running.contains)
     }
 
-    static let avconferenced = listed(
-        0x7FFF_0018, pid: 180, bundleID: "com.apple.avconferenced",
-        executable: "/usr/libexec/avconferenced")
+    static let softphoneAudio = listed(
+        0x7FFF_0018, pid: 180, bundleID: "com.acme.softphone",
+        executable: "/Library/Application Support/Acme/SoftphoneAudio")
 
     // ADR 0003 D200
     @Test func aHelperRecordingCountsAsItsApp() {
@@ -77,18 +77,30 @@ import Testing
             16, pid: 160, bundleID: "com.apple.CoreSpeech",
             executable: "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd")
         let nameless = Self.recording(17, pid: 170, bundleID: "")
+        let avconferenced = Self.listed(
+            18, pid: 180, bundleID: "com.apple.avconferenced",
+            executable: "/usr/libexec/avconferenced")
         #expect(coreSpeech.app.isEmpty)
-        #expect(Self.apps([coreSpeech, nameless]).isEmpty)
+        #expect(
+            Self.apps(
+                [coreSpeech, nameless, avconferenced],
+                running: ["com.apple.FaceTime", "com.apple.mobilephone"]
+            ).isEmpty)
     }
 
     // ADR 0003 D208
-    @Test(
-        arguments: [
-            ([], "com.apple.FaceTime"), (["com.apple.mobilephone"], "com.apple.mobilephone"),
-            (["com.apple.FaceTime", "com.apple.mobilephone"], "com.apple.FaceTime"),
-        ] as [(Set<String>, String)])
-    func avconferencedCountsAsTheCallAppThatIsOpen(running: Set<String>, app: String) {
-        #expect(Self.apps([Self.avconferenced], running: running) == [app])
+    @Test func aProcessOutsideAnAppCountsAsTheOpenAppWithItsBundleID() {
+        #expect(Self.softphoneAudio.app.isEmpty)
+        #expect(
+            Self.apps([Self.softphoneAudio], running: ["com.acme.softphone"])
+                == ["com.acme.softphone"])
+    }
+
+    // ADR 0003 D208
+    @Test func aToolWithNoOpenAppIsLeftOut() {
+        let recorder = Self.listed(
+            19, pid: 190, bundleID: "recorder", executable: "/usr/local/bin/recorder")
+        #expect(Self.apps([recorder], running: ["com.acme.softphone"]).isEmpty)
     }
 
     @Test func theFirstReportIsWhoIsRecordingNow() async {
@@ -100,12 +112,18 @@ import Testing
     }
 
     // ADR 0003 D208
-    @Test func theWatchReportsAvconferencedAsTheOpenCallApp() async {
+    @Test func theWatchReportsAProcessOutsideAnAppAsItsOpenApp() async {
         let use = InputUse(
-            ownPID: 1, processes: { [Self.avconferenced] },
-            isRunning: { $0 == "com.apple.mobilephone" })
+            ownPID: 1, processes: { [Self.softphoneAudio] },
+            isRunning: { $0 == "com.acme.softphone" })
         var changes = use.changes().makeAsyncIterator()
-        #expect(await changes.next() == ["com.apple.mobilephone"])
+        #expect(await changes.next() == ["com.acme.softphone"])
+    }
+
+    // ADR 0003 D207
+    @Test func theMenuReadListsOnlyTheProcessesRunningAnInput() {
+        let idle = InputUse.recordingNow().filter { !$0.isRecording }
+        #expect(idle.count == 0)
     }
 
     @Test func theFakeReportsNowThenEachChangeAndForgetsAWatcherThatLeaves() async throws {
