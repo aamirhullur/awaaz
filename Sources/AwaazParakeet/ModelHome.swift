@@ -34,13 +34,16 @@ package enum ModelHome {
     }
 
     // ADR 0014 D28
-    static func settle(_ bundled: URL, into home: URL?, whileWaiting: () -> Void = {}) -> URL {
+    static func settle(
+        _ bundled: URL, into home: URL?, whileWaiting: () -> Void = {},
+        locking: (Int32, Int32) -> Int32 = { flock($0, $1) }
+    ) -> URL {
         guard let home else { return bundled }
         do {
             try FileManager.default.createDirectory(
                 at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let held = try lock(beside: home, whileWaiting: whileWaiting)
-            defer { close(held) }
+            let held = try lock(beside: home, whileWaiting: whileWaiting, locking: locking)
+            defer { if let held { close(held) } }
             return try settleBundled(bundled, into: home)
         } catch {
             Log.parakeet.error(
@@ -50,23 +53,36 @@ package enum ModelHome {
     }
 
     // ADR 0014 D28
-    private static func lock(beside home: URL, whileWaiting: () -> Void) throws -> Int32 {
+    private static func lock(
+        beside home: URL, whileWaiting: () -> Void, locking: (Int32, Int32) -> Int32
+    ) throws -> Int32? {
         let file = open(
             home.appendingPathExtension("lock").path(percentEncoded: false),
             O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
         guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        var result = flock(file, LOCK_EX | LOCK_NB)
+        var result = locking(file, LOCK_EX | LOCK_NB)
         if result != 0, errno == EWOULDBLOCK {
             whileWaiting()
-            repeat { result = flock(file, LOCK_EX) } while result != 0 && errno == EINTR
+            repeat { result = locking(file, LOCK_EX) } while result != 0 && errno == EINTR
         }
         guard result == 0 else {
-            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            let code = errno
             close(file)
-            throw POSIXError(code)
+            // ADR 0014 D108
+            guard code == ENOTSUP || code == EOPNOTSUPP else {
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            if !settlesUnlocked.exchange(true, ordering: .relaxed) {
+                Log.parakeet.notice(
+                    "the models' cache folder cannot lock files, so settling does not wait for other processes"
+                )
+            }
+            return nil
         }
         return file
     }
+
+    private static let settlesUnlocked = Atomic(false)
 
     private static func settleBundled(_ bundled: URL, into home: URL) throws -> URL {
         let manager = FileManager.default
@@ -234,11 +250,25 @@ package enum ModelHome {
         return hex(SHA256.hash(data: Data(sums.joined(separator: "\n").utf8)))
     }
 
+    private static let readBytes = 1 << 20
+
+    // ADR 0014 D107
     private static func digest(of file: URL, piece: Int) throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         try handle.seek(toOffset: UInt64(piece * pieceBytes))
-        return hex(SHA256.hash(data: try handle.read(upToCount: pieceBytes) ?? Data()))
+        var hasher = SHA256()
+        var left = pieceBytes
+        while left > 0 {
+            let read = try autoreleasepool {
+                let data = try handle.read(upToCount: min(left, readBytes)) ?? Data()
+                hasher.update(data: data)
+                return data.count
+            }
+            guard read > 0 else { break }
+            left -= read
+        }
+        return hex(hasher.finalize())
     }
 
     private static func hex(_ digest: SHA256.Digest) -> String {
