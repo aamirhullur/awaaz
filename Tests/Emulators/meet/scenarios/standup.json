@@ -1,0 +1,19 @@
+{
+  "meeting": { "code": "qrs-tuvw-xyz", "title": "Team standup" },
+  "self": { "name": "Jordan Ellis" },
+  "participants": [
+    { "id": "mira", "name": "Mira Castellanos" },
+    { "id": "kofi", "name": "Kofi Mensah", "muted": true }
+  ],
+  "timeline": [
+    { "at": "0s", "join": ["mira", "kofi"] },
+    { "at": "2s", "join": "self" },
+    { "from": "4s", "to": "14s", "speak": "mira", "say": "Yesterday I finished the export screen. Today I start on import." },
+    { "at": "14s", "unmute": "kofi" },
+    { "from": "15s", "to": "24s", "speak": "kofi", "say": "I fixed the flaky upload test. No blockers from me." },
+    { "from": "26s", "to": "33s", "speak": "self", "say": "I am reviewing the calendar sync change this morning." },
+    { "at": "34s", "mute": "self" },
+    { "from": "36s", "to": "40s", "speak": "mira", "say": "Thanks all, see you tomorrow." },
+    { "at": "42s", "leave": "self" }
+  ]
+}

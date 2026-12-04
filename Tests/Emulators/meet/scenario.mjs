@@ -1,0 +1,281 @@
+import { readFileSync } from "node:fs";
+
+export const SELF = "self";
+const MEETING_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+const PERSON_ID = /^[a-z0-9][a-z0-9_-]*$/;
+const INSTANTS = ["join", "leave", "mute", "unmute"];
+const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
+
+/** A scenario that cannot be played, with where in the file and why. */
+export class ScenarioError extends Error {}
+
+/** Milliseconds from a number of milliseconds, "1.5s", "250ms", "1m30s" or "1:30". */
+export function parseTime(value, where) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.round(value);
+  if (typeof value !== "string") throw new ScenarioError(`${where}: a time is a number of milliseconds or a string such as "1.5s"`);
+  const text = value.trim();
+  const clock = /^(?:(\d+):)?(\d+):(\d{2}(?:\.\d+)?)$/.exec(text);
+  if (clock) {
+    const [, hours = "0", minutes, seconds] = clock;
+    return Math.round(Number(hours) * UNITS.h + Number(minutes) * UNITS.m + Number(seconds) * UNITS.s);
+  }
+  const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)];
+  if (parts.length === 0 || parts.map((part) => part[0]).join("") !== text) {
+    throw new ScenarioError(`${where}: "${value}" is not a time such as "1.5s", "250ms", "1m30s" or "1:30"`);
+  }
+  return Math.round(parts.reduce((total, [, amount, unit]) => total + Number(amount) * UNITS[unit], 0));
+}
+
+function object(value, where) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ScenarioError(`${where}: expected an object`);
+  return value;
+}
+
+function only(value, allowed, where) {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) throw new ScenarioError(`${where}: unknown key "${key}" (expected one of ${allowed.join(", ")})`);
+  }
+}
+
+function text(value, where, fallback) {
+  if (value === undefined && fallback !== undefined) return fallback;
+  if (typeof value !== "string" || value.trim() === "") throw new ScenarioError(`${where}: expected a non-empty string`);
+  return value.trim();
+}
+
+function flag(value, where, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw new ScenarioError(`${where}: expected true or false`);
+  return value;
+}
+
+/** Reads a scenario from a JSON file path or an object, checks it, and returns it with every time in milliseconds. */
+export function loadScenario(source) {
+  const label = typeof source === "string" ? source : "scenario";
+  let raw = source;
+  if (typeof source === "string") {
+    try {
+      raw = JSON.parse(readFileSync(source, "utf8"));
+    } catch (error) {
+      throw new ScenarioError(`${label}: ${error.message}`);
+    }
+  }
+  try {
+    return normalize(raw);
+  } catch (error) {
+    if (error instanceof ScenarioError) error.message = `${label}: ${error.message}`;
+    throw error;
+  }
+}
+
+function normalize(raw) {
+  object(raw, "the scenario");
+  only(raw, ["meeting", "self", "participants", "timeline", "page"], "the scenario");
+
+  const meeting = object(raw.meeting, "meeting");
+  only(meeting, ["code", "title"], "meeting");
+  const code = text(meeting.code, "meeting.code");
+  if (!MEETING_CODE.test(code)) throw new ScenarioError(`meeting.code: "${code}" is not a Meet code such as abc-defg-hij`);
+  const title = text(meeting.title, "meeting.title", "Meeting");
+
+  const rawSelf = object(raw.self, "self");
+  only(rawSelf, ["name", "muted", "voice"], "self");
+  const self = {
+    id: SELF,
+    name: text(rawSelf.name, "self.name"),
+    muted: flag(rawSelf.muted, "self.muted", false),
+    voice: rawSelf.voice === undefined ? null : text(rawSelf.voice, "self.voice"),
+  };
+
+  if (!Array.isArray(raw.participants)) throw new ScenarioError("participants: expected a list");
+  const participants = raw.participants.map((entry, index) => {
+    const where = `participants[${index}]`;
+    object(entry, where);
+    only(entry, ["id", "name", "muted", "voice"], where);
+    const id = text(entry.id, `${where}.id`);
+    if (id === SELF || !PERSON_ID.test(id)) throw new ScenarioError(`${where}.id: "${id}" must be lowercase letters, digits, - or _, and not "self"`);
+    return {
+      id,
+      name: text(entry.name, `${where}.name`),
+      muted: flag(entry.muted, `${where}.muted`, false),
+      voice: entry.voice === undefined ? null : text(entry.voice, `${where}.voice`),
+    };
+  });
+  const ids = new Set();
+  for (const [index, person] of participants.entries()) {
+    if (ids.has(person.id)) throw new ScenarioError(`participants[${index}].id: "${person.id}" is used twice`);
+    ids.add(person.id);
+  }
+  const known = (who, where) => {
+    if (who !== SELF && !ids.has(who)) throw new ScenarioError(`${where}: no participant has the id "${who}"`);
+    return who;
+  };
+
+  const page = raw.page === undefined ? {} : object(raw.page, "page");
+  only(page, ["peoplePanel", "selfNameOnEveryTile"], "page");
+
+  if (!Array.isArray(raw.timeline)) throw new ScenarioError("timeline: expected a list");
+  const events = [];
+  const speech = [];
+  for (const [index, entry] of raw.timeline.entries()) {
+    const where = `timeline[${index}]`;
+    object(entry, where);
+    const actions = [...INSTANTS, "speak"].filter((action) => action in entry);
+    if (actions.length !== 1) throw new ScenarioError(`${where}: needs exactly one of join, leave, mute, unmute, speak`);
+    const [action] = actions;
+    if (action === "speak") {
+      only(entry, ["speak", "from", "to", "say"], where);
+      const from = parseTime(entry.from, `${where}.from`);
+      const to = parseTime(entry.to, `${where}.to`);
+      if (to <= from) throw new ScenarioError(`${where}: "to" must be after "from"`);
+      speech.push({
+        who: known(text(entry.speak, `${where}.speak`), `${where}.speak`),
+        from,
+        to,
+        say: entry.say === undefined ? null : text(entry.say, `${where}.say`),
+        where,
+      });
+    } else {
+      only(entry, [action, "at"], where);
+      const list = Array.isArray(entry[action]) ? entry[action] : [entry[action]];
+      if (list.length === 0) throw new ScenarioError(`${where}.${action}: names no one`);
+      const at = parseTime(entry.at, `${where}.at`);
+      for (const who of list) events.push({ at, kind: action, who: known(text(who, `${where}.${action}`), `${where}.${action}`), where });
+    }
+  }
+  events.sort((a, b) => a.at - b.at);
+  speech.sort((a, b) => a.from - b.from);
+
+  const scenario = {
+    code,
+    title,
+    self,
+    participants,
+    page: {
+      peoplePanel: flag(page.peoplePanel, "page.peoplePanel", false),
+      selfNameOnEveryTile: flag(page.selfNameOnEveryTile, "page.selfNameOnEveryTile", false),
+    },
+    events,
+    speech,
+  };
+  check(scenario);
+  for (const event of events) delete event.where;
+  for (const span of speech) delete span.where;
+  return scenario;
+}
+
+function startWorld(scenario) {
+  const people = new Map([[SELF, { present: false, muted: scenario.self.muted, device: null, phase: "lobby" }]]);
+  for (const person of scenario.participants) people.set(person.id, { present: false, muted: person.muted, device: null });
+  return { people, devices: 0 };
+}
+
+function apply(world, { kind, who }) {
+  const person = world.people.get(who);
+  const name = who === SELF ? "self" : `"${who}"`;
+  if (kind === "join") {
+    if (person.present) return `${name} is already in the call`;
+    person.present = true;
+    person.device = ++world.devices;
+    if (who === SELF) person.phase = "call";
+  } else if (kind === "leave") {
+    if (who === SELF ? person.phase === "left" : !person.present) return `${name} is not in the call`;
+    person.present = false;
+    person.device = null;
+    if (who === SELF) person.phase = "left";
+  } else {
+    const muting = kind === "mute";
+    if (who === SELF ? person.phase === "left" : !person.present) return `${name} is not in the call`;
+    if (person.muted === muting) return `${name} is already ${muting ? "muted" : "unmuted"}`;
+    person.muted = muting;
+  }
+  return null;
+}
+
+function merged(scenario, actions) {
+  return actions.length === 0 ? scenario.events : [...scenario.events, ...actions].sort((a, b) => a.at - b.at);
+}
+
+function worldAt(scenario, time, actions = []) {
+  const world = startWorld(scenario);
+  for (const event of merged(scenario, actions)) {
+    if (event.at > time) break;
+    apply(world, event);
+  }
+  return world;
+}
+
+// ADR 0013 D332
+function check(scenario) {
+  const world = startWorld(scenario);
+  for (const event of scenario.events) {
+    const problem = apply(world, event);
+    if (problem) throw new ScenarioError(`${event.where}: at ${event.at} ms ${problem}`);
+  }
+  const lastEnd = new Map();
+  for (const span of scenario.speech) {
+    const name = span.who === SELF ? "self" : `"${span.who}"`;
+    if ((lastEnd.get(span.who) ?? -1) > span.from) throw new ScenarioError(`${span.where}: ${name} is already speaking at ${span.from} ms`);
+    lastEnd.set(span.who, span.to);
+    const person = worldAt(scenario, span.from).people.get(span.who);
+    if (!person.present) throw new ScenarioError(`${span.where}: ${name} is not in the call at ${span.from} ms`);
+    if (person.muted) throw new ScenarioError(`${span.where}: ${name} is muted at ${span.from} ms`);
+    const cut = scenario.events.find((event) => event.who === span.who && event.at > span.from && event.at < span.to && (event.kind === "leave" || event.kind === "mute"));
+    if (cut) throw new ScenarioError(`${span.where}: ${name} ${cut.kind === "leave" ? "leaves" : "mutes"} at ${cut.at} ms, while speaking`);
+  }
+}
+
+/** Whether an action taken on the page now (join, leave, mute, unmute by self) can happen, as an error message or null. */
+export function refusal(scenario, time, actions, kind) {
+  return apply(worldAt(scenario, time, actions), { kind, who: SELF });
+}
+
+/** What the call looks like at `time`: the page's screen, the person's mic, and everyone in the call in join order. */
+export function stateAt(scenario, time, actions = []) {
+  const world = worldAt(scenario, time, actions);
+  const space = `spaces/${scenario.code.replaceAll("-", "")}`;
+  const talking = new Map();
+  for (const span of scenario.speech) {
+    if (span.from <= time && time < span.to) talking.set(span.who, span.say);
+  }
+  const self = world.people.get(SELF);
+  const people = [];
+  for (const [id, person] of world.people) {
+    if (!person.present) continue;
+    const speaking = talking.has(id) && !person.muted;
+    people.push({
+      id,
+      name: id === SELF ? scenario.self.name : scenario.participants.find((p) => p.id === id).name,
+      self: id === SELF,
+      participantId: `${space}/devices/${100 + person.device}`,
+      device: person.device,
+      muted: person.muted,
+      speaking,
+      say: speaking ? talking.get(id) : null,
+    });
+  }
+  people.sort((a, b) => a.device - b.device);
+  for (const person of people) delete person.device;
+  return {
+    time,
+    code: scenario.code,
+    title: scenario.title,
+    phase: self.phase,
+    self: { name: scenario.self.name, muted: self.muted },
+    people,
+  };
+}
+
+/** The first moment after `time` at which the call changes, or null when nothing more happens. */
+export function nextChange(scenario, time, actions = []) {
+  let next = null;
+  const consider = (at) => {
+    if (at > time && (next === null || at < next)) next = at;
+  };
+  for (const event of merged(scenario, actions)) consider(event.at);
+  for (const span of scenario.speech) {
+    consider(span.from);
+    consider(span.to);
+  }
+  return next;
+}
