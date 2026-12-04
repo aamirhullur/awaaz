@@ -551,48 +551,81 @@ test("a caller changing a state it was handed changes nothing anyone else reads"
   }
 });
 
-test("a click in flight and a page connecting as a change falls due see one history", async (t) => {
-  const source = steppedSource();
-  const meet = await start({ clock: "real", timeSource: source.read, scenario: speaking(1000, 2000) });
-  const first = messages(`${meet.url}/__emulator/events`);
-  const streams = [first];
-  t.after(async () => {
-    for (const stream of streams) stream.close();
-    await meet.stop();
-  });
-  const seen = new Map();
-  const observe = (state, where) => {
-    const text = JSON.stringify(state);
-    assert.equal(text, seen.get(state.revision) ?? text, `${where} shows another state under revision ${state.revision}`);
-    seen.set(state.revision, text);
-    return state;
-  };
-  const opening = observe(await first.next(), "the first page");
-  source.at = 1500;
-  const second = messages(`${meet.url}/__emulator/events`);
-  streams.push(second);
-  const [clicked] = await Promise.all([post(`${meet.url}/__emulator/act?do=mute`), second.opened]);
-  assert.equal(clicked.status, 200);
-  observe(clicked.body, "the click");
-  const heard = [];
-  while (heard.at(-1)?.revision !== clicked.body.revision) heard.push(observe(await first.next(1000), "the first page"));
-  const ana = (state) => state.people.find((person) => person.id === "ana").speaking;
-  assert.deepEqual(
-    heard.map((state) => [state.revision - opening.revision, state.time, ana(state), state.self.muted]),
-    [
-      [1, 1000, true, false],
-      [2, 1500, true, true],
-    ],
-    "the first page hears the span start, then the mute",
-  );
-  let joined = observe(await second.next(1000), "the second page");
-  if (joined.revision !== clicked.body.revision) {
-    assert.equal(joined.revision, opening.revision + 1, "a page that connects before the click starts from the span start");
-    joined = observe(await second.next(1000), "the second page");
+test("a scenario whose own arrays freeze what they map still loads as data nobody can change", async (t) => {
+  class FrozenMapArray extends Array {
+    map(callback) {
+      return Object.freeze(super.map(callback));
+    }
   }
-  assert.equal(joined.revision, clicked.body.revision);
-  observe(await (await fetch(`${meet.url}/__emulator/state`)).json(), "GET /__emulator/state");
+  const raw = JSON.parse(readFileSync(standup, "utf8"));
+  raw.participants = FrozenMapArray.from(raw.participants);
+  const meet = await start({ scenario: raw });
+  t.after(() => meet.stop());
+  const name = meet.jump(4000).people[0].name;
+  try {
+    meet.scenario.participants[0].name = "Changed after start";
+  } catch (error) {
+    assert.ok(error instanceof TypeError, `a refused change fails as a TypeError, not ${error}`);
+  }
+  assert.equal((await (await fetch(`${meet.url}/__emulator/scenario`)).json()).participants[0].name, name);
+  assert.equal(meet.jump(4000).people[0].name, name);
 });
+
+for (const order of ["the click", "the new page"]) {
+  test(`a click and a page connecting as a change falls due see one history, ${order} first`, async (t) => {
+    const source = steppedSource();
+    const meet = await start({ clock: "real", timeSource: source.read, scenario: speaking(1000, 2000) });
+    const first = messages(`${meet.url}/__emulator/events`);
+    const streams = [first];
+    t.after(async () => {
+      for (const stream of streams) stream.close();
+      await meet.stop();
+    });
+    const seen = new Map();
+    const observe = (state, where) => {
+      const text = JSON.stringify(state);
+      assert.equal(text, seen.get(state.revision) ?? text, `${where} shows another state under revision ${state.revision}`);
+      seen.set(state.revision, text);
+      return state;
+    };
+    const opening = observe(await first.next(), "the first page");
+    source.at = 1500;
+    const connect = () => {
+      const stream = messages(`${meet.url}/__emulator/events`);
+      streams.push(stream);
+      return stream;
+    };
+    let second;
+    let joined;
+    let clicked;
+    if (order === "the click") {
+      clicked = await post(`${meet.url}/__emulator/act?do=mute`);
+      second = connect();
+      joined = observe(await second.next(1000), "the second page");
+    } else {
+      second = connect();
+      joined = observe(await second.next(1000), "the second page");
+      assert.deepEqual([joined.revision - opening.revision, joined.time], [1, 1000], "a page that connects before the click starts from the span start");
+      clicked = await post(`${meet.url}/__emulator/act?do=mute`);
+      joined = observe(await second.next(1000), "the second page");
+    }
+    assert.equal(clicked.status, 200);
+    observe(clicked.body, "the click");
+    assert.equal(joined.revision, clicked.body.revision, "the second page reaches the click's state");
+    const heard = [];
+    while (heard.at(-1)?.revision !== clicked.body.revision) heard.push(observe(await first.next(1000), "the first page"));
+    const ana = (state) => state.people.find((person) => person.id === "ana").speaking;
+    assert.deepEqual(
+      heard.map((state) => [state.revision - opening.revision, state.time, ana(state), state.self.muted]),
+      [
+        [1, 1000, true, false],
+        [2, 1500, true, true],
+      ],
+      "the first page hears the span start, then the mute",
+    );
+    observe(await (await fetch(`${meet.url}/__emulator/state`)).json(), "GET /__emulator/state");
+  });
+}
 
 test("a stopped server sets no more timers", async (t) => {
   const wakes = [];
