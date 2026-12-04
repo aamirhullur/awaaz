@@ -30,8 +30,8 @@ class Clock {
     if (!this.playing) this.startedAt = this.source();
   }
 
-  pause() {
-    this.base = this.now();
+  pause(at = this.now()) {
+    this.base = at;
     this.startedAt = null;
   }
 
@@ -69,13 +69,10 @@ export async function start(options = {}) {
   const clients = new Set();
   let actions = [];
   let timer = null;
-  let shown = 0;
   let stopped = false;
   let revision = 0;
   let resets = 0;
-
-  const stateFor = (at) => ({ ...stateAt(call, at, actions), revision, resets, clock: { mode: clock, playing: time.playing } });
-  const snapshot = () => stateFor(time.now());
+  let published = null;
 
   const send = (state) => {
     const message = `data: ${JSON.stringify(state)}\n\n`;
@@ -84,25 +81,25 @@ export async function start(options = {}) {
 
   const announce = (at) => {
     revision += 1;
-    const state = stateFor(at);
-    shown = at;
-    send(state);
-    return state;
+    published = { ...stateAt(call, at, actions), revision, resets, clock: { mode: clock, playing: time.playing } };
+    send(published);
+    return published;
   };
 
   // ADR 0013 D328
-  const drain = (now) => {
-    for (let next = nextChange(call, shown, actions); next !== null && next <= now; next = nextChange(call, next, actions)) announce(next);
+  const current = (now = time.now()) => {
+    for (let next = nextChange(call, published.time, actions); next !== null && next <= now; next = nextChange(call, next, actions)) announce(next);
     schedule();
+    return published;
   };
 
-  const catchUp = () => drain(time.now());
+  const catchUp = () => current();
 
   const schedule = () => {
     clearTimeout(timer);
     timer = null;
     if (stopped || !time.playing) return;
-    const next = nextChange(call, shown, actions);
+    const next = nextChange(call, published.time, actions);
     if (next !== null) timer = setTimeout(catchUp, Math.min(LONGEST_TIMER, Math.max(0, next - time.now())));
   };
 
@@ -121,26 +118,32 @@ export async function start(options = {}) {
   const controls = {
     scenario: call,
     now: () => time.now(),
-    state: snapshot,
+    state: () => current(),
     advance(by) {
-      return setTime(time.now() + parseTime(by, "advance"), "advance");
+      const step = parseTime(by, "advance");
+      const now = time.now();
+      current(now);
+      return setTime(now + step, "advance");
     },
     jump(to) {
-      return setTime(parseTime(to, "jump"), "jump");
+      const target = parseTime(to, "jump");
+      current();
+      return setTime(target, "jump");
     },
     play() {
       const now = time.now();
-      drain(now);
+      current(now);
       time.play();
       return publish(now);
     },
     pause() {
-      time.pause();
       const now = time.now();
-      drain(now);
+      current(now);
+      time.pause(now);
       return publish(now);
     },
     reset() {
+      current();
       actions = [];
       resets += 1;
       time.set(0);
@@ -149,7 +152,7 @@ export async function start(options = {}) {
     act(kind) {
       if (!ACTS.includes(kind)) throw new Error(`"${kind}" is not one of ${ACTS.join(", ")}`);
       const now = time.now();
-      drain(now);
+      current(now);
       const problem = refusal(call, now, actions, kind);
       if (problem) return { refused: problem };
       actions = [...actions, { at: now, kind, who: "self" }];
@@ -158,7 +161,7 @@ export async function start(options = {}) {
   };
 
   const page = (response) => {
-    const boot = JSON.stringify({ page: call.page, state: snapshot() }).replaceAll("<", "\\u003c");
+    const boot = JSON.stringify({ page: call.page, state: current() }).replaceAll("<", "\\u003c");
     response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     response.end(`<!doctype html>
 <html lang="en">
@@ -186,17 +189,16 @@ export async function start(options = {}) {
   };
 
   const events = (request, response) => {
-    const now = time.now();
-    drain(now);
+    const state = current();
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-    response.write(`data: ${JSON.stringify(stateFor(now))}\n\n`);
+    response.write(`data: ${JSON.stringify(state)}\n\n`);
     clients.add(response);
     request.on("close", () => clients.delete(response));
   };
 
   const control = (request, response, url) => {
     const route = url.pathname.slice(CONTROL.length);
-    const read = { "/state": snapshot, "/scenario": () => call };
+    const read = { "/state": () => current(), "/scenario": () => call };
     const write = {
       "/clock": () => {
         const query = url.searchParams;
@@ -258,7 +260,7 @@ export async function start(options = {}) {
   const address = server.address();
   const url = `${tls ? "https" : "http"}://${address.address}:${address.port}`;
   if (clock === "real") time.play();
-  schedule();
+  publish(0);
 
   return {
     ...controls,

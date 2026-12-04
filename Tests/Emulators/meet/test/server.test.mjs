@@ -372,7 +372,7 @@ test("a page that connects during a stall never sees time go back", async (t) =>
   source.at = 10_002;
   const second = messages(`${meet.url}/__emulator/events`);
   t.after(() => second.close());
-  assert.equal((await second.next()).time, 10_002);
+  assert.equal((await second.next()).time, 10_001, "a new page starts from the last state sent");
   meet.pause();
   assert.equal((await second.next()).time, 10_002, "after its first state, the new page hears nothing older");
   const times = [];
@@ -408,12 +408,108 @@ test("a page connecting during a catch-up leaves the timer set for the next chan
   source.at = 10_002;
   const second = messages(`${meet.url}/__emulator/events`);
   t.after(() => second.close());
-  assert.equal((await second.next()).time, 10_002);
+  assert.equal((await second.next()).time, 10_001, "a new page starts from the last state sent");
   assert.deepEqual([(await first.next()).time, (await first.next()).time], [10_000, 10_001]);
   source.at = 10_003;
   for (const stream of [first, second]) {
     const state = await stream.next(1000);
     assert.deepEqual([state.time, state.people.filter((person) => person.speaking).map((person) => person.name)], [10_003, ["Bo Example"]]);
+  }
+});
+
+function bootState(html) {
+  return JSON.parse(/self\.__meetBoot = (.*);<\/script>/.exec(html)[1]).state;
+}
+
+function random(seed) {
+  let a = seed >>> 0;
+  return (below) => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(a ^ (a >>> 15), a | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * below);
+  };
+}
+
+test("a read after the clock passes a change shows that change under its own revision", async (t) => {
+  const source = steppedSource();
+  const meet = await start({
+    clock: "real",
+    timeSource: source.read,
+    scenario: {
+      meeting: { code: "abc-defg-hij" },
+      self: { name: "Sam Example" },
+      participants: [],
+      timeline: [
+        { at: 0, join: "self" },
+        { at: "10s", mute: "self" },
+      ],
+    },
+  });
+  t.after(() => meet.stop());
+  const jumped = meet.jump(0);
+  assert.equal(jumped.self.muted, false);
+  source.at += 10_500;
+  const read = (await (await fetch(`${meet.url}/__emulator/state`)).json());
+  const page = bootState(await (await fetch(meet.callUrl)).text());
+  for (const [where, state] of [
+    ["GET /__emulator/state", read],
+    ["the page", page],
+  ]) {
+    assert.deepEqual([state.revision, state.time, state.self.muted], [jumped.revision + 1, 10_000, true], `${where} shows the mute as its own revision, not under the jump's`);
+  }
+});
+
+test("whatever is read, in any order, a revision always names one state and never goes back", async () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    const pick = random(seed);
+    const source = steppedSource();
+    const meet = await start({ clock: "real", timeSource: source.read, scenario: standup });
+    const streams = [];
+    const seen = new Map();
+    let latest = 0;
+    const observe = (state, where) => {
+      const text = JSON.stringify(state);
+      assert.equal(text, seen.get(state.revision) ?? text, `seed ${seed}: ${where} shows another state under revision ${state.revision}`);
+      seen.set(state.revision, text);
+    };
+    const inOrder = (state, where) => {
+      observe(state, where);
+      assert.ok(state.revision >= latest, `seed ${seed}: ${where} went back from revision ${latest} to ${state.revision}`);
+      latest = state.revision;
+    };
+    try {
+      for (let step = 0; step < 40; step++) {
+        const roll = pick(10);
+        if (roll === 0) source.at += pick(4000);
+        else if (roll === 1) inOrder(meet.jump(pick(45_000)), "jump");
+        else if (roll === 2) inOrder(meet.advance(pick(3000)), "advance");
+        else if (roll === 3) inOrder(pick(2) ? meet.play() : meet.pause(), "play or pause");
+        else if (roll === 4) inOrder(meet.reset(), "reset");
+        else if (roll === 5) {
+          const result = meet.act(["join", "leave", "mute", "unmute"][pick(4)]);
+          if (!result.refused) inOrder(result, "act");
+        } else if (roll === 6) streams.push(messages(`${meet.url}/__emulator/events`));
+        else if (roll === 7) inOrder(await (await fetch(`${meet.url}/__emulator/state`)).json(), "GET /__emulator/state");
+        else if (roll === 8) inOrder(bootState(await (await fetch(meet.callUrl)).text()), "the page");
+        else inOrder(meet.state(), "state()");
+      }
+      const last = meet.state();
+      inOrder(last, "state()");
+      for (const stream of streams) {
+        let previous = 0;
+        for (;;) {
+          const state = await stream.next(1000);
+          observe(state, "a stream");
+          assert.ok(state.revision > previous, `seed ${seed}: a stream went from revision ${previous} to ${state.revision}`);
+          previous = state.revision;
+          if (state.revision >= last.revision) break;
+        }
+      }
+    } finally {
+      for (const stream of streams) stream.close();
+      await meet.stop();
+    }
   }
 });
 
