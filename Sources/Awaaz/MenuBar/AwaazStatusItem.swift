@@ -36,6 +36,7 @@ final class AwaazStatusItem: NSObject {
     private var panel: MeetingWindow?
     private var tag: MeetingWindow?
     private var lifting: MeetingWindow?
+    private let card = DropCard()
     private var tagMinute: Int?
     private var menuDuringCall = false
     private var marks = false
@@ -60,6 +61,9 @@ final class AwaazStatusItem: NSObject {
             KeyboardShortcuts.onKeyDown(for: .markMeeting) { [weak self] in self?.mark() }
         }
         appState.meetings.takeBegins = { [weak self] in self?.giveWayToTake() }
+        appState.meetings.saved = { [weak self] in self?.showSaved($0) }
+        card.place = { [weak self] in self?.place($0, size: $1) }
+        card.shownChanged = { [weak self] in self?.item.button?.highlight($0) }
         observe()
     }
 
@@ -80,6 +84,8 @@ final class AwaazStatusItem: NSObject {
             item.menu = look.meeting == nil ? menu : nil
         }
         if look.meeting == nil { closePanel() }
+        // ADR 0011 D384
+        if meetings.phase != .idle { card.dismiss() }
         allowMark(meetings.canMark)
         showTag(meetings.markedMinute)
     }
@@ -147,7 +153,7 @@ final class AwaazStatusItem: NSObject {
         guard case .recording(let recording) = appState.meetings.phase,
             !appState.coordinator.hasTakeInFlight
         else { return }
-        let window = MeetingWindow(interactive: true)
+        let window = MeetingWindow(reach: .keys)
         let actions = MeetingPanelContent.Actions(
             mark: { [weak self] in self?.mark() },
             pause: { [weak self] in self?.togglePause() },
@@ -223,6 +229,17 @@ final class AwaazStatusItem: NSObject {
         Task.immediate { await appState.meetings.mark() }
     }
 
+    // ADR 0011 D384
+    private func showSaved(_ saved: SavedMeeting) {
+        guard appState.meetings.phase == .idle else { return }
+        let content = SavedCard(saved: saved) { [weak self] in
+            guard let self else { return }
+            card.dismiss()
+            appState.openMeeting(saved.id)
+        }
+        card.show(content, for: Brand.Meeting.savedHold)
+    }
+
     // ADR 0011 D379
     private func showTag(_ minute: Int?) {
         let wanted = lifting == nil ? minute : nil
@@ -234,7 +251,7 @@ final class AwaazStatusItem: NSObject {
             return
         }
         guard let wanted else { return }
-        let window = tag ?? MeetingWindow(interactive: false)
+        let window = tag ?? MeetingWindow(reach: .none)
         let host = NSHostingView(
             rootView: MeetingMarkTag(minute: wanted).meetingSurface(radius: Brand.Meeting.tagRadius)
         )

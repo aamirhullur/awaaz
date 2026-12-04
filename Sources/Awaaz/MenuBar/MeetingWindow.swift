@@ -3,7 +3,15 @@ import QuartzCore
 
 // ADR 0011 D377
 final class MeetingWindow: NSPanel {
+    enum Reach {
+        case none
+        // ADR 0011 D383
+        case clicks
+        case keys
+    }
+
     var closes: () -> Void = {}
+    var pointer: (Bool) -> Void = { _ in }
     var rest = NSRect.zero {
         didSet {
             guard rest != oldValue, !isMoving else { return }
@@ -11,11 +19,12 @@ final class MeetingWindow: NSPanel {
         }
     }
 
-    private let interactive: Bool
+    private let reach: Reach
     private var isMoving = false
+    private var tracking: NSTrackingArea?
 
-    init(interactive: Bool) {
-        self.interactive = interactive
+    init(reach: Reach) {
+        self.reach = reach
         super.init(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true)
@@ -27,11 +36,11 @@ final class MeetingWindow: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
         level = .popUpMenu
-        ignoresMouseEvents = !interactive
+        ignoresMouseEvents = reach == .none
         collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
     }
 
-    override var canBecomeKey: Bool { interactive }
+    override var canBecomeKey: Bool { reach == .keys }
     override var canBecomeMain: Bool { false }
 
     override func cancelOperation(_ sender: Any?) {
@@ -41,6 +50,27 @@ final class MeetingWindow: NSPanel {
     override func resignKey() {
         super.resignKey()
         closes()
+    }
+
+    // ADR 0011 D383
+    func trackPointer() {
+        guard let contentView, tracking == nil else { return }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self)
+        contentView.addTrackingArea(area)
+        tracking = area
+        pointer(rest.contains(NSEvent.mouseLocation))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard event.trackingArea === tracking else { return super.mouseEntered(with: event) }
+        pointer(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard event.trackingArea === tracking else { return super.mouseExited(with: event) }
+        pointer(false)
     }
 
     func drop() {
@@ -67,6 +97,7 @@ final class MeetingWindow: NSPanel {
     func lift(then done: @escaping @MainActor () -> Void) {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         closes = {}
+        pointer = { _ in }
         isMoving = true
         NSAnimationContext.runAnimationGroup { context in
             context.duration = reduced ? Brand.Meeting.reducedSeconds : Brand.Meeting.fadeOutSeconds
@@ -86,6 +117,7 @@ final class MeetingWindow: NSPanel {
 
     func vanish() {
         closes = {}
+        pointer = { _ in }
         orderOut(nil)
     }
 

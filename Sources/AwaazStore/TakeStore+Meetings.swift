@@ -142,6 +142,11 @@ extension TakeStore {
         }
     }
 
+    /// One meeting's record without its speakers or lines, or nil.
+    public func meetingRecord(id: UUID) throws -> MeetingRecord? {
+        try queue.read { db in try MeetingRow.fetchOne(db, key: id.uuidString)?.record() }
+    }
+
     /// One meeting with its speakers in label order and its lines in time order, or nil.
     public func meeting(id: UUID) throws -> MeetingTranscript? {
         try queue.read { db in

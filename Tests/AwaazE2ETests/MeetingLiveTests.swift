@@ -199,6 +199,100 @@ extension E2E {
 
         static let escape: CGKeyCode = 53
 
+        static func endWithAMark(_ app: AppSession) async throws -> AXElement {
+            let panel = try await Self.openPanel(app)
+            try await app.press(.button("Mark"), in: panel)
+            try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
+                Self.window(app, holding: "meeting.marked") == nil
+            }
+            let ending = try await Self.openPanel(app)
+            try await app.press(.button("End"), in: ending)
+            return try await Wait.value("the saved card", timeout: .seconds(20)) {
+                Self.window(app, holding: "meeting.saved")
+            }
+        }
+
+        static func movePointer(to point: CGPoint) {
+            CGEvent(
+                mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+                mouseButton: .left
+            )?.post(tap: .cghidEventTap)
+        }
+
+        // ADR 0011 D384
+        @Test func theSavedCardOpensTheMeetingAndNeverTakesTheKeys() async throws {
+            try await Self.withCall { app in
+                let front = SystemFocus.frontPID
+                let card = try await Self.endWithAMark(app)
+                #expect(card.first(.containing("Saved")) != nil)
+                let summary = try await app.text(.id("meeting.saved.summary"), in: card)
+                #expect(summary == "Under a minute, 1 marked", "the numbers the store kept")
+                #expect(!Self.item(app).contains("call"), "the item is plain again")
+                #expect(app.app.focusedWindow?.first(.id("meeting.saved")) == nil)
+                #expect(SystemFocus.frontPID == front, "the app in front keeps the focus")
+                app.expectInBackground("while the Saved card shows")
+                let item = try #require(app.statusItem?.frame)
+                let hung = try #require(card.frame)
+                #expect(hung.minY >= item.maxY, "the card hangs under the item, \(hung) \(item)")
+                #expect(abs(hung.midX - item.midX) < 1 || hung.maxX > item.midX)
+                try await app.screenshot(
+                    "meeting-saved", window: card, comparesWithReference: false)
+
+                try await app.press(.button("Open"), in: card)
+                let window = try await app.mainWindow()
+                _ = try await app.element(.id("meetings.title"), in: window)
+                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: window)
+                try await Wait.until("the card to lift once Open is pressed") {
+                    Self.window(app, holding: "meeting.saved") == nil
+                }
+            }
+        }
+
+        // ADR 0011 D383
+        @Test func theSavedCardLeavesAfterEightSecondsButNotWhileThePointerIsOnIt() async throws {
+            try await Self.withCall { app in
+                _ = try await Self.endWithAMark(app)
+                let shown = ContinuousClock.now
+                try await Wait.until("the card to leave by itself", timeout: .seconds(12)) {
+                    Self.window(app, holding: "meeting.saved") == nil
+                }
+                let held = ContinuousClock.now - shown
+                #expect(held > .seconds(7) && held < .seconds(10), "held \(held)")
+
+                try await Self.recordAgain(app)
+                let again = try await Self.endWithAMark(app)
+                let frame = try #require(again.frame)
+                let away = try #require(CGEvent(source: nil)?.location)
+                defer { Self.movePointer(to: away) }
+                Self.movePointer(to: CGPoint(x: frame.midX, y: frame.midY))
+                try await Task.sleep(for: .seconds(11))
+                #expect(Self.window(app, holding: "meeting.saved") != nil, "held under the pointer")
+                Self.movePointer(to: CGPoint(x: frame.midX, y: frame.maxY + 160))
+                try await Wait.until("the card to leave after the pointer", timeout: .seconds(12)) {
+                    Self.window(app, holding: "meeting.saved") == nil
+                }
+            }
+        }
+
+        // ADR 0011 D384
+        @Test func aNewRecordingLiftsTheSavedCard() async throws {
+            try await Self.withCall { app in
+                _ = try await Self.endWithAMark(app)
+                try await Self.recordAgain(app)
+                try await Wait.until("the card to lift as the call starts") {
+                    Self.window(app, holding: "meeting.saved") == nil
+                }
+            }
+        }
+
+        static func recordAgain(_ app: AppSession) async throws {
+            try #require(app.statusItem).press()
+            try await app.pressStatusMenuItem(MeetingMenu.recordTitle(Self.parley))
+            try await Wait.until("the recording item again") {
+                Self.item(app).contains("recording a call")
+            }
+        }
+
         static func shootItem(_ app: AppSession, _ name: String) async throws {
             let frame = try #require(app.statusItem?.frame)
             let image = try await SCScreenshotManager.captureImage(in: frame)

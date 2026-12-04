@@ -913,6 +913,19 @@ extension OffscreenUI {
             #expect(paused == 2)
         }
 
+        // ADR 0011 D384
+        @Test func theSavedCardSaysWhatWasKeptAndOpensTheMeeting() throws {
+            var opened = 0
+            let card = try SavedCard(
+                saved: SavedMeeting(id: UUID(), duration: 46 * 60, screens: 0, marks: 3),
+                open: { opened += 1 }
+            ).inspect()
+            #expect(throws: Never.self) { try card.find(text: "Saved") }
+            #expect(throws: Never.self) { try card.find(text: "46 min, 3 marked") }
+            try card.find(button: "Open").tap()
+            #expect(opened == 1)
+        }
+
         // ADR 0011 D358
         @Test func deleteAllWaitsForACallBeingRecorded() async throws {
             try await UIWorld.run(seeded: false) { world in

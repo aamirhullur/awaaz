@@ -56,6 +56,16 @@ extension Brand {
         static let tagGap: CGFloat = 6
         static let tag: SwiftUI.Font = .system(size: 12.5, weight: .medium)
 
+        // ADR 0011 D384
+        static let cardWidth: CGFloat = 336
+        static let cardPaddingBottom: CGFloat = 11
+        static let cardGap: CGFloat = 10
+        static let cardTextGap: CGFloat = 2
+        static let cardButtonGap: CGFloat = 8
+        static let checkSize: CGFloat = 16
+        static let cardDetail: SwiftUI.Font = .system(size: 12)
+        static let savedHold: Duration = .seconds(8)
+
         static let hangGap: CGFloat = 6
         static let screenMargin: CGFloat = 8
         // ADR 0011 D377
@@ -74,4 +84,5 @@ extension Brand.Symbol {
     static let meetingMarkButton = "flag"
     static let meetingMenu = "ellipsis.circle"
     static let meetingFallbackApp = "phone.fill"
+    static let meetingSaved = "checkmark.circle.fill"
 }
