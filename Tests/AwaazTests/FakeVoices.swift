@@ -1,6 +1,8 @@
 import AwaazSpeakers
+import AwaazTestSupport
 import Foundation
 import Synchronization
+import Testing
 
 nonisolated final class FakeVoices: VoiceSorting, Sendable {
     struct Added: Equatable {
@@ -20,6 +22,10 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         var heldAdds: [CheckedContinuation<Void, Never>] = []
         var finishHeld = false
         var heldFinish: CheckedContinuation<Void, Never>?
+        var startupHeld = false
+        var heldStartups: [DispatchSemaphore] = []
+        var mainThreadStartups = 0
+        var startUps = 0
     }
 
     private let state = Mutex(State())
@@ -44,6 +50,31 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     var finishes: Int { state.withLock { $0.finishes } }
     var cancellations: Int { state.withLock { $0.cancellations } }
     var finishWaits: Bool { state.withLock { $0.heldFinish != nil } }
+    var startingUp: Int { state.withLock { $0.heldStartups.count } }
+    var mainThreadStartups: Int { state.withLock { $0.mainThreadStartups } }
+    var startUps: Int { state.withLock { $0.startUps } }
+
+    func startUp() -> FakeVoices {
+        state.withLock { $0.startUps += 1 }
+        guard !Thread.isMainThread else {
+            state.withLock { $0.mainThreadStartups += 1 }
+            Issue.record("speaker startup ran on the main thread, where it would block a press")
+            return self
+        }
+        let gate = DispatchSemaphore(value: 0)
+        let held = state.withLock { state -> Bool in
+            guard state.startupHeld else { return false }
+            state.heldStartups.append(gate)
+            return true
+        }
+        guard held else { return self }
+        let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
+        if gate.wait(timeout: DispatchTime.now() + giveUp) == .timedOut {
+            Issue.record("a held speaker startup was never released")
+        }
+        state.withLock { $0.heldStartups.removeAll { $0 === gate } }
+        return self
+    }
 
     func add(_ samples: [Float], at start: TimeInterval) async throws {
         state.withLock { $0.adding += 1 }
@@ -119,6 +150,25 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             return state.heldAdds
         }
         for add in held { add.resume() }
+    }
+
+    func holdStartup() {
+        state.withLock { $0.startupHeld = true }
+    }
+
+    func releaseStartup() {
+        let held = state.withLock { state in
+            state.startupHeld = false
+            defer { state.heldStartups.removeAll() }
+            return state.heldStartups
+        }
+        for gate in held { gate.signal() }
+    }
+
+    func releaseHolds() {
+        releaseStartup()
+        releaseAdds()
+        releaseFinish()
     }
 
     func holdFinish() {
