@@ -304,9 +304,11 @@ final class Players: Sendable {
     }
 
     // ADR 0003 D203
-    static func tone(_ frequency: Double, seconds: Double, in folder: URL) throws -> URL {
-        let peak = Float(pow(10, -90.0 / 20))
-        let url = folder.appending(path: "\(Int(frequency)).wav")
+    static func tone(
+        _ frequency: Double, seconds: Double, in folder: URL,
+        peak: Float = Float(pow(10, -90.0 / 20))
+    ) throws -> URL {
+        let url = folder.appending(path: "\(Int(frequency))-\(peak).wav")
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000,
             AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
@@ -396,5 +398,40 @@ struct CallTapLiveTests {
         print(
             "call tap live: 440 Hz before \(lowBefore) dB, 660 Hz after \(highAfter) dB, 440 Hz after \(lowAfter) dB, widest step \(widest.gap * 1000) ms (a gap when positive) at \(widest.at - joinedAt) s from the second process starting, over \(all.count) buffers"
         )
+    }
+
+    // ADR 0003 D211
+    @Test func anAppPlayingSilenceReadsAsExactZerosAndTheGrantCheckStillHearsAwaaz() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-call-silence-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let players = Players()
+        defer {
+            players.stopAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let silence = try Players.tone(440, seconds: 8, in: folder, peak: 0)
+        let playing = try players.play(silence)
+        try #require(
+            await eventually {
+                OtherAudioMuter.processes().contains { $0.pid == playing && $0.isPlaying }
+            })
+        let tap = CallTap(matching: { players.contains($0.pid) })
+        let stream = try await tap.start()
+        let heard = Heard()
+        let listening = Task {
+            for await buffer in stream { heard.add(buffer) }
+        }
+        try #require(await eventually { heard.seconds >= ZeroRun.window + 0.5 })
+        var run = ZeroRun()
+        let changes = heard.all.compactMap { run.add($0.buffer) }
+        let allowed = await SystemAudioGrant.check()
+        await tap.stop()
+        await listening.value
+        print(
+            "call tap silence: \(heard.seconds) s read, changes \(changes), any sample not zero: \(heard.all.contains { $0.buffer.hasSound }), system audio allowed: \(String(describing: allowed))"
+        )
+        #expect(changes == [.silent], "a working tap on a silent app reads exact zeros")
+        #expect(allowed == true, "the check hears awaaz's own inaudible tone")
     }
 }

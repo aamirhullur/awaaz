@@ -465,6 +465,7 @@ struct MeetingSoakTests {
             parts.route = { speakers.route }
             parts.clock = rig.clock
             parts.hostTime = { _ in host.hostTime() }
+            parts.systemAudio = { true }
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)

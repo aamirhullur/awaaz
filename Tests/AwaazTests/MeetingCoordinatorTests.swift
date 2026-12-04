@@ -227,6 +227,8 @@ nonisolated final class LoadingEngine: PieceHearing {
         route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
         voices: @escaping @Sendable () -> (any VoiceSorting)? = { nil },
         releaseHolds: () -> Void = {},
+        systemAudio: @escaping @Sendable () async -> Bool? = { true },
+        open: @escaping (URL) -> Void = { _ in },
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -245,6 +247,8 @@ nonisolated final class LoadingEngine: PieceHearing {
             parts.clock = rig.clock
             parts.hostTime = { _ in host.hostTime() }
             parts.voices = voices
+            parts.systemAudio = systemAudio
+            parts.open = open
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)

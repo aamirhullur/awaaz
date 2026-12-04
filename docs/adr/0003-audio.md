@@ -1253,3 +1253,27 @@ The menu needs to know which apps use a microphone only when it opens (ADR 0010 
 Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.apps(of:ownPID:isRunning:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.aProcessOutsideAnAppCountsAsTheOpenAppWithItsBundleID, InputUseTests.aToolWithNoOpenAppIsLeftOut, InputUseTests.theWatchReportsAProcessOutsideAnAppAsItsOpenApp)
 
 Some apps run the microphone from a helper installed outside their app bundle, such as `/Library/Application Support/<vendor>/`, where D200 finds no app around the executable (from the review of PR #107; no such app was seen here). Before PR #107 any such process counted as its own bundle id, which put daemons such as CoreSpeech in the Record menu. Now it counts as that bundle id only while an app with the same bundle id is open, as the caller's `isRunning` says, so a softphone's audio helper counts as the softphone while the softphone is open, and corespeechd or a command-line recorder, with no app of its id open, stays out. The library never imports AppKit, so the app passes the check in; it is asked only for a process that runs an input outside any app bundle and has a bundle id.
+
+### D209. A track's silence is read as exact zeros
+
+Where: `Sources/AwaazAudio/ZeroRun.swift` (ZeroRun), `Tests/AwaazAudioTests/ZeroRunTests.swift` (ZeroRunTests)
+
+When macOS denies System Audio Recording, the call tap is still made and its IOProc still runs, but every sample it delivers is an exact zero: on a real call the Them track stayed empty while tccd logged AUTHREQ_RESULT authValue 0 for the tap (2026-12-04). So the only sign in the audio is a run of samples that are all exactly 0.0, not merely quiet. `ZeroRun` counts those samples in frames, so the window is exact at any rate, says `.silent` once when they reach the window and `.sounding` at the first sample that is not zero, however small. A working tap on an app that is playing digital silence reads the same exact zeros (D211), so a run of zeros alone never says the grant is missing.
+
+### D210. Three seconds of zeros before asking
+
+Where: `Sources/AwaazAudio/ZeroRun.swift` (ZeroRun.window)
+
+The person should learn within a few seconds of starting a recording that the other side cannot be heard. Three seconds of audio is longer than a tap's start, which can deliver exact zeros for its first buffers like a waking microphone (D5), and short enough that the line shows while the person still looks at the menu or panel they started from.
+
+### D211. The grant is checked by tapping awaaz's own inaudible tone
+
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.check()), `Tests/AwaazAudioTests/CallTapTests.swift` (CallTapLiveTests.anAppPlayingSilenceReadsAsExactZerosAndTheGrantCheckStillHearsAwaaz)
+
+No public API reports the System Audio Recording grant: CoreAudio's headers have none, and `CGPreflightScreenCaptureAccess` reads the screen grant, a different one. A tap made without the grant is not refused; it reads exact zeros. A working tap on a silent app reads exact zeros too: the live test taps an afplay of an all-zero file and reads only zeros: 3.66 s with not one sample other than 0.0 (2026-12-04). So the check makes its own known sound: it plays a tone through the default output from awaaz's own process, taps that process with the same private tap as the call, and reads half a second. Any sample that is not zero means the grant is there; only zeros means it is not; no output, no process object or a tap that will not start means the check could not run, and nothing is shown. The live test's check heard the tone on a Mac with the grant on, right after that silent tap (2026-12-04); the grant off was tried only through the stand-in, since turning it off would change the owner's privacy settings.
+
+### D212. The check's tone is 100 dB under full scale
+
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.level, SystemAudioGrant.listen)
+
+The check plays while the person is on a call, so its tone must never be heard: 440 Hz at -100 dBFS, under the live tests' -90 dBFS (D203) and under what a 16-bit output can even represent. The tap reads a process's samples before the device and its volume, so a tone this quiet still reads as not zero. Half a second is many IO cycles after the output and the tap have started.

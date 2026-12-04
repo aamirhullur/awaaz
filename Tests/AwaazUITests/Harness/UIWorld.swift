@@ -5,8 +5,26 @@ import AwaazStore
 import AwaazTestSupport
 import Foundation
 import SwiftUI
+import Synchronization
 
 @testable import Awaaz
+
+nonisolated final class GrantAnswer: Sendable {
+    private let answer = Mutex<Bool?>(true)
+
+    func set(_ allowed: Bool?) {
+        answer.withLock { $0 = allowed }
+    }
+
+    func check() async -> Bool? {
+        answer.withLock { $0 }
+    }
+}
+
+@MainActor
+final class OpenedURLs {
+    var urls: [URL] = []
+}
 
 // ADR 0013 D280
 @MainActor
@@ -30,6 +48,8 @@ final class UIWorld {
     let appState: AppState
     let callTrack = FakeTrack()
     let youTrack = FakeTrack()
+    let systemAudio = GrantAnswer()
+    let opened = OpenedURLs()
     private let directory: URL
     private let suiteName: String
 
@@ -57,6 +77,8 @@ final class UIWorld {
         meetingParts.youTrack = { [youTrack] _ in youTrack }
         meetingParts.inputUse = FakeInputUse([Self.callApp.bundleID])
         meetingParts.route = { .headphones }
+        meetingParts.systemAudio = systemAudio.check
+        meetingParts.open = { [opened] in opened.urls.append($0) }
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
             storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,

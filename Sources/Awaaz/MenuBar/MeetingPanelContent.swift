@@ -10,6 +10,7 @@ struct MeetingPanelContent: View {
         var pause: () -> Void = {}
         var end: () -> Void = {}
         var menu: () -> Void = {}
+        var audioSettings: () -> Void = {}
     }
 
     let appName: String
@@ -17,15 +18,21 @@ struct MeetingPanelContent: View {
     let minute: Int
     let isPaused: Bool
     let excerpt: MeetingExcerpt
+    var callUnheard = false
     var markKeys = MarkKeys.standard
     var actions = Actions()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveringUnheard = false
     nonisolated private static let linesSpace = "meeting.lines"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.bottom, Brand.Meeting.sectionGap - 1)
+            if callUnheard {
+                section { unheard }
+                    .padding(.bottom, Brand.Meeting.sectionGap - 1)
+            }
             section(inset: false) { lines }
             section { controls }
         }
@@ -84,6 +91,37 @@ struct MeetingPanelContent: View {
         }
     }
 
+    // ADR 0011 D383
+    private var unheard: some View {
+        Button(action: actions.audioSettings) {
+            HStack(alignment: .firstTextBaseline, spacing: Brand.Meeting.headerGap) {
+                Image(systemName: Brand.Symbol.meetingUnheard)
+                    .font(Brand.Meeting.unheardGlyph)
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .frame(width: Brand.Meeting.appIconSize)
+                VStack(alignment: .leading, spacing: Brand.Meeting.lineSpacing) {
+                    Text(MeetingMenu.unheardLine)
+                        .foregroundStyle(Brand.Color.textPrimary)
+                    HStack(spacing: Brand.Meeting.keycapGap * 2) {
+                        Text("Turn on System Audio Recording")
+                        Image(systemName: Brand.Symbol.meetingOpenSettings)
+                            .font(Brand.Meeting.divider.weight(.semibold))
+                    }
+                    .foregroundStyle(Brand.Color.textSecondary)
+                }
+                .font(Brand.Meeting.line)
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .frame(height: Brand.Meeting.unheardHeight, alignment: .top)
+            .contentShape(.rect)
+        }
+        .buttonStyle(UnheardRowStyle(hovering: hoveringUnheard))
+        .onHover { hoveringUnheard = $0 }
+        .accessibilityLabel("Awaaz can't hear the call. Turn on System Audio Recording")
+        .accessibilityIdentifier("meeting.unheard")
+    }
+
     // ADR 0011 D378
     private var lines: some View {
         LatestRows(spacing: Brand.Meeting.rowGap, above: Brand.Meeting.sectionGap) {
@@ -108,7 +146,9 @@ struct MeetingPanelContent: View {
         }
         .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.map(\.id))
         .coordinateSpace(.named(Self.linesSpace))
-        .frame(height: Brand.Meeting.linesHeight)
+        .frame(
+            height: Brand.Meeting.linesHeight - (callUnheard ? Brand.Meeting.unheardSection : 0)
+        )
         .overlay {
             if excerpt.rows.isEmpty {
                 Text("Lines show here as they are heard.")
@@ -217,6 +257,27 @@ struct MeetingPanelContent: View {
                 RoundedRectangle(cornerRadius: Brand.Meeting.keycapRadius, style: .continuous)
                     .strokeBorder(Brand.Color.hairline, lineWidth: 0.5)
             }
+    }
+}
+
+// ADR 0011 D383
+private struct UnheardRowStyle: ButtonStyle {
+    let hovering: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: Brand.Meeting.unheardRadius, style: .continuous)
+                    .fill(
+                        configuration.isPressed
+                            ? Brand.Meeting.highlight
+                            : hovering ? Brand.Color.selection : .clear
+                    )
+                    .padding(-Brand.Meeting.unheardInset)
+            }
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

@@ -75,7 +75,8 @@ struct MenuContent: View {
     @ViewBuilder private var meeting: some View {
         let menu = MeetingMenu(
             phase: appState.meetings.phase, callApps: appState.callApps,
-            failure: appState.meetings.failure, now: appState.menuOpenedAt)
+            failure: appState.meetings.failure, now: appState.menuOpenedAt,
+            callUnheard: appState.meetings.callUnheard)
         if !menu.items.isEmpty {
             Divider()
             ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
@@ -85,6 +86,10 @@ struct MenuContent: View {
                 case .record(let app):
                     Button(MeetingMenu.recordTitle(app)) {
                         Task.immediate { await appState.record(app) }
+                    }
+                case .audioSettings:
+                    Button(MeetingMenu.audioSettingsTitle) {
+                        appState.meetings.openAudioSettings()
                     }
                 case .stop:
                     Button(MeetingMenu.stopTitle) {

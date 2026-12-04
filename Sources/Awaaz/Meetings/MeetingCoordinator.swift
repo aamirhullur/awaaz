@@ -1,4 +1,5 @@
 import AVFAudio
+import AppKit
 import AwaazAudio
 import AwaazCore
 import AwaazMeetings
@@ -27,6 +28,15 @@ final class MeetingCoordinator {
         case sorting(Recording)
     }
 
+    // ADR 0017 D25
+    nonisolated enum CallHearing: Equatable, Sendable {
+        case waiting
+        case checking
+        case quiet
+        case unheard
+        case heard
+    }
+
     // ADR 0013 D80
     struct Parts {
         var callTrack: (String) -> any TrackCapturing = { CallTap(app: $0) }
@@ -44,6 +54,9 @@ final class MeetingCoordinator {
         var voices: @Sendable () -> (any VoiceSorting)? = {
             SpeakerModels.bundled().map { SpeakerPass(models: $0) }
         }
+        // ADR 0017 D25
+        var systemAudio: @Sendable () async -> Bool? = { await SystemAudioGrant.check() }
+        var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     }
 
     // ADR 0017 D17
@@ -58,6 +71,7 @@ final class MeetingCoordinator {
         let pieces: [PieceQueue.Piece]
         let settled: Double
         let spoke: Bool
+        var hearing: ZeroRun.Change? = nil
     }
 
     private struct Live {
@@ -91,6 +105,10 @@ final class MeetingCoordinator {
     nonisolated static let progressStep = 1.0
     // ADR 0017 D21
     static let tagHold: Duration = .milliseconds(1500)
+    // ADR 0017 D25
+    static let grantCheckLimit: Duration = .seconds(2)
+    static let audioSettings = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
 
     private(set) var phase = Phase.idle
     private(set) var failure: String?
@@ -99,6 +117,9 @@ final class MeetingCoordinator {
     private(set) var minute = 0
     private(set) var markedMinute: Int?
     private(set) var excerpt = MeetingExcerpt()
+    // ADR 0017 D25
+    private(set) var callHearing = CallHearing.waiting
+    var callUnheard: Bool { callHearing == .unheard }
     var settings: Settings
     // ADR 0017 D12
     private(set) var store: TakeStore?
@@ -114,6 +135,8 @@ final class MeetingCoordinator {
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
     @ObservationIgnored private let voices: @Sendable () -> (any VoiceSorting)?
+    @ObservationIgnored private let systemAudio: @Sendable () async -> Bool?
+    @ObservationIgnored private let open: (URL) -> Void
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?
     @ObservationIgnored private let logger = Logger.app
@@ -128,6 +151,8 @@ final class MeetingCoordinator {
         clock = parts.clock
         hostTime = parts.hostTime
         voices = parts.voices
+        systemAudio = parts.systemAudio
+        open = parts.open
     }
 
     var hasRunningSpeakerWorker: Bool { speakerWorker?.isRunning == true }
@@ -213,6 +238,7 @@ final class MeetingCoordinator {
         minute = 0
         markedMinute = nil
         excerpt = MeetingExcerpt()
+        callHearing = .waiting
         takes.dictating = { [weak self] in self?.dictation($0) }
         phase = .recording(
             Recording(id: meeting.id, appBundleID: bundleID, appName: name, startedAt: startedAt))
@@ -321,6 +347,7 @@ final class MeetingCoordinator {
         }
         guard self.recording?.id == recording.id else { return }
         isPaused = false
+        callHearing = .waiting
         phase = .idle
         logger.notice("meeting \(recording.id, privacy: .public) ended")
         ended?(recording.id)
@@ -365,6 +392,7 @@ final class MeetingCoordinator {
         self.live = nil
         takes.dictating = nil
         isPaused = false
+        callHearing = .waiting
         markedMinute = nil
         phase = .idle
         Task { [call = live.call, you = live.you] in
@@ -432,6 +460,7 @@ final class MeetingCoordinator {
         guard live != nil else { return }
         if track == .call {
             live?.callSettled = cut.settled
+            if let change = cut.hearing { hearing(change) }
             // ADR 0017 D10
             if cut.spoke, live?.grace != nil, case .recording(let recording) = phase {
                 startGrace(ending: recording)
@@ -447,6 +476,46 @@ final class MeetingCoordinator {
             )
         }
         live?.wakes.yield()
+    }
+
+    func openAudioSettings() {
+        open(Self.audioSettings)
+    }
+
+    // ADR 0017 D25
+    private func hearing(_ change: ZeroRun.Change) {
+        guard let live else { return }
+        switch change {
+        case .sounding:
+            if callHearing == .unheard {
+                logger.notice("meeting \(live.id, privacy: .public) hears the call again")
+            }
+            callHearing = .heard
+        case .silent:
+            guard callHearing == .waiting else { return }
+            callHearing = .checking
+            Task { [weak self, systemAudio, clock, limit = Self.grantCheckLimit] in
+                let allowed = await withTaskGroup(of: Bool??.self) { group in
+                    group.addTask { await systemAudio() }
+                    group.addTask {
+                        try? await clock.sleep(for: limit)
+                        return .some(nil)
+                    }
+                    let first = await group.next() ?? nil
+                    group.cancelAll()
+                    return first ?? nil
+                }
+                self?.checked(allowed, for: live.id)
+            }
+        }
+    }
+
+    private func checked(_ allowed: Bool?, for meeting: UUID) {
+        guard live?.id == meeting, callHearing == .checking else { return }
+        logger.notice(
+            "meeting \(meeting, privacy: .public) call silent, system audio allowed: \(allowed.map(String.init) ?? "unknown", privacy: .public)"
+        )
+        callHearing = allowed == false ? .unheard : .quiet
     }
 
     private func trackEnded(_ track: Track) {
@@ -606,6 +675,7 @@ extension MeetingCoordinator {
                 feed.continuation.yield(.ended)
             }
             var cutter = PauseCutter()
+            var run = ZeroRun()
             var told = -Double.infinity
             var toldSpeech = -Double.infinity
             for await event in feed.stream {
@@ -615,8 +685,11 @@ extension MeetingCoordinator {
                     let settled = cutter.settled.map { seconds($0, since: anchor) } ?? told
                     let speech = cutter.lastSpeech.map { seconds($0, since: anchor) }
                     let spoke = speech.map { $0 - toldSpeech >= progressStep } ?? false
-                    if !pieces.isEmpty || settled - told >= progressStep || spoke {
-                        sink.yield(Cut(pieces: pieces, settled: settled, spoke: spoke))
+                    let hearing = track == .call ? run.add(buffer.buffer) : nil
+                    if !pieces.isEmpty || settled - told >= progressStep || spoke || hearing != nil
+                    {
+                        sink.yield(
+                            Cut(pieces: pieces, settled: settled, spoke: spoke, hearing: hearing))
                         told = settled
                     }
                     if spoke, let speech {

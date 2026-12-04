@@ -40,7 +40,7 @@ extension OffscreenUI {
             return excerpt
         }
 
-        private static func line(_ track: Track, at start: Double, _ text: String) -> HeardLine {
+        static func line(_ track: Track, at start: Double, _ text: String) -> HeardLine {
             HeardLine(track: track, start: start, end: start + 2, words: [], text: text, level: 0.3)
         }
 
@@ -113,6 +113,46 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-empty")
+            var yours = MeetingExcerpt()
+            yours.add([
+                Self.line(
+                    .you, at: 8, "Then the email leads with it, and the pricing page says it twice."
+                )
+            ])
+            for (name, excerpt) in [
+                ("panel-unheard", yours), ("panel-unheard-empty", MeetingExcerpt()),
+            ] {
+                Snapshots.assertScreens(
+                    MeetingPanelContent(
+                        appName: "Parley", appIcon: nil, minute: 2, isPaused: false,
+                        excerpt: excerpt, callUnheard: true
+                    )
+                    .meetingSurface(radius: Brand.Meeting.radius)
+                    .padding(12),
+                    size: .width(Brand.Meeting.width + 24), named: name)
+            }
+        }
+
+        // ADR 0011 D383
+        @Test func theUnheardRowKeepsThePanelsHeight() {
+            for unheard in [false, true] {
+                let size = NSHostingView(
+                    rootView: MeetingPanelContent(
+                        appName: "Parley", appIcon: nil, minute: 2, isPaused: false,
+                        excerpt: Self.fullExcerpt, callUnheard: unheard)
+                ).fittingSize
+                #expect(
+                    abs(size.height - Self.restingHeight) < 0.5,
+                    "unheard \(unheard): \(size.height), resting \(Self.restingHeight)")
+            }
+        }
+
+        static var restingHeight: CGFloat {
+            NSHostingView(
+                rootView: MeetingPanelContent(
+                    appName: "Parley", appIcon: nil, minute: 2, isPaused: false,
+                    excerpt: MeetingExcerpt())
+            ).fittingSize.height
         }
 
         // ADR 0011 D378

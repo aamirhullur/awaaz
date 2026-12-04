@@ -12,16 +12,17 @@ extension E2E {
         static let heard = "hello there"
 
         static func withCall(
-            _ name: String = #function, _ body: (AppSession) async throws -> Void
+            _ name: String = #function, unheard: Bool = false,
+            _ body: (AppSession) async throws -> Void
         ) async throws {
             try await withApp(
-                name,
+                name, opensWindow: !unheard,
                 arguments: { root in
                     [
                         MeetingFixture.flag, E2EMode.heardFlag, heard, E2EMode.holdToTalkFlag,
                         E2EMode.exportFlag,
                         root.appending(path: "export").path(percentEncoded: false),
-                    ]
+                    ] + (unheard ? [MeetingFixture.unheardFlag] : [])
                 }
             ) { app in
                 try #require(app.statusItem).press()
@@ -179,6 +180,35 @@ extension E2E {
                 let lines = try #require(call["lines"] as? [[String: Any]])
                 #expect(!lines.isEmpty)
                 #expect(!lines.contains { ($0["text"] as? String)?.contains(Self.heard) == true })
+            }
+        }
+
+        // ADR 0017 D25
+        @Test func aCallAwaazCannotHearSaysSoInThePanelAndMenu() async throws {
+            try await Self.withCall(unheard: true) { app in
+                let panel = try await Self.openPanel(app)
+                let line = try await app.element(
+                    .id("meeting.unheard"), in: panel, timeout: .seconds(15))
+                #expect(line.label == "Awaaz can't hear the call. Turn on System Audio Recording")
+                try await app.screenshot(
+                    "meeting-panel-unheard", window: panel, comparesWithReference: false)
+                try line.press()
+                let opened = MeetingFixture.openedLog(in: app.root)
+                let settings = MeetingCoordinator.audioSettings.absoluteString
+                try await Wait.until("the settings pane asked for from the panel") {
+                    (try? String(contentsOf: opened, encoding: .utf8)) == settings + "\n"
+                }
+                let again = try await Self.openPanel(app)
+                try await app.press(.button("Awaaz Menu"), in: again)
+                try await Wait.until("the line in the Awaaz menu") {
+                    app.statusMenuItems.contains { $0.title == MeetingMenu.unheardLine }
+                }
+                try await app.pressStatusMenuItem(MeetingMenu.audioSettingsTitle)
+                try await Wait.until("the settings pane asked for from the menu") {
+                    (try? String(contentsOf: opened, encoding: .utf8))
+                        == settings + "\n" + settings + "\n"
+                }
+                #expect(Self.item(app).contains("recording a call"), "the call goes on")
             }
         }
 
