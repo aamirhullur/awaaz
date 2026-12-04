@@ -66,8 +66,8 @@ import Testing
             model.open(E2EFixture.namedMeetingID)
             let conversation = try #require(model.conversation)
             #expect(conversation.title == "Safari call")
-            #expect(conversation.people == ["You", "Priya", "Speaker 3"])
-            #expect(conversation.peopleList == "You, Priya, and Speaker 3")
+            #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
+            #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
             #expect(
                 conversation.turns.map(\.speaker) == [
                     "You", "Priya", "You", "Speaker 3", "Priya", "Speaker 3", "You",
@@ -88,7 +88,7 @@ import Testing
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.unsortedMeetingID)
             let conversation = try #require(model.conversation)
-            #expect(conversation.people == ["You", "Them"])
+            #expect(conversation.people.map(\.name) == ["You", "Them"])
             #expect(conversation.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
         }
     }
@@ -222,6 +222,228 @@ import Testing
             #expect(model.conversation == before)
             #expect(model.rows.first?.id == E2EFixture.namedMeetingID)
             #expect(try store.storedMeeting(id: E2EFixture.namedMeetingID) == stored)
+        }
+    }
+
+    static func twoVoices(in store: TakeStore) throws -> (UUID, MeetingSpeakerRecord) {
+        let one = MeetingSpeakerRecord(label: 1)
+        let two = MeetingSpeakerRecord(label: 2)
+        let meeting = MeetingRecord(
+            startedAt: now.addingTimeInterval(-600), endedAt: now.addingTimeInterval(-60),
+            appName: "Zoom", state: .ready, locale: "en_US")
+        try store.createMeeting(meeting, speakers: [one, two])
+        let lines: [(MeetingLineRecord.Track, MeetingSpeakerRecord?, String)] = [
+            (.call, two, "Can everyone see my screen?"),
+            (.you, nil, "Yes, go ahead."),
+            (.call, one, "The numbers are up this week."),
+            (.call, two, "Good, then we ship on Monday."),
+            (.call, two, "I will write the notes."),
+        ]
+        for (index, line) in lines.enumerated() {
+            try store.appendLine(
+                to: meeting.id, track: line.0, speakerID: line.1?.id, start: Double(index * 10),
+                end: Double(index * 10 + 5), heard: line.2.lowercased(), text: line.2)
+        }
+        return (meeting.id, two)
+    }
+
+    // ADR 0011 D373
+    @Test func renamingAVoiceNamesEveryLineOfItAndTheNameIsKept() async throws {
+        try await withMeetings { model, store, _ in
+            let (meeting, two) = try Self.twoVoices(in: store)
+            model.reload()
+            model.open(meeting)
+            #expect(model.canRenameOpen)
+            let before = try #require(model.conversation)
+            #expect(
+                before.turns.map(\.speaker) == ["Speaker 2", "You", "Speaker 1", "Speaker 2"])
+
+            model.rename(.speaker(two.id), to: "  Priya ", undo: UndoManager())
+
+            #expect(model.error == nil)
+            let after = try #require(model.conversation)
+            #expect(after.turns.map(\.speaker) == ["Priya", "You", "Speaker 1", "Priya"])
+            #expect(after.people.map(\.name) == ["You", "Speaker 1", "Priya"])
+            #expect(
+                model.markdown?.contains("**Priya** (0:00): Can everyone see my screen?") == true)
+            #expect(
+                model.markdown?.contains("**Priya** (0:30): Good, then we ship on Monday.") == true)
+            #expect(model.rows.first { $0.id == meeting }?.people == ["Speaker 1", "Priya"])
+            let stored = try #require(try store.meeting(id: meeting)?.speakers.last)
+            #expect(stored.name == "Priya")
+            #expect(stored.nameSource == .person)
+
+            let reopened = MeetingsModel(center: NotificationCenter())
+            reopened.store = store
+            reopened.open(meeting)
+            #expect(reopened.conversation?.turns.first?.speaker == "Priya")
+        }
+    }
+
+    // ADR 0011 D373
+    @Test func undoPutsTheOldNameBackAndRedoNamesItAgain() async throws {
+        try await withMeetings { model, store, _ in
+            let (meeting, two) = try Self.twoVoices(in: store)
+            let original = try #require(try store.meeting(id: meeting))
+            model.reload()
+            model.open(meeting)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            model.rename(.speaker(two.id), to: "Priya", undo: undo)
+            undo.endUndoGrouping()
+            #expect(undo.canUndo)
+            #expect(undo.undoActionName == "Rename Speaker")
+
+            undo.undo()
+            #expect(model.error == nil)
+            #expect(
+                model.conversation?.turns.map(\.speaker)
+                    == ["Speaker 2", "You", "Speaker 1", "Speaker 2"])
+            #expect(try store.meeting(id: meeting) == original)
+
+            #expect(undo.canRedo)
+            undo.redo()
+            #expect(model.conversation?.turns.first?.speaker == "Priya")
+        }
+    }
+
+    // ADR 0011 D373
+    @Test func youCanBeRenamedAndStillReadAsYou() async throws {
+        try await withMeetings { model, store, _ in
+            model.open(E2EFixture.namedMeetingID)
+            let undo = UndoManager()
+            model.rename(.you, to: "Robin", undo: undo)
+
+            let conversation = try #require(model.conversation)
+            #expect(
+                conversation.turns.map(\.speaker) == [
+                    "Robin", "Priya", "Robin", "Speaker 3", "Priya", "Speaker 3", "Robin",
+                ])
+            #expect(conversation.turns.first?.voice == .you)
+            #expect(conversation.people.map(\.name) == ["Robin", "Priya", "Speaker 3"])
+            #expect(model.rows.first?.people == ["Priya", "Speaker 3"])
+            let you = try #require(try store.meeting(id: E2EFixture.namedMeetingID)?.speakers.first)
+            #expect(you.name == "Robin")
+            #expect(you.nameSource == .person)
+
+            undo.undo()
+            #expect(model.conversation?.turns.first?.speaker == "You")
+            #expect(model.conversation?.people.map(\.name) == ["You", "Priya", "Speaker 3"])
+        }
+    }
+
+    // ADR 0011 D373
+    @Test func youAndThemWithNoSpeakerOfTheirOwnCanBeRenamed() async throws {
+        try await withMeetings { model, store, _ in
+            model.open(E2EFixture.unsortedMeetingID)
+            let undo = UndoManager()
+            model.rename(.you, to: "Robin", undo: undo)
+            model.rename(.them, to: "Mum", undo: undo)
+
+            #expect(model.error == nil)
+            let conversation = try #require(model.conversation)
+            #expect(conversation.turns.map(\.speaker) == ["Mum", "Robin", "Mum", "Robin", "Mum"])
+            #expect(conversation.turns[1].voice == .you)
+            #expect(conversation.people.map(\.name) == ["Robin", "Mum"])
+            #expect(model.rows.first { $0.id == E2EFixture.unsortedMeetingID }?.people == ["Mum"])
+            #expect(
+                try store.meeting(id: E2EFixture.unsortedMeetingID)?.speakers.map(\.nameSource)
+                    == [.person, .person])
+
+            undo.undo()
+            undo.undo()
+            #expect(
+                model.conversation?.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
+            #expect(try store.meeting(id: E2EFixture.unsortedMeetingID)?.speakers == [])
+        }
+    }
+
+    // ADR 0011 D373
+    @Test func aNameAnotherVoiceHasShowsBothAsThatName() async throws {
+        try await withMeetings { model, _, _ in
+            model.open(E2EFixture.namedMeetingID)
+            let third = try #require(
+                model.conversation?.people.first { $0.name == "Speaker 3" }?.voice)
+            model.rename(third, to: "Priya", undo: nil)
+
+            let conversation = try #require(model.conversation)
+            #expect(
+                conversation.turns.map(\.speaker) == [
+                    "You", "Priya", "You", "Priya", "Priya", "Priya", "You",
+                ])
+            #expect(conversation.people.map(\.name) == ["You", "Priya", "Priya"])
+        }
+    }
+
+    // ADR 0011 D373
+    @Test func aBlankOrUnchangedNameChangesNothing() async throws {
+        try await withMeetings { model, store, _ in
+            model.open(E2EFixture.namedMeetingID)
+            let before = try store.meeting(id: E2EFixture.namedMeetingID)
+            let undo = UndoManager()
+            let priya = try #require(model.conversation?.people.first { $0.name == "Priya" }?.voice)
+            model.rename(priya, to: "  \n", undo: undo)
+            model.rename(priya, to: "Priya ", undo: undo)
+            model.rename(.you, to: "You", undo: undo)
+            #expect(!undo.canUndo)
+            #expect(try store.meeting(id: E2EFixture.namedMeetingID) == before)
+        }
+    }
+
+    // ADR 0011 D374
+    @Test func aNameIsKeptAsOneLineOfAtMostEightyCharacters() async throws {
+        try await withMeetings { model, store, _ in
+            let (meeting, two) = try Self.twoVoices(in: store)
+            model.reload()
+            model.open(meeting)
+
+            model.rename(.speaker(two.id), to: " Priya\n\tSharma  \r\n", undo: UndoManager())
+            #expect(model.conversation?.turns.first?.speaker == "Priya Sharma")
+            #expect(try store.meeting(id: meeting)?.speakers.last?.name == "Priya Sharma")
+
+            model.rename(
+                .speaker(two.id), to: String(repeating: "Priya Sharma ", count: 10),
+                undo: UndoManager())
+            let stored = try #require(try store.meeting(id: meeting)?.speakers.last?.name)
+            #expect(stored == String(repeating: "Priya Sharma ", count: 6) + "Pr")
+            #expect(stored.count == 80)
+        }
+    }
+
+    // ADR 0011 D363
+    @Test func copyAsMarkdownKeepsANameThatLooksLikeMarkup() async throws {
+        try await withMeetings { model, store, _ in
+            let (meeting, two) = try Self.twoVoices(in: store)
+            model.reload()
+            model.open(meeting)
+            let name = #"*Dev* _ops_ `lead` [team] \o/"#
+
+            model.rename(.speaker(two.id), to: name, undo: UndoManager())
+
+            let markdown = try #require(model.markdown)
+            #expect(markdown.contains(#"**\*Dev\* \_ops\_ \`lead\` \[team] \\o/** (0:00)"#))
+            let read = try AttributedString(
+                markdown: markdown, options: .init(interpretedSyntax: .full))
+            let bold = read.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+                .map { String(read[$0.range].characters) }
+            #expect(bold == [name, "You", "Speaker 1", name])
+            #expect(String(read.characters).contains("With You, Speaker 1, and \(name)."))
+        }
+    }
+
+    @Test func aMeetingStillRecordingCannotBeRenamed() async throws {
+        try await withMeetings { model, store, _ in
+            let live = MeetingRecord(startedAt: Self.now, appName: "FaceTime", locale: "en_US")
+            try store.createMeeting(live)
+            try store.appendLine(
+                to: live.id, track: .call, start: 0, end: 1, heard: "hi", text: "Hi")
+            model.reload()
+            model.open(live.id)
+            #expect(!model.canRenameOpen)
+            model.rename(.them, to: "Mum", undo: nil)
+            #expect(try store.meeting(id: live.id)?.speakers == [])
+            #expect(model.conversation?.turns.first?.speaker == "Them")
         }
     }
 

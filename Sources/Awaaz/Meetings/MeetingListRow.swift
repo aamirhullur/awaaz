@@ -23,7 +23,8 @@ struct MeetingListRow: Identifiable, Equatable {
         state = meeting.state
         duration = summary.duration
         lineCount = summary.lineCount
-        people = summary.speakers.filter { $0.nameSource != .you }.map(MeetingConversation.name)
+        people = summary.speakers.filter { $0.nameSource != .you && $0.id != summary.you }.map(
+            MeetingConversation.name)
         preview = meeting.state == .recording ? summary.lastLine : summary.firstLine
     }
 

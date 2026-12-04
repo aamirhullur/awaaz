@@ -69,6 +69,15 @@ final class MeetingsModel {
 
     // ADR 0011 D365
     var canDeleteOpen: Bool {
+        isOpenSettled
+    }
+
+    // ADR 0011 D373
+    var canRenameOpen: Bool {
+        isOpenSettled
+    }
+
+    private var isOpenSettled: Bool {
         guard let state = conversation?.transcript.meeting.state else { return false }
         return state != .recording && state != .sorting
     }
@@ -166,6 +175,63 @@ final class MeetingsModel {
         open(stored.meeting.id)
     }
 
+    // ADR 0011 D373
+    func rename(_ voice: MeetingConversation.Voice, to name: String, undo: UndoManager?) {
+        guard let store, let conversation, canRenameOpen else { return }
+        let name = Self.speakerName(name)
+        guard !name.isEmpty, name != conversation.name(of: voice) else { return }
+        let meeting = conversation.transcript.meeting.id
+        do {
+            switch voice {
+            case .speaker(let id):
+                try store.renameSpeaker(id: id, to: name)
+            case .you:
+                try store.nameUnsortedLines(
+                    of: meeting, track: .you, speaker: conversation.you, to: name)
+            case .them:
+                try store.nameUnsortedLines(of: meeting, track: .call, to: name)
+            }
+            error = nil
+        } catch {
+            fail("The speaker could not be renamed", error)
+            return
+        }
+        reload()
+        registerUndo(to: SpeakerNames(conversation.transcript), undo: undo)
+    }
+
+    // ADR 0011 D374
+    static let nameLimit = 80
+
+    static func speakerName(_ typed: String) -> String {
+        let words = typed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(words.prefix(nameLimit)).trimmingCharacters(in: .whitespaces)
+    }
+
+    private func put(_ names: SpeakerNames, undo: UndoManager?) {
+        guard let store else { return }
+        do {
+            guard let now = try store.meeting(id: names.meeting) else { return }
+            try store.replaceSpeakers(of: names.meeting, with: names.speakers, lines: names.lines)
+            error = nil
+            if openID == names.meeting {
+                reload()
+            } else {
+                open(names.meeting)
+            }
+            registerUndo(to: SpeakerNames(now), undo: undo)
+        } catch {
+            fail("The speaker's name could not be put back", error)
+        }
+    }
+
+    private func registerUndo(to names: SpeakerNames, undo: UndoManager?) {
+        undo?.registerUndo(withTarget: self) { model in
+            model.put(names, undo: undo)
+        }
+        undo?.setActionName("Rename Speaker")
+    }
+
     // ADR 0011 D367
     func follow(_ meetings: MeetingCoordinator) async {
         let changes = Observations {
@@ -220,6 +286,20 @@ final class MeetingsModel {
                 title: HistorySection.title(for: $0.day, today: today, calendar: calendar),
                 rows: $0.rows)
         }
+    }
+}
+
+struct SpeakerNames: Equatable {
+    let meeting: UUID
+    let speakers: [MeetingSpeakerRecord]
+    let lines: [Int64: UUID]
+
+    init(_ transcript: MeetingTranscript) {
+        meeting = transcript.meeting.id
+        speakers = transcript.speakers
+        lines = Dictionary(
+            transcript.lines.compactMap { line in line.speakerID.map { (line.id, $0) } },
+            uniquingKeysWith: { first, _ in first })
     }
 }
 

@@ -12,11 +12,14 @@ public struct MeetingSummary: Sendable, Equatable {
     public var firstLine: String?
     /// The text of its latest line in time order; nil without lines.
     public var lastLine: String?
+    /// The speaker its You track's lines point at; nil when they point at none.
+    public var you: UUID?
 
     /// Creates a summary.
     public init(
         meeting: MeetingRecord, duration: TimeInterval, lineCount: Int,
-        speakers: [MeetingSpeakerRecord], firstLine: String? = nil, lastLine: String? = nil
+        speakers: [MeetingSpeakerRecord], firstLine: String? = nil, lastLine: String? = nil,
+        you: UUID? = nil
     ) {
         self.meeting = meeting
         self.duration = duration
@@ -24,5 +27,6 @@ public struct MeetingSummary: Sendable, Equatable {
         self.speakers = speakers
         self.firstLine = firstLine
         self.lastLine = lastLine
+        self.you = you
     }
 }

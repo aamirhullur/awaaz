@@ -4,6 +4,10 @@ struct MeetingTurnView: View {
     let turn: MeetingConversation.Turn
     var isRevealed = false
     var highlighting = ""
+    var voiceLines = 0
+    var canRename = false
+    var rename: ((String) -> Void)?
+    @State private var isRenaming = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Brand.Journal.columnGap) {
@@ -13,7 +17,7 @@ struct MeetingTurnView: View {
                 .lineLimit(1)
                 .frame(width: Brand.Journal.timeColumnWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
-                Text(turn.speaker)
+                speaker
                     .font(Brand.Meetings.speaker)
                     .foregroundStyle(
                         turn.voice == .you ? Brand.Color.listening : Brand.Color.textSecondary
@@ -40,7 +44,24 @@ struct MeetingTurnView: View {
         // ADR 0011 D372
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.label(of: turn))
+        .accessibilityActions {
+            if rename != nil, canRename {
+                Button("Rename \(turn.speaker)") { isRenaming = true }
+            }
+        }
         .accessibilityIdentifier("meetings.turn")
+    }
+
+    // ADR 0011 D373
+    @ViewBuilder private var speaker: some View {
+        if let rename {
+            SpeakerNameButton(
+                name: turn.speaker, isEveryoneElse: turn.voice == .them, lines: voiceLines,
+                canRename: canRename,
+                isRenaming: $isRenaming, rename: rename)
+        } else {
+            Text(turn.speaker)
+        }
     }
 
     static func label(of turn: MeetingConversation.Turn) -> String {

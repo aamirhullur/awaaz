@@ -99,7 +99,10 @@ extension TakeStore {
                         (SELECT text FROM meeting_lines WHERE meetingID = meetings.id
                             ORDER BY startSeconds, id LIMIT 1) AS firstLine,
                         (SELECT text FROM meeting_lines WHERE meetingID = meetings.id
-                            ORDER BY startSeconds DESC, id DESC LIMIT 1) AS lastLine
+                            ORDER BY startSeconds DESC, id DESC LIMIT 1) AS lastLine,
+                        (SELECT speakerID FROM meeting_lines WHERE meetingID = meetings.id
+                            AND track = 'you' AND speakerID IS NOT NULL
+                            ORDER BY startSeconds, id LIMIT 1) AS you
                     FROM meetings WHERE (startedAt, id) < (?, ?)
                     ORDER BY startedAt DESC, id DESC LIMIT ?
                     """,
@@ -116,7 +119,8 @@ extension TakeStore {
                     duration: meeting.endedAt.map { $0.timeIntervalSince(meeting.startedAt) }
                         ?? lastEnd ?? 0,
                     lineCount: row["lineCount"], speakers: speakers[meeting.id] ?? [],
-                    firstLine: row["firstLine"], lastLine: row["lastLine"])
+                    firstLine: row["firstLine"], lastLine: row["lastLine"],
+                    you: (row["you"] as String?).flatMap(UUID.init(uuidString:)))
             }
         }
     }
@@ -345,6 +349,47 @@ extension TakeStore {
             return db.changesCount
         }
         guard changed > 0 else { throw TakeStoreError.speakerNotFound(id) }
+    }
+
+    // ADR 0007 D111
+    /// Gives the lines of `track` in `meeting` that have no speaker a name the person typed: they join `speaker`, which takes `name`, or with no `speaker` a new speaker numbered after the meeting's others, in one transaction. Returns that speaker's id; an unknown meeting throws `meetingNotFound`, a speaker the meeting does not have `speakerNotFound`.
+    @discardableResult
+    public func nameUnsortedLines(
+        of meeting: UUID, track: MeetingLineRecord.Track, speaker: UUID? = nil, to name: String
+    ) throws -> UUID {
+        let named = try queue.write { db -> UUID in
+            try Self.requireMeeting(meeting, db)
+            let id: UUID
+            if let speaker {
+                try Self.requireSpeaker(speaker, of: meeting, db)
+                try db.execute(
+                    sql: "UPDATE meeting_speakers SET name = ?, nameSource = ? WHERE id = ?",
+                    arguments: [
+                        name, MeetingSpeakerRecord.NameSource.person.rawValue, speaker.uuidString,
+                    ])
+                id = speaker
+            } else {
+                let last =
+                    try Int.fetchOne(
+                        db, sql: "SELECT MAX(label) FROM meeting_speakers WHERE meetingID = ?",
+                        arguments: [meeting.uuidString]) ?? 0
+                let record = MeetingSpeakerRecord(
+                    label: last + 1, name: name, nameSource: .person)
+                try MeetingSpeakerRow(record, meetingID: meeting).insert(db)
+                id = record.id
+            }
+            try db.execute(
+                sql: """
+                    UPDATE meeting_lines SET speakerID = ?
+                    WHERE meetingID = ? AND track = ? AND speakerID IS NULL
+                    """,
+                arguments: [id.uuidString, meeting.uuidString, track.rawValue])
+            return id
+        }
+        Log.store.info(
+            "Named the \(track.rawValue, privacy: .public) lines of meeting \(meeting.uuidString, privacy: .public)"
+        )
+        return named
     }
 
     /// Removes one meeting with its speakers, lines, names and marks; an unknown id is not an error.
