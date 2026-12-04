@@ -194,6 +194,9 @@ class Bundles:
         env = dict(self.env)
         # ADR 0016 D13
         env.pop("AWAAZ_SPEAKER_MODELS", None)
+        # ADR 0017 D18
+        env.pop("AWAAZ_CALL_AUDIO", None)
+        env.pop("AWAAZ_ENGLISH_MODELS", None)
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
