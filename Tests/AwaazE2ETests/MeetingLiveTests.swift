@@ -50,6 +50,26 @@ extension E2E {
             }
         }
 
+        // ADR 0011 D382
+        static func openPanelOnceTheTakeIsStored(_ app: AppSession) async throws -> AXElement {
+            for _ in 0..<5 {
+                try #require(app.statusItem).press()
+                if let panel = try? await Wait.value(
+                    "the meeting panel", timeout: .seconds(1),
+                    {
+                        window(app, holding: "meeting.panel")
+                    })
+                {
+                    return panel
+                }
+            }
+            return try #require(window(app, holding: "meeting.panel"), "the panel after the take")
+        }
+
+        static func holdsTheKeys(_ app: AppSession) -> Bool {
+            app.app.focusedWindow?.first(.id("meeting.panel")) != nil
+        }
+
         static func rows(_ panel: AXElement) -> [String] {
             panel.first(.id("meeting.lines"))?.children.compactMap(\.snapshot.text) ?? []
         }
@@ -134,15 +154,22 @@ extension E2E {
 
         @Test func aTakeMidCallLandsAndStaysOutOfTheMeeting() async throws {
             try await Self.withCall { app in
-                let panel = try await Self.openPanel(app)
-                _ = try await app.element(.containing(MeetingFixture.yourLines[0]), in: panel)
+                let open = try await Self.openPanel(app)
+                _ = try await app.element(.containing(MeetingFixture.yourLines[0]), in: open)
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
                 app.keys(.press)
+                try await Wait.until("the panel to close as the take begins") {
+                    Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
+                }
+                try #require(app.statusItem).press()
                 try await Task.sleep(for: .milliseconds(600))
+                #expect(Self.window(app, holding: "meeting.panel") == nil, "no panel mid-take")
                 app.keys(.release)
                 try await Wait.until("the take to land", timeout: .seconds(10)) {
                     app.landings.count == 1
                 }
                 #expect(app.landings.first?.localizedCaseInsensitiveContains(Self.heard) == true)
+                let panel = try await Self.openPanelOnceTheTakeIsStored(app)
                 _ = try await app.element(.containing("Your dictation, not kept"), in: panel)
                 try await app.screenshot(
                     "meeting-panel-dictation", window: panel, comparesWithReference: false)
@@ -154,6 +181,23 @@ extension E2E {
                 #expect(!lines.contains { ($0["text"] as? String)?.contains(Self.heard) == true })
             }
         }
+
+        // ADR 0011 D378
+        @Test func aSecondClickAndEscapeCloseThePanel() async throws {
+            try await Self.withCall { app in
+                _ = try await Self.openPanel(app)
+                try #require(app.statusItem).press()
+                try await Wait.until("a second click to close the panel") {
+                    Self.window(app, holding: "meeting.panel") == nil
+                }
+                _ = try await Self.openPanel(app)
+                try await app.keysToProcess([Self.escape], expecting: "Escape to close the panel") {
+                    Self.window(app, holding: "meeting.panel") == nil
+                }
+            }
+        }
+
+        static let escape: CGKeyCode = 53
 
         static func shootItem(_ app: AppSession, _ name: String) async throws {
             let frame = try #require(app.statusItem?.frame)

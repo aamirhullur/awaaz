@@ -137,3 +137,9 @@ Mark stores the seconds since the meeting began, read from host time at the pres
 Where: `Sources/Awaaz/Meetings/MeetingExcerpt.swift` (MeetingExcerpt), `Tests/AwaazTests/MeetingExcerptTests.swift` (MeetingExcerptTests)
 
 What the panel shows is kept on the coordinator as lines are stored, so opening the panel reads nothing from the store. The rows are the newest eight by the time they were said, not the time they were heard, since the two tracks are heard piece by piece out of order. Eight is more than ever fit in the panel's lines (ADR 0011 D378), so a row that leaves the excerpt has already moved out of view; with four, the oldest row faded out in place while the rows under it slid up through it (screen recording, design review, 2026-12-04). A dictation adds one divider at its press, and dictations side by side share it. A mark flags the latest line begun by its time, so a line said before the press and heard after it still gets the flag; a mark older than every row shown is dropped.
+
+### D23. A take that begins during a meeting tells the meeting at its press
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.takeBegins, MeetingCoordinator.dictation(_:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aTakeBeginningMidCallGetsTheKeysBackForItsPaste), `Tests/AwaazTests/TakeFakes.swift` (KeyboardFocus)
+
+`takeBegins` runs on every take's press while a meeting records, paused or not, before the dictation is counted, so the item can close the meeting panel before the take's paste (ADR 0011 D382). The press is the one moment every take passes through well before its paste, which comes only after the release and the words are written. The test stands in for the system's keyboard with KeyboardFocus, which lands each Command-V with whoever holds the keys when it is posted.

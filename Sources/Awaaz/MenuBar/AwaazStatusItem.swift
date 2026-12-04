@@ -59,6 +59,7 @@ final class AwaazStatusItem: NSObject {
             KeyboardShortcuts.disable(.markMeeting)
             KeyboardShortcuts.onKeyDown(for: .markMeeting) { [weak self] in self?.mark() }
         }
+        appState.meetings.takeBegins = { [weak self] in self?.giveWayToTake() }
         observe()
     }
 
@@ -142,7 +143,10 @@ final class AwaazStatusItem: NSObject {
     }
 
     private func openPanel() {
-        guard case .recording(let recording) = appState.meetings.phase else { return }
+        // ADR 0011 D382
+        guard case .recording(let recording) = appState.meetings.phase,
+            !appState.coordinator.hasTakeInFlight
+        else { return }
         let window = MeetingWindow(interactive: true)
         let actions = MeetingPanelContent.Actions(
             mark: { [weak self] in self?.mark() },
@@ -186,6 +190,15 @@ final class AwaazStatusItem: NSObject {
             }
             done()
         }
+    }
+
+    // ADR 0011 D382
+    private func giveWayToTake() {
+        lifting?.vanish()
+        guard let window = panel else { return }
+        panel = nil
+        show(Look(appState))
+        window.vanish()
     }
 
     private func togglePause() {

@@ -150,9 +150,9 @@ final class FakeCall {
 
     func withCall(
         recognizer: FakeRecognizer = recognizer(), route: OutputRoute = .headphones,
-        _ body: (FakeCall) async throws -> Void
+        keyboard: KeyboardFocus? = nil, _ body: (FakeCall) async throws -> Void
     ) async throws {
-        try await HotkeyTakeTests().withRig(recognizer: recognizer) { rig in
+        try await HotkeyTakeTests().withRig(recognizer: recognizer, keyboard: keyboard) { rig in
             let callTrack = FakeTrack()
             let youTrack = FakeTrack()
             let inputUse = FakeInputUse([FakeCall.app])
@@ -609,6 +609,27 @@ final class FakeCall {
     }
 
     // ADR 0017 D19
+    // ADR 0017 D23
+    @Test(arguments: [false, true])
+    func aTakeBeginningMidCallGetsTheKeysBackForItsPaste(paused: Bool) async throws {
+        let keyboard = KeyboardFocus(holder: FakeFocus.field.pid)
+        try await withCall(keyboard: keyboard) { call in
+            call.them.pause(6)
+            call.you.pause(6)
+            try await call.start()
+            if paused { call.meetings.pause() }
+            keyboard.holder = KeyboardFocus.panel
+            call.meetings.takeBegins = { keyboard.holder = FakeFocus.field.pid }
+            call.play(through: 1)
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.play(through: 3)
+            call.rig.key.release(at: 2)
+            try #require(await eventually { call.rig.storedTakes() == 1 })
+            #expect(keyboard.pastedInto == [FakeFocus.field.pid])
+        }
+    }
+
     @Test func aTakeWhilePausedDoesNotReopenTheYouTrack() async throws {
         try await withCall { call in
             call.them.pause(14)

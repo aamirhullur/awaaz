@@ -413,6 +413,34 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
     }
 }
 
+// ADR 0017 D23
+final class KeyboardFocus: KeyEventPosting {
+    static let panel: pid_t = 7
+
+    private struct State {
+        var holder: pid_t
+        var pastedInto: [pid_t] = []
+    }
+
+    private let state: Mutex<State>
+
+    init(holder: pid_t) {
+        state = Mutex(State(holder: holder))
+    }
+
+    var holder: pid_t {
+        get { state.withLock { $0.holder } }
+        set { state.withLock { $0.holder = newValue } }
+    }
+
+    var pastedInto: [pid_t] { state.withLock { $0.pastedInto } }
+
+    func post(_ stroke: KeyStroke) throws {
+        guard stroke == .commandV else { return }
+        state.withLock { $0.pastedInto.append($0.holder) }
+    }
+}
+
 // ADR 0013 D247
 final class FakeWatcher: FieldWatching {
     private struct State {
