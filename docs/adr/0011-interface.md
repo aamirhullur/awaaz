@@ -1930,7 +1930,7 @@ Keeps the toolbar, and so every page's top, the same on every page; no page puts
 
 Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow.body)
 
-Deleted takes can be put back until the window closes, whichever page is in front.
+Deleted takes and meetings can be put back until the window closes, whichever page is in front.
 
 ### D323. Only one sidebar group shows a selection
 
@@ -1942,7 +1942,7 @@ Which of `rows` is selected while `page` is in front: its row, or none when the 
 
 Where: `Sources/Awaaz/Window/Sidebar.swift` (Sidebar)
 
-The window's sidebar: the wordmark, Today, Takes, Dictionary and Apps at the top, Privacy and Settings at the bottom, and the mini pill under them. Two lists share the page as their selection, so arrow keys move through each group and VoiceOver reads them as lists, and each row draws its own wash, the mock's, in place of the system's highlight. Today carries the count of today's takes that did not land; the row is the way in, and Today lists those takes with Paste again on them.
+The window's sidebar: the wordmark, Today, Takes, Meetings, Dictionary and Apps at the top, Privacy and Settings at the bottom, and the mini pill under them. Two lists share the page as their selection, so arrow keys move through each group and VoiceOver reads them as lists, and each row draws its own wash, the mock's, in place of the system's highlight. Today carries the count of today's takes that did not land; the row is the way in, and Today lists those takes with Paste again on them.
 
 ### D325. Sidebar uses List for selection and accessibility
 
@@ -2159,3 +2159,76 @@ Below the listening toggle the menu offers Record <App> Call for each app using 
 Where: `Sources/Awaaz/Window/Sidebar.swift` (Sidebar.row)
 
 SwiftUI's combined sidebar label is an AXUnknown element on macOS 27 and drops its accessibility value. Include the missed take count in its label so assistive technology gets the same warning shown by the sidebar badge.
+
+### D361. A call line no pass has sorted reads as Them
+
+Where: `Sources/Awaaz/Meetings/MeetingConversation.swift` (MeetingConversation.init)
+
+A meeting reads as turns: lines in a row from one voice join into one turn, timed by its first line. A line from the You track, or from the speaker the pass named as you, is You. A call line with a sorted speaker reads as that speaker's name, else Speaker N. A call line no speaker pass has sorted (the pass has not run yet, or the call had one voice) reads as Them, the side of the call that is not you, so no line shows without a name. The people line lists You, then the call's speakers in label order, then Them when any line has no speaker.
+
+### D362. Search in a meeting lists the lines that match
+
+Where: `Sources/Awaaz/Meetings/MeetingConversation.swift` (MeetingConversation.found(_:)), `Sources/Awaaz/Meetings/MeetingTurnView.swift` (MeetingTurnView.text)
+
+Search inside an open meeting matches each line, case and accents ignored, and lists the matching lines alone with their speaker and the time of the turn that holds them, the time the transcript shows beside that line, the words washed in the voice color. A meeting can be hours long, so a short list finds a line faster than marks scattered through the whole transcript. Choosing a line shows it in the transcript (D366).
+
+### D363. Copy as Markdown is a heading and one paragraph per turn
+
+Where: `Sources/Awaaz/Meetings/MeetingConversation.swift` (MeetingConversation.markdown())
+
+A heading with the title; a line with when, how long and who; the interrupted note in italics when there is one; then one paragraph per turn: the speaker in bold, the time from the start of the call in parentheses, the text. Paragraphs rather than a table or a list, so it reads the same pasted into a notes app, a chat or plain text. Times count from the start because the transcript shows them that way.
+
+### D364. The Meetings page model gets the store after recovery
+
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel), `Sources/Awaaz/App/AppState.swift` (AppState.openStore)
+
+The page's model is `transcripts`, since `meetings` is the coordinator. It gets the store only after the coordinator has marked unfinished meetings interrupted (ADR 0017 D12, ADR 0007 D107), so a meeting a crash left recording never shows as live. The list reads 200 meetings at a time, each with its first and latest line from the same query, and reads more as the last row appears. The pruner reloads it with history.
+
+### D365. Delete waits for the call to stop, and undo lasts until the window closes
+
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.canDeleteOpen, MeetingsModel.deleteOpen(undo:))
+
+Lines and speakers are still being written to a meeting recording or sorting, and a line for a meeting that is gone fails (ADR 0007 D106), so Delete is off until the call stops, and its help says so. Delete asks nothing, like a take's: it removes the meeting with everything stored for it and registers Undo, which puts it back under its own ids (ADR 0007 D110) and opens it again. As for takes (D322), Undo lasts until the window closes.
+
+### D366. A found line shows in place, washed
+
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.reveal(_:))
+
+Choosing a found line clears the search, washes the turn holding it as picked and scrolls it to the middle of the transcript. The wash stays until the next search or meeting, so the eye finds the line after the scroll.
+
+### D367. The page follows a call by observation, not a timer
+
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.follow(_:))
+
+While the page is on screen it observes the coordinator's phase, the meeting it records and its count of stored lines, and reloads the list and the open meeting on each change, the first included. So a call being recorded sits at the top with its latest line, its transcript grows as lines are stored, and the page reads the store again each time it appears, which catches deletes made on the Privacy page. Nothing runs while nothing changes, and nothing at all while the page is not shown.
+
+### D368. A meeting opens in place of the list
+
+Where: `Sources/Awaaz/Meetings/MeetingsPage.swift` (MeetingsPage)
+
+A click opens a meeting in the page; the back chevron, hanging in the margin like the Takes day arrows, or Escape returns to the list. A list and transcript side by side was rendered and dropped: in the smallest window the rows cut to a few letters and the transcript had no room. Opening in the row, as a take does, was dropped because a transcript can be hours long.
+
+### D369. Other parts of the app open a meeting through openMeeting
+
+Where: `Sources/Awaaz/Meetings/MeetingsPage.swift` (AppState.openMeeting(_:))
+
+Opens the meeting on the Meetings page and brings up the window, or asks for it when it is not open yet, as Open Takes does. A meeting that is gone opens the list. The Saved card's Open button uses it.
+
+### D370. The meeting header
+
+Where: `Sources/Awaaz/Meetings/MeetingDetailView.swift` (MeetingDetailView)
+
+The Takes header layout: title and subtitle on the left, the subtitle naming the day as the list does (Today, Yesterday, then the date); Copy as Markdown, Delete and the search on the right, or under the title when the window is too narrow. While the call records, the subtitle reads Recording since the start time, without the date or a duration: the duration would move only when a line arrives, and the shorter line keeps the actions beside the title in the standard window, as for a finished meeting.
+
+### D371. The transcript follows new lines only from the bottom
+
+Where: `Sources/Awaaz/Meetings/MeetingDetailView.swift` (MeetingDetailView.transcript), `Sources/Awaaz/Brand/Brand+Meetings.swift` (Brand.Meetings.followSlack)
+
+A meeting being recorded opens at its newest line and keeps the newest line in view as lines arrive, but only while the reader is within 24 pt of the bottom; someone who scrolled up to read stays where they are. A finished meeting opens at its start.
+
+### D372. A turn reads as one accessibility element that says its words
+
+Where: `Sources/Awaaz/Meetings/MeetingTurnView.swift` (MeetingTurnView)
+
+A turn's words are selectable, and a selectable text drops out of a combined accessibility element on macOS 27: the E2E run read each turn as only its time and speaker, so VoiceOver would have skipped every line. The turn is one element instead whose label says the speaker, the time and the words; the words go in the label, not the value, because the element comes out as AXUnknown, which drops its value (as in D360). A found line reads the same way.
+

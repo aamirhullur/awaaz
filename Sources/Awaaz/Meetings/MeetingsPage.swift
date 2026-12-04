@@ -1,0 +1,28 @@
+import AwaazStore
+import SwiftUI
+
+// ADR 0011 D368
+struct MeetingsPage: View {
+    @Bindable var model: MeetingsModel
+    @Environment(AppState.self) private var appState
+    @Environment(\.undoManager) private var undoManager
+
+    var body: some View {
+        Group {
+            if model.openID != nil {
+                MeetingDetailView(model: model) { model.deleteOpen(undo: undoManager) }
+            } else {
+                MeetingsListView(model: model)
+            }
+        }
+        .task { await model.follow(appState.meetings) }
+    }
+}
+
+extension AppState {
+    // ADR 0011 D369
+    func openMeeting(_ id: UUID) {
+        transcripts.open(id)
+        openWindow(on: .meetings)
+    }
+}

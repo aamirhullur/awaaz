@@ -1,0 +1,71 @@
+import AwaazStore
+import Foundation
+
+struct MeetingListRow: Identifiable, Equatable {
+    let id: UUID
+    let startedAt: Date
+    let title: String
+    let appName: String
+    let appBundleID: String?
+    let state: MeetingRecord.State
+    let duration: TimeInterval
+    let lineCount: Int
+    let people: [String]
+    let preview: String?
+
+    init(_ summary: MeetingSummary) {
+        let meeting = summary.meeting
+        id = meeting.id
+        startedAt = meeting.startedAt
+        title = Self.title(of: meeting)
+        appName = meeting.appName ?? "Call"
+        appBundleID = meeting.appBundleID
+        state = meeting.state
+        duration = summary.duration
+        lineCount = summary.lineCount
+        people = summary.speakers.filter { $0.nameSource != .you }.map(MeetingConversation.name)
+        preview = meeting.state == .recording ? summary.lastLine : summary.firstLine
+    }
+
+    var isRecording: Bool {
+        state == .recording
+    }
+
+    var time: String {
+        startedAt.formatted(date: .omitted, time: .shortened)
+    }
+
+    var durationLabel: String {
+        Self.durationLabel(duration)
+    }
+
+    var emptyLine: String {
+        Self.emptyLine(recording: isRecording)
+    }
+
+    static func emptyLine(recording: Bool) -> String {
+        recording ? "Listening for the first line." : "Nothing was heard."
+    }
+
+    static func title(of meeting: MeetingRecord) -> String {
+        meeting.title ?? "\(meeting.appName ?? "Unknown") call"
+    }
+
+    static func durationLabel(_ duration: TimeInterval) -> String {
+        let seconds = max(Int(duration.rounded()), 0)
+        guard seconds >= 60 else { return "\(seconds) s" }
+        let minutes = seconds / 60
+        guard minutes >= 60 else { return "\(minutes) min" }
+        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+
+    static func note(for state: MeetingRecord.State, after duration: TimeInterval) -> String? {
+        switch state {
+        case .interrupted where duration < 1: "awaaz stopped before a line was heard."
+        case .interrupted:
+            "awaaz stopped \(durationLabel(duration)) in. The lines before that are kept."
+        case .sorting: "Sorting out who said what."
+        case .recording, .ready: nil
+        }
+    }
+}

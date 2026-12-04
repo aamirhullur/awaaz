@@ -210,12 +210,12 @@ import Testing
             let files = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path()))
             #expect(files == ["takes.json", "dictionary.json", "fixes.json", "meetings.json"])
             let json = try Data(contentsOf: folder.appending(path: "meetings.json"))
-            let meetings = try Exporter.decoder.decode([Exporter.Meeting].self, from: json)
+            let meetings = try Exporter.decoder.decode([StoredMeeting].self, from: json)
             #expect(
                 meetings == [
-                    Exporter.Meeting(
+                    StoredMeeting(
                         meeting: newer, speakers: [], lines: [], names: [], marks: []),
-                    Exporter.Meeting(
+                    StoredMeeting(
                         meeting: older, speakers: [you],
                         lines: [
                             MeetingLineRecord(

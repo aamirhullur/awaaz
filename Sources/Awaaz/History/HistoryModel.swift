@@ -552,9 +552,7 @@ final class HistoryModel {
     }
 
     private func title(for day: Date) -> String {
-        if isToday(day) { return "Today" }
-        if isYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        HistorySection.title(for: day, today: today, calendar: calendar)
     }
 
     private func isToday(_ day: Date) -> Bool {

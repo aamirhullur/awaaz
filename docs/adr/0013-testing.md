@@ -922,7 +922,7 @@ The main menu's item at `path`, by titles from the menu bar down; the last step 
 
 Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (screenshot)
 
-Captures `window` as `<name>-<appearance>.png` in the test's folder, once two captures in a row agree, compares it with the reference (or records it under AWAAZ_E2E_RECORD=1), and returns the full size file. The Privacy reference masks the machine-specific store path using the text's Accessibility frame. The Privacy journey separately checks that the unmasked path names this run's store.
+Captures `window` as `<name>-<appearance>.png` in the test's folder, once two captures in a row agree, compares it with the reference (or records it under AWAAZ_E2E_RECORD=1), and returns the full size file. The Privacy capture masks the machine-specific store path using the text's Accessibility frame, and is not compared (D326). The Privacy journey separately checks that the unmasked path names this run's store.
 
 ### D154. Wait for window frame and server to agree
 
@@ -1937,3 +1937,15 @@ The menu, the pill and the Privacy page are tested with a meeting really recordi
 Where: `Tests/AwaazUITests/TakesScrollTests.swift` (TakesScrolling.press)
 
 Home and End go through AppKit's local event monitor, then through the hidden window's real responder chain. A hidden window is not NSApplication's key window, so the application dispatch reaches the monitor and the direct window dispatch reaches the table. Neither sends a key outside the test process.
+
+### D325. Fixture meetings
+
+Where: `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture.meetings)
+
+Three meetings seeded into every E2E and UI world store through `TakeStore.restore`, the path Undo uses: today's Safari call with You, a named speaker and an unnamed one; yesterday's FaceTime call that no speaker pass sorted; and an interrupted call three days back. The call apps are Apple's, so their icons are on every Mac and the references hold. Line ids are fixed so tests can name them.
+
+### D326. Privacy page captured, not compared
+
+Where: `Tests/AwaazE2ETests/VisualTests.swift` (Visual page screenshots)
+
+The Data fact names the throwaway store, which lives under the checkout, so its height is the checkout's, not the app's: the main checkout's path just fits on one line, and a worktree's wraps to two and moves every row below it (9% of pixels changed on 2026-12-03). A mask cannot hide a wrap. The page is captured and its layout checked; its look is compared offscreen (`privacy.privacy-*` snapshots) and its path by `Privacy.factsArePresentAndPointAtTheThrowawayStore`.

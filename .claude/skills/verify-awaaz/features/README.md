@@ -6,7 +6,7 @@ This folder is the maintained source for verifying what a person sees and does i
 
 - `.claude/skills/verify-awaaz/scripts/doctor.sh` exits 0.
 - The person has said in this conversation that they are away, or that windows on screen are fine for this run.
-- Each test launches a fresh `Awaaz E2E.app` with `--e2e <throwaway folder>`, seeded with `E2EFixture` around the moment of launch. Today holds 6 takes (52 words, most to Mail, 1 did not land). Earlier days hold 3 more. The dictionary holds 6 entries: the words Parakeet and SwiftUI, the typed `awaz` written as `awaaz`, and three learned rules including `get hub`, `flicker pro` and `tail scale`. There are 2 snippets (`my address`, `sign off`) and one never-learn pair (`their` written as `there`). TextEdit has a profile.
+- Each test launches a fresh `Awaaz E2E.app` with `--e2e <throwaway folder>`, seeded with `E2EFixture` around the moment of launch. Today holds 6 takes (52 words, most to Mail, 1 did not land). Earlier days hold 3 more. The dictionary holds 6 entries: the words Parakeet and SwiftUI, the typed `awaz` written as `awaaz`, and three learned rules including `get hub`, `flicker pro` and `tail scale`. There are 2 snippets (`my address`, `sign off`) and one never-learn pair (`their` written as `there`). TextEdit has a profile. Three meetings: today's Safari call with You, Priya and Speaker 3, yesterday's FaceTime call, and an interrupted call three days back.
 - Nothing else is running from `.build-e2e/dist/Awaaz E2E.app`.
 
 ## Driving conventions
@@ -38,6 +38,7 @@ Each feature file starts with an H1 and one paragraph on what the person sees. T
 - [Hotkey and takes](./hotkey.md): a tap (toggle mode) or a double tap (hold to talk) locks a take, the next tap stops and lands it, Escape keeps nothing, another key abandons, and bursts of keys faster than the app reads them.
 - [Dictionary](./dictionary.md): words, replacements and snippets added by hand, learned rules, undo, never learn, search.
 - [Takes](./takes.md): the history list by day, search, the open take, copy, delete and undo.
+- [Meetings](./meetings.md): recorded calls by day, the open transcript with who said what and when, search, Copy as Markdown, delete and undo.
 - [Today](./today.md): the day's headline, numbers, trace, recent takes, Paste again, today's learned words.
 - [Privacy](./privacy.md): export everything to a folder, and delete everything.
 - [Fix learning](./fix-learning.md): Fix a word on a take in the app, and what can and cannot be proven live about learning from pasted text.

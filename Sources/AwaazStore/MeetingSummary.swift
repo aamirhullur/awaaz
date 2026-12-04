@@ -8,15 +8,21 @@ public struct MeetingSummary: Sendable, Equatable {
     public var lineCount: Int
     /// Its speakers in label order.
     public var speakers: [MeetingSpeakerRecord]
+    /// The text of its first line in time order; nil without lines.
+    public var firstLine: String?
+    /// The text of its latest line in time order; nil without lines.
+    public var lastLine: String?
 
     /// Creates a summary.
     public init(
         meeting: MeetingRecord, duration: TimeInterval, lineCount: Int,
-        speakers: [MeetingSpeakerRecord]
+        speakers: [MeetingSpeakerRecord], firstLine: String? = nil, lastLine: String? = nil
     ) {
         self.meeting = meeting
         self.duration = duration
         self.lineCount = lineCount
         self.speakers = speakers
+        self.firstLine = firstLine
+        self.lastLine = lastLine
     }
 }

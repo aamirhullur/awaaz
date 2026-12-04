@@ -96,6 +96,7 @@ final class AppState {
     @ObservationIgnored private var shownStoreDirectory: URL?
     let profiles = ProfilesModel()
     let history: HistoryModel
+    let transcripts = MeetingsModel()
     let vocabulary = VocabularyModel()
     let coordinator: TakeCoordinator
     let meetings: MeetingCoordinator
@@ -232,6 +233,7 @@ final class AppState {
         vocabulary.store = store
         profiles.store = store
         history.store = store
+        transcripts.store = store
         pruner.store = store
         pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
     }
@@ -275,8 +277,13 @@ final class AppState {
     }
 
     func openTakes() {
-        page = .takes
-        Logger.app.info("open takes: opener \(self.openMainWindow == nil ? "pending" : "ready")")
+        openWindow(on: .takes)
+    }
+
+    func openWindow(on page: Page) {
+        self.page = page
+        Logger.app.info(
+            "open window: opener \(self.openMainWindow == nil ? "pending" : "ready")")
         if let openMainWindow {
             openMainWindow()
         } else {
@@ -398,7 +405,11 @@ final class AppState {
         let history = history
         let pruner = pruner
         pruner.isTakeInFlight = { coordinator.hasTakeInFlight }
-        pruner.pruned = { history.reload() }
+        let transcripts = transcripts
+        pruner.pruned = {
+            history.reload()
+            transcripts.reload()
+        }
         meetings.ended = { _ in
             pruner.prune()
             history.reload()
@@ -441,6 +452,8 @@ final class AppState {
                 profiles.store = opened.store
                 history.store = opened.store
                 await meetings.open(opened.store)
+                // ADR 0017 D12
+                transcripts.store = opened.store
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
