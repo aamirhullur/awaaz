@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import ImageIO
 import ScreenCaptureKit
@@ -72,7 +73,24 @@ extension E2E {
         }
 
         static func rows(_ panel: AXElement) -> [String] {
-            panel.first(.id("meeting.lines"))?.children.compactMap(\.snapshot.text) ?? []
+            panel.first(.id("meeting.lines")).map(Self.lineElements)?.compactMap(\.text) ?? []
+        }
+
+        static func lineElements(_ lines: AXElement) -> [AXSnapshot] {
+            var found: [AXSnapshot] = []
+            func walk(_ element: AXElement, _ depth: Int) {
+                for child in element.children {
+                    let snapshot = child.snapshot
+                    guard snapshot.role != "AXScrollBar", depth < 6 else { continue }
+                    if snapshot.text != nil {
+                        found.append(snapshot)
+                    } else {
+                        walk(child, depth + 1)
+                    }
+                }
+            }
+            walk(lines, 0)
+            return found
         }
 
         @Test func aCallLivesInTheMenuBarFromStartToEnd() async throws {
@@ -361,6 +379,72 @@ extension E2E {
             try await app.pressStatusMenuItem(MeetingMenu.recordTitle(Self.parley))
             try await Wait.until("the recording item again") {
                 Self.item(app).contains("recording a call")
+            }
+        }
+
+        // ADR 0011 D384
+        @Test func theLinesScrollBackAndLatestFollowsAgain() async throws {
+            try await Self.withCall { app in
+                let panel = try await Self.openPanel(app)
+                let lines = try #require(panel.first(.id("meeting.lines")))
+                let bar = try await Wait.value(
+                    "the lines to outgrow the panel", timeout: .seconds(60)
+                ) {
+                    Self.scrollBar(lines)
+                }
+                _ = try await app.element(
+                    .containing(MeetingFixture.theirLines[2]), in: panel, timeout: .seconds(30))
+                try await Wait.until("the panel to follow the newest line") {
+                    Self.position(bar) > 0.99
+                }
+                #expect(panel.first(.id("meeting.latest")) == nil, "no Latest at the bottom")
+                try await app.screenshot(
+                    "meeting-panel-following", window: panel, comparesWithReference: false)
+                let newest = Self.rows(panel).last
+
+                try bar.set("AXValue", 0 as NSNumber)
+                let latest = try await app.element(.id("meeting.latest"), in: panel)
+                try await Wait.until("the first line in view") { Self.position(bar) < 0.01 }
+                let held = Self.shown(lines)
+                try await Task.sleep(for: MeetingFixture.every * 2 + .seconds(1))
+                #expect(Self.shown(lines) == held, "new lines never move what is being read")
+                #expect(Self.position(bar) < 0.01, "the panel stays at the first line")
+                try await app.screenshot(
+                    "meeting-panel-scrolled-up", window: panel, comparesWithReference: false)
+
+                try latest.press()
+                try await app.waitGone(.id("meeting.latest"), in: panel)
+                try await Wait.until("the newest line in view") { Self.position(bar) > 0.99 }
+                #expect(Self.rows(panel).last != newest, "lines came while it was scrolled up")
+                let caught = Self.rows(panel).last
+                try await Wait.until("another line", timeout: .seconds(10)) {
+                    Self.rows(panel).last != caught
+                }
+                try await Wait.until("the panel to follow it") { Self.position(bar) > 0.99 }
+                #expect(panel.first(.id("meeting.latest")) == nil)
+                try await app.screenshot(
+                    "meeting-panel-latest", window: panel, comparesWithReference: false)
+            }
+        }
+
+        static func scrollBar(_ lines: AXElement) -> AXElement? {
+            guard let bar = lines.attribute("AXVerticalScrollBar"),
+                CFGetTypeID(bar) == AXUIElementGetTypeID()
+            else { return nil }
+            return AXElement(raw: bar as! AXUIElement)
+        }
+
+        static func position(_ bar: AXElement) -> Double {
+            (bar.attribute("AXValue") as? NSNumber)?.doubleValue ?? -1
+        }
+
+        static func shown(_ lines: AXElement) -> [String] {
+            let area = lines.frame ?? .zero
+            return Self.lineElements(lines).compactMap { row in
+                guard let text = row.text, let frame = row.frame, frame.intersects(area) else {
+                    return nil
+                }
+                return "\(text) at \(Int(frame.minY))"
             }
         }
 

@@ -80,11 +80,20 @@ enum Offscreen {
         of view: V, size: Size, appearance: Appearance, change: () -> Void,
         every interval: Duration = .milliseconds(20), for span: Duration = .milliseconds(300)
     ) -> [Frame] {
+        frames(
+            of: view, size: size, appearance: appearance, change: { _ in change() },
+            every: interval, for: span)
+    }
+
+    static func frames<V: View>(
+        of view: V, size: Size, appearance: Appearance, change: (NSView) -> Void,
+        every interval: Duration = .milliseconds(20), for span: Duration = .milliseconds(300)
+    ) -> [Frame] {
         host(view, size: size, appearance: appearance) { host in
             var frames = [frame(of: host, at: .zero)]
             let clock = ContinuousClock()
             let start = clock.now
-            change()
+            change(host)
             while clock.now - start < span {
                 pump(interval / .seconds(1))
                 host.layoutSubtreeIfNeeded()
@@ -182,7 +191,7 @@ enum Offscreen {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    private static func draw(_ host: NSView) -> NSImage {
+    static func draw(_ host: NSView) -> NSImage {
         let bounds = host.bounds
         let width = Int(bounds.width.rounded())
         let height = Int(bounds.height.rounded())

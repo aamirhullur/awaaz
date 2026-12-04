@@ -1,0 +1,169 @@
+import SwiftUI
+
+// ADR 0011 D384
+struct MeetingPanelLines: View {
+    let excerpt: MeetingExcerpt
+    let isPaused: Bool
+    @State private var follow = LinesFollow()
+    @State private var mover = LinesFollow.Mover.nobody
+    @State private var above: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    nonisolated private static let end = "meeting.lines.end"
+
+    var body: some View {
+        let flagged = excerpt.flagged
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Brand.Meeting.rowGap) {
+                    ForEach(excerpt.rows) { row in
+                        MeetingPanelRow(
+                            row: row, isFlagged: flagged.contains(row.id), isPaused: isPaused
+                        )
+                        .transition(arrival)
+                    }
+                    Color.clear.frame(height: 0).id(Self.end)
+                }
+                .padding(.top, Brand.Meeting.sectionGap)
+                .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .scrollIndicatorsFlash(onAppear: true)
+            .onScrollPhaseChange { _, phase, context in
+                mover = LinesFollow.Mover(phase)
+                if phase == .idle, follow.settled(at: LinesFollow.Place(context.geometry)) {
+                    toLatest(proxy, Brand.Meeting.rowMove)
+                }
+            }
+            .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
+                old, new in
+                if follow.moved(from: old, to: new, by: mover) {
+                    toLatest(proxy, Brand.Meeting.rowMove)
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) {
+                min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
+            } action: { _, depth in
+                above = depth
+            }
+            .accessibilityIdentifier("meeting.lines")
+            .frame(
+                height: Brand.Meeting.linesHeight + Brand.Meeting.sectionGap
+                    + Brand.Meeting.linesEnd
+            )
+            .mask { edges }
+            .overlay {
+                if excerpt.rows.isEmpty {
+                    Text("Lines show here as they are heard.")
+                        .font(Brand.Meeting.line)
+                        .foregroundStyle(Brand.Color.textTertiary)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !follow.isFollowing {
+                    latest(proxy).transition(latestTransition)
+                }
+            }
+        }
+    }
+
+    private var arrival: AnyTransition {
+        reduceMotion
+            ? .opacity.animation(Brand.Meeting.rowMove)
+            : .opacity.combined(with: .offset(y: Brand.Meeting.rowRise))
+                .animation(Brand.Meeting.rowMove)
+    }
+
+    // ADR 0011 D384
+    private var edges: some View {
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                fade(from: .top).overlay {
+                    Color.black.opacity(1 - above / Brand.Meeting.edgeFade)
+                }
+                Color.black
+                fade(from: .bottom).overlay {
+                    Color.black.opacity(follow.isFollowing ? 1 : 0)
+                }
+            }
+            RadialGradient(
+                colors: [.black, .clear], center: .center, startRadius: Self.latestReach,
+                endRadius: Self.latestReach + Brand.Meeting.latestClear
+            )
+            .frame(
+                width: (Self.latestReach + Brand.Meeting.latestClear) * 2,
+                height: (Self.latestReach + Brand.Meeting.latestClear) * 2
+            )
+            .padding(.bottom, Brand.Meeting.latestInset - Brand.Meeting.latestClear)
+            .blendMode(.destinationOut)
+            .opacity(follow.isFollowing ? 0 : 1)
+        }
+        .compositingGroup()
+        .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: follow.isFollowing)
+    }
+
+    private static let latestReach = Brand.Meeting.latestSize / 2
+
+    private func fade(from edge: UnitPoint) -> some View {
+        LinearGradient(
+            stops: Brand.Meeting.fadeRamp.map {
+                .init(color: .black.opacity($0.ink), location: $0.at)
+            },
+            startPoint: edge, endPoint: edge == .top ? .bottom : .top
+        )
+        .frame(height: Brand.Meeting.edgeFade)
+    }
+
+    private func latest(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            follow.jump()
+            toLatest(proxy, Brand.Meeting.jumpMove)
+        } label: {
+            Image(systemName: Brand.Symbol.meetingLatest)
+                .font(Brand.Meeting.latestGlyph)
+                .foregroundStyle(Brand.Color.textPrimary)
+                .frame(width: Brand.Meeting.latestSize, height: Brand.Meeting.latestSize)
+                .background(Brand.Color.floating, in: .circle)
+                .overlay { Circle().strokeBorder(Brand.Color.floatingEdge, lineWidth: 0.5) }
+                .shadow(
+                    color: .black.opacity(Brand.Meeting.latestShadowOpacity),
+                    radius: Brand.Meeting.latestShadowRadius, y: 1
+                )
+                .contentShape(.circle)
+        }
+        .buttonStyle(PressStyle())
+        .help("Jump to the latest line")
+        .accessibilityLabel("Jump to Latest")
+        .accessibilityIdentifier("meeting.latest")
+        .padding(.bottom, Brand.Meeting.latestInset)
+    }
+
+    private var latestTransition: AnyTransition {
+        .asymmetric(
+            insertion: reduceMotion
+                ? .opacity.animation(Brand.Meeting.rowMove)
+                : .opacity.animation(Brand.Meeting.latestFade)
+                    .combined(
+                        with: .scale(scale: 0.9, anchor: .bottom)
+                            .combined(with: .offset(y: Brand.Meeting.rowRise))
+                            .animation(Brand.Meeting.rowMove)),
+            removal: .opacity.animation(.easeOut(duration: Brand.Meeting.fadeOutSeconds)))
+    }
+
+    private func toLatest(_ proxy: ScrollViewProxy, _ animation: Animation) {
+        withAnimation(reduceMotion ? nil : animation) {
+            proxy.scrollTo(Self.end, anchor: .bottom)
+        }
+    }
+
+    private struct PressStyle: ButtonStyle {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(
+                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
+                )
+                .animation(reduceMotion ? nil : Brand.Control.press, value: configuration.isPressed)
+        }
+    }
+}
