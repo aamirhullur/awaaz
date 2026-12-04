@@ -212,7 +212,7 @@ False for the pieces before a window's first word start: no word of their own.
 
 ### D36. Empty window carries only its last stretch
 
-Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass)
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass), `Sources/AwaazParakeet/TrackTake.swift` (TrackTake.heard(_:in:))
 
 A window that committed nothing past its own context carries only its last stretch, where any word it left uncommitted is.
 
@@ -932,9 +932,9 @@ A gap between words a cut takes over a wider one earlier, with `latest`.
 
 ### D156. Later window punctuation wins at seam
 
-Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.join)
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.join), `Sources/AwaazParakeet/TrackTake.swift` (TrackTake.segment(_:of:from:to:))
 
-The window that heard `words` heard the committed words before them with what followed, so its punctuation after them wins when it has any; a sentence's first word is capitalised.
+The window that heard `words` heard the committed words before them with what followed, so its punctuation after them wins when it has any; a sentence's first word is capitalised. A meeting track keeps each commit as its own line, so the line before cannot take the later punctuation; its next line only starts with a capital when the line before ended a sentence.
 
 ### D157. Seam found by text, then by time
 
@@ -1103,3 +1103,28 @@ Only the English engine hears pieces with word times, and Apple's speech has no 
 Where: `Sources/Awaaz/Take/LiveEngine.swift` (RoutedRecognizer.hear(piece:))
 
 A meeting's pieces go to the English engine whatever language dictation uses, since only it gives word times. When it is not loaded the router throws `modelsPreparing`, and the meeting keeps its pieces queued until it is (ADR 0017 D16). Its `piecesReady()` asks the English engine, and is false while there is none.
+
+### D185. A meeting track is heard as one long take that never releases
+
+Where: `Sources/AwaazParakeet/TrackTake.swift` (TrackTake), `Tests/AwaazParakeetTests/TrackTakeTests.swift` (TrackTakeTests)
+
+A meeting heard each piece of a track alone, cut at a pause or at 10 s, so every piece started with no context and many ended mid-sentence: on a 57-minute standup the joins showed about 4 times a minute as a capital mid-sentence, a stray period, a piece with no punctuation, or a word said twice at the seam. The rolling pass already hears a long dictation well (D163), so a track is heard the same way, with the speaker's pause standing in for the key's release. When a phrase ends (ADR 0003 D208), what of it is not final yet is heard in one window that reaches back over the track's audio before it, up to one encoder run, so it is heard with the phrase before as context; every word after the commit turns final. While a phrase goes on, once `cutAfter` seconds of it are not final, the last window is heard and the words up to the widest gap at least `forcedCutMargin` before its end are committed, tried again every `cutRetry` seconds when there is no gap, so a long turn turns final in steps of about 12 s and its end still hears one window. Each commit is one segment, kept as one line. Phrases are heard oldest first, one window at a time, and an ended phrase too long for one window is heard in several, each committing up to a gap, as `RollingPass.hear` hears a release (D153). The take holds the track's audio from where its next window can start, about one window when no phrase waits, and its `unsettled` time is where the oldest phrase's words not yet final begin. The rules are pure, tested on scripted words without the models.
+
+### D186. A phrase's last window leaves room for the take pass's padding
+
+Where: `Sources/AwaazParakeet/TrackTake.swift` (TrackTake.endWindow)
+
+The window that ends a phrase is at most one encoder run less `UnifiedRecognizer.wholeTakeSilence`, so the engine hears it with the 0.3 s of silence after it that keeps a short last word (D38); a full-length window would get none (D181). A rolling window is not at the phrase's end, so it may use the whole run.
+
+### D187. A skip ends a phrase where it starts and breaks the chain
+
+Where: `Sources/AwaazParakeet/TrackTake.swift` (TrackTake.cut(at:)), `Tests/AwaazParakeetTests/TrackTakeTests.swift` (TrackTakeTests.aMarkArrivingWithinThePauseNeverFindsCommittedWordsAfterIt)
+
+A dictation mark can reach the take after audio sent past its press (ADR 0003 D197), so a cut drops the audio from its time, ends a phrase open across it there, forgets one that started after it, and drops words emitted after a phrase's end. The next phrase is heard with no context before it, since the audio across the skip was never kept and joining the two would join two moments. A rolling commit never takes a word within `forcedCutMargin` of its window's end and a phrase's end is heard only after its pause, so a mark that arrives within 0.6 s of its press never finds a committed word after it.
+
+### D188. A phrase keeps the words emitted from its start; the one before is context only
+
+Where: `Sources/AwaazParakeet/TrackTake.swift` (TrackTake.heard(_:in:))
+
+The window that hears a phrase holds the phrase before it, already final and kept as its own line. A phrase starts a 0.2 s pad before its first voice, at least 0.6 s after the last voice before it, so its own words are emitted after its start and the words before are emitted before it, wider apart than the 0.12 s an emission moves between windows (D161). So a phrase with nothing final yet keeps exactly the words emitted from its start, by time; finding the last final words by text (D157) could match a repeated word inside the new phrase and drop its opening. Inside a phrase, after a rolling commit, there is no pause at the seam and the words are found by text as the rolling pass finds them.
+

@@ -106,21 +106,19 @@ public enum RollingPass {
     /// The window's words after the committed ones, found by the last committed words' text, else by time.
     public static func keep(_ tokens: [Token], after commit: Commit) -> Kept {
         let words = words(of: tokens)
-        let first: Int
-        if commit.text.isEmpty, commit.tail.isEmpty {
-            first = 0
-        } else if let matched = match(commit, in: words) {
-            first = matched + 1
-        } else {
-            first =
-                words.firstIndex { !$0.key.isEmpty && $0.start > commit.boundary + jitter }
-                ?? words.count
-        }
+        let first = firstKept(in: words, after: commit)
         let kept = words[first...]
         return Kept(
             words: kept.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
             punctuation: first == 0 ? nil : words[first - 1].punctuation,
             lastStart: kept.last?.start, keys: kept.map(\.key).filter { !$0.isEmpty })
+    }
+
+    static func firstKept(in words: [Word], after commit: Commit) -> Int {
+        if commit.text.isEmpty, commit.tail.isEmpty { return 0 }
+        if let matched = match(commit, in: words) { return matched + 1 }
+        return words.firstIndex { !$0.key.isEmpty && $0.start > commit.boundary + jitter }
+            ?? words.count
     }
 
     /// The commit after a window's `kept` words, heard up to `until`.
@@ -153,19 +151,18 @@ public enum RollingPass {
     public static func cut(
         _ tokens: [Token], ending end: Double, after commit: Commit, latest: Bool = false
     ) -> Commit? {
-        cutWords(
-            words(of: tokens), kept: keep(tokens, after: commit), ending: end, after: commit,
-            latest: latest)
+        let all = words(of: tokens)
+        let kept = keep(tokens, after: commit)
+        return cutRange(all, first: firstKept(in: all, after: commit), ending: end, latest: latest)
+            .map { committing(all[$0], punctuation: kept.punctuation, after: commit) }
     }
 
     // ADR 0002 D155
     static let clearGap = 0.2
 
-    private static func cutWords(
-        _ all: [Word], kept: Kept, ending end: Double, after commit: Commit, latest: Bool
-    ) -> Commit? {
-        let real = all.indices.filter { !all[$0].key.isEmpty }
-        let keptIndices = real.suffix(kept.keys.count)
+    static func cutRange(_ all: [Word], first: Int, ending end: Double, latest: Bool) -> Range<Int>?
+    {
+        let keptIndices = all.indices.filter { $0 >= first && !all[$0].key.isEmpty }
         guard keptIndices.count >= 2 else { return nil }
         let lastEnd = end - forcedCutMargin
         var best: (index: Int, gap: Double)?
@@ -177,27 +174,35 @@ public enum RollingPass {
             }
         }
         guard let best else { return nil }
-        let committed = all[keptIndices.first!..<best.index]
-        let partial = Kept(
-            words: committed.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
-            punctuation: kept.punctuation, lastStart: committed.last?.start,
-            keys: committed.map(\.key).filter { !$0.isEmpty })
-        return self.commit(partial, after: commit, until: all[best.index - 1].end)
+        return keptIndices[0]..<best.index
     }
 
     // ADR 0002 D154
     static func forcedCut(_ tokens: [Token], ending end: Double, after commit: Commit) -> Commit {
         let all = words(of: tokens)
         let kept = keep(tokens, after: commit)
-        let real = all.indices.filter { !all[$0].key.isEmpty }
-        let committed = real.suffix(kept.keys.count).prefix { all[$0].end <= end - forcedCutMargin }
-        guard let first = committed.first, let last = committed.last else { return commit }
-        let words = all[first...last]
+        guard
+            let range = forcedRange(
+                all, first: firstKept(in: all, after: commit), ending: end)
+        else { return commit }
+        return committing(all[range], punctuation: kept.punctuation, after: commit)
+    }
+
+    static func forcedRange(_ all: [Word], first: Int, ending end: Double) -> Range<Int>? {
+        let committed = all.indices.filter { $0 >= first && !all[$0].key.isEmpty }
+            .prefix { all[$0].end <= end - forcedCutMargin }
+        guard let first = committed.first, let last = committed.last else { return nil }
+        return first..<(last + 1)
+    }
+
+    private static func committing(
+        _ words: ArraySlice<Word>, punctuation: String?, after commit: Commit
+    ) -> Commit {
         let partial = Kept(
             words: words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
-            punctuation: kept.punctuation, lastStart: words.last?.start,
+            punctuation: punctuation, lastStart: words.last?.start,
             keys: words.map(\.key).filter { !$0.isEmpty })
-        return self.commit(partial, after: commit, until: all[last].end)
+        return self.commit(partial, after: commit, until: words.last?.end ?? commit.until)
     }
 
     // ADR 0002 D153

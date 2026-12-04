@@ -1,0 +1,326 @@
+import AwaazSpeech
+import Foundation
+import Testing
+
+@testable import AwaazParakeet
+
+private struct Spoken: Equatable {
+    let text: String
+    let start: Double
+    let end: Double
+}
+
+private struct Said {
+    let start: Double
+    let end: Double
+    let words: [Spoken]
+
+    var keys: [String] { words.map { $0.text.lowercased().filter(\.isLetter) } }
+}
+
+private enum Script {
+    static let gaps = [0.1, 0.12, 0.35, 0.1, 0.18, 0.5, 0.11, 0.25, 0.1, 0.4]
+
+    static func name(_ index: Int) -> String {
+        var letters = ""
+        var rest = index
+        repeat {
+            letters.append(Character(UnicodeScalar(UInt8(97 + rest % 26))))
+            rest /= 26
+        } while rest > 0
+        return "w" + letters
+    }
+
+    static func phrase(from start: Double, to end: Double, first: Int = 0, period: Bool = true)
+        -> Said
+    {
+        var words: [Spoken] = []
+        var at = start + 0.2
+        var index = first
+        while at + 0.3 <= end - 0.2 {
+            words.append(Spoken(text: name(index), start: at, end: at + 0.3))
+            at += 0.3 + gaps[index % gaps.count]
+            index += 1
+        }
+        if period, let last = words.popLast() {
+            words.append(Spoken(text: last.text + ".", start: last.start, end: last.end))
+        }
+        return Said(start: start, end: words.last.map { $0.end + 0.2 } ?? end, words: words)
+    }
+}
+
+private struct Engine {
+    var said: [Said]
+    var lags: [Double] = [0.04]
+    private(set) var runs: [TrackTake.Window] = []
+
+    init(_ said: [Said], lags: [Double] = [0.04]) {
+        self.said = said
+        self.lags = lags
+    }
+
+    mutating func hear(_ window: TrackTake.Window) -> HeardPiece {
+        let lag = lags[runs.count % lags.count]
+        runs.append(window)
+        let length = Double(window.samples.count) / TrackTake.sampleRate
+        let words = said.flatMap(\.words).filter {
+            $0.start >= window.start && $0.end <= window.end
+        }
+        return HeardPiece(
+            words: words.map {
+                HeardPiece.Word(
+                    text: $0.text, start: min($0.start + lag - window.start, length),
+                    end: min($0.end + lag - window.start, length), confidence: 0.9)
+            })
+    }
+}
+
+private struct Call {
+    var take = TrackTake()
+    var engine: Engine
+    var at = 0.0
+    var hears = true
+    private(set) var segments: [(segment: TrackTake.Segment, at: Double)] = []
+    private var pending: [(at: Double, change: (inout TrackTake) -> Void)] = []
+
+    init(_ said: [Said], lags: [Double] = [0.04]) {
+        engine = Engine(said, lags: lags)
+        for phrase in said {
+            pending.append((phrase.start + 0.3, { $0.open(at: phrase.start) }))
+            pending.append((phrase.end + 0.4, { $0.end(at: phrase.end) }))
+        }
+        pending.sort { $0.at < $1.at }
+    }
+
+    var words: [String] { segments.flatMap { $0.segment.words.map(\.text) } }
+    var keys: [String] { words.map { $0.lowercased().filter(\.isLetter) } }
+
+    mutating func play(to end: Double, step: Double = 1) {
+        while at < end - 1e-9 {
+            let next = min(end, at + step)
+            take.add(
+                [Float](repeating: 0, count: Int(((next - at) * TrackTake.sampleRate).rounded())),
+                at: at)
+            at = next
+            while let change = pending.first, change.at <= at {
+                pending.removeFirst()
+                change.change(&take)
+            }
+            if hears { hearAll() }
+        }
+    }
+
+    mutating func hearAll() {
+        while let window = take.next {
+            if let segment = take.heard(engine.hear(window), in: window) {
+                segments.append((segment, at))
+            }
+        }
+    }
+}
+
+@Suite struct TrackTakeTests {
+    // ADR 0002 D185
+    @Test func aPhrasesEndMakesEveryWordFinalInOneWindow() throws {
+        let said = Script.phrase(from: 3, to: 6)
+        var call = Call([said])
+        call.play(to: 8)
+        #expect(call.engine.runs.count == 1)
+        let window = try #require(call.engine.runs.first)
+        #expect(window.kind == .last)
+        #expect(abs(window.end - said.end) < 0.001)
+        #expect(window.start <= said.start - 2)
+        let segment = try #require(call.segments.first?.segment)
+        #expect(call.segments.count == 1)
+        #expect(segment.words.map(\.text) == said.words.map(\.text))
+        #expect(abs(segment.start - said.start) < 0.001 && abs(segment.end - said.end) < 0.001)
+        #expect(segment.words.allSatisfy { $0.start >= segment.start && $0.end <= segment.end })
+        #expect(call.take.isEmpty && call.take.unsettled == nil)
+    }
+
+    // ADR 0002 D188
+    @Test func theNextPhraseIsHeardWithTheOneBeforeAndKeepsOnlyItsOwnWords() throws {
+        let first = Script.phrase(from: 1, to: 4)
+        let second = Script.phrase(from: 5, to: 8, first: 20)
+        var call = Call([first, second])
+        call.play(to: 10)
+        let window = try #require(call.engine.runs.last)
+        #expect(window.start <= first.start, "the phrase before is heard as context")
+        #expect(call.segments.map(\.segment.words.count) == [first.words.count, second.words.count])
+        #expect(call.keys == first.keys + second.keys)
+        #expect((call.segments.last?.segment.start ?? 0) >= first.end)
+    }
+
+    @Test(arguments: [13.0, 25.0, 40.0, 75.0])
+    func aLongPhraseTurnsFinalInStepsLosingAndDoublingNoWord(seconds: Double) throws {
+        let said = Script.phrase(from: 2, to: 2 + seconds)
+        var call = Call([said])
+        call.play(to: said.end + 3)
+        #expect(call.words == said.words.map(\.text))
+        let rolling = call.engine.runs.filter { $0.kind == .rolling }
+        #expect(rolling.count >= Int(seconds / 15))
+        #expect(call.segments.count >= Int(seconds / 15) + 1)
+        #expect(call.engine.runs.allSatisfy { $0.samples.count <= RollingPass.windowSamples })
+        for (made, next) in zip(call.segments, call.segments.dropFirst()) {
+            #expect(abs(made.segment.end - next.segment.start) < 0.001, "segments tile the phrase")
+        }
+        for (segment, at) in call.segments.dropLast() {
+            let last = try #require(segment.words.last)
+            #expect(last.end <= at - RollingPass.forcedCutMargin + 0.05)
+        }
+    }
+
+    @Test func wordsWhoseEmissionMovesBetweenWindowsAreKeptOnce() {
+        let said = Script.phrase(from: 1, to: 50)
+        let more = Script.phrase(from: 51, to: 55, first: 200)
+        var call = Call([said, more], lags: [0.04, 0.12, 0.0, 0.1])
+        call.play(to: 58)
+        #expect(call.keys == said.keys + more.keys)
+    }
+
+    // ADR 0002 D186
+    @Test func anEngineThatFellBehindHearsALongPhraseInSeveralWindowsAfterItEnds() {
+        let said = Script.phrase(from: 1, to: 41)
+        let after = Script.phrase(from: 43, to: 45, first: 100)
+        var call = Call([said, after])
+        call.hears = false
+        call.play(to: 47)
+        #expect(call.engine.runs.isEmpty)
+        call.hearAll()
+        #expect(call.keys == said.keys + after.keys)
+        let ends = call.engine.runs.filter { $0.kind != .rolling }
+        #expect(ends.filter { $0.kind == .part }.count >= 2)
+        #expect(
+            ends.allSatisfy {
+                Double($0.samples.count) / TrackTake.sampleRate <= TrackTake.endWindow + 0.001
+            })
+    }
+
+    // ADR 0002 D187
+    @Test func aSkipEndsThePhraseThereAndTheNextIsHeardWithNoContextBeforeIt() throws {
+        let cut = Script.phrase(from: 1, to: 9, period: false)
+        let next = Script.phrase(from: 12.5, to: 15, first: 50)
+        var call = Call([cut, next])
+        call.play(to: 6)
+        call.take.cut(at: 5)
+        call.hearAll()
+        let kept = Said(start: cut.start, end: 5, words: cut.words.filter { $0.end <= 5 }).keys
+        #expect(call.keys == kept)
+        call.at = 12
+        call.play(to: 17)
+        #expect(call.keys == kept + next.keys)
+        let window = try #require(call.engine.runs.last)
+        #expect(window.start >= 12, "no audio from before the skip")
+    }
+
+    @Test func aSkipThatReachesBackPastAPhrasesStartForgetsIt() {
+        let said = Script.phrase(from: 4, to: 7)
+        var call = Call([said])
+        call.play(to: 6)
+        call.take.cut(at: 3.5)
+        call.at = 9
+        call.play(to: 12)
+        #expect(call.segments.isEmpty)
+        #expect(call.engine.runs.isEmpty)
+        #expect(call.take.isEmpty)
+    }
+
+    // ADR 0002 D187
+    @Test func aMarkArrivingWithinThePauseNeverFindsCommittedWordsAfterIt() {
+        let said = Script.phrase(from: 1, to: 60)
+        var call = Call([said])
+        call.play(to: 63, step: 0.2)
+        #expect(call.segments.count >= 4)
+        for (segment, at) in call.segments {
+            #expect(segment.words.allSatisfy { $0.start < at - 0.6 })
+        }
+    }
+
+    @Test func theUnsettledTimeMovesWithEachCommit() throws {
+        let said = Script.phrase(from: 2, to: 40)
+        var call = Call([said])
+        call.play(to: 3)
+        #expect(call.take.unsettled == said.start)
+        call.play(to: 20)
+        let last = try #require(call.segments.last?.segment)
+        #expect(call.take.unsettled == last.end)
+        call.play(to: 43)
+        #expect(call.take.unsettled == nil)
+    }
+
+    @Test func aShortGapIsHeardAsSilenceAndALongOneBreaksTheChain() throws {
+        var take = TrackTake()
+        take.add([Float](repeating: 0.1, count: 48_000), at: 0)
+        take.add([Float](repeating: 0.2, count: 48_000), at: 3.05)
+        take.open(at: 1)
+        take.end(at: 5)
+        let window = try #require(take.next)
+        #expect(window.start == 0)
+        #expect(window.samples.count == 80_000)
+        #expect(window.samples[50_000] == 0.2 && window.samples[48_400] == 0)
+        _ = take.heard(HeardPiece(words: []), in: window)
+        take.add([Float](repeating: 0.3, count: 32_000), at: 7)
+        take.open(at: 7.2)
+        take.end(at: 8.5)
+        let after = try #require(take.next)
+        #expect(after.start == 7)
+        #expect(after.samples.allSatisfy { $0 == 0.3 })
+    }
+
+    @Test func aPhraseWithNoWordsStillTurnsFinalAsAStretch() throws {
+        var take = TrackTake()
+        take.add([Float](repeating: 0, count: 64_000), at: 0)
+        take.open(at: 1)
+        take.end(at: 3)
+        let window = try #require(take.next)
+        let made = take.heard(HeardPiece(words: []), in: window)
+        let segment = try #require(made)
+        #expect(segment.words.isEmpty)
+        #expect(segment.start == 1 && segment.end == 3)
+        #expect(take.isEmpty)
+    }
+
+    @Test func betweenPhrasesItHoldsOneWindowOfAudio() {
+        var take = TrackTake()
+        for second in 0..<120 {
+            take.add([Float](repeating: 0, count: 16_000), at: Double(second))
+        }
+        #expect(take.seconds <= RollingPass.window + 1)
+        #expect(take.next == nil)
+    }
+
+    @Test func aFailedEndLosesOnlyItsPhrase() throws {
+        let lost = Script.phrase(from: 1, to: 4)
+        let heard = Script.phrase(from: 5, to: 8, first: 30)
+        var call = Call([lost, heard])
+        call.hears = false
+        call.play(to: 10)
+        let failed = try #require(call.take.next)
+        #expect(abs(call.take.drop(failed) - (lost.end - lost.start)) < 0.001)
+        call.hearAll()
+        #expect(call.keys == heard.keys)
+    }
+
+    @Test func droppingTheOldestPhraseFreesItsAudio() {
+        let first = Script.phrase(from: 1, to: 4)
+        let second = Script.phrase(from: 30, to: 33, first: 30)
+        var call = Call([first, second])
+        call.hears = false
+        call.play(to: 36)
+        let held = call.take.seconds
+        #expect(call.take.dropOldest() != nil)
+        #expect(call.take.seconds < held - 10)
+        call.hearAll()
+        #expect(call.keys == second.keys)
+    }
+
+    // ADR 0002 D156
+    @Test func aPhraseAfterASentenceEndStartsWithACapital() throws {
+        let first = Script.phrase(from: 1, to: 4)
+        let second = Script.phrase(from: 5, to: 8, first: 20)
+        var call = Call([first, second])
+        call.play(to: 10)
+        let opening = try #require(call.segments.last?.segment.words.first)
+        #expect(opening.text == "W" + second.words[0].text.dropFirst())
+    }
+}

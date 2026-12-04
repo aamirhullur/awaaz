@@ -1253,3 +1253,16 @@ The menu needs to know which apps use a microphone only when it opens (ADR 0010 
 Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.apps(of:ownPID:isRunning:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.aProcessOutsideAnAppCountsAsTheOpenAppWithItsBundleID, InputUseTests.aToolWithNoOpenAppIsLeftOut, InputUseTests.theWatchReportsAProcessOutsideAnAppAsItsOpenApp)
 
 Some apps run the microphone from a helper installed outside their app bundle, such as `/Library/Application Support/<vendor>/`, where D200 finds no app around the executable (from the review of PR #107; no such app was seen here). Before PR #107 any such process counted as its own bundle id, which put daemons such as CoreSpeech in the Record menu. Now it counts as that bundle id only while an app with the same bundle id is open, as the caller's `isRunning` says, so a softphone's audio helper counts as the softphone while the softphone is open, and corespeechd or a command-line recorder, with no app of its id open, stays out. The library never imports AppKit, so the app passes the check in; it is asked only for a process that runs an input outside any app bundle and has a bundle id.
+
+### D208. A phrase opens on a voice that reaches the speech floor and ends at the speaker's pause
+
+Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule), `Tests/AwaazAudioTests/PhraseRuleTests.swift` (PhraseRuleTests)
+
+A meeting turns a track's words final when the speaker stops (ADR 0002 D185), so the rule only says when a phrase opens and ends, never cuts on a clock. Voice is judged per 20 ms bucket against the track's noise floor as D193 does. A stretch begins at its first voiced bucket with the pad before it, and opens as a phrase once one of its 100 ms groups, counted from that start, reaches `AudioLevel.speechFloor`: the test D199 makes before hearing a piece, made as the audio comes, so a murmur that never reaches the floor opens nothing and is forgotten at its pause. A phrase ends a pause after its last voice once it holds a second of voice, and after the longer quiet whatever it holds, so a lone "Yeah." ends without waiting for more speech. It also ends where the track breaks, at a gap, a skip or its end, and the next one cannot reach back past the break. Its level is the RMS of its voiced buckets (D194). `settled` is the earliest bucket a phrase not yet opened can start at, a pad before the newest bucket or the start of a stretch that has not opened, so a held You line waits only for what can still come (D206).
+
+### D209. A phrase's pause, voice, quiet and pad lengths
+
+Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule.bucket)
+
+Buckets of 20 ms, as D195. A pause is 0.6 s, longer than the gaps between words and the stops inside a sentence, and the owner chose it over 1 s (2026-12-04) so a line turns final soon after the speaker stops. A phrase needs 1 s of voiced buckets before a pause ends it, so a short answer that runs on is not split; one with less ends after 1.2 s of quiet, the length to tune on the standup. 0.2 s is kept before the first voice and after the last, so a soft first or last sound is not clipped, and the speech floor is judged over 100 ms, as D199.
+
