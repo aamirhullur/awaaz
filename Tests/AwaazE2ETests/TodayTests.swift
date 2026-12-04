@@ -60,8 +60,8 @@ extension E2E {
                 for other in rows where other.snapshot.text?.contains("Did not land") != true {
                     #expect(!other.customActions.contains("Paste again"))
                 }
-                let badge = app.elements(.id("sidebar.today")).compactMap(\.value)
-                #expect(badge.contains("1 take did not land"))
+                let today = try await app.element(.id("sidebar.today"))
+                #expect(today.label == "Today, 1 take did not land")
             }
         }
 

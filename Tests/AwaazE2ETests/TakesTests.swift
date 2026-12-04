@@ -22,8 +22,7 @@ extension E2E {
         // ADR 0011 D330
         static func select(_ app: AppSession, holding text: String) async throws {
             let row = try await row(app, holding: text)
-            let list = try await app.element(.id("takes.list"))
-            try list.set("AXSelectedRows", [row.raw] as CFArray)
+            try row.setSelected()
             try await Wait.until("the detail of \(text)", timeout: .seconds(8)) {
                 app.mainWindowNow?.first(.id("takes.detail"))?.first(.containing(text)) != nil
             }
@@ -68,10 +67,11 @@ extension E2E {
                 try await app.press(.id("takes.previousDay"))
                 _ = try await app.element(dayTitle.with(text: .exact(title(daysBack: 3))))
                 #expect(try await Self.dayLine(app).hasPrefix("1 take, "))
-                for _ in 0..<3 {
+                for daysBack in [2, 1, 0] {
                     try await app.press(.id("takes.nextDay"))
+                    _ = try await app.element(
+                        dayTitle.with(text: .exact(title(daysBack: daysBack))))
                 }
-                _ = try await app.element(dayTitle.with(text: .exact(title(daysBack: 0))))
                 try await Wait.until("Next day to be off on today") {
                     app.mainWindowNow?.first(.id("takes.nextDay"))?.isEnabled == false
                 }
@@ -240,7 +240,9 @@ extension E2E {
                 #expect(
                     try await E2E.Dictionary.tab(app, "all")
                         == "All, \(E2E.Dictionary.allCount + 1)")
-                #expect(try await E2E.Dictionary.tab(app, "learned") == "Learned, 3")
+                #expect(
+                    try await E2E.Dictionary.tab(app, "learned")
+                        == "Learned, \(E2E.Dictionary.learnedCount)")
                 try await app.screenshot(
                     "fix-always-dictionary", window: try await app.mainWindow(),
                     comparesWithReference: false)

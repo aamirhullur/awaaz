@@ -11,12 +11,10 @@ nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
     }
 
     let file: URL
-    private let clipboard: any PasteboardWriting
     private let state = Mutex(State())
 
-    init(file: URL, clipboard: some PasteboardWriting = GeneralPasteboardWriter()) {
+    init(file: URL) {
         self.file = file
-        self.clipboard = clipboard
     }
 
     var changeCount: Int { state.withLock { $0.changeCount } }
@@ -24,10 +22,7 @@ nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
     func contents() -> PasteboardContents { state.withLock { $0.contents } }
 
     func write(_ contents: PasteboardContents) throws -> Int {
-        if contents.items.contains(where: { $0[PasteboardContents.takeType] != nil }) {
-            return try clipboard.write(contents)
-        }
-        return state.withLock { state in
+        state.withLock { state in
             state.contents = contents
             state.changeCount += 1
             return state.changeCount

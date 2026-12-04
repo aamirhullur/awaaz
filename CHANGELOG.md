@@ -25,6 +25,9 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- The Takes day stays where you set it when you click Previous day or Next day. The list could jump back to Today as it scrolled into place.
+- Assistive technology reads the missed take count on the Today sidebar item.
+
 - A take's playhead on the Takes page moves smoothly with every frame while it plays, and does no work while paused; before, it stepped ten times a second.
 - A carried take's ring around the box under the pointer now follows the pointer as it moves, and costs nothing while the pointer is still; before, it redrew ten times a second the whole time a take was carried.
 - On Takes, scrolling right after picking a day or opening a take from Today now moves the day in the header at once; before, the list ignored your scroll for almost a second.

@@ -1,17 +1,13 @@
 struct DayTracker {
     private enum Lead {
-        case list, jump, header
+        case list, header
     }
 
     private var visibleRows: Set<HistoryRow.ID> = []
     private var lead = Lead.list
 
     mutating func headerScrolled() {
-        lead = .jump
-    }
-
-    mutating func jumpSettled() {
-        if lead == .jump { lead = .header }
+        lead = .header
     }
 
     mutating func listScrolled(in rows: [HistoryRow]) -> HistoryRow? {

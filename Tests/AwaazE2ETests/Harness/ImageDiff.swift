@@ -23,7 +23,7 @@ nonisolated struct PixelImage: Equatable, Sendable {
     }
 
     // ADR 0013 D160
-    init(_ image: CGImage, width: Int) {
+    init(_ image: CGImage, width: Int, redacting fraction: CGRect? = nil) {
         let scaledHeight = max(
             1, Int((Double(image.height) * Double(width) / Double(image.width)).rounded()))
         var bytes = [UInt8](repeating: 0, count: width * scaledHeight * 4)
@@ -37,6 +37,16 @@ nonisolated struct PixelImage: Equatable, Sendable {
             else { return }
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: scaledHeight))
+            if let fraction {
+                let rect = CGRect(
+                    x: fraction.minX * CGFloat(width),
+                    y: (1 - fraction.maxY) * CGFloat(scaledHeight),
+                    width: fraction.width * CGFloat(width),
+                    height: fraction.height * CGFloat(scaledHeight)
+                ).integral.insetBy(dx: -1, dy: -1)
+                context.setFillColor(gray: 0.5, alpha: 1)
+                context.fill(rect)
+            }
         }
         self.init(width: width, height: scaledHeight, pixels: bytes)
     }

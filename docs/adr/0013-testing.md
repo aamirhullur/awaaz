@@ -274,7 +274,7 @@ The recognizer of an E2E run, which has no models: every take hears `words`, com
 
 Where: `Sources/Awaaz/E2E/LandingLog.swift` (LandingLog)
 
-Where an E2E run's takes land in place of another app: the paste's text goes on a pasteboard of its own, and its Cmd+V appends that text to `file`, one line per paste, a line break in it written as `\n`. So a take never posts a key or touches the person's clipboard. A take left on the clipboard, as Paste again's fallback leaves one, still goes to the general pasteboard, which the harness reads and puts back as it did before.
+Where an E2E run's takes land in place of another app: the paste's text goes on a pasteboard of its own, and its Cmd+V appends that text to `file`, one line per paste, a line break in it written as `\n`. So a take never posts a key or touches the person's clipboard. The paster has a separate destination for explicit copies, so both Paste again's fallback and the menu's plain-text Copy go to the clipboard the harness reads and restores. Routing only copies with a take marker dropped ordinary Copy (cebc6a52).
 
 ### D46. Posted hotkey runs ahead like the real tap
 
@@ -922,7 +922,7 @@ The main menu's item at `path`, by titles from the menu bar down; the last step 
 
 Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (screenshot)
 
-Captures `window` as `<name>-<appearance>.png` in the test's folder, once two captures in a row agree, compares it with the reference (or records it under AWAAZ_E2E_RECORD=1), and returns the full size file.
+Captures `window` as `<name>-<appearance>.png` in the test's folder, once two captures in a row agree, compares it with the reference (or records it under AWAAZ_E2E_RECORD=1), and returns the full size file. The Privacy reference masks the machine-specific store path using the text's Accessibility frame. The Privacy journey separately checks that the unmasked path names this run's store.
 
 ### D154. Wait for window frame and server to agree
 
@@ -1931,3 +1931,9 @@ The meeting coordinator turns a press into host time to skip the You track, and 
 Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.callApp)
 
 The menu, the pill and the Privacy page are tested with a meeting really recording, so the UI world builds its app state with fake call and You tracks, a mic-use stand-in that says the call app holds the microphone, and the headphones route. Nothing reads the real process list: which apps use a microphone is a stand-in that says none until a test says otherwise.
+
+### D324. Offscreen journal keys go through the event monitor
+
+Where: `Tests/AwaazUITests/TakesScrollTests.swift` (TakesScrolling.press)
+
+Home and End go through AppKit's local event monitor, then through the hidden window's real responder chain. A hidden window is not NSApplication's key window, so the application dispatch reaches the monitor and the direct window dispatch reaches the table. Neither sends a key outside the test process.

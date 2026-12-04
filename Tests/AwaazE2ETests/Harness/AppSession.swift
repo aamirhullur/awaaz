@@ -386,6 +386,7 @@ final class AppSession {
     @discardableResult
     func screenshot(
         _ screen: String, window: AXElement, comparesWithReference: Bool = true,
+        redacting query: AXQuery? = nil,
         sourceLocation: SourceLocation = #_sourceLocation
     ) async throws -> URL {
         let file = "\(screen)-\(appearance.rawValue)"
@@ -395,6 +396,19 @@ final class AppSession {
         let id = try await Wait.value("the window server's id for \(window)") {
             window.frame.flatMap { Screenshot.windowID(pid: self.pid, frame: $0) }
         }
+        let redaction: CGRect?
+        if let query {
+            let field = try await element(query, in: window)
+            guard let frame = window.frame, !frame.isEmpty, let text = field.frame, !text.isEmpty,
+                frame.contains(text)
+            else { throw E2EError("no window-relative redaction frame for \(query)") }
+            redaction = CGRect(
+                x: (text.minX - frame.minX) / frame.width,
+                y: (text.minY - frame.minY) / frame.height,
+                width: text.width / frame.width, height: text.height / frame.height)
+        } else {
+            redaction = nil
+        }
         var previous: PixelImage?
         var small: PixelImage?
         for _ in 0..<6 {
@@ -402,7 +416,7 @@ final class AppSession {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                 let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
             else { throw E2EError("unreadable screenshot \(url.lastPathComponent)") }
-            let current = PixelImage(image, width: ImageDiff.width)
+            let current = PixelImage(image, width: ImageDiff.width, redacting: redaction)
             small = current
             if let previous, ImageDiff.compare(previous, current).changedFraction < 0.002 {
                 break

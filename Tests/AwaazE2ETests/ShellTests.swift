@@ -54,7 +54,7 @@ extension E2E {
         // ADR 0013 D184
         @Test func everyTabRenders() async throws {
             try await withApp { app in
-                try await app.press(.id("sidebar.settings"))
+                try await app.show(.settings)
                 let window = try await app.settingsPage()
                 for title in Self.tabs {
                     try await Self.show(title, in: app)
@@ -72,7 +72,7 @@ extension E2E {
                 try await Wait.until("a Dock icon with the window open", timeout: .seconds(5)) {
                     app.activationPolicy == .regular
                 }
-                try await app.press(.id("sidebar.settings"))
+                try await app.show(.settings)
                 let toggle = try await Self.toggle("settings.general.showInDock", in: app)
                 #expect(toggle.value == "1")
                 try toggle.press()
@@ -86,7 +86,7 @@ extension E2E {
         @Test func showInMenuBarHidesTheIconAndTheAppStays() async throws {
             try await withApp { app in
                 #expect(app.statusItem != nil)
-                try await app.press(.id("sidebar.settings"))
+                try await app.show(.settings)
                 let window = try await app.settingsPage()
                 try await Self.toggle("settings.general.showInMenuBar", in: app).press()
                 try await Wait.until("the menu bar icon gone") { app.statusItem == nil }
@@ -104,7 +104,7 @@ extension E2E {
 
         @Test func launchAtLoginOnlyRemembersTheChoice() async throws {
             try await withApp { app in
-                try await app.press(.id("sidebar.settings"))
+                try await app.show(.settings)
                 let window = try await app.settingsPage()
                 let toggle = try await Self.toggle("settings.general.launchAtLogin", in: app)
                 #expect(toggle.value == "0")
@@ -175,7 +175,7 @@ extension E2E {
             try await withApp { app in
                 let pill = AXQuery.id("pill.mini")
                 #expect(try await app.element(pill).label == "awaaz, Ready")
-                #expect(try await app.element(pill).value == "Hold Right Option")
+                #expect(try await app.element(pill).value == "Tap Right Option")
                 try await app.press(pill)
                 _ = try await app.element(pill.with(text: .exact("awaaz, Paused")))
                 #expect(try await app.element(pill).value == "Click to listen again")
@@ -199,7 +199,7 @@ extension E2E {
                         "Tap Right Option to dictate", "Pause Listening",
                         LastTakeSummary(newest).header, LastTakeSummary(newest).firstLine,
                         "Copy", "Undo Last Take", "Fix a Word...", "Takes...", "Settings...",
-                        "Quit awaaz",
+                        "Paste Takes", "Quit awaaz",
                     ])
                 let undo = app.statusMenuItems.first { $0.title == "Undo Last Take" }
                 #expect(undo?.isEnabled == false, "nothing pasted this session")
@@ -234,9 +234,11 @@ extension E2E {
             try await withApp { app in
                 let clipboard = ClipboardGuard()
                 defer { clipboard.restore(ifHolding: app.fixture.todayTakes[0].finalText) }
+                let before = ClipboardGuard.changeCount
                 try await app.pressStatusMenuItem("Copy")
                 try await Wait.until("the last take on the clipboard") {
-                    ClipboardGuard.string == app.fixture.todayTakes[0].finalText
+                    ClipboardGuard.changeCount != before
+                        && ClipboardGuard.string == app.fixture.todayTakes[0].finalText
                 }
             }
         }
@@ -254,14 +256,15 @@ extension E2E {
 
         @Test func quitEndsTheAppCleanly() async throws {
             try await withApp { app in
-                let pid = app.pid
                 try await app.pressStatusMenuItem("Quit awaaz")
-                try await Wait.until("the app to quit", timeout: .seconds(10)) { !app.isRunning }
-                #expect(NSRunningApplication(processIdentifier: pid) == nil || !app.isRunning)
-                #expect(
-                    NSRunningApplication.runningApplications(
-                        withBundleIdentifier: E2EEnvironment.bundleID
-                    ).isEmpty, "Quit leaves no E2E app, and no crash helper starts one again")
+                try await Wait.until(
+                    "the app to quit and leave Launch Services", timeout: .seconds(10)
+                ) {
+                    !app.isRunning
+                        && NSRunningApplication.runningApplications(
+                            withBundleIdentifier: E2EEnvironment.bundleID
+                        ).isEmpty
+                }
             }
         }
     }

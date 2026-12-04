@@ -71,14 +71,15 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "landings.txt")
         let clipboard = PasteLog()
-        let log = LandingLog(file: file, clipboard: clipboard)
-        let paster = Paster(events: log, pasteboard: log)
+        let log = LandingLog(file: file)
+        let paster = Paster(events: log, pasteboard: log, copyPasteboard: clipboard)
         _ = try paster.paste("first take", context: TakeContext())
         _ = try paster.paste("two\nlines", context: TakeContext())
         #expect(LandingLog.lines(in: file) == ["first take", "two\nlines"])
         #expect(clipboard.texts.isEmpty)
         try paster.copy("left on the clipboard")
-        #expect(clipboard.texts == ["left on the clipboard"])
+        try paster.copyAsText("copied from the menu")
+        #expect(clipboard.texts == ["left on the clipboard", "copied from the menu"])
         #expect(LandingLog.lines(in: file).count == 2)
     }
 
