@@ -5,6 +5,7 @@ const SELECTORS = {
     checked: "2026-12-04",
     css: ["[data-audio-level]", ".gjg47c", ".Oaajhc", ".HX2H7", ".wEsLMd", ".OgVli"],
   },
+  // ADR 0018 D4
   selfName: { checked: "2026-12-04", attribute: "data-self-name" },
   name: { checked: "2026-12-04", css: ["span.notranslate", ".zWGUib"] },
   speaking: {
@@ -15,6 +16,25 @@ const SELECTORS = {
   mic: {
     checked: "2026-12-04",
     css: ['[data-is-muted][aria-label*="microphone" i]', '[data-is-muted][data-tooltip*="microphone" i]'],
+  },
+  // ADR 0018 D2
+  outside: {
+    checked: "2026-12-04",
+    css: ['[aria-label*="waiting room" i]'],
+    text: 'button, [role="button"], h1, h2, [role="heading"]',
+    starts: [
+      "Ready to join",
+      "Join now",
+      "Ask to join",
+      "Switch here",
+      "Asking to be let in",
+      "Waiting for the host to let you in",
+      "You left the meeting",
+      "Rejoin",
+      "Return to home screen",
+      "Call ended",
+      "Meeting ended",
+    ],
   },
 };
 
@@ -57,21 +77,27 @@ function tiles(doc) {
   return found;
 }
 
-// ADR 0018 D2
-/** Whether Meet draws a participant's tile, the sign the person has been let in. */
+/** Whether Meet draws a participant's tile, the sign the person is in the call. */
 function admitted(doc) {
   return tiles(doc).length > 0;
 }
 
-/** Each participant tile drawn now, with its participant id. */
-function drawnTiles(doc) {
-  return new Map(tiles(doc).map((tile) => [tile, tile.getAttribute("data-participant-id")]));
+/** Whether Meet draws one of its screens outside a call: joining, waiting to be let in, or left. */
+function outsideScreen(doc) {
+  if (firstMatch(doc, SELECTORS.outside.css)) return true;
+  for (const element of doc.querySelectorAll(SELECTORS.outside.text)) {
+    const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (SELECTORS.outside.starts.some((start) => text.startsWith(start))) return true;
+  }
+  return false;
 }
 
-// ADR 0018 D11
-/** Whether a tile recorded earlier is still drawn as the same element with the same participant id. */
-function stillDrawn(doc, recorded) {
-  return tiles(doc).some((tile) => recorded.get(tile) === tile.getAttribute("data-participant-id"));
+// ADR 0018 D2
+/** Where the page is: away from a meeting, on a screen outside its call, in the call, or between screens. */
+function pagePhase(doc, code) {
+  if (code === null) return "away";
+  if (admitted(doc)) return "in";
+  return outsideScreen(doc) ? "outside" : "between";
 }
 
 function tileLabel(tile) {
@@ -82,52 +108,51 @@ function tileLabel(tile) {
   return null;
 }
 
-// ADR 0018 D4
-function selfId(found) {
-  const onTile = [...found.keys()].filter((id) => found.get(id).onTile !== null);
-  if (onTile.length > 0) return onTile.length === 1 ? onTile[0] : null;
-  const inTile = [...found.keys()].filter((id) => found.get(id).inTile !== null);
-  return inTile.length === 1 && found.size > 1 ? inTile[0] : null;
+/** The toggle that carries the person's microphone state, or null. */
+function micToggle(doc) {
+  return firstMatch(doc, SELECTORS.mic.css);
 }
 
 function micMuted(doc) {
-  const value = firstMatch(doc, SELECTORS.mic.css)?.getAttribute("data-is-muted");
+  const value = micToggle(doc)?.getAttribute("data-is-muted");
   return value === "true" ? true : value === "false" ? false : null;
 }
 
-/** Reads a call Meet draws: each participant's label, the self name it carries and whether it speaks; which one is the person's; and the mic. */
-function readCall(doc, code) {
+/** Reads the call Meet draws: each participant's label, the self name on its tile itself, whether it speaks; and the mic. */
+function readCall(doc) {
   const marker = SELECTORS.selfName.attribute;
   const found = new Map();
   for (const tile of tiles(doc)) {
     const id = tile.getAttribute("data-participant-id");
     if (!id) continue;
-    const seen = found.get(id) ?? { label: null, onTile: null, inTile: null, speaks: false };
+    const seen = found.get(id) ?? { label: null, ownName: null, marked: false, speaks: false };
     seen.label ??= tileLabel(tile);
-    seen.onTile ??= tile.hasAttribute(marker) ? tile : null;
-    seen.inTile ??= tile.querySelector(`[${marker}]`);
+    if (tile.hasAttribute(marker)) {
+      seen.marked = true;
+      seen.ownName ??= cleanName(tile.getAttribute(marker));
+    }
     seen.speaks ||= holds(tile, SELECTORS.speaking.css);
     found.set(id, seen);
   }
-  const people = [...found].map(([id, seen]) => ({
-    id,
-    label: seen.label,
-    ownName: cleanName((seen.onTile ?? seen.inTile)?.getAttribute(marker)),
-    speaks: seen.speaks,
-  }));
-  return { inCall: true, code, people, self: selfId(found), muted: micMuted(doc) };
+  return { people: [...found].map(([id, seen]) => ({ id, ...seen })), muted: micMuted(doc) };
 }
 
-/** Turns successive reads of a call into the messages for Awaaz: roster, muted, speaking and stopped edges, left. */
+/** Turns the page's phases and the reads of its call into the messages for Awaaz: roster, muted, speaking and stopped edges, left. */
 class Call {
   constructor(hold = HOLD_MS) {
     this.hold = hold;
+    this.page = null;
+    this.armed = false;
     this.code = null;
     this.self = null;
-    this.selfName = null;
     this.roster = null;
     this.muted = null;
     this.talking = new Map();
+  }
+
+  /** Whether a call is open. */
+  get inCall() {
+    return this.code !== null;
   }
 
   /** The time a pending stop is due, so the caller reads the call again then; null when none is pending. */
@@ -141,33 +166,49 @@ class Call {
     return soonest;
   }
 
-  next(read, now) {
-    // ADR 0018 D11
-    if (this.code !== null && (!read.inCall || read.code !== this.code)) return this.end(now);
-    if (!read.inCall) return [];
+  // ADR 0018 D11
+  /** Moves the page to a phase on a meeting code, null off one. A call opens only on a step into it from a screen outside it on the same code; returns what closes a call that ends. */
+  enter(code, phase, now) {
     const out = [];
-    this.code = read.code;
+    if (code !== this.page) {
+      out.push(...this.end(now));
+      this.page = code;
+      this.armed = false;
+    }
+    if (phase === "outside" || phase === "away") {
+      out.push(...this.end(now));
+      this.armed = phase === "outside";
+    } else if (phase === "in" && this.code === null && this.armed) {
+      this.code = code;
+      this.armed = false;
+    }
+    return out;
+  }
 
-    // ADR 0018 D4
-    this.self ??= read.self;
-    this.selfName ??= read.people.find((person) => person.id === this.self)?.ownName ?? null;
-    const names = new Set();
+  /** A read of the open call; its people are null while Meet draws no tile between screens. */
+  next(read, now) {
+    if (this.code === null) return [];
+    const out = [];
     const speaking = new Set();
-    for (const person of read.people) {
-      const own = person.id === this.self;
-      const name = own ? (this.selfName ?? person.label) : person.label;
-      if (name === null) continue;
-      names.add(name);
-      if (person.speaks && this.self !== null && !own) speaking.add(name);
+    if (read.people !== null) {
+      // ADR 0018 D4
+      const bound = this.identify(read.people);
+      const names = new Set();
+      if (this.self?.name) names.add(this.self.name);
+      for (const person of read.people) {
+        if (person.label === null) continue;
+        if (this.self !== null && (person.id === this.self.id || person.label === this.self.label)) continue;
+        names.add(person.label);
+        if (bound && person.speaks) speaking.add(person.label);
+      }
+      const sorted = [...names].sort();
+      const roster = sorted.join("\n");
+      if (roster !== this.roster) {
+        this.roster = roster;
+        out.push({ type: "roster", code: this.code, names: sorted });
+      }
     }
-
-    const sorted = [...names].sort();
-    const roster = sorted.join("\n");
-    if (roster !== this.roster) {
-      this.roster = roster;
-      out.push({ type: "roster", code: read.code, names: sorted });
-    }
-    if (read.muted !== null && read.muted !== this.muted) {
+    if (this.roster !== null && read.muted !== null && read.muted !== this.muted) {
       this.muted = read.muted;
       out.push({ type: "muted", value: read.muted });
     }
@@ -191,14 +232,29 @@ class Call {
     return out;
   }
 
-  /** Closes the call: a stop for each open turn, then left. */
+  /** Confirms the person's own tile from the self name on one tile itself, and keeps it; rebinds its id only on the same sign once that tile is gone. Returns whether it is drawn now. */
+  identify(people) {
+    const marked = people.filter((person) => person.marked);
+    const clear = marked.length === 1 ? marked[0] : null;
+    const drawn = () => people.some((person) => person.id === this.self.id);
+    if (this.self === null) {
+      if (clear !== null) this.self = { id: clear.id, name: clear.ownName, label: clear.label };
+    } else if (clear !== null && !drawn()) {
+      this.self.id = clear.id;
+    }
+    return this.self !== null && drawn();
+  }
+
+  /** Closes the call: a stop for each open turn, then left, when anything was sent. */
   end(now) {
+    if (this.code === null) return [];
     const out = [];
-    for (const [name, turn] of this.talking) out.push({ type: "stopped", name, end: turn.quietSince ?? now });
-    out.push({ type: "left" });
+    if (this.roster !== null) {
+      for (const [name, turn] of this.talking) out.push({ type: "stopped", name, end: turn.quietSince ?? now });
+      out.push({ type: "left" });
+    }
     this.code = null;
     this.self = null;
-    this.selfName = null;
     this.roster = null;
     this.muted = null;
     this.talking.clear();
