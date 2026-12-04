@@ -12,7 +12,7 @@ The id is always `blcliebjnpmobfcgbkaaoobiebhcjmoa`, wherever the folder is, bec
 
 ## The host
 
-The native messaging host is named `com.razah.awaaz.meet`. Its manifest goes in the browser's `NativeMessagingHosts` folder (for Chrome, `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.razah.awaaz.meet.json`; Emdia has its own folder beside its profile):
+The native messaging host is named `com.razah.awaaz.meet`. Its manifest goes in the browser's `NativeMessagingHosts` folder: for Chrome, `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.razah.awaaz.meet.json`. Emdia keeps its own `NativeMessagingHosts` folder inside its user data folder under `~/Library/Application Support`; the host PR names it.
 
 ```json
 {
@@ -28,23 +28,23 @@ What the host can count on:
 
 - The browser starts one host process per call, when the person joins, and passes `chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/` as its first argument. Two calls in two tabs are two processes.
 - Each message is a 32-bit length in the Mac's byte order (little-endian), then that many bytes of UTF-8 JSON. The first message is always a `roster`.
-- The host never needs to answer; anything it writes is ignored.
-- `left` is the last message. The host ends itself after it. The extension never closes the connection, because the browser drops messages still queued to a host it closes (ADR 0018 D6). If input ends without a `left` (the browser quit, the extension was reloaded), treat it as `left` at that moment and close any open turn then.
+- The host never needs to answer, and the extension ignores any message it sends. The browser reads the host's standard output as framed messages and drops the connection on anything else (a plain text line arrives as a length of 1953722216 bytes and ends the call's connection at once), so the host writes nothing to standard output and logs to standard error or `os_log`.
+- `left` is the last message. The host must exit after it: the extension never closes the connection, because the browser drops messages still queued to a host it closes (ADR 0018 D6), so a host that stays keeps its process for the life of the browser. If input ends without a `left` (the browser quit, the extension was reloaded), treat it as `left` at that moment and close any open turn then.
 - If the host exits mid-call, the page stops watching until it is reloaded.
 
 ## Messages
 
-Times are milliseconds since 1970 on the browser's clock (`Date.now()`), as JSON numbers.
+Times are milliseconds since 1970 on the browser's clock (`Date.now()`), as JSON numbers. A time is when the extension read the page, which is up to about 250 ms after Meet drew the change (ADR 0018 D3). Use `start` and `end`, not when a message arrives: the browser can run the page's timers late, and a `stopped` was once seen 4.8 s after its `end` instead of 1 s.
 
 | Message | Sent when |
 |---|---|
-| `{"type":"roster","code":"abc-defg-hij","names":["Ada Okafor","Priya Raman"]}` | On joining, and each time the set of names Meet draws changes. `names` is sorted and has no repeats; it includes the person. `code` is the meeting code from the address, left out when the address has none. |
+| `{"type":"roster","code":"abc-defg-hij","names":["Ada Okafor","Priya Raman"]}` | On joining, and each time the set of names Meet draws changes. `names` is sorted by character code (capitals before lower case) and has no repeats; it includes the person. `code` is the meeting code from the address, left out when the address has none. |
 | `{"type":"muted","value":true}` | On joining, and each time the person's microphone toggles. |
 | `{"type":"speaking","name":"Ada Okafor","start":1796406303411}` | Meet shows someone other than the person speaking. |
 | `{"type":"stopped","name":"Ada Okafor","end":1796406304213}` | That person has been quiet for 1 s; `end` is when they went quiet, not when the second ran out. |
 | `{"type":"left"}` | The person left the call, or the tab closed or went to another page mid-call. |
 
-For each name, `speaking` and `stopped` alternate, starting with `speaking`, and `end` is never before `start`. Every open turn gets its `stopped` before `left`. No other key or message is ever sent: no chat, no captions, no participant ids, no address beyond the meeting code, no pictures.
+For each name, `speaking` and `stopped` alternate, starting with `speaking`, and `end` is never before `start`. Every open turn gets its `stopped` before `left`. A `stopped` can name someone the latest roster no longer has: when a person who is speaking leaves or is renamed, the new roster comes first and their `stopped` about a second later, and on a rename the new name's `speaking` can come before the old name's `stopped`. No other key or message is ever sent: no chat, no captions, no participant ids, no address beyond the meeting code, no pictures.
 
 ## Selectors
 
