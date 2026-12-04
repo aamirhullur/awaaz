@@ -128,6 +128,29 @@ test("the page's buttons act on the call at the current moment, and reset forget
   assert.equal(meet.jump(5000).self.muted, false);
 });
 
+test("with prejoin, Join now asks the server, which refuses what cannot happen, and a reset returns to the pre-join screen", async (t) => {
+  const scenario = { ...JSON.parse(readFileSync(standup, "utf8")), self: { name: "Jordan Ellis", prejoin: true } };
+  const meet = await start({ scenario });
+  t.after(() => meet.stop());
+  const html = await (await fetch(meet.callUrl)).text();
+  assert.match(html, /"phase":"prejoin"/);
+  assert.match(html, /"joinButton":"Ask to join"/);
+  assert.deepEqual(await post(`${meet.url}/__emulator/act?do=leave`), { status: 409, body: { error: "self is not in the call" } });
+  assert.equal((await post(`${meet.url}/__emulator/act?do=mute`)).body.self.muted, true);
+  const asked = await post(`${meet.url}/__emulator/act?do=join`);
+  assert.deepEqual([asked.status, asked.body.phase, "joinButton" in asked.body], [200, "lobby", false]);
+  assert.deepEqual(await post(`${meet.url}/__emulator/act?do=join`), { status: 409, body: { error: "self is waiting to be let in" } });
+  assert.equal(meet.state().revision, asked.body.revision, "a refused join sends no state");
+  assert.equal(meet.jump(2000).phase, "call");
+  assert.deepEqual(await post(`${meet.url}/__emulator/act?do=join`), { status: 409, body: { error: "self is already in the call" } });
+  const reset = (await post(`${meet.url}/__emulator/reset`)).body;
+  assert.deepEqual([reset.time, reset.phase, reset.joinButton, reset.self.muted], [0, "prejoin", "Ask to join", false]);
+  assert.equal(meet.jump(3000).phase, "prejoin", "the timeline lets in no one who has not asked");
+  assert.equal(meet.state().joinButton, "Join now");
+  const joined = meet.act("join");
+  assert.deepEqual([joined.phase, joined.people.at(-1).name], ["call", "Jordan Ellis"]);
+});
+
 test("every state sent carries a revision one higher than the last, and the controls return it", async (t) => {
   const meet = await start({ scenario: standup });
   const stream = messages(`${meet.url}/__emulator/events`);
@@ -613,6 +636,63 @@ for (const order of ["the click", "the new page"]) {
         [2, 1500, true, true],
       ],
       "the first page hears the span start, then the mute",
+    );
+    observe(await (await fetch(`${meet.url}/__emulator/state`)).json(), "GET /__emulator/state");
+  });
+}
+
+for (const order of ["the click", "the new page"]) {
+  test(`a click on Join now at the moment of the scripted join of self sees one history, ${order} first`, async (t) => {
+    const source = steppedSource();
+    const scenario = { meeting: { code: "abc-defg-hij" }, self: { name: "Sam Example", prejoin: true }, participants: [{ id: "ana", name: "Ana Example" }], timeline: [{ at: 0, join: "ana" }, { at: 1000, join: "self" }] };
+    const meet = await start({ clock: "real", timeSource: source.read, scenario });
+    const first = messages(`${meet.url}/__emulator/events`);
+    const streams = [first];
+    t.after(async () => {
+      for (const stream of streams) stream.close();
+      await meet.stop();
+    });
+    const seen = new Map();
+    const observe = (state, where) => {
+      const text = JSON.stringify(state);
+      assert.equal(text, seen.get(state.revision) ?? text, `${where} shows another state under revision ${state.revision}`);
+      seen.set(state.revision, text);
+      return state;
+    };
+    const opening = observe(await first.next(), "the first page");
+    assert.deepEqual([opening.phase, opening.joinButton], ["prejoin", "Ask to join"]);
+    source.at = 1000;
+    const connect = () => {
+      const stream = messages(`${meet.url}/__emulator/events`);
+      streams.push(stream);
+      return stream;
+    };
+    let second;
+    let shown;
+    let clicked;
+    if (order === "the click") {
+      clicked = await post(`${meet.url}/__emulator/act?do=join`);
+      second = connect();
+      shown = observe(await second.next(1000), "the second page");
+    } else {
+      second = connect();
+      shown = observe(await second.next(1000), "the second page");
+      assert.deepEqual([shown.revision - opening.revision, shown.time, shown.phase, shown.joinButton], [1, 1000, "prejoin", "Join now"], "a page that connects before the click sees the join that let no one in");
+      clicked = await post(`${meet.url}/__emulator/act?do=join`);
+      shown = observe(await second.next(1000), "the second page");
+    }
+    assert.equal(clicked.status, 200);
+    observe(clicked.body, "the click");
+    assert.equal(shown.revision, clicked.body.revision, "the second page reaches the click's state");
+    const heard = [];
+    while (heard.at(-1)?.revision !== clicked.body.revision) heard.push(observe(await first.next(1000), "the first page"));
+    assert.deepEqual(
+      heard.map((state) => [state.revision - opening.revision, state.time, state.phase, state.joinButton ?? null]),
+      [
+        [1, 1000, "prejoin", "Join now"],
+        [2, 1000, "call", null],
+      ],
+      "the scripted join at the click's moment is skipped, and Join now joins at once",
     );
     observe(await (await fetch(`${meet.url}/__emulator/state`)).json(), "GET /__emulator/state");
   });

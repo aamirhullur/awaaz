@@ -2,7 +2,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import { freeze, loadScenario, nextChange, parseTime, refusal, stateAt, ScenarioError } from "./scenario.mjs";
+import { freeze, loadScenario, nextChange, pageAction, parseTime, stateAt, ScenarioError } from "./scenario.mjs";
 
 const PAGE = new URL("./page/", import.meta.url);
 const CONTROL = "/__emulator";
@@ -153,9 +153,9 @@ export async function start(options = {}) {
       if (!ACTS.includes(kind)) throw new Error(`"${kind}" is not one of ${ACTS.join(", ")}`);
       const now = time.now();
       current(now);
-      const problem = refusal(call, now, actions, kind);
-      if (problem) return { refused: problem };
-      actions = [...actions, { at: now, kind, who: "self" }];
+      const { action, refused } = pageAction(call, now, actions, kind);
+      if (refused) return { refused };
+      actions = [...actions, action];
       return publish(now);
     },
   };

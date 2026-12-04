@@ -129,11 +129,12 @@ function normalize(raw) {
   const title = text(meeting.title, "meeting.title", "Meeting");
 
   const rawSelf = object(raw.self, "self");
-  only(rawSelf, ["name", "muted", "voice"], "self");
+  only(rawSelf, ["name", "muted", "prejoin", "voice"], "self");
   const self = {
     id: SELF,
     name: text(rawSelf.name, "self.name"),
     muted: flag(rawSelf.muted, "self.muted", false),
+    prejoin: flag(rawSelf.prejoin, "self.prejoin", false),
     voice: rawSelf.voice === undefined ? null : text(rawSelf.voice, "self.voice"),
   };
 
@@ -214,30 +215,72 @@ function normalize(raw) {
   return scenario;
 }
 
-function startWorld(scenario) {
-  const people = new Map([[SELF, { present: false, muted: scenario.self.muted, device: null, phase: "lobby" }]]);
+function startWorld(scenario, prejoin) {
+  const people = new Map([[SELF, { present: false, muted: scenario.self.muted, device: null, phase: prejoin ? "prejoin" : "lobby" }]]);
   for (const person of scenario.participants) people.set(person.id, { present: false, muted: person.muted, device: null });
   return { people, devices: 0 };
 }
 
-function apply(world, { kind, who }) {
+// ADR 0013 D339
+const MIC = { mute: { by: "either" }, unmute: { by: "either" } };
+const SELF_MOVES = {
+  prejoin: { ...MIC, ask: { to: "lobby", by: "page" }, join: { to: "call", by: "page" } },
+  lobby: { ...MIC, join: { to: "call", by: "timeline" }, leave: { to: "leftWaiting", by: "page" } },
+  call: { ...MIC, leave: { to: "left", by: "either" } },
+  left: { join: { to: "call", by: "either" } },
+  leftWaiting: { join: { to: "lobby", by: "page" } },
+};
+const SHOWN_AS = { leftWaiting: "left" };
+const SELF_REFUSALS = {
+  "call join": "self is already in the call",
+  "lobby join": "self is waiting to be let in",
+  "lobby leave": "self is waiting to be let in; only the page's Leave call can leave here",
+  "prejoin join": "self has not asked to join",
+  "leftWaiting join": "self left before being let in; only the page's Rejoin asks again",
+};
+
+function moveSelf(world, kind, page) {
+  const person = world.people.get(SELF);
+  const move = SELF_MOVES[person.phase][kind];
+  if (!move || (move.by !== "either" && move.by !== (page ? "page" : "timeline"))) {
+    const reason = SELF_REFUSALS[`${person.phase} ${kind}`];
+    if (reason) return reason;
+    return kind === "ask" ? `self cannot ask to join on the ${person.phase} screen` : "self is not in the call";
+  }
+  if (kind === "mute" || kind === "unmute") {
+    const muting = kind === "mute";
+    if (person.muted === muting) return `self is already ${muting ? "muted" : "unmuted"}`;
+    person.muted = muting;
+  }
+  if (move.to === "call") {
+    person.present = true;
+    person.device = ++world.devices;
+  } else if (move.to === "left") {
+    person.present = false;
+    person.device = null;
+  }
+  if (move.to) person.phase = move.to;
+  return null;
+}
+
+function apply(world, { kind, who, page = false }) {
+  if (who === SELF) return moveSelf(world, kind, page);
   const person = world.people.get(who);
-  const name = who === SELF ? "self" : `"${who}"`;
+  const name = `"${who}"`;
   if (kind === "join") {
     if (person.present) return `${name} is already in the call`;
     person.present = true;
     person.device = ++world.devices;
-    if (who === SELF) person.phase = "call";
-  } else if (kind === "leave") {
-    if (who === SELF ? person.phase === "left" : !person.present) return `${name} is not in the call`;
-    person.present = false;
-    person.device = null;
-    if (who === SELF) person.phase = "left";
   } else {
-    const muting = kind === "mute";
-    if (who === SELF ? person.phase === "left" : !person.present) return `${name} is not in the call`;
-    if (person.muted === muting) return `${name} is already ${muting ? "muted" : "unmuted"}`;
-    person.muted = muting;
+    if (!person.present) return `${name} is not in the call`;
+    if (kind === "leave") {
+      person.present = false;
+      person.device = null;
+    } else {
+      const muting = kind === "mute";
+      if (person.muted === muting) return `${name} is already ${muting ? "muted" : "unmuted"}`;
+      person.muted = muting;
+    }
   }
   return null;
 }
@@ -246,8 +289,8 @@ function merged(scenario, actions) {
   return actions.length === 0 ? scenario.events : [...scenario.events, ...actions].sort((a, b) => a.at - b.at);
 }
 
-function worldAt(scenario, time, actions = []) {
-  const world = startWorld(scenario);
+function worldAt(scenario, time, actions = [], prejoin = scenario.self.prejoin) {
+  const world = startWorld(scenario, prejoin);
   for (const event of merged(scenario, actions)) {
     if (event.at > time) break;
     apply(world, event);
@@ -257,7 +300,7 @@ function worldAt(scenario, time, actions = []) {
 
 // ADR 0013 D332
 function check(scenario) {
-  const world = startWorld(scenario);
+  const world = startWorld(scenario, false);
   for (const event of scenario.events) {
     const problem = apply(world, event);
     if (problem) throw new ScenarioError(`${event.where}: at ${event.at} ms ${problem}`);
@@ -267,7 +310,7 @@ function check(scenario) {
     const name = span.who === SELF ? "self" : `"${span.who}"`;
     if ((lastEnd.get(span.who) ?? -1) > span.from) throw new ScenarioError(`${span.where}: ${name} is already speaking at ${span.from} ms`);
     lastEnd.set(span.who, span.to);
-    const person = worldAt(scenario, span.from).people.get(span.who);
+    const person = worldAt(scenario, span.from, [], false).people.get(span.who);
     if (!person.present) throw new ScenarioError(`${span.where}: ${name} is not in the call at ${span.from} ms`);
     if (person.muted) throw new ScenarioError(`${span.where}: ${name} is muted at ${span.from} ms`);
     const cut = scenario.events.find((event) => event.who === span.who && event.at > span.from && event.at < span.to && (event.kind === "leave" || event.kind === "mute"));
@@ -275,9 +318,24 @@ function check(scenario) {
   }
 }
 
+function joinButton(scenario, time) {
+  const next = scenario.events.find((event) => event.who === SELF && (event.kind === "join" || event.kind === "leave") && event.at > time);
+  return next?.kind === "join" ? "Ask to join" : "Join now";
+}
+
+/** What a click on the page now (join, leave, mute, unmute by self) does: `{ action }` to record, or `{ refused }` with why it cannot happen. */
+export function pageAction(source, time, actions, kind) {
+  const scenario = loadScenario(source);
+  const world = worldAt(scenario, time, actions);
+  const resolved = kind === "join" && world.people.get(SELF).phase === "prejoin" && joinButton(scenario, time) === "Ask to join" ? "ask" : kind;
+  const action = { at: time, kind: resolved, who: SELF, page: true };
+  const problem = apply(world, action);
+  return problem ? { refused: problem } : { action };
+}
+
 /** Whether an action taken on the page now (join, leave, mute, unmute by self) can happen, as an error message or null. */
 export function refusal(scenario, time, actions, kind) {
-  return apply(worldAt(loadScenario(scenario), time, actions), { kind, who: SELF });
+  return pageAction(scenario, time, actions, kind).refused ?? null;
 }
 
 /** What the call looks like at `time`: the page's screen, the person's mic, and everyone in the call in join order. */
@@ -311,7 +369,8 @@ export function stateAt(source, time, actions = []) {
     time,
     code: scenario.code,
     title: scenario.title,
-    phase: self.phase,
+    phase: SHOWN_AS[self.phase] ?? self.phase,
+    ...(self.phase === "prejoin" ? { joinButton: joinButton(scenario, time) } : {}),
     self: { name: scenario.self.name, muted: self.muted },
     people,
   };

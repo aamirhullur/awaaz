@@ -96,6 +96,24 @@
     return { node, mic };
   }
 
+  function prejoin() {
+    const mic = micButton();
+    const join = el("button", { class: "text primary", onclick: () => act("join") });
+    const node = el(
+      "div",
+      { role: "main", class: "lobby" },
+      el(
+        "div",
+        { class: "preview" },
+        el("video", { "aria-label": "Your camera preview", muted: "", playsinline: "" }),
+        el("div", { class: "preview-name" }, el("span", { class: "notranslate" }, state.self.name)),
+        el("div", { role: "toolbar", class: "preview-tools" }, mic, cameraButton()),
+      ),
+      el("div", { class: "lobby-side" }, el("h1", {}, "Ready to join?"), el("div", { class: "actions" }, join)),
+    );
+    return { node, mic, join };
+  }
+
   function call() {
     const mic = micButton();
     const people = el("button", { class: "round people", "aria-label": "People", "data-tooltip": "People", onclick: togglePeople }, icon("people"), el("span", { class: "count" }));
@@ -225,13 +243,14 @@
       cameraOff = true;
     }
     if (fresh || screen.phase !== state.phase) {
-      const built = { lobby, call, left }[state.phase]();
+      const built = { prejoin, lobby, call, left }[state.phase]();
       built.phase = state.phase;
       if (screen) screen.node.replaceWith(built.node);
       else document.body.prepend(built.node);
       screen = built;
     }
     if (screen.mic) showMic(screen.mic, state.self.muted);
+    if (screen.join) write(screen.join, state.joinButton);
     if (state.phase === "call") {
       reconcile(screen.tiles, screen.grid, state.people, tile, showTile);
       showPeople(screen);
