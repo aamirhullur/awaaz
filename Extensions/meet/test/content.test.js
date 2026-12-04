@@ -3,13 +3,26 @@ import assert from "node:assert/strict";
 import { meetPage, onlyAllowedKeys } from "./load.js";
 
 const page = (name) => meetPage(name);
+const WATCH = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
+};
 
-test("before a call it watches only for new elements and participant ids, and opens nothing", () => {
+function joined() {
+  const meet = page("lobby.html");
+  meet.show("call.html");
+  meet.advance(250);
+  return meet;
+}
+
+test("before a call it watches the elements and attributes that decide the page's phase, and opens nothing", () => {
   const meet = page("lobby.html");
   meet.mutate();
   meet.advance(5000);
   assert.equal(meet.ports.length, 0);
-  assert.deepEqual(meet.observer.options, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] });
+  assert.deepEqual(meet.observer.options, WATCH);
 });
 
 test("joining opens one connection named meet and sends the roster, mute and who speaks", () => {
@@ -29,13 +42,12 @@ test("joining opens one connection named meet and sends the roster, mute and who
 });
 
 test("a burst of changes is read once, and a speaker who goes quiet is stopped by one wake after the hold", () => {
-  const meet = page("call.html");
-  meet.advance(0);
+  const meet = joined();
   const before = meet.messages.length;
   meet.document.querySelector(".Oaajhc").className = "gjg47c";
-  meet.mutate();
-  meet.mutate();
-  meet.mutate();
+  meet.mutate("class");
+  meet.mutate("class");
+  meet.mutate("class");
   assert.equal(meet.pendingTimers(), 1);
   meet.advance(250);
   const quietAt = meet.now;
@@ -49,27 +61,25 @@ test("a burst of changes is read once, and a speaker who goes quiet is stopped b
 });
 
 test("muting is sent as it happens", () => {
-  const meet = page("call.html");
-  meet.advance(0);
+  const meet = joined();
   meet.document.querySelector('[aria-label^="Turn off microphone"]').setAttribute("data-is-muted", "true");
-  meet.mutate();
+  meet.mutate("data-is-muted");
   meet.advance(250);
   assert.deepEqual(meet.messages.at(-1), { type: "muted", value: true });
 });
 
 test("leaving closes open turns, says left, hangs up, and a rejoin opens a fresh connection", () => {
-  const meet = page("call.html");
-  meet.advance(0);
+  const meet = joined();
+  const leftAt = meet.now;
   meet.show("left.html");
   meet.advance(250);
-  const leftAt = meet.now;
   assert.deepEqual(meet.ports[0].messages.slice(-3), [
     { type: "stopped", name: "Ada Okafor", end: leftAt },
     { type: "stopped", name: "Priya Raman", end: leftAt },
     { type: "left" },
   ]);
   assert.equal(meet.ports[0].connected, false);
-  assert.deepEqual(meet.observer.options, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] });
+  assert.deepEqual(meet.observer.options, WATCH);
   meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.ports.length, 2);
@@ -99,7 +109,7 @@ test("every message the page sends has only its own keys", () => {
   meet.show("call.html");
   meet.advance(250);
   meet.document.querySelector('[aria-label^="Turn off microphone"]').setAttribute("data-is-muted", "true");
-  meet.mutate();
+  meet.mutate("data-is-muted");
   meet.advance(2000);
   meet.show("left.html");
   meet.advance(250);

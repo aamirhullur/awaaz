@@ -27,7 +27,7 @@ export function run(files, globals = {}) {
 }
 
 export function callScript() {
-  return vm.runInContext("({ SELECTORS, HOLD_MS, readCall, admitted, drawnTiles, stillDrawn, meetingCode, Call })", run(["call.js"]));
+  return vm.runInContext("({ SELECTORS, HOLD_MS, readCall, admitted, pagePhase, micToggle, meetingCode, Call })", run(["call.js"]));
 }
 
 export function silentConsole() {
@@ -167,11 +167,18 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
       edit(context.document);
       harness.mutate();
     },
-    mutate() {
-      if (observers[0]?.options) observers[0].callback([]);
+    mutate(attribute) {
+      const options = observers[0]?.options;
+      if (!options) return;
+      const seen =
+        attribute === undefined
+          ? options.childList
+          : options.attributes && (!options.attributeFilter || options.attributeFilter.includes(attribute));
+      if (seen) observers[0].callback([]);
     },
-    navigate(pathname) {
+    navigate(pathname, documentName) {
       location.pathname = pathname;
+      if (documentName) context.document = fixture(documentName);
       for (const { type, listener } of [...routeListeners]) {
         if (type === "currententrychange") listener({});
       }

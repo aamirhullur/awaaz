@@ -1,21 +1,54 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { meetPage } from "./load.js";
 
+const WATCH = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
+};
+const SELF = "spaces/fixture/devices/1";
+const PRIYA = "spaces/fixture/devices/2";
+const ADA = "spaces/fixture/devices/4";
+const ALL = ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"];
+
 function joined(name = "call.html", edit) {
-  const meet = meetPage(name, { edit });
+  const meet = meetPage("lobby.html");
+  meet.show(name, edit);
   meet.advance(250);
   return meet;
 }
 
-const rosterOf = (meet) => meet.messages.find((message) => message.type === "roster");
-const AT_THE_DOOR = { childList: true, subtree: true, attributes: true, attributeFilter: ["data-participant-id"] };
+function only(doc, ids) {
+  for (const tile of [...doc.querySelectorAll(".tile")]) {
+    if (!ids.includes(tile.getAttribute("data-participant-id"))) tile.remove();
+  }
+}
+
+function newTile(doc, id, label, html = '<div data-audio-level="3"></div>') {
+  const tile = doc.createElement("div");
+  tile.className = "tile";
+  tile.setAttribute("data-participant-id", id);
+  tile.innerHTML = `<span class="notranslate">${label}</span>${html}`;
+  return tile;
+}
+
+function showLeft(doc) {
+  const heading = doc.createElement("h1");
+  heading.textContent = "You left the meeting";
+  doc.body.appendChild(heading);
+  return heading;
+}
+
+const rosters = (messages) => messages.filter((message) => message.type === "roster").map((message) => message.names);
+const edges = (messages) =>
+  messages.filter((message) => message.type === "speaking" || message.type === "stopped").map((message) => [message.type, message.name]);
 
 test("chat and caption rows that carry a participant id never put their text in the roster", () => {
   const meet = joined();
-  const rosters = meet.messages.filter((message) => message.type === "roster");
-  assert.deepEqual(rosters.at(-1).names, ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"]);
+  assert.deepEqual(rosters(meet.messages), [ALL]);
   const text = JSON.stringify(meet.messages);
   for (const secret of ["Lunch at noon?", "Chat Only Person", "secret caption text", "Caption Speaker"]) {
     assert.equal(text.includes(secret), false, `${secret} leaked`);
@@ -29,13 +62,12 @@ test("Meet's home page is neither watched nor read, and a call reached from it i
   assert.equal(meet.watching, null);
   assert.equal(meet.pendingTimers(), 0);
   assert.deepEqual([meet.reads.length, meet.doorChecks.length, meet.ports.length], [0, 0, 0]);
-  meet.show("lobby.html");
-  meet.navigate("/abc-defg-hij");
+  meet.navigate("/abc-defg-hij", "lobby.html");
   meet.advance(250);
-  assert.deepEqual(meet.watching, AT_THE_DOOR);
+  assert.deepEqual(meet.watching, WATCH);
   meet.show("call.html");
   meet.advance(250);
-  assert.equal(rosterOf(meet).code, "abc-defg-hij");
+  assert.equal(meet.messages[0].code, "abc-defg-hij");
 });
 
 test("a waiting screen with a Present now button and no tiles opens nothing and reads no call data", () => {
@@ -44,121 +76,72 @@ test("a waiting screen with a Present now button and no tiles opens nothing and 
   meet.advance(5000);
   assert.equal(meet.ports.length, 0);
   assert.equal(meet.reads.length, 0);
-  assert.deepEqual(meet.watching, AT_THE_DOOR);
+  assert.deepEqual(meet.watching, WATCH);
+});
+
+test("a page that is already in a call when the extension starts reads nothing until the person joins from a screen outside it", () => {
+  const meet = meetPage("call.html");
+  meet.mutate();
+  meet.advance(5000);
+  assert.deepEqual([meet.ports.length, meet.reads.length], [0, 0]);
+  meet.show("left.html");
+  meet.show("call.html");
+  meet.advance(250);
+  assert.equal(meet.ports.length, 1);
 });
 
 test("with the person's own tile unmarked, no one gets a speaking edge, and the tile labelled You least of all", () => {
   const meet = joined("call-no-self.html");
-  assert.ok(rosterOf(meet));
+  assert.equal(rosters(meet.messages).length, 1);
   meet.advance(5000);
-  assert.deepEqual(
-    meet.messages.filter((message) => message.type === "speaking" || message.type === "stopped"),
-    [],
-  );
+  assert.deepEqual(edges(meet.messages), []);
 });
 
 test("with the self name inside every tile and on the person's own tile, the others keep their names and speak", () => {
   const meet = joined("call-self-everywhere.html");
-  assert.deepEqual(rosterOf(meet).names, ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"]);
-  assert.deepEqual(
-    meet.messages.filter((message) => message.type === "speaking").map((message) => message.name),
-    ["Ada Okafor", "Priya Raman"],
-  );
+  assert.deepEqual(rosters(meet.messages), [ALL]);
+  assert.deepEqual(edges(meet.messages), [["speaking", "Ada Okafor"], ["speaking", "Priya Raman"]]);
 });
 
 test("with the self name inside every tile and on no tile itself, no one gets a speaking edge and no one takes the person's name", () => {
   const meet = joined("call-self-inside-every-tile.html");
-  assert.deepEqual(rosterOf(meet).names, ["Ada Okafor", "Priya Raman", "Tomas Lindqvist", "You"]);
+  assert.deepEqual(rosters(meet.messages), [["Ada Okafor", "Priya Raman", "Tomas Lindqvist", "You"]]);
   meet.advance(5000);
-  assert.deepEqual(
-    meet.messages.filter((message) => message.type === "speaking" || message.type === "stopped"),
-    [],
-  );
+  assert.deepEqual(edges(meet.messages), []);
 });
 
-const edgesOf = (meet) =>
-  meet.messages.filter((message) => message.type === "speaking" || message.type === "stopped").map((message) => [message.type, message.name]);
-
-function movedWithOldTilesDrawn() {
+test("a move to another meeting code ends the call, and the old grid drawn again as new elements opens nothing until a screen outside the new call", () => {
   const meet = joined();
+  const at = meet.now;
   meet.navigate("/xyz-wxyz-xyz");
   meet.advance(250);
-  const at = meet.now - 250;
   assert.deepEqual(meet.ports[0].messages.slice(-3), [
     { type: "stopped", name: "Ada Okafor", end: at },
     { type: "stopped", name: "Priya Raman", end: at },
     { type: "left" },
   ]);
   assert.equal(meet.ports[0].connected, false);
-  meet.document.querySelector(".Oaajhc").className = "gjg47c";
-  meet.document.querySelector('[data-is-muted="false"]').setAttribute("data-is-muted", "true");
-  meet.mutate();
+  meet.show("call.html");
   meet.advance(5000);
-  assert.equal(meet.ports.length, 1, "nothing is sent for the new code while the old tiles are drawn");
-  assert.deepEqual(meet.watching, AT_THE_DOOR);
-  return meet;
-}
-
-test("a move to another meeting code ends the old call and sends nothing for the new one until Meet draws new tiles", () => {
-  const meet = movedWithOldTilesDrawn();
+  assert.equal(meet.ports.length, 1, "the old grid under the new code opened a connection");
+  meet.show("lobby.html");
   meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.ports.length, 2);
-  assert.deepEqual(meet.ports[1].messages[0], {
-    type: "roster",
-    code: "xyz-wxyz-xyz",
-    names: ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"],
-  });
+  assert.deepEqual(meet.ports[1].messages[0], { type: "roster", code: "xyz-wxyz-xyz", names: ALL });
 });
 
-test("after a move to another meeting code, the old tiles taking new participant ids is a new call", () => {
-  const meet = movedWithOldTilesDrawn();
-  for (const tile of meet.document.querySelectorAll("[data-participant-id]")) {
-    tile.setAttribute("data-participant-id", tile.getAttribute("data-participant-id").replace("fixture", "other"));
-  }
-  meet.mutate();
+test("a move to another meeting code that draws a new grid at once ends the call and waits for a screen outside the new call", () => {
+  const meet = joined();
+  meet.navigate("/xyz-wxyz-xyz", "call.html");
+  meet.advance(5000);
+  assert.equal(meet.ports.length, 1);
+  assert.equal(meet.ports[0].messages.at(-1).type, "left");
+  meet.show("lobby.html");
+  meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.ports.length, 2);
   assert.equal(meet.ports[1].messages[0].code, "xyz-wxyz-xyz");
-});
-
-test("once the person's own tile is known it stays theirs: a copied self name on the last remote tile neither renames nor silences it, and You never speaks", () => {
-  const meet = joined("call-self-everywhere.html");
-  for (const tile of [...meet.document.querySelectorAll(".tile")]) {
-    if (tile.getAttribute("data-participant-id") !== "spaces/fixture/devices/4") tile.remove();
-  }
-  meet.mutate();
-  meet.advance(3000);
-  meet.show("call-self-inside-every-tile.html");
-  meet.advance(3000);
-  const all = ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"];
-  assert.deepEqual(
-    meet.messages.filter((message) => message.type === "roster").map((message) => message.names),
-    [all, ["Ada Okafor"], all],
-  );
-  assert.deepEqual(edgesOf(meet), [
-    ["speaking", "Ada Okafor"],
-    ["speaking", "Priya Raman"],
-    ["stopped", "Priya Raman"],
-    ["speaking", "Priya Raman"],
-  ]);
-});
-
-test("a lone tile with a copied self name is not taken for the person's own: it keeps its name, and no one speaks until the person's tile is known", () => {
-  const meet = joined("call-self-inside-every-tile.html", (doc) => {
-    for (const tile of [...doc.querySelectorAll(".tile")]) {
-      if (tile.getAttribute("data-participant-id") !== "spaces/fixture/devices/4") tile.remove();
-    }
-  });
-  assert.deepEqual(rosterOf(meet).names, ["Ada Okafor"]);
-  meet.advance(3000);
-  assert.deepEqual(edgesOf(meet), []);
-  meet.show("call-self-everywhere.html");
-  meet.advance(250);
-  assert.deepEqual(edgesOf(meet), [
-    ["speaking", "Ada Okafor"],
-    ["speaking", "Priya Raman"],
-  ]);
 });
 
 test("leaving the meeting's address with the old tiles still drawn says left and stops reading", () => {
@@ -172,6 +155,157 @@ test("leaving the meeting's address with the old tiles still drawn says left and
   meet.advance(5000);
   assert.equal(meet.reads.length, reads);
   assert.equal(meet.watching, null);
+});
+
+test("a rejoin on the same code whose tiles lose and regain their audio attributes on the same elements is a new call", () => {
+  const meet = joined();
+  const doc = meet.document;
+  const indicators = [...doc.querySelectorAll(".tile [data-audio-level], .tile .gjg47c, .tile .Oaajhc")].map((element) => ({
+    element,
+    level: element.getAttribute("data-audio-level"),
+    className: element.className,
+  }));
+  for (const { element } of indicators) {
+    element.removeAttribute("data-audio-level");
+    element.className = "";
+  }
+  meet.mutate("data-audio-level");
+  meet.mutate("class");
+  const heading = showLeft(doc);
+  meet.mutate();
+  meet.advance(250);
+  assert.equal(meet.ports[0].messages.at(-1).type, "left");
+  heading.remove();
+  meet.mutate();
+  meet.advance(250);
+  for (const { element, level, className } of indicators) {
+    if (level !== null) element.setAttribute("data-audio-level", level);
+    element.className = className;
+  }
+  meet.mutate("data-audio-level");
+  meet.mutate("class");
+  meet.advance(250);
+  assert.equal(meet.ports.length, 2);
+  assert.equal(meet.ports[1].messages[0].type, "roster");
+});
+
+test("a left screen and the call drawn again within one read's wait is a left and a new call", () => {
+  const meet = joined();
+  meet.show("left.html");
+  meet.advance(100);
+  meet.show("call.html");
+  meet.advance(250);
+  assert.equal(meet.ports[0].messages.at(-1).type, "left");
+  assert.equal(meet.ports.length, 2);
+  assert.equal(meet.ports[1].messages[0].type, "roster");
+});
+
+test("a grid taken away and drawn again with no screen between is the same call", () => {
+  const meet = joined();
+  const grid = meet.document.querySelector(".grid");
+  const parent = grid.parentNode;
+  grid.remove();
+  meet.mutate();
+  meet.advance(100);
+  parent.prepend(grid);
+  meet.mutate();
+  meet.advance(5000);
+  assert.equal(meet.ports.length, 1);
+  assert.equal(meet.messages.some((message) => message.type === "left"), false);
+});
+
+test("the person's tile replaced under a new participant id never makes You a name or a speaker, and speaking waits for the self name on that tile", () => {
+  const meet = joined();
+  const doc = meet.document;
+  const stand = newTile(doc, "spaces/fixture/devices/5", "You");
+  doc.querySelector(`[data-participant-id="${SELF}"]`).replaceWith(stand);
+  meet.mutate();
+  meet.advance(3000);
+  stand.setAttribute("data-self-name", "Sam Rivera");
+  meet.mutate("data-self-name");
+  meet.advance(250);
+  assert.deepEqual(rosters(meet.messages), [ALL]);
+  assert.deepEqual(edges(meet.messages), [
+    ["speaking", "Ada Okafor"],
+    ["speaking", "Priya Raman"],
+    ["stopped", "Ada Okafor"],
+    ["stopped", "Priya Raman"],
+    ["speaking", "Ada Okafor"],
+    ["speaking", "Priya Raman"],
+  ]);
+  assert.equal(JSON.stringify(meet.messages).includes("You"), false);
+});
+
+test("a first drawing with only Ada and Priya, a copy of the self name inside Priya's tile, leaves Priya her name and no one speaking", () => {
+  const meet = joined("call.html", (doc) => {
+    only(doc, [ADA, PRIYA]);
+    const copy = doc.createElement("div");
+    copy.setAttribute("data-self-name", "Sam Rivera");
+    doc.querySelector(`[data-participant-id="${PRIYA}"]`).prepend(copy);
+  });
+  assert.deepEqual(rosters(meet.messages), [["Ada Okafor", "Priya Raman"]]);
+  meet.advance(3000);
+  assert.deepEqual(edges(meet.messages), []);
+});
+
+test("joining alone with no clear self name sends You, still sends it once someone joins, and a late clear self name corrects it", () => {
+  let ada = null;
+  const meet = joined("call-self-inside-every-tile.html", (doc) => {
+    ada = doc.querySelector(`[data-participant-id="${ADA}"]`);
+    only(doc, [SELF]);
+  });
+  const grid = meet.document.querySelector(".grid");
+  grid.appendChild(ada);
+  meet.mutate();
+  meet.advance(250);
+  meet.document.querySelector(`[data-participant-id="${SELF}"]`).setAttribute("data-self-name", "Sam Rivera");
+  meet.mutate("data-self-name");
+  meet.advance(250);
+  assert.deepEqual(rosters(meet.messages), [["You"], ["Ada Okafor", "You"], ["Ada Okafor", "Sam Rivera"]]);
+  assert.deepEqual(edges(meet.messages), [["speaking", "Ada Okafor"]]);
+});
+
+test("the person's tile drawn again as a new element with the same participant id keeps the person's name and silence", () => {
+  const meet = joined();
+  const doc = meet.document;
+  doc.querySelector(`[data-participant-id="${SELF}"]`).replaceWith(newTile(doc, SELF, "You"));
+  meet.mutate();
+  meet.advance(3000);
+  assert.deepEqual(rosters(meet.messages), [ALL]);
+  assert.deepEqual(edges(meet.messages), [["speaking", "Ada Okafor"], ["speaking", "Priya Raman"]]);
+});
+
+test("after a rejoin the microphone state from a toggle left over from before is held until the toggle changes", () => {
+  const meet = joined();
+  const doc = meet.document;
+  const grid = doc.querySelector(".grid");
+  const parent = grid.parentNode;
+  grid.remove();
+  const heading = showLeft(doc);
+  meet.mutate();
+  meet.advance(250);
+  heading.remove();
+  parent.prepend(grid);
+  meet.mutate();
+  meet.advance(250);
+  assert.equal(meet.ports.length, 2);
+  assert.equal(meet.ports[1].messages.some((message) => message.type === "muted"), false);
+  const mic = doc.querySelector('[aria-label^="Turn off microphone"]');
+  mic.setAttribute("data-is-muted", "true");
+  meet.mutate("data-is-muted");
+  meet.advance(250);
+  mic.setAttribute("data-is-muted", "false");
+  meet.mutate("data-is-muted");
+  meet.advance(250);
+  assert.deepEqual(meet.ports[1].messages.filter((message) => message.type === "muted"), [
+    { type: "muted", value: true },
+    { type: "muted", value: false },
+  ]);
+});
+
+test("a microphone toggle drawn new for the call sends its state on joining", () => {
+  const meet = joined();
+  assert.deepEqual(meet.messages.slice(0, 2).map((message) => message.type), ["roster", "muted"]);
 });
 
 test("with the camera first and the microphone labelled in another language, no mute state is sent", () => {
@@ -195,20 +329,25 @@ test("a microphone toggle whose state is neither true nor false sends no mute st
 test("a stop's wake and a change share one timer: reads land at the wake and 250 ms after the next change", () => {
   const meet = joined();
   meet.document.querySelector(".Oaajhc").className = "gjg47c";
-  meet.mutate();
+  meet.mutate("class");
   meet.advance(250);
   const quiet = meet.now;
   const before = meet.reads.length;
   meet.advance(900);
   meet.document.querySelector('[data-audio-level="2"]').setAttribute("data-audio-level", "3");
-  meet.mutate();
+  meet.mutate("data-audio-level");
   assert.equal(meet.pendingTimers(), 1);
   meet.advance(200);
   meet.document.querySelector('[data-audio-level="3"]').setAttribute("data-audio-level", "2");
-  meet.mutate();
+  meet.mutate("data-audio-level");
   assert.equal(meet.pendingTimers(), 1);
   meet.advance(1000);
   assert.deepEqual(meet.reads.slice(before), [quiet + 1000, quiet + 1350]);
+});
+
+test("node's test runner finds only tests and the shared loader under test", () => {
+  const scripts = readdirSync(new URL("./", import.meta.url), { recursive: true }).filter((file) => /\.[cm]?js$/.test(file));
+  assert.deepEqual(scripts.filter((file) => !file.endsWith(".test.js") && file !== "load.js"), []);
 });
 
 test("the main CI workflow has no rule about the extension", () => {
