@@ -189,8 +189,16 @@ final class TakeCoordinator {
         case handingOver(since: ContinuousClock.Instant)
     }
 
+    // ADR 0001 D74
+    enum MeetingTurn<Value> {
+        case done(Value)
+        case busy
+        case preempted
+        case failed(any Error)
+    }
+
     private enum PieceUse {
-        case hearing(Task<Result<HeardPiece, any Error>, Never>)
+        case running(cancel: () -> Void)
         case handingOver(since: ContinuousClock.Instant)
     }
 
@@ -435,40 +443,48 @@ final class TakeCoordinator {
     func hear(piece samples: [Float]) async -> PieceOutcome {
         guard recognizerHolder == .nobody else { return .busy }
         guard let pieces else { return .preparing }
+        switch await meetingTurn({ try await pieces.hear(piece: samples) }) {
+        case .done(let words): return .heard(words)
+        case .busy: return .busy
+        case .preempted: return .preempted
+        case .failed(RecognitionError.alreadyRunning): return .busy
+        case .failed(RecognitionError.modelsPreparing): return .preparing
+        case .failed(let error): return .failed(String(describing: error))
+        }
+    }
+
+    // ADR 0001 D74
+    func meetingTurn<Value: Sendable>(
+        _ work: @escaping () async throws -> Value
+    ) async -> MeetingTurn<Value> {
+        guard recognizerHolder == .nobody else { return .busy }
         let turn = Self.join(&recognizerLine)
-        let task = Task { () -> Result<HeardPiece, any Error> in
+        let task = Task { () -> Result<Value, any Error> in
             await turn.previous?.value
             defer { turn.done.finish() }
             do {
                 try Task.checkCancellation()
-                return .success(try await pieces.hear(piece: samples))
+                return .success(try await work())
             } catch {
                 return .failure(error)
             }
         }
-        piece = .hearing(task)
-        let heard = await withTaskCancellationHandler {
+        piece = .running { task.cancel() }
+        let result = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
         if case .handingOver(let since) = piece {
             logger.notice(
-                "meeting piece gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after a press"
+                "meeting work gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after a press"
             )
         }
         piece = nil
-        switch heard {
-        case .success(let words):
-            return .heard(words)
-        case .failure(is CancellationError):
-            return .preempted
-        case .failure(RecognitionError.alreadyRunning):
-            return .busy
-        case .failure(RecognitionError.modelsPreparing):
-            return .preparing
-        case .failure(let error):
-            return .failed(String(describing: error))
+        switch result {
+        case .success(let value): return .done(value)
+        case .failure(is CancellationError): return .preempted
+        case .failure(let error): return .failed(error)
         }
     }
 
@@ -479,10 +495,10 @@ final class TakeCoordinator {
 
     // ADR 0001 D72
     private func handOverPiece() {
-        guard case .hearing(let task) = piece else { return }
+        guard case .running(let cancel) = piece else { return }
         piece = .handingOver(since: .now)
-        task.cancel()
-        logger.notice("hotkey down takes the recognizer back from a meeting piece")
+        cancel()
+        logger.notice("hotkey down takes the recognizer back from meeting work")
     }
 
     // ADR 0017 D8

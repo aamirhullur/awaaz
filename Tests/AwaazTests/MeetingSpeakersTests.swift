@@ -1,0 +1,274 @@
+import AwaazCore
+import AwaazSpeakers
+import AwaazStore
+import AwaazTestSupport
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+// ADR 0016 D14
+@MainActor @Suite struct MeetingSpeakersTests {
+    private func threeCallLines(_ call: FakeCall) {
+        call.them.pause(0.5)
+        call.them.say(2, loudness: 0.3)
+        call.them.pause(2.5)
+        call.them.say(2, loudness: 0.4)
+        call.them.pause(2.5)
+        call.them.say(2, loudness: 0.25)
+        call.them.pause(3)
+        call.you.pause(3)
+        call.you.say(1.5, loudness: 0.2)
+        call.you.pause(10)
+    }
+
+    private func speakers(_ call: FakeCall) -> [String] {
+        call.transcript.map { MeetingConversation($0).turns.map(\.speaker) } ?? []
+    }
+
+    private func withSorting(
+        _ voices: FakeVoices?, _ body: (FakeCall) async throws -> Void
+    ) async throws {
+        try await MeetingCoordinatorTests().withCall(voices: { voices }, body)
+    }
+
+    // ADR 0016 D16
+    @Test func aCallEndsWithItsLinesSortedIntoSpeakers() async throws {
+        let voices = FakeVoices(speakers: [1, 0, 1])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            #expect(call.transcript?.speakers.isEmpty == true, "voices are sorted once, at the end")
+            await call.meetings.stop()
+            let transcript = try #require(call.transcript)
+            #expect(transcript.meeting.state == .ready)
+            #expect(transcript.speakers.map(\.label) == [1, 2])
+            #expect(transcript.speakers.allSatisfy { $0.name == nil && $0.nameSource == nil })
+            let label = Dictionary(
+                uniqueKeysWithValues: transcript.speakers.map { ($0.id, $0.label) })
+            #expect(transcript.lines.map(\.track) == [.call, .you, .call, .call])
+            #expect(transcript.lines.map { $0.speakerID.flatMap { label[$0] } } == [1, nil, 2, 1])
+            #expect(speakers(call) == ["Speaker 1", "You", "Speaker 2", "Speaker 1"])
+            let calls = transcript.lines.filter { $0.track == .call }
+            #expect(voices.added.map(\.start) == calls.map(\.start), "each call piece fed once")
+            #expect(voices.log == ["added", "added", "added"])
+            #expect(voices.finishes == 1)
+            let files = MeetingCoordinatorTests.files(in: call.rig.store.directory)
+            #expect(files.allSatisfy { $0.hasPrefix("awaaz.sqlite") }, "no audio: \(files)")
+        }
+    }
+
+    // ADR 0016 D15
+    @Test func aLineNoVoiceCoversStaysUnsorted() async throws {
+        let voices = FakeVoices(speakers: [0, nil, 0])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { voices.added.count == 3 })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.speakers.map(\.label) == [1])
+            #expect(speakers(call) == ["Speaker 1", "You", "Them", "Speaker 1"])
+        }
+    }
+
+    // ADR 0016 D16
+    @Test func theMeetingIsSortingUntilItsVoicesAreSorted() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            voices.holdFinish()
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { voices.added.count == 3 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { voices.finishWaits })
+            #expect(call.transcript?.meeting.state == .sorting)
+            #expect(call.transcript?.meeting.endedAt != nil)
+            #expect(call.meetings.phase != .idle)
+            #expect(speakers(call) == ["Them", "You", "Them"])
+            #expect(!(await call.meetings.start(app: FakeCall.app, name: "Call")))
+            let page = MeetingsModel(center: NotificationCenter())
+            page.store = call.rig.store
+            page.open(try #require(call.transcript?.meeting.id))
+            #expect(!page.canRenameOpen, "no name can be given while the voices are sorted")
+            page.rename(.them, to: "Mum", undo: UndoManager())
+            #expect(call.transcript?.speakers.isEmpty == true)
+            voices.releaseFinish()
+            await stopping.value
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(speakers(call) == ["Speaker 1", "You", "Speaker 2", "Speaker 1"])
+            page.reload()
+            #expect(page.canRenameOpen)
+        }
+    }
+
+    // ADR 0016 D16
+    @Test func aNameGivenOnceSortedStays() async throws {
+        let voices = FakeVoices(speakers: [1, 0, 1])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { voices.added.count == 3 })
+            await call.meetings.stop()
+            let first = try #require(call.transcript?.speakers.first { $0.label == 1 })
+            let page = MeetingsModel(center: NotificationCenter())
+            page.store = call.rig.store
+            page.open(try #require(call.transcript?.meeting.id))
+            try #require(page.canRenameOpen)
+            page.rename(.speaker(first.id), to: "Priya", undo: UndoManager())
+            #expect(speakers(call) == ["Priya", "You", "Speaker 2", "Priya"])
+            await call.meetings.stop()
+            call.meetings.endAtQuit()
+            let relaunched = MeetingCoordinator(
+                takes: call.rig.coordinator, settings: call.rig.coordinator.settings)
+            await relaunched.open(call.rig.store)
+            #expect(voices.finishes == 1, "a ready meeting is never sorted again")
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(speakers(call) == ["Priya", "You", "Speaker 2", "Priya"])
+        }
+    }
+
+    // ADR 0016 D17
+    @Test func dictationWhileTheVoicesAreSortedNeverWaits() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            voices.holdFinish()
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { voices.added.count == 3 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { voices.finishWaits })
+            #expect(call.rig.coordinator.recognizerHolder == .nobody)
+            call.rig.key.press(at: 0)
+            #expect(await eventually { call.rig.recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            #expect(await eventually { call.rig.storedTakes() == 1 })
+            #expect(voices.finishWaits, "the take ran while the voices were still being sorted")
+            voices.releaseFinish()
+            await stopping.value
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(try call.rig.store.takes(limit: 1).first?.rawText == "hello there")
+        }
+    }
+
+    // ADR 0001 D74
+    @Test func aPressMidFeedLosesNoPieceAndLeavesTheTakeAlone() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            let recognizer = call.rig.recognizer
+            threeCallLines(call)
+            voices.holdAdds()
+            try await call.start()
+            call.play(through: 4)
+            try #require(
+                await eventually {
+                    voices.adding == 1 && call.rig.coordinator.recognizerHolder == .meeting
+                })
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.hasTakeInFlight })
+            #expect(recognizer.sessionsStarted == 0, "the take waits for the feed to give way")
+            voices.releaseAdds()
+            #expect(await eventually { recognizer.sessionsStarted == 1 })
+            call.play(through: 14.5)
+            call.rig.key.release(at: 1)
+            #expect(await eventually { call.rig.storedTakes() == 1 })
+            #expect(try call.rig.store.takes(limit: 1).first?.rawText == "hello there")
+            #expect(await eventually { voices.added.count == 3 })
+            await call.meetings.stop()
+            #expect(voices.log == ["cancelled", "added", "added", "added"])
+            let calls = call.lines.filter { $0.track == .call }
+            #expect(voices.added.map(\.start) == calls.map(\.start), "the cut-short piece fed once")
+            #expect(recognizer.violations.isEmpty)
+            #expect(speakers(call) == ["Speaker 1", "You", "Speaker 2", "Speaker 1"])
+        }
+    }
+
+    // ADR 0016 D18
+    @Test func withoutSpeakerModelsTheCallLinesStayUnsorted() async throws {
+        try await withSorting(nil) { call in
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { call.lines.count == 4 })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(speakers(call) == ["Them", "You", "Them"])
+        }
+    }
+
+    // ADR 0016 D18
+    @Test(arguments: [(true, false, ["failed"]), (false, true, ["added", "added", "added"])])
+    func aPassThatFailsLeavesTheLinesUnsortedAndTheMeetingReady(
+        addFails: Bool, finishFails: Bool, log: [String]
+    ) async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0], addFails: addFails, finishFails: finishFails)
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { call.lines.count == 4 })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(call.lines.map(\.heard).count == 4, "no line lost")
+            #expect(speakers(call) == ["Them", "You", "Them"])
+            #expect(voices.log == log, "a failed pass is not fed again")
+            #expect(voices.finishes == (addFails ? 0 : 1))
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func quitLeavesTheCallLinesUnsortedAndTheMeetingInterrupted() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 8)
+            #expect(await eventually { voices.added.count == 2 })
+            call.meetings.endAtQuit()
+            #expect(await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
+            #expect(call.meetings.phase == .idle)
+            #expect(call.transcript?.meeting.state == .interrupted)
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(speakers(call).first == "Them")
+            #expect(voices.finishes == 0)
+        }
+    }
+
+    // ADR 0016 D15
+    @Test func voicesAreLabelledInTheOrderTheirLinesBegin() throws {
+        func line(
+            _ id: Int64, _ track: MeetingLineRecord.Track, _ start: Double, _ end: Double
+        )
+            -> MeetingLineRecord
+        {
+            MeetingLineRecord(
+                id: id, track: track, start: start, end: end, heard: "", text: "", words: [])
+        }
+        let lines = [
+            line(1, .call, 0, 2), line(2, .you, 2, 3), line(3, .call, 3, 5), line(4, .call, 6, 7),
+            line(5, .call, 8, 9),
+        ]
+        let sorting = SpeakerSorting(
+            spans: [
+                SpeakerSpan(start: 0, end: 2.5, speaker: 0),
+                SpeakerSpan(start: 2, end: 3, speaker: 1),
+                SpeakerSpan(start: 3, end: 5, speaker: 2),
+                SpeakerSpan(start: 8, end: 9, speaker: 0),
+                SpeakerSpan(start: 10, end: 12, speaker: 3),
+            ],
+            speech: [3.5, 1, 2, 2], centroids: [[], [], [], []])
+        let assigned = SpeakerAssignment(lines, by: sorting)
+        #expect(assigned.speakers.map(\.label) == [1, 2])
+        #expect(Set(assigned.speakers.map(\.id)).count == 2)
+        let label = Dictionary(uniqueKeysWithValues: assigned.speakers.map { ($0.id, $0.label) })
+        #expect(assigned.lines.mapValues { label[$0] } == [1: 1, 3: 2, 5: 1])
+    }
+}

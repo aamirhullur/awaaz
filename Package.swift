@@ -33,7 +33,8 @@ let package = Package(
             dependencies: [
                 "AwaazCore", "AwaazAudio", "AwaazSpeech", "AwaazHotkey", "AwaazInsert",
                 "AwaazContext", "AwaazStore", "AwaazWriting", "AwaazParakeet", "AwaazRemote",
-                "AwaazMeetings", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+                "AwaazMeetings", "AwaazSpeakers",
+                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             resources: [.copy("Resources")],
             swiftSettings: app
