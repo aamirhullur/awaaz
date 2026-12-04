@@ -1,11 +1,12 @@
 import { createServer } from "node:https";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
-const [, , port, key, cert] = process.argv;
+const [, , port, key, cert, log] = process.argv;
 const fixtures = new URL("../fixtures/", import.meta.url);
 const pages = { "/abc-defg-hij": "lobby.html", "/call.html": "call.html", "/left.html": "left.html" };
 
 createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
+  appendFileSync(log, `${request.method} ${request.headers.host}${request.url}\n`);
   const page = pages[new URL(request.url, "https://meet.google.com").pathname];
   if (!page) {
     response.writeHead(404).end();

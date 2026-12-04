@@ -1,7 +1,9 @@
 #!/bin/bash
 # Loads the extension in a throwaway headless Chromium (agent-browser) on the fixtures, served as
-# meet.google.com from this machine, and prints what a stand-in host received.
+# meet.google.com from this machine, and prints what a stand-in host received. No window opens and
+# no request leaves the machine: every other host name fails to resolve.
 # Usage: test/browser/run.sh [--no-host]. EXTENSION=<dir> loads another copy of the extension.
+# CHROMIUM=<binary> picks the browser; by default Playwright's Chrome for Testing, never an installed Chrome.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -9,6 +11,16 @@ extension=${EXTENSION:-$(cd "$here/../../extension" && pwd)}
 id=blcliebjnpmobfcgbkaaoobiebhcjmoa
 port=${PORT:-18443}
 session="meet-extension-$$"
+chromium=${CHROMIUM:-}
+if [ -z "$chromium" ]; then
+  for app in "$HOME"/Library/Caches/ms-playwright/chromium-*/chrome-mac*/"Google Chrome for Testing.app"; do
+    [ -d "$app" ] && chromium="$app/Contents/MacOS/Google Chrome for Testing"
+  done
+fi
+if [ ! -x "$chromium" ]; then
+  echo "No throwaway Chromium: run 'npx playwright install chromium' or set CHROMIUM" >&2
+  exit 1
+fi
 work=$(mktemp -d)
 record="$work/messages.jsonl"
 with_host=1
@@ -21,15 +33,18 @@ cleanup() {
     cat "$record" >&2
   fi
   agent-browser --session "$session" close >/dev/null 2>&1 || true
+  pkill -f -- "--user-data-dir=$work/profile" 2>/dev/null || true
   kill "$server" 2>/dev/null && wait "$server" 2>/dev/null || true
   rm -rf "$work"
+  rm -f "$HOME/.agent-browser/$session.target" "$HOME/.agent-browser/$session.config"
 }
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=meet.google.com" \
   -addext "subjectAltName=DNS:meet.google.com" -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
-node "$here/serve.mjs" "$port" "$work/key.pem" "$work/cert.pem" &
+node "$here/serve.mjs" "$port" "$work/key.pem" "$work/cert.pem" "$work/served.log" &
 server=$!
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 mkdir -p "$work/profile/NativeMessagingHosts"
 if [ "$with_host" = 1 ]; then
@@ -47,6 +62,11 @@ EOF
 fi
 
 ab() { agent-browser --session "$session" "$@"; }
+
+served() {
+  echo "== pages this machine served as meet.google.com"
+  sort "$work/served.log" | uniq -c
+}
 
 quiet_log() {
   echo "== console lines in the browser log (any is a failure)"
@@ -71,11 +91,17 @@ show() {
   ab eval "fetch('/$1').then((r) => r.text()).then((t) => { document.body.innerHTML = new DOMParser().parseFromString(t, 'text/html').body.innerHTML; return '$1 shown'; })"
 }
 
-ab --profile "$work/profile" --extension "$extension" --ignore-https-errors \
-  --args "--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:$port
+ab --executable-path "$chromium" --profile "$work/profile" --extension "$extension" --ignore-https-errors \
+  --args "--headless=new
+--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:$port, MAP * ~NOTFOUND
 --enable-logging
 --v=0" open "https://meet.google.com/abc-defg-hij" >/dev/null
 ab wait --load load >/dev/null
+browser=$(ps -axo pid=,command= | grep -F -- "--user-data-dir=$work/profile" | grep -v -e "--type=" -e grep | head -1)
+case "$browser" in
+  *--headless=new*) echo "== browser runs headless, pid ${browser%% /*}, $(basename "$chromium")" ;;
+  *) echo "FAIL: the browser is not headless" >&2; exit 1 ;;
+esac
 echo "== waiting screen: $(ab get title)"
 sleep 1
 [ -f "$record" ] && { echo "FAIL: the host started before the call" >&2; exit 1; }
@@ -93,6 +119,7 @@ if [ "$with_host" = 0 ]; then
   sleep 2
   echo "== the browser's own note on the missing host"
   grep -E "native messaging host" "$work/profile/chrome_debug.log" | sed -E 's/^.*\] //'
+  served
   quiet_log
   exit 0
 fi
@@ -116,4 +143,5 @@ await_line '"type":"left"' 2
 await_line "host exits" 2
 echo "== what the host received"
 cat "$record"
+served
 quiet_log
