@@ -81,7 +81,7 @@ meet.act("mute");
 await meet.stop();
 ```
 
-`start` takes `scenario` (a path, a scenario object as in the file, or what `loadScenario` returned), `port` (default 0), `clock` (`manual` by default, or `real`) and `tls` (`{ key, cert }`, file paths or PEM text), and refuses any other option; it always listens on 127.0.0.1. Any scenario object `loadScenario` did not return, a copy of one included, is checked as a file's contents would be. `jump` and `advance` take milliseconds or a time string. The result also has `url` (read from the listening socket), `port`, `now()`, `play()`, `pause()`, `reset()` and `scenario`, which is frozen. `scenario.mjs` exports `loadScenario` and `stateAt(scenario, time)` for checking a timeline without a server.
+`start` takes `scenario` (a path, a scenario object as in the file, or what `loadScenario` returned), `port` (default 0), `clock` (`manual` by default, or `real`) `tls` (`{ key, cert }`, file paths or PEM text) and `timeSource` (a function returning a steady count of milliseconds, `performance.now` by default, so a test can decide what a real clock reads), and refuses any other option; it always listens on 127.0.0.1. Any scenario object `loadScenario` did not return, a copy of one included, is checked as a file's contents would be. `jump` and `advance` take milliseconds or a time string. The result also has `url` (read from the listening socket), `port`, `now()`, `play()`, `pause()`, `reset()` and `scenario`, which is frozen. `scenario.mjs` exports `loadScenario` and `stateAt(scenario, time)` for checking a timeline without a server.
 
 ## The page
 
