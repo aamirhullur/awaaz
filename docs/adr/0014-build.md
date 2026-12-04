@@ -629,3 +629,9 @@ Before settlement, a file that has the right size but not the SHA-256 the manife
 Once all staged files pass validation, settlement discards `.part` files absent from the current manifest before moving the model into place. Unified packaging copies the model directories recursively, so a partial download can otherwise ship after its file is copied from a verified seed cache or disappears from the upstream listing.
 
 A partial that has reached the expected size is reused only if it passes validation. Otherwise the download starts at byte zero, since a resume at the end cannot recover bad bytes. If a shorter partial resumes but the completed file fails its checksum, the download retries from byte zero once.
+
+### D104. Fingerprint paths come from the enumerator
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.fingerprint(of:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (theFingerprintIsTheSameHoweverTheFolderIsSpelled)
+
+Each file's path in the fingerprint is the one the directory enumerator gives, relative to the folder, never the folder's path cut off the front of the file's. `standardizedFileURL` keeps a trailing slash on a folder URL built from `Bundle.main.resourceURL` and none on one built from `URL.cachesDirectory`, so the bundle's lines read `vocab.json` and the settled copy's `/vocab.json`: they never matched, and every load cloned the models afresh. A fresh clone is a new file to CoreML, which compiles it again: every launch and every prewarm compiled both engines, 14 to 40 s for the live one and 17 to 71 s for the whole-take one, and each launch left about 35 MB more in the app's compile cache (2026-12-04). With the settled copy kept, only the first load of a new copy compiles; after it, a new process loaded the live engine in 0.4 to 1.1 s and the whole-take one in 0.4 to 0.9 s, both ready 1.9 s after launch.

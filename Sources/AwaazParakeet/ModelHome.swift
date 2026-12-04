@@ -124,20 +124,20 @@ package enum ModelHome {
     }
 
     // ADR 0014 D34
+    // ADR 0014 D104
     static func fingerprint(of directory: URL) throws -> String {
-        let root = directory.standardizedFileURL.path(percentEncoded: false)
         guard
             let files = FileManager.default.enumerator(
-                at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+                atPath: directory.path(percentEncoded: false))
         else { throw CocoaError(.fileReadNoSuchFile) }
         var lines: [String] = []
-        for case let file as URL in files {
-            let values = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values.isRegularFile == true else { continue }
-            let path = file.standardizedFileURL.path(percentEncoded: false)
-            let size = values.fileSize ?? -1
-            lines.append(
-                "\(path.dropFirst(root.count))\t\(size)\t\(try sample(of: file, size: size))")
+        for case let path as String in files {
+            guard files.fileAttributes?[.type] as? FileAttributeType == .typeRegular else {
+                continue
+            }
+            let size = files.fileAttributes?[.size] as? Int ?? -1
+            let sample = try sample(of: directory.appending(path: path), size: size)
+            lines.append("\(path)\t\(size)\t\(sample)")
         }
         return lines.sorted().joined(separator: "\n")
     }

@@ -28,17 +28,32 @@ import Testing
     }
 
     // ADR 0014 D39
-    @Test func aRebuildWithTheSameModelsLeavesTheSettledFilesAlone() throws {
+    @Test(arguments: [false, true])
+    func aRebuildWithTheSameModelsLeavesTheSettledFilesAlone(bundleEndsInSlash: Bool) throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")
-        let first = ModelHome.settle(
-            try bundle(["Encoder.mlmodelc/weights.bin": "weights", "vocab.json": "{}"]), into: home)
+        func bundled() throws -> URL {
+            let folder = try bundle(["Encoder.mlmodelc/weights.bin": "weights", "vocab.json": "{}"])
+            return URL(
+                filePath: folder.path(percentEncoded: false),
+                directoryHint: bundleEndsInSlash ? .isDirectory : .notDirectory)
+        }
+        let first = ModelHome.settle(try bundled(), into: home)
         #expect(first == home)
         let before = try identity(of: home.appending(path: "Encoder.mlmodelc/weights.bin"))
-        let again = ModelHome.settle(
-            try bundle(["Encoder.mlmodelc/weights.bin": "weights", "vocab.json": "{}"]), into: home)
+        let again = ModelHome.settle(try bundled(), into: home)
         #expect(again == home)
         #expect(try identity(of: home.appending(path: "Encoder.mlmodelc/weights.bin")) == before)
+    }
+
+    // ADR 0014 D104
+    @Test func theFingerprintIsTheSameHoweverTheFolderIsSpelled() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = try bundle(["Encoder.mlmodelc/weights.bin": "weights"])
+            .path(percentEncoded: false)
+        #expect(
+            try ModelHome.fingerprint(of: URL(filePath: path, directoryHint: .isDirectory))
+                == ModelHome.fingerprint(of: URL(filePath: path, directoryHint: .notDirectory)))
     }
 
     @Test func changedModelsReplaceTheSettledCopy() throws {
