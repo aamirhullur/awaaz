@@ -131,6 +131,38 @@ test("a time too large to count in milliseconds fails, naming its field", () => 
   assert.equal(parseTime(Number.MAX_SAFE_INTEGER, "t"), Number.MAX_SAFE_INTEGER);
 });
 
+test("a scenario object that is not plain JSON data fails naming where, and nothing in it runs", () => {
+  let ran = 0;
+  const cases = [];
+  const add = (change, message) => {
+    const raw = minimal([{ at: 0, join: "ana" }]);
+    change(raw);
+    cases.push([raw, message]);
+  };
+  add((raw) => Object.defineProperty(raw.meeting, "title", { enumerable: true, get: () => (ran++, "getter title") }), /meeting\.title: .*getter/);
+  add((raw) => Object.defineProperty(raw.meeting, "title", { enumerable: true, get: () => { ran++; throw null; } }), /meeting\.title: .*getter/);
+  add((raw) => Object.defineProperty(raw.meeting, "title", { enumerable: false, value: "Hidden title" }), /meeting\.title: .*hidden/);
+  add((raw) => (raw.page = Object.assign(new Date(0), { peoplePanel: true })), /page: .*plain object/);
+  add((raw) => (raw.page = Object.assign(new Map(), { peoplePanel: true })), /page: .*plain object/);
+  add((raw) => (raw.page = new Proxy({ peoplePanel: true }, { get: () => (ran++, true), ownKeys: () => (ran++, []), getOwnPropertyDescriptor: () => void ran++ })), /page: .*proxy/);
+  add((raw) => {
+    class Listed extends Array {
+      map(callback) {
+        ran++;
+        return Object.freeze(super.map(callback));
+      }
+    }
+    raw.participants = Listed.from(raw.participants);
+  }, /participants: .*plain array/);
+  add((raw) => (raw.participants = Array(1)), /participants\[0\]: .*hole/);
+  add((raw) => (raw.self.name = () => "Sam Example"), /self\.name: .*not JSON data/);
+  add((raw) => (raw.self.name = undefined), /self\.name: .*not JSON data/);
+  add((raw) => (raw.meeting.again = raw.meeting), /meeting\.again: .*refers back/);
+  add((raw) => (raw.page = { [Symbol("hidden")]: true }), /page: .*symbol/);
+  for (const [raw, message] of cases) assert.throws(() => loadScenario(raw), (error) => error instanceof ScenarioError && message.test(error.message), String(message));
+  assert.equal(ran, 0, "nothing in the input ran");
+});
+
 test("a file that is not JSON names the file", () => {
   assert.throws(() => loadScenario(new URL("../scenario.mjs", import.meta.url).pathname), (error) => error instanceof ScenarioError && /scenario\.mjs: /.test(error.message));
 });
