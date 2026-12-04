@@ -1,0 +1,523 @@
+import AVFAudio
+import AwaazAudio
+import AwaazCore
+import AwaazMeetings
+import AwaazSpeech
+import AwaazStore
+import Foundation
+import Observation
+import os
+
+// ADR 0017 D9
+@Observable
+final class MeetingCoordinator {
+    struct Recording: Equatable {
+        let id: UUID
+        let appBundleID: String
+        let appName: String
+        let startedAt: Date
+    }
+
+    enum Phase: Equatable {
+        case idle
+        case starting(appName: String)
+        case recording(Recording)
+        case stopping(Recording)
+    }
+
+    // ADR 0013 D80
+    struct Parts {
+        var callTrack: (String) -> any TrackCapturing = { CallTap(app: $0) }
+        var youTrack: ([String]) -> any TrackCapturing = { TrackMicrophone(priority: $0) }
+        var inputUse: any InputUseWatching = InputUse()
+        var route: () -> OutputRoute = { OtherAudioMuter.route() }
+        var clock: any Clock<Duration> = ContinuousClock()
+        var hostTime: @Sendable (ContinuousClock.Instant) -> UInt64 = { instant in
+            let now = mach_absolute_time()
+            let ago = AVAudioTime.hostTime(
+                forSeconds: max((ContinuousClock.now - instant).seconds, 0))
+            return now > ago ? now - ago : 0
+        }
+    }
+
+    nonisolated enum Mark: Sendable {
+        case skip(UInt64)
+        case keep(UInt64)
+    }
+
+    nonisolated struct Cut: Sendable {
+        let pieces: [PieceQueue.Piece]
+        let settled: Double
+    }
+
+    private struct Live {
+        let id: UUID
+        let anchor: UInt64
+        let locale: Locale
+        let call: any TrackCapturing
+        let you: any TrackCapturing
+        let marks: AsyncStream<Mark>.Continuation
+        let wakes: AsyncStream<Void>.Continuation
+        var queue = PieceQueue()
+        var merger = LineMerger()
+        var callSettled = -Double.infinity
+        var tracksOpen = 2
+        var dictations = 0
+        var ending = false
+        var cutting: [Task<Void, Never>] = []
+        var watch: Task<Void, Never>?
+        var hearing: Task<Void, Never>?
+        var grace: Task<Void, Never>?
+    }
+
+    // ADR 0017 D10
+    static let endGrace: Duration = .seconds(15)
+    // ADR 0017 D11
+    nonisolated static let progressStep = 1.0
+
+    private(set) var phase = Phase.idle
+    private(set) var failure: String?
+    private(set) var linesStored = 0
+    var settings: Settings
+    // ADR 0017 D12
+    private(set) var store: TakeStore?
+    @ObservationIgnored var ended: ((UUID) -> Void)?
+
+    @ObservationIgnored private let takes: TakeCoordinator
+    @ObservationIgnored private let callTrack: (String) -> any TrackCapturing
+    @ObservationIgnored private let youTrack: ([String]) -> any TrackCapturing
+    @ObservationIgnored private let inputUse: any InputUseWatching
+    @ObservationIgnored private let route: () -> OutputRoute
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
+    @ObservationIgnored private var live: Live?
+    @ObservationIgnored private let logger = Logger.app
+
+    init(takes: TakeCoordinator, settings: Settings, parts: Parts = Parts()) {
+        self.takes = takes
+        self.settings = settings
+        callTrack = parts.callTrack
+        youTrack = parts.youTrack
+        inputUse = parts.inputUse
+        route = parts.route
+        clock = parts.clock
+        hostTime = parts.hostTime
+    }
+
+    var recording: Recording? {
+        switch phase {
+        case .recording(let recording), .stopping(let recording): recording
+        case .idle, .starting: nil
+        }
+    }
+
+    // ADR 0007 D107
+    func open(_ store: TakeStore) async {
+        do {
+            let marked = try await Self.interruptUnfinished(in: store)
+            if marked > 0 {
+                logger.notice(
+                    "\(marked, privacy: .public) meetings the app stopped in are interrupted")
+            }
+        } catch {
+            logger.error("unfinished meetings not marked interrupted: \(error)")
+        }
+        self.store = store
+    }
+
+    @discardableResult
+    func start(app bundleID: String, name: String) async -> Bool {
+        guard case .idle = phase, let store else { return false }
+        phase = .starting(appName: name)
+        failure = nil
+        let call = callTrack(bundleID)
+        let you = youTrack(settings.microphonePriority)
+        let anchor = hostTime(.now)
+        let startedAt = AppClock.now
+        let audio: (call: AsyncStream<CapturedBuffer>, you: AsyncStream<CapturedBuffer>)
+        do {
+            let callAudio = try await call.start()
+            do {
+                audio = (callAudio, try await you.start())
+            } catch {
+                await call.stop()
+                throw error
+            }
+        } catch {
+            return fail("the tracks did not start: \(error)", message: "Could not record the call.")
+        }
+        let locale = settings.locale ?? .current
+        let meeting = MeetingRecord(
+            startedAt: startedAt, appBundleID: bundleID, appName: name,
+            locale: locale.identifier)
+        do {
+            try await Self.create(meeting, in: store)
+        } catch {
+            await call.stop()
+            await you.stop()
+            return fail("the meeting was not stored: \(error)", message: "Could not save the call.")
+        }
+        let (marks, marking) = AsyncStream<Mark>.makeStream()
+        let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        var live = Live(
+            id: meeting.id, anchor: anchor, locale: locale, call: call, you: you, marks: marking,
+            wakes: waking)
+        let (none, noMarks) = AsyncStream<Mark>.makeStream()
+        noMarks.finish()
+        live.cutting = [
+            startCutting(audio.call, track: .call, marks: none, anchor: anchor),
+            startCutting(audio.you, track: .you, marks: marks, anchor: anchor),
+        ]
+        live.watch = watch(callApp: bundleID)
+        live.hearing = Task { [weak self] in await self?.hearPieces(wakes) }
+        self.live = live
+        takes.dictating = { [weak self] in self?.dictation($0) }
+        phase = .recording(
+            Recording(id: meeting.id, appBundleID: bundleID, appName: name, startedAt: startedAt))
+        logger.notice("meeting \(meeting.id, privacy: .public) recording")
+        return true
+    }
+
+    // ADR 0017 D13
+    func stop() async {
+        guard case .recording(let recording) = phase, let live else { return }
+        phase = .stopping(recording)
+        live.grace?.cancel()
+        live.watch?.cancel()
+        self.live?.ending = true
+        async let call: Void = live.call.stop()
+        async let you: Void = live.you.stop()
+        _ = await (call, you)
+        live.wakes.yield()
+        await live.hearing?.value
+        for task in live.cutting {
+            await task.value
+        }
+        live.marks.finish()
+        takes.dictating = nil
+        let dropped = self.live?.queue.removeAll().count ?? 0
+        self.live = nil
+        if dropped > 0 {
+            logger.error(
+                "meeting \(recording.id, privacy: .public) ended with \(dropped) pieces unheard")
+        }
+        if let store {
+            do {
+                try await Self.end(recording.id, at: AppClock.now, in: store)
+            } catch {
+                logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
+            }
+        }
+        phase = .idle
+        logger.notice("meeting \(recording.id, privacy: .public) ended")
+        ended?(recording.id)
+    }
+
+    // ADR 0017 D14
+    func endAtQuit() {
+        guard let recording, var live else { return }
+        for task in live.cutting + [live.watch, live.hearing, live.grace].compactMap({ $0 }) {
+            task.cancel()
+        }
+        let held = live.merger.finish()
+        let unheard = live.queue.seconds
+        self.live = nil
+        takes.dictating = nil
+        phase = .idle
+        Task { [call = live.call, you = live.you] in
+            await call.stop()
+            await you.stop()
+        }
+        guard let store else { return }
+        do {
+            try Self.append(held, to: recording.id, in: store)
+            try store.endMeeting(id: recording.id, at: AppClock.now, state: .ready)
+            logger.notice(
+                "meeting \(recording.id, privacy: .public) ended at quit, \(unheard, format: .fixed(precision: 1), privacy: .public) s unheard"
+            )
+        } catch {
+            logger.error("meeting \(recording.id, privacy: .public) not ended at quit: \(error)")
+        }
+    }
+
+    private func fail(_ reason: String, message: String) -> Bool {
+        logger.error("meeting not started: \(reason)")
+        failure = message
+        phase = .idle
+        return false
+    }
+
+    // ADR 0017 D15
+    private func dictation(_ edge: TakeCoordinator.Dictation) {
+        guard let live else { return }
+        switch edge {
+        case .began(let pressed):
+            self.live?.dictations = live.dictations + 1
+            if live.dictations == 0 { live.marks.yield(.skip(hostTime(pressed))) }
+        case .ended(let stopped):
+            guard live.dictations > 0 else { return }
+            let open = live.dictations - 1
+            self.live?.dictations = open
+            if open == 0 { live.marks.yield(.keep(hostTime(stopped))) }
+        }
+    }
+
+    private func startCutting(
+        _ audio: AsyncStream<CapturedBuffer>, track: Track, marks: AsyncStream<Mark>, anchor: UInt64
+    ) -> Task<Void, Never> {
+        Task { [weak self] in
+            let (cuts, sink) = AsyncStream<Cut>.makeStream()
+            async let cutting: Void = Self.cut(
+                audio, marks: marks, track: track, anchor: anchor, into: sink)
+            for await cut in cuts {
+                self?.received(cut, from: track)
+            }
+            await cutting
+            self?.trackEnded(track)
+        }
+    }
+
+    private func received(_ cut: Cut, from track: Track) {
+        guard live != nil else { return }
+        if track == .call { live?.callSettled = cut.settled }
+        var dropped = 0.0
+        for piece in cut.pieces {
+            dropped += live?.queue.add(piece).reduce(0) { $0 + $1.duration } ?? 0
+        }
+        if dropped > 0 {
+            logger.error(
+                "meeting queue over \(PieceQueue.limit, privacy: .public) s, dropped \(dropped, format: .fixed(precision: 1), privacy: .public) s unheard"
+            )
+        }
+        live?.wakes.yield()
+    }
+
+    private func trackEnded(_ track: Track) {
+        guard let live else { return }
+        let open = live.tracksOpen - 1
+        self.live?.tracksOpen = open
+        if track == .call { self.live?.callSettled = .infinity }
+        live.wakes.yield()
+        guard !live.ending else { return }
+        logger.error(
+            "meeting \(live.id, privacy: .public) \(track.rawValue, privacy: .public) track ended early"
+        )
+        if open == 0 {
+            Task { await stop() }
+        }
+    }
+
+    private func watch(callApp bundleID: String) -> Task<Void, Never> {
+        let changes = inputUse.changes()
+        return Task { [weak self] in
+            for await apps in changes {
+                self?.callApp(isUsingMicrophone: apps.contains(bundleID))
+            }
+        }
+    }
+
+    // ADR 0017 D10
+    private func callApp(isUsingMicrophone using: Bool) {
+        guard case .recording(let recording) = phase, let live else { return }
+        if using {
+            guard let grace = live.grace else { return }
+            grace.cancel()
+            self.live?.grace = nil
+            logger.notice(
+                "meeting \(recording.id, privacy: .public) call app uses the microphone again")
+            return
+        }
+        guard live.grace == nil else { return }
+        logger.notice("meeting \(recording.id, privacy: .public) call app left the microphone")
+        self.live?.grace = Task { [weak self, clock] in
+            try? await clock.sleep(for: Self.endGrace)
+            guard !Task.isCancelled, let self else { return }
+            self.live?.grace = nil
+            logger.notice(
+                "meeting \(recording.id, privacy: .public) ends: the call app left the microphone")
+            await stop()
+        }
+    }
+
+    // ADR 0017 D16
+    private func hearPieces(_ wakes: AsyncStream<Void>) async {
+        var wakes = wakes.makeAsyncIterator()
+        var engineWaits = false
+        while let id = live?.id {
+            await store(settled(), in: id)
+            if !engineWaits, let piece = live?.queue.next() {
+                let outcome = await takes.hear(piece: piece.samples)
+                guard live?.id == id else { return }
+                switch outcome {
+                case .heard(let heard):
+                    await store(line(from: heard, of: piece), in: id)
+                case .busy, .preempted:
+                    live?.queue.putBack(piece)
+                    await recognizerFree()
+                case .preparing:
+                    live?.queue.putBack(piece)
+                    engineWaits = true
+                case .failed(let reason):
+                    logger.error("meeting \(id, privacy: .public) piece not heard: \(reason)")
+                }
+                continue
+            }
+            if live?.ending == true, live?.tracksOpen == 0 {
+                await store(live?.merger.finish() ?? [], in: id)
+                return
+            }
+            guard await wakes.next() != nil else { return }
+            engineWaits = false
+        }
+    }
+
+    private func recognizerFree() async {
+        let takes = takes
+        for await holder in Observations({ takes.recognizerHolder }) where holder == .nobody {
+            return
+        }
+    }
+
+    private func settled() -> [HeardLine] {
+        guard let live else { return [] }
+        let through = min(live.queue.oldestStart(of: .call) ?? .infinity, live.callSettled)
+        return self.live?.merger.callHeard(through: through) ?? []
+    }
+
+    private func line(from heard: HeardPiece, of piece: PieceQueue.Piece) -> [HeardLine] {
+        guard let live, !heard.words.isEmpty else { return [] }
+        let shaped = takes.shapedLine(heard.text, locale: live.locale)
+        guard !shaped.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return []
+        }
+        let line = HeardLine(
+            track: piece.track, start: piece.start, end: piece.end,
+            words: heard.words.map {
+                HeardLine.Word(
+                    text: $0.text, start: piece.start + $0.start, end: piece.start + $0.end)
+            },
+            text: shaped.text, level: piece.level)
+        let onSpeakers = piece.track == .you && route() == .speakers
+        return self.live?.merger.add(line, onSpeakers: onSpeakers) ?? []
+    }
+
+    private func store(_ lines: [HeardLine], in meeting: UUID) async {
+        guard let store, !lines.isEmpty else { return }
+        do {
+            try await Self.appendOff(lines, to: meeting, in: store)
+            linesStored += lines.count
+        } catch {
+            logger.error("meeting \(meeting, privacy: .public) lines not stored: \(error)")
+        }
+    }
+}
+
+extension MeetingCoordinator {
+    // ADR 0017 D17
+    @concurrent
+    nonisolated static func cut(
+        _ audio: AsyncStream<CapturedBuffer>, marks: AsyncStream<Mark>, track: Track,
+        anchor: UInt64, into sink: AsyncStream<Cut>.Continuation
+    ) async {
+        enum Event: Sendable {
+            case audio(CapturedBuffer)
+            case mark(Mark)
+            case ended
+        }
+        let (events, input) = AsyncStream<Event>.makeStream()
+        await withDiscardingTaskGroup { group in
+            group.addTask {
+                for await buffer in audio {
+                    input.yield(.audio(buffer))
+                }
+                input.yield(.ended)
+            }
+            group.addTask {
+                for await mark in marks {
+                    input.yield(.mark(mark))
+                }
+            }
+            var cutter = PauseCutter()
+            var told = -Double.infinity
+            for await event in events {
+                switch event {
+                case .audio(let buffer):
+                    let pieces = cutter.add(buffer).map { piece($0, of: track, since: anchor) }
+                    let settled = cutter.settled.map { seconds($0, since: anchor) } ?? told
+                    if !pieces.isEmpty || settled - told >= progressStep {
+                        sink.yield(Cut(pieces: pieces, settled: settled))
+                        told = settled
+                    }
+                case .mark(.skip(let time)):
+                    cutter.skip(from: time)
+                case .mark(.keep(let time)):
+                    cutter.keep(from: time)
+                case .ended:
+                    let pieces = cutter.finish().map { piece($0, of: track, since: anchor) }
+                    sink.yield(Cut(pieces: pieces, settled: .infinity))
+                    input.finish()
+                }
+            }
+            group.cancelAll()
+        }
+        sink.finish()
+    }
+
+    nonisolated static func piece(
+        _ cut: PauseCutter.Piece, of track: Track, since anchor: UInt64
+    ) -> PieceQueue.Piece {
+        PieceQueue.Piece(
+            track: track, start: seconds(cut.start, since: anchor), samples: cut.samples,
+            duration: Double(cut.samples.count) / PauseCutter.sampleRate, level: cut.level.rms)
+    }
+
+    nonisolated static func seconds(_ hostTime: UInt64, since anchor: UInt64) -> Double {
+        AVAudioTime.seconds(forHostTime: hostTime) - AVAudioTime.seconds(forHostTime: anchor)
+    }
+
+    @concurrent
+    private nonisolated static func create(
+        _ meeting: MeetingRecord, in store: TakeStore
+    )
+        async throws
+    {
+        try store.createMeeting(meeting)
+    }
+
+    @concurrent
+    private nonisolated static func appendOff(
+        _ lines: [HeardLine], to meeting: UUID, in store: TakeStore
+    ) async throws {
+        try append(lines, to: meeting, in: store)
+    }
+
+    private nonisolated static func append(
+        _ lines: [HeardLine], to meeting: UUID, in store: TakeStore
+    ) throws {
+        for line in lines {
+            let track: MeetingLineRecord.Track =
+                switch line.track {
+                case .you: .you
+                case .call: .call
+                }
+            try store.appendLine(
+                to: meeting, track: track, start: line.start, end: line.end, heard: line.heard,
+                text: line.text,
+                words: line.words.map { MeetingWord(text: $0.text, start: $0.start, end: $0.end) })
+        }
+    }
+
+    @concurrent
+    private nonisolated static func end(
+        _ meeting: UUID, at date: Date, in store: TakeStore
+    )
+        async throws
+    {
+        try store.endMeeting(id: meeting, at: date, state: .ready)
+    }
+
+    @concurrent
+    private nonisolated static func interruptUnfinished(in store: TakeStore) async throws -> Int {
+        try store.interruptUnfinishedMeetings()
+    }
+}

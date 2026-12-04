@@ -1914,3 +1914,14 @@ Where: `Tests/AwaazTests/FileFeedTests.swift` (FileFeedTests)
 
 The real `FileFeed` feeds a minute of tone to the real `UnifiedRecognizer`, whose encoder stand-in counts the windows it is asked for and holds the first. The test cancels once the whole file is fed (the whole-take pass has begun, which comes after the last buffer) and the recognizer has seen the cancel, then lets the encoder go, and expects the request to end cancelled after at most 2 windows and the recognizer to start again. The remote tests' stand-in recognizer ended at once, so they proved the order of the hand-over and never its time; on the old code this one counts 106 windows.
 
+### D321. The stand-in recognizer hears pieces by their loudness
+
+Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer)
+
+A meeting test needs each piece heard as known words. The stand-in maps a piece to text by its peak, rounded to hundredths, so a test says which words a stretch of tone stands for by its loudness. It can hold pieces in the engine until released, as a real engine run cannot be cut short, and it records an engine log and a violation when a take starts while a piece is in the engine or a piece arrives while a take's session is open, so an overlap of a piece with a take or its whole-take pass fails the test.
+
+### D322. A fake call plays both tracks in time order on a fake host clock
+
+Where: `Tests/AwaazTests/MeetingCoordinatorTests.swift` (HostNow, Voice, FakeCall)
+
+The meeting coordinator turns a press into host time to skip the You track, and the cutters place pieces by host time. The fake call stamps each 20 ms buffer of both tracks on a fake host clock, delivers them in time order, and moves the clock with them, so a press made after playing to 4 s is at 4 s of the call, without waiting in real time. The coordinator asks for the host time of an instant, and the fake answers with the call time now: the test plays no more of the call until a press or a release has been handled, so that is the time it was made. When the coordinator took host time now and subtracted the real time since the press, a press handled late under a loaded `script/verify.py` run landed early on this clock, which stands still, and the dictation test failed.

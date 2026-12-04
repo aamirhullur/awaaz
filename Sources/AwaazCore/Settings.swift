@@ -68,6 +68,9 @@ public struct Settings: Sendable, Equatable, Codable {
     public var launchAtLogin: Bool
     /// How long a take and its audio stay in history before the app deletes them.
     public var keepTakes: TakeRetention
+    // ADR 0007 D109
+    /// How long a meeting's transcript stays before the app deletes it.
+    public var keepMeetings: TakeRetention
     /// Whether each take's audio is kept in history alongside its text.
     public var saveAudio: Bool
     /// Whether Awaaz watches the text it pastes and learns from the person's fixes to it. Off, nothing reads a field after a paste.
@@ -102,6 +105,7 @@ public struct Settings: Sendable, Equatable, Codable {
         previewPosition: [String: PreviewPosition] = [:],
         launchAtLogin: Bool = false,
         keepTakes: TakeRetention = .forever,
+        keepMeetings: TakeRetention = .forever,
         saveAudio: Bool = true,
         learnFromFixes: Bool = true,
         landsWherePointed: Bool = true,
@@ -122,6 +126,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.previewPosition = previewPosition
         self.launchAtLogin = launchAtLogin
         self.keepTakes = keepTakes
+        self.keepMeetings = keepMeetings
         self.saveAudio = saveAudio
         self.learnFromFixes = learnFromFixes
         self.landsWherePointed = landsWherePointed
@@ -171,6 +176,9 @@ public struct Settings: Sendable, Equatable, Codable {
         keepTakes =
             try container.decodeIfPresent(TakeRetention.self, forKey: .keepTakes)
             ?? legacyRetention ?? defaults.keepTakes
+        keepMeetings =
+            (try? container.decodeIfPresent(TakeRetention.self, forKey: .keepMeetings))
+            ?? defaults.keepMeetings
         saveAudio =
             try container.decodeIfPresent(Bool.self, forKey: .saveAudio) ?? defaults.saveAudio
         learnFromFixes =

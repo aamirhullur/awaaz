@@ -1,0 +1,109 @@
+# ADR 0017: Meetings
+
+Status: accepted.
+
+Context: Recording a call as text: the `AwaazMeetings` library (the piece queue and the line merger) and the app's `MeetingCoordinator`, which runs a meeting from its two tracks to stored lines. The tracks and the pause cutter are in ADR 0003 D193 to D206, hearing a piece in ADR 0002 D181 to D184, sharing the recognizer with takes in ADR 0001 D66 and D71 to D73, and the stored meeting in ADR 0007 D102 to D109. No meeting audio is ever stored: pieces live in memory until they are heard. Each decision below carries a pointer, `ADR 0017 Dn`, beside the code it governs.
+
+## Decisions
+
+### D1. One queue holds both tracks' pieces in start order
+
+Where: `Sources/AwaazMeetings/PieceQueue.swift` (PieceQueue)
+
+There is one recognizer and dictation comes first, so pieces from the call and from the microphone wait in one queue and are heard oldest start first, whichever track they came from. Hearing them in the order they were said keeps the transcript filling in from the top, and lets the merger settle a You line as soon as every call piece that could be its source has been heard.
+
+### D2. Past five minutes of audio the oldest pieces are dropped
+
+Where: `Sources/AwaazMeetings/PieceQueue.swift` (PieceQueue.limit)
+
+The queue holds at most 300 s of audio, about 19 MB of 16 kHz floats. It only grows when the recognizer falls behind: a long dictation, a long remote request, or the English engine still loading. Past the limit the oldest pieces are dropped unheard and the coordinator logs the seconds lost, rather than holding a call's audio in memory without bound. Dropping the oldest keeps the newest, which the person is most likely to want while the call goes on.
+
+### D3. A piece a press took back is heard next
+
+Where: `Sources/AwaazMeetings/PieceQueue.swift` (PieceQueue.putBack(_:))
+
+A press cancels the piece in the engine (ADR 0001 D72). That piece goes back to the front of the queue, not to its start place, so it is heard first once the take is done and no line is lost or put out of order.
+
+### D4. A You line that is the call's echo is dropped, on speakers only
+
+Where: `Sources/AwaazMeetings/LineMerger.swift` (LineMerger), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.line(from:of:))
+
+On the Mac's speakers the microphone hears the call too, so the You track would repeat what the other side said. A You line heard while the output plays to speakers (ADR 0003 D105) is held until every call line that could be its source is known, then dropped when it is echo (D5). On headphones nothing is held or dropped: a person can say the same words as the call, and only the speakers make an echo. The route is read when the line is heard, so a switch mid-call takes effect from the next line.
+
+### D5. Echo is most of the words, said in the same span, more quietly
+
+Where: `Sources/AwaazMeetings/LineMerger.swift` (LineMerger.echoOverlap, LineMerger.isEcho(_:of:)), `Tests/AwaazMeetingsTests/LineMergerTests.swift` (LineMergerTests.echoFixtures)
+
+A You line is echo when at least 60% of its words (lowercased, matched once each) are words a call line said within D6's slack of it, and its level is below the loudest of those call lines. The fixtures set the share: an exact echo, one misheard in two of eleven words, one cut at a piece edge and one emitted late are dropped; a reply that repeats four of six call words but louder, a person talking over the call at 5 of 12 words, the same words 30 s later and anything on headphones are kept. A reverberant room that turns half the words to others (7 of 13) is kept and stays a known limit: lowering the share to catch it would drop real replies that quote the call. The level test keeps a person who repeats the call's words louder than its echo would be.
+
+### D6. One second of slack between the tracks
+
+Where: `Sources/AwaazMeetings/LineMerger.swift` (LineMerger.slack)
+
+The two tracks are cut apart, so the same words land in pieces that start and end at different times, and the engine's word times are emission times that run late (ADR 0002 D182). Call words up to 1 s before or after a You line count toward its share, and a held You line waits until the call has been heard 1 s past its end.
+
+### D7. The merger keeps two minutes of call lines
+
+Where: `Sources/AwaazMeetings/LineMerger.swift` (LineMerger.kept)
+
+Only call lines near a You line can make it echo, so call lines that ended more than 120 s before the newest are let go, which keeps an hour-long call's merger small. Two minutes covers the queue falling well behind on the You side without losing a source.
+
+### D8. A line is shaped like a take, without snippets
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shapedLine(_:locale:))
+
+A line goes through `Shaper.shapedLine` with the person's dictionary and replacements, the ones dictation uses, so names come out the same in both. Snippets are left out: a trigger said on a call is a word, not a request to paste text. The dictionary applies only where it does for takes (English).
+
+### D9. One meeting at a time, and nothing runs between them
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.nothingRunsBeforeOrAfterAMeeting)
+
+A meeting is started for one call app and runs both tracks, the mic-use watch, the hearing loop and the cutters only while it records. When none records, no track is open, nothing watches the call app and no sleep or task is pending, so the app stays idle between calls (ADR 0012 D62). All of a meeting's live state is one value, set at start and cleared at stop, so no part can outlive it.
+
+### D10. The meeting ends 15 s after the call app leaves the microphone
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.endGrace, MeetingCoordinator.callApp(isUsingMicrophone:))
+
+When the call app stops using the microphone, one cancellable sleep on the coordinator's clock starts; if the app takes the microphone back first, the sleep is cancelled and the meeting goes on. Fifteen seconds covers a call app that drops the microphone to switch devices or rejoin. It is never a timer or a loop, so a meeting that is not ending schedules nothing.
+
+### D11. A cutter reports progress at least every second of audio
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.progressStep)
+
+A held You line (D4) settles when the call track has been cut past it. The call cutter reports how far it has settled with its pieces, and also on its own once it has moved a second since the last report, so a silent call side still lets You lines through. The report rides on the audio as it arrives, so it costs no timer.
+
+### D12. The store is held only once unfinished meetings are marked
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.store)
+
+Marking meetings interrupted at launch (ADR 0007 D107) cannot tell a meeting recording now from one a crash left, so the coordinator takes the store only after the marking is done, and a meeting cannot start before it.
+
+### D13. Stop drains the tracks before the meeting ends
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.stop())
+
+Stop ends both tracks first, so each cutter gives its last open piece, then waits for every piece queued to be heard and stored and the merger to settle its held lines, and only then marks the meeting ready. A press during the drain still wins the recognizer; the drain waits for it.
+
+### D14. Quit ends the meeting at once and keeps what was heard
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.endAtQuit())
+
+The app has no time to hear the queue at quit, so the coordinator cancels the meeting's tasks, writes the lines the merger still holds and marks the meeting ready, synchronously, and logs the seconds left unheard. A quit therefore never leaves a meeting looking like a crash (ADR 0007 D107).
+
+### D15. The You track skips the span a dictation key is held
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.dictation(_:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.dictationMidCallNeverReachesTheTranscript)
+
+What a person dictates mid-call is for the app they are typing into, not the transcript. When a take begins, the You cutter skips from the press, turned into host time, until the take's capture stops (ADR 0003 D197). Takes that overlap are counted, so the skip ends with the last. The take still pastes as usual.
+
+### D16. Pieces wait for a free recognizer by watching who holds it
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.hearPieces(_:), MeetingCoordinator.recognizerFree())
+
+A piece refused as busy, or taken back by a press, goes back to the front (D3), and the loop then waits on `Observations` of the take coordinator's recognizer holder until it is nobody, never by polling. While the English engine is still loading, pieces stay queued and are tried again when the next piece or the end arrives, so a slow model load costs no busy loop.
+
+### D17. Each track is cut off the main actor
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.cut(_:marks:track:anchor:into:))
+
+Each track's buffers arrive 50 times a second, so each is cut by its own `PauseCutter` in a concurrent task, which merges the audio with the skip and keep marks so both reach the cutter in one order. Only whole pieces and progress reports reach the main actor.

@@ -141,6 +141,13 @@ public struct PauseCutter: Sendable {
         skips[index].end = max(end, skips[index].start)
     }
 
+    // ADR 0003 D206
+    /// The earliest start of a piece still to come, or the end of the last accepted buffer when none is pending; nil before any audio.
+    public var settled: UInt64? {
+        ready.first?.start ?? spans.first?.time(of: trimmed)
+            ?? previousBuffer.map { $0.start + Self.ticks($0.frames) }
+    }
+
     /// Ends the track and returns what is still open, as a piece when it holds a voice.
     public mutating func finish() -> [Piece] {
         close()

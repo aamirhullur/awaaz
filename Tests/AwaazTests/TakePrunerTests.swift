@@ -70,6 +70,54 @@ import Testing
         }
     }
 
+    // ADR 0007 D109
+    @Test func meetingsPastTheirKeepingGoAndOneStillRecordingStays() async throws {
+        try await withPruner { pruner, store, _ in
+            let ended = try [40.0, 10, 2].map { days in
+                let meeting = MeetingRecord(
+                    startedAt: Self.now.addingTimeInterval(-days * 86_400), locale: "en_US")
+                try store.createMeeting(meeting)
+                try store.endMeeting(
+                    id: meeting.id, at: meeting.startedAt.addingTimeInterval(600), state: .ready)
+                return meeting
+            }
+            let recording = MeetingRecord(
+                startedAt: Self.now.addingTimeInterval(-40 * 86_400), locale: "en_US")
+            try store.createMeeting(recording)
+            pruner.prune()
+            await pruner.pruning?.value
+            #expect(try store.meetings(limit: 10).count == 4)
+            pruner.meetingRetention = .sevenDays
+            pruner.prune()
+            await pruner.pruning?.value
+            let left = try store.meetings(limit: 10).map(\.meeting.id)
+            #expect(Set(left) == [ended[2].id, recording.id])
+            #expect(ids(in: store).count == 4)
+        }
+    }
+
+    @Test func expiringTheLastMeetingRefreshesPrivacyActions() async throws {
+        try await withPruner { pruner, store, _ in
+            try store.deleteAllTakes()
+            let meeting = MeetingRecord(
+                startedAt: Self.now.addingTimeInterval(-10 * 86_400), locale: "en_US")
+            try store.createMeeting(meeting)
+            try store.endMeeting(
+                id: meeting.id, at: meeting.startedAt.addingTimeInterval(600), state: .ready)
+            let history = HistoryModel(profiles: ProfilesModel())
+            history.store = store
+            pruner.pruned = { history.reload() }
+            try #require(history.hasStoredHistory)
+
+            pruner.meetingRetention = .sevenDays
+            pruner.prune()
+            await pruner.pruning?.value
+
+            #expect(try store.meetings(limit: 1).isEmpty)
+            #expect(!history.hasStoredHistory)
+        }
+    }
+
     @Test func expiringTheLastPendingFixRefreshesPrivacyActions() async throws {
         try await withPruner { pruner, store, _ in
             try store.deleteAllTakes()

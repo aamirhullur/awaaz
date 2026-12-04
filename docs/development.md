@@ -4,10 +4,10 @@
 
 | Target | Holds |
 |---|---|
-| `Awaaz` | the app: menu bar, the window and its pages, the preview pill, the take pipeline (`TakeCoordinator`) |
+| `Awaaz` | the app: menu bar, the window and its pages, the preview pill, the take pipeline (`TakeCoordinator`), recording a call as text (`MeetingCoordinator`) |
 | `AwaazCore` | the take state machine, settings, app profiles, landing rules |
 | `AwaazAudio` | microphone capture, devices, format conversion, levels, muting other audio, call tracks (the call app's tap and the person's microphone), pause cutting, which apps use a microphone |
-| `AwaazSpeech` | the `SpeechRecognizing` protocol and Apple's recognizer |
+| `AwaazSpeech` | the `SpeechRecognizing` and `PieceHearing` protocols and Apple's recognizer |
 | `AwaazParakeet` | Parakeet Unified on CoreML, the English engine |
 | `AwaazSpeakers` | sorting a call's voices as the call goes on, keeping no audio, and matching a voice to saved voiceprints, on its own copy of FluidAudio's diarizer ([ADR 0016](adr/0016-speakers.md)) |
 | `AwaazHotkey` | the global hotkey and its event tap |
@@ -15,6 +15,7 @@
 | `AwaazContext` | the app in front, its window, the selection and field text |
 | `AwaazStore` | the encrypted history: SQLCipher, sealed audio, the key, export |
 | `AwaazWriting` | the shaper (spoken commands, replacements, snippets), the dictionary matcher, learning from fixes |
+| `AwaazMeetings` | a call's pieces waiting to be heard, in start order, and the line merger that orders both tracks' lines and drops the call's echo on speakers |
 | `AwaazRemote` | the outside API: JSON lines over a Unix domain socket in the data folder, with the audio file passed as an open descriptor; its server and client ([remote.md](remote.md)) |
 | `AwaazCommand` | the `awaaz` command in `Contents/Helpers`, which opens the file and speaks to the running app through `AwaazRemote` |
 | `AwaazRelaunch` | the helper that reopens the app after a crash and says so |

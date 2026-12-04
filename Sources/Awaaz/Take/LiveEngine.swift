@@ -4,16 +4,16 @@ import AwaazSpeech
 import Foundation
 
 // ADR 0002 D10
-actor RoutedRecognizer: SpeechRecognizing {
+actor RoutedRecognizer: SpeechRecognizing, PieceHearing {
     private let apple: any SpeechRecognizing
-    private var unified: (any SpeechRecognizing)?
+    private var unified: (any SpeechRecognizing & PieceHearing)?
     private var active: (any SpeechRecognizing)?
     private var finished: (any SpeechRecognizing)?
     // ADR 0002 D11
     private var finishing: (turn: Int, engine: any SpeechRecognizing)?
     private var finishes = 0
 
-    init(apple: any SpeechRecognizing, unified: (any SpeechRecognizing)?) {
+    init(apple: any SpeechRecognizing, unified: (any SpeechRecognizing & PieceHearing)?) {
         self.apple = apple
         self.unified = unified
     }
@@ -24,7 +24,7 @@ actor RoutedRecognizer: SpeechRecognizing {
     }
 
     // ADR 0002 D13
-    func use(_ unified: any SpeechRecognizing) {
+    func use(_ unified: any SpeechRecognizing & PieceHearing) {
         self.unified = unified
     }
 
@@ -63,6 +63,12 @@ actor RoutedRecognizer: SpeechRecognizing {
             if finishing?.turn == turn { finishing = nil }
         }
         return try await active.finish()
+    }
+
+    // ADR 0002 D184
+    func hear(piece samples: [Float]) async throws -> HeardPiece {
+        guard let unified else { throw RecognitionError.modelsPreparing }
+        return try await unified.hear(piece: samples)
     }
 
     var lastFinishUsedFallback: Bool {

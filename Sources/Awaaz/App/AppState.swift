@@ -16,7 +16,9 @@ final class AppState {
             guard settings != oldValue else { return }
             settings.save(to: defaults)
             apply(settings)
-            if settings.keepTakes != oldValue.keepTakes {
+            if settings.keepTakes != oldValue.keepTakes
+                || settings.keepMeetings != oldValue.keepMeetings
+            {
                 pruner.prune()
             }
             // ADR 0010 D6
@@ -92,6 +94,7 @@ final class AppState {
     let history: HistoryModel
     let vocabulary = VocabularyModel()
     let coordinator: TakeCoordinator
+    let meetings: MeetingCoordinator
     @ObservationIgnored let pruner = TakePruner()
     @ObservationIgnored private let previewPanel: PreviewPanel?
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
@@ -149,12 +152,14 @@ final class AppState {
         self.router = router
         var parts = TakeCoordinator.Parts()
         parts.recognizer = router
+        parts.pieces = router
         if let root = E2EMode.root {
             parts.e2e(root: root, heard: E2EMode.heard())
         }
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
+        meetings = MeetingCoordinator(takes: coordinator, settings: settings)
         coordinator.pastes = pastesTakes
         wirePruner()
         apply(settings)
@@ -213,6 +218,7 @@ final class AppState {
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
+        meetings = MeetingCoordinator(takes: coordinator, settings: settings)
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
@@ -339,6 +345,7 @@ final class AppState {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.coordinator.learning.stop()
+                self?.meetings.endAtQuit()
                 self?.pruner.pruneAtQuit()
             }
         }
@@ -350,6 +357,7 @@ final class AppState {
         let pruner = pruner
         pruner.isTakeInFlight = { coordinator.hasTakeInFlight }
         pruner.pruned = { history.reload() }
+        meetings.ended = { _ in pruner.prune() }
         coordinator.stored = { [weak coordinator] id in
             pruner.stored(id)
             if let store = coordinator?.store {
@@ -360,7 +368,9 @@ final class AppState {
 
     private func apply(_ settings: Settings) {
         pruner.retention = settings.keepTakes
+        pruner.meetingRetention = settings.keepMeetings
         coordinator.settings = settings
+        meetings.settings = settings
         coordinator.tapToggles = settings.tapsToToggle
         if let unified {
             let rolls = settings.hearsLongTakesAsYouGo
@@ -385,6 +395,7 @@ final class AppState {
                 vocabulary.store = opened.store
                 profiles.store = opened.store
                 history.store = opened.store
+                await meetings.open(opened.store)
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
