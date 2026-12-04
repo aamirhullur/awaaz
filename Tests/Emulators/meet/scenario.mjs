@@ -89,7 +89,7 @@ export function freeze(value, seen = new WeakSet()) {
 
 function plain(value, where, above) {
   if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value !== "object") throw new ScenarioError(`${where}: a ${typeof value} is not JSON data`);
+  if (typeof value !== "object") throw new ScenarioError(`${where}: ${typeof value === "undefined" ? "undefined" : `a ${typeof value}`} is not JSON data`);
   if (types.isProxy(value)) throw new ScenarioError(`${where}: a proxy is not JSON data`);
   if (above.includes(value)) throw new ScenarioError(`${where}: refers back to itself`);
   if (above.length >= DEEPEST) throw new ScenarioError(`${where}: nested deeper than ${DEEPEST} levels, which no scenario needs`);
