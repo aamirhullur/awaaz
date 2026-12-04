@@ -22,6 +22,10 @@ test("it asks only for native messaging and runs only on meet.google.com", () =>
   ]);
 });
 
+test("it needs Chrome 121, the first with checkVisibility's visibilityProperty, so a tile hidden by visibility is never counted as drawn", () => {
+  assert.equal(manifest.minimum_chrome_version, "121");
+});
+
 test("the key fixes the extension id the README gives the host", () => {
   const id = extensionId(manifest.key);
   assert.equal(id, "blcliebjnpmobfcgbkaaoobiebhcjmoa");
