@@ -67,7 +67,7 @@ export function loadScenario(source) {
     }
   }
   try {
-    const scenario = freeze(normalize(raw));
+    const scenario = freeze(normalize(data(raw)));
     LOADED.add(scenario);
     return scenario;
   } catch (error) {
@@ -77,12 +77,20 @@ export function loadScenario(source) {
 }
 
 /** Freezes a value and everything inside it, so whoever holds it can only read it. */
-export function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const inner of Object.values(value)) freeze(inner);
-  }
+export function freeze(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== "object" || seen.has(value)) return value;
+  seen.add(value);
+  Object.freeze(value);
+  for (const inner of Object.values(value)) freeze(inner, seen);
   return value;
+}
+
+function data(raw) {
+  try {
+    return structuredClone(raw);
+  } catch (error) {
+    throw new ScenarioError(`the scenario holds something that is not data: ${error.message}`);
+  }
 }
 
 function normalize(raw) {
