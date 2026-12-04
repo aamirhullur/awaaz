@@ -2200,7 +2200,7 @@ Choosing a found line clears the search, washes the turn holding it as picked an
 
 Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.follow(_:))
 
-While the page is on screen it observes the coordinator's phase, the meeting it records and its count of stored lines, and reloads the list and the open meeting on each change, the first included. So a call being recorded sits at the top with its latest line, its transcript grows as lines are stored, and the page reads the store again each time it appears, which catches deletes made on the Privacy page. Nothing runs while nothing changes, and nothing at all while the page is not shown.
+While the page is on screen it observes the coordinator's full phase, including the persisted transition to sorting, and its count of stored lines, and reloads the list and the open meeting on each change, the first included. So a call being recorded sits at the top with its latest line, its transcript grows as lines are stored, and the page reads the store again each time it appears, which catches deletes made on the Privacy page. Nothing runs while nothing changes, and nothing at all while the page is not shown.
 
 ### D368. A meeting opens in place of the list
 

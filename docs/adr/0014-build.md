@@ -172,7 +172,7 @@ The folder `bundled` settles into: Caches/\<bundle id>/Models/\<model>, so Awaaz
 
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:))
 
-The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Callers within a process take turns from the first fingerprint check through publication. Without the lock, callers share the same PID-named staging folder and can interfere with its copy or replacement. Each process uses its own staging name, and a caller that finds another process has already settled the home keeps it and drops its clone.
+The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Callers for the same destination take turns within a process from the first fingerprint check through publication. Without the lock, callers share the same PID-named staging folder and can interfere with its copy or replacement. English and speaker models have separate destinations, so settling the speaker models cannot gate a dictation model reload (ADR 0016 D17). Each process uses its own staging name, and a caller that finds another process has already settled the home keeps it and drops its clone.
 
 A matching fingerprint marker still needs a fingerprint of the settled files. A missing component or changed sampled bytes require a fresh clone even if the bundle and its marker did not change.
 
