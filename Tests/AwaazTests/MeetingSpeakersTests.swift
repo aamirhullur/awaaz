@@ -32,7 +32,7 @@ import Testing
     private func withSorting(
         _ voices: FakeVoices?, _ body: (FakeCall) async throws -> Void
     ) async throws {
-        try await MeetingCoordinatorTests().withCall(voices: { voices }, body)
+        try await MeetingCoordinatorTests().withCall(voices: { voices?.startUp() }, body)
     }
 
     // ADR 0016 D16
@@ -191,6 +191,30 @@ import Testing
         }
     }
 
+    // ADR 0016 D17
+    @Test func dictationPastesWhileSpeakerStartupIsHeld() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            voices.holdStartup()
+            defer { voices.releaseStartup() }
+            try await call.start()
+            try #require(await eventually { voices.startingUp == 1 })
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(await eventually { call.rig.pastes.strokes == 1 })
+            #expect(voices.startingUp == 1, "the paste came while speaker startup was held")
+            voices.releaseStartup()
+            #expect(await eventually { call.rig.storedTakes() == 1 })
+            call.play(through: 14.5)
+            await call.meetings.stop()
+            #expect(call.lines.filter { $0.track == .call }.count == 3)
+            #expect(voices.added.count == 3, "the held startup cost no call piece")
+        }
+    }
+
+    // ADR 0016 D16
     @Test(arguments: [false, true])
     func stuckWorkerTimesOutWithoutHoldingTheMeeting(holdFinish: Bool) async throws {
         let voices = FakeVoices(speakers: [0, 1, 0])
@@ -202,6 +226,7 @@ import Testing
                 voices.releaseFinish()
             }
             try await call.start()
+            let sorting = MeetingCoordinator.Phase.sorting(try #require(call.meetings.recording))
             call.play(through: 14.5)
             try #require(await eventually { call.lines.count == 4 })
             let stopping = Task { await call.meetings.stop() }
@@ -214,7 +239,12 @@ import Testing
                     return false
                 })
             #expect(call.transcript?.meeting.state == .sorting)
-            await call.rig.clock.advance(by: SpeakerWorker.finishBudget)
+            await call.rig.clock.advance(by: .seconds(5) - .milliseconds(1))
+            #expect(call.rig.clock.sleeping == 1, "the cutoff is not due before 5 s")
+            #expect(call.meetings.phase == sorting)
+            #expect(call.transcript?.meeting.state == .sorting)
+            await call.rig.clock.advance(by: .milliseconds(1))
+            try #require(call.rig.clock.sleeping == 0, "the cutoff falls at 5 s")
             try #require(await eventually { call.meetings.phase == .idle })
             await stopping.value
             #expect(call.transcript?.meeting.state == .ready)
