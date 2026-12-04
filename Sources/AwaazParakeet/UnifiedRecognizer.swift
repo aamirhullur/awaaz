@@ -619,6 +619,15 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D181
+    /// Waits for the whole-take engine's load when one runs, never starting one, and returns whether a piece can be heard.
+    public func piecesReady() async -> Bool {
+        if whole == nil, let wholeLoading, let loaded = try? await wholeLoading.value {
+            whole = loaded
+        }
+        return whole != nil
+    }
+
+    // ADR 0002 D181
     /// Hears one piece of audio, 16 kHz mono and at most `RollingPass.windowSamples` long, on the loaded whole-take engine, with each word's emission time; refuses at once while a take runs or before that engine is loaded, and throws `CancellationError` once its task is cancelled.
     public func hear(piece samples: [Float]) async throws -> HeardPiece {
         try Task.checkCancellation()

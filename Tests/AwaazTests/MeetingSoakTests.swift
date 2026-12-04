@@ -218,6 +218,10 @@ nonisolated final class TimedHearing: PieceHearing {
         for waiter in held { waiter.resume() }
     }
 
+    func piecesReady() async -> Bool {
+        await engine.piecesReady()
+    }
+
     func hear(piece samples: [Float]) async throws -> HeardPiece {
         await withCheckedContinuation { waiter in
             let waits = state.withLock { state in

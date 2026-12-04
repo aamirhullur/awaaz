@@ -97,5 +97,7 @@ nonisolated enum MeetingFixture {
             }
             return HeardPiece(words: words)
         }
+
+        func piecesReady() async -> Bool { true }
     }
 }

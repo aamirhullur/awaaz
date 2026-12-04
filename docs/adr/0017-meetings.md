@@ -80,9 +80,9 @@ Marking meetings interrupted at launch (ADR 0007 D107) cannot tell a meeting rec
 
 ### D13. Stop drains the tracks before the meeting ends
 
-Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.stop())
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.stop(), MeetingCoordinator.hearPieces(_:), MeetingCoordinator.lose(_:of:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aStopWhileTheEngineLoadsWaitsForItAndHearsEveryPiece)
 
-Stop ends both tracks first, so each cutter gives its last open piece, then waits for every piece queued to be heard and stored and the merger to settle its held lines, and only then marks the meeting ready. A press during the drain still wins the recognizer; the drain waits for it.
+Stop ends both tracks first, so each cutter gives its last open piece, then waits for every piece queued to be heard and stored and the merger to settle its held lines, and only then marks the meeting ready. The hearing loop ends only once both tracks have ended, which each cutter's task reports after its last piece is queued, and the queue is empty. A press during the drain still wins the recognizer; the drain waits for it. An engine still loading at the end is waited for (D16); only when the engine is not loaded and no load runs are the pieces left dropped, logged as an error with their count and seconds. Until 2026-12-04 the loop ended as soon as the tracks had, so a Stop while the engine loaded ended the meeting at once and dropped every piece still queued.
 
 ### D14. Quit ends the meeting at once and keeps what was heard
 
@@ -100,7 +100,7 @@ What a person dictates mid-call is for the app they are typing into, not the tra
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.hearPieces(_:), MeetingCoordinator.recognizerFree())
 
-A piece refused as busy, or taken back by a press, goes back to the front (D3), and the loop then waits on `Observations` of the take coordinator's recognizer holder until it is nobody, never by polling. While the English engine is still loading, pieces stay queued and are tried again when the next piece or the end arrives, so a slow model load costs no busy loop.
+A piece refused as busy, or taken back by a press, goes back to the front (D3), and the loop then waits on `Observations` of the take coordinator's recognizer holder until it is nobody, never by polling. While the English engine is still loading, the loop waits for that load (`piecesReady()`, ADR 0002 D181) and then hears the queue. When the engine is not loaded and no load runs, pieces stay queued and are tried again when the next piece or the end arrives (D13). Neither costs a busy loop.
 
 ### D17. Each track is cut off the main actor
 

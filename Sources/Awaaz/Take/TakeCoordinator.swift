@@ -472,6 +472,11 @@ final class TakeCoordinator {
         }
     }
 
+    // ADR 0017 D16
+    func piecesReady() async -> Bool {
+        await pieces?.piecesReady() ?? false
+    }
+
     // ADR 0001 D72
     private func handOverPiece() {
         guard case .hearing(let task) = piece else { return }

@@ -286,12 +286,7 @@ final class MeetingCoordinator {
         live.callSkips.finish()
         live.youSkips.finish()
         takes.dictating = nil
-        let dropped = self.live?.queue.removeAll().count ?? 0
         self.live = nil
-        if dropped > 0 {
-            logger.error(
-                "meeting \(recording.id, privacy: .public) ended with \(dropped) pieces unheard")
-        }
         if let store {
             do {
                 try await Self.end(recording.id, at: AppClock.now, in: store)
@@ -472,19 +467,29 @@ final class MeetingCoordinator {
                     await recognizerFree()
                 case .preparing:
                     live?.queue.putBack(piece)
-                    engineWaits = true
+                    engineWaits = !(await takes.piecesReady())
                 case .failed(let reason):
                     logger.error("meeting \(id, privacy: .public) piece not heard: \(reason)")
                 }
                 continue
             }
             if live?.ending == true, live?.tracksOpen == 0 {
+                lose(live?.queue.removeAll() ?? [], of: id)
                 await store(live?.merger.finish() ?? [], in: id)
                 return
             }
             guard await wakes.next() != nil else { return }
             engineWaits = false
         }
+    }
+
+    // ADR 0017 D13
+    private func lose(_ unheard: [PieceQueue.Piece], of meeting: UUID) {
+        guard !unheard.isEmpty else { return }
+        let seconds = unheard.reduce(0) { $0 + $1.duration }
+        logger.error(
+            "meeting \(meeting, privacy: .public) ended with unheard pieces: \(unheard.count, privacy: .public), \(seconds, format: .fixed(precision: 1), privacy: .public) s; no engine can hear them"
+        )
     }
 
     private func recognizerFree() async {
