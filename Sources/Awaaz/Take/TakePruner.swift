@@ -8,6 +8,8 @@ import os
 final class TakePruner {
     var store: TakeStore?
     var retention: TakeRetention = .forever
+    // ADR 0007 D109
+    var meetingRetention: TakeRetention = .forever
     // ADR 0007 D29
     private(set) var lastStored: UUID?
     // ADR 0007 D30
@@ -39,11 +41,15 @@ final class TakePruner {
         pruning = nil
         guard let store else { return }
         let cutoff = retention.cutoff(now: AppClock.now)
+        let meetingCutoff = meetingRetention.cutoff(now: AppClock.now)
         guard !isTakeInFlight() else {
-            if cutoff != nil { logger.info("prune waits for the take in flight") }
+            if cutoff != nil || meetingCutoff != nil {
+                logger.info("prune waits for the take in flight")
+            }
             return
         }
         let retention = retention
+        let meetingRetention = meetingRetention
         let kept = kept(for: retention)
         let stale = AppClock.now.addingTimeInterval(-FixLearner.evidenceWindow)
         pruning = Task {
@@ -57,6 +63,19 @@ final class TakePruner {
                 }
             } catch {
                 logger.error("old pending fixes not dropped: \(error)")
+            }
+            if let meetingCutoff {
+                do {
+                    let removed = try await Self.deleteMeetings(from: store, before: meetingCutoff)
+                    if removed > 0 {
+                        logger.info(
+                            "removed \(removed) meetings past keeping (\(meetingRetention.rawValue))"
+                        )
+                        changedHistory = true
+                    }
+                } catch {
+                    logger.error("meetings past keeping not removed: \(error)")
+                }
             }
             guard let cutoff else { return }
             do {
@@ -104,6 +123,13 @@ final class TakePruner {
         from store: TakeStore, before cutoff: Date, keeping kept: UUID?
     ) async throws -> Int {
         try store.deleteTakes(startedBefore: cutoff, keeping: kept)
+    }
+
+    @concurrent
+    private nonisolated static func deleteMeetings(
+        from store: TakeStore, before cutoff: Date
+    ) async throws -> Int {
+        try store.deleteMeetings(startedBefore: cutoff)
     }
 
     @concurrent

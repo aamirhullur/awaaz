@@ -21,6 +21,7 @@ import Testing
         #expect(settings.previewPosition.isEmpty)
         #expect(!settings.launchAtLogin)
         #expect(settings.keepTakes == .forever)
+        #expect(settings.keepMeetings == .forever)
         #expect(settings.saveAudio)
         #expect(settings.learnFromFixes)
         #expect(settings.mutesOtherAudio)
@@ -59,6 +60,7 @@ import Testing
             previewPosition: ["display-1": .init(x: 40, y: -12.5)],
             launchAtLogin: true,
             keepTakes: .thirtyDays,
+            keepMeetings: .sevenDays,
             saveAudio: false,
             learnFromFixes: false,
             tapsToToggle: false,
@@ -72,6 +74,7 @@ import Testing
             (stored?["hotkey"] as? [String: Any])?["modifierKeys"] as? [String] == ["rightOption"])
         #expect(stored?["launchAtLogin"] as? Bool == true)
         #expect(stored?["keepTakes"] as? String == "thirtyDays")
+        #expect(stored?["keepMeetings"] as? String == "sevenDays")
         #expect(stored?["learnFromFixes"] as? Bool == false)
         #expect(stored?["mutesOtherAudio"] as? Bool == false)
         #expect(stored?["tapsToToggle"] as? Bool == false)
@@ -197,6 +200,17 @@ import Testing
         defaults.set(
             ["retentionDays": 30, "keepTakes": "dontKeep"], forKey: Settings.defaultsKey)
         #expect(Settings.load(from: defaults).keepTakes == .dontKeep)
+    }
+
+    // ADR 0007 D109
+    @Test("settings stored before meetings keep meetings for ever")
+    func keepMeetingsDefaultsForOlderSettings() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["keepTakes": "sevenDays"], forKey: Settings.defaultsKey)
+        let loaded = Settings.load(from: defaults)
+        #expect(loaded.keepTakes == .sevenDays)
+        #expect(loaded.keepMeetings == .forever)
     }
 
     @Test("keep takes for orders its choices by how long they keep")

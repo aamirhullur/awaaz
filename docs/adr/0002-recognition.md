@@ -1097,3 +1097,15 @@ A meeting hears its audio in pieces of 1 to 10 s cut at pauses, and dictation al
 Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.piece(of:lasting:))
 
 A piece's words are joined from the engine's tokens by the rule the whole-take pass uses (`RollingPass.words(of:)`, D152): a token that starts with a space and is not punctuation begins a word, and punctuation stays on the word before it, then surrounding spaces are trimmed and empty words are dropped. Joining the remaining words with single spaces gives the piece's normalized text. A word's confidence is its least sure token's, as the live words' is (D176). Its times are the engine's emission times, which can sit a little after the word was spoken, not an alignment. The engine also hears the padding, so a word emitted there, or one whose last part runs into it, is given the piece's end: a meeting places each line by its piece's start, and a time past the piece's end would put a word in the next piece's time.
+
+### D183. Piece hearing is a protocol of its own
+
+Where: `Sources/AwaazSpeech/PieceHearing.swift` (PieceHearing)
+
+Only the English engine hears pieces with word times, and Apple's speech has no such call, so hearing a piece is its own protocol rather than a requirement of `SpeechRecognizing`. `UnifiedRecognizer` and the app's router adopt it, and the test recognizer does, so the meeting tests run the real take coordinator with a stand-in engine.
+
+### D184. The router hears pieces on the English engine only
+
+Where: `Sources/Awaaz/Take/LiveEngine.swift` (RoutedRecognizer.hear(piece:))
+
+A meeting's pieces go to the English engine whatever language dictation uses, since only it gives word times. When it is not loaded the router throws `modelsPreparing`, and the meeting keeps its pieces queued until it is (ADR 0017 D16).

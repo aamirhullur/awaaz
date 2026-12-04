@@ -30,6 +30,8 @@ final class TakeCoordinator {
     struct Parts {
         var capture: any AudioCapturing = MicrophoneCapture()
         var recognizer: any SpeechRecognizing = AppleSpeechRecognizer()
+        // ADR 0001 D71
+        var pieces: (any PieceHearing)?
         var focus: any FocusReading = AccessibilityFocusReader()
         var accessibility: any AccessibilityReading = SystemAccessibility()
         var pasteboard: any PasteboardReading = GeneralPasteboardReader()
@@ -163,6 +165,22 @@ final class TakeCoordinator {
         case nobody
         case takes
         case remote
+        case meeting
+    }
+
+    // ADR 0001 D72
+    enum PieceOutcome: Equatable {
+        case heard(HeardPiece)
+        case busy
+        case preempted
+        case preparing
+        case failed(String)
+    }
+
+    // ADR 0001 D73
+    enum Dictation: Equatable {
+        case began(ContinuousClock.Instant)
+        case ended(ContinuousClock.Instant)
     }
 
     private enum RemoteUse {
@@ -171,7 +189,14 @@ final class TakeCoordinator {
         case handingOver(since: ContinuousClock.Instant)
     }
 
+    private enum PieceUse {
+        case hearing(Task<Result<HeardPiece, any Error>, Never>)
+        case handingOver(since: ContinuousClock.Instant)
+    }
+
     private(set) var activity: Activity = .idle
+    // ADR 0001 D66
+    private(set) var recognizerHolder = RecognizerHolder.nobody
     var settings: Settings {
         didSet {
             if settings.hotkey != oldValue.hotkey, hotkey != nil {
@@ -227,7 +252,9 @@ final class TakeCoordinator {
     @ObservationIgnored private let vocabulary: VocabularyModel
     @ObservationIgnored private let profiles: ProfilesModel
     // ADR 0001 D27
-    @ObservationIgnored private var sessions: [UUID: Session] = [:]
+    @ObservationIgnored private var sessions: [UUID: Session] = [:] {
+        didSet { holdRecognizer() }
+    }
     @ObservationIgnored private var currentID: UUID?
     @ObservationIgnored private let capture: any AudioCapturing
     @ObservationIgnored private let otherAudio: any OtherAudioMuting
@@ -238,7 +265,15 @@ final class TakeCoordinator {
     // ADR 0001 D28
     @ObservationIgnored private var captureLine: Task<Void, Never>?
     @ObservationIgnored private var recognizerLine: Task<Void, Never>?
-    @ObservationIgnored private var remote: RemoteUse?
+    @ObservationIgnored private var remote: RemoteUse? {
+        didSet { holdRecognizer() }
+    }
+    @ObservationIgnored private var piece: PieceUse? {
+        didSet { holdRecognizer() }
+    }
+    @ObservationIgnored private let pieces: (any PieceHearing)?
+    // ADR 0001 D73
+    @ObservationIgnored var dictating: ((Dictation) -> Void)?
     @ObservationIgnored private var insertLine: Task<Void, Never>?
     @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
@@ -291,6 +326,7 @@ final class TakeCoordinator {
         capture = parts.capture
         otherAudio = parts.otherAudio
         recognizer = parts.recognizer
+        pieces = parts.pieces
         liveBudgets = parts.liveBudgets
         releaseDeadline = parts.releaseDeadline
         clock = parts.clock
@@ -346,9 +382,12 @@ final class TakeCoordinator {
         return Turn(previous: previous, done: done)
     }
 
-    var recognizerHolder: RecognizerHolder {
-        if !sessions.isEmpty { return .takes }
-        return remote == nil ? .nobody : .remote
+    private func holdRecognizer() {
+        let holder: RecognizerHolder =
+            if !sessions.isEmpty { .takes } else if remote != nil { .remote } else if piece != nil {
+                .meeting
+            } else { .nobody }
+        if holder != recognizerHolder { recognizerHolder = holder }
     }
 
     func hear(
@@ -390,6 +429,60 @@ final class TakeCoordinator {
         remote = .handingOver(since: .now)
         task.cancel()
         logger.notice("hotkey down cancels the remote request")
+    }
+
+    // ADR 0001 D71
+    func hear(piece samples: [Float]) async -> PieceOutcome {
+        guard recognizerHolder == .nobody else { return .busy }
+        guard let pieces else { return .preparing }
+        let turn = Self.join(&recognizerLine)
+        let task = Task { () -> Result<HeardPiece, any Error> in
+            await turn.previous?.value
+            defer { turn.done.finish() }
+            do {
+                try Task.checkCancellation()
+                return .success(try await pieces.hear(piece: samples))
+            } catch {
+                return .failure(error)
+            }
+        }
+        piece = .hearing(task)
+        let heard = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if case .handingOver(let since) = piece {
+            logger.notice(
+                "meeting piece gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after a press"
+            )
+        }
+        piece = nil
+        switch heard {
+        case .success(let words):
+            return .heard(words)
+        case .failure(is CancellationError):
+            return .preempted
+        case .failure(RecognitionError.alreadyRunning):
+            return .busy
+        case .failure(RecognitionError.modelsPreparing):
+            return .preparing
+        case .failure(let error):
+            return .failed(String(describing: error))
+        }
+    }
+
+    // ADR 0001 D72
+    private func handOverPiece() {
+        guard case .hearing(let task) = piece else { return }
+        piece = .handingOver(since: .now)
+        task.cancel()
+        logger.notice("hotkey down takes the recognizer back from a meeting piece")
+    }
+
+    // ADR 0017 D8
+    func shapedLine(_ heard: String, locale: Locale) -> ShapedText {
+        shaper(expandsSnippets: false).shapedLine(heard, dictionary: dictionary(for: locale))
     }
 
     private func dictionary(
@@ -769,6 +862,7 @@ final class TakeCoordinator {
             )
         }
         handOverRemote()
+        handOverPiece()
         // ADR 0009 D73
         learning.takeWillStart()
         undoing = nil
@@ -806,6 +900,7 @@ final class TakeCoordinator {
         }
         sessions[id] = session
         currentID = id
+        dictating?(.began(pressedAt))
         // ADR 0006 D7
         if settings.usesScreenWords, session.dictionary != nil, captured.focus?.isSecure != true {
             readScreen(take: id)
@@ -1144,6 +1239,7 @@ final class TakeCoordinator {
             }
             // ADR 0003 D17
             if mutedOthers { otherAudio.unmute() }
+            dictating?(.ended(.now))
             done.finish()
             // ADR 0003 D18
             openMicrophoneWindow()

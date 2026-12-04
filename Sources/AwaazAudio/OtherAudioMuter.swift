@@ -281,7 +281,8 @@ public final class OtherAudioMuter: OtherAudioMuting {
     }
 
     // ADR 0003 D105
-    static func route() -> OutputRoute {
+    /// Where the default output plays now.
+    public static func route() -> OutputRoute {
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard
             let device = value(

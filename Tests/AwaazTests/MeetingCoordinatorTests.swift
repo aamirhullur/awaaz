@@ -1,0 +1,448 @@
+import AVFAudio
+import AwaazAudio
+import AwaazCore
+import AwaazRemote
+import AwaazStore
+import AwaazTestSupport
+import Foundation
+import Synchronization
+import Testing
+
+@testable import Awaaz
+
+// ADR 0013 D322
+nonisolated final class HostNow: Sendable {
+    static let origin: Double = 1_000
+    private let seconds = Mutex(0.0)
+
+    var now: Double {
+        get { seconds.withLock { $0 } }
+        set { seconds.withLock { $0 = newValue } }
+    }
+
+    func hostTime() -> UInt64 {
+        AVAudioTime.hostTime(forSeconds: Self.origin + now)
+    }
+}
+
+struct Voice {
+    static let rate = 16_000.0
+
+    private(set) var buffers: [(at: Double, buffer: CapturedBuffer)] = []
+    private(set) var at: Double = 0
+    private var sample = 0
+
+    mutating func say(_ seconds: Double, loudness: Float) {
+        add(seconds) { index in
+            loudness * Float(sin(2 * Double.pi * 220 * Double(index) / Self.rate))
+        }
+    }
+
+    mutating func pause(_ seconds: Double) {
+        add(seconds) { _ in 0 }
+    }
+
+    private mutating func add(_ seconds: Double, _ value: (Int) -> Float) {
+        let frames = Int((seconds * Self.rate).rounded())
+        var written = 0
+        while written < frames {
+            let count = min(320, frames - written)
+            guard
+                let pcm = AVAudioPCMBuffer(
+                    pcmFormat: CaptureStream.format, frameCapacity: AVAudioFrameCount(count)),
+                let data = pcm.floatChannelData?[0]
+            else { return }
+            pcm.frameLength = AVAudioFrameCount(count)
+            for frame in 0..<count {
+                data[frame] = value(sample + frame)
+            }
+            let time = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: HostNow.origin + at))
+            buffers.append(
+                (at, CapturedBuffer(buffer: pcm, time: time, level: AudioLevel(measuring: pcm))))
+            sample += count
+            written += count
+            at += Double(count) / Self.rate
+        }
+    }
+}
+
+final class Speakers {
+    var route: OutputRoute
+
+    init(_ route: OutputRoute) {
+        self.route = route
+    }
+}
+
+final class FakeCall {
+    static let app = "com.example.call"
+
+    let rig: HotkeyTakeTests.Rig
+    let meetings: MeetingCoordinator
+    let callTrack: FakeTrack
+    let youTrack: FakeTrack
+    let inputUse: FakeInputUse
+    let host: HostNow
+    var them = Voice()
+    var you = Voice()
+    private(set) var meeting: UUID?
+    private var played = 0.0
+
+    init(
+        rig: HotkeyTakeTests.Rig, meetings: MeetingCoordinator, callTrack: FakeTrack,
+        youTrack: FakeTrack, inputUse: FakeInputUse, host: HostNow
+    ) {
+        self.rig = rig
+        self.meetings = meetings
+        self.callTrack = callTrack
+        self.youTrack = youTrack
+        self.inputUse = inputUse
+        self.host = host
+    }
+
+    func start() async throws {
+        try #require(await meetings.start(app: Self.app, name: "Call"))
+        meeting = meetings.recording?.id
+    }
+
+    func play(through seconds: Double) {
+        let due =
+            (them.buffers.map { (callTrack, $0) } + you.buffers.map { (youTrack, $0) })
+            .filter { $0.1.at >= played && $0.1.at < seconds }
+            .sorted { $0.1.at < $1.1.at }
+        for (track, item) in due {
+            host.now = item.at + Double(item.buffer.buffer.frameLength) / Voice.rate
+            track.deliver(item.buffer)
+        }
+        host.now = seconds
+        played = seconds
+    }
+
+    var transcript: MeetingTranscript? {
+        meeting.flatMap { try? rig.store.meeting(id: $0) }
+    }
+
+    var lines: [MeetingLineRecord] { transcript?.lines ?? [] }
+
+    var heard: [String] { lines.map(\.heard) }
+}
+
+// ADR 0017 D9
+@MainActor @Suite struct MeetingCoordinatorTests {
+    nonisolated static let said: [Int: String] = [
+        30: "welcome to awaz", 20: "yes I hear you", 40: "great let us begin",
+        6: "welcome to awaz", 50: "this is dictation", 25: "after the take",
+    ]
+
+    nonisolated static func heard(_ samples: [Float]) -> String {
+        let peak = samples.map(abs).max() ?? 0
+        return said[Int((peak * 100).rounded())] ?? ""
+    }
+
+    static func recognizer(_ takes: [String] = ["hello there"]) -> FakeRecognizer {
+        FakeRecognizer(takes: takes, hears: { heard($0) })
+    }
+
+    func withCall(
+        recognizer: FakeRecognizer = recognizer(), route: OutputRoute = .headphones,
+        _ body: (FakeCall) async throws -> Void
+    ) async throws {
+        try await HotkeyTakeTests().withRig(recognizer: recognizer) { rig in
+            let callTrack = FakeTrack()
+            let youTrack = FakeTrack()
+            let inputUse = FakeInputUse([FakeCall.app])
+            let host = HostNow()
+            let speakers = Speakers(route)
+            var parts = MeetingCoordinator.Parts()
+            parts.callTrack = { _ in callTrack }
+            parts.youTrack = { _ in youTrack }
+            parts.inputUse = inputUse
+            parts.route = { speakers.route }
+            parts.clock = rig.clock
+            parts.hostTime = { _ in host.hostTime() }
+            let meetings = MeetingCoordinator(
+                takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
+            await meetings.open(rig.store)
+            let call = FakeCall(
+                rig: rig, meetings: meetings, callTrack: callTrack, youTrack: youTrack,
+                inputUse: inputUse, host: host)
+            try await body(call)
+            if meetings.recording != nil { await meetings.stop() }
+            #expect(meetings.phase == .idle)
+            #expect(rig.recognizer.violations.isEmpty)
+            #expect(!callTrack.isRunning && !youTrack.isRunning)
+            #expect(rig.coordinator.dictating == nil)
+            #expect(await eventually { inputUse.watchers == 0 })
+            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+        }
+    }
+
+    @Test func aWholeCallBecomesOrderedLinesInTheStore() async throws {
+        try await withCall { call in
+            call.rig.vocabulary.store = call.rig.store
+            call.rig.vocabulary.setReplacement(spoken: "awaz", written: "Awaaz")
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(3)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(5.5)
+            try await call.start()
+            #expect(call.transcript?.meeting.state == .recording)
+            #expect(call.callTrack.isRunning && call.youTrack.isRunning)
+            call.play(through: 10)
+            #expect(await eventually { call.lines.count == 3 })
+            await call.meetings.stop()
+            let lines = call.lines
+            #expect(call.heard == ["welcome to awaz", "yes I hear you", "great let us begin"])
+            #expect(lines.map(\.track) == [.call, .you, .call])
+            #expect(lines.first?.text == "welcome to Awaaz")
+            #expect(lines.map(\.start) == lines.map(\.start).sorted())
+            #expect(abs((lines.first?.start ?? 0) - 0.3) < 0.1)
+            #expect(lines.allSatisfy { $0.words.count == $0.heard.split(separator: " ").count })
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.meeting.endedAt != nil)
+            #expect(call.meetings.linesStored == 3)
+            #expect(call.rig.recognizer.piecesHeard == 3)
+            #expect(call.callTrack.stops == 1 && call.youTrack.stops == 1)
+            #expect(call.rig.storedTakes() == 0)
+            let files = Self.files(in: call.rig.store.directory)
+            #expect(!files.isEmpty)
+            #expect(files.allSatisfy { $0.hasPrefix("awaaz.sqlite") }, "no audio: \(files)")
+        }
+    }
+
+    static func files(in folder: URL) -> [String] {
+        let found = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+        return (found?.allObjects as? [URL] ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            .map(\.lastPathComponent)
+    }
+
+    // ADR 0001 D72
+    @Test func aPressMidPieceLosesNoLineAndLeavesTheTakeAlone() async throws {
+        try await withCall { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(10)
+            recognizer.holdPieces()
+            try await call.start()
+            call.play(through: 4)
+            try #require(
+                await eventually {
+                    recognizer.piecesInEngine == 1
+                        && call.rig.coordinator.recognizerHolder == .meeting
+                })
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.hasTakeInFlight })
+            #expect(recognizer.sessionsStarted == 0, "the take waits for the engine run")
+            recognizer.releasePieces()
+            #expect(await eventually { recognizer.sessionsStarted == 1 })
+            call.play(through: 10)
+            call.rig.key.release(at: 1)
+            #expect(await eventually { call.rig.storedTakes() == 1 })
+            let take = try call.rig.store.takes(limit: 1).first
+            #expect(take?.rawText == "hello there")
+            #expect(await eventually { call.lines.count == 2 })
+            #expect(call.heard == ["welcome to awaz", "great let us begin"])
+            #expect(recognizer.piecesHeard == 2)
+            #expect(recognizer.engine == ["piece cancelled", "take", "piece", "piece"])
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0017 D15
+    @Test func dictationMidCallNeverReachesTheTranscript() async throws {
+        try await withCall { call in
+            call.them.pause(12)
+            call.you.pause(1)
+            call.you.say(3, loudness: 0.2)
+            call.you.say(2, loudness: 0.5)
+            call.you.say(2, loudness: 0.25)
+            call.you.pause(4)
+            try await call.start()
+            call.play(through: 4)
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.play(through: 6)
+            call.rig.key.release(at: 2)
+            try #require(await eventually { call.rig.storedTakes() == 1 })
+            call.play(through: 12)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(call.heard == ["yes I hear you", "after the take"])
+            let lines = call.lines
+            #expect(abs((lines.first?.end ?? 0) - 4) < 0.1, "kept right up to the press")
+            #expect(abs((lines.last?.start ?? 0) - 6) < 0.05, "kept again from the release")
+            #expect(try call.rig.store.takes(limit: 1).first?.rawText == "hello there")
+        }
+    }
+
+    // ADR 0017 D4
+    @Test(arguments: [(OutputRoute.speakers, 2), (.headphones, 3)])
+    func theCallsEchoIsDroppedOnSpeakersOnly(route: OutputRoute, kept: Int) async throws {
+        try await withCall(route: route) { call in
+            call.them.pause(0.5)
+            call.them.say(2.5, loudness: 0.3)
+            call.them.pause(5)
+            call.you.pause(0.65)
+            call.you.say(2.5, loudness: 0.06)
+            call.you.pause(1.35)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(2)
+            try await call.start()
+            call.play(through: 8)
+            #expect(await eventually { call.rig.recognizer.piecesHeard == 3 })
+            await call.meetings.stop()
+            let lines = call.lines
+            #expect(lines.count == kept)
+            #expect(lines.filter { $0.track == .call }.map(\.heard) == ["welcome to awaz"])
+            #expect(lines.last?.heard == "yes I hear you")
+            #expect(lines.filter { $0.track == .you }.count == kept - 1)
+        }
+    }
+
+    // ADR 0017 D10
+    @Test func theMeetingEndsFifteenSecondsAfterTheCallAppLeavesTheMicrophone() async throws {
+        try await withCall { call in
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            await call.rig.clock.advance(by: .seconds(14))
+            #expect(call.meetings.recording != nil)
+            await call.rig.clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(!call.callTrack.isRunning && !call.youTrack.isRunning)
+        }
+    }
+
+    // ADR 0017 D10
+    @Test func aCallAppBackInsideTheGraceKeepsTheMeetingGoing() async throws {
+        try await withCall { call in
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            await call.rig.clock.advance(by: .seconds(10))
+            call.inputUse.post([FakeCall.app, "com.example.other"])
+            #expect(await eventually { call.rig.clock.sleeping == resting })
+            await call.rig.clock.advance(by: .seconds(60))
+            #expect(call.meetings.recording != nil)
+            #expect(call.callTrack.isRunning)
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            await call.rig.clock.advance(by: .seconds(15))
+            #expect(await eventually { call.meetings.phase == .idle })
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func quitEndsTheMeetingAndKeepsTheLinesStillHeld() async throws {
+        try await withCall(route: .speakers) { call in
+            call.them.pause(1)
+            call.you.pause(0.5)
+            call.you.say(2, loudness: 0.2)
+            call.you.pause(1.5)
+            try await call.start()
+            call.play(through: 4)
+            try #require(
+                await eventually {
+                    call.rig.recognizer.piecesHeard == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                })
+            #expect(call.lines.isEmpty, "on speakers a You line waits for the call")
+            call.meetings.endAtQuit()
+            #expect(call.meetings.phase == .idle)
+            #expect(call.heard == ["yes I hear you"])
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.meeting.endedAt != nil)
+            #expect(await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
+        }
+    }
+
+    // ADR 0007 D107
+    @Test func aMeetingTheAppStoppedInIsInterruptedAtTheNextLaunch() async throws {
+        try await withCall { call in
+            let left = MeetingRecord(
+                startedAt: Date(timeIntervalSinceReferenceDate: 800_000_000),
+                appBundleID: FakeCall.app, appName: "Call", locale: "en_US")
+            try call.rig.store.createMeeting(left)
+            try call.rig.store.appendLine(
+                to: left.id, track: .call, start: 1, end: 2, heard: "still here",
+                text: "still here", words: [])
+            let relaunched = MeetingCoordinator(
+                takes: call.rig.coordinator, settings: call.rig.coordinator.settings)
+            #expect(relaunched.store == nil)
+            await relaunched.open(call.rig.store)
+            let stored = try call.rig.store.meeting(id: left.id)
+            #expect(stored?.meeting.state == .interrupted)
+            #expect(stored?.lines.map(\.heard) == ["still here"])
+            #expect(relaunched.store != nil)
+        }
+    }
+
+    // ADR 0017 D9
+    @Test func nothingRunsBeforeOrAfterAMeeting() async throws {
+        try await withCall { call in
+            let resting = call.rig.clock.sleeping
+            #expect(call.inputUse.watchers == 0)
+            #expect(call.callTrack.starts == 0 && call.youTrack.starts == 0)
+            #expect(call.rig.coordinator.dictating == nil)
+            try await call.start()
+            #expect(await eventually { call.inputUse.watchers == 1 })
+            #expect(call.rig.coordinator.dictating != nil)
+            await call.meetings.stop()
+            #expect(await eventually { call.inputUse.watchers == 0 })
+            #expect(call.rig.clock.sleeping == resting)
+            #expect(call.rig.coordinator.dictating == nil)
+            #expect(!call.callTrack.isRunning && !call.youTrack.isRunning)
+            #expect(call.meetings.recording == nil)
+        }
+    }
+
+    // ADR 0001 D71
+    @Test func aRemoteRequestIsBusyOnlyWhileAPieceIsHeard() async throws {
+        let tone = try HotkeyTakeTests.toneFile(seconds: 1)
+        let file = try HotkeyTakeTests.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        try await withCall(recognizer: Self.recognizer(["from the file"])) { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(1.5)
+            call.you.pause(4)
+            recognizer.holdPieces()
+            try await call.start()
+            call.play(through: 4)
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            let during = await call.rig.coordinator.hear(
+                audio: file, locale: HotkeyTakeTests.english, shaped: false
+            ) { _ in }
+            #expect(during == .failure(.busy))
+            recognizer.releasePieces()
+            #expect(await eventually { call.lines.count == 1 })
+            #expect(await eventually { call.rig.coordinator.recognizerHolder == .nobody })
+            #expect(call.meetings.recording != nil)
+            let between = await call.rig.coordinator.hear(
+                audio: file, locale: HotkeyTakeTests.english, shaped: false
+            ) { _ in }
+            guard case .success(let heard) = between else {
+                Issue.record("a remote request between pieces was refused: \(between)")
+                return
+            }
+            #expect(heard.text == "from the file")
+        }
+    }
+}

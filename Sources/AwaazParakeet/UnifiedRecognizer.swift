@@ -12,7 +12,7 @@ extension Duration {
 
 // ADR 0002 D169
 /// The live engine for English in both apps: Parakeet Unified 0.6B streaming on CoreML.
-public actor UnifiedRecognizer: SpeechRecognizing {
+public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     /// Whether the streaming models are loaded: a take may start only when `ready`.
     public enum Readiness: Equatable, Sendable {
         case preparing

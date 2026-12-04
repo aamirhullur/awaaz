@@ -33,7 +33,7 @@ let package = Package(
             dependencies: [
                 "AwaazCore", "AwaazAudio", "AwaazSpeech", "AwaazHotkey", "AwaazInsert",
                 "AwaazContext", "AwaazStore", "AwaazWriting", "AwaazParakeet", "AwaazRemote",
-                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+                "AwaazMeetings", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             resources: [.copy("Resources")],
             swiftSettings: app
@@ -72,6 +72,7 @@ let package = Package(
         // ADR 0016 D1
         .target(name: "AwaazSpeakers", dependencies: ["AwaazParakeet"], swiftSettings: library),
         .target(name: "AwaazRemote", dependencies: ["AwaazCore"], swiftSettings: library),
+        .target(name: "AwaazMeetings", dependencies: ["AwaazCore"], swiftSettings: library),
         .executableTarget(
             name: "AwaazCommand", dependencies: ["AwaazRemote"], swiftSettings: library),
         .target(
@@ -116,6 +117,8 @@ let package = Package(
         .testTarget(
             name: "AwaazRemoteTests", dependencies: ["AwaazRemote", "AwaazCommand"],
             swiftSettings: library),
+        .testTarget(
+            name: "AwaazMeetingsTests", dependencies: ["AwaazMeetings"], swiftSettings: library),
         .testTarget(
             name: "AwaazParakeetTests", dependencies: ["AwaazParakeet", "AwaazTestSupport"],
             swiftSettings: library),

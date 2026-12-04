@@ -79,7 +79,7 @@ final class FakeCapture: AudioCapturing {
 }
 
 // ADR 0013 D242
-final class FakeRecognizer: SpeechRecognizing {
+final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     private struct State {
         var output: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation?
         var text = ""
@@ -96,6 +96,11 @@ final class FakeRecognizer: SpeechRecognizing {
         var cancelling = false
         var cancelsHeld = false
         var heldCancels: [CheckedContinuation<Void, Never>] = []
+        var piecesInEngine = 0
+        var piecesHeard = 0
+        var piecesHeld = false
+        var heldPieces: [CheckedContinuation<Void, Never>] = []
+        var engine: [String] = []
     }
 
     private let state = Mutex(State())
@@ -109,6 +114,8 @@ final class FakeRecognizer: SpeechRecognizing {
     private let slowFinishes: Int
     // ADR 0013 D244
     private let holdsCancels: Bool
+    // ADR 0013 D321
+    private let hears: @Sendable ([Float]) -> String
 
     init(live: String) {
         takes = [live]
@@ -117,11 +124,13 @@ final class FakeRecognizer: SpeechRecognizing {
         refusals = 0
         slowFinishes = .max
         holdsCancels = false
+        hears = { _ in "" }
     }
 
     init(
         takes: [String], finishHangs: Bool = false, fallback: Bool = false, refusals: Int = 0,
-        slowFinishes: Int = .max, holdsCancels: Bool = false
+        slowFinishes: Int = .max, holdsCancels: Bool = false,
+        hears: @escaping @Sendable ([Float]) -> String = { _ in "" }
     ) {
         self.takes = takes
         self.finishHangs = finishHangs
@@ -129,6 +138,7 @@ final class FakeRecognizer: SpeechRecognizing {
         self.refusals = refusals
         self.slowFinishes = slowFinishes
         self.holdsCancels = holdsCancels
+        self.hears = hears
         state.withLock { $0.cancelsHeld = holdsCancels }
     }
 
@@ -137,6 +147,10 @@ final class FakeRecognizer: SpeechRecognizing {
     }
 
     var fed: Int { state.withLock { $0.fed } }
+    var sessionsStarted: Int { state.withLock { $0.started } }
+    var piecesInEngine: Int { state.withLock { $0.piecesInEngine } }
+    var piecesHeard: Int { state.withLock { $0.piecesHeard } }
+    var engine: [String] { state.withLock { $0.engine } }
     var violations: [String] { state.withLock { $0.violations } }
     var cancelsWaiting: Int { state.withLock { $0.heldCancels.count } }
 
@@ -149,6 +163,9 @@ final class FakeRecognizer: SpeechRecognizing {
                 state.violations.append("started while a session was open")
                 throw RecognitionError.alreadyRunning
             }
+            if state.piecesInEngine > 0 {
+                state.violations.append("a take started while a meeting piece was in the engine")
+            }
             if state.refused < refusals {
                 state.refused += 1
                 // ADR 0002 D142
@@ -157,6 +174,7 @@ final class FakeRecognizer: SpeechRecognizing {
             }
             state.text = takes[min(state.started, takes.count - 1)]
             state.started += 1
+            state.engine.append("take")
             state.output = output
             state.format = nil
             state.cancelled = false
@@ -256,6 +274,57 @@ final class FakeRecognizer: SpeechRecognizing {
             return state.heldCancels
         }
         for cancel in held { cancel.resume() }
+    }
+
+    func hear(piece samples: [Float]) async throws -> HeardPiece {
+        let refused = state.withLock { state -> Bool in
+            guard state.output == nil else {
+                state.violations.append("a meeting piece was heard while a take held the engine")
+                return true
+            }
+            state.piecesInEngine += 1
+            return false
+        }
+        if refused { throw RecognitionError.alreadyRunning }
+        defer { state.withLock { $0.piecesInEngine -= 1 } }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let held = state.withLock { state -> Bool in
+                guard state.piecesHeld else { return false }
+                state.heldPieces.append(waiter)
+                return true
+            }
+            if !held { waiter.resume() }
+        }
+        guard !Task.isCancelled else {
+            state.withLock { $0.engine.append("piece cancelled") }
+            throw CancellationError()
+        }
+        state.withLock {
+            $0.piecesHeard += 1
+            $0.engine.append("piece")
+        }
+        let parts = hears(samples).split(separator: " ").map(String.init)
+        let seconds = Double(samples.count) / 16_000
+        let step = seconds / Double(max(parts.count, 1))
+        return HeardPiece(
+            words: parts.enumerated().map { index, text in
+                HeardPiece.Word(
+                    text: text, start: Double(index) * step, end: Double(index + 1) * step,
+                    confidence: 0.9)
+            })
+    }
+
+    func holdPieces() {
+        state.withLock { $0.piecesHeld = true }
+    }
+
+    func releasePieces() {
+        let held = state.withLock { state in
+            state.piecesHeld = false
+            defer { state.heldPieces.removeAll() }
+            return state.heldPieces
+        }
+        for piece in held { piece.resume() }
     }
 
     // ADR 0013 D246

@@ -224,6 +224,27 @@ struct Track {
         #expect(abs(cuts[0].end - 1.1) < Self.bucket)
     }
 
+    // ADR 0003 D206
+    @Test func noPieceToComeStartsBeforeTheSettledTime() throws {
+        var cutter = PauseCutter()
+        #expect(cutter.settled == nil)
+        var track = Track()
+        track.silence(2)
+        _ = feed(track.buffers, to: &cutter)
+        let quiet = Track.seconds(try #require(cutter.settled))
+        #expect(abs(quiet - 1.8) < Self.bucket, "silence settles all but its last 0.2 s")
+        track.tone(3)
+        track.silence(0.3)
+        _ = feed(track.buffers.dropFirst(100), to: &cutter)
+        let open = Track.seconds(try #require(cutter.settled))
+        #expect(abs(open - 1.8) < Self.bucket, "an open stretch holds it at the stretch's start")
+        let pieces = cutter.finish()
+        try #require(pieces.count == 1)
+        #expect(Track.seconds(pieces[0].start) >= open - 1e-6)
+        let end = Track.seconds(pieces[0].start) + Double(pieces[0].samples.count) / Track.rate
+        #expect(Track.seconds(try #require(cutter.settled)) >= end - 1e-3)
+    }
+
     @Test func silenceAndSteadyRoomNoiseNeverMakeAPiece() {
         var track = Track()
         track.silence(5)

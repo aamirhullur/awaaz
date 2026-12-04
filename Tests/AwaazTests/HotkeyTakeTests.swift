@@ -58,6 +58,7 @@ import Testing
         parts.quietLanding()
         parts.capture = FakeCapture()
         parts.recognizer = recognizer
+        parts.pieces = recognizer
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.focus = FakeFocus()
         parts.accessibility = FakeAccessibility()
