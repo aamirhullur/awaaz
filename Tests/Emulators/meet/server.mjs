@@ -86,12 +86,10 @@ export async function start(options = {}) {
       send(stateFor(next));
       shown = next;
     }
-  };
-
-  const catchUp = () => {
-    drain(time.now());
     schedule();
   };
+
+  const catchUp = () => drain(time.now());
 
   const schedule = () => {
     clearTimeout(timer);
