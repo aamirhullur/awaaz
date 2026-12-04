@@ -70,6 +70,7 @@ export async function start(options = {}) {
   let actions = [];
   let timer = null;
   let shown = 0;
+  let stopped = false;
 
   const stateFor = (at) => ({ ...stateAt(call, at, actions), clock: { mode: clock, playing: time.playing } });
   const snapshot = () => stateFor(time.now());
@@ -80,8 +81,7 @@ export async function start(options = {}) {
   };
 
   // ADR 0013 D328
-  const drain = () => {
-    const now = time.now();
+  const drain = (now) => {
     for (let next = nextChange(call, shown, actions); next !== null && next <= now; next = nextChange(call, next, actions)) {
       send(stateFor(next));
       shown = next;
@@ -89,21 +89,21 @@ export async function start(options = {}) {
   };
 
   const catchUp = () => {
-    drain();
+    drain(time.now());
     schedule();
   };
 
   const schedule = () => {
     clearTimeout(timer);
     timer = null;
-    if (!time.playing) return;
+    if (stopped || !time.playing) return;
     const next = nextChange(call, shown, actions);
     if (next !== null) timer = setTimeout(catchUp, Math.min(LONGEST_TIMER, Math.max(0, next - time.now())));
   };
 
-  const moved = () => {
-    const state = snapshot();
-    shown = state.time;
+  const publish = (at) => {
+    const state = stateFor(at);
+    shown = at;
     send(state);
     schedule();
     return state;
@@ -112,7 +112,7 @@ export async function start(options = {}) {
   const setTime = (to, where) => {
     if (!Number.isSafeInteger(to)) throw new ScenarioError(`${where}: ${to} ms is too large to count`);
     time.set(to);
-    return moved();
+    return publish(to);
   };
 
   const controls = {
@@ -126,28 +126,30 @@ export async function start(options = {}) {
       return setTime(parseTime(to, "jump"), "jump");
     },
     play() {
-      drain();
+      const now = time.now();
+      drain(now);
       time.play();
-      return moved();
+      return publish(now);
     },
     pause() {
       time.pause();
-      drain();
-      return moved();
+      const now = time.now();
+      drain(now);
+      return publish(now);
     },
     reset() {
       actions = [];
       time.set(0);
-      return moved();
+      return publish(0);
     },
     act(kind) {
       if (!ACTS.includes(kind)) throw new Error(`"${kind}" is not one of ${ACTS.join(", ")}`);
-      drain();
       const now = time.now();
+      drain(now);
       const problem = refusal(call, now, actions, kind);
       if (problem) return { refused: problem };
       actions = [...actions, { at: now, kind, who: "self" }];
-      return moved();
+      return publish(now);
     },
   };
 
@@ -180,8 +182,10 @@ export async function start(options = {}) {
   };
 
   const events = (request, response) => {
+    const now = time.now();
+    drain(now);
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-    response.write(`data: ${JSON.stringify(snapshot())}\n\n`);
+    response.write(`data: ${JSON.stringify(stateFor(now))}\n\n`);
     clients.add(response);
     request.on("close", () => clients.delete(response));
   };
@@ -258,6 +262,7 @@ export async function start(options = {}) {
     port: address.port,
     callUrl: `${url}/${call.code}`,
     async stop() {
+      stopped = true;
       clearTimeout(timer);
       for (const client of clients) client.end();
       clients.clear();
