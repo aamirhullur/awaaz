@@ -92,6 +92,14 @@ struct Drive {
         #expect(feed.slices(of: [], at: 8) == [])
     }
 
+    @Test func aPieceThatStartsBeforeTheCallKeepsOnlyItsPartAfter() {
+        let feed = WindowFeed(window: 10, step: 2)
+        let samples = ramp(5)
+        #expect(WindowFeed.sample(at: -0.000_125) == -2)
+        #expect(feed.slices(of: samples, at: -2) == [.audio(samples[2...])])
+        #expect(feed.slices(of: samples, at: -5) == [])
+    }
+
     @Test(arguments: [(10, 2), (10, 10), (7, 3)])
     func windowsReadWhatTheWholeTrackWouldGive(window: Int, step: Int) throws {
         var drive = Drive(window: window, step: step)

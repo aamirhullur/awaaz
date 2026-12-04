@@ -3,6 +3,7 @@ import AwaazAudio
 import AwaazCore
 import AwaazMeetings
 import AwaazRemote
+import AwaazSpeakers
 import AwaazSpeech
 import AwaazStore
 import AwaazTestSupport
@@ -58,6 +59,11 @@ struct Voice {
 
     mutating func pause(_ seconds: Double) {
         add(seconds) { _ in 0 }
+    }
+
+    mutating func play(_ samples: [Float]) {
+        let first = sample
+        add(Double(samples.count) / Self.rate) { samples[$0 - first] }
     }
 
     private mutating func add(_ seconds: Double, _ value: (Int) -> Float) {
@@ -219,6 +225,7 @@ nonisolated final class LoadingEngine: PieceHearing {
     func withCall(
         recognizer: FakeRecognizer = recognizer(), pieces: (any PieceHearing)? = nil,
         route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
+        voices: @escaping @Sendable () -> (any VoiceSorting)? = { nil },
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -236,6 +243,7 @@ nonisolated final class LoadingEngine: PieceHearing {
             parts.route = { speakers.route }
             parts.clock = rig.clock
             parts.hostTime = { _ in host.hostTime() }
+            parts.voices = voices
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
@@ -545,7 +553,7 @@ nonisolated final class LoadingEngine: PieceHearing {
             call.meetings.endAtQuit()
             #expect(call.meetings.phase == .idle)
             #expect(call.heard == ["yes I hear you"])
-            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.meeting.state == .interrupted)
             #expect(call.transcript?.meeting.endedAt != nil)
             #expect(await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
         }
