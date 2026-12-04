@@ -3,6 +3,7 @@
 # meet.google.com from this machine, and prints what a stand-in host received. No window opens and
 # no request leaves the machine: every other host name fails to resolve.
 # Usage: browser/run.sh [--no-host]. EXTENSION=<dir> loads another copy of the extension.
+# RECORD=<file> loads the recorder build instead and writes its log there (ADR 0018 D13).
 # CHROMIUM=<binary> picks the browser; by default Playwright's Chrome for Testing, never an installed Chrome.
 set -euo pipefail
 
@@ -25,6 +26,11 @@ work=$(mktemp -d)
 record="$work/messages.jsonl"
 with_host=1
 [ "${1-}" = "--no-host" ] && with_host=0
+record_to=${RECORD:-}
+if [ -n "$record_to" ]; then
+  record_to=$(cd "$(dirname "$record_to")" && pwd)/$(basename "$record_to")
+  extension=$(node "$here/../recorder/build.mjs" "$work/recorder-build")
+fi
 
 cleanup() {
   local status=$?
@@ -47,6 +53,19 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 mkdir -p "$work/profile/NativeMessagingHosts"
+if [ -n "$record_to" ]; then
+  printf '#!/bin/sh\nexec "%s" "%s" "%s" "$@"\n' "$(command -v node)" "$here/../recorder/host.mjs" "$record_to" > "$work/recorder.sh"
+  chmod +x "$work/recorder.sh"
+  cat > "$work/profile/NativeMessagingHosts/com.razah.awaaz.meet.recorder.json" <<JSON
+{
+  "name": "com.razah.awaaz.meet.recorder",
+  "description": "Writes the recorder build's log",
+  "path": "$work/recorder.sh",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://$id/"]
+}
+JSON
+fi
 if [ "$with_host" = 1 ]; then
   printf '#!/bin/sh\nexec "%s" "%s" "%s" "$@"\n' "$(command -v node)" "$here/host.mjs" "$record" > "$work/host.sh"
   chmod +x "$work/host.sh"
@@ -125,14 +144,22 @@ if [ "$with_host" = 0 ]; then
 fi
 
 await_line '"type":"roster"'
+echo "== a chat heading that starts with the left screen's words and a button that starts with Join now, while Meet redraws the grid: the call goes on"
+ab eval "(() => { const h = document.createElement('h2'); h.textContent = 'You left the meeting early'; document.querySelector('aside').appendChild(h); const b = document.createElement('button'); b.textContent = 'Join now to discuss'; document.body.appendChild(b); const grid = document.querySelector('.grid'); const parent = grid.parentNode; grid.remove(); setTimeout(() => parent.prepend(grid), 300); return 'decoys, grid redrawn'; })()"
+sleep 1.5
+if grep -q '"type":"left"' "$record"; then
+  echo "FAIL: a chat heading or an unrelated button ended the call" >&2
+  exit 1
+fi
+echo "no left"
 echo "== Ada goes quiet"
 ab eval "document.querySelector('.Oaajhc').className = 'gjg47c'; 'quiet'"
 await_line '"stopped","name":"Ada Okafor"'
 echo "== the person mutes"
 ab eval "document.querySelector('[data-is-muted]').setAttribute('data-is-muted', 'true'); 'muted'"
 await_line '"type":"muted","value":true'
-echo "== the person leaves"
-show left.html
+echo "== the person leaves: Meet hides the grid under the left screen"
+ab eval "(() => { document.querySelector('.grid').hidden = true; const h = document.createElement('h1'); h.textContent = 'You left the meeting'; document.body.appendChild(h); return 'left, grid hidden'; })()"
 await_line '"type":"left"'
 await_line "host exits"
 echo "== the person rejoins, then the tab moves to another meeting code with the old tiles still drawn"
@@ -153,11 +180,24 @@ echo "== Meet shows the new meeting's waiting screen, then its call"
 show lobby.html
 show call.html
 await_line '"code":"xyz-wxyz-xyz"'
-echo "== then the tab navigates away mid-call"
-ab open "https://meet.google.com/left.html" >/dev/null
+echo "== Meet swaps the grid for a heading whose text alone then turns into the left screen's"
+ab eval "(() => { const h = document.createElement('h1'); h.textContent = 'Loading'; document.querySelector('.grid').replaceWith(h); return 'loading'; })()"
+sleep 0.5
+ab eval "document.querySelector('h1').firstChild.data = 'You left the meeting'; 'text changed'"
 await_line '"type":"left"' 3
 await_line "host exits" 3
+echo "== the person rejoins, then the tab navigates away mid-call"
+show call.html
+await_line '"code":"xyz-wxyz-xyz"' 2
+ab open "https://meet.google.com/left.html" >/dev/null
+await_line '"type":"left"' 4
+await_line "host exits" 4
 echo "== what the host received"
 cat "$record"
 served
 quiet_log
+if [ -n "$record_to" ]; then
+  sleep 0.5
+  echo "== the recorder's log, $(wc -l < "$record_to" | tr -d ' ') entries"
+  node "$here/../recorder/summary.mjs" "$record_to"
+fi
