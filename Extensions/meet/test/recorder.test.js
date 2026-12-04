@@ -14,8 +14,11 @@ import { extensionFiles, fakePort, meetPage, silentConsole, source } from "./loa
 const recorderFile = (name) => fileURLToPath(new URL(`../recorder/${name}`, import.meta.url));
 const shippedFile = (name) => readFileSync(new URL(`../extension/${name}`, import.meta.url), "utf8");
 
-function callAndLeave(recorder) {
-  const meet = meetPage("lobby.html", { recorder });
+const LOG = "com.razah.awaaz.meet.recorder";
+const SECRETS = ["Ada", "Okafor", "Priya", "Raman", "Sam", "Rivera", "Tomas", "Lindqvist", "Lunch at noon?", "Chat Only Person", "secret caption text", "Caption Speaker", "You\"", "early", "spaces/", "fixture/devices", "abc-defg-hij", "abc", "defg", "hij"];
+
+function callAndLeave(recorder, onConnect) {
+  const meet = meetPage("lobby.html", { recorder, onConnect });
   meet.show("call.html");
   meet.advance(250);
   meet.document.querySelector(".Oaajhc").className = "gjg47c";
@@ -24,6 +27,26 @@ function callAndLeave(recorder) {
   meet.show("left.html");
   meet.advance(250);
   return meet;
+}
+
+function wired(sw) {
+  return (name, port) => {
+    const far = sw.connect(name);
+    const post = port.postMessage;
+    port.postMessage = (message) => {
+      post(message);
+      far.deliver(message);
+    };
+    const disconnect = port.disconnect;
+    port.disconnect = () => {
+      disconnect();
+      far.hangUp();
+    };
+  };
+}
+
+function assertNoSecrets(text, where) {
+  for (const secret of SECRETS) assert.equal(text.includes(secret), false, `${secret} in ${where}`);
 }
 
 function recorderWorker() {
@@ -52,6 +75,9 @@ function recorderWorker() {
   vm.runInContext(readFileSync(recorderFile("worker.js"), "utf8"), context, { filename: "recorder/worker.js" });
   return {
     natives,
+    get log() {
+      return natives.find((port) => port.name === LOG)?.messages ?? [];
+    },
     console: quiet.calls,
     connect(name) {
       const page = fakePort(name);
@@ -97,20 +123,24 @@ test("with the recorder loaded the extension sends exactly what it sends without
   assert.deepEqual(callAndLeave(true).messages, callAndLeave(false).messages);
 });
 
-test("the recorder logs each page state: its path, phase, the screen's words and element, each tile's drawn state and self name, and the mic", () => {
+test("the recorder logs each page state: its meeting code as a token, phase, the screen's words and element, each tile's drawn state and self name as a token with two flags, and the mic", () => {
   const meet = callAndLeave(true);
   const pages = meet.recorded.filter((entry) => entry.kind === "page");
+  const code = pages[0].code;
+  assert.match(code, /^h:[0-9a-f]{16}$/);
   assert.deepEqual(
-    pages.map((entry) => [entry.path, entry.phase, entry.screen]),
+    pages.map((entry) => [entry.code, entry.phase, entry.screen]),
     [
-      ["/abc-defg-hij", "outside", { words: "Asking to be let in", tag: "h1", role: null }],
-      ["/abc-defg-hij", "in", null],
-      ["/abc-defg-hij", "in", null],
-      ["/abc-defg-hij", "outside", { words: "You left the meeting", tag: "h1", role: null }],
+      [code, "outside", { words: "Asking to be let in", tag: "h1", role: null }],
+      [code, "in", null],
+      [code, "in", null],
+      [code, "outside", { words: "You left the meeting", tag: "h1", role: null }],
     ],
   );
+  const self = pages[1].tiles[0].self;
+  assert.match(self.name, /^h:[0-9a-f]{16}$/);
   assert.deepEqual(pages[1].tiles, [
-    { p: "p1", drawn: "drawn", self: "Sam Rivera", selfInside: 1, speaks: true, label: "self label" },
+    { p: "p1", drawn: "drawn", self: { name: self.name, empty: false, first: true }, selfInside: 1, speaks: true, label: "self label" },
     { p: "p2", drawn: "drawn", self: null, selfInside: 0, speaks: true, label: "name" },
     { p: "p3", drawn: "drawn", self: null, selfInside: 0, speaks: false, label: "name" },
     { p: "p4", drawn: "drawn", self: null, selfInside: 0, speaks: true, label: "name" },
@@ -122,10 +152,10 @@ test("the recorder logs each page state: its path, phase, the screen's words and
   assert.deepEqual(meet.recorded[0], { t: 1_000_000, kind: "start", version: "0.1.0" });
 });
 
-test("each observer batch is summed up by what changed and where, with the time the phase check took", () => {
-  const meet = meetPage("lobby.html", { recorder: true });
+test("observer batches are summed up by what changed and where, with the max and total time of the phase check, the page read and the change count", () => {
+  const meet = meetPage("lobby.html", { recorder: true, perfStep: 1 });
   meet.show("call.html");
-  meet.advance(250);
+  meet.advance(1000);
   const doc = meet.document;
   meet.mutate("data-audio-level", [
     { type: "attributes", target: doc.querySelector('[data-audio-level="2"]'), attributeName: "data-audio-level" },
@@ -133,27 +163,76 @@ test("each observer batch is summed up by what changed and where, with the time 
     { type: "characterData", target: doc.querySelector("aside .message span").firstChild },
     { type: "childList", target: doc.querySelector(".grid"), addedNodes: [doc.querySelector(".tile")], removedNodes: [] },
   ]);
-  const batch = meet.recorded.filter((entry) => entry.kind === "batch").at(-1);
+  meet.advance(1000);
+  const batch = meet.recorded.filter((entry) => entry.kind === "batches").at(-1);
   assert.deepEqual(batch.changes, { "data-audio-level tile": 1, "data-is-muted mic": 1, "text other": 1, "added tile": 1 });
+  assert.equal(batch.batches, 1);
   assert.equal(batch.records, 4);
-  assert.equal(batch.phaseMs, 0);
+  assert.deepEqual([batch.phaseMs, batch.pageMs, batch.changesMs], [{ max: 1, total: 1 }, { max: 1, total: 1 }, { max: 1, total: 1 }]);
 });
 
-test("the recorder keeps no chat or caption text and no participant's name or id, only the self name Meet puts on tiles, and a near miss only as the words it nearly matched", () => {
-  const meet = callAndLeave(true);
+test("however fast Meet changes the page, the recorder logs at most one batch entry a second", () => {
+  const meet = meetPage("call.html", { recorder: true, perfStep: 1 });
+  const tile = meet.document.querySelector('[data-audio-level="2"]');
+  const start = meet.recorded.length;
+  for (let i = 0; i < 300; i += 1) {
+    tile.setAttribute("style", `opacity: ${i % 2}`);
+    meet.mutate("style", [{ type: "attributes", target: tile, attributeName: "style" }]);
+    meet.advance(10);
+  }
+  meet.advance(1000);
+  const batches = meet.recorded.slice(start).filter((entry) => entry.kind === "batch" || entry.kind === "batches");
+  assert.ok(batches.length <= 4, `${batches.length} batch entries in 4 s`);
+  assert.equal(batches.reduce((sum, entry) => sum + entry.batches, 0), 300);
+  assert.deepEqual(batches.at(-1).pageMs.max, 1);
+  assert.equal(batches.reduce((sum, entry) => sum + entry.changesMs.total, 0), 300);
+});
+
+test("the recorder keeps no chat or caption text, no name, no participant id and no meeting code, in the page's entries, the log and its summary, and a near miss only as the words it nearly matched", () => {
+  const sw = recorderWorker();
+  const meet = callAndLeave(true, wired(sw));
   meet.show("call.html", (doc) => {
     const decoy = doc.createElement("h2");
     decoy.textContent = "You left the meeting early";
     doc.querySelector("aside").appendChild(decoy);
   });
-  meet.advance(250);
+  meet.advance(1500);
   const page = meet.recorded.filter((entry) => entry.kind === "page").at(-1);
   assert.deepEqual(page.near, [{ words: "You left the meeting", source: "text", extra: 6, panel: true, drawn: "drawn" }]);
-  const text = JSON.stringify(meet.recorded);
-  for (const secret of ["Lunch at noon?", "Chat Only Person", "secret caption text", "Caption Speaker", "Priya", "Tomas", "Ada", "You\"", "early", "spaces/"]) {
-    assert.equal(text.includes(secret), false, `${secret} recorded`);
-  }
-  assert.ok(text.includes("Sam Rivera"));
+  assertNoSecrets(JSON.stringify(meet.recorded), "the page's entries");
+  const log = sw.log.map((entry) => JSON.stringify(entry)).join("\n");
+  assert.ok(sw.log.some((entry) => entry.kind === "sent" && entry.message.type === "roster"));
+  assert.ok(sw.log.some((entry) => entry.kind === "sent" && entry.message.type === "speaking"));
+  assert.ok(sw.log.some((entry) => entry.kind === "page" && entry.tiles?.some((tile) => tile.self)));
+  assertNoSecrets(log, "the log");
+  assertNoSecrets(summary(log), "the summary");
+});
+
+test("in the log every name is an alias in order of first sight, the same in tiles and messages, with the person's own marked self, and the meeting code is c1", () => {
+  const sw = recorderWorker();
+  callAndLeave(true, wired(sw));
+  const tile = sw.log.find((entry) => entry.kind === "page" && entry.tiles?.length).tiles[0];
+  assert.deepEqual(tile.self, { alias: "n1", empty: false, first: true });
+  const sent = sw.log.filter((entry) => entry.kind === "sent").map((entry) => entry.message);
+  assert.deepEqual(sent[0], { type: "roster", code: "c1", names: ["n2", "n3", "n1 (self)", "n4"] });
+  assert.deepEqual(sent.filter((message) => message.type === "speaking").map((message) => message.name), ["n2", "n3"]);
+  assert.deepEqual([...new Set(sw.log.filter((entry) => entry.kind === "page").map((entry) => entry.code))], ["c1"]);
+});
+
+test("a self name is logged as empty when blank, and as not the first when it differs from the first one seen", () => {
+  const sw = recorderWorker();
+  const meet = meetPage("call.html", { recorder: true, onConnect: wired(sw) });
+  meet.show("call.html", (doc) => doc.querySelector(".tile").setAttribute("data-self-name", "  "));
+  meet.show("call.html", (doc) => doc.querySelector(".tile").setAttribute("data-self-name", "Someone Else"));
+  meet.show("call.html");
+  const selves = sw.log.filter((entry) => entry.kind === "page").map((entry) => entry.tiles[0].self);
+  assert.deepEqual(selves, [
+    { alias: "n1", empty: false, first: true },
+    { alias: null, empty: true, first: false },
+    { alias: "n2", empty: false, first: false },
+    { alias: "n1", empty: false, first: true },
+  ]);
+  assert.equal(JSON.stringify(sw.log).includes("Someone"), false);
 });
 
 test("when its connection drops, as when the tab goes into the back-forward cache, the page recorder reconnects on its next entry and logs nothing", () => {
@@ -162,12 +241,12 @@ test("when its connection drops, as when the tab goes into the back-forward cach
   meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.recorderPorts.length, 2);
-  assert.equal(meet.recorderPorts[1].messages[0].kind, "batch");
+  assert.equal(meet.recorderPorts[1].messages[0].kind, "page");
   assert.equal(meet.ports.length, 1);
   assert.deepEqual(meet.console, []);
 });
 
-test("the recorder's worker gives its host every recorder entry and every message on a meet connection, while the Awaaz host still gets the call", () => {
+test("the recorder's worker gives its host every recorder entry and every message on a meet connection with names and code as aliases, while the Awaaz host still gets the call", () => {
   const sw = recorderWorker();
   sw.connect("meet-recorder").deliver({ t: 1, kind: "start", version: "0.1.0" });
   const page = sw.connect("meet");
@@ -179,9 +258,10 @@ test("the recorder's worker gives its host every recorder entry and every messag
   const log = sw.natives.find((port) => port.name === "com.razah.awaaz.meet.recorder");
   assert.deepEqual(awaaz.messages, [roster, { type: "left" }]);
   assert.deepEqual(log.messages, [
+    { t: 7, kind: "aliases", event: "new" },
     { t: 1, kind: "start", version: "0.1.0" },
     { t: 7, kind: "port", event: "opened" },
-    { t: 7, kind: "sent", message: roster },
+    { t: 7, kind: "sent", message: { type: "roster", code: "c1", names: ["n1"] } },
     { t: 7, kind: "sent", message: { type: "left" } },
     { t: 7, kind: "port", event: "closed" },
   ]);
@@ -222,12 +302,15 @@ test("the recorder's host writes each message as one line of JSON and keeps goin
 });
 
 test("a recorder log reads as a timeline of page states, connections and messages, then the batches in sum", () => {
-  const meet = callAndLeave(true);
-  const sent = meet.messages.map((message) => ({ t: meet.now, kind: "sent", message }));
-  const lines = summary([...meet.recorded, ...sent].map((entry) => JSON.stringify(entry)).join("\n")).split("\n");
-  assert.match(lines[0], /^\+\s+0 ms start$/);
-  assert.match(lines[2], /\/abc-defg-hij outside on "Asking to be let in" \(h1\), tiles 0\/0 drawn, mic muted=false$/);
-  assert.match(lines[3], /\/abc-defg-hij in, tiles 6\/6 drawn, self p1="Sam Rivera", mic muted=false$/);
+  const sw = recorderWorker();
+  const meet = callAndLeave(true, wired(sw));
+  meet.advance(1000);
+  const lines = summary(sw.log.map((entry) => JSON.stringify(entry)).join("\n")).split("\n");
+  assert.match(lines[0], /^\+\s+0 ms   aliases new$/);
+  assert.match(lines[1], /^\+\s*\d+ ms start$/);
+  assert.match(lines[3], /c1 outside on "Asking to be let in" \(h1\), tiles 0\/0 drawn, mic muted=false$/);
+  assert.match(lines[4], /c1 in, tiles 6\/6 drawn, self p1=n1, mic muted=false$/);
+  assert.ok(lines.some((line) => line.includes('sent {"type":"roster","code":"c1","names":["n2","n3","n1 (self)","n4"]}')));
   assert.ok(lines.some((line) => line.includes('sent {"type":"left"}')));
-  assert.match(lines.at(-1), /^\d+ observer batches, slowest phase check 0 ms, changes \{\}$/);
+  assert.match(lines.at(-1), /^\d+ observer batches in \d+ entries; phase max 0 ms, total 0 ms; page max 0 ms, total 0 ms; changes max 0 ms, total 0 ms; changes \{\}$/);
 });

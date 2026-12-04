@@ -89,7 +89,7 @@ export function onlyAllowedKeys(message) {
   return allowed !== undefined && Object.keys(message).every((key) => allowed.includes(key));
 }
 
-export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}, recorder = false } = {}) {
+export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}, recorder = false, onConnect = () => {}, perfStep = 0 } = {}) {
   const ports = [];
   const recorded = [];
   const observers = [];
@@ -99,6 +99,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
   const doorChecks = [];
   let nextTimer = 1;
   let now = 1_000_000;
+  let perf = 0;
   const quiet = silentConsole();
 
   class FakeObserver {
@@ -130,7 +131,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
     },
     MutationObserver: FakeObserver,
     Date: { now: () => now },
-    performance: { now: () => now },
+    performance: { now: () => (perfStep > 0 ? (perf += perfStep) : now) },
     setTimeout: (callback, delay) => {
       const id = nextTimer++;
       timers.set(id, { at: now + Math.max(0, delay), callback });
@@ -144,6 +145,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
         connect: ({ name }) => {
           const port = fakePort(name);
           (name === "meet-recorder" ? recorded : ports).push(port);
+          onConnect(name, port);
           return port;
         },
         getManifest: () => JSON.parse(source("manifest.json")),
