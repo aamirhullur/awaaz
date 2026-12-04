@@ -56,35 +56,72 @@ import Testing
                 == ModelHome.fingerprint(of: URL(filePath: path, directoryHint: .notDirectory)))
     }
 
-    enum Marker: CaseIterable, Sendable {
-        case missing, pathAndSize, leadingSlash
-    }
-
     // ADR 0014 D105
-    @Test(arguments: Marker.allCases)
-    func settledFilesThatMatchAreKeptWhateverTheMarkerSays(_ marker: Marker) throws {
+    @Test(arguments: [
+        nil, "Encoder.mlmodelc/weights.bin\t7\nvocab.json\t2",
+        "/Encoder.mlmodelc/weights.bin\t7\t0011223344556677\n/vocab.json\t2\t8899aabbccddeeff",
+    ])
+    func aCopyAnEarlierBuildSettledIsKeptAndItsMarkerRemoved(marker: String?) throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")
         let bundled = try bundle(["Encoder.mlmodelc/weights.bin": "weights", "vocab.json": "{}"])
-        try #require(ModelHome.settle(bundled, into: home) == home)
-        let current = try ModelHome.fingerprint(of: bundled)
-        let lines = current.split(separator: "\n")
+        try FileManager.default.createDirectory(
+            at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: bundled, to: home)
         let markerFile = home.appendingPathExtension("fingerprint")
-        switch marker {
-        case .missing:
-            try FileManager.default.removeItem(at: markerFile)
-        case .pathAndSize:
-            try lines.map { $0.split(separator: "\t").prefix(2).joined(separator: "\t") }
-                .joined(separator: "\n").write(to: markerFile, atomically: true, encoding: .utf8)
-        case .leadingSlash:
-            try lines.map { "/" + $0 }.joined(separator: "\n")
-                .write(to: markerFile, atomically: true, encoding: .utf8)
-        }
+        try marker?.write(to: markerFile, atomically: true, encoding: .utf8)
         let weights = home.appending(path: "Encoder.mlmodelc/weights.bin")
         let before = try identity(of: weights)
         #expect(ModelHome.settle(bundled, into: home) == home)
         #expect(try identity(of: weights) == before)
-        #expect(try String(contentsOf: markerFile, encoding: .utf8) == current)
+        #expect(!FileManager.default.fileExists(atPath: markerFile.path(percentEncoded: false)))
+    }
+
+    // ADR 0014 D105
+    @Test func anOrdinaryLaunchReadsNoModelBytes() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["Encoder.mlmodelc/weights.bin": "weights"])
+        try #require(ModelHome.settle(bundled, into: home) == home)
+        for folder in [bundled, home] {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0],
+                ofItemAtPath: folder.appending(path: "Encoder.mlmodelc/weights.bin")
+                    .path(percentEncoded: false))
+        }
+        #expect(ModelHome.settle(bundled, into: home) == home)
+    }
+
+    // ADR 0014 D28
+    @Test func aSettleWaitsWhileAnotherProcessStagesAndKeepsWhatItPublished() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = FileManager.default
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["vocab.json": "{}"])
+        try manager.createDirectory(
+            at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let other = open(
+            home.appendingPathExtension("lock").path(percentEncoded: false),
+            O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        try #require(other >= 0)
+        try #require(flock(other, LOCK_EX) == 0)
+        let staging = home.appendingPathExtension("partial-99999")
+        try manager.copyItem(at: bundled, to: staging)
+        let (events, sink) = AsyncStream.makeStream(of: String.self)
+        DispatchQueue.global().async {
+            let settled = ModelHome.settle(
+                bundled, into: home, whileWaiting: { sink.yield("waiting") })
+            sink.yield(settled == home ? "settled" : "in place")
+            sink.finish()
+        }
+        var heard = events.makeAsyncIterator()
+        #expect(await heard.next() == "waiting")
+        #expect(manager.fileExists(atPath: staging.path(percentEncoded: false)))
+        try manager.moveItem(at: staging, to: home)
+        let published = try identity(of: home.appending(path: "vocab.json"))
+        close(other)
+        #expect(await heard.next() == "settled")
+        #expect(try identity(of: home.appending(path: "vocab.json")) == published)
     }
 
     static let temporaryVolumeIgnoresCase =
@@ -109,7 +146,25 @@ import Testing
         #expect(try identity(of: home.appending(path: "vocab.json")) == before)
         #expect(
             try FileManager.default.contentsOfDirectory(atPath: homes.path(percentEncoded: false))
-                .sorted() == ["model", "model.fingerprint"])
+                .sorted() == ["model", "model.lock", "model.record"])
+    }
+
+    // ADR 0014 D106
+    @Test(.enabled(if: temporaryVolumeIgnoresCase))
+    func aCopyAnEarlierBuildSettledInAnotherCaseIsKept() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundled = try bundle(["Encoder.mlmodelc/weights.bin": "weights", "vocab.json": "{}"])
+        let homes = root.appending(path: "home")
+        let legacy = homes.appending(path: "MODEL")
+        try FileManager.default.createDirectory(at: homes, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: bundled, to: legacy)
+        try "an earlier build's marker".write(
+            to: legacy.appendingPathExtension("fingerprint"), atomically: true, encoding: .utf8)
+        let weights = legacy.appending(path: "Encoder.mlmodelc/weights.bin")
+        let before = try identity(of: weights)
+        let home = try #require(ModelHome.home(for: bundled, in: homes))
+        #expect(ModelHome.settle(bundled, into: home) == home)
+        #expect(try identity(of: weights) == before)
     }
 
     // ADR 0014 D34
@@ -178,17 +233,16 @@ import Testing
     }
 
     // ADR 0014 D41
-    @Test func theFingerprintSamplesBothEndsOfABigFile() throws {
+    @Test func aChangedByteAnywhereReplacesTheSettledCopy() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let big = String(repeating: "w", count: ModelHome.sampleBytes * 3)
-        let first = try ModelHome.fingerprint(of: try bundle(["weights.bin": big]))
-        let tailChanged = try ModelHome.fingerprint(
-            of: try bundle(["weights.bin": String(big.dropLast()) + "x"]))
-        let headChanged = try ModelHome.fingerprint(
-            of: try bundle(["weights.bin": "x" + String(big.dropFirst())]))
-        #expect(first != tailChanged)
-        #expect(first != headChanged)
-        #expect(first == (try ModelHome.fingerprint(of: try bundle(["weights.bin": big]))))
+        let home = root.appending(path: "home").appending(path: "model")
+        let original = String(repeating: "w", count: 192 * 1024)
+        let changed = String(original.prefix(65_536)) + "x" + String(original.dropFirst(65_537))
+        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": original]), into: home)
+        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": changed]), into: home)
+        let text = try String(
+            contentsOf: home.appending(path: "Encoder.mlmodelc/weights.bin"), encoding: .utf8)
+        #expect(text == changed)
     }
 
     // ADR 0014 D42

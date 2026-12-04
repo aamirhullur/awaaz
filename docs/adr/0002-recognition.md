@@ -198,12 +198,6 @@ Where: `Sources/AwaazParakeet/LoadRetry.swift` (run)
 
 Runs `load` until it succeeds or the waits run out, sleeping on `clock` between attempts, and throws the last failure; `failed` hears each failure that is tried again. A cancelled load is not tried again.
 
-### D33. Recheck after cloning models
-
-Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome)
-
-Another process may have settled the same models while this one cloned.
-
 ### D34. Rolling word keeps key for rematch
 
 Where: `Sources/AwaazParakeet/RollingPass.swift` (Word)

@@ -1,17 +1,11 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Synchronization
 import os
 
 // ADR 0014 D26
 package enum ModelHome {
-    private final class Settlement: Sendable {
-        let lock = Mutex(())
-    }
-
-    // ADR 0014 D28
-    private static let settlements = Mutex<[URL: Settlement]>([:])
-
     // ADR 0014 D27
     static func home(for bundled: URL) -> URL? {
         guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
@@ -39,61 +33,90 @@ package enum ModelHome {
         return path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
-    static func settle(_ bundled: URL, into home: URL?) -> URL {
+    // ADR 0014 D28
+    static func settle(_ bundled: URL, into home: URL?, whileWaiting: () -> Void = {}) -> URL {
         guard let home else { return bundled }
-        let destination = home.standardizedFileURL
-        let settlement = settlements.withLock { locks in
-            if let existing = locks[destination] { return existing }
-            let new = Settlement()
-            locks[destination] = new
-            return new
-        }
-        return settlement.lock.withLock { _ in settleBundled(bundled, into: home) }
-    }
-
-    private static func settleBundled(_ bundled: URL, into home: URL) -> URL {
-        let fingerprintFile = home.appendingPathExtension("fingerprint")
-        let manager = FileManager.default
-        // ADR 0014 D105
-        func settled(_ wanted: String) -> Bool {
-            guard (try? fingerprint(of: home)) == wanted else { return false }
-            if (try? String(contentsOf: fingerprintFile, encoding: .utf8)) != wanted {
-                try? wanted.write(to: fingerprintFile, atomically: true, encoding: .utf8)
-            }
-            return true
-        }
-        removeRetired(beside: home, keeping: bundled.deletingLastPathComponent())
         do {
-            let wanted = try fingerprint(of: bundled)
-            if settled(wanted) { return home }
-            try manager.createDirectory(
+            try FileManager.default.createDirectory(
                 at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
-            removeStaleStaging(beside: home)
-            let staging = home.appendingPathExtension(
-                "partial-\(ProcessInfo.processInfo.processIdentifier)")
-            // ADR 0014 D30
-            try manager.copyItem(at: bundled, to: staging)
-            // ADR 0002 D33
-            if settled(wanted) {
-                try? manager.removeItem(at: staging)
-                return home
-            }
-            try? manager.removeItem(at: fingerprintFile)
-            try? manager.removeItem(at: home)
-            do {
-                try manager.moveItem(at: staging, to: home)
-            } catch {
-                try? manager.removeItem(at: staging)
-                if settled(wanted) { return home }
-                throw error
-            }
-            try wanted.write(to: fingerprintFile, atomically: true, encoding: .utf8)
-            Log.parakeet.notice("models settled outside the bundle, compiled once from now on")
-            return home
+            let held = try lock(beside: home, whileWaiting: whileWaiting)
+            defer { close(held) }
+            return try settleBundled(bundled, into: home)
         } catch {
             Log.parakeet.error(
                 "models could not settle outside the bundle, loading in place: \(error)")
             return bundled
+        }
+    }
+
+    // ADR 0014 D28
+    private static func lock(beside home: URL, whileWaiting: () -> Void) throws -> Int32 {
+        let file = open(
+            home.appendingPathExtension("lock").path(percentEncoded: false),
+            O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var result = flock(file, LOCK_EX | LOCK_NB)
+        if result != 0, errno == EWOULDBLOCK {
+            whileWaiting()
+            repeat { result = flock(file, LOCK_EX) } while result != 0 && errno == EINTR
+        }
+        guard result == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            close(file)
+            throw POSIXError(code)
+        }
+        return file
+    }
+
+    private static func settleBundled(_ bundled: URL, into home: URL) throws -> URL {
+        let manager = FileManager.default
+        removeRetired(beside: home, keeping: bundled.deletingLastPathComponent())
+        removeLeftovers(beside: home)
+        let recordFile = home.appendingPathExtension("record")
+        let record = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: recordFile))
+        let shipped = try identities(of: bundled)
+        let settled = try? identities(of: home)
+        // ADR 0014 D105
+        if let record, record.bundle == shipped, record.settled == settled { return home }
+        let wanted = try fingerprint(of: bundled)
+        if let settled {
+            let known = record?.settled == settled ? record?.fingerprint : nil
+            if (known ?? (try? fingerprint(of: home))) == wanted {
+                save(Record(bundle: shipped, settled: settled, fingerprint: wanted), to: recordFile)
+                return home
+            }
+        }
+        let staging = home.appendingPathExtension(
+            "partial-\(ProcessInfo.processInfo.processIdentifier)")
+        // ADR 0014 D30
+        try manager.copyItem(at: bundled, to: staging)
+        try? manager.removeItem(at: recordFile)
+        try? manager.removeItem(at: home)
+        do {
+            try manager.moveItem(at: staging, to: home)
+        } catch {
+            try? manager.removeItem(at: staging)
+            throw error
+        }
+        if let published = try? identities(of: home) {
+            save(Record(bundle: shipped, settled: published, fingerprint: wanted), to: recordFile)
+        }
+        Log.parakeet.notice("models settled outside the bundle, compiled once from now on")
+        return home
+    }
+
+    // ADR 0014 D105
+    struct Record: Codable, Equatable {
+        let bundle: [String]
+        let settled: [String]
+        let fingerprint: String
+    }
+
+    private static func save(_ record: Record, to file: URL) {
+        do {
+            try JSONEncoder().encode(record).write(to: file, options: .atomic)
+        } catch {
+            Log.parakeet.error("models settled, but their record could not be written: \(error)")
         }
     }
 
@@ -108,8 +131,7 @@ package enum ModelHome {
         else { return }
         for entry in settled {
             // ADR 0014 D32
-            let file = entry.lastPathComponent
-            guard !shipped.contains(where: { file == $0 || file.hasPrefix($0 + ".") }) else {
+            guard !shipped.contains(where: { suffix(of: entry, for: $0) != nil }) else {
                 continue
             }
             try? manager.removeItem(at: entry)
@@ -120,50 +142,106 @@ package enum ModelHome {
     }
 
     // ADR 0014 D33
-    private static func removeStaleStaging(beside home: URL) {
+    // ADR 0014 D105
+    private static func removeLeftovers(beside home: URL) {
         let manager = FileManager.default
-        let prefix = home.lastPathComponent + ".partial"
         guard
             let siblings = try? manager.contentsOfDirectory(
                 at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)
         else { return }
-        let alive = "\(prefix)-\(ProcessInfo.processInfo.processIdentifier)"
-        for sibling in siblings
-        where sibling.lastPathComponent.hasPrefix(prefix) && sibling.lastPathComponent != alive {
+        for sibling in siblings {
+            guard let rest = suffix(of: sibling, for: home.lastPathComponent),
+                rest.hasPrefix(".partial") || rest == ".fingerprint"
+            else { continue }
             try? manager.removeItem(at: sibling)
         }
+    }
+
+    // ADR 0014 D106
+    private static func suffix(of entry: URL, for model: String) -> Substring? {
+        let name = entry.lastPathComponent
+        guard name.count >= model.count else { return nil }
+        let rest = name.dropFirst(model.count)
+        guard rest.isEmpty || rest.hasPrefix(".") else { return nil }
+        let spelled = entry.deletingLastPathComponent().appending(path: model + rest)
+        guard let item = volumeItem(entry), item == volumeItem(spelled) else { return nil }
+        return rest
+    }
+
+    private static func volumeItem(_ url: URL) -> [Int]? {
+        guard
+            let attributes = try? FileManager.default.attributesOfItem(
+                atPath: url.path(percentEncoded: false)),
+            let volume = attributes[.systemNumber] as? Int,
+            let item = attributes[.systemFileNumber] as? Int
+        else { return nil }
+        return [volume, item]
+    }
+
+    private struct File {
+        let path: String
+        let size: Int
+        let item: Int
+        let modified: Double
+    }
+
+    private static func files(in directory: URL) throws -> [File] {
+        guard
+            let entries = FileManager.default.enumerator(
+                atPath: directory.path(percentEncoded: false))
+        else { throw CocoaError(.fileReadNoSuchFile) }
+        var files: [File] = []
+        for case let path as String in entries {
+            let attributes = entries.fileAttributes ?? [:]
+            guard attributes[.type] as? FileAttributeType == .typeRegular else { continue }
+            files.append(
+                File(
+                    path: path, size: attributes[.size] as? Int ?? -1,
+                    item: attributes[.systemFileNumber] as? Int ?? -1,
+                    modified: (attributes[.modificationDate] as? Date)?
+                        .timeIntervalSinceReferenceDate ?? -1))
+        }
+        return files
+    }
+
+    // ADR 0014 D105
+    static func identities(of directory: URL) throws -> [String] {
+        try files(in: directory).map { "\($0.path)\t\($0.size)\t\($0.item)\t\($0.modified)" }
+            .sorted()
     }
 
     // ADR 0014 D34
     // ADR 0014 D104
     static func fingerprint(of directory: URL) throws -> String {
-        guard
-            let files = FileManager.default.enumerator(
-                atPath: directory.path(percentEncoded: false))
-        else { throw CocoaError(.fileReadNoSuchFile) }
-        var lines: [String] = []
-        for case let path as String in files {
-            guard files.fileAttributes?[.type] as? FileAttributeType == .typeRegular else {
-                continue
-            }
-            let size = files.fileAttributes?[.size] as? Int ?? -1
-            let sample = try sample(of: directory.appending(path: path), size: size)
-            lines.append("\(path)\t\(size)\t\(sample)")
-        }
-        return lines.sorted().joined(separator: "\n")
+        try files(in: directory).map { file in
+            let sum = try digest(of: directory.appending(path: file.path), size: file.size)
+            return "\(file.path)\t\(file.size)\t\(sum)"
+        }.sorted().joined(separator: "\n")
     }
 
-    static let sampleBytes = 64 * 1024
+    static let pieceBytes = 16 << 20
 
-    private static func sample(of file: URL, size: Int) throws -> String {
+    // ADR 0014 D34
+    private static func digest(of file: URL, size: Int) throws -> String {
+        let count = max(1, (size + pieceBytes - 1) / pieceBytes)
+        let pieces = Mutex([String?](repeating: nil, count: count))
+        DispatchQueue.concurrentPerform(iterations: count) { index in
+            let sum = try? digest(of: file, piece: index)
+            pieces.withLock { $0[index] = sum }
+        }
+        let sums = pieces.withLock { $0 }.compactMap { $0 }
+        guard sums.count == count else { throw CocoaError(.fileReadUnknown) }
+        return hex(SHA256.hash(data: Data(sums.joined(separator: "\n").utf8)))
+    }
+
+    private static func digest(of file: URL, piece: Int) throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
-        var hasher = SHA256()
-        if let head = try handle.read(upToCount: sampleBytes) { hasher.update(data: head) }
-        if size > sampleBytes {
-            try handle.seek(toOffset: UInt64(max(sampleBytes, size - sampleBytes)))
-            if let tail = try handle.read(upToCount: sampleBytes) { hasher.update(data: tail) }
-        }
-        return hasher.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+        try handle.seek(toOffset: UInt64(piece * pieceBytes))
+        return hex(SHA256.hash(data: try handle.read(upToCount: pieceBytes) ?? Data()))
+    }
+
+    private static func hex(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
     }
 }
