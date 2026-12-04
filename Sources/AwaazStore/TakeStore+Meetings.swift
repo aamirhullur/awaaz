@@ -153,13 +153,14 @@ extension TakeStore {
     public func storedMeeting(id: UUID) throws -> StoredMeeting? {
         let read = try queue.read {
             db -> (
-                MeetingRecord, [MeetingName], [SpeakingMark], [MeetingSpeakerRecord],
-                [MeetingLineRow]
+                MeetingRecord, [MeetingName], [SpeakingMark], [TimeInterval],
+                [MeetingSpeakerRecord], [MeetingLineRow]
             )? in
             guard let row = try MeetingRow.fetchOne(db, key: id.uuidString) else { return nil }
             return (
                 try row.record(), try Self.meetingNames(of: id, db),
-                try Self.speakingMarks(of: id, db), try Self.speakers(of: [id], db)[id] ?? [],
+                try Self.speakingMarks(of: id, db), try Self.bookmarks(of: id, db),
+                try Self.speakers(of: [id], db)[id] ?? [],
                 try MeetingLineRow.fetchAll(
                     db,
                     sql:
@@ -167,20 +168,21 @@ extension TakeStore {
                     arguments: [id.uuidString])
             )
         }
-        guard let (meeting, names, marks, speakers, lines) = read else { return nil }
+        guard let (meeting, names, marks, bookmarks, speakers, lines) = read else { return nil }
         return StoredMeeting(
             meeting: meeting, speakers: speakers, lines: try lines.map { try $0.record() },
-            names: names, marks: marks)
+            names: names, marks: marks, bookmarks: bookmarks)
     }
 
     // ADR 0007 D110
-    /// Puts back a meeting `deleteMeeting(id:)` removed, with its speakers, lines under their own ids, names and marks, in one transaction; a meeting or line id already stored throws and stores nothing.
+    /// Puts back a meeting `deleteMeeting(id:)` removed, with its speakers, lines under their own ids, names, speaking marks and bookmarks, in one transaction; a meeting or line id already stored throws and stores nothing.
     public func restore(_ stored: StoredMeeting) throws {
         let meeting = stored.meeting
         guard Exporter.canRepresentDate(meeting.startedAt),
             meeting.endedAt.map(Exporter.canRepresentDate) != false,
             stored.lines.allSatisfy({ $0.start.isFinite && $0.end.isFinite }),
-            stored.marks.allSatisfy({ $0.start.isFinite && $0.end.isFinite })
+            stored.marks.allSatisfy({ $0.start.isFinite && $0.end.isFinite }),
+            stored.bookmarks.allSatisfy({ $0.isFinite && $0 >= 0 })
         else { throw TakeStoreError.invalidMeetingTime }
         let words = try stored.lines.map { try MeetingLineRow.data($0.words) }
         try queue.write { db in
@@ -214,6 +216,11 @@ extension TakeStore {
                         VALUES (?, ?, ?, ?)
                         """,
                     arguments: [meeting.id.uuidString, mark.name, mark.start, mark.end])
+            }
+            for offset in stored.bookmarks {
+                try db.execute(
+                    sql: "INSERT INTO meeting_bookmarks (meetingID, offsetSeconds) VALUES (?, ?)",
+                    arguments: [meeting.id.uuidString, offset])
             }
         }
         Log.store.info("Restored meeting \(meeting.id.uuidString, privacy: .public)")
@@ -307,6 +314,33 @@ extension TakeStore {
     /// The speaking marks stored for `meeting`, in time order.
     public func speakingMarks(of meeting: UUID) throws -> [SpeakingMark] {
         try queue.read { db in try Self.speakingMarks(of: meeting, db) }
+    }
+
+    // ADR 0007 D112
+    /// Saves the time of a bookmark in seconds since the meeting began.
+    public func addBookmark(at offset: TimeInterval, to meeting: UUID) throws {
+        guard offset.isFinite, offset >= 0 else { throw TakeStoreError.invalidMeetingTime }
+        try queue.write { db in
+            try Self.requireMeeting(meeting, db)
+            try db.execute(
+                sql: "INSERT INTO meeting_bookmarks (meetingID, offsetSeconds) VALUES (?, ?)",
+                arguments: [meeting.uuidString, offset])
+        }
+    }
+
+    /// Bookmark offsets for the meeting, in time order.
+    public func bookmarks(of meeting: UUID) throws -> [TimeInterval] {
+        try queue.read { db in try Self.bookmarks(of: meeting, db) }
+    }
+
+    private static func bookmarks(of meeting: UUID, _ db: Database) throws -> [TimeInterval] {
+        try Double.fetchAll(
+            db,
+            sql: """
+                SELECT offsetSeconds FROM meeting_bookmarks WHERE meetingID = ?
+                ORDER BY offsetSeconds, id
+                """,
+            arguments: [meeting.uuidString])
     }
 
     // ADR 0007 D105
@@ -470,7 +504,7 @@ extension TakeStore {
     }
 
     private struct MeetingExportRows {
-        let meetings: [(MeetingRecord, [MeetingName], [SpeakingMark])]
+        let meetings: [(MeetingRecord, [MeetingName], [SpeakingMark], [TimeInterval])]
         let speakers: [MeetingSpeakerRow]
         let lines: [MeetingLineRow]
     }
@@ -481,7 +515,9 @@ extension TakeStore {
         ).map { row in
             let meeting = try row.record()
             return (
-                meeting, try meetingNames(of: meeting.id, db), try speakingMarks(of: meeting.id, db)
+                meeting, try meetingNames(of: meeting.id, db),
+                try speakingMarks(of: meeting.id, db),
+                try bookmarks(of: meeting.id, db)
             )
         }
         return MeetingExportRows(
@@ -495,11 +531,11 @@ extension TakeStore {
     private static func exportedMeetings(_ rows: MeetingExportRows) throws -> [StoredMeeting] {
         let speakers = try byMeeting(rows.speakers)
         let lines = Dictionary(grouping: rows.lines, by: \.meetingID)
-        return try rows.meetings.map { meeting, names, marks in
+        return try rows.meetings.map { meeting, names, marks, bookmarks in
             StoredMeeting(
                 meeting: meeting, speakers: speakers[meeting.id] ?? [],
                 lines: try (lines[meeting.id.uuidString] ?? []).map { try $0.record() },
-                names: names, marks: marks)
+                names: names, marks: marks, bookmarks: bookmarks)
         }
     }
 

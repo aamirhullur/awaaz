@@ -8,7 +8,15 @@ enum MenuBarIcon {
     static let listening = template(named: Brand.Symbol.menuBarListening)
     static let writing = template(named: Brand.Symbol.menuBarWriting)
     static let paused = template(named: Brand.Symbol.menuBarPaused)
-    static let recording = template(named: Brand.Symbol.menuBarRecording)
+
+    static func symbol(named name: String) -> NSImage {
+        let image =
+            NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: Brand.MenuBar.symbolSize, weight: .regular))
+            ?? NSImage()
+        image.isTemplate = true
+        return image
+    }
 
     // ADR 0010 D55
     private static func template(named name: String) -> NSImage {

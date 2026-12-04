@@ -1,0 +1,77 @@
+import AppKit
+import SwiftUI
+
+extension Brand {
+    // ADR 0011 D376
+    enum Meeting {
+        static let capsuleHeight: CGFloat = 20
+        static let itemPadding: CGFloat = 6
+        static let itemGap: CGFloat = 5
+        static let devGap: CGFloat = 4
+        static let ink = Color.appearance(light: Color.srgb(0x1D1D1F), dark: Color.srgb(0xF2F2F4))
+        static let reverseInk = Color.appearance(
+            light: Color.srgb(0xFFFFFF), dark: Color.srgb(0x1C1C1E))
+        static let dimmed: Double = 0.6
+        static let highlight = Color.appearance(
+            light: Color.srgb(0x000000, alpha: 0.11), dark: Color.srgb(0xFFFFFF, alpha: 0.18))
+        static let highlightHeight: CGFloat = 22
+        static let ring = (highlightHeight - capsuleHeight) / 2
+        static let minutes: SwiftUI.Font = .system(size: 13, weight: .medium).monospacedDigit()
+        static let dev: SwiftUI.Font = .system(size: 11, weight: .medium)
+
+        static let width: CGFloat = 324
+        static let radius: CGFloat = 12
+        static let continuousReach: CGFloat = 1.53
+        // ADR 0011 D381
+        static let base: Double = 0.9
+        static let padding: CGFloat = 12
+        static let paddingVertical: CGFloat = 10
+        static let headerGap: CGFloat = 7
+        static let sectionGap: CGFloat = 9
+        static let rowGap: CGFloat = 7
+        static let speakerWidth: CGFloat = 40
+        static let flagGap: CGFloat = 6
+        static let appIconSize: CGFloat = 16
+        static let lineLimit = 3
+        static let linesHeight: CGFloat = 120
+        static let linesFade: CGFloat = 14
+        static let rowRise: CGFloat = 6
+        static let rowSeconds = 0.16
+        static let rowMove: Animation = .easeOut(duration: rowSeconds)
+        static let title: SwiftUI.Font = .system(size: 13, weight: .semibold)
+        static let state: SwiftUI.Font = .system(size: 13, weight: .medium).monospacedDigit()
+        static let line: SwiftUI.Font = .system(size: 12.5)
+        static let lineSpacing: CGFloat = 2
+        static let speaker: SwiftUI.Font = .system(size: 11.5, weight: .medium)
+        static let divider: SwiftUI.Font = .system(size: 11)
+        static let keycap: SwiftUI.Font = .system(size: 9, weight: .semibold)
+        static let keycapSize: CGFloat = 15
+        static let keycapRadius: CGFloat = 4
+        static let keycapGap: CGFloat = 2
+        static let more: SwiftUI.Font = .system(size: 13, weight: .regular)
+
+        static let tagRadius: CGFloat = 9
+        static let tagHeight: CGFloat = 28
+        static let tagPadding: CGFloat = 10
+        static let tagGap: CGFloat = 6
+        static let tag: SwiftUI.Font = .system(size: 12.5, weight: .medium)
+
+        static let hangGap: CGFloat = 6
+        static let screenMargin: CGFloat = 8
+        // ADR 0011 D377
+        static let dropRise: CGFloat = 6
+        static let liftRise: CGFloat = 8
+        static let dropSeconds = 0.24
+        static let fadeInSeconds = 0.12
+        static let fadeOutSeconds = 0.11
+        static let reducedSeconds = 0.15
+        static let settle = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+    }
+}
+
+extension Brand.Symbol {
+    static let meetingMark = "flag.fill"
+    static let meetingMarkButton = "flag"
+    static let meetingMenu = "ellipsis.circle"
+    static let meetingFallbackApp = "phone.fill"
+}

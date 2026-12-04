@@ -22,4 +22,13 @@ extension KeyboardShortcuts.Name {
             .c,
             modifiers: Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
                 ? [.control, .option, .shift] : [.control, .option]))
+
+    // ADR 0004 D86
+    /// Marks the moment in the meeting being recorded; registered only while one records.
+    public static let markMeeting = Self(
+        "markMeeting",
+        initial: Shortcut(
+            .m,
+            modifiers: Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+                ? [.control, .option, .shift] : [.control, .option]))
 }

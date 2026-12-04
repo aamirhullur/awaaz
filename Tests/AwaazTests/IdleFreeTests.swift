@@ -35,6 +35,12 @@ import Testing
         "Awaaz/Preview/PreviewDemoTake.swift": (
             1, "the onboarding demo take's scripted timeline, on the injected clock"
         ),
+        "Awaaz/Meetings/MeetingCoordinator.swift": (
+            1, "the minutes shown while a meeting records, one wake a minute (ADR 0017 D20)"
+        ),
+        "Awaaz/E2E/MeetingFixture.swift": (
+            1, "the E2E stand-in call says a line every 3 s while it records, in E2E builds only"
+        ),
         "Awaaz/Tools/ListenCheck.swift": (1, "a command line check that pauses between takes"),
         "Awaaz/Tools/Replay.swift": (
             1, "a command line replay, paced at real time only when asked"

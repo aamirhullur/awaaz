@@ -57,7 +57,8 @@ final class MeetingCoordinator {
         let locale: Locale
         let call: any TrackCapturing
         let you: any TrackCapturing
-        let marks: AsyncStream<Mark>.Continuation
+        let callSkips: AsyncStream<Mark>.Continuation
+        let youSkips: AsyncStream<Mark>.Continuation
         let wakes: AsyncStream<Void>.Continuation
         var queue = PieceQueue()
         var merger = LineMerger()
@@ -69,16 +70,25 @@ final class MeetingCoordinator {
         var watch: Task<Void, Never>?
         var hearing: Task<Void, Never>?
         var grace: Task<Void, Never>?
+        var callAppLeft = false
+        var minutes: Task<Void, Never>?
+        var tag: Task<Void, Never>?
     }
 
     // ADR 0017 D10
     static let endGrace: Duration = .seconds(15)
     // ADR 0017 D11
     nonisolated static let progressStep = 1.0
+    // ADR 0017 D21
+    static let tagHold: Duration = .milliseconds(1500)
 
     private(set) var phase = Phase.idle
     private(set) var failure: String?
     private(set) var linesStored = 0
+    private(set) var isPaused = false
+    private(set) var minute = 0
+    private(set) var markedMinute: Int?
+    private(set) var excerpt = MeetingExcerpt()
     var settings: Settings
     // ADR 0017 D12
     private(set) var store: TakeStore?
@@ -110,6 +120,11 @@ final class MeetingCoordinator {
         case .recording(let recording), .stopping(let recording): recording
         case .idle, .starting: nil
         }
+    }
+
+    var canMark: Bool {
+        guard case .recording = phase else { return false }
+        return !isPaused
     }
 
     // ADR 0007 D107
@@ -158,20 +173,24 @@ final class MeetingCoordinator {
             await you.stop()
             return fail("the meeting was not stored: \(error)", message: "Could not save the call.")
         }
-        let (marks, marking) = AsyncStream<Mark>.makeStream()
+        let (callMarks, callSkips) = AsyncStream<Mark>.makeStream()
+        let (youMarks, youSkips) = AsyncStream<Mark>.makeStream()
         let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var live = Live(
-            id: meeting.id, anchor: anchor, locale: locale, call: call, you: you, marks: marking,
-            wakes: waking)
-        let (none, noMarks) = AsyncStream<Mark>.makeStream()
-        noMarks.finish()
+            id: meeting.id, anchor: anchor, locale: locale, call: call, you: you,
+            callSkips: callSkips, youSkips: youSkips, wakes: waking)
         live.cutting = [
-            startCutting(audio.call, track: .call, marks: none, anchor: anchor),
-            startCutting(audio.you, track: .you, marks: marks, anchor: anchor),
+            startCutting(audio.call, track: .call, marks: callMarks, anchor: anchor),
+            startCutting(audio.you, track: .you, marks: youMarks, anchor: anchor),
         ]
         live.watch = watch(callApp: bundleID)
         live.hearing = Task { [weak self] in await self?.hearPieces(wakes) }
+        live.minutes = countMinutes()
         self.live = live
+        isPaused = false
+        minute = 0
+        markedMinute = nil
+        excerpt = MeetingExcerpt()
         takes.dictating = { [weak self] in self?.dictation($0) }
         phase = .recording(
             Recording(id: meeting.id, appBundleID: bundleID, appName: name, startedAt: startedAt))
@@ -179,10 +198,78 @@ final class MeetingCoordinator {
         return true
     }
 
+    // ADR 0017 D19
+    func pause() {
+        guard case .recording(let recording) = phase, let live, !isPaused else { return }
+        isPaused = true
+        let now = hostTime(.now)
+        live.callSkips.yield(.skip(now))
+        if live.dictations == 0 { live.youSkips.yield(.skip(now)) }
+        live.grace?.cancel()
+        self.live?.grace = nil
+        logger.notice("meeting \(recording.id, privacy: .public) paused")
+    }
+
+    // ADR 0017 D19
+    func resume() {
+        guard case .recording(let recording) = phase, let live, isPaused else { return }
+        isPaused = false
+        let now = hostTime(.now)
+        live.callSkips.yield(.keep(now))
+        if live.dictations == 0 { live.youSkips.yield(.keep(now)) }
+        logger.notice("meeting \(recording.id, privacy: .public) resumed")
+        if live.callAppLeft { startGrace(ending: recording) }
+    }
+
+    // ADR 0017 D21
+    func mark() async {
+        guard canMark, case .recording(let recording) = phase, let live, let store else { return }
+        let at = Self.seconds(hostTime(.now), since: live.anchor)
+        let shown = minute
+        do {
+            try await Self.addBookmark(at: max(at, 0), to: recording.id, in: store)
+        } catch {
+            logger.error("meeting \(recording.id, privacy: .public) mark not stored: \(error)")
+            return
+        }
+        guard self.live?.id == recording.id else { return }
+        excerpt.mark(at: at)
+        self.live?.tag?.cancel()
+        markedMinute = shown
+        self.live?.tag = Task { [weak self, clock] in
+            try? await clock.sleep(for: Self.tagHold)
+            guard !Task.isCancelled, self?.live?.id == recording.id else { return }
+            self?.markedMinute = nil
+        }
+    }
+
+    // ADR 0017 D20
+    private func countMinutes() -> Task<Void, Never> {
+        Task { [weak self, clock] in
+            await Self.everyMinute(on: clock) { self?.minute = $0 }
+        }
+    }
+
+    private static func everyMinute(on clock: any Clock<Duration>, _ tick: (Int) -> Void) async {
+        var minute = 0
+        while !Task.isCancelled {
+            do {
+                try await clock.sleep(for: .seconds(60))
+            } catch {
+                return
+            }
+            minute += 1
+            tick(minute)
+        }
+    }
+
     // ADR 0017 D13
     func stop() async {
         guard case .recording(let recording) = phase, let live else { return }
         phase = .stopping(recording)
+        live.minutes?.cancel()
+        live.tag?.cancel()
+        markedMinute = nil
         live.grace?.cancel()
         live.watch?.cancel()
         self.live?.ending = true
@@ -194,7 +281,8 @@ final class MeetingCoordinator {
         for task in live.cutting {
             await task.value
         }
-        live.marks.finish()
+        live.callSkips.finish()
+        live.youSkips.finish()
         takes.dictating = nil
         let dropped = self.live?.queue.removeAll().count ?? 0
         self.live = nil
@@ -209,6 +297,7 @@ final class MeetingCoordinator {
                 logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
             }
         }
+        isPaused = false
         phase = .idle
         logger.notice("meeting \(recording.id, privacy: .public) ended")
         ended?(recording.id)
@@ -217,13 +306,16 @@ final class MeetingCoordinator {
     // ADR 0017 D14
     func endAtQuit() {
         guard let recording, var live else { return }
-        for task in live.cutting + [live.watch, live.hearing, live.grace].compactMap({ $0 }) {
+        let tasks = [live.watch, live.hearing, live.grace, live.minutes, live.tag]
+        for task in live.cutting + tasks.compactMap({ $0 }) {
             task.cancel()
         }
         let held = live.merger.finish()
         let unheard = live.queue.seconds
         self.live = nil
         takes.dictating = nil
+        isPaused = false
+        markedMinute = nil
         phase = .idle
         Task { [call = live.call, you = live.you] in
             await call.stop()
@@ -254,12 +346,16 @@ final class MeetingCoordinator {
         switch edge {
         case .began(let pressed):
             self.live?.dictations = live.dictations + 1
-            if live.dictations == 0 { live.marks.yield(.skip(hostTime(pressed))) }
+            guard live.dictations == 0, !isPaused else { return }
+            let start = hostTime(pressed)
+            live.youSkips.yield(.skip(start))
+            excerpt.add(dictationAt: Self.seconds(start, since: live.anchor))
         case .ended(let stopped):
             guard live.dictations > 0 else { return }
             let open = live.dictations - 1
             self.live?.dictations = open
-            if open == 0 { live.marks.yield(.keep(hostTime(stopped))) }
+            // ADR 0017 D19
+            if open == 0, !isPaused { live.youSkips.yield(.keep(hostTime(stopped))) }
         }
     }
 
@@ -326,6 +422,7 @@ final class MeetingCoordinator {
     // ADR 0017 D10
     private func callApp(isUsingMicrophone using: Bool) {
         guard case .recording(let recording) = phase, let live else { return }
+        self.live?.callAppLeft = !using
         if using {
             guard let grace = live.grace else { return }
             grace.cancel()
@@ -336,6 +433,8 @@ final class MeetingCoordinator {
         }
         guard live.grace == nil else { return }
         logger.notice("meeting \(recording.id, privacy: .public) call app left the microphone")
+        // ADR 0017 D19
+        guard !isPaused else { return }
         startGrace(ending: recording)
     }
 
@@ -419,6 +518,7 @@ final class MeetingCoordinator {
         do {
             try await Self.appendOff(lines, to: meeting, in: store)
             linesStored += lines.count
+            if live?.id == meeting { excerpt.add(lines) }
         } catch {
             logger.error("meeting \(meeting, privacy: .public) lines not stored: \(error)")
         }
@@ -492,6 +592,13 @@ extension MeetingCoordinator {
 
     nonisolated static func seconds(_ hostTime: UInt64, since anchor: UInt64) -> Double {
         AVAudioTime.seconds(forHostTime: hostTime) - AVAudioTime.seconds(forHostTime: anchor)
+    }
+
+    @concurrent
+    private nonisolated static func addBookmark(
+        at offset: Double, to meeting: UUID, in store: TakeStore
+    ) async throws {
+        try store.addBookmark(at: offset, to: meeting)
     }
 
     @concurrent

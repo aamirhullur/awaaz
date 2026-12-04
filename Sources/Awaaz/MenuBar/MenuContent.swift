@@ -8,7 +8,6 @@ import SwiftUI
 // ADR 0011 D172
 struct MenuContent: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text(statusLine)
@@ -148,6 +147,7 @@ struct MenuContent: View {
 
     // ADR 0010 D60
     private func show(_ page: Page) {
-        WindowFront.show(page, in: appState, with: openWindow)
+        appState.page = page
+        WindowFront.openMain()
     }
 }

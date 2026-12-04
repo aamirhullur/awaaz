@@ -9,15 +9,18 @@ extension OffscreenUI {
     @Suite("Menu bar snapshots")
     struct MenuBarSnapshots {
         static let statuses: [AppStatus] = [
-            .idle, .listening, .writing, .paused, .recording, .attention, .error,
+            .idle, .listening, .writing, .paused, .attention, .error,
         ]
 
         @Test func statuses() {
             let strip = HStack(spacing: 14) {
                 ForEach(Self.statuses, id: \.self) { status in
-                    MenuBarStatusIcon(status: status, flavor: .prod)
+                    Image(nsImage: status.menuBarImage).renderingMode(.template)
                 }
-                MenuBarStatusIcon(status: .paused, flavor: .dev)
+                HStack(spacing: 2) {
+                    Image(nsImage: AppStatus.paused.menuBarImage).renderingMode(.template)
+                    Text("DEV")
+                }
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

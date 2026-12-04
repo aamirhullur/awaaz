@@ -28,17 +28,10 @@ enum AwaazMain {
 struct AwaazApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var appState = AppState()
-    @State private var presence = Presence.shared
+    @State private var statusItem: AwaazStatusItem?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        // ADR 0010 D25
-        MenuBarExtra(isInserted: $presence.showsInMenuBar) {
-            MenuContent()
-                .environment(appState)
-        } label: {
-            MenuBarLabel(appState: appState)
-        }
-
         Window(AppFlavor.shown.windowTitle, id: WindowID.main) {
             MainWindow()
                 .environment(appState)
@@ -48,12 +41,34 @@ struct AwaazApp: App {
             height: Brand.Window.mainDefaultSize.height
         )
         .windowToolbarStyle(.unified)
+        // ADR 0010 D103
+        .defaultLaunchBehavior(.suppressed)
+        // ADR 0010 D56
+        .onChange(of: appState.windowRequest, initial: true) { _, request in
+            if statusItem == nil {
+                launch()
+            }
+            guard let request else { return }
+            appState.windowRequest = nil
+            WindowFront.open(request, with: openWindow)
+        }
         .commands {
             // ADR 0010 D26
             CommandGroup(replacing: .appSettings) {
                 SettingsCommand(appState: appState)
             }
         }
+    }
+
+    // ADR 0010 D57
+    private func launch() {
+        statusItem = AwaazStatusItem(appState: appState)
+        WindowFront.openWindow = openWindow
+        appState.openMainWindow = { [openWindow] in
+            WindowFront.open(WindowID.main, with: openWindow)
+        }
+        guard AppState.opensWindowAtLaunch else { return }
+        WindowFront.open(WindowID.main, with: openWindow)
     }
 }
 

@@ -360,6 +360,7 @@ import Testing
         try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
         try store.addSpeakingMarks(
             [SpeakingMark(name: "Priya", start: 0, end: 2)], to: meeting.id)
+        try store.addBookmark(at: 1, to: meeting.id)
         return meeting
     }
 
@@ -375,6 +376,7 @@ import Testing
             #expect(try store.meeting(id: meeting.id) == nil)
             #expect(try store.meetingNames(of: meeting.id).isEmpty)
             #expect(try store.speakingMarks(of: meeting.id).isEmpty)
+            #expect(try store.bookmarks(of: meeting.id).isEmpty)
         }
     }
 
