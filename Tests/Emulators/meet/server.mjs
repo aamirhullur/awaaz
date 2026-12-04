@@ -8,6 +8,7 @@ const PAGE = new URL("./page/", import.meta.url);
 const CONTROL = "/__emulator";
 const HOST = "127.0.0.1";
 const OPTIONS = ["scenario", "port", "clock", "tls"];
+const LONGEST_TIMER = 2 ** 31 - 1;
 const ACTS = ["join", "leave", "mute", "unmute"];
 
 class Clock {
@@ -77,12 +78,16 @@ export async function start(options = {}) {
   };
 
   // ADR 0013 D328
-  const catchUp = () => {
+  const drain = () => {
     const now = time.now();
     for (let next = nextChange(call, shown, actions); next !== null && next <= now; next = nextChange(call, next, actions)) {
       send(stateFor(next));
       shown = next;
     }
+  };
+
+  const catchUp = () => {
+    drain();
     schedule();
   };
 
@@ -91,7 +96,7 @@ export async function start(options = {}) {
     timer = null;
     if (!time.playing) return;
     const next = nextChange(call, shown, actions);
-    if (next !== null) timer = setTimeout(catchUp, Math.max(0, next - time.now()));
+    if (next !== null) timer = setTimeout(catchUp, Math.min(LONGEST_TIMER, Math.max(0, next - time.now())));
   };
 
   const moved = () => {
@@ -119,11 +124,13 @@ export async function start(options = {}) {
       return setTime(parseTime(to, "jump"), "jump");
     },
     play() {
+      drain();
       time.play();
       return moved();
     },
     pause() {
       time.pause();
+      drain();
       return moved();
     },
     reset() {
@@ -133,6 +140,7 @@ export async function start(options = {}) {
     },
     act(kind) {
       if (!ACTS.includes(kind)) throw new Error(`"${kind}" is not one of ${ACTS.join(", ")}`);
+      drain();
       const now = time.now();
       const problem = refusal(call, now, actions, kind);
       if (problem) return { refused: problem };
