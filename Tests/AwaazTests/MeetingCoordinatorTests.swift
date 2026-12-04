@@ -250,7 +250,12 @@ nonisolated final class LoadingEngine: PieceHearing {
             let call = FakeCall(
                 rig: rig, meetings: meetings, callTrack: callTrack, youTrack: youTrack,
                 inputUse: inputUse, host: host)
-            try await body(call)
+            do {
+                try await body(call)
+            } catch {
+                meetings.endAtQuit()
+                throw error
+            }
             if meetings.recording != nil { await meetings.stop() }
             #expect(meetings.phase == .idle)
             #expect(rig.recognizer.violations.isEmpty)
