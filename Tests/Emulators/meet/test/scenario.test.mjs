@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadScenario, nextChange, parseTime, refusal, stateAt, ScenarioError } from "../scenario.mjs";
 
 const standup = loadScenario(new URL("../scenarios/standup.json", import.meta.url).pathname);
@@ -161,6 +164,22 @@ test("a scenario object that is not plain JSON data fails naming where, and noth
   add((raw) => (raw.page = { [Symbol("hidden")]: true }), /page: .*symbol/);
   for (const [raw, message] of cases) assert.throws(() => loadScenario(raw), (error) => error instanceof ScenarioError && message.test(error.message), String(message));
   assert.equal(ran, 0, "nothing in the input ran");
+});
+
+test("data nested deeper than any scenario needs fails naming its field, from an object or a file", () => {
+  const deep = '{"x":'.repeat(10_000) + "null" + "}".repeat(10_000);
+  const text = JSON.stringify({ ...minimal([]), page: { peoplePanel: "DEEP" } }).replace('"DEEP"', deep);
+  const raw = JSON.parse(text);
+  const folder = mkdtempSync(join(tmpdir(), "meet-deep-"));
+  try {
+    const file = join(folder, "deep.json");
+    writeFileSync(file, text);
+    for (const source of [raw, file]) {
+      assert.throws(() => loadScenario(source), (error) => error instanceof ScenarioError && /page\.peoplePanel(\.x)*: .*nested deeper/.test(error.message), typeof source);
+    }
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test("a file that is not JSON names the file", () => {
