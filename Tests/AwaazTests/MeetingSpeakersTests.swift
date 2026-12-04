@@ -179,17 +179,9 @@ import Testing
             call.play(through: warmed ? 8.5 : 4)
             try #require(await eventually { voices.adding == 1 })
             call.rig.key.press(at: 0)
-            let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(2)
-            _ = await eventually {
-                call.rig.recognizer.sessionsStarted == 1 || clock.now >= deadline
-            }
-            #expect(call.rig.recognizer.sessionsStarted == 1)
+            try #require(await eventually { call.rig.recognizer.sessionsStarted == 1 })
             call.rig.key.release(at: 1)
-            _ = await eventually {
-                call.rig.pastes.strokes == 1 || clock.now >= deadline
-            }
-            #expect(call.rig.pastes.strokes == 1)
+            try #require(await eventually { call.rig.pastes.strokes == 1 })
             #expect(voices.adding == 1)
             voices.releaseAdds()
             #expect(await eventually { call.rig.storedTakes() == 1 })
@@ -215,8 +207,11 @@ import Testing
             let stopping = Task { await call.meetings.stop() }
             try #require(
                 await eventually {
-                    (holdFinish ? voices.finishWaits : voices.adding == 1)
-                        && call.rig.clock.sleeping == 1
+                    if case .sorting = call.meetings.phase {
+                        return (holdFinish ? voices.finishWaits : voices.adding == 1)
+                            && call.rig.clock.sleeping == 1
+                    }
+                    return false
                 })
             #expect(call.transcript?.meeting.state == .sorting)
             await call.rig.clock.advance(by: SpeakerWorker.finishBudget)
@@ -233,16 +228,132 @@ import Testing
             let renamed = try #require(call.transcript)
             #expect(renamed.speakers.map(\.name) == ["Priya"])
 
+            call.them.pause(1)
+            call.them.say(2, loudness: 0.5)
+            call.them.pause(2.5)
             try #require(await call.meetings.start(app: FakeCall.app, name: "Next call"))
             let next = try #require(call.meetings.recording?.id)
             #expect(next != renamed.meeting.id)
+            call.play(through: 20)
+            try #require(
+                await eventually { (try? call.rig.store.meeting(id: next)?.lines.count) == 1 })
+            let nextBeforeRelease = try #require(try call.rig.store.meeting(id: next))
+            #expect(nextBeforeRelease.lines.map(\.heard) == ["this is dictation"])
+            try #require(await eventually { voices.cancellations == 1 })
             voices.releaseAdds()
             voices.releaseFinish()
-            #expect(await eventually { holdFinish ? voices.finishes == 1 : voices.adding == 0 })
-            await call.meetings.stop()
+            try #require(await eventually { !call.meetings.hasRunningSpeakerWorker })
             #expect(call.transcript == renamed)
-            #expect(try call.rig.store.meeting(id: next)?.meeting.state == .ready)
+            #expect(try call.rig.store.meeting(id: next) == nextBeforeRelease)
+            await call.meetings.stop()
+            let nextAfterStop = try #require(try call.rig.store.meeting(id: next))
+            #expect(nextAfterStop.meeting.state == .ready)
+            #expect(nextAfterStop.lines == nextBeforeRelease.lines)
+            #expect(nextAfterStop.speakers == nextBeforeRelease.speakers)
             #expect(voices.finishes == (holdFinish ? 1 : 0))
+        }
+    }
+
+    @Test func aBlockedCancellationHandlerCannotHoldStop() async throws {
+        let gate = MeetingGate()
+        let voices = FakeVoices(speakers: [0, 1, 0], onCancel: { gate.hold() })
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            voices.holdFinish()
+            defer {
+                gate.release()
+                voices.releaseFinish()
+            }
+            try await call.start()
+            call.play(through: 14.5)
+            try #require(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { voices.finishWaits && call.rig.clock.sleeping == 1 })
+            await call.rig.clock.advance(by: SpeakerWorker.finishBudget)
+            await stopping.value
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.lines.count == 4)
+            #expect(await call.meetings.start(app: FakeCall.app, name: "Next call"))
+            #expect(await eventually { gate.started })
+            #expect(gate.holding)
+            #expect(voices.finishWaits)
+        }
+    }
+
+    @Test func rejectedSortingWriteFallsBackToReadyWithEveryLine() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            let reject = Mutex(true)
+            try await call.rig.store.queue.write { db in
+                db.add(
+                    function: DatabaseFunction("reject_sorting", argumentCount: 0) { _ in
+                        reject.withLock { first in
+                            defer { first = false }
+                            return first
+                        }
+                    })
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER reject_sorting_once BEFORE UPDATE OF state ON meetings
+                        WHEN NEW.state = 'sorting' AND reject_sorting()
+                        BEGIN SELECT RAISE(ABORT, 'test sorting write'); END
+                        """)
+            }
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            try #require(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            let lines = call.lines
+            await call.meetings.stop()
+            #expect(!reject.withLock { $0 })
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.meeting.endedAt != nil)
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(call.lines == lines)
+        }
+    }
+
+    @Test func theSortingWriteConsumesTheOriginalDeadline() async throws {
+        let gate = MeetingGate()
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            try await call.rig.store.queue.write { db in
+                db.add(
+                    function: DatabaseFunction("hold_sorting", argumentCount: 0) { _ in
+                        gate.hold()
+                        return nil
+                    })
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER hold_sorting_write BEFORE UPDATE OF state ON meetings
+                        WHEN NEW.state = 'sorting'
+                        BEGIN SELECT hold_sorting(); END
+                        """)
+            }
+            threeCallLines(call)
+            voices.holdFinish()
+            defer {
+                gate.release()
+                voices.releaseFinish()
+            }
+            try await call.start()
+            call.play(through: 14.5)
+            try #require(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            let lines = call.lines
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { gate.holding })
+            call.rig.clock.advanceWithoutWaking(by: SpeakerWorker.finishBudget + .seconds(1))
+            gate.release()
+            try #require(
+                await eventually {
+                    call.meetings.phase == .idle || call.rig.clock.sleeping > 0
+                })
+            #expect(call.meetings.phase == .idle)
+            voices.releaseFinish()
+            await stopping.value
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(call.lines == lines)
         }
     }
 
@@ -265,6 +376,7 @@ import Testing
             #expect(call.transcript?.meeting.state == .ready)
             #expect(call.lines.count == count)
             #expect(call.transcript?.speakers.isEmpty == true)
+            try #require(await eventually { voices.cancellations == 1 })
             voices.releaseAdds()
             #expect(await eventually { voices.adding == 0 })
             #expect(voices.added.isEmpty)
@@ -309,7 +421,7 @@ import Testing
     // ADR 0017 D14
     @Test func quitDuringAssignmentCanCommitTheWholeMeeting() async throws {
         let voices = FakeVoices(speakers: [0, 1, 0])
-        let gate = AssignmentGate()
+        let gate = MeetingGate()
         try await withSorting(voices) { call in
             try await call.rig.store.queue.write { db in
                 db.add(
@@ -445,22 +557,23 @@ import Testing
     }
 }
 
-private nonisolated final class AssignmentGate: Sendable {
-    private let waiting = Mutex(false)
+private nonisolated final class MeetingGate: Sendable {
+    private let state = Mutex((started: false, holding: false))
     private let resume = DispatchSemaphore(value: 0)
-    private let used = Mutex(false)
 
-    var holding: Bool { waiting.withLock { $0 } }
+    var holding: Bool { state.withLock { $0.holding } }
+    var started: Bool { state.withLock { $0.started } }
 
     func hold() {
-        let first = used.withLock { used in
-            defer { used = true }
-            return !used
+        let first = state.withLock { gate in
+            guard !gate.started else { return false }
+            gate.started = true
+            gate.holding = true
+            return true
         }
         guard first else { return }
-        waiting.withLock { $0 = true }
         _ = resume.wait(timeout: .now() + 4)
-        waiting.withLock { $0 = false }
+        state.withLock { $0.holding = false }
     }
 
     func release() { resume.signal() }

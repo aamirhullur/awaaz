@@ -81,6 +81,16 @@ extension TakeStore {
         )
     }
 
+    // ADR 0016 D16
+    package func finishUnsortedRecording(_ meeting: UUID, at date: Date) throws {
+        guard Exporter.canRepresentDate(date) else { throw TakeStoreError.invalidMeetingTime }
+        try updateMeeting(
+            meeting,
+            sql:
+                "UPDATE meetings SET endedAt = ?, state = 'ready' WHERE id = ? AND state = 'recording'",
+            arguments: [date.timeIntervalSinceReferenceDate, meeting.uuidString])
+    }
+
     /// The newest `limit` meetings with counts and speakers. Pass the last start and id to continue through ties.
     public func meetings(
         limit: Int, before: Date? = nil, beforeID: UUID? = nil

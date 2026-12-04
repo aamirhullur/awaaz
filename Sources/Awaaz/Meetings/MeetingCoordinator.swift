@@ -130,6 +130,8 @@ final class MeetingCoordinator {
         voices = parts.voices
     }
 
+    var hasRunningSpeakerWorker: Bool { speakerWorker?.isRunning == true }
+
     var recording: Recording? {
         switch phase {
         case .recording(let recording), .stopping(let recording), .sorting(let recording): recording
@@ -199,7 +201,7 @@ final class MeetingCoordinator {
             startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
         live.watch = watch(callApp: bundleID)
-        if speakerWorker?.isRunning != true {
+        if !hasRunningSpeakerWorker {
             let worker = SpeakerWorker(voices: voices)
             speakerWorker = worker
             live.speaker = worker
@@ -329,7 +331,16 @@ final class MeetingCoordinator {
         _ recording: Recording, with speaker: SpeakerWorker, in store: TakeStore
     ) async throws {
         let deadline = clock.speakerDeadline(after: SpeakerWorker.finishBudget)
-        try await Self.end(recording.id, at: AppClock.now, state: .sorting, in: store)
+        let endedAt = AppClock.now
+        do {
+            try await Self.end(recording.id, at: endedAt, state: .sorting, in: store)
+        } catch {
+            speaker.cancel()
+            guard phase == .stopping(recording) else { return }
+            logger.error("meeting \(recording.id, privacy: .public) sorting not stored: \(error)")
+            try await Self.finishUnsortedRecording(recording.id, at: endedAt, in: store)
+            return
+        }
         guard phase == .stopping(recording) else { return }
         phase = .sorting(recording)
         let sorting = await speaker.awaitSorting(until: deadline)
@@ -682,6 +693,13 @@ extension MeetingCoordinator {
         _ meeting: UUID, at date: Date, state: MeetingRecord.State, in store: TakeStore
     ) async throws {
         try store.endMeeting(id: meeting, at: date, state: state)
+    }
+
+    @concurrent
+    private nonisolated static func finishUnsortedRecording(
+        _ meeting: UUID, at date: Date, in store: TakeStore
+    ) async throws {
+        try store.finishUnsortedRecording(meeting, at: date)
     }
 
     @concurrent

@@ -1,5 +1,7 @@
 import AwaazMeetings
 import AwaazSpeakers
+import Dispatch
+import Synchronization
 import os
 
 // ADR 0016 D14
@@ -12,14 +14,24 @@ final class SpeakerWorker {
         let sleep: @Sendable () async throws -> Void
     }
 
+    private nonisolated final class Discard: Sendable {
+        private let value = Atomic<Bool>(false)
+
+        var isSet: Bool { value.load(ordering: .sequentiallyConsistent) }
+
+        func set() -> Bool {
+            !value.exchange(true, ordering: .sequentiallyConsistent)
+        }
+    }
+
     private let input: AsyncStream<PieceQueue.Piece>.Continuation
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
-    private var discarded = false
+    private let discard = Discard()
 
     var isRunning: Bool { task != nil }
-    var canFinish: Bool { isRunning && !discarded }
+    var canFinish: Bool { isRunning && !discard.isSet }
 
     init(voices: @escaping @Sendable () -> (any VoiceSorting)?) {
         let (pieces, input) = AsyncStream.makeStream(
@@ -29,8 +41,8 @@ final class SpeakerWorker {
         self.input = input
         self.results = results
         self.output = output
-        task = Task(priority: .utility) { [weak self] in
-            if let sorting = await Self.sort(pieces, voices: voices) {
+        task = Task(priority: .utility) { [weak self, discard] in
+            if let sorting = await Self.sort(pieces, voices: voices, discard: discard) {
                 output.yield(sorting)
             }
             input.finish()
@@ -70,24 +82,29 @@ final class SpeakerWorker {
         return nil
     }
 
+    // ADR 0016 D16
     func cancel() {
-        discarded = true
+        guard discard.set() else { return }
         input.finish()
         output.finish()
-        task?.cancel()
+        if let task {
+            DispatchQueue.global(qos: .utility).async { task.cancel() }
+        }
     }
 
     @concurrent
     private nonisolated static func sort(
         _ pieces: AsyncStream<PieceQueue.Piece>,
-        voices: @Sendable () -> (any VoiceSorting)?
+        voices: @Sendable () -> (any VoiceSorting)?, discard: Discard
     ) async -> SpeakerSorting? {
-        guard !Task.isCancelled, let voices = voices() else { return nil }
+        guard !discard.isSet, !Task.isCancelled, let voices = voices() else { return nil }
         do {
             for await piece in pieces {
+                guard !discard.isSet else { return nil }
                 try Task.checkCancellation()
                 try await voices.add(piece.samples, at: piece.start)
             }
+            guard !discard.isSet else { return nil }
             try Task.checkCancellation()
             return try await voices.finish()
         } catch is CancellationError {
