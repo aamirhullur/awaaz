@@ -20,6 +20,8 @@
 | `AwaazCommand` | the `awaaz` command in `Contents/Helpers`, which opens the file or asks for meetings and speaks to the running app through `AwaazRemote` |
 | `AwaazRelaunch` | the helper that reopens the app after a crash and says so |
 
+`Extensions/meet` is the browser extension that tells Awaaz who is on a Google Meet call and who is speaking, through native messaging ([its README](../Extensions/meet/README.md), [ADR 0018](adr/0018-meet-extension.md)).
+
 Tests sit in `Tests/<Target>Tests`, with shared doubles in `Tests/AwaazTestSupport`. Swift 6 language mode, macOS 27 and Apple Silicon only (`Package.swift`). The package needs swift-tools-version 6.2 at least; the build uses the toolchain of Xcode 27.
 
 ## Two apps
