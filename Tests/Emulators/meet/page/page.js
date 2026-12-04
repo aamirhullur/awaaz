@@ -233,7 +233,7 @@
     }
     const title = state.phase === "left" ? "Meet" : `Meet - ${state.code}`;
     if (document.title !== title) document.title = title;
-    self.__meetEmulator = { time: state.time, phase: state.phase };
+    self.__meetEmulator = { time: state.time, phase: state.phase, revision: state.revision };
   }
 
   render(boot.state);
