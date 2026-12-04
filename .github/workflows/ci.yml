@@ -3,9 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "Tests/Emulators/**", "script/emulate-meet.sh", ".github/workflows/emulators.yml"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "Tests/Emulators/**", "script/emulate-meet.sh", ".github/workflows/emulators.yml"]
   workflow_dispatch:
 
 concurrency:
