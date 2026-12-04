@@ -10,14 +10,16 @@ struct ChunkAssembler {
     static let bufferSeconds = 0.02
 
     let format: AVAudioFormat
+    private let splitOnHostClockBreak: Bool
     private let size: AVAudioFrameCount
     private var pending: Chunk?
     // ADR 0003 D50
     private var expected: Float64?
 
     // ADR 0003 D51
-    init(format: AVAudioFormat) {
+    init(format: AVAudioFormat, splitOnHostClockBreak: Bool = false) {
         self.format = format
+        self.splitOnHostClockBreak = splitOnHostClockBreak
         size = AVAudioFrameCount((format.sampleRate * Self.bufferSeconds).rounded())
     }
 
@@ -27,7 +29,8 @@ struct ChunkAssembler {
         hostTime: UInt64?
     ) -> [Chunk] {
         var completed: [Chunk] = []
-        if let expected, abs(sampleTime - expected) >= 1, let partial = take() {
+        let sampleGap = expected.map { abs(sampleTime - $0) >= 1 } ?? false
+        if sampleGap || hostClockBreak(at: hostTime), let partial = take() {
             completed.append(partial)
         }
         expected = sampleTime + Float64(frames)
@@ -58,6 +61,21 @@ struct ChunkAssembler {
             }
         }
         return completed
+    }
+
+    private func hostClockBreak(at hostTime: UInt64?) -> Bool {
+        guard splitOnHostClockBreak, let pending else { return false }
+        switch (pending.hostTime, hostTime) {
+        case (let start?, let next?):
+            let rate = format.sampleRate
+            let end =
+                start + AVAudioTime.hostTime(forSeconds: Double(pending.buffer.frameLength) / rate)
+            return max(end, next) - min(end, next) > AVAudioTime.hostTime(forSeconds: 1 / rate)
+        case (nil, nil):
+            return false
+        default:
+            return true
+        }
     }
 
     mutating func take() -> Chunk? {

@@ -1,0 +1,55 @@
+import AwaazAudio
+import Synchronization
+
+public final class FakeTrack: TrackCapturing {
+    private struct State {
+        var continuation: AsyncStream<CapturedBuffer>.Continuation?
+        var starts = 0
+        var stops = 0
+    }
+
+    private let state = Mutex(State())
+    private let failure: CaptureError?
+
+    public init(failing failure: CaptureError? = nil) {
+        self.failure = failure
+    }
+
+    public var starts: Int { state.withLock { $0.starts } }
+    public var stops: Int { state.withLock { $0.stops } }
+    public var isRunning: Bool { state.withLock { $0.continuation != nil } }
+
+    public func start() async throws -> AsyncStream<CapturedBuffer> {
+        if let failure { throw failure }
+        let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
+        let started = state.withLock { state -> Bool in
+            guard state.continuation == nil else { return false }
+            state.continuation = continuation
+            state.starts += 1
+            return true
+        }
+        guard started else { throw CaptureError.alreadyRunning }
+        return stream
+    }
+
+    public func stop() async {
+        let continuation = state.withLock { state -> AsyncStream<CapturedBuffer>.Continuation? in
+            guard let continuation = state.continuation else { return nil }
+            state.continuation = nil
+            state.stops += 1
+            return continuation
+        }
+        continuation?.finish()
+    }
+
+    public func deliver(_ buffer: CapturedBuffer) {
+        state.withLock { $0.continuation }?.yield(buffer)
+    }
+
+    public func end() {
+        state.withLock { state in
+            defer { state.continuation = nil }
+            return state.continuation
+        }?.finish()
+    }
+}

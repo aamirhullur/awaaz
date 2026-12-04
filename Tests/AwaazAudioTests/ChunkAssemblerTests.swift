@@ -42,10 +42,11 @@ import Testing
     }
 
     // ADR 0003 D127
-    @Test func aBufferStartingMidCycleIsStampedAtItsFirstFrame() throws {
+    @Test(arguments: [false, true])
+    func aBufferStartingMidCycleIsStampedAtItsFirstFrame(splitOnHostClockBreak: Bool) throws {
         let format = try #require(
             AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 1))
-        var assembler = ChunkAssembler(format: format)
+        var assembler = ChunkAssembler(format: format, splitOnHostClockBreak: splitOnHostClockBreak)
         let origin = AVAudioTime.hostTime(forSeconds: 100)
         var chunks: [ChunkAssembler.Chunk] = []
         for index in 0..<3 {
@@ -71,6 +72,27 @@ import Testing
         #expect(chunks.first?.buffer.frameLength == 480)
         let rest = assembler.take()
         #expect(rest?.buffer.frameLength == 240)
+    }
+
+    @Test(arguments: [(0.0, nil), (nil, 0.01), (0.01, 0.0), (0.0, 0.03)] as [(Double?, Double?)])
+    func aMeetingChunkEndsAtAHostClockBreak(first: Double?, second: Double?) throws {
+        let format = try #require(
+            AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 1))
+        var assembler = ChunkAssembler(format: format, splitOnHostClockBreak: true)
+        let firstTime = first.map { AVAudioTime.hostTime(forSeconds: 100 + $0) }
+        let secondTime = second.map { AVAudioTime.hostTime(forSeconds: 100 + $0) }
+        #expect(append(&assembler, sampleTime: 0, hostTime: firstTime).isEmpty)
+
+        let completed = append(&assembler, sampleTime: 480, hostTime: secondTime)
+
+        #expect(completed.count == 1)
+        let earlier = try #require(completed.first)
+        #expect(earlier.buffer.frameLength == 480)
+        #expect(earlier.hostTime == firstTime)
+        let remainder = assembler.take()
+        let later = try #require(remainder)
+        #expect(later.buffer.frameLength == 480)
+        #expect(later.hostTime == secondTime)
     }
 
     @Test func interleavedStereoIsDeinterleaved() throws {

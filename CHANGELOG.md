@@ -18,6 +18,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size.
 - A take waiting for a click now shows the time left as a small ring where the clipboard icon was, instead of a bar along the bottom, and esc is shown inside the Done button, which now fades with the card and arrives with the caption.
 - The English model is one 601 MB file instead of 1.1 GB: its whole-take pass and its live words share one set of weights, and on 3,947 real takes it heard exactly what the two files did.
+- The macOS prompt for recording other apps' audio now also says Awaaz hears a call's audio when you record a meeting, to write its transcript, ahead of meeting transcripts.
 
 ### Fixed
 

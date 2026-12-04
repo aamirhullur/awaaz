@@ -10,6 +10,7 @@ final class DeviceInput: Sendable {
     let device: AudioDeviceID
     // ADR 0003 D55
     private let latency: UInt64
+    private let splitOnHostClockBreak: Bool
     private let ring: CycleRing
     private let running = Mutex<Running?>(nil)
 
@@ -26,7 +27,7 @@ final class DeviceInput: Sendable {
         let watcher: Watcher
     }
 
-    init(device: AudioDeviceID) throws(CaptureError) {
+    init(device: AudioDeviceID, splitOnHostClockBreak: Bool = false) throws(CaptureError) {
         guard let stream = Self.inputFormat(of: device), stream.mSampleRate > 0,
             stream.mChannelsPerFrame > 0, stream.mFormatID == kAudioFormatLinearPCM,
             stream.mFormatFlags & kAudioFormatFlagIsFloat != 0, stream.mBitsPerChannel == 32,
@@ -38,6 +39,7 @@ final class DeviceInput: Sendable {
         }
         self.device = device
         self.format = format
+        self.splitOnHostClockBreak = splitOnHostClockBreak
         let frames = Self.latencyFrames(of: device)
         latency = AVAudioTime.hostTime(forSeconds: Double(frames) / stream.mSampleRate)
         ring = CycleRing(
@@ -64,7 +66,9 @@ final class DeviceInput: Sendable {
             throw .engineFailed("I/O proc for device \(device) not created (\(status))")
         }
         let consumer = Consumer(
-            ring: ring, assembler: ChunkAssembler(format: format), latency: latency, sink: sink)
+            ring: ring,
+            assembler: ChunkAssembler(format: format, splitOnHostClockBreak: splitOnHostClockBreak),
+            latency: latency, sink: sink)
         status = AudioDeviceStart(device, procID)
         guard status == noErr else {
             AudioDeviceDestroyIOProcID(device, procID)

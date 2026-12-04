@@ -74,29 +74,44 @@ public struct AudioDevices: Sendable {
 
     /// The current inputs first, then a fresh list whenever a device appears, disappears or becomes the default.
     public func changes() -> AsyncStream<[AudioDevice]> {
+        Self.changes(
+            on: DispatchQueue(label: "com.razah.awaaz.audio.devices"),
+            read: Self.inputs, observe: Self.observe)
+    }
+
+    static func changes(
+        on queue: DispatchQueue, read: @escaping @Sendable () -> [AudioDevice],
+        observe: (DispatchQueue, @escaping @Sendable () -> Void) -> @Sendable () -> Void
+    ) -> AsyncStream<[AudioDevice]> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let queue = DispatchQueue(label: "com.razah.awaaz.audio.devices")
-            let system = AudioObjectID(kAudioObjectSystemObject)
+            let publish: @Sendable () -> Void = { continuation.yield(read()) }
+            let stop = observe(queue, publish)
+            continuation.onTermination = { _ in stop() }
             // ADR 0003 D20
-            let listener:
-                @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) ->
-                    Void = { _, _ in
-                        continuation.yield(Self.inputs())
-                    }
-            for selector in Self.watchedSelectors {
+            queue.async(execute: publish)
+        }
+    }
+
+    private static func observe(
+        on queue: DispatchQueue, publish: @escaping @Sendable () -> Void
+    ) -> @Sendable () -> Void {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        // ADR 0003 D20
+        let listener:
+            @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) ->
+                Void = { _, _ in publish() }
+        for selector in watchedSelectors {
+            var address = Self.address(selector)
+            let status = AudioObjectAddPropertyListenerBlock(system, &address, queue, listener)
+            if status != noErr {
+                Log.audio.error("device listener for \(selector) failed: \(status)")
+            }
+        }
+        return {
+            for selector in watchedSelectors {
                 var address = Self.address(selector)
-                let status = AudioObjectAddPropertyListenerBlock(system, &address, queue, listener)
-                if status != noErr {
-                    Log.audio.error("device listener for \(selector) failed: \(status)")
-                }
+                AudioObjectRemovePropertyListenerBlock(system, &address, queue, listener)
             }
-            continuation.onTermination = { _ in
-                for selector in Self.watchedSelectors {
-                    var address = Self.address(selector)
-                    AudioObjectRemovePropertyListenerBlock(system, &address, queue, listener)
-                }
-            }
-            continuation.yield(Self.inputs())
         }
     }
 
