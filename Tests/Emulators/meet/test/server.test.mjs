@@ -282,6 +282,106 @@ test("a change weeks away waits in capped timers, with no overflow warning", asy
   assert.deepEqual([arrived.time, arrived.people.length], [month, 2]);
 });
 
+function speaking(from, to) {
+  return {
+    meeting: { code: "abc-defg-hij" },
+    self: { name: "Sam Example" },
+    participants: [{ id: "ana", name: "Ana Example" }],
+    timeline: [
+      { at: 0, join: ["self", "ana"] },
+      { from, to, speak: "ana" },
+    ],
+  };
+}
+
+function steppedSource() {
+  const source = { at: 0, stride: 0 };
+  source.read = () => {
+    const value = source.at;
+    source.at += source.stride;
+    return value;
+  };
+  return source;
+}
+
+test("act and play read the clock once, so a span between two reads still reaches the page", async (t) => {
+  for (const step of ["act", "play"]) {
+    const source = steppedSource();
+    const meet = await start({ clock: "real", scenario: speaking("100ms", "101ms"), timeSource: source.read });
+    const stream = messages(`${meet.url}/__emulator/events`);
+    t.after(async () => {
+      stream.close();
+      await meet.stop();
+    });
+    assert.equal((await stream.next()).time, 0);
+    source.at = 99;
+    source.stride = 3;
+    const result = step === "act" ? meet.act("mute") : meet.play();
+    source.stride = 0;
+    assert.equal(result.time, 99, `${step} publishes the moment it read`);
+    const seen = [];
+    for (let index = 0; index < 3; index++) {
+      const state = await stream.next();
+      seen.push([state.time, state.people.filter((person) => person.speaking).length]);
+    }
+    assert.deepEqual(seen, [
+      [99, 0],
+      [100, 1],
+      [101, 0],
+    ], step);
+    if (step === "act") assert.equal(result.self.muted, true);
+  }
+});
+
+test("jump, advance and reset publish the moment asked for on a running clock", async (t) => {
+  const source = steppedSource();
+  const meet = await start({ clock: "real", scenario: speaking("100ms", "101ms"), timeSource: source.read });
+  t.after(() => meet.stop());
+  source.stride = 30;
+  assert.equal(meet.jump(500).time, 500);
+  assert.equal(meet.reset().time, 0);
+  const before = meet.now();
+  assert.equal(meet.advance(100).time, before + 30 + 100, "advance adds to the one reading it takes");
+});
+
+test("a page that connects during a stall never sees time go back", async (t) => {
+  const source = steppedSource();
+  const meet = await start({ clock: "real", scenario: speaking("10s", "10.001s"), timeSource: source.read });
+  const first = messages(`${meet.url}/__emulator/events`);
+  t.after(async () => {
+    first.close();
+    await meet.stop();
+  });
+  assert.equal((await first.next()).time, 0);
+  source.at = 10_002;
+  const second = messages(`${meet.url}/__emulator/events`);
+  t.after(() => second.close());
+  assert.equal((await second.next()).time, 10_002);
+  meet.pause();
+  assert.equal((await second.next()).time, 10_002, "after its first state, the new page hears nothing older");
+  const times = [];
+  for (let index = 0; index < 3; index++) times.push((await first.next()).time);
+  assert.deepEqual(times, [10_000, 10_001, 10_002], "the page already open hears both edges before the new one connects");
+});
+
+test("a stopped server sets no more timers", async (t) => {
+  const wakes = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay, ...rest) => {
+    if (callback.name === "catchUp") wakes.push(delay);
+    return realSetTimeout(callback, delay, ...rest);
+  };
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+  });
+  const meet = await start({ clock: "real", scenario: speaking("100ms", "140ms") });
+  await meet.stop();
+  const before = wakes.length;
+  meet.jump(0);
+  meet.play();
+  assert.equal(wakes.length, before, "jump and play on a kept handle arm nothing");
+});
+
 test("the server listens on 127.0.0.1 only, and refuses an option to listen elsewhere", async () => {
   const meet = await start({ scenario: standup });
   const url = meet.url;
