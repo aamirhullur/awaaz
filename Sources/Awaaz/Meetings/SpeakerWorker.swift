@@ -7,6 +7,11 @@ final class SpeakerWorker {
     static let pendingPieces = 8
     static let finishBudget: Duration = .seconds(5)
 
+    nonisolated struct Deadline: Sendable {
+        let passed: @Sendable () -> Bool
+        let sleep: @Sendable () async throws -> Void
+    }
+
     private let input: AsyncStream<PieceQueue.Piece>.Continuation
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
@@ -44,10 +49,14 @@ final class SpeakerWorker {
     }
 
     // ADR 0016 D16
-    func awaitSorting(on clock: any Clock<Duration>) async -> SpeakerSorting? {
+    func awaitSorting(until deadline: Deadline) async -> SpeakerSorting? {
+        guard !deadline.passed() else {
+            cancel()
+            return nil
+        }
         let timeout = Task { [output] in
             do {
-                try await clock.sleep(for: Self.finishBudget)
+                try await deadline.sleep()
                 guard !Task.isCancelled else { return }
                 Logger.app.notice("speaker sorting deadline reached, the call lines stay unsorted")
                 output.finish()
@@ -56,9 +65,9 @@ final class SpeakerWorker {
         defer { timeout.cancel() }
         input.finish()
         var iterator = results.makeAsyncIterator()
-        let sorting = await iterator.next()
-        if sorting == nil { cancel() }
-        return sorting
+        if let sorting = await iterator.next(), !deadline.passed() { return sorting }
+        cancel()
+        return nil
     }
 
     func cancel() {
@@ -87,5 +96,14 @@ final class SpeakerWorker {
             Logger.app.error("speaker pass failed, the call lines stay unsorted: \(error)")
             return nil
         }
+    }
+}
+
+extension Clock where Duration == Swift.Duration {
+    nonisolated func speakerDeadline(after duration: Duration) -> SpeakerWorker.Deadline {
+        let deadline = now.advanced(by: duration)
+        return SpeakerWorker.Deadline(
+            passed: { self.now >= deadline },
+            sleep: { try await self.sleep(until: deadline, tolerance: nil) })
     }
 }

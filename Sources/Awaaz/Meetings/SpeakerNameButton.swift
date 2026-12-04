@@ -16,6 +16,7 @@ struct SpeakerNameButton: View {
         } label: {
             Text(name + trailing)
                 .contentTransition(.opacity)
+                .animation(Brand.Motion.fade, value: name)
         }
         .buttonStyle(SpeakerNameButtonStyle(name: name, isOpen: isRenaming))
         .disabled(!canRename)

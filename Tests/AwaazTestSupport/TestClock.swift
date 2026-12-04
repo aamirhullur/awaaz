@@ -130,6 +130,10 @@ public nonisolated final class TestClock: Clock, Sendable {
         }
     }
 
+    public func advanceWithoutWaking(by duration: Duration) {
+        state.withLock { $0.now = $0.now.advanced(by: duration) }
+    }
+
     private func wakeNext(until target: Instant) -> Sleeper? {
         state.withLock { state in
             guard

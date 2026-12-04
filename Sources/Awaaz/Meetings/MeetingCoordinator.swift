@@ -115,6 +115,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
     @ObservationIgnored private let voices: @Sendable () -> (any VoiceSorting)?
     @ObservationIgnored private var live: Live?
+    @ObservationIgnored private var sortingCompletion: MeetingSortingCompletion?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?
     @ObservationIgnored private let logger = Logger.app
 
@@ -308,15 +309,14 @@ final class MeetingCoordinator {
             do {
                 // ADR 0016 D16
                 if let speaker = live.speaker, speaker.canFinish {
-                    try await Self.end(recording.id, at: AppClock.now, state: .sorting, in: store)
-                    phase = .sorting(recording)
-                    let sorting = await speaker.awaitSorting(on: clock)
-                    await Self.completeSorting(of: recording.id, with: sorting, in: store)
+                    try await sort(recording, with: speaker, in: store)
+                    guard phase == .sorting(recording) else { return }
                 } else {
                     try await Self.end(recording.id, at: AppClock.now, state: .ready, in: store)
                 }
             } catch {
                 live.speaker?.cancel()
+                guard phase != .idle else { return }
                 logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
             }
         }
@@ -326,8 +326,29 @@ final class MeetingCoordinator {
         ended?(recording.id)
     }
 
+    // ADR 0016 D16
+    private func sort(
+        _ recording: Recording, with speaker: SpeakerWorker, in store: TakeStore
+    ) async throws {
+        let deadline = clock.speakerDeadline(after: SpeakerWorker.finishBudget)
+        let completion = MeetingSortingCompletion()
+        sortingCompletion = completion
+        defer { if sortingCompletion === completion { sortingCompletion = nil } }
+        try await Self.end(recording.id, at: AppClock.now, state: .sorting, in: store)
+        guard phase == .stopping(recording) else { return }
+        phase = .sorting(recording)
+        let sorting = await speaker.awaitSorting(until: deadline)
+        guard phase == .sorting(recording) else { return }
+        await Self.completeSorting(
+            of: recording.id, with: sorting, in: store, completion: completion)
+    }
+
     // ADR 0017 D14
     func endAtQuit() {
+        if let sortingCompletion {
+            sortingCompletion.cancel()
+            phase = .idle
+        }
         speakerWorker?.cancel()
         guard let recording, var live else { return }
         let tasks = [live.watch, live.hearing, live.grace, live.minutes, live.tag]
