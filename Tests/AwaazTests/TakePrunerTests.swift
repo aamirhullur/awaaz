@@ -70,6 +70,26 @@ import Testing
         }
     }
 
+    @Test func expiringTheLastPendingFixRefreshesPrivacyActions() async throws {
+        try await withPruner { pruner, store, _ in
+            try store.deleteAllTakes()
+            try store.recordPendingFix(
+                PendingFix(
+                    heard: "edne", written: "Aedne", takeID: UUID(),
+                    at: Self.now.addingTimeInterval(-31 * 86_400)))
+            let history = HistoryModel(profiles: ProfilesModel())
+            history.store = store
+            pruner.pruned = { history.reload() }
+            try #require(history.hasStoredHistory)
+
+            pruner.prune()
+            await pruner.pruning?.value
+
+            #expect(try store.pendingFixes().isEmpty)
+            #expect(!history.hasStoredHistory)
+        }
+    }
+
     @Test func dontKeepLeavesTheTakeStoredLastUntilQuit() async throws {
         try await withPruner { pruner, store, takes in
             pruner.retention = .dontKeep

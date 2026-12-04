@@ -1,0 +1,637 @@
+import AwaazCore
+import Foundation
+import GRDB
+import Testing
+
+@testable import AwaazStore
+
+@Suite struct MeetingStoreTests {
+    static let day = Date(timeIntervalSinceReferenceDate: 780_000_000)
+
+    static func meeting(
+        startedAt: Date = day, state: MeetingRecord.State = .recording, title: String? = "Standup"
+    ) -> MeetingRecord {
+        MeetingRecord(
+            startedAt: startedAt, title: title, appBundleID: "company.thebrowser.Browser",
+            appName: "Emdia", state: state, locale: "en-US")
+    }
+
+    private func withStore(_ body: (TakeStore) throws -> Void) throws {
+        try withTemporaryDirectory { directory in
+            try body(TakeStore(directory: directory, custody: InMemoryKeyCustody()))
+        }
+    }
+
+    private func count(_ table: String, in store: TakeStore) throws -> Int {
+        try store.queue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table)") ?? 0
+        }
+    }
+
+    private static let meetingTables = [
+        "meeting_lines", "meeting_marks", "meeting_names", "meeting_speakers", "meetings",
+    ]
+
+    @Test func migratesAVersionElevenStoreAndKeepsEveryTake() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let takes = (0..<3).map { index in
+                TakeRecord(
+                    startedAt: Self.day.addingTimeInterval(Double(index) * 60),
+                    durationMs: 1000 + index, rawText: "um take \(index)",
+                    finalText: "Take \(index).", mode: .dictate, appName: "Notes")
+            }
+            do {
+                let queue = try DatabaseQueue(
+                    path: directory.appending(path: TakeStore.databaseName).path(
+                        percentEncoded: false),
+                    configuration: TakeStore.configuration(key: key))
+                try Migrations.migrator.migrate(queue, upTo: "v11")
+                try queue.write { db in
+                    for take in takes {
+                        try TakeRow(take, createdAt: Self.day).insert(db)
+                    }
+                    try db.execute(
+                        sql: "INSERT INTO vocabulary_words (word) VALUES (?)",
+                        arguments: ["Awaaz"])
+                }
+                let tables = try queue.read { db in
+                    try Self.meetingTables.filter { try db.tableExists($0) }
+                }
+                #expect(tables.isEmpty)
+            }
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody(key: key))
+            #expect(try store.takes(limit: 10) == takes.reversed())
+            #expect(try store.vocabulary().words == ["Awaaz"])
+            let tables = try store.queue.read { db in
+                try Self.meetingTables.filter { try db.tableExists($0) }
+            }
+            #expect(tables == Self.meetingTables)
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            #expect(try store.meeting(id: meeting.id)?.meeting == meeting)
+        }
+    }
+
+    @Test func aMeetingReadsBackWithItsSpeakersAndLinesInTimeOrder() throws {
+        try withStore { store in
+            let you = MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .you)
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting, speakers: [you])
+            let words = [
+                MeetingWord(text: "hello", start: 1.25, end: 1.5),
+                MeetingWord(text: "there", start: 1.5, end: 1.875),
+            ]
+            let mine = try store.appendLine(
+                to: meeting.id, track: .you, speakerID: you.id, start: 1.25, end: 1.875,
+                heard: "hello there", text: "Hello there.", words: words)
+            let theirs = try store.appendLine(
+                to: meeting.id, track: .call, start: 0.5, end: 1.1, heard: "hi", text: "Hi.")
+            #expect(mine != theirs)
+
+            let read = try #require(try store.meeting(id: meeting.id))
+            #expect(read.meeting == meeting)
+            #expect(read.speakers == [you])
+            #expect(
+                read.lines == [
+                    MeetingLineRecord(
+                        id: theirs, track: .call, start: 0.5, end: 1.1, heard: "hi", text: "Hi."),
+                    MeetingLineRecord(
+                        id: mine, track: .you, speakerID: you.id, start: 1.25, end: 1.875,
+                        heard: "hello there", text: "Hello there.", words: words),
+                ])
+            #expect(try store.meeting(id: UUID()) == nil)
+        }
+    }
+
+    @Test func wordTimesAreKeptToTheMillisecond() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "a", text: "A",
+                words: [MeetingWord(text: "a", start: 0.080_000_000_000_000_02, end: 0.123_4)])
+            let line = try #require(try store.meeting(id: meeting.id)?.lines.first)
+            #expect(line.words == [MeetingWord(text: "a", start: 0.08, end: 0.123)])
+            let stored = try store.queue.read { db in
+                try Data.fetchOne(db, sql: "SELECT words FROM meeting_lines")
+            }
+            #expect(stored.map { String(decoding: $0, as: UTF8.self) } == #"["a",80,123]"#)
+        }
+    }
+
+    @Test func aWordTimeThatIsNotANumberStoresNothing() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            #expect(throws: EncodingError.self) {
+                try store.appendLine(
+                    to: meeting.id, track: .call, start: 0, end: 1, heard: "a", text: "A",
+                    words: [MeetingWord(text: "a", start: .nan, end: 1)])
+            }
+            #expect(try count("meeting_lines", in: store) == 0)
+        }
+    }
+
+    @Test func aLineNeedsItsMeetingAndOneOfThatMeetingsSpeakers() throws {
+        try withStore { store in
+            let first = Self.meeting()
+            let other = MeetingSpeakerRecord(label: 1)
+            try store.createMeeting(first)
+            try store.createMeeting(Self.meeting(), speakers: [other])
+            let missing = UUID()
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.appendLine(
+                    to: missing, track: .call, start: 0, end: 1, heard: "a", text: "A")
+            }
+            #expect(throws: TakeStoreError.speakerNotFound(other.id)) {
+                try store.appendLine(
+                    to: first.id, track: .call, speakerID: other.id, start: 0, end: 1,
+                    heard: "a", text: "A")
+            }
+            #expect(try count("meeting_lines", in: store) == 0)
+        }
+    }
+
+    @Test func aFixReplacesTheTextKeepsWhatWasHeardAndMarksTheLineEdited() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            let id = try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 2, heard: "talk to nathan",
+                text: "Talk to Nathan.")
+            try store.updateLine(id: id, text: "Talk to Natan.")
+            let line = try #require(try store.meeting(id: meeting.id)?.lines.first)
+            #expect(line.text == "Talk to Natan.")
+            #expect(line.heard == "talk to nathan")
+            #expect(line.edited)
+            #expect(throws: TakeStoreError.lineNotFound(id + 1)) {
+                try store.updateLine(id: id + 1, text: "x")
+            }
+        }
+    }
+
+    @Test func aMeetingMovesThroughItsStatesAndEnds() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            let end = Self.day.addingTimeInterval(1800)
+            try store.endMeeting(id: meeting.id, at: end, state: .sorting)
+            var read = try #require(try store.meeting(id: meeting.id)?.meeting)
+            #expect(read.endedAt == end)
+            #expect(read.state == .sorting)
+            try store.setMeetingState(id: meeting.id, to: .ready)
+            read = try #require(try store.meeting(id: meeting.id)?.meeting)
+            #expect(read.state == .ready)
+            #expect(read.endedAt == end)
+            let missing = UUID()
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.setMeetingState(id: missing, to: .ready)
+            }
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.endMeeting(id: missing, at: end, state: .ready)
+            }
+        }
+    }
+
+    @Test func theListIsNewestFirstInPagesWithLengthLinesAndSpeakers() throws {
+        try withStore { store in
+            let ended = Self.meeting(startedAt: Self.day, state: .ready)
+            let open = Self.meeting(startedAt: Self.day.addingTimeInterval(3600))
+            let empty = Self.meeting(startedAt: Self.day.addingTimeInterval(7200))
+            let speakers = [
+                MeetingSpeakerRecord(label: 2, name: "Priya", nameSource: .meet),
+                MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .you),
+            ]
+            try store.createMeeting(ended, speakers: speakers)
+            try store.createMeeting(open)
+            try store.createMeeting(empty)
+            for start in [0.0, 10, 20] {
+                try store.appendLine(
+                    to: ended.id, track: .call, start: start, end: start + 5, heard: "a",
+                    text: "A")
+                try store.appendLine(
+                    to: open.id, track: .you, start: start, end: start + 7, heard: "b", text: "B")
+            }
+            try store.endMeeting(
+                id: ended.id, at: Self.day.addingTimeInterval(1500), state: .ready)
+
+            let all = try store.meetings(limit: 10)
+            #expect(all.map(\.meeting.id) == [empty.id, open.id, ended.id])
+            #expect(all.map(\.lineCount) == [0, 3, 3])
+            #expect(all.map(\.duration) == [0, 27, 1500])
+            #expect(all[2].speakers.map(\.name) == ["Robin", "Priya"])
+            #expect(all[0].speakers.isEmpty)
+
+            let first = try store.meetings(limit: 2)
+            #expect(first.map(\.meeting.id) == [empty.id, open.id])
+            let next = try store.meetings(limit: 2, before: open.startedAt)
+            #expect(next.map(\.meeting.id) == [ended.id])
+        }
+    }
+
+    @Test(arguments: [Double.infinity, 1e20, -1e20])
+    func rejectsTimesThatCannotBeExported(seconds: Double) throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            let unrepresentable = Date(timeIntervalSinceReferenceDate: seconds)
+            #expect(throws: TakeStoreError.invalidMeetingTime) {
+                try store.createMeeting(Self.meeting(startedAt: unrepresentable))
+            }
+            var ended = Self.meeting()
+            ended.endedAt = unrepresentable
+            #expect(throws: TakeStoreError.invalidMeetingTime) {
+                try store.createMeeting(ended)
+            }
+            #expect(throws: TakeStoreError.invalidMeetingTime) {
+                try store.endMeeting(id: meeting.id, at: unrepresentable, state: .ready)
+            }
+            #expect(throws: TakeStoreError.invalidMeetingTime) {
+                try store.appendLine(
+                    to: meeting.id, track: .call, start: 0, end: .infinity, heard: "a", text: "A")
+            }
+            #expect(throws: TakeStoreError.invalidMeetingTime) {
+                try store.addSpeakingMarks(
+                    [SpeakingMark(name: "Priya", start: 0, end: .infinity)], to: meeting.id)
+            }
+            #expect(try store.meeting(id: meeting.id)?.meeting == meeting)
+            #expect(try store.meeting(id: meeting.id)?.lines.isEmpty == true)
+            #expect(try store.speakingMarks(of: meeting.id).isEmpty)
+        }
+    }
+
+    @Test func anUnnamedSpeakerHasNoNameSource() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            let speaker = MeetingSpeakerRecord(label: 1, nameSource: .you)
+            try store.createMeeting(meeting, speakers: [speaker])
+            let created = try #require(try store.meeting(id: meeting.id)?.speakers.first)
+            #expect(created.nameSource == nil)
+
+            try store.replaceSpeakers(of: meeting.id, with: [speaker], lines: [:])
+            let replaced = try #require(try store.meeting(id: meeting.id)?.speakers.first)
+            #expect(replaced.nameSource == nil)
+        }
+    }
+
+    @Test func meetingPagesDoNotSkipEqualStartTimes() throws {
+        try withStore { store in
+            for _ in 0..<2 {
+                let meeting = Self.meeting(startedAt: Self.day)
+                try store.createMeeting(meeting)
+                try store.appendLine(
+                    to: meeting.id, track: .call, start: 0, end: 1, heard: "hello", text: "Hello.")
+            }
+
+            let first = try #require(try store.meetings(limit: 1).first?.meeting)
+            let searched = try #require(
+                try store.meetings(matching: "hello", limit: 1, before: .distantFuture).first?
+                    .meeting)
+            #expect(first.id == searched.id)
+            try store.deleteMeeting(id: first.id)
+            let next = try #require(
+                try store.meetings(limit: 1, before: first.startedAt, beforeID: first.id).first)
+            let nextSearch = try #require(
+                try store.meetings(
+                    matching: "hello", limit: 1, before: first.startedAt, beforeID: first.id
+                ).first)
+            #expect(next.meeting.id != first.id)
+            #expect(nextSearch.meeting.id == next.meeting.id)
+        }
+    }
+
+    @Test func searchFindsTextOrHeardWordsAndKeepsOnlyTheLinesThatMatch() throws {
+        try withStore { store in
+            let older = Self.meeting(startedAt: Self.day)
+            let newer = Self.meeting(startedAt: Self.day.addingTimeInterval(3600))
+            let none = Self.meeting(startedAt: Self.day.addingTimeInterval(7200))
+            let you = MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .you)
+            try store.createMeeting(older)
+            try store.createMeeting(newer, speakers: [you])
+            try store.createMeeting(none)
+            let hit = try store.appendLine(
+                to: older.id, track: .call, start: 3, end: 4, heard: "the roadmap",
+                text: "The Roadmap.")
+            try store.appendLine(
+                to: older.id, track: .call, start: 1, end: 2, heard: "hello", text: "Hello.")
+            let heardOnly = try store.appendLine(
+                to: newer.id, track: .you, speakerID: you.id, start: 9, end: 10,
+                heard: "road map review", text: "Roadmap review.")
+            let shaped = try store.appendLine(
+                to: newer.id, track: .call, start: 2, end: 3, heard: "a", text: "On the ROADMAP")
+            try store.appendLine(
+                to: none.id, track: .call, start: 0, end: 1, heard: "nothing", text: "Nothing.")
+
+            let found = try store.meetings(
+                matching: "roadmap", limit: 10, before: .distantFuture)
+            #expect(found.map(\.meeting.id) == [newer.id, older.id])
+            #expect(found[0].lines.map(\.id) == [shaped, heardOnly])
+            #expect(found[0].speakers == [you])
+            #expect(found[1].lines.map(\.id) == [hit])
+            #expect(
+                try store.meetings(matching: "road map", limit: 10, before: .distantFuture)
+                    .map(\.meeting.id) == [newer.id])
+            #expect(
+                try store.meetings(matching: "roadmap", limit: 1, before: newer.startedAt)
+                    .map(\.meeting.id) == [older.id])
+            #expect(
+                try store.meetings(matching: "%", limit: 10, before: .distantFuture).isEmpty)
+        }
+    }
+
+    @Test func rosterNamesAndSpeakingMarksAreKeptPerMeeting() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            let other = Self.meeting()
+            try store.createMeeting(meeting)
+            try store.createMeeting(other)
+            try store.addMeetingNames(
+                [
+                    MeetingName(name: "Priya", source: .invite),
+                    MeetingName(name: "Natan", source: .meet),
+                ],
+                to: meeting.id)
+            try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
+            try store.addMeetingNames([MeetingName(name: "Sam", source: .meet)], to: other.id)
+            #expect(
+                try store.meetingNames(of: meeting.id) == [
+                    MeetingName(name: "Natan", source: .meet),
+                    MeetingName(name: "Priya", source: .invite),
+                ])
+            let marks = [
+                SpeakingMark(name: "Priya", start: 12, end: 20),
+                SpeakingMark(name: "Natan", start: 3, end: 9.5),
+            ]
+            try store.addSpeakingMarks(marks, to: meeting.id)
+            #expect(try store.speakingMarks(of: meeting.id) == marks.reversed())
+            #expect(try store.speakingMarks(of: other.id).isEmpty)
+            let missing = UUID()
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.addMeetingNames([MeetingName(name: "X", source: .meet)], to: missing)
+            }
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.addSpeakingMarks(marks, to: missing)
+            }
+        }
+    }
+
+    @Test func theSpeakerPassReplacesTheSpeakersAndPointsTheLinesAtThem() throws {
+        try withStore { store in
+            let you = MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .you)
+            let meeting = Self.meeting(state: .sorting)
+            try store.createMeeting(meeting, speakers: [you])
+            let mine = try store.appendLine(
+                to: meeting.id, track: .you, speakerID: you.id, start: 0, end: 1, heard: "a",
+                text: "A")
+            let first = try store.appendLine(
+                to: meeting.id, track: .call, start: 1, end: 2, heard: "b", text: "B")
+            let second = try store.appendLine(
+                to: meeting.id, track: .call, start: 2, end: 3, heard: "c", text: "C")
+            let unsorted = try store.appendLine(
+                to: meeting.id, track: .call, start: 3, end: 4, heard: "d", text: "D")
+
+            let priya = MeetingSpeakerRecord(label: 2, name: "Priya", nameSource: .meet)
+            let stranger = MeetingSpeakerRecord(label: 3)
+            try store.replaceSpeakers(
+                of: meeting.id, with: [you, priya, stranger],
+                lines: [mine: you.id, first: priya.id, second: stranger.id])
+
+            let read = try #require(try store.meeting(id: meeting.id))
+            #expect(read.speakers == [you, priya, stranger])
+            #expect(
+                Dictionary(uniqueKeysWithValues: read.lines.map { ($0.id, $0.speakerID) }) == [
+                    mine: you.id, first: priya.id, second: stranger.id, unsorted: nil,
+                ])
+        }
+    }
+
+    @Test func aFailedSpeakerPassLeavesTheOldSpeakersAndLines() throws {
+        try withStore { store in
+            let you = MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .you)
+            let caller = MeetingSpeakerRecord(label: 2)
+            let meeting = Self.meeting(state: .sorting)
+            let other = Self.meeting()
+            try store.createMeeting(meeting, speakers: [you, caller])
+            try store.createMeeting(other)
+            let mine = try store.appendLine(
+                to: meeting.id, track: .you, speakerID: you.id, start: 0, end: 1, heard: "a",
+                text: "A")
+            let theirs = try store.appendLine(
+                to: meeting.id, track: .call, speakerID: caller.id, start: 1, end: 2, heard: "b",
+                text: "B")
+            let elsewhere = try store.appendLine(
+                to: other.id, track: .call, start: 0, end: 1, heard: "c", text: "C")
+            let before = try #require(try store.meeting(id: meeting.id))
+
+            let priya = MeetingSpeakerRecord(label: 2, name: "Priya", nameSource: .meet)
+            #expect(throws: TakeStoreError.lineNotFound(elsewhere)) {
+                try store.replaceSpeakers(
+                    of: meeting.id, with: [you, priya],
+                    lines: [mine: you.id, theirs: priya.id, elsewhere: priya.id])
+            }
+            #expect(try store.meeting(id: meeting.id) == before)
+
+            #expect(throws: DatabaseError.self) {
+                try store.replaceSpeakers(
+                    of: meeting.id, with: [you, priya, MeetingSpeakerRecord(label: 2)],
+                    lines: [theirs: priya.id])
+            }
+            #expect(try store.meeting(id: meeting.id) == before)
+
+            let unknown = UUID()
+            #expect(throws: TakeStoreError.speakerNotFound(unknown)) {
+                try store.replaceSpeakers(of: meeting.id, with: [you], lines: [theirs: unknown])
+            }
+            #expect(try store.meeting(id: meeting.id) == before)
+            #expect(try store.meeting(id: other.id)?.lines.map(\.speakerID) == [nil])
+        }
+    }
+
+    @Test func renamingASpeakerRenamesEveryLineOfThatVoice() throws {
+        try withStore { store in
+            let first = MeetingSpeakerRecord(label: 1)
+            let second = MeetingSpeakerRecord(label: 2)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting, speakers: [first, second])
+            for index in 0..<4 {
+                try store.appendLine(
+                    to: meeting.id, track: .call,
+                    speakerID: index.isMultiple(of: 2) ? first.id : second.id,
+                    start: Double(index), end: Double(index) + 1, heard: "x", text: "X")
+            }
+            try store.renameSpeaker(id: first.id, to: "Natan")
+
+            let read = try #require(try store.meeting(id: meeting.id))
+            let speakers = Dictionary(uniqueKeysWithValues: read.speakers.map { ($0.id, $0) })
+            #expect(
+                read.lines.map { $0.speakerID.flatMap { speakers[$0]?.label } } == [1, 2, 1, 2])
+            #expect(
+                read.lines.map { $0.speakerID.flatMap { speakers[$0]?.name } } == [
+                    "Natan", nil, "Natan", nil,
+                ])
+            #expect(read.speakers[0].nameSource == .person)
+
+            try store.renameSpeaker(id: first.id, to: nil)
+            let cleared = try #require(try store.meeting(id: meeting.id)?.speakers[0])
+            #expect(cleared.name == nil)
+            #expect(cleared.nameSource == nil)
+            let missing = UUID()
+            #expect(throws: TakeStoreError.speakerNotFound(missing)) {
+                try store.renameSpeaker(id: missing, to: "X")
+            }
+        }
+    }
+
+    @Test func aSpeakerThatGoesLeavesItsLinesWithNoSpeaker() throws {
+        try withStore { store in
+            let speaker = MeetingSpeakerRecord(label: 1)
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting, speakers: [speaker])
+            try store.appendLine(
+                to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
+                heard: "a", text: "A")
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "DELETE FROM meeting_speakers WHERE id = ?",
+                    arguments: [speaker.id.uuidString])
+            }
+            let read = try #require(try store.meeting(id: meeting.id))
+            #expect(read.speakers.isEmpty)
+            #expect(read.lines.map(\.speakerID) == [nil])
+            #expect(read.lines.map(\.text) == ["A"])
+        }
+    }
+
+    @Test func deletingAMeetingTakesEverythingStoredForItAndNothingElse() throws {
+        try withStore { store in
+            let take = TakeRecord(
+                startedAt: Self.day, durationMs: 1, rawText: "a", finalText: "A", mode: .dictate)
+            try store.save(take, audio: nil)
+            var kept: MeetingRecord?
+            for index in 0..<2 {
+                let meeting = Self.meeting(startedAt: Self.day.addingTimeInterval(Double(index)))
+                let speaker = MeetingSpeakerRecord(label: 1)
+                try store.createMeeting(meeting, speakers: [speaker])
+                try store.appendLine(
+                    to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
+                    heard: "a", text: "A")
+                try store.addMeetingNames(
+                    [MeetingName(name: "Priya", source: .meet)], to: meeting.id)
+                try store.addSpeakingMarks(
+                    [SpeakingMark(name: "Priya", start: 0, end: 1)], to: meeting.id)
+                if index == 0 {
+                    try store.deleteMeeting(id: meeting.id)
+                } else {
+                    kept = meeting
+                }
+            }
+            try store.deleteMeeting(id: UUID())
+            for table in Self.meetingTables {
+                #expect(try count(table, in: store) == 1, "\(table)")
+            }
+            #expect(try store.meetings(limit: 10).map(\.meeting) == [kept].compactMap(\.self))
+            #expect(try store.takes(limit: 10) == [take])
+        }
+    }
+
+    @Test func deleteAllMeetingsEmptiesEveryMeetingTableAndKeepsTheTakes() throws {
+        try withStore { store in
+            let take = TakeRecord(
+                startedAt: Self.day, durationMs: 1, rawText: "a", finalText: "A", mode: .dictate)
+            try store.save(take, audio: nil)
+            for state in [MeetingRecord.State.recording, .ready, .interrupted] {
+                let meeting = Self.meeting(state: state)
+                let speaker = MeetingSpeakerRecord(label: 1)
+                try store.createMeeting(meeting, speakers: [speaker])
+                try store.appendLine(
+                    to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
+                    heard: "a", text: "A")
+                try store.addMeetingNames(
+                    [MeetingName(name: "Priya", source: .meet)], to: meeting.id)
+                try store.addSpeakingMarks(
+                    [SpeakingMark(name: "Priya", start: 0, end: 1)], to: meeting.id)
+            }
+            #expect(try store.deleteAllMeetings() == 3)
+            for table in Self.meetingTables {
+                #expect(try count(table, in: store) == 0, "\(table)")
+            }
+            #expect(try store.takes(limit: 10) == [take])
+            #expect(try store.deleteAllMeetings() == 0)
+        }
+    }
+
+    @Test func pruningRemovesOlderMeetingsButNotOnesStillRecordingOrSorting() throws {
+        try withStore { store in
+            let cutoff = Self.day.addingTimeInterval(86_400)
+            let old = [MeetingRecord.State.ready, .interrupted, .recording, .sorting].map {
+                Self.meeting(startedAt: Self.day, state: $0)
+            }
+            let recent = Self.meeting(startedAt: cutoff, state: .ready)
+            for meeting in old + [recent] {
+                try store.createMeeting(meeting, speakers: [MeetingSpeakerRecord(label: 1)])
+                try store.appendLine(
+                    to: meeting.id, track: .call, start: 0, end: 1, heard: "a", text: "A")
+            }
+            #expect(try store.deleteMeetings(startedBefore: cutoff) == 2)
+            #expect(
+                Set(try store.meetings(limit: 10).map(\.meeting.id))
+                    == [old[2].id, old[3].id, recent.id])
+            #expect(try count("meeting_lines", in: store) == 3)
+            #expect(try count("meeting_speakers", in: store) == 3)
+            #expect(try store.deleteMeetings(startedBefore: cutoff) == 0)
+        }
+    }
+
+    @Test func recoveryKeepsUnfinishedMeetingsWithTheirLines() throws {
+        try withTemporaryDirectory { directory in
+            let custody = InMemoryKeyCustody()
+            let recording = Self.meeting(state: .recording)
+            let sorting = Self.meeting()
+            let stopped = sorting.startedAt.addingTimeInterval(10)
+            let ready = Self.meeting(state: .ready)
+            do {
+                let store = try TakeStore(directory: directory, custody: custody)
+                for meeting in [recording, sorting, ready] {
+                    try store.createMeeting(meeting)
+                    try store.appendLine(
+                        to: meeting.id, track: .call, start: 0, end: 4, heard: "a", text: "A")
+                }
+                try store.endMeeting(id: sorting.id, at: stopped, state: .sorting)
+            }
+            let store = try TakeStore(directory: directory, custody: custody)
+            #expect(try store.interruptUnfinishedMeetings() == 2)
+            let states = Dictionary(
+                uniqueKeysWithValues: try store.meetings(limit: 10).map {
+                    ($0.meeting.id, $0.meeting.state)
+                })
+            #expect(
+                states == [
+                    recording.id: .interrupted, sorting.id: .interrupted, ready.id: .ready,
+                ])
+            let interrupted = try #require(try store.meeting(id: recording.id))
+            #expect(interrupted.lines.map(\.text) == ["A"])
+            #expect(interrupted.meeting.endedAt == nil)
+            #expect(try store.meeting(id: sorting.id)?.meeting.endedAt == stopped)
+            #expect(
+                try store.meetings(limit: 10).first { $0.meeting.id == recording.id }?.duration == 4
+            )
+            #expect(try store.interruptUnfinishedMeetings() == 0)
+        }
+    }
+
+    @Test func meetingTextIsNotReadableInTheDatabaseFile() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let meeting = Self.meeting(title: "Quarterly zebra review")
+            try store.createMeeting(
+                meeting, speakers: [MeetingSpeakerRecord(label: 1, name: "Xylophonist")])
+            try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "okapi", text: "Okapi.")
+            let bytes = try Data(contentsOf: directory.appending(path: TakeStore.databaseName))
+            for plain in ["zebra", "Xylophonist", "okapi", "Okapi", "meeting_lines"] {
+                #expect(!bytes.contains(Data(plain.utf8)), "\(plain)")
+            }
+        }
+    }
+}

@@ -10,6 +10,14 @@ public struct Exporter: Sendable {
         var outcomes: [FixOutcome]
     }
 
+    struct Meeting: Codable, Equatable {
+        var meeting: MeetingRecord
+        var speakers: [MeetingSpeakerRecord]
+        var lines: [MeetingLineRecord]
+        var names: [MeetingName]
+        var marks: [SpeakingMark]
+    }
+
     private let store: TakeStore
 
     /// An exporter reading from `store`.
@@ -17,39 +25,110 @@ public struct Exporter: Sendable {
         self.store = store
     }
 
+    /// Exports every take, the dictionary and fixes, and all meeting transcripts.
+    public func exportAll(to folder: URL) throws -> URL {
+        try exportAll(to: folder, snapshot: store.exportSnapshot())
+    }
+
+    func exportAll(
+        to folder: URL, snapshot: (ids: [UUID], meetings: [Meeting], pending: [PendingFix])
+    ) throws -> URL {
+        try export(
+            ids: snapshot.ids, to: folder, includingDictionary: true, meetings: snapshot.meetings,
+            pending: snapshot.pending, skippingGone: true, date: .now)
+    }
+
     // ADR 0007 D82
-    /// Writes `<folder>/<yyyy-MM-dd>-awaaz-export/` for the local day of `date` and returns that folder.
+    /// Writes a fresh dated export folder under `folder` and returns it.
     @discardableResult
     public func export(
-        ids: [UUID], to folder: URL, includingDictionary: Bool = false, date: Date = .now
+        ids: [UUID], to folder: URL, includingDictionary: Bool = false,
+        includingMeetings: Bool = false, date: Date = .now
+    ) throws -> URL {
+        try export(
+            ids: ids, to: folder, includingDictionary: includingDictionary,
+            meetings: includingMeetings ? store.exportedMeetings() : nil, date: date)
+    }
+
+    private func export(
+        ids: [UUID], to folder: URL, includingDictionary: Bool, meetings: [Meeting]?,
+        pending: [PendingFix]? = nil, skippingGone: Bool = false, date: Date
     ) throws -> URL {
         var records: [TakeRecord] = []
         records.reserveCapacity(ids.count)
         for id in ids {
             guard let record = try store.take(id: id) else {
+                if skippingGone { continue }
                 throw TakeStoreError.notFound(id)
             }
             records.append(record)
         }
-        let target = folder.appending(path: Self.folderName(for: date))
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        for record in records where record.audioPath != nil {
-            try store.audio(for: record.id).write(
-                to: target.appending(path: "\(record.id.uuidString).m4a"), options: .atomic)
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staging = folder.appending(path: ".awaaz-export-\(UUID().uuidString)")
+        try files.createDirectory(
+            at: staging, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        var published = false
+        defer {
+            if !published {
+                do {
+                    try files.removeItem(at: staging)
+                } catch {
+                    Log.store.error("Could not remove partial export: \(error)")
+                }
+            }
         }
+        var gone: Set<UUID> = []
+        for record in records where record.audioPath != nil {
+            let audio: Data
+            do {
+                audio = try store.audio(for: record.id)
+            } catch  where skippingGone && (try? store.take(id: record.id)) == .some(nil) {
+                gone.insert(record.id)
+                continue
+            }
+            try audio.write(
+                to: staging.appending(path: "\(record.id.uuidString).m4a"), options: .atomic)
+        }
+        records.removeAll { gone.contains($0.id) }
         try Self.encoder.encode(records).write(
-            to: target.appending(path: "takes.json"), options: .atomic)
+            to: staging.appending(path: "takes.json"), options: .atomic)
         if includingDictionary {
             try Self.encoder.encode(try store.vocabulary()).write(
-                to: target.appending(path: "dictionary.json"), options: .atomic)
+                to: staging.appending(path: "dictionary.json"), options: .atomic)
+            let exportedIDs = Set(ids)
             let fixes = Fixes(
-                replacements: try store.replacementRecords(), pending: try store.pendingFixes(),
+                replacements: try store.replacementRecords(),
+                pending: try pending
+                    ?? store.pendingFixes().filter { exportedIDs.contains($0.takeID) },
                 outcomes: try store.fixOutcomes(takes: ids))
             try Self.encoder.encode(fixes).write(
-                to: target.appending(path: "fixes.json"), options: .atomic)
+                to: staging.appending(path: "fixes.json"), options: .atomic)
         }
+        if let meetings {
+            try Self.encoder.encode(meetings).write(
+                to: staging.appending(path: "meetings.json"), options: .atomic)
+            Log.store.info("Exported \(meetings.count) meetings")
+        }
+        let target = try Self.publish(staging, in: folder, date: date)
+        published = true
         Log.store.info("Exported \(records.count) takes")
         return target
+    }
+
+    private static func publish(_ staging: URL, in folder: URL, date: Date) throws -> URL {
+        let files = FileManager.default
+        let name = folderName(for: date)
+        let target = folder.appending(path: name)
+        do {
+            try files.moveItem(at: staging, to: target)
+            return target
+        } catch CocoaError.fileWriteFileExists {
+            let unique = folder.appending(path: "\(name)-\(UUID().uuidString)")
+            try files.moveItem(at: staging, to: unique)
+            return unique
+        }
     }
 
     static func folderName(for date: Date) -> String {
@@ -74,6 +153,14 @@ public struct Exporter: Sendable {
             return try Date(text, strategy: Self.dateStyle)
         }
         return decoder
+    }
+
+    static func canRepresentDate(_ date: Date) -> Bool {
+        let seconds = date.timeIntervalSinceReferenceDate
+        guard seconds.isFinite,
+            let decoded = try? Date(date.formatted(dateStyle), strategy: dateStyle)
+        else { return false }
+        return abs(date.timeIntervalSince(decoded)) <= 0.001 + seconds.ulp
     }
 
     private static let dateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)

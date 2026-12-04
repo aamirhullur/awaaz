@@ -47,38 +47,56 @@ extension TakeStore {
     @discardableResult
     func removeUnclaimedAudio() throws -> Int {
         guard sweepsAudio else { return 0 }
-        let folder = directory.appending(path: Self.takesDirectoryName)
-        let files = FileManager.default
-        var removed = 0
         do {
-            try queue.inTransaction(.immediate) { db in
-                let claimed = Set(
-                    try String.fetchAll(
-                        db, sql: "SELECT audioPath FROM takes WHERE audioPath IS NOT NULL"))
-                let names = try files.contentsOfDirectory(
-                    atPath: folder.path(percentEncoded: false))
-                for name in names
-                where name.hasSuffix(".m4a.enc")
-                    && !claimed.contains("\(Self.takesDirectoryName)/\(name)")
-                {
-                    do {
-                        try files.removeItem(at: folder.appending(path: name))
-                        removed += 1
-                    } catch {
-                        Log.store.error(
-                            "sealed audio \(name, privacy: .public) not removed: \(error)")
-                    }
-                }
-                return .commit
-            }
+            return try sweepUnclaimedAudio().removed
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("sealed audio sweep skipped while another connection writes")
             return 0
         }
+    }
+
+    func sweepUnclaimedAudio() throws -> (removed: Int, failure: POSIXError?) {
+        var removed = 0
+        var firstFailure: POSIXError?
+        try queue.inTransaction(.immediate) { db in
+            let claimed = Set(
+                try String.fetchAll(
+                    db, sql: "SELECT audioPath FROM takes WHERE audioPath IS NOT NULL"))
+            for file in try sealedAudioFiles()
+            where !claimed.contains("\(Self.takesDirectoryName)/\(file.lastPathComponent)") {
+                if unlink(file.path(percentEncoded: false)) == 0 {
+                    removed += 1
+                    continue
+                }
+                let code = errno
+                guard code != ENOENT else { continue }
+                let error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                firstFailure = firstFailure ?? error
+                Log.store.error(
+                    "sealed audio \(file.lastPathComponent, privacy: .public) not removed: \(error)"
+                )
+            }
+            return .commit
+        }
         if removed > 0 {
             Log.store.notice("removed \(removed) sealed audio files no take names")
         }
-        return removed
+        return (removed, firstFailure)
+    }
+
+    func sealedAudioFiles() throws -> [URL] {
+        let folder = directory.appending(path: Self.takesDirectoryName)
+        do {
+            return try FileManager.default.contentsOfDirectory(
+                atPath: folder.path(percentEncoded: false)
+            )
+            .filter { $0.hasSuffix(".m4a.enc") }
+            .map { folder.appending(path: $0) }
+        } catch let error as CocoaError
+            where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
+        {
+            return []
+        }
     }
 
     // ADR 0007 D95

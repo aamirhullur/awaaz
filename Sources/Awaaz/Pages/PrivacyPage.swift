@@ -44,7 +44,7 @@ struct PrivacyPage: View {
                     SettingRow("Export everything", detail: Self.exportDetail) {
                         Button("Export All...", systemImage: Brand.Symbol.export, action: exportAll)
                             .buttonStyle(.awaaz)
-                            .disabled(!appState.history.hasTakes)
+                            .disabled(!canManageHistory)
                             .accessibilityIdentifier("privacy.exportAll")
                     }
                     AwaazCardDivider()
@@ -73,7 +73,7 @@ struct PrivacyPage: View {
             confirmingDeleteAll = true
         }
         .buttonStyle(.awaazDestructive)
-        .disabled(!appState.history.hasTakes)
+        .disabled(!canManageHistory)
         .accessibilityIdentifier("privacy.deleteAll")
         .awaazConfirmation(Self.deleteAllConfirmation, isPresented: $confirmingDeleteAll) {
             appState.history.deleteAll()
@@ -81,8 +81,8 @@ struct PrivacyPage: View {
     }
 
     static let deleteAllConfirmation = AwaazConfirmation(
-        title: "Delete every take?",
-        message: "Their text and audio are removed. This cannot be undone.",
+        title: "Delete all takes and meetings?",
+        message: "Take text, audio and meeting transcripts will be removed. This cannot be undone.",
         confirmTitle: "Delete All", identifier: "privacy.deleteAll.sheet")
 
     private var storePath: String {
@@ -98,7 +98,7 @@ struct PrivacyPage: View {
             case .ephemeral?: "a throwaway file (an end-to-end test run)"
             case nil: "the Secure Enclave or the keychain"
             }
-        return "Every take, its audio and your fixes, with a key in \(place)."
+        return "Your takes, audio, meetings and fixes, with a key in \(place)."
     }
 
     private var kept: String {
@@ -121,8 +121,11 @@ struct PrivacyPage: View {
     }
 
     private func exportAll() {
-        guard let folder = ExportPanel.chooseFolder() else { return }
-        appState.history.exportAll(to: folder)
+        ExportPanel.exportAll(from: appState.history)
+    }
+
+    private var canManageHistory: Bool {
+        appState.history.hasStoredHistory && !appState.history.isExportingAll
     }
 
     // ADR 0011 D217
@@ -137,6 +140,6 @@ struct PrivacyPage: View {
     private static let fixesDetail =
         "After a paste, awaaz reads that text in that field until you send it. Only the swapped words, the app and the take are kept, encrypted with the rest. Off in Settings."
     private static let exportDetail =
-        "A folder of text files and audio, plus your dictionary and the fixes it learned from."
-    private static let deleteDetail = "Every take and its audio. Cannot be undone."
+        "Your takes, audio, meeting transcripts, dictionary and fixes in a folder."
+    private static let deleteDetail = "Every take, its audio and every meeting. Cannot be undone."
 }

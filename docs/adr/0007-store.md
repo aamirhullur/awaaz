@@ -490,7 +490,7 @@ Bound to this machine: the files are useless anywhere else. `enclave.key` holds 
 
 Where: `Sources/AwaazStore/Exporter.swift` (Exporter.export)
 
-holding `takes.json` (an array of TakeRecord with ISO 8601 dates) and `<uuid>.m4a` for every take with audio, each file written atomically. With `includingDictionary`, as Export All asks, it also holds `dictionary.json`, the vocabulary as `--export-vocabulary` writes it, and `fixes.json`. Returns that folder. An unknown id throws `TakeStoreError.notFound` before anything is written.
+Each export makes a fresh folder named for the local date, with a unique suffix if the dated name already exists. A selected export can then be shared without any files from an earlier Export All. The folder holds `takes.json` (an array of TakeRecord with ISO 8601 dates) and `<uuid>.m4a` for every take with audio, each file written atomically. With `includingDictionary`, as Export All asks, it also holds `dictionary.json`, the vocabulary as `--export-vocabulary` writes it, and `fixes.json`. The fixes file contains replacement history and the pending fixes and fix outcomes for the exported takes. Export All includes all pending fixes, including evidence retained after take pruning. With `includingMeetings`, as Export All also asks, it holds `meetings.json`: every meeting, newest first, with its speakers, its lines with their word times, the names its call showed and its speaking marks. That is text only, since no meeting audio exists. Returns that folder. An unknown id throws `TakeStoreError.notFound` before anything is written. Files are written to a private staging folder in the destination and moved to the dated name only when complete. An export failure attempts to remove its staging folder and logs any cleanup failure.
 
 ### D83. Every launch relocks, skips links, tolerates vanishing
 
@@ -590,9 +590,9 @@ as Paste again on the Takes page does for a take that did not land, and a carrie
 
 ### D99. Search is ASCII case-blind, wildcards literal
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(matching:limit:before:))
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(matching:limit:before:), TakeStore.likePattern(_:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(matching:limit:before:beforeID:))
 
-ASCII letters match in either case; `%` and `_` in the query stand for themselves.
+ASCII letters match in either case; `%` and `_` in the query stand for themselves. Meeting lines are searched with the same pattern.
 
 ### D100. Store layout, derived keys, caller thread
 
@@ -608,4 +608,46 @@ A sealed file is created 0600 in one step (an exclusive create), inside the save
 
 A file whose row is gone (a delete that could not remove it, a crash between commit and removal, a failed save whose removal also failed) has no other owner: every open and every retention pass of the app's store, whether or not it deleted a row, removes each `takes/*.m4a.enc` that no row's `audioPath` names. The sweep holds SQLite's write lock (an immediate transaction) from the query to the last removal, so no save on any connection, the app's or a replay's on the same folder (D10), can sit between them: a save writes its file only after its insert holds the lock, so a file with no committed row is never one in flight. When another connection already holds the lock, the sweep skips that pass rather than wait or fail the open.
 
-Only the app's store sweeps: a store opened beside it (`sweepsAudio` false, from `sweepsScratch` false) never takes the lock to sweep, because the store sets no busy timeout and a save that meets a held lock fails rather than waits, so a sweep in an export or a replay would make the app fail to save a person's take. A busy timeout is not the fix: SQLite's busy handler sleeps and retries, which Awaaz does not do, and the history page calls the store on the main actor, which a wait would block. A file that will not go is logged and tried again next time.
+Only the app's store sweeps automatically: opening a store beside it (`sweepsAudio` false, from `sweepsScratch` false) skips the sweep at open and after retention, because the store sets no busy timeout and a save that meets a held lock fails rather than waits, so a sweep in an export or a replay would make the app fail to save a person's take. A busy timeout is not the fix: SQLite's busy handler sleeps and retries, which Awaaz does not do, and the history page calls the store on the main actor, which a wait would block. A file that will not go is logged and tried again next time. An explicit Delete All request still takes the lock to sweep (D108).
+
+### D102. Meeting tables hold text only, in the store's column style
+
+Where: `Sources/AwaazStore/Migrations.swift` (v12), `Sources/AwaazStore/MeetingRow.swift` (MeetingRow)
+
+Five tables in the encrypted database: `meetings`, `meeting_speakers`, `meeting_lines`, `meeting_names` and `meeting_marks`. No column or file holds audio; a meeting's audio never reaches the store. Columns are camelCase like every other table's (`startedAt`, `appBundleID`, `meetingID`), and dates are reference-date seconds as in D56. Times inside a meeting are seconds from its start, in `startSeconds` and `endSeconds`: `end` is an SQL keyword every statement would have to quote, and the unit in the name follows `durationMs`. Writes reject non-finite times and dates that cannot round-trip through the export's ISO 8601 format to millisecond precision. Speakers, lines, names and marks belong to their meeting with ON DELETE CASCADE, so deleting a meeting's row removes everything stored for it in one statement. A line points at its speaker with ON DELETE SET NULL, so a speaker that goes leaves its lines as text with no speaker, and a rename reaches every line of that voice through one row. A label is unique within its meeting. Line ids autoincrement, so a deleted line's id is never given again. The indexes serve the reads: meetings by start for the list, lines by meeting and start for a transcript and the list's counts, lines by speaker so removing a speaker does not scan every line, marks by meeting and start. An unnamed speaker has no name source. An unknown state, track or name source fails its row as `corruptRow`, as a take's mode does.
+
+### D103. Word times stored compact, to the millisecond
+
+Where: `Sources/AwaazStore/MeetingLineRow.swift` (StoredWords)
+
+A line's words are one flat JSON array, each word's text then its start and end in whole milliseconds: `["hello",1500,1875]`. Keyed JSON, as the takes' JSON columns are, came to about 50 bytes a word against about 22 for this, on a modelled hour of 9,000 words timed on the recognizer's 80 ms frames: about 440 KB an hour against about 200 KB, beside about 45 KB of text. A millisecond is finer than the frames the times come from. A time that is not a finite number throws, and the line is not stored. The export writes words keyed, for reading.
+
+### D104. Meeting search pages by meeting
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(limit:before:beforeID:), TakeStore.meetings(matching:limit:before:beforeID:))
+
+The limit counts meetings and each search result comes with every line that matched. Both list and search order by start time and id. The next page takes the last meeting's start and id, so it includes the remaining meetings with the same start even if that last meeting was deleted. A line matches on its text or its heard words, as a take matches on its final or raw text.
+
+### D105. The speaker pass replaces every speaker in one transaction
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.replaceSpeakers(of:with:lines:))
+
+The pass hands over its whole answer: every speaker the meeting has, and the speaker of every line it sorted. A line it does not name ends with no speaker, so nothing from an earlier pass survives by accident; a speaker it keeps, such as You, comes back with the same id and its lines named again. It is one transaction: a speaker in `lines` that is not in `speakers`, a line that is not the meeting's, or two speakers with one label throws and leaves the old speakers and lines as they were.
+
+### D106. Pruning skips meetings still recording or sorting
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.deleteMeetings(startedBefore:))
+
+Lines and speakers are still being written to a meeting in those states, and a line for a meeting that is gone would fail. After the meeting coordinator runs recovery (D107), the interrupted meetings can be pruned. Delete All removes every meeting whatever its state, since the person asked for everything to go.
+
+### D107. A crash leaves meetings interrupted, lines kept
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.interruptUnfinishedMeetings())
+
+Lines are stored as they arrive, so a meeting the app stopped in keeps every line it had. The store cannot tell a meeting being recorded now from one a crash left. The meeting coordinator must call this at launch before a meeting can start. Opening the store alone leaves all meeting states as they were. Recovery marks every meeting still recording or sorting as interrupted. If recording had already stopped, the existing end is kept. Otherwise the end stays empty and the list reads the duration from the latest line end across both tracks.
+
+### D108. Delete All and Export All cover meetings
+
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.deleteAll, HistoryModel.exportAll), `Sources/Awaaz/Pages/PrivacyPage.swift` (PrivacyPage), `Sources/AwaazStore/TakeStore.swift` (TakeStore.hasHistory, TakeStore.deleteAllTakes)
+
+The Privacy page's history actions are available when there are take or meeting rows, pending fixes, or sealed take audio, even if the history view cannot read their contents. Its confirmation covers both. When retention expires pending fixes, history reloads even if no takes were pruned. Delete All removes every meeting, with its speakers, lines, names and marks, after the takes and pending fixes. It runs each of its three deletes even when an earlier one fails and then reports the first failure, so audio that will not go never keeps meetings or pending fixes. After the take rows are deleted, Delete All scans for sealed audio under a SQLite write lock (D101). If deleting a row failed, it still has its audio. If a save got the lock between the deletion and the scan, the new row still names its audio. Delete All reports any file removal error and tries again on later requests even when only audio remains. An unreadable takes folder also keeps the Privacy actions available for a retry. Export All reads and writes the archive off the main actor and adds `meetings.json` (D82). It captures take IDs, meeting rows and all retained pending fixes in the same database read, then decodes line word timings outside the database queue. A take deleted after that read (by retention, or from the Takes page) is left out of the archive rather than failing it. The two actions cannot run together. Ordinary app quit waits for an in-progress Export All to publish or clean up its staging folder. The Takes page exports chosen takes, and `--export-takes` exports takes from the command line. Both leave meetings out.

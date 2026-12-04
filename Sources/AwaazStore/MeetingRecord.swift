@@ -1,0 +1,45 @@
+import Foundation
+
+/// One recorded call: when and where it was and how far along it is; its speakers and lines are read with it, and no audio is ever kept.
+public struct MeetingRecord: Sendable, Equatable, Codable, Identifiable {
+    /// How far along a meeting is.
+    public enum State: String, Sendable, Codable {
+        /// Its tracks are being heard into lines.
+        case recording
+        /// The call ended and its voices are being sorted into speakers.
+        case sorting
+        /// Every line is stored and its speakers are settled.
+        case ready
+        /// The app stopped while it was recording or sorting; the lines it had are kept.
+        case interrupted
+    }
+
+    public var id: UUID
+    /// When recording started; every time inside the meeting is seconds from here.
+    public var startedAt: Date
+    /// When recording stopped; nil while it records, or when the app stopped first.
+    public var endedAt: Date?
+    public var title: String?
+    /// The call app.
+    public var appBundleID: String?
+    public var appName: String?
+    public var state: State
+    /// The locale its lines were heard in, such as en-US.
+    public var locale: String
+
+    /// Creates a record; a new meeting starts out recording.
+    public init(
+        id: UUID = UUID(), startedAt: Date, endedAt: Date? = nil, title: String? = nil,
+        appBundleID: String? = nil, appName: String? = nil, state: State = .recording,
+        locale: String
+    ) {
+        self.id = id
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.title = title
+        self.appBundleID = appBundleID
+        self.appName = appName
+        self.state = state
+        self.locale = locale
+    }
+}

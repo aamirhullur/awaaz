@@ -1,0 +1,464 @@
+import AwaazCore
+import Foundation
+import GRDB
+import os
+
+extension TakeStore {
+    /// Stores a new meeting with its first speakers, such as You; an id already stored throws.
+    public func createMeeting(
+        _ meeting: MeetingRecord, speakers: [MeetingSpeakerRecord] = []
+    )
+        throws
+    {
+        guard Exporter.canRepresentDate(meeting.startedAt),
+            meeting.endedAt.map(Exporter.canRepresentDate) != false
+        else { throw TakeStoreError.invalidMeetingTime }
+        try queue.write { db in
+            try MeetingRow(meeting).insert(db)
+            for speaker in speakers {
+                try MeetingSpeakerRow(speaker, meetingID: meeting.id).insert(db)
+            }
+        }
+        Log.store.info("Created meeting \(meeting.id.uuidString, privacy: .public)")
+    }
+
+    /// Stores one line of `meeting` as its text arrives and returns the line's id; an unknown meeting throws `meetingNotFound`, a speaker the meeting does not have `speakerNotFound`.
+    @discardableResult
+    public func appendLine(
+        to meeting: UUID, track: MeetingLineRecord.Track, speakerID: UUID? = nil,
+        start: TimeInterval, end: TimeInterval, heard: String, text: String,
+        words: [MeetingWord] = []
+    ) throws -> Int64 {
+        guard start.isFinite, end.isFinite else { throw TakeStoreError.invalidMeetingTime }
+        let words = try MeetingLineRow.data(words)
+        return try queue.write { db in
+            try Self.requireMeeting(meeting, db)
+            if let speakerID {
+                try Self.requireSpeaker(speakerID, of: meeting, db)
+            }
+            try db.execute(
+                sql: """
+                    INSERT INTO meeting_lines
+                        (meetingID, track, speakerID, startSeconds, endSeconds, heard, text, words)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    meeting.uuidString, track.rawValue, speakerID?.uuidString, start, end, heard,
+                    text, words,
+                ])
+            return db.lastInsertedRowID
+        }
+    }
+
+    /// Replaces one line's text with the person's fix and marks it edited; an unknown id throws `lineNotFound`.
+    public func updateLine(id: Int64, text: String) throws {
+        let changed = try queue.write { db -> Int in
+            try db.execute(
+                sql: "UPDATE meeting_lines SET text = ?, edited = 1 WHERE id = ?",
+                arguments: [text, id])
+            return db.changesCount
+        }
+        guard changed > 0 else { throw TakeStoreError.lineNotFound(id) }
+    }
+
+    /// Moves one meeting to `state`; an unknown id throws `meetingNotFound`.
+    public func setMeetingState(id: UUID, to state: MeetingRecord.State) throws {
+        try updateMeeting(
+            id, sql: "UPDATE meetings SET state = ? WHERE id = ?",
+            arguments: [state.rawValue, id.uuidString])
+        Log.store.info(
+            "Meeting \(id.uuidString, privacy: .public) is \(state.rawValue, privacy: .public)")
+    }
+
+    /// Records when one meeting stopped recording and the state it moves to, sorting while its voices are sorted or else ready; an unknown id throws `meetingNotFound`.
+    public func endMeeting(id: UUID, at date: Date, state: MeetingRecord.State) throws {
+        guard Exporter.canRepresentDate(date) else { throw TakeStoreError.invalidMeetingTime }
+        try updateMeeting(
+            id, sql: "UPDATE meetings SET endedAt = ?, state = ? WHERE id = ?",
+            arguments: [date.timeIntervalSinceReferenceDate, state.rawValue, id.uuidString])
+        Log.store.info(
+            "Ended meeting \(id.uuidString, privacy: .public), \(state.rawValue, privacy: .public)"
+        )
+    }
+
+    /// The newest `limit` meetings with counts and speakers. Pass the last start and id to continue through ties.
+    public func meetings(
+        limit: Int, before: Date? = nil, beforeID: UUID? = nil
+    ) throws
+        -> [MeetingSummary]
+    {
+        try queue.read { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT meetings.*,
+                        (SELECT COUNT(*) FROM meeting_lines WHERE meetingID = meetings.id)
+                            AS lineCount,
+                        (SELECT MAX(endSeconds) FROM meeting_lines WHERE meetingID = meetings.id)
+                            AS lastEnd
+                    FROM meetings WHERE (startedAt, id) < (?, ?)
+                    ORDER BY startedAt DESC, id DESC LIMIT ?
+                    """,
+                arguments: [
+                    before?.timeIntervalSinceReferenceDate ?? Double.infinity,
+                    beforeID?.uuidString ?? "", limit,
+                ])
+            let meetings = try rows.map { try MeetingRow(row: $0).record() }
+            let speakers = try Self.speakers(of: meetings.map(\.id), db)
+            return zip(rows, meetings).map { row, meeting in
+                let lastEnd: Double? = row["lastEnd"]
+                return MeetingSummary(
+                    meeting: meeting,
+                    duration: meeting.endedAt.map { $0.timeIntervalSince(meeting.startedAt) }
+                        ?? lastEnd ?? 0,
+                    lineCount: row["lineCount"], speakers: speakers[meeting.id] ?? [])
+            }
+        }
+    }
+
+    /// Whether the store has any meetings.
+    public func hasMeetings() throws -> Bool {
+        try queue.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM meetings)") == true
+        }
+    }
+
+    /// One meeting with its speakers in label order and its lines in time order, or nil.
+    public func meeting(id: UUID) throws -> MeetingTranscript? {
+        try queue.read { db in
+            guard let row = try MeetingRow.fetchOne(db, key: id.uuidString) else { return nil }
+            return MeetingTranscript(
+                meeting: try row.record(), speakers: try Self.speakers(of: [id], db)[id] ?? [],
+                lines: try MeetingLineRow.fetchAll(
+                    db,
+                    sql: """
+                        SELECT * FROM meeting_lines WHERE meetingID = ?
+                        ORDER BY startSeconds, id
+                        """,
+                    arguments: [id.uuidString]
+                ).map { try $0.record() })
+        }
+    }
+
+    // ADR 0007 D104
+    /// The newest `limit` meetings with matching lines. Pass the last start and id to continue through ties.
+    public func meetings(
+        matching query: String, limit: Int, before: Date, beforeID: UUID? = nil
+    ) throws
+        -> [MeetingTranscript]
+    {
+        let pattern = Self.likePattern(query)
+        return try queue.read { db in
+            let meetings = try MeetingRow.fetchAll(
+                db,
+                sql: """
+                    SELECT * FROM meetings
+                    WHERE (startedAt, id) < (?, ?) AND EXISTS (
+                        SELECT 1 FROM meeting_lines
+                        WHERE meetingID = meetings.id
+                          AND (text LIKE ? ESCAPE '\\' OR heard LIKE ? ESCAPE '\\'))
+                    ORDER BY startedAt DESC, id DESC LIMIT ?
+                    """,
+                arguments: [
+                    before.timeIntervalSinceReferenceDate, beforeID?.uuidString ?? "", pattern,
+                    pattern, limit,
+                ]
+            ).map { try $0.record() }
+            guard !meetings.isEmpty else { return [] }
+            let ids = meetings.map(\.id.uuidString)
+            let lines = try MeetingLineRow.fetchAll(
+                db,
+                sql: """
+                    SELECT * FROM meeting_lines
+                    WHERE meetingID IN (\(databaseQuestionMarks(count: ids.count)))
+                      AND (text LIKE ? ESCAPE '\\' OR heard LIKE ? ESCAPE '\\')
+                    ORDER BY startSeconds, id
+                    """,
+                arguments: StatementArguments(ids + [pattern, pattern]))
+            let linesByMeeting = Dictionary(grouping: lines, by: \.meetingID)
+            let speakers = try Self.speakers(of: meetings.map(\.id), db)
+            return try meetings.map { meeting in
+                MeetingTranscript(
+                    meeting: meeting, speakers: speakers[meeting.id] ?? [],
+                    lines: try (linesByMeeting[meeting.id.uuidString] ?? []).map {
+                        try $0.record()
+                    })
+            }
+        }
+    }
+
+    /// Adds names the call showed for `meeting`; a name already there keeps its first source. An unknown meeting throws `meetingNotFound`.
+    public func addMeetingNames(_ names: [MeetingName], to meeting: UUID) throws {
+        try queue.write { db in
+            try Self.requireMeeting(meeting, db)
+            for name in names {
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO meeting_names (meetingID, name, source)
+                        VALUES (?, ?, ?)
+                        """,
+                    arguments: [meeting.uuidString, name.name, name.source.rawValue])
+            }
+        }
+    }
+
+    /// The names stored for `meeting`, sorted.
+    public func meetingNames(of meeting: UUID) throws -> [MeetingName] {
+        try queue.read { db in try Self.meetingNames(of: meeting, db) }
+    }
+
+    /// Adds spans when Google Meet showed someone speaking in `meeting`; an unknown meeting throws `meetingNotFound`.
+    public func addSpeakingMarks(_ marks: [SpeakingMark], to meeting: UUID) throws {
+        guard marks.allSatisfy({ $0.start.isFinite && $0.end.isFinite }) else {
+            throw TakeStoreError.invalidMeetingTime
+        }
+        try queue.write { db in
+            try Self.requireMeeting(meeting, db)
+            for mark in marks {
+                try db.execute(
+                    sql: """
+                        INSERT INTO meeting_marks (meetingID, name, startSeconds, endSeconds)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                    arguments: [meeting.uuidString, mark.name, mark.start, mark.end])
+            }
+        }
+    }
+
+    /// The speaking marks stored for `meeting`, in time order.
+    public func speakingMarks(of meeting: UUID) throws -> [SpeakingMark] {
+        try queue.read { db in try Self.speakingMarks(of: meeting, db) }
+    }
+
+    // ADR 0007 D105
+    /// Replaces `meeting`'s speakers with `speakers` and points each line in `lines` at its speaker, in one transaction; every other line is left with no speaker, and a failure leaves the speakers and lines as they were.
+    public func replaceSpeakers(
+        of meeting: UUID, with speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
+    ) throws {
+        let given = Set(speakers.map(\.id))
+        if let unknown = lines.values.first(where: { !given.contains($0) }) {
+            throw TakeStoreError.speakerNotFound(unknown)
+        }
+        try queue.write { db in
+            try Self.requireMeeting(meeting, db)
+            try db.execute(
+                sql: "DELETE FROM meeting_speakers WHERE meetingID = ?",
+                arguments: [meeting.uuidString])
+            for speaker in speakers {
+                try MeetingSpeakerRow(speaker, meetingID: meeting).insert(db)
+            }
+            for (line, speaker) in lines.sorted(by: { $0.key < $1.key }) {
+                try db.execute(
+                    sql: "UPDATE meeting_lines SET speakerID = ? WHERE id = ? AND meetingID = ?",
+                    arguments: [speaker.uuidString, line, meeting.uuidString])
+                guard db.changesCount > 0 else { throw TakeStoreError.lineNotFound(line) }
+            }
+        }
+        Log.store.info(
+            "Sorted meeting \(meeting.uuidString, privacy: .public) into \(speakers.count) speakers"
+        )
+    }
+
+    /// Names one speaker, and so every line of that voice; nil takes the name away. An unknown id throws `speakerNotFound`.
+    public func renameSpeaker(
+        id: UUID, to name: String?, source: MeetingSpeakerRecord.NameSource = .person
+    ) throws {
+        let changed = try queue.write { db -> Int in
+            try db.execute(
+                sql: "UPDATE meeting_speakers SET name = ?, nameSource = ? WHERE id = ?",
+                arguments: [name, name == nil ? nil : source.rawValue, id.uuidString])
+            return db.changesCount
+        }
+        guard changed > 0 else { throw TakeStoreError.speakerNotFound(id) }
+    }
+
+    /// Removes one meeting with its speakers, lines, names and marks; an unknown id is not an error.
+    public func deleteMeeting(id: UUID) throws {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM meetings WHERE id = ?", arguments: [id.uuidString])
+        }
+        Log.store.info("Deleted meeting \(id.uuidString, privacy: .public)")
+    }
+
+    /// Removes every meeting with everything stored for it, and returns how many it removed.
+    @discardableResult
+    public func deleteAllMeetings() throws -> Int {
+        let removed = try queue.write { db -> Int in
+            try db.execute(sql: "DELETE FROM meetings")
+            return db.changesCount
+        }
+        Log.store.info("Deleted all \(removed) meetings")
+        return removed
+    }
+
+    // ADR 0007 D106
+    /// Removes every meeting that started before `date` and is no longer recording or sorting, with everything stored for it, and returns how many it removed.
+    @discardableResult
+    public func deleteMeetings(startedBefore date: Date) throws -> Int {
+        let removed = try queue.write { db -> Int in
+            try db.execute(
+                sql: """
+                    DELETE FROM meetings
+                    WHERE startedAt < ? AND state NOT IN ('recording', 'sorting')
+                    """,
+                arguments: [date.timeIntervalSinceReferenceDate])
+            return db.changesCount
+        }
+        if removed > 0 {
+            Log.store.info("Deleted \(removed) meetings past their keeping")
+        }
+        return removed
+    }
+
+    // ADR 0007 D107
+    /// Marks every unfinished meeting as interrupted, keeping its lines and any recorded end time.
+    @discardableResult
+    public func interruptUnfinishedMeetings() throws -> Int {
+        let marked = try queue.write { db -> Int in
+            try db.execute(
+                sql: """
+                    UPDATE meetings SET state = 'interrupted'
+                    WHERE state IN ('recording', 'sorting')
+                    """)
+            return db.changesCount
+        }
+        if marked > 0 {
+            Log.store.notice("Marked \(marked) unfinished meetings interrupted")
+        }
+        return marked
+    }
+
+    func exportSnapshot() throws -> (
+        ids: [UUID], meetings: [Exporter.Meeting], pending: [PendingFix]
+    ) {
+        let (ids, rows, pending) = try queue.read { db in
+            let ids = try String.fetchAll(
+                db, sql: "SELECT id FROM takes ORDER BY startedAt DESC, createdAt DESC")
+            return (ids, try Self.meetingExportRows(db), try Self.pendingFixes(db))
+        }
+        let takeIDs = try ids.map { id in
+            guard let uuid = UUID(uuidString: id) else {
+                throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
+            }
+            return uuid
+        }
+        return (takeIDs, try Self.exportedMeetings(rows), pending)
+    }
+
+    func exportedMeetings() throws -> [Exporter.Meeting] {
+        try Self.exportedMeetings(queue.read { try Self.meetingExportRows($0) })
+    }
+
+    private struct MeetingExportRows {
+        let meetings: [(MeetingRecord, [MeetingName], [SpeakingMark])]
+        let speakers: [MeetingSpeakerRow]
+        let lines: [MeetingLineRow]
+    }
+
+    private static func meetingExportRows(_ db: Database) throws -> MeetingExportRows {
+        let meetings = try MeetingRow.fetchAll(
+            db, sql: "SELECT * FROM meetings ORDER BY startedAt DESC, id DESC"
+        ).map { row in
+            let meeting = try row.record()
+            return (
+                meeting, try meetingNames(of: meeting.id, db), try speakingMarks(of: meeting.id, db)
+            )
+        }
+        return MeetingExportRows(
+            meetings: meetings,
+            speakers: try MeetingSpeakerRow.fetchAll(
+                db, sql: "SELECT * FROM meeting_speakers ORDER BY label"),
+            lines: try MeetingLineRow.fetchAll(
+                db, sql: "SELECT * FROM meeting_lines ORDER BY startSeconds, id"))
+    }
+
+    private static func exportedMeetings(_ rows: MeetingExportRows) throws -> [Exporter.Meeting] {
+        let speakers = try byMeeting(rows.speakers)
+        let lines = Dictionary(grouping: rows.lines, by: \.meetingID)
+        return try rows.meetings.map { meeting, names, marks in
+            Exporter.Meeting(
+                meeting: meeting, speakers: speakers[meeting.id] ?? [],
+                lines: try (lines[meeting.id.uuidString] ?? []).map { try $0.record() },
+                names: names, marks: marks)
+        }
+    }
+
+    private func updateMeeting(_ id: UUID, sql: String, arguments: StatementArguments) throws {
+        let changed = try queue.write { db -> Int in
+            try db.execute(sql: sql, arguments: arguments)
+            return db.changesCount
+        }
+        guard changed > 0 else { throw TakeStoreError.meetingNotFound(id) }
+    }
+
+    private static func requireMeeting(_ id: UUID, _ db: Database) throws {
+        guard try MeetingRow.exists(db, key: id.uuidString) else {
+            throw TakeStoreError.meetingNotFound(id)
+        }
+    }
+
+    private static func requireSpeaker(_ id: UUID, of meeting: UUID, _ db: Database) throws {
+        let found = try Bool.fetchOne(
+            db,
+            sql: "SELECT EXISTS (SELECT 1 FROM meeting_speakers WHERE id = ? AND meetingID = ?)",
+            arguments: [id.uuidString, meeting.uuidString])
+        guard found == true else { throw TakeStoreError.speakerNotFound(id) }
+    }
+
+    private static func speakers(
+        of meetings: [UUID], _ db: Database
+    ) throws -> [UUID:
+        [MeetingSpeakerRecord]]
+    {
+        guard !meetings.isEmpty else { return [:] }
+        return try byMeeting(
+            MeetingSpeakerRow.fetchAll(
+                db,
+                sql: """
+                    SELECT * FROM meeting_speakers
+                    WHERE meetingID IN (\(databaseQuestionMarks(count: meetings.count)))
+                    ORDER BY label
+                    """,
+                arguments: StatementArguments(meetings.map(\.uuidString))))
+    }
+
+    private static func byMeeting(
+        _ rows: [MeetingSpeakerRow]
+    ) throws -> [UUID:
+        [MeetingSpeakerRecord]]
+    {
+        var speakers: [UUID: [MeetingSpeakerRecord]] = [:]
+        for row in rows {
+            guard let meeting = UUID(uuidString: row.meetingID) else {
+                throw TakeStoreError.corruptRow(id: row.id, reason: "meeting id is not a UUID")
+            }
+            speakers[meeting, default: []].append(try row.record())
+        }
+        return speakers
+    }
+
+    private static func meetingNames(of meeting: UUID, _ db: Database) throws -> [MeetingName] {
+        try Row.fetchAll(
+            db, sql: "SELECT name, source FROM meeting_names WHERE meetingID = ? ORDER BY name",
+            arguments: [meeting.uuidString]
+        ).map { row in
+            let source: String = row["source"]
+            guard let parsed = MeetingName.Source(rawValue: source) else {
+                throw TakeStoreError.corruptRow(
+                    id: meeting.uuidString, reason: "unknown name source \(source)")
+            }
+            return MeetingName(name: row["name"], source: parsed)
+        }
+    }
+
+    private static func speakingMarks(of meeting: UUID, _ db: Database) throws -> [SpeakingMark] {
+        try Row.fetchAll(
+            db,
+            sql: """
+                SELECT name, startSeconds, endSeconds FROM meeting_marks WHERE meetingID = ?
+                ORDER BY startSeconds, rowid
+                """,
+            arguments: [meeting.uuidString]
+        ).map { SpeakingMark(name: $0["name"], start: $0["startSeconds"], end: $0["endSeconds"]) }
+    }
+}

@@ -31,7 +31,7 @@ extension E2E {
         }
 
         // ADR 0013 D182
-        @Test func exportEverythingWritesTakesAudioAndDictionary() async throws {
+        @Test func exportEverythingWritesTheArchive() async throws {
             try await withApp(arguments: { root in
                 [E2EMode.exportFlag, root.appending(path: "export").path(percentEncoded: false)]
             }) { app in
@@ -50,7 +50,7 @@ extension E2E {
                         try FileManager.default.contentsOfDirectory(
                             atPath: target.path(percentEncoded: false)))
                     return names.isSuperset(of: [
-                        "takes.json", "dictionary.json", "fixes.json",
+                        "takes.json", "dictionary.json", "fixes.json", "meetings.json",
                         "\(E2EFixture.audioTakeID.uuidString).m4a",
                     ])
                 }
@@ -58,6 +58,10 @@ extension E2E {
                     try JSONSerialization.jsonObject(
                         with: Data(contentsOf: target.appending(path: "takes.json"))) as? [Any]
                 #expect(takes?.count == app.fixture.takes.count)
+                let meetings =
+                    try JSONSerialization.jsonObject(
+                        with: Data(contentsOf: target.appending(path: "meetings.json"))) as? [Any]
+                #expect(meetings?.isEmpty == true)
                 let dictionary =
                     try JSONSerialization.jsonObject(
                         with: Data(contentsOf: target.appending(path: "dictionary.json")))

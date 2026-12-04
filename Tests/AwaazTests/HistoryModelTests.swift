@@ -1,9 +1,10 @@
 import AwaazCore
-import AwaazStore
 import Foundation
+import GRDB
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 @Suite struct HistoryModelTests {
     func withHistory(_ body: (HistoryModel, TakeStore) throws -> Void) throws {
@@ -325,5 +326,208 @@ import Testing
             #expect(try store.takes(limit: 10).isEmpty)
             #expect(try store.pendingFixes().isEmpty)
         }
+    }
+
+    @Test func retainedPendingFixesKeepPrivacyActionsAvailable() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
+                mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audio: nil)
+            let retained = PendingFix(heard: "edne", written: "Aedne", takeID: take.id)
+            try store.recordPendingFix(retained)
+            #expect(try store.deleteTakes(startedBefore: take.startedAt.addingTimeInterval(1)) == 1)
+            #expect(try store.pendingFixes() == [retained])
+
+            history.reload()
+            #expect(!history.hasTakes)
+            #expect(history.hasStoredHistory)
+
+            history.deleteAll()
+            #expect(history.error == nil)
+            #expect(try store.pendingFixes().isEmpty)
+            #expect(!history.hasStoredHistory)
+        }
+    }
+
+    func saveMeeting(in store: TakeStore) throws -> MeetingRecord {
+        let meeting = MeetingRecord(startedAt: .now, title: "Standup", locale: "en-US")
+        let speaker = MeetingSpeakerRecord(label: 1, name: "Priya", nameSource: .meet)
+        try store.createMeeting(meeting, speakers: [speaker])
+        try store.appendLine(
+            to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 2,
+            heard: "ship it friday", text: "Ship it Friday.")
+        try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
+        try store.addSpeakingMarks(
+            [SpeakingMark(name: "Priya", start: 0, end: 2)], to: meeting.id)
+        return meeting
+    }
+
+    @Test func deleteAllDeletesEveryMeetingToo() throws {
+        try withHistory { history, store in
+            try save(2, endingAt: .now, in: store)
+            let meeting = try saveMeeting(in: store)
+            history.reload()
+            history.deleteAll()
+            #expect(history.error == nil)
+            #expect(try store.takes(limit: 10).isEmpty)
+            #expect(try store.meetings(limit: 10).isEmpty)
+            #expect(try store.meeting(id: meeting.id) == nil)
+            #expect(try store.meetingNames(of: meeting.id).isEmpty)
+            #expect(try store.speakingMarks(of: meeting.id).isEmpty)
+        }
+    }
+
+    @Test func deleteAllCanRemoveAnUnreadableTakeAndTheMeetings() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
+                mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: Data([1, 2, 3]))
+            let path = try #require(try store.take(id: take.id)?.audioPath)
+            let sealed = store.directory.appending(path: path).path(percentEncoded: false)
+            #expect(FileManager.default.fileExists(atPath: sealed))
+            let unrelated = store.directory.appending(path: "keep.txt")
+            try Data([4, 5, 6]).write(to: unrelated)
+            let meeting = try saveMeeting(in: store)
+            history.reload()
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE takes SET mode = 'invalid JSON', audioPath = 'keep.txt'")
+            }
+            #expect(throws: TakeStoreError.self) { try store.takes(limit: 10) }
+
+            history.deleteAll()
+
+            #expect(history.error == nil)
+            #expect(try store.meeting(id: meeting.id) == nil)
+            #expect(!FileManager.default.fileExists(atPath: sealed))
+            #expect(try Data(contentsOf: unrelated) == Data([4, 5, 6]))
+            #expect(try store.takes(limit: 10).isEmpty)
+        }
+    }
+
+    @Test func anUnreadableTakeAloneKeepsPrivacyActionsAvailable() throws {
+        try withHistory { history, store in
+            #expect(!history.hasStoredHistory)
+            try save(1, endingAt: .now, in: store)
+            try store.queue.write { db in
+                try db.execute(sql: "UPDATE takes SET mode = 'invalid JSON'")
+            }
+
+            history.reload()
+
+            #expect(history.error?.hasPrefix("History could not be read") == true)
+            #expect(!history.hasTakes)
+            #expect(history.hasStoredHistory)
+
+            history.deleteAll()
+
+            #expect(history.error == nil)
+            #expect(!history.hasStoredHistory)
+            #expect(try store.takes(limit: 10).isEmpty)
+        }
+    }
+
+    @Test func orphanedAudioAloneKeepsDeleteAllAvailableUntilItIsRemoved() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
+                mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: Data([1, 2, 3]))
+            let path = try #require(try store.take(id: take.id)?.audioPath)
+            let sealed = store.directory.appending(path: path)
+            let folder = sealed.deletingLastPathComponent().path(percentEncoded: false)
+            try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
+            try #require(chmod(folder, 0o500) == 0)
+            defer { chmod(folder, 0o700) }
+
+            history.reload()
+            #expect(!history.hasTakes)
+            #expect(history.hasStoredHistory)
+
+            history.deleteAll()
+            #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
+            #expect(history.hasStoredHistory)
+            #expect(FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
+
+            try #require(chmod(folder, 0o700) == 0)
+            history.deleteAll()
+            #expect(history.error == nil)
+            #expect(!history.hasStoredHistory)
+            #expect(!FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
+        }
+    }
+
+    @Test func deleteAllStillRemovesMeetingsAndFixesWhenAudioCannotGo() throws {
+        try withHistory { history, store in
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
+                mode: .dictate, appBundleID: nil, appName: nil)
+            try store.save(take, audioData: Data([1, 2, 3]))
+            let path = try #require(try store.take(id: take.id)?.audioPath)
+            let folder = store.directory.appending(path: path).deletingLastPathComponent()
+                .path(percentEncoded: false)
+            let meeting = try saveMeeting(in: store)
+            try store.recordPendingFix(
+                PendingFix(heard: "edne", written: "Aedne", takeID: UUID(), at: .now))
+            try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
+            try #require(chmod(folder, 0o500) == 0)
+            defer { chmod(folder, 0o700) }
+
+            history.deleteAll()
+
+            #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
+            #expect(try store.meeting(id: meeting.id) == nil)
+            #expect(try store.pendingFixes().isEmpty)
+        }
+    }
+
+    @Test func exportAllRunsTheArchiveWorkOffTheMainThread() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = HistoryModel(profiles: ProfilesModel())
+        history.store = try TakeStore(
+            directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+
+        await history.exportAll(to: directory.appending(path: "export")) { _, folder in
+            #expect(!Thread.isMainThread)
+            return folder
+        }
+        #expect(!history.isExportingAll)
+    }
+
+    @Test func exportAllWritesTheMeetingsBesideTheTakes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(
+            directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+        let history = HistoryModel(profiles: ProfilesModel())
+        history.store = store
+        let folder = directory.appending(path: "export")
+
+        try save(1, endingAt: .now, in: store)
+        let meeting = try saveMeeting(in: store)
+        history.reload()
+        await history.exportAll(to: folder)
+        #expect(history.error == nil)
+        let target = try #require(
+            try FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: nil
+            ).first)
+        let files = Set(
+            try FileManager.default.contentsOfDirectory(
+                atPath: target.path(percentEncoded: false)))
+        #expect(files == ["takes.json", "dictionary.json", "fixes.json", "meetings.json"])
+        let json = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: target.appending(path: "meetings.json")))
+        let meetings = try #require(json as? [[String: Any]])
+        #expect(meetings.count == 1)
+        let record = try #require(meetings.first?["meeting"] as? [String: Any])
+        #expect(record["id"] as? String == meeting.id.uuidString)
+        let lines = try #require(meetings.first?["lines"] as? [[String: Any]])
+        #expect(lines.map { $0["text"] as? String } == ["Ship it Friday."])
     }
 }
