@@ -171,6 +171,14 @@ import Testing
             ])
     }
 
+    @Test("a meeting line turns a name heard as letters into the dictionary word")
+    func meetingLineLetters() {
+        let line = shaper.shapedLine(
+            "MDA said the build is green", dictionary: DictionaryMatcher(words: ["Emdia"]))
+        #expect(line.text == "Emdia said the build is green")
+        #expect(line.spans.map(\.origin).contains(.matcher(term: "Emdia")))
+    }
+
     @Test("a longer snippet never takes a meeting line from a replacement")
     func meetingLineSkipsLongerSnippets() {
         let shaper = Shaper(

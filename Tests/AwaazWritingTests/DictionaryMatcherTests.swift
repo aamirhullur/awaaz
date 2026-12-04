@@ -146,6 +146,93 @@ import Testing
         #expect(DictionaryMatcher(words: ["claude.md", "cmux"]).correct(text) == expected)
     }
 
+    // ADR 0008 D128
+    @Test(
+        "capital letters said by name become the dictionary word they sound like",
+        arguments: [
+            ("MDA", "Emdia"),
+            ("I met with MDA yesterday", "I met with Emdia yesterday"),
+            ("MDA, can you share the deck?", "Emdia, can you share the deck?"),
+            ("Thanks, MDA.", "Thanks, Emdia."),
+            ("(MDA) joined late", "(Emdia) joined late"),
+            ("MDA's notes", "Emdia's notes"),
+            ("ask M D A first", "ask Emdia first"),
+            ("ask M-D-A first", "ask Emdia first"),
+            ("the MDA I met", "the Emdia I met"),
+            ("send it to G M D A", "send it to Giardia"),
+            ("a talk on NDN", "a talk on Endian"),
+            ("LNMDA", "Elenemdia"),
+        ])
+    func lettersSaidByName(text: String, expected: String) {
+        let matcher = DictionaryMatcher(words: [
+            "Emdia", "Giardia", "Endian", "Elenemdia", "Aedne", "cmux",
+        ])
+        #expect(matcher.correct(text) == expected)
+    }
+
+    @Test(
+        "letters written with dots lose the last dot unless it ends the sentence",
+        arguments: [
+            ("I met M.D.A. yesterday", "I met Emdia yesterday"),
+            ("I met M.D.A.", "I met Emdia."),
+            ("I met M.D.A. Then lunch", "I met Emdia. Then lunch"),
+            ("Was it M.D.A.? Yes", "Was it Emdia? Yes"),
+            ("M.D.A., can you", "Emdia, can you"),
+            ("ping M.D.A\nthanks", "ping Emdia\nthanks"),
+            ("ping M.D.A.\nthanks", "ping Emdia.\nthanks"),
+            ("\"M.D.A.\" said hi", "\"Emdia\" said hi"),
+        ])
+    func dottedLetters(text: String, expected: String) {
+        #expect(DictionaryMatcher(words: ["Emdia"]).correct(text) == expected)
+    }
+
+    @Test("a lowercase dictionary word reached by letters takes a capital only to start a sentence")
+    func lettersFollowTheSentence() {
+        let matcher = DictionaryMatcher(words: ["emdia"])
+        #expect(matcher.correct("met MDA today") == "met emdia today")
+        #expect(matcher.correct("MDA is here") == "Emdia is here")
+    }
+
+    @Test(
+        "letters are said by name only as two to five capitals, in one word or one letter a word",
+        arguments: ["rda", "Rda", "RDa", "M DA", "MD A", "MDA5", "KLNMDA"])
+    func lettersNeedTheirShape(text: String) {
+        let matcher = DictionaryMatcher(words: ["Emdia", "Kaelenemdia"])
+        #expect(matcher.correct(text) == text)
+    }
+
+    @Test(
+        "an acronym stays unless its letters said by name sound like a dictionary word",
+        arguments: [
+            "API", "AWS", "CEO", "PR", "iOS", "URL", "SQL", "MCP", "SDK", "CLI", "LLM", "GPT",
+            "CSV", "JSON", "KPI", "NPM", "SVG", "HTML", "UI", "UX", "AI", "ML", "VM", "DM", "ID",
+            "CTO", "GCP", "PRD", "RDS", "CPU", "CI", "CRM", "VPN", "PSST", "AGI", "TBD", "TBA",
+            "EOD", "ETA", "FYI", "OKR", "QA", "SRE", "SLA", "KT", "KC", "IV", "EV", "CC", "DJ",
+            "LNA", "MLE", "LX", "RT", "LN", "NV", "RD", "M L", "K T", "C.T.O.", "P.R.",
+        ])
+    func acronymsStay(acronym: String) {
+        let matcher = DictionaryMatcher(words: [
+            "T3 Code", "Aedne", "cmux", "Claude", "ChatGPT", "CLAUDE.md", "Tailscale", "Hertz",
+            "Xcode", "Gabcorp", "Codex", "Parakeet", "Raycast", "Qwen", "Emdia", "Pierre", "Saad",
+            "Josip", "Debi", "Pierette", "Emil", "Emel", "Kati", "Katie", "Casey", "Cici", "Evi",
+            "Ivy", "Esme", "Evie", "Cece", "Deejay", "Dija", "Elsa", "Alex", "Elena", "Emily",
+            "Ellie", "Artie", "Ellen",
+        ])
+        for text in [acronym, "Ask the \(acronym) about it.", "\(acronym), then lunch"] {
+            #expect(matcher.correct(text) == text)
+        }
+    }
+
+    @Test("a dictionary word that is itself an acronym matches as it did")
+    func dictionaryAcronyms() {
+        let matcher = DictionaryMatcher(words: ["MCP", "RDS", "Emdia"])
+        #expect(matcher.correct("the M C P server") == "the MCP server")
+        #expect(matcher.correct("the mcp server") == "the MCP server")
+        #expect(matcher.correct("an RDS database") == "an RDS database")
+        let both = DictionaryMatcher(words: ["MDA", "Emdia"])
+        #expect(both.correct("the MDA for iron") == "the MDA for iron")
+    }
+
     @Test(
         "a file name needs one part spelled the same, and the rest to sound the same from the same letter, with as many beats",
         arguments: [
