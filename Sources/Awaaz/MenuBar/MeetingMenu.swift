@@ -4,6 +4,18 @@ import Foundation
 struct CallApp: Equatable, Hashable {
     let bundleID: String
     let name: String
+
+    // ADR 0017 D24
+    static func offered(usingMicrophone apps: Set<String>, running: [AppCatalog.Entry]) -> [CallApp]
+    {
+        let names = Dictionary(
+            running.map { ($0.bundleID, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return apps.compactMap { id in
+            guard !AppFlavor.isAwaaz(id), let name = names[id] else { return nil }
+            return CallApp(bundleID: id, name: name)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
 }
 
 // ADR 0011 D359

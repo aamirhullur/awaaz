@@ -371,13 +371,7 @@ final class AppState {
     }
 
     static func callAppsNow() -> [CallApp] {
-        InputUse.appsNow().map { bundleID in
-            CallApp(
-                bundleID: bundleID,
-                name: NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                    .first?.localizedName ?? bundleID)
-        }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        CallApp.offered(usingMicrophone: InputUse.appsNow(), running: AppCatalog.runningApps())
     }
 
     func record(_ app: CallApp) async {
