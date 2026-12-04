@@ -2,6 +2,7 @@ import AwaazSpeakers
 import AwaazTestSupport
 import Foundation
 import Synchronization
+import Testing
 
 nonisolated final class FakeVoices: VoiceSorting, Sendable {
     struct Added: Equatable {
@@ -23,6 +24,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         var heldFinish: CheckedContinuation<Void, Never>?
         var startupHeld = false
         var heldStartups: [DispatchSemaphore] = []
+        var mainThreadStartups = 0
     }
 
     private let state = Mutex(State())
@@ -48,8 +50,14 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     var cancellations: Int { state.withLock { $0.cancellations } }
     var finishWaits: Bool { state.withLock { $0.heldFinish != nil } }
     var startingUp: Int { state.withLock { $0.heldStartups.count } }
+    var mainThreadStartups: Int { state.withLock { $0.mainThreadStartups } }
 
     func startUp() -> FakeVoices {
+        guard !Thread.isMainThread else {
+            state.withLock { $0.mainThreadStartups += 1 }
+            Issue.record("speaker startup ran on the main thread, where it would block a press")
+            return self
+        }
         let gate = DispatchSemaphore(value: 0)
         let held = state.withLock { state -> Bool in
             guard state.startupHeld else { return false }
@@ -58,7 +66,9 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         }
         guard held else { return self }
         let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
-        _ = gate.wait(timeout: DispatchTime.now() + giveUp)
+        if gate.wait(timeout: DispatchTime.now() + giveUp) == .timedOut {
+            Issue.record("a held speaker startup was never released")
+        }
         state.withLock { $0.heldStartups.removeAll { $0 === gate } }
         return self
     }

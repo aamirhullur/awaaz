@@ -199,12 +199,15 @@ import Testing
             voices.holdStartup()
             defer { voices.releaseStartup() }
             try await call.start()
-            try #require(await eventually { voices.startingUp == 1 })
+            try #require(
+                await eventually { voices.startingUp == 1 || voices.mainThreadStartups > 0 })
+            try #require(voices.mainThreadStartups == 0, "speaker startup ran on the main thread")
             call.rig.key.press(at: 0)
             try #require(await eventually { call.rig.recognizer.sessionsStarted == 1 })
             call.rig.key.release(at: 1)
             try #require(await eventually { call.rig.pastes.strokes == 1 })
             #expect(voices.startingUp == 1, "the paste came while speaker startup was held")
+            #expect(voices.mainThreadStartups == 0, "the press made the speaker pass")
             voices.releaseStartup()
             #expect(await eventually { call.rig.storedTakes() == 1 })
             call.play(through: 14.5)
@@ -219,32 +222,44 @@ import Testing
     func stuckWorkerTimesOutWithoutHoldingTheMeeting(holdFinish: Bool) async throws {
         let voices = FakeVoices(speakers: [0, 1, 0])
         try await withSorting(voices) { call in
+            let recognizer = call.rig.recognizer
+            let clock = call.rig.clock
+            let tick = Duration(secondsComponent: 0, attosecondsComponent: 1)
             threeCallLines(call)
             if holdFinish { voices.holdFinish() } else { voices.holdAdds() }
             defer {
+                recognizer.releasePieces()
                 voices.releaseAdds()
                 voices.releaseFinish()
             }
             try await call.start()
-            let sorting = MeetingCoordinator.Phase.sorting(try #require(call.meetings.recording))
+            let recording = try #require(call.meetings.recording)
+            call.play(through: 9)
+            try #require(await eventually { recognizer.piecesHeard == 3 })
+            recognizer.holdPieces()
             call.play(through: 14.5)
-            try #require(await eventually { call.lines.count == 4 })
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
             let stopping = Task { await call.meetings.stop() }
             try #require(
                 await eventually {
-                    if case .sorting = call.meetings.phase {
-                        return (holdFinish ? voices.finishWaits : voices.adding == 1)
-                            && call.rig.clock.sleeping == 1
-                    }
-                    return false
+                    call.meetings.phase == .stopping(recording) && clock.sleeping == 0
                 })
+            await clock.advance(by: .seconds(3))
+            recognizer.releasePieces()
+            try #require(
+                await eventually {
+                    call.meetings.phase == .sorting(recording)
+                        && (holdFinish ? voices.finishWaits : voices.adding == 1)
+                        && clock.sleeping == 1
+                })
+            #expect(call.lines.count == 4, "the drain stored the held line")
             #expect(call.transcript?.meeting.state == .sorting)
-            await call.rig.clock.advance(by: .seconds(5) - .milliseconds(1))
-            #expect(call.rig.clock.sleeping == 1, "the cutoff is not due before 5 s")
-            #expect(call.meetings.phase == sorting)
+            await clock.advance(by: .seconds(5) - tick)
+            #expect(clock.sleeping == 1, "the cutoff is not due before 5 s after the drain")
+            #expect(call.meetings.phase == .sorting(recording))
             #expect(call.transcript?.meeting.state == .sorting)
-            await call.rig.clock.advance(by: .milliseconds(1))
-            try #require(call.rig.clock.sleeping == 0, "the cutoff falls at 5 s")
+            await clock.advance(by: tick)
+            try #require(clock.sleeping == 0, "the cutoff falls 5 s after the drain")
             try #require(await eventually { call.meetings.phase == .idle })
             await stopping.value
             #expect(call.transcript?.meeting.state == .ready)
