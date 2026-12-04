@@ -15,6 +15,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         var log: [String] = []
         var adding = 0
         var finishes = 0
+        var cancellations = 0
         var addsHeld = false
         var heldAdds: [CheckedContinuation<Void, Never>] = []
         var finishHeld = false
@@ -25,29 +26,39 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     private let speakers: [Int?]
     private let addFails: Bool
     private let finishFails: Bool
+    private let onCancel: @Sendable () -> Void
 
-    init(speakers: [Int?] = [], addFails: Bool = false, finishFails: Bool = false) {
+    init(
+        speakers: [Int?] = [], addFails: Bool = false, finishFails: Bool = false,
+        onCancel: @escaping @Sendable () -> Void = {}
+    ) {
         self.speakers = speakers
         self.addFails = addFails
         self.finishFails = finishFails
+        self.onCancel = onCancel
     }
 
     var added: [Added] { state.withLock { $0.added } }
     var log: [String] { state.withLock { $0.log } }
     var adding: Int { state.withLock { $0.adding } }
     var finishes: Int { state.withLock { $0.finishes } }
+    var cancellations: Int { state.withLock { $0.cancellations } }
     var finishWaits: Bool { state.withLock { $0.heldFinish != nil } }
 
     func add(_ samples: [Float], at start: TimeInterval) async throws {
         state.withLock { $0.adding += 1 }
         defer { state.withLock { $0.adding -= 1 } }
-        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
-            let held = state.withLock { state -> Bool in
-                guard state.addsHeld else { return false }
-                state.heldAdds.append(waiter)
-                return true
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let held = state.withLock { state -> Bool in
+                    guard state.addsHeld else { return false }
+                    state.heldAdds.append(waiter)
+                    return true
+                }
+                if !held { waiter.resume() }
             }
-            if !held { waiter.resume() }
+        } onCancel: {
+            cancelled()
         }
         guard !Task.isCancelled else {
             state.withLock { $0.log.append("cancelled") }
@@ -64,13 +75,17 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     }
 
     func finish() async throws -> SpeakerSorting {
-        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
-            let held = state.withLock { state -> Bool in
-                guard state.finishHeld else { return false }
-                state.heldFinish = waiter
-                return true
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let held = state.withLock { state -> Bool in
+                    guard state.finishHeld else { return false }
+                    state.heldFinish = waiter
+                    return true
+                }
+                if !held { waiter.resume() }
             }
-            if !held { waiter.resume() }
+        } onCancel: {
+            cancelled()
         }
         let added = state.withLock { state in
             state.finishes += 1
@@ -86,6 +101,11 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         }
         return SpeakerSorting(
             spans: spans, speech: speech, centroids: Array(repeating: [], count: voices))
+    }
+
+    private func cancelled() {
+        state.withLock { $0.cancellations += 1 }
+        onCancel()
     }
 
     func holdAdds() {

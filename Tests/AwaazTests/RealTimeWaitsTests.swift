@@ -26,9 +26,6 @@ import Testing
         "AwaazWritingTests/DictionaryMatcherTests.swift": (
             4, "times the matcher for a person's export and prints it; nothing waits on it"
         ),
-        "AwaazTests/MeetingSpeakersTests.swift": (
-            1, "bounds the failure of a real take stalled behind a held speaker feed"
-        ),
         "AwaazTests/MeetingStandupTests.swift": (
             1,
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
