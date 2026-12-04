@@ -99,7 +99,6 @@ extension OffscreenUI {
         @Test func meetingsOpen() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.namedMeetingID)
-                await world.appState.transcripts.reloadTask?.value
                 Snapshots.assertWindow(world, named: "meetings-open")
             }
         }
@@ -108,14 +107,11 @@ extension OffscreenUI {
         @Test func meetingsRenamed() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.namedMeetingID)
-                await world.appState.transcripts.reloadTask?.value
                 let model = world.appState.transcripts
                 let third = try #require(
                     model.conversation?.people.first { $0.name == "Speaker 3" }?.voice)
                 model.rename(third, to: "Dev", undo: nil)
-                await model.reloadTask?.value
                 model.rename(.you, to: "Robin", undo: nil)
-                await model.reloadTask?.value
                 Snapshots.assertWindow(world, named: "meetings-renamed")
             }
         }
@@ -123,7 +119,6 @@ extension OffscreenUI {
         @Test func meetingsSearched() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.namedMeetingID)
-                await world.appState.transcripts.reloadTask?.value
                 world.appState.transcripts.query = "signing"
                 Snapshots.assertWindow(world, named: "meetings-searched")
             }
@@ -132,7 +127,6 @@ extension OffscreenUI {
         @Test func meetingsInterrupted() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.interruptedMeetingID)
-                await world.appState.transcripts.reloadTask?.value
                 Snapshots.assertWindow(world, named: "meetings-interrupted")
             }
         }
@@ -140,11 +134,9 @@ extension OffscreenUI {
         @Test func meetingsRecording() async throws {
             try await UIWorld.run { world in
                 let live = try MeetingsSnapshotCall.start(in: world)
-                await world.appState.transcripts.reloadTask?.value
                 world.appState.page = .meetings
                 Snapshots.assertWindow(world, named: "meetings-recording")
                 world.appState.openMeeting(live)
-                await world.appState.transcripts.reloadTask?.value
                 Snapshots.assertWindow(world, named: "meetings-recording-open")
             }
         }

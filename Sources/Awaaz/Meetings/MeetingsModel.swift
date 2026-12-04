@@ -36,7 +36,6 @@ final class MeetingsModel {
     var scrollRequest: Int64?
     private(set) var error: String?
     @ObservationIgnored private var shown = MeetingsModel.limit
-    @ObservationIgnored private(set) var reloadTask: Task<Void, Never>?
 
     private let calendar = AppClock.calendar
     private let center: NotificationCenter
@@ -52,7 +51,6 @@ final class MeetingsModel {
     }
 
     isolated deinit {
-        reloadTask?.cancel()
         if let dayObserver { center.removeObserver(dayObserver) }
     }
 
@@ -83,32 +81,25 @@ final class MeetingsModel {
         return state != .recording && state != .sorting
     }
 
-    // ADR 0011 D367
     func reload() {
-        reloadTask?.cancel()
         guard let store else {
-            reloadTask = nil
             rows = []
             hasOlder = false
             conversation = nil
             found = []
             return
         }
-        let limit = shown
-        let selected = openID
-        reloadTask = Task { [weak self] in
-            do {
-                let page = try await store.meetingPage(limit: limit + 1, selected: selected)
-                guard let self, !Task.isCancelled else { return }
-                hasOlder = page.summaries.count > limit
-                let rows = page.summaries.prefix(limit).map(MeetingListRow.init)
-                if rows != self.rows { self.rows = rows }
-                if openID == selected { readOpen(page.transcript) }
-                error = nil
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.fail("Meetings could not be read", error)
+        do {
+            let summaries = try store.meetings(limit: shown + 1)
+            hasOlder = summaries.count > shown
+            let rows = summaries.prefix(shown).map(MeetingListRow.init)
+            if rows != self.rows {
+                self.rows = rows
             }
+            try readOpen(from: store)
+            error = nil
+        } catch {
+            fail("Meetings could not be read", error)
         }
     }
 
@@ -256,9 +247,9 @@ final class MeetingsModel {
         sections = Self.sections(of: rows, calendar: calendar, today: AppClock.now)
     }
 
-    private func readOpen(_ transcript: MeetingTranscript?) {
-        guard openID != nil else { return }
-        guard let transcript else {
+    private func readOpen(from store: TakeStore) throws {
+        guard let openID else { return }
+        guard let transcript = try store.meeting(id: openID) else {
             close()
             return
         }

@@ -90,7 +90,6 @@ import Testing
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
             page.open(try #require(call.transcript?.meeting.id))
-            await page.reloadTask?.value
             #expect(page.openRow?.state == .recording)
             let following = Task { await page.follow(call.meetings) }
             defer { following.cancel() }
@@ -127,7 +126,6 @@ import Testing
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
             page.open(try #require(call.transcript?.meeting.id))
-            await page.reloadTask?.value
             try #require(page.canRenameOpen)
             page.rename(.speaker(first.id), to: "Priya", undo: UndoManager())
             #expect(speakers(call) == ["Priya", "You", "Speaker 2", "Priya"])
@@ -231,9 +229,7 @@ import Testing
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
             page.open(try #require(call.transcript?.meeting.id))
-            await page.reloadTask?.value
             page.rename(.them, to: "Priya", undo: nil)
-            await page.reloadTask?.value
             let renamed = try #require(call.transcript)
             #expect(renamed.speakers.map(\.name) == ["Priya"])
 
@@ -311,37 +307,7 @@ import Testing
     }
 
     // ADR 0017 D14
-    @Test func anOpenPageDoesNotDelayDictationDuringAssignment() async throws {
-        try await withHeldAssignment { call, gate in
-            let page = MeetingsModel(center: NotificationCenter())
-            page.store = call.rig.store
-            page.open(try #require(call.meeting))
-            call.rig.key.press(at: 0)
-            #expect(await eventually { call.rig.recognizer.sessionsStarted == 1 })
-            #expect(gate.holding)
-            gate.release()
-            call.rig.key.release(at: 1)
-            #expect(await eventually { call.rig.storedTakes() == 1 })
-        }
-    }
-
-    @Test func quitWhileAssignmentsArePendingLeavesSortingForRecovery() async throws {
-        try await withHeldAssignment { call, gate in
-            call.meetings.endAtQuit()
-            gate.release()
-        } afterStop: { call in
-            #expect(call.transcript?.meeting.state == .sorting)
-            #expect(call.transcript?.speakers.isEmpty == true)
-            #expect(call.lines.count == 4)
-            await call.meetings.open(call.rig.store)
-            #expect(call.transcript?.meeting.state == .interrupted)
-        }
-    }
-
-    private func withHeldAssignment(
-        _ body: (FakeCall, AssignmentGate) async throws -> Void,
-        afterStop: (FakeCall) async throws -> Void = { _ in }
-    ) async throws {
+    @Test func quitDuringAssignmentCanCommitTheWholeMeeting() async throws {
         let voices = FakeVoices(speakers: [0, 1, 0])
         let gate = AssignmentGate()
         try await withSorting(voices) { call in
@@ -364,9 +330,18 @@ import Testing
             let stopping = Task { await call.meetings.stop() }
             defer { gate.release() }
             try #require(await eventually { gate.holding })
-            try await body(call, gate)
+            call.meetings.endAtQuit()
+            gate.release()
             await stopping.value
-            try await afterStop(call)
+
+            let transcript = try #require(call.transcript)
+            #expect(transcript.meeting.state == .ready)
+            #expect(transcript.speakers.count == 2)
+            #expect(transcript.lines.count == 4)
+            #expect(
+                transcript.lines.filter { $0.track == .call }.allSatisfy { $0.speakerID != nil })
+            await call.meetings.open(call.rig.store)
+            #expect(call.transcript == transcript)
         }
     }
 

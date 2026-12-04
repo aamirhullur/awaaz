@@ -13,7 +13,9 @@ struct MeetingsPage: View {
                 MeetingDetailView(model: model) {
                     model.deleteOpen(undo: undoManager)
                 } rename: { voice, name in
-                    model.rename(voice, to: name, undo: undoManager)
+                    withAnimation(Brand.Motion.fade) {
+                        model.rename(voice, to: name, undo: undoManager)
+                    }
                 }
             } else {
                 MeetingsListView(model: model)

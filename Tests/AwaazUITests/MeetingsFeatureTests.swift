@@ -20,7 +20,6 @@ extension OffscreenUI {
                 var opened = 0
                 world.appState.openMainWindow = { opened += 1 }
                 world.appState.openMeeting(E2EFixture.namedMeetingID)
-                await world.appState.transcripts.reloadTask?.value
                 #expect(world.appState.page == .meetings)
                 #expect(world.appState.transcripts.openID == E2EFixture.namedMeetingID)
                 #expect(world.appState.transcripts.conversation?.title == "Safari call")
@@ -36,7 +35,6 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 world.appState.openMainWindow = nil
                 world.appState.openMeeting(E2EFixture.unsortedMeetingID)
-                await world.appState.transcripts.reloadTask?.value
                 #expect(world.appState.windowRequest == WindowID.main)
                 #expect(world.appState.transcripts.openID == E2EFixture.unsortedMeetingID)
             }
@@ -50,7 +48,6 @@ extension OffscreenUI {
                     where: { try $0.accessibilityIdentifier() == "meetings.row" })
                 #expect(rows.count == 3)
                 try #require(rows.first).button().tap()
-                await model.reloadTask?.value
                 #expect(model.openID == E2EFixture.namedMeetingID)
                 let detail = world.environment(MeetingDetailView(model: model, delete: {}))
                 try detail.inspect().find(viewWithAccessibilityIdentifier: "meetings.back")
@@ -68,14 +65,12 @@ extension OffscreenUI {
                 try world.store.createMeeting(live)
                 model.reload()
                 model.open(live.id)
-                await model.reloadTask?.value
                 var deleted = 0
                 let detail = world.environment(MeetingDetailView(model: model) { deleted += 1 })
                 let button = try detail.inspect().find(
                     viewWithAccessibilityIdentifier: "meetings.delete")
                 #expect(button.isDisabled())
                 model.open(E2EFixture.namedMeetingID)
-                await model.reloadTask?.value
                 let ready = world.environment(MeetingDetailView(model: model) { deleted += 1 })
                 let enabled = try ready.inspect().find(
                     viewWithAccessibilityIdentifier: "meetings.delete")
@@ -102,7 +97,6 @@ extension OffscreenUI {
                 }
                 model.reload()
                 model.open(meeting.id)
-                await model.reloadTask?.value
                 Offscreen.host(
                     world.environment(MeetingDetailView(model: model, delete: {})),
                     size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
@@ -137,10 +131,8 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 let model = world.appState.transcripts
                 model.open(E2EFixture.namedMeetingID)
-                await model.reloadTask?.value
                 let page = try world.environment(MeetingsPage(model: model)).inspect()
                 try page.find(viewWithAccessibilityIdentifier: "meetings.delete").button().tap()
-                await model.reloadTask?.value
                 #expect(model.openID == nil)
                 #expect(!model.rows.contains { $0.id == E2EFixture.namedMeetingID })
                 #expect(try world.store.meeting(id: E2EFixture.namedMeetingID) == nil)
