@@ -32,7 +32,8 @@ import Testing
     private func withSorting(
         _ voices: FakeVoices?, _ body: (FakeCall) async throws -> Void
     ) async throws {
-        try await MeetingCoordinatorTests().withCall(voices: { voices?.startUp() }, body)
+        try await MeetingCoordinatorTests().withCall(
+            voices: { voices?.startUp() }, releaseHolds: { voices?.releaseHolds() }, body)
     }
 
     // ADR 0016 D16
@@ -214,6 +215,7 @@ import Testing
             await call.meetings.stop()
             #expect(call.lines.filter { $0.track == .call }.count == 3)
             #expect(voices.added.count == 3, "the held startup cost no call piece")
+            #expect(voices.startUps == 1, "the press made no other speaker pass")
         }
     }
 

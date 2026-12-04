@@ -226,6 +226,7 @@ nonisolated final class LoadingEngine: PieceHearing {
         recognizer: FakeRecognizer = recognizer(), pieces: (any PieceHearing)? = nil,
         route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
         voices: @escaping @Sendable () -> (any VoiceSorting)? = { nil },
+        releaseHolds: () -> Void = {},
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -253,7 +254,19 @@ nonisolated final class LoadingEngine: PieceHearing {
             do {
                 try await body(call)
             } catch {
-                meetings.endAtQuit()
+                releaseHolds()
+                rig.recognizer.releasePieces()
+                rig.recognizer.endCancels()
+                rig.coordinator.stopHotkey()
+                Task { await meetings.stop() }
+                let settled = await eventually {
+                    meetings.phase == .idle && !meetings.hasRunningSpeakerWorker
+                        && !rig.coordinator.hasTakeInFlight
+                }
+                if !settled {
+                    Issue.record("the meeting still ran after the test failed; ended it as at Quit")
+                    meetings.endAtQuit()
+                }
                 throw error
             }
             if meetings.recording != nil { await meetings.stop() }
