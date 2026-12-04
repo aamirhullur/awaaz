@@ -128,6 +128,22 @@ test("the page's buttons act on the call at the current moment, and reset forget
   assert.equal(meet.jump(5000).self.muted, false);
 });
 
+test("every state sent carries a revision one higher than the last, and the controls return it", async (t) => {
+  const meet = await start({ scenario: standup });
+  const stream = messages(`${meet.url}/__emulator/events`);
+  t.after(async () => {
+    stream.close();
+    await meet.stop();
+  });
+  const first = await stream.next();
+  const returned = [meet.act("mute").revision, meet.reset().revision, (await post(`${meet.url}/__emulator/clock?to=5s`)).body.revision];
+  const sent = [];
+  for (let index = 0; index < 3; index++) sent.push((await stream.next()).revision);
+  assert.deepEqual(sent, returned);
+  assert.deepEqual(returned, [first.revision + 1, first.revision + 2, first.revision + 3]);
+  assert.equal(meet.state().revision, returned.at(-1), "reading the state sends nothing and keeps the revision");
+});
+
 test("a real clock plays the timeline by itself", async (t) => {
   const meet = await start({
     clock: "real",

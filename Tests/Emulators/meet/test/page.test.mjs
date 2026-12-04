@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { start } from "../server.mjs";
 import { browser, missing } from "./browser.mjs";
@@ -53,10 +54,49 @@ after(async () => {
   await chrome?.close();
 });
 
+function settle(state, page = chrome) {
+  return page.waitFor(`self.__meetEmulator && self.__meetEmulator.revision >= ${state.revision}`);
+}
+
 async function show(meet, time) {
-  meet.jump(time);
-  await chrome.waitFor(`self.__meetEmulator && self.__meetEmulator.time === ${time}`);
+  await settle(meet.jump(time));
   return chrome.evaluate(READ);
+}
+
+async function relay(port) {
+  let held = null;
+  const sockets = new Set();
+  const later = (step) => (held ? held.push(step) : step());
+  const server = createServer((client) => {
+    const upstream = connect(port, "127.0.0.1");
+    sockets.add(client).add(upstream);
+    client.pipe(upstream);
+    upstream.on("data", (chunk) => later(() => client.write(chunk)));
+    upstream.on("end", () => later(() => client.end()));
+    for (const [one, other] of [
+      [client, upstream],
+      [upstream, client],
+    ]) {
+      one.on("error", () => other.destroy());
+      one.on("close", () => other.destroy());
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    hold() {
+      held = [];
+    },
+    release() {
+      const steps = held;
+      held = null;
+      for (const step of steps) step();
+    },
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
 }
 
 test("the standup's page shows the roster, who speaks, the mic and the leave at each step", { skip: why ?? false }, async (t) => {
@@ -167,6 +207,27 @@ test("the page's own buttons mute, leave and rejoin the call", { skip: why ?? fa
   const page = await chrome.evaluate(READ);
   assert.equal(page.tiles.at(-1).id, "spaces/qrstuvwxyz/devices/104");
   assert.equal(page.mic.muted, "true");
+});
+
+test("a test waits for the revision a control returns, so an update still on its way is never read early", { skip: why ?? false }, async (t) => {
+  const meet = await start({ scenario: new URL("standup.json", scenarios).pathname });
+  const slow = await relay(meet.port);
+  t.after(async () => {
+    await slow.close();
+    await meet.stop();
+  });
+  await chrome.open(`${slow.url}/${meet.scenario.code}`);
+  const muted = meet.act("mute");
+  await chrome.waitFor(`${READ}.mic.muted === "true"`);
+  slow.hold();
+  const reset = meet.reset();
+  const stale = await chrome.evaluate(`[self.__meetEmulator.time, ${READ}.mic.muted]`);
+  assert.deepEqual(stale, [0, "true"], "while the reset is on its way the page reads 0 ms with the mic muted, so a wait on time would pass here");
+  assert.ok(Number.isInteger(reset.revision) && reset.revision > muted.revision, `the reset to the same moment gets a later revision (${muted.revision}, then ${reset.revision})`);
+  assert.equal(await chrome.evaluate(`self.__meetEmulator.revision >= ${reset.revision}`), false, "and the wait on it does not pass yet");
+  slow.release();
+  await settle(reset);
+  assert.equal((await chrome.evaluate(READ)).mic.muted, "false");
 });
 
 test("a scenario can put the self name on every tile, as some Meet builds are reported to", { skip: why ?? false }, async (t) => {

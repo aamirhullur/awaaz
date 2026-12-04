@@ -71,8 +71,9 @@ export async function start(options = {}) {
   let timer = null;
   let shown = 0;
   let stopped = false;
+  let revision = 0;
 
-  const stateFor = (at) => ({ ...stateAt(call, at, actions), clock: { mode: clock, playing: time.playing } });
+  const stateFor = (at) => ({ ...stateAt(call, at, actions), revision, clock: { mode: clock, playing: time.playing } });
   const snapshot = () => stateFor(time.now());
 
   const send = (state) => {
@@ -80,12 +81,17 @@ export async function start(options = {}) {
     for (const client of clients) client.write(message);
   };
 
+  const announce = (at) => {
+    revision += 1;
+    const state = stateFor(at);
+    shown = at;
+    send(state);
+    return state;
+  };
+
   // ADR 0013 D328
   const drain = (now) => {
-    for (let next = nextChange(call, shown, actions); next !== null && next <= now; next = nextChange(call, next, actions)) {
-      send(stateFor(next));
-      shown = next;
-    }
+    for (let next = nextChange(call, shown, actions); next !== null && next <= now; next = nextChange(call, next, actions)) announce(next);
     schedule();
   };
 
@@ -100,9 +106,7 @@ export async function start(options = {}) {
   };
 
   const publish = (at) => {
-    const state = stateFor(at);
-    shown = at;
-    send(state);
+    const state = announce(at);
     schedule();
     return state;
   };
