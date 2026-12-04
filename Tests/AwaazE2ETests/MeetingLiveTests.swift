@@ -14,10 +14,11 @@ extension E2E {
         static let heard = "hello there"
 
         static func withCall(
-            _ name: String = #function, _ body: (AppSession) async throws -> Void
+            _ name: String = #function, opensWindow: Bool = true,
+            _ body: (AppSession) async throws -> Void
         ) async throws {
             try await withApp(
-                name,
+                name, opensWindow: opensWindow,
                 arguments: { root in
                     [
                         MeetingFixture.flag, E2EMode.heardFlag, heard, E2EMode.holdToTalkFlag,
@@ -384,7 +385,7 @@ extension E2E {
 
         // ADR 0011 D384
         @Test func theLinesScrollBackAndLatestFollowsAgain() async throws {
-            try await Self.withCall { app in
+            try await Self.withCall(opensWindow: false) { app in
                 let panel = try await Self.openPanel(app)
                 let lines = try #require(panel.first(.id("meeting.lines")))
                 let bar = try await Wait.value(

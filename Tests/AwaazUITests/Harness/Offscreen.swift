@@ -112,9 +112,6 @@ enum Offscreen {
     // ADR 0013 D268
     @discardableResult
     static func writeStrip(_ frames: [Frame], named name: String) throws -> URL {
-        let root = URL(filePath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appending(path: ".build/motion-strip/\(name).png")
         let labelled = frames.map { frame in
             let ms = Int((frame.elapsed / .milliseconds(1)).rounded())
             return (label: ms == 0 ? "before" : "\(ms) ms", image: frame.image)
@@ -122,6 +119,14 @@ enum Offscreen {
         guard let sheet = Sheet.strip(title: name, frames: labelled) else {
             throw CocoaError(.fileWriteUnknown)
         }
+        return try write(sheet, named: name)
+    }
+
+    @discardableResult
+    static func write(_ sheet: CGImage, named name: String) throws -> URL {
+        let root = URL(filePath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appending(path: ".build/motion-strip/\(name).png")
         try Sheet.write(sheet, to: url)
         return url
     }
@@ -151,12 +156,23 @@ enum Offscreen {
                     host.frame = frame
                 }
             }
+            pinOverlayScrollers(in: host)
             host.layoutSubtreeIfNeeded()
             pump(turn)
         }
         host.layoutSubtreeIfNeeded()
         standInForMaterials(in: host, appearance: window.effectiveAppearance)
         host.displayIfNeeded()
+    }
+
+    // ADR 0011 D384
+    private static func pinOverlayScrollers(in view: NSView) {
+        if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+            scroll.scrollerStyle = .overlay
+        }
+        for subview in view.subviews {
+            pinOverlayScrollers(in: subview)
+        }
     }
 
     // ADR 0013 D270

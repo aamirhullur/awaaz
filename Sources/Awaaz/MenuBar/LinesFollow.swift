@@ -12,6 +12,10 @@ nonisolated struct LinesFollow: Equatable {
         var isAtBottom: Bool {
             offset + visible >= content - LinesFollow.slack
         }
+
+        func grew(from old: Place) -> Bool {
+            (content != old.content || visible != old.visible) && offset >= old.offset
+        }
     }
 
     enum Mover {
@@ -35,12 +39,12 @@ nonisolated struct LinesFollow: Equatable {
         switch mover {
         case .person:
             isCatchingUp = false
-            isFollowing = new.isAtBottom
+            isFollowing = new.isAtBottom || isFollowing && new.offset >= old.offset
             return false
         case .list:
             return false
         case .nobody:
-            if new.content != old.content || new.visible != old.visible {
+            if new.grew(from: old), old.isAtBottom || isCatchingUp {
                 return catchUp(at: new)
             }
             if new.isAtBottom {

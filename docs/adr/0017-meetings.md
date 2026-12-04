@@ -134,9 +134,9 @@ Mark stores the seconds since the meeting began, read from host time at the pres
 
 ### D22. The panel's excerpt keeps every row of the call in the order said
 
-Where: `Sources/Awaaz/Meetings/MeetingExcerpt.swift` (MeetingExcerpt), `Tests/AwaazTests/MeetingExcerptTests.swift` (MeetingExcerptTests)
+Where: `Sources/Awaaz/Meetings/MeetingExcerpt.swift` (MeetingExcerpt), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.stop), `Tests/AwaazTests/MeetingExcerptTests.swift` (MeetingExcerptTests), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (theCallsLinesAndMarksLeaveThePanelWhenItEnds)
 
-What the panel shows is kept on the coordinator as lines are stored, so opening the panel reads nothing from the store. The rows are every row of the call, since the panel scrolls back through all of it (ADR 0011 D384), in the order they were said, not the order they were heard, since the two tracks are heard piece by piece out of order. A dictation adds one divider at its press, and dictations side by side share it. A mark flags the latest line begun by its time, so a line said before the press and heard after it still gets the flag, and it stays on that line however many lines follow; a mark before every line flags nothing.
+What the panel shows is kept on the coordinator as lines are stored, so opening the panel reads nothing from the store. The rows are every row of the call, since the panel scrolls back through all of it (ADR 0011 D384), in the order they were said, not the order they were heard, since the two tracks are heard piece by piece out of order. A dictation adds one divider at its press, and dictations side by side share it. A mark flags the latest line begun by its time, so a line said before the press and heard after it still gets the flag, and it stays on that line however many lines follow; a mark before every line flags nothing. The excerpt is emptied once the call stops and its last lines are heard, so a long call's rows and marks are not kept in memory until the next recording (review, 2026-12-04).
 
 ### D23. A take that begins during a meeting tells the meeting at its press
 

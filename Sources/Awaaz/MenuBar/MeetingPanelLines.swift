@@ -25,6 +25,7 @@ struct MeetingPanelLines: View {
                 }
                 .padding(.top, Brand.Meeting.sectionGap)
                 .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
+                .background { OverlayScroller() }
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollIndicatorsFlash(onAppear: true)

@@ -233,7 +233,7 @@ extension OffscreenUI {
                     #expect(
                         PanelScroll.pump(host) { scroll.isAtBottom },
                         "the person scrolls back to the newest line")
-                    let jumped = try #require(PanelScroll.still(host))
+                    let back = try #require(PanelScroll.still(host))
 
                     let caught = scroll.document
                     model.excerpt.add([
@@ -245,7 +245,7 @@ extension OffscreenUI {
                         "the lines follow again")
                     let followed = try #require(PanelScroll.still(host))
                     #expect(
-                        Sheet.difference(Sheet.Pixels(jumped), Sheet.Pixels(followed)).changed > 0,
+                        Sheet.difference(Sheet.Pixels(back), Sheet.Pixels(followed)).changed > 0,
                         "the new lines show")
                     let spot = scroll.latestSpot(in: host)
                     let opened = try Offscreen.host(
@@ -259,6 +259,101 @@ extension OffscreenUI {
                         Sheet.Pixels(try #require(followed.cropping(to: spot))))
                     #expect(
                         gone.changed == 0, "back at the bottom, nothing is drawn where Latest sat")
+                }
+            }
+        }
+
+        // ADR 0011 D384
+        @Test func aTrackpadScrollUpStaysWhereThePersonLeftIt() throws {
+            let model = LinesModel(Self.manyExcerpt(40))
+            try Offscreen.host(
+                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                try #require(scroll.isAtBottom)
+                scroll.wheel(by: 0, phase: .began)
+                for _ in 0..<5 {
+                    PanelScroll.turn(host)
+                    scroll.wheel(by: 30, phase: .changed)
+                }
+                PanelScroll.turn(host)
+                scroll.wheel(by: 0, phase: .ended)
+                _ = PanelScroll.still(host)
+                #expect(!scroll.isAtBottom, "the list stays where the person left it")
+
+                let place = scroll.offset
+                let grown = scroll.document
+                model.excerpt.add(Self.lines(from: 40, count: 1))
+                try #require(PanelScroll.pump(host) { scroll.document > grown })
+                _ = PanelScroll.still(host)
+                #expect(abs(scroll.offset - place) < 1, "a new line lands below what is read")
+            }
+        }
+
+        static var mixedExcerpt: MeetingExcerpt {
+            let long = said[1...2].joined(separator: " ") + " " + said[4]
+            var excerpt = MeetingExcerpt()
+            excerpt.add(
+                (0..<3000).map { index in
+                    index.isMultiple(of: 2)
+                        ? line(.call, at: Double(index) * 3, "\(index + 1). \(long)")
+                        : line(.you, at: Double(index) * 3, "Yes.")
+                })
+            return excerpt
+        }
+
+        // ADR 0011 D384
+        @Test func oneNotchUpALongMixedCallStopsFollowing() throws {
+            let model = LinesModel(Self.mixedExcerpt)
+            try Offscreen.host(
+                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                try #require(scroll.isAtBottom)
+                let bottom = scroll.offset
+                scroll.notch()
+                #expect(
+                    PanelScroll.pump(host) { !scroll.isAtBottom }, "one notch moves the lines up")
+                _ = PanelScroll.still(host)
+                #expect(
+                    !scroll.isAtBottom,
+                    "nothing snaps back, moved \(bottom - scroll.offset) pt from the bottom")
+
+                let place = scroll.offset
+                let grown = scroll.document
+                model.excerpt.add([Self.line(.call, at: 9000, "Yes.")])
+                try #require(PanelScroll.pump(host) { scroll.document > grown })
+                _ = PanelScroll.still(host)
+                #expect(abs(scroll.offset - place) < 1, "the lines stopped following")
+            }
+        }
+
+        // ADR 0011 D384
+        @Test func theLinesKeepTheirWrapWhateverScrollerTheMacShows() throws {
+            for appearance in Offscreen.Appearance.allCases {
+                let model = LinesModel(Self.manyExcerpt(40))
+                try Offscreen.host(
+                    PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                    appearance: appearance
+                ) { host in
+                    let scroll = try #require(PanelScroll(host))
+                    let overlay = try #require(PanelScroll.still(host))
+                    let width = scroll.view.contentView.frame.width
+                    scroll.view.scrollerStyle = .legacy
+                    let legacy = try #require(PanelScroll.still(host))
+                    let name = "meeting-legacy-scroller-\(appearance.rawValue)"
+                    if let sheet = Sheet.review(title: name, before: overlay, after: legacy) {
+                        try Offscreen.write(sheet, named: name)
+                    }
+                    #expect(scroll.view.scrollerStyle == .overlay, "the lines take back overlay")
+                    #expect(
+                        scroll.view.contentView.frame.width == width,
+                        "no legacy scroller takes width from the lines")
+                    #expect(
+                        Sheet.difference(Sheet.Pixels(overlay), Sheet.Pixels(legacy)).changed == 0,
+                        "nothing on screen changes")
                 }
             }
         }
@@ -400,11 +495,28 @@ private struct PanelScroll {
         return view.contentView.bounds.maxY >= document - 1
     }
 
-    func wheel(by points: Int32) {
+    func wheel(by points: Int32, phase: CGScrollPhase? = nil) {
         let event = CGEvent(
             scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: points,
             wheel2: 0, wheel3: 0)
+        if let phase {
+            event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event?.setIntegerValueField(
+                .scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
+    }
+
+    func notch() {
+        let event = CGEvent(
+            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0,
+            wheel3: 0)
+        view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
+    }
+
+    static func turn(_ host: NSView) {
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.016))
     }
 
     var document: CGFloat {
