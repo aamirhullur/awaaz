@@ -2,9 +2,9 @@ import { parseArgs } from "node:util";
 import { start } from "./server.mjs";
 import { ScenarioError } from "./scenario.mjs";
 
-const usage = `Usage: script/emulate-meet.sh --scenario <file> [--port <n>] [--host <address>] [--clock real|manual] [--tls-key <file> --tls-cert <file>]
+const usage = `Usage: script/emulate-meet.sh --scenario <file> [--port <n>] [--clock real|manual] [--tls-key <file> --tls-cert <file>]
 
-Serves a fake Google Meet call page for the scenario on this machine. With --clock real the timeline plays
+Serves a fake Google Meet call page for the scenario on 127.0.0.1. With --clock real the timeline plays
 as it is written; with --clock manual it moves only when asked:
   curl -X POST '<url>/__emulator/clock?advance=2s'   (or to=1m30s, play, pause)
   curl <url>/__emulator/state`;
@@ -15,7 +15,6 @@ try {
     options: {
       scenario: { type: "string" },
       port: { type: "string", default: "4100" },
-      host: { type: "string", default: "127.0.0.1" },
       clock: { type: "string", default: "real" },
       "tls-key": { type: "string" },
       "tls-cert": { type: "string" },
@@ -39,7 +38,6 @@ try {
   const meet = await start({
     scenario: options.scenario,
     port: Number(options.port),
-    host: options.host,
     clock: options.clock,
     tls: options["tls-key"] ? { key: options["tls-key"], cert: options["tls-cert"] } : null,
   });

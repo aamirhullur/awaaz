@@ -6,7 +6,9 @@ import { get } from "node:http";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { start } from "../server.mjs";
+import { loadScenario, ScenarioError } from "../scenario.mjs";
 
 const standup = new URL("../scenarios/standup.json", import.meta.url).pathname;
 const cli = new URL("../../../../script/emulate-meet.sh", import.meta.url).pathname;
@@ -40,7 +42,16 @@ function messages(url) {
   });
   return {
     opened,
-    next: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve) => waiting.push(resolve))),
+    next: () => {
+      if (queue.length) return Promise.resolve(queue.shift());
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("no message within 5 s")), 5000);
+        waiting.push((data) => {
+          clearTimeout(timer);
+          resolve(data);
+        });
+      });
+    },
     close: () => request.destroy(),
   };
 }
@@ -147,6 +158,103 @@ test("a real clock plays the timeline by itself", async (t) => {
   meet.pause();
   const paused = meet.now();
   assert.equal(meet.state().time, paused);
+});
+
+test("a stalled real clock still shows every change, once each and in order", async (t) => {
+  const meet = await start({
+    clock: "real",
+    scenario: {
+      meeting: { code: "abc-defg-hij" },
+      self: { name: "Sam Example" },
+      participants: [{ id: "ana", name: "Ana Example" }],
+      timeline: [
+        { at: 0, join: ["self", "ana"] },
+        { from: "100ms", to: "140ms", speak: "ana" },
+      ],
+    },
+  });
+  const stream = messages(`${meet.url}/__emulator/events`);
+  t.after(async () => {
+    stream.close();
+    await meet.stop();
+  });
+  await stream.next();
+  meet.reset();
+  const until = performance.now() + 300;
+  while (performance.now() < until);
+  assert.equal((await stream.next()).time, 0);
+  const edges = [];
+  for (let index = 0; index < 2; index++) {
+    const state = await stream.next();
+    edges.push([state.time, state.people.filter((person) => person.speaking).length]);
+  }
+  assert.deepEqual(edges, [
+    [100, 1],
+    [140, 0],
+  ]);
+  meet.pause();
+  assert.equal((await stream.next()).clock.playing, false, "no edge arrives twice");
+});
+
+test("the server listens on 127.0.0.1 only, and refuses an option to listen elsewhere", async () => {
+  const meet = await start({ scenario: standup });
+  const url = meet.url;
+  await meet.stop();
+  assert.equal(new URL(url).hostname, "127.0.0.1");
+  const elsewhere = await start({ scenario: standup, host: "0.0.0.0" }).then(
+    async (other) => {
+      await other.stop();
+      return `listened at ${other.url}`;
+    },
+    (error) => error.message,
+  );
+  assert.match(elsewhere, /unknown option "host"/);
+  const child = spawn(cli, ["--scenario", standup, "--port", "0", "--host", "0.0.0.0"], { stdio: "ignore" });
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve("still running");
+    }, 3000);
+    child.on("exit", (exit) => {
+      clearTimeout(timer);
+      resolve(exit);
+    });
+  });
+  assert.equal(code, 2);
+});
+
+test("start checks every scenario it is given, unless loadScenario made it", async () => {
+  const outcome = (scenario) =>
+    start({ scenario }).then(
+      async (meet) => {
+        await meet.stop();
+        return "started";
+      },
+      (error) => error,
+    );
+  const forged = {
+    code: "abc-defg-hij",
+    title: "Forged",
+    self: { id: "self", name: "Sam Example", muted: false, voice: null },
+    participants: [],
+    page: { peoplePanel: false, selfNameOnEveryTile: false },
+    events: [{ at: 0, kind: "join", who: "ghost" }],
+    speech: [],
+  };
+  assert.ok((await outcome(forged)) instanceof ScenarioError, "a scenario shaped like a loaded one is still checked");
+  const loaded = loadScenario(standup);
+  assert.equal(await outcome(loaded), "started");
+  assert.ok((await outcome({ ...loaded })) instanceof ScenarioError, "a copy of a loaded scenario is checked again");
+  assert.throws(() => loaded.events.push({ at: 0, kind: "join", who: "ghost" }), TypeError);
+});
+
+test("the clock refuses a time it cannot count", async (t) => {
+  const meet = await start({ scenario: standup });
+  t.after(() => meet.stop());
+  assert.equal((await post(`${meet.url}/__emulator/clock?to=99999999999999999999`)).status, 400);
+  meet.jump(Number.MAX_SAFE_INTEGER);
+  assert.equal((await post(`${meet.url}/__emulator/clock?advance=1`)).status, 400);
+  assert.throws(() => meet.jump(-1), ScenarioError);
 });
 
 test("with a key and certificate it serves HTTPS, so a browser can reach it as meet.google.com", async (t) => {

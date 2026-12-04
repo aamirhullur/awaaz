@@ -184,14 +184,17 @@
       view.node.remove();
       views.delete(id);
     }
+    let previous = null;
     for (const person of people) {
       let view = views.get(person.participantId);
       if (!view) {
         view = make(person);
         views.set(person.participantId, view);
-        parent.append(view.node);
       }
       show(view, person);
+      const place = previous ? previous.nextSibling : parent.firstChild;
+      if (view.node !== place) parent.insertBefore(view.node, place);
+      previous = view.node;
     }
   }
 

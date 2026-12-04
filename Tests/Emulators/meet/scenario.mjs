@@ -5,25 +5,30 @@ const MEETING_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 const PERSON_ID = /^[a-z0-9][a-z0-9_-]*$/;
 const INSTANTS = ["join", "leave", "mute", "unmute"];
 const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
+const LOADED = new WeakSet();
 
 /** A scenario that cannot be played, with where in the file and why. */
 export class ScenarioError extends Error {}
 
 /** Milliseconds from a number of milliseconds, "1.5s", "250ms", "1m30s" or "1:30". */
 export function parseTime(value, where) {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.round(value);
+  const counted = (ms) => {
+    if (!Number.isSafeInteger(ms)) throw new ScenarioError(`${where}: ${JSON.stringify(value)} is too large to count in milliseconds`);
+    return ms;
+  };
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return counted(Math.round(value));
   if (typeof value !== "string") throw new ScenarioError(`${where}: a time is a number of milliseconds or a string such as "1.5s"`);
   const text = value.trim();
   const clock = /^(?:(\d+):)?(\d+):(\d{2}(?:\.\d+)?)$/.exec(text);
   if (clock) {
     const [, hours = "0", minutes, seconds] = clock;
-    return Math.round(Number(hours) * UNITS.h + Number(minutes) * UNITS.m + Number(seconds) * UNITS.s);
+    return counted(Math.round(Number(hours) * UNITS.h + Number(minutes) * UNITS.m + Number(seconds) * UNITS.s));
   }
   const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)];
   if (parts.length === 0 || parts.map((part) => part[0]).join("") !== text) {
     throw new ScenarioError(`${where}: "${value}" is not a time such as "1.5s", "250ms", "1m30s" or "1:30"`);
   }
-  return Math.round(parts.reduce((total, [, amount, unit]) => total + Number(amount) * UNITS[unit], 0));
+  return counted(Math.round(parts.reduce((total, [, amount, unit]) => total + Number(amount) * UNITS[unit], 0)));
 }
 
 function object(value, where) {
@@ -49,8 +54,9 @@ function flag(value, where, fallback) {
   return value;
 }
 
-/** Reads a scenario from a JSON file path or an object, checks it, and returns it with every time in milliseconds. */
+/** Reads a scenario from a JSON file path or an object, checks it, and returns it frozen with every time in milliseconds; a scenario it returned before comes back as it is. */
 export function loadScenario(source) {
+  if (LOADED.has(source)) return source;
   const label = typeof source === "string" ? source : "scenario";
   let raw = source;
   if (typeof source === "string") {
@@ -61,11 +67,21 @@ export function loadScenario(source) {
     }
   }
   try {
-    return normalize(raw);
+    const scenario = freeze(normalize(raw));
+    LOADED.add(scenario);
+    return scenario;
   } catch (error) {
     if (error instanceof ScenarioError) error.message = `${label}: ${error.message}`;
     throw error;
   }
+}
+
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) freeze(inner);
+  }
+  return value;
 }
 
 function normalize(raw) {
@@ -227,11 +243,12 @@ function check(scenario) {
 
 /** Whether an action taken on the page now (join, leave, mute, unmute by self) can happen, as an error message or null. */
 export function refusal(scenario, time, actions, kind) {
-  return apply(worldAt(scenario, time, actions), { kind, who: SELF });
+  return apply(worldAt(loadScenario(scenario), time, actions), { kind, who: SELF });
 }
 
 /** What the call looks like at `time`: the page's screen, the person's mic, and everyone in the call in join order. */
-export function stateAt(scenario, time, actions = []) {
+export function stateAt(source, time, actions = []) {
+  const scenario = loadScenario(source);
   const world = worldAt(scenario, time, actions);
   const space = `spaces/${scenario.code.replaceAll("-", "")}`;
   const talking = new Map();
@@ -267,7 +284,8 @@ export function stateAt(scenario, time, actions = []) {
 }
 
 /** The first moment after `time` at which the call changes, or null when nothing more happens. */
-export function nextChange(scenario, time, actions = []) {
+export function nextChange(source, time, actions = []) {
+  const scenario = loadScenario(source);
   let next = null;
   const consider = (at) => {
     if (at > time && (next === null || at < next)) next = at;
