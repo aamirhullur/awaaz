@@ -1955,3 +1955,33 @@ The Data fact names the throwaway store, which lives under the checkout, so its 
 Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture), `Sources/Awaaz/App/AppState.swift` (AppState.init), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive)
 
 With `--e2e-meeting`, an E2E launch sees Parley using the microphone and records it from two stand-in tracks that each say a line every 3 s, the call louder than you, stamped in host time like real capture and handed over after they are said. The stand-in recognizer hears loud pieces as their lines and quiet ones as yours, from two scripts in turn, so a test tells a new line from an old one. The lines go on for as long as the meeting records, so a pause has something to drop and a resume something to show.
+
+### D328. The Meet emulator's clock lives in its server, and the page follows it
+
+Where: `Tests/Emulators/meet/server.mjs` (start), `Tests/Emulators/meet/page/page.js`
+
+One clock serves the HTTP controls, the node API and every open page: a test moves it with `POST /__emulator/clock` or `meet.jump`, and each page redraws from the state the server pushes over server-sent events, so what a test asserts and what an extension reads come from the same moment. The page changes the nodes it already drew (a class, an attribute, a tile added or removed) and never draws the call again, because Meet does the same and extensions watch it with a MutationObserver: a full redraw would show every tile leaving and joining. On a real clock the server sets one timer for the timeline's next change and none after its last, so an idle emulator does nothing; a timer that fires before its moment publishes nothing and sets itself again.
+
+### D329. A speaking tile carries every mark Meet readers key on
+
+Where: `Tests/Emulators/meet/page/page.js` (SPEAKING)
+
+Open-source Meet readers read on 2026-12-04 find the speaker by different marks: Vexa's selectors (changed 2026-11-03) by a non-zero `data-audio-level` or the classes `Oaajhc`, `HX2H7`, `wEsLMd`, `OgVli` (`gjg47c` when quiet), the AWS live meeting assistant (2026-11-10) by the class change on the `jscontroller="ES310d"` element, and anarlog (2026-11-19) by a visible ring of 2 px or more on or near the tile. No one Meet build is known to carry all of them, so the emulator sets all of them on one element. A test against the emulator proves a reader reads one of them, not that it is the one Meet uses today.
+
+### D330. The self name sits on the person's own tile and inside it, or inside every tile
+
+Where: `Tests/Emulators/meet/page/page.js` (showTile), `Tests/Emulators/meet/scenario.mjs` (page.selfNameOnEveryTile)
+
+Readers disagree on where `data-self-name` is: meeting-copilot (2026-10-03) reads it on the tile itself, anarlog and DNA (2026-11) inside the tile, and google-meet-pip (2023) found it inside every tile holding the local person's name, while the all-ears probe (2026-08-12) found no reliable self marker. By default the emulator puts it on the own tile and on that tile's name wrapper, which every reader of the first kind reads; `page.selfNameOnEveryTile` puts it inside every tile, to test a reader against the other report. The own tile's label reads You, as the Meet extension's fixtures assume. Neither is checked on a live call.
+
+### D331. The emulator's browser tests reach only this machine
+
+Where: `Tests/Emulators/meet/test/browser.mjs` (browser)
+
+The tests drive a headless Chromium from agent-browser with its own temporary profile, deleted at the end with the session's files, never a person's browser or profile. Its host resolver fails every name except 127.0.0.1 and, when asked, maps meet.google.com to the emulator's port, so neither the page nor the browser's own background requests reach another host; the HTTPS test checks that a fetch to another host fails. `MAP * ~NOTFOUND` alone also fails 127.0.0.1 (seen 2026-12-04), hence `EXCLUDE 127.0.0.1`.
+
+### D332. A Meet scenario that could not happen fails when it loads
+
+Where: `Tests/Emulators/meet/scenario.mjs` (check)
+
+An unknown key or id, joining twice, leaving when absent, speaking while muted or absent, muting or leaving mid-sentence, or one person in two spans at once fails at load and names the timeline entry. A lenient reader would play a different call from the one the file describes, and a test would pass on it. Actions from the page's buttons are checked against their moment and refused with 409 instead; when the clock jumps back past one, the call replays and an action the timeline has since made impossible is skipped.
