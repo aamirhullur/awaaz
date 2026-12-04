@@ -26,16 +26,18 @@ public enum RollingPass {
     /// Seconds of committed speech a window hears again before its first kept word, at least.
     public static let context: Double = 2
 
-    /// One token of a window: text starts with a space when it begins a word; start and end are seconds into the take.
+    /// One token of a window: text starts with a space when it begins a word; start and end are seconds into the take; confidence is the engine's, 0 to 1.
     public struct Token: Sendable, Equatable {
         public let text: String
         public let start: Double
         public let end: Double
+        public let confidence: Float
 
-        public init(text: String, start: Double, end: Double) {
+        public init(text: String, start: Double, end: Double, confidence: Float = 1) {
             self.text = text
             self.start = start
             self.end = end
+            self.confidence = confidence
         }
 
         var startsWord: Bool { text.hasPrefix(" ") && !isPunctuation }
@@ -51,6 +53,7 @@ public enum RollingPass {
         var text: String
         let start: Double
         var end: Double
+        var confidence: Float
         // ADR 0002 D35
         var isWord = true
         var key: String { isWord ? Self.key(of: text) : "" }
@@ -239,10 +242,12 @@ public enum RollingPass {
                 words.append(
                     Word(
                         text: token.text, start: token.start, end: token.end,
-                        isWord: token.startsWord))
+                        confidence: token.confidence, isWord: token.startsWord))
             } else {
                 words[words.count - 1].text += token.text
                 words[words.count - 1].end = token.end
+                words[words.count - 1].confidence = min(
+                    words[words.count - 1].confidence, token.confidence)
             }
         }
         return words

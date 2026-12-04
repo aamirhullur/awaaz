@@ -10,7 +10,7 @@ public enum RecognitionError: Error, Sendable, Equatable, CustomStringConvertibl
     case formatUnavailable
     /// The analyzer or transcriber failed, with the underlying description.
     case analyzerFailed(String)
-    /// `start` was called while a session was running.
+    /// `start` was called, or a piece handed over to be heard, while a session was running.
     case alreadyRunning
     /// `finish` was called without a session.
     case notStarted
@@ -21,6 +21,9 @@ public enum RecognitionError: Error, Sendable, Equatable, CustomStringConvertibl
     // ADR 0002 D173
     /// The engine's models are still loading or compiling, so the take is refused and the next press tries again.
     case modelsPreparing
+    // ADR 0002 D181
+    /// A piece handed over to be heard, `seconds` long, was longer than one run of the engine.
+    case pieceTooLong(seconds: Double)
 
     public var description: String {
         switch self {
@@ -42,6 +45,8 @@ public enum RecognitionError: Error, Sendable, Equatable, CustomStringConvertibl
             "installing speech assets for \(locale.identifier) failed: \(reason)"
         case .modelsPreparing:
             "the speech models are still being prepared"
+        case .pieceTooLong(let seconds):
+            "a piece of \(String(format: "%.1f", seconds)) s is longer than one run of the engine"
         }
     }
 }

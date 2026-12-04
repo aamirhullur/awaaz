@@ -38,6 +38,18 @@ import Testing
         #expect(matcher.correct(text) == expected)
     }
 
+    @Test(
+        "a name passed in as an extra word catches the engine's near spellings of it",
+        arguments: [
+            ("Fettan said hi", "Fetan said hi"),
+            ("Fetton said hi", "Fetan said hi"),
+            ("fetan said hi", "Fetan said hi"),
+            ("Fetan said hi", "Fetan said hi"),
+        ])
+    func extraNames(text: String, expected: String) {
+        #expect(DictionaryMatcher(words: ["Fetan"]).correct(text) == expected)
+    }
+
     // ADR 0008 D97
     @Test(
         "a digit is read as the word it says, so a run spelled with one becomes the word",

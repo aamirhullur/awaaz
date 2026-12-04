@@ -618,6 +618,49 @@ public actor UnifiedRecognizer: SpeechRecognizing {
         }
     }
 
+    // ADR 0002 D181
+    /// Hears one piece of audio, 16 kHz mono and at most `RollingPass.windowSamples` long, on the loaded whole-take engine, with each word's emission time; refuses at once while a take runs or before that engine is loaded, and throws `CancellationError` once its task is cancelled.
+    public func hear(piece samples: [Float]) async throws -> HeardPiece {
+        try Task.checkCancellation()
+        guard session == nil else { throw RecognitionError.alreadyRunning }
+        let seconds = Double(samples.count) / SpeechAudio.sampleRate
+        guard samples.count <= RollingPass.windowSamples else {
+            throw RecognitionError.pieceTooLong(seconds: seconds)
+        }
+        guard let whole else { throw RecognitionError.modelsPreparing }
+        guard !samples.isEmpty else { return HeardPiece(words: []) }
+        let padding = min(
+            Int(Self.wholeTakeSilence * SpeechAudio.sampleRate),
+            RollingPass.windowSamples - samples.count)
+        let heard: WholeUnifiedEngine.TranscriptionWithTimings
+        do {
+            heard = try await whole.transcribeWithTimings(
+                samples + [Float](repeating: 0, count: padding))
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
+        try Task.checkCancellation()
+        return Self.piece(of: heard.tokenTimings, lasting: seconds)
+    }
+
+    // ADR 0002 D182
+    static func piece(of timings: [TokenTiming], lasting seconds: Double) -> HeardPiece {
+        let tokens = timings.map {
+            RollingPass.Token(
+                text: $0.token, start: min($0.startTime, seconds), end: min($0.endTime, seconds),
+                confidence: $0.confidence)
+        }
+        let words = RollingPass.words(of: tokens).compactMap { word in
+            let text = word.text.trimmingCharacters(in: .whitespaces)
+            return text.isEmpty
+                ? nil
+                : HeardPiece.Word(
+                    text: text, start: word.start, end: word.end, confidence: word.confidence)
+        }
+        return HeardPiece(words: words)
+    }
+
     // ADR 0002 D88
     static func budgetLeft(since called: ContinuousClock.Instant) -> Duration {
         max(.zero, wholeTakeBudget - (ContinuousClock.now - called))

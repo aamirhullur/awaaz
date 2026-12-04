@@ -208,7 +208,7 @@ Another process may have settled the same models while this one cloned.
 
 Where: `Sources/AwaazParakeet/RollingPass.swift` (Word)
 
-A word of a window: its tokens' text with the punctuation after it, when it was emitted, and its letters alone for finding it again in another window.
+A word of a window: its tokens' text with the punctuation after it, when it was emitted, and its letters alone for finding it again in another window. The meeting-piece path supplies engine confidences and keeps the least sure token's confidence (D182). Dictation uses the default token confidence of 1 and does not use word confidence.
 
 ### D35. Pieces before first word start
 
@@ -912,11 +912,11 @@ Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
 
 for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again a few times on its own; no connection at all, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
 
-### D152. Tokens before first word never kept
+### D152. Tokens before first word have no match key
 
 Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.words(of:))
 
-The window's words: each starts at a word-start token and carries the tokens up to the next, punctuation included. Tokens before the first word start make a word with no letters, which is never kept.
+The window's words: each starts at a word-start token and carries the tokens up to the next, punctuation included. Tokens before the first word start form a group with no match key, so they cannot be matched or used to choose a seam. An initial window can include the group in its text, and a meeting piece keeps it when its text is nonempty (D182).
 
 ### D153. Long slices heard in committing windows
 
@@ -1085,3 +1085,15 @@ Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed)
 Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.cancel, UnifiedRecognizer.finish), `Tests/AwaazTests/FileFeedTests.swift` (FileFeedTests.aCancelDuringFinishStopsTheWholeTakePassTheFinishStarted, FileFeedTests.aFinishThatFailsStopsTheWholeTakePassItsTakeStarted)
 
 A cancelled take's head-start pass would hear the rest of its audio in the background, 4.4 s for a 265 s file, competing with the next take for the whole-take engine. The cancel cancels the head-start pass and the pass the finish starts itself when there was no head start (kept in the session as `finishPass`, since a local in the finish was out of the cancel's reach), and each pass checks before each 15 s window; a window already in the model cannot be stopped, about 210 ms on this Mac (4.4 s for the 21 windows of the 265 s file), and the pass logged its stop 6 to 34 ms after the cancel ended in the runs of 2026-11-29. The cancel does not wait for it, so the person's next take waits for that window only when its own pass reaches the engine. A take that ends normally never meets the cancel: its finish puts the session away before any later cancel could reach it. So the finish itself cancels both passes as it returns or throws: a pass whose text it used has already ended, and one it gave up on (past the time budget, or a finish that failed) would otherwise hear the rest of the take in the background.
+
+### D181. A meeting piece is heard on the loaded whole-take engine, never waiting
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.hear(piece:)), `Sources/AwaazSpeech/RecognitionError.swift` (RecognitionError.pieceTooLong)
+
+A meeting hears its audio in pieces of 1 to 10 s cut at pauses, and dictation always goes first. The streaming session is the take's: a piece heard there would make the next press fail with `alreadyRunning`. So a piece is heard whole on the whole-take engine the take's pass already loaded, and it holds no session. It refuses at once and never waits: while a take holds the session (`alreadyRunning`), and before the whole-take models are loaded (`modelsPreparing`). It never starts a load, so a meeting cannot load models no take asked for, and its caller tries the piece again later. Because a piece holds no session, a take may start while a piece is in the engine; keeping a piece off a take's whole-take pass, and cancelling it at a press, is the caller's job, as it is for a remote request (ADR 0001 D66 to D68). Cancellation is checked before other refusals and again when the engine succeeds or throws; a run already in the model cannot be stopped (about 210 ms for a 15 s window, D180), so a cancelled piece throws `CancellationError` as that run returns, and its words are dropped. A piece is heard in one run, so it is at most `RollingPass.windowSamples` long (D162); a longer one is refused with `pieceTooLong` rather than heard on FluidAudio's grid. It is heard with the take pass's 0.3 s of padding after it (D38), less when that would pass one run.
+
+### D182. A piece's words keep emission times inside the piece
+
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.piece(of:lasting:))
+
+A piece's words are joined from the engine's tokens by the rule the whole-take pass uses (`RollingPass.words(of:)`, D152): a token that starts with a space and is not punctuation begins a word, and punctuation stays on the word before it, then surrounding spaces are trimmed and empty words are dropped. Joining the remaining words with single spaces gives the piece's normalized text. A word's confidence is its least sure token's, as the live words' is (D176). Its times are the engine's emission times, which can sit a little after the word was spoken, not an alignment. The engine also hears the padding, so a word emitted there, or one whose last part runs into it, is given the piece's end: a meeting places each line by its piece's start, and a time past the piece's end would put a word in the next piece's time.

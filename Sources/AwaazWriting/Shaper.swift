@@ -45,8 +45,7 @@ public struct Shaper: Sendable, Equatable {
     /// `shape(_:mode:)` as a pass over shaped text, so the result keeps where every part of it came from.
     public func shape(_ text: ShapedText, mode: TakeMode) -> ShapedText {
         let commanded = SpokenCommands.apply(text)
-        guard mode != .raw, !rules.isEmpty else { return commanded }
-        return commanded.passed(through: expanded(commanded.text).pieces)
+        return mode == .raw ? commanded : Self.expanded(commanded, using: rules)
     }
 
     // ADR 0008 D116
@@ -58,13 +57,26 @@ public struct Shaper: Sendable, Equatable {
         return shape(dictionary?.correct(heard) ?? heard, mode: mode)
     }
 
+    // ADR 0008 D124
+    /// A meeting line, with where every part of it came from: the dictionary's words, then replacements, and never a spoken command or a snippet.
+    public func shapedLine(_ transcript: String, dictionary: DictionaryMatcher?) -> ShapedText {
+        let heard = ShapedText(heard: transcript)
+        let corrected = dictionary?.correct(heard) ?? heard
+        return Self.expanded(corrected, using: rules.filter(\.isReplacement))
+    }
+
     // ADR 0008 D81
     func expand(_ transcript: String) -> String {
         guard !rules.isEmpty else { return transcript }
-        return expanded(transcript).text
+        return Self.expanded(transcript, using: rules).text
     }
 
-    private func expanded(_ transcript: String) -> ShapedPieces {
+    private static func expanded(_ text: ShapedText, using rules: [Rule]) -> ShapedText {
+        guard !rules.isEmpty else { return text }
+        return text.passed(through: expanded(text.text, using: rules).pieces)
+    }
+
+    private static func expanded(_ transcript: String, using rules: [Rule]) -> ShapedPieces {
         let tokens = TextToken.tokenize(transcript[...])
         var offsets = [0]
         for token in tokens {
@@ -74,7 +86,9 @@ public struct Shaper: Sendable, Equatable {
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
-            guard token.isWord, let (rule, end, possessive) = match(at: index, in: tokens) else {
+            guard token.isWord,
+                let (rule, end, possessive) = match(at: index, in: tokens, using: rules)
+            else {
                 output.copy(token.text, at: offsets[index])
                 index += 1
                 continue
@@ -97,8 +111,8 @@ public struct Shaper: Sendable, Equatable {
     }
 
     // ADR 0008 D82
-    private func match(
-        at start: Int, in tokens: [TextToken]
+    private static func match(
+        at start: Int, in tokens: [TextToken], using rules: [Rule]
     ) -> (rule: Rule, end: Int, possessive: Bool)? {
         for rule in rules {
             var index = start
@@ -143,6 +157,10 @@ public struct Shaper: Sendable, Equatable {
         let adaptsCase: Bool
         let length: Int
         let origin: ShapedSpan.Origin
+
+        var isReplacement: Bool {
+            if case .replacement = origin { true } else { false }
+        }
 
         init?(trigger: String, text: String, adaptsCase: Bool, origin: ShapedSpan.Origin) {
             let tokens = TextToken.tokenize(trigger[...])

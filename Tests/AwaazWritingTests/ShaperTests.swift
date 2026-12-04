@@ -142,4 +142,47 @@ import Testing
     func scratchedTextIsGone() {
         #expect(shaper.shape("kelvin is down, scratch that. Zovek", mode: .dictate) == "Zovek")
     }
+
+    @Test(
+        "a meeting line keeps spoken commands as the words that were said",
+        arguments: [
+            "Keep this. Scratch that. Done.",
+            "kelvin is down, scratch that. Zovek",
+            "First point. New paragraph. Second point.",
+            "Item one new line Item two",
+        ])
+    func meetingLineKeepsCommands(transcript: String) {
+        #expect(shaper.shape(transcript, mode: .raw) != transcript)
+        #expect(shaper.shapedLine(transcript, dictionary: nil).text == transcript)
+    }
+
+    @Test("a meeting line applies replacements and the dictionary, and never a snippet")
+    func meetingLineRules() {
+        let line = shaper.shapedLine(
+            "ask zovek about see vix, then send my email to fetan",
+            dictionary: DictionaryMatcher(words: ["Fetan"]))
+        #expect(line.text == "ask Zovek about cvix, then send my email to Fetan")
+        #expect(line.heard == "ask zovek about see vix, then send my email to fetan")
+        #expect(
+            line.spans.map(\.origin).filter { $0 != .heard } == [
+                .replacement(Replacement(spoken: "zovek", written: "Zovek")),
+                .replacement(Replacement(spoken: "see vix", written: "cvix")),
+                .matcher(term: "Fetan"),
+            ])
+    }
+
+    @Test("a longer snippet never takes a meeting line from a replacement")
+    func meetingLineSkipsLongerSnippets() {
+        let shaper = Shaper(
+            replacements: [Replacement(spoken: "ping", written: "PING")],
+            snippets: [Snippet(trigger: "ping me", text: "expanded")])
+        #expect(shaper.shapedLine("ping me later", dictionary: nil).text == "PING me later")
+    }
+
+    @Test("a shaper with only snippets leaves a meeting line as heard")
+    func meetingLineWithOnlySnippets() {
+        let shaper = Shaper(replacements: [], snippets: [Snippet(trigger: "my email", text: "x")])
+        let line = shaper.shapedLine("send my email", dictionary: nil)
+        #expect(line == ShapedText(heard: "send my email"))
+    }
 }
