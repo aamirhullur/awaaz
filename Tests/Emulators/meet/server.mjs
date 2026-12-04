@@ -7,12 +7,13 @@ import { loadScenario, nextChange, parseTime, refusal, stateAt, ScenarioError } 
 const PAGE = new URL("./page/", import.meta.url);
 const CONTROL = "/__emulator";
 const HOST = "127.0.0.1";
-const OPTIONS = ["scenario", "port", "clock", "tls"];
+const OPTIONS = ["scenario", "port", "clock", "tls", "timeSource"];
 const LONGEST_TIMER = 2 ** 31 - 1;
 const ACTS = ["join", "leave", "mute", "unmute"];
 
 class Clock {
-  constructor() {
+  constructor(source) {
+    this.source = source;
     this.base = 0;
     this.startedAt = null;
   }
@@ -22,11 +23,11 @@ class Clock {
   }
 
   now() {
-    return this.playing ? Math.floor(this.base + performance.now() - this.startedAt) : this.base;
+    return this.playing ? Math.floor(this.base + this.source() - this.startedAt) : this.base;
   }
 
   play() {
-    if (!this.playing) this.startedAt = performance.now();
+    if (!this.playing) this.startedAt = this.source();
   }
 
   pause() {
@@ -36,7 +37,7 @@ class Clock {
 
   set(time) {
     this.base = time;
-    if (this.playing) this.startedAt = performance.now();
+    if (this.playing) this.startedAt = this.source();
   }
 }
 
@@ -58,12 +59,13 @@ export async function start(options = {}) {
   for (const key of Object.keys(options)) {
     if (!OPTIONS.includes(key)) throw new Error(`unknown option "${key}" (expected one of ${OPTIONS.join(", ")})`);
   }
-  const { scenario, port = 0, clock = "manual", tls = null } = options;
+  const { scenario, port = 0, clock = "manual", tls = null, timeSource = () => performance.now() } = options;
   const call = loadScenario(scenario);
   if (clock !== "manual" && clock !== "real") throw new Error(`clock: "${clock}" is not manual or real`);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`port: ${port} is not a port number`);
   if (tls !== null && (typeof tls?.key !== "string" || typeof tls?.cert !== "string")) throw new Error("tls: expected { key, cert }, each a file path or PEM text");
-  const time = new Clock();
+  if (typeof timeSource !== "function") throw new Error("timeSource: expected a function that returns milliseconds");
+  const time = new Clock(timeSource);
   const clients = new Set();
   let actions = [];
   let timer = null;
