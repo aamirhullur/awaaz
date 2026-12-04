@@ -3,6 +3,7 @@ import AppKit
 import AwaazAudio
 import AwaazCore
 import AwaazMeetings
+import AwaazParakeet
 import AwaazSpeakers
 import AwaazSpeech
 import AwaazStore
@@ -64,9 +65,17 @@ final class MeetingCoordinator {
     }
 
     nonisolated struct Cut: Sendable {
-        let pieces: [PieceQueue.Piece]
+        let events: [PhraseCutter.Event]
         let settled: Double
         let spoke: Bool
+        let level: Float?
+    }
+
+    // ADR 0002 D185
+    private struct Phrases {
+        var take = TrackTake()
+        var open: Int?
+        var levels: [Int: Float] = [:]
     }
 
     private struct Live {
@@ -79,7 +88,7 @@ final class MeetingCoordinator {
         let callMarks: AsyncStream<Feed>.Continuation
         let youMarks: AsyncStream<Feed>.Continuation
         let wakes: AsyncStream<Void>.Continuation
-        var queue = PieceQueue()
+        var phrases: [Track: Phrases] = [.call: Phrases(), .you: Phrases()]
         var merger = LineMerger()
         var speaker: SpeakerWorker?
         var callSettled = -Double.infinity
@@ -101,8 +110,12 @@ final class MeetingCoordinator {
         var event: MeetingEventContext?
     }
 
+    // ADR 0017 D2
+    static let heldLimit: Double = 300
     // ADR 0017 D10
     static let endGrace: Duration = .seconds(15)
+    // ADR 0017 D14
+    static let quitDrain: Duration = .seconds(2)
     // ADR 0017 D11
     nonisolated static let progressStep = 1.0
     // ADR 0017 D21
@@ -230,7 +243,7 @@ final class MeetingCoordinator {
             speakerWorker = worker
             live.speaker = worker
         }
-        live.hearing = Task { [weak self] in await self?.hearPieces(wakes) }
+        live.hearing = Task { [weak self] in await self?.hearPhrases(wakes) }
         live.minutes = countMinutes()
         let recording = Recording(
             id: meeting.id, appBundleID: bundleID, appName: name, startedAt: startedAt)
@@ -419,6 +432,32 @@ final class MeetingCoordinator {
     }
 
     // ADR 0017 D14
+    func drainAtQuit() -> Task<Void, Never>? {
+        guard case .recording = phase, let live, !live.ending else { return nil }
+        self.live?.ending = true
+        live.watch?.cancel()
+        live.grace?.cancel()
+        return Task { [clock] in
+            async let call: Void = live.call.stop()
+            async let you: Void = live.you.stop()
+            _ = await (call, you)
+            live.wakes.yield()
+            guard let hearing = live.hearing else { return }
+            let done = Once()
+            await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in
+                Task {
+                    await hearing.value
+                    done.run { drained.resume() }
+                }
+                Task {
+                    try? await clock.sleep(for: Self.quitDrain)
+                    done.run { drained.resume() }
+                }
+            }
+        }
+    }
+
+    // ADR 0017 D14
     func endAtQuit() {
         speakerWorker?.cancel()
         guard let recording else { return }
@@ -434,7 +473,7 @@ final class MeetingCoordinator {
             task.cancel()
         }
         let held = live.merger.finish()
-        let unheard = live.queue.seconds
+        let left = unheard
         self.live = nil
         takes.dictating = nil
         isPaused = false
@@ -449,7 +488,7 @@ final class MeetingCoordinator {
             try Self.append(held, to: recording.id, in: store)
             try store.endMeeting(id: recording.id, at: AppClock.now, state: .interrupted)
             logger.notice(
-                "meeting \(recording.id, privacy: .public) ended at quit, \(unheard, format: .fixed(precision: 1), privacy: .public) s unheard"
+                "meeting \(recording.id, privacy: .public) ended at quit, \(left, format: .fixed(precision: 1), privacy: .public) s unheard"
             )
         } catch {
             logger.error("meeting \(recording.id, privacy: .public) not ended at quit: \(error)")
@@ -573,24 +612,44 @@ final class MeetingCoordinator {
     }
 
     private func received(_ cut: Cut, from track: Track) {
-        guard live != nil else { return }
+        guard let live, var phrases = live.phrases[track] else { return }
         if track == .call {
-            live?.callSettled = cut.settled
+            self.live?.callSettled = cut.settled
             // ADR 0017 D10
-            if cut.spoke, live?.grace != nil, case .recording(let recording) = phase {
+            if cut.spoke, live.grace != nil, case .recording(let recording) = phase {
                 startGrace(ending: recording)
             }
         }
-        var dropped = 0.0
-        for piece in cut.pieces {
-            dropped += live?.queue.add(piece).reduce(0) { $0 + $1.duration } ?? 0
+        for event in cut.events {
+            switch event {
+            case .audio(let start, let samples):
+                phrases.take.add(samples, at: Self.seconds(start, since: live.anchor))
+            case .opened(let start):
+                phrases.open = phrases.take.open(at: Self.seconds(start, since: live.anchor))
+            case .ended(let end, let level):
+                phrases.take.end(at: Self.seconds(end, since: live.anchor))
+                if let open = phrases.open { phrases.levels[open] = level }
+                phrases.open = nil
+            case .cut(let start):
+                phrases.take.cut(at: Self.seconds(start, since: live.anchor))
+                phrases.open = nil
+            }
         }
+        if let open = phrases.open, let level = cut.level { phrases.levels[open] = level }
+        // ADR 0017 D2
+        var dropped = 0.0
+        while phrases.take.seconds > Self.heldLimit {
+            let held = phrases.take.seconds
+            guard let lost = phrases.take.dropOldest(), phrases.take.seconds < held else { break }
+            dropped += lost
+        }
+        self.live?.phrases[track] = phrases
         if dropped > 0 {
             logger.error(
-                "meeting queue over \(PieceQueue.limit, privacy: .public) s, dropped \(dropped, format: .fixed(precision: 1), privacy: .public) s unheard"
+                "meeting audio over \(Self.heldLimit, privacy: .public) s, dropped \(dropped, format: .fixed(precision: 1), privacy: .public) s unheard"
             )
         }
-        live?.wakes.yield()
+        live.wakes.yield()
     }
 
     private func trackEnded(_ track: Track) {
@@ -650,34 +709,46 @@ final class MeetingCoordinator {
     }
 
     // ADR 0017 D16
-    private func hearPieces(_ wakes: AsyncStream<Void>) async {
+    private func hearPhrases(_ wakes: AsyncStream<Void>) async {
         var wakes = wakes.makeAsyncIterator()
         var engineWaits = false
         while let id = live?.id {
             await store(settled(), in: id)
-            if !engineWaits, let piece = live?.queue.next() {
-                let outcome = await takes.hear(piece: piece.samples)
+            if !engineWaits, let (track, window) = nextWindow() {
+                let outcome = await takes.hear(piece: window.samples)
                 guard live?.id == id else { return }
                 switch outcome {
                 case .heard(let heard):
                     // ADR 0017 D25
                     await live?.windowRead?.value
                     guard live?.id == id else { return }
-                    await store(line(from: heard, of: piece), in: id)
-                    if piece.track == .call, live?.id == id { live?.speaker?.offer(piece) }
+                    guard let segment = live?.phrases[track]?.take.heard(heard, in: window)
+                    else { break }
+                    let made = line(from: segment, of: track)
+                    let level = live?.phrases[track]?.levels[segment.phrase] ?? 0
+                    if window.kind == .last {
+                        live?.phrases[track]?.levels[window.phrase] = nil
+                    }
+                    await store(made, in: id)
+                    // ADR 0016 D14
+                    if track == .call, live?.id == id {
+                        live?.speaker?.offer(Self.voice(of: segment, in: window, level: level))
+                    }
+                // ADR 0017 D3
                 case .busy, .preempted:
-                    live?.queue.putBack(piece)
                     await recognizerFree()
                 case .preparing:
-                    live?.queue.putBack(piece)
                     engineWaits = !(await takes.piecesReady())
                 case .failed(let reason):
-                    logger.error("meeting \(id, privacy: .public) piece not heard: \(reason)")
+                    let lost = live?.phrases[track]?.take.drop(window) ?? 0
+                    logger.error(
+                        "meeting \(id, privacy: .public) phrase not heard, \(lost, format: .fixed(precision: 1), privacy: .public) s lost: \(reason)"
+                    )
                 }
                 continue
             }
             if live?.ending == true, live?.tracksOpen == 0 {
-                lose(live?.queue.removeAll() ?? [], of: id)
+                lose(of: id)
                 await store(live?.merger.finish() ?? [], in: id)
                 return
             }
@@ -686,12 +757,41 @@ final class MeetingCoordinator {
         }
     }
 
+    // ADR 0017 D1
+    private func nextWindow() -> (Track, TrackTake.Window)? {
+        let due = live?.phrases.filter(\.value.take.isDue).min {
+            ($0.value.take.unsettled ?? .infinity) < ($1.value.take.unsettled ?? .infinity)
+        }
+        guard let (track, phrases) = due, let window = phrases.take.next else { return nil }
+        return (track, window)
+    }
+
+    nonisolated static func voice(
+        of segment: TrackTake.Segment, in window: TrackTake.Window, level: Float
+    ) -> PieceQueue.Piece {
+        let rate = TrackTake.sampleRate
+        let first = max(Int(((segment.start - window.start) * rate).rounded()), 0)
+        let last = min(Int(((segment.end - window.start) * rate).rounded()), window.samples.count)
+        let samples = first < last ? Array(window.samples[first..<last]) : []
+        return PieceQueue.Piece(
+            track: .call, start: segment.start, samples: samples,
+            duration: Double(samples.count) / rate, level: level)
+    }
+
+    var unheard: Double {
+        live?.phrases.values.reduce(0) { $0 + $1.take.unheard } ?? 0
+    }
+
+    var hasWindowDue: Bool {
+        live?.phrases.values.contains { $0.take.isDue } == true
+    }
+
     // ADR 0017 D13
-    private func lose(_ unheard: [PieceQueue.Piece], of meeting: UUID) {
-        guard !unheard.isEmpty else { return }
-        let seconds = unheard.reduce(0) { $0 + $1.duration }
+    private func lose(of meeting: UUID) {
+        let left = unheard
+        guard left > 0 else { return }
         logger.error(
-            "meeting \(meeting, privacy: .public) ended with unheard pieces: \(unheard.count, privacy: .public), \(seconds, format: .fixed(precision: 1), privacy: .public) s; no engine can hear them"
+            "meeting \(meeting, privacy: .public) ended with \(left, format: .fixed(precision: 1), privacy: .public) s unheard; no engine can hear them"
         )
     }
 
@@ -704,28 +804,28 @@ final class MeetingCoordinator {
 
     private func settled() -> [HeardLine] {
         guard let live else { return [] }
-        let through = min(live.queue.oldestStart(of: .call) ?? .infinity, live.callSettled)
-        return self.live?.merger.callHeard(through: through) ?? []
+        let unsettled = live.phrases[.call]?.take.unsettled ?? .infinity
+        return self.live?.merger.callHeard(through: min(unsettled, live.callSettled)) ?? []
     }
 
-    private func line(from heard: HeardPiece, of piece: PieceQueue.Piece) -> [HeardLine] {
-        guard let live, !heard.words.isEmpty else { return [] }
+    private func line(from segment: TrackTake.Segment, of track: Track) -> [HeardLine] {
+        guard let live, !segment.words.isEmpty else { return [] }
         let dictionary = takes.lineDictionary(
             locale: live.locale, screen: live.words.screen(usingWindow: settings.usesScreenWords),
             reusing: live.dictionary)
         self.live?.dictionary = dictionary
-        let text = takes.shapedLine(heard.text, dictionary: dictionary, meeting: live.id)
+        let text = takes.shapedLine(segment.text, dictionary: dictionary, meeting: live.id)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
         let line = HeardLine(
-            track: piece.track, start: piece.start, end: piece.end,
-            words: heard.words.map {
-                HeardLine.Word(
-                    text: $0.text, start: piece.start + $0.start, end: piece.start + $0.end)
+            track: track, start: segment.start, end: segment.end,
+            words: segment.words.map {
+                HeardLine.Word(text: $0.text, start: $0.start, end: $0.end)
             },
-            text: text, level: piece.level)
-        let onSpeakers = piece.track == .you && route() == .speakers
+            text: text, level: live.phrases[track]?.levels[segment.phrase] ?? 0,
+            phrase: segment.phrase)
+        let onSpeakers = track == .you && route() == .speakers
         return self.live?.merger.add(line, onSpeakers: onSpeakers) ?? []
     }
 
@@ -738,6 +838,16 @@ final class MeetingCoordinator {
         } catch {
             logger.error("meeting \(meeting, privacy: .public) lines not stored: \(error)")
         }
+    }
+}
+
+private final class Once {
+    private var ran = false
+
+    func run(_ body: () -> Void) {
+        guard !ran else { return }
+        ran = true
+        body()
     }
 }
 
@@ -756,44 +866,52 @@ extension MeetingCoordinator {
                 }
                 feed.continuation.yield(.ended)
             }
-            var cutter = PauseCutter()
+            var cutter = PhraseCutter()
+            var pending: [PhraseCutter.Event] = []
+            var held = 0
             var told = -Double.infinity
             var toldSpeech = -Double.infinity
             for await event in feed.stream {
                 switch event {
                 case .audio(let buffer):
-                    let pieces = cutter.add(buffer).map { piece($0, of: track, since: anchor) }
-                    let settled = cutter.settled.map { seconds($0, since: anchor) } ?? told
-                    let speech = cutter.lastSpeech.map { seconds($0, since: anchor) }
-                    let spoke = speech.map { $0 - toldSpeech >= progressStep } ?? false
-                    if !pieces.isEmpty || settled - told >= progressStep || spoke {
-                        sink.yield(Cut(pieces: pieces, settled: settled, spoke: spoke))
-                        told = settled
-                    }
-                    if spoke, let speech {
-                        toldSpeech = speech
+                    for found in cutter.add(buffer) {
+                        if case .audio(_, let samples) = found { held += samples.count }
+                        pending.append(found)
                     }
                 case .skip(let time):
-                    cutter.skip(from: time)
+                    pending += cutter.skip(from: time)
                 case .keep(let time):
                     cutter.keep(from: time)
+                    continue
                 case .ended:
-                    let pieces = cutter.finish().map { piece($0, of: track, since: anchor) }
-                    sink.yield(Cut(pieces: pieces, settled: .infinity, spoke: false))
+                    pending += cutter.finish()
+                    sink.yield(Cut(events: pending, settled: .infinity, spoke: false, level: nil))
                     feed.continuation.finish()
+                    continue
+                }
+                let settled = cutter.settled.map { seconds($0, since: anchor) } ?? told
+                let speech = cutter.lastSpeech.map { seconds($0, since: anchor) }
+                let spoke = speech.map { $0 - toldSpeech >= progressStep } ?? false
+                // ADR 0017 D17
+                let marks = pending.contains { if case .audio = $0 { false } else { true } }
+                if marks || Double(held) / PhraseCutter.sampleRate >= progressStep
+                    || settled - told >= progressStep || spoke
+                {
+                    sink.yield(
+                        Cut(
+                            events: pending, settled: settled, spoke: spoke, level: cutter.openLevel
+                        ))
+                    pending = []
+                    held = 0
+                    told = settled
+                }
+                if spoke, let speech {
+                    toldSpeech = speech
                 }
             }
             group.cancelAll()
         }
         sink.finish()
-    }
-
-    nonisolated static func piece(
-        _ cut: PauseCutter.Piece, of track: Track, since anchor: UInt64
-    ) -> PieceQueue.Piece {
-        PieceQueue.Piece(
-            track: track, start: seconds(cut.start, since: anchor), samples: cut.samples,
-            duration: Double(cut.samples.count) / PauseCutter.sampleRate, level: cut.level.rms)
     }
 
     nonisolated static func seconds(_ hostTime: UInt64, since anchor: UInt64) -> Double {

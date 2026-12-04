@@ -133,6 +133,18 @@ public struct TrackTake: Sendable {
         phrases.first.map { Self.time(of: $0.done) }
     }
 
+    /// Seconds of phrase audio not final yet, the open phrase's included.
+    public var unheard: Double {
+        guard let newest = runs.last?.end else { return 0 }
+        return Self.time(
+            of: phrases.reduce(0) { total, phrase in
+                total + max(0, (phrase.end ?? newest) - notFinal(phrase))
+            })
+    }
+
+    /// Whether a window is due to be heard, as `next` would give one.
+    public var isDue: Bool { plan != nil }
+
     /// Adds the track's samples from `start` seconds on: a gap up to `longestFill` is heard as silence, a longer one starts the next phrase with no context before it, and samples before the last ones added are dropped.
     public mutating func add(_ samples: [Float], at start: Double) {
         var samples = samples
@@ -207,30 +219,39 @@ public struct TrackTake: Sendable {
     // ADR 0002 D185
     /// The next window to hear: the oldest phrase's end once it ended, else a rolling commit once 12 s of it are not final; nil when none is due.
     public var next: Window? {
+        plan.map { plan in
+            guard let run = plan.run else {
+                return Window(
+                    phrase: plan.phrase.id, kind: plan.kind, samples: [], first: plan.first,
+                    held: plan.held, cuts: cutsMade)
+            }
+            return window(
+                plan.phrase, kind: plan.kind, in: run, from: plan.first, to: plan.last,
+                held: plan.held)
+        }
+    }
+
+    private var plan:
+        (phrase: Phrase, kind: Window.Kind, run: Run?, first: Int, last: Int, held: Int)?
+    {
         guard let phrase = phrases.first else { return nil }
         guard let run = audio(of: phrase) else {
             guard phrase.end != nil else { return nil }
-            return Window(
-                phrase: phrase.id, kind: .last, samples: [], first: phrase.start,
-                held: phrase.start, cuts: cutsMade)
+            return (phrase, .last, nil, phrase.start, phrase.start, phrase.start)
         }
         let first = start(of: phrase, in: run)
         if let end = phrase.end {
             let last = min(end, first + Self.endWindow)
             guard last <= run.end || isClosed(run) else { return nil }
             let isLast = last >= end || (isClosed(run) && last >= run.end)
-            return window(
-                phrase, kind: isLast ? .last : .part, in: run, from: first, to: last,
-                held: runs.last?.end ?? last)
+            return (phrase, isLast ? .last : .part, run, first, last, runs.last?.end ?? last)
         }
         let newest = run.end
         guard newest - notFinal(phrase) >= Self.cutAfter,
             phrase.triedAt.map({ newest - $0 >= Self.cutRetry }) ?? true
         else { return nil }
         let last = min(newest, first + RollingPass.windowSamples)
-        return window(
-            phrase, kind: last < newest ? .part : .rolling, in: run, from: first, to: last,
-            held: newest)
+        return (phrase, last < newest ? .part : .rolling, run, first, last, newest)
     }
 
     /// Takes what the engine heard in `window`, as `next` gave it, and returns the stretch of the phrase that turned final with its words, which can be none; nil when nothing turned final.

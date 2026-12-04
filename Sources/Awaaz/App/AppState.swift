@@ -199,6 +199,7 @@ final class AppState {
         watchMenuOpenings()
         watchCalendarAccess()
         stopWatchingFieldsAtQuit()
+        drainMeetingAtQuit()
         if runLaunchDemo() || runReplay() { return }
         openStore()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
@@ -433,6 +434,11 @@ final class AppState {
     func deleteEverything() {
         guard !deleteWaitsForTheCall else { return }
         history.deleteAll()
+    }
+
+    // ADR 0017 D14
+    private func drainMeetingAtQuit() {
+        AppDelegate.beforeQuit = { [weak self] in self?.meetings.drainAtQuit() }
     }
 
     // ADR 0005 D2

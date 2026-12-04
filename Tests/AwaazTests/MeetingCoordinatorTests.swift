@@ -793,11 +793,19 @@ nonisolated final class LoadingEngine: PieceHearing {
         delivering.finish()
         executor.runUntilIdle()
         await cutting.value
-        var heard: [String] = []
+        var passed: [Float] = []
+        var phrases = 0
         for await cut in cuts {
-            heard += cut.pieces.map { Self.heard($0.samples) }
+            for event in cut.events {
+                switch event {
+                case .audio(_, let samples): passed += samples
+                case .ended: phrases += 1
+                case .opened, .cut: break
+                }
+            }
         }
-        #expect(heard == ["after the take"])
+        #expect(phrases == 1)
+        #expect(Self.heard(passed) == "after the take")
     }
 
     // ADR 0017 D21
@@ -994,6 +1002,103 @@ nonisolated final class LoadingEngine: PieceHearing {
                 return
             }
             #expect(heard.text == "from the file")
+        }
+    }
+
+
+    // ADR 0003 D193
+    @Test func aPhraseLongerThanTenSecondsIsOneLineHeardInOneWindow() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(11, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(14.5)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.rig.recognizer.piecesHeard == 1)
+            let line = try #require(call.lines.first)
+            #expect(abs(line.start - 0.3) < 0.05 && abs(line.end - 11.7) < 0.05)
+        }
+    }
+
+    nonisolated static func word(_ index: Int) -> Float { Float(10 + index % 40) / 100 }
+
+    nonisolated static func heardWord(_ samples: [Float]) -> String {
+        let peak = samples.map(abs).max() ?? 0
+        return "w\(Int((peak * 100).rounded()))"
+    }
+
+    // ADR 0002 D185
+    @Test func aLongTurnTurnsFinalAboutEveryTwelveSecondsAndShowsAsOneRow() async throws {
+        let recognizer = FakeRecognizer(takes: ["hello there"], hears: { Self.heardWord($0) })
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            var said: [String] = []
+            for index in 0..<53 {
+                call.them.say(0.4, loudness: Self.word(index))
+                call.them.pause(0.35)
+                said.append("w\(Int((Self.word(index) * 100).rounded()))")
+            }
+            call.them.pause(3)
+            call.you.pause(call.them.at)
+            try await call.start()
+            call.play(through: 20)
+            #expect(
+                await eventually { call.lines.count >= 1 },
+                "the first 12 s turn final while the person still talks")
+            call.play(through: call.them.at)
+            #expect(await eventually { call.lines.last.map { $0.end >= 40 } == true })
+            let lines = call.lines
+            #expect(lines.flatMap { $0.heard.split(separator: " ").map(String.init) } == said)
+            #expect(lines.count >= 3, "a 40 s turn turns final in steps, not all at its end")
+            for (line, next) in zip(lines, lines.dropFirst()) {
+                #expect(abs(next.start - line.end) < 1e-6, "the lines of one phrase tile it")
+            }
+            let rows = call.meetings.excerpt.rows.filter { $0.content.track == .call }
+            #expect(rows.count == 1, "the panel shows the turn as one row")
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func quitMidPhraseKeepsItsWords() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            try await call.start()
+            call.play(through: 3.5)
+            let drain = try #require(call.meetings.drainAtQuit())
+            await drain.value
+            call.meetings.endAtQuit()
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.transcript?.meeting.state == .interrupted)
+            #expect(call.meetings.phase == .idle)
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func aQuitDrainEndsInTwoSecondsWhenTheEngineIsStuck() async throws {
+        let recognizer = Self.recognizer()
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            recognizer.holdPieces()
+            call.play(through: 3.5)
+            let drain = try #require(call.meetings.drainAtQuit())
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            try #require(await eventually { call.rig.clock.sleeping > resting })
+            await call.rig.clock.advance(by: MeetingCoordinator.quitDrain)
+            await drain.value
+            call.meetings.endAtQuit()
+            recognizer.releasePieces()
+            #expect(call.lines.isEmpty)
+            #expect(call.transcript?.meeting.state == .interrupted)
         }
     }
 }

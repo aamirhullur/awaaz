@@ -7,11 +7,16 @@ struct MeetingExcerpt: Equatable {
         enum Content: Equatable {
             case line(Track, String)
             case dictation
+
+            var track: Track? {
+                if case .line(let track, _) = self { track } else { nil }
+            }
         }
 
         let id: Int
         let start: Double
-        let content: Content
+        var content: Content
+        var phrase: Int?
     }
 
     static let shown = 8
@@ -22,7 +27,16 @@ struct MeetingExcerpt: Equatable {
 
     mutating func add(_ lines: [HeardLine]) {
         for line in lines {
-            insert(start: line.start, content: .line(line.track, line.text))
+            if let phrase = line.phrase,
+                let index = rows.lastIndex(where: {
+                    $0.phrase == phrase && $0.content.track == line.track
+                }),
+                case .line(let track, let text) = rows[index].content
+            {
+                rows[index].content = .line(track, text + " " + line.text)
+                continue
+            }
+            insert(start: line.start, content: .line(line.track, line.text), phrase: line.phrase)
         }
     }
 
@@ -41,7 +55,7 @@ struct MeetingExcerpt: Equatable {
             })
     }
 
-    private mutating func insert(start: Double, content: Row.Content) {
+    private mutating func insert(start: Double, content: Row.Content, phrase: Int? = nil) {
         let index = rows.lastIndex { $0.start <= start }.map { $0 + 1 } ?? 0
         if content == .dictation {
             let before = index > 0 ? rows[index - 1].content : nil
@@ -49,7 +63,7 @@ struct MeetingExcerpt: Equatable {
             guard before != .dictation, after != .dictation else { return }
         }
         made += 1
-        rows.insert(Row(id: made, start: start, content: content), at: index)
+        rows.insert(Row(id: made, start: start, content: content, phrase: phrase), at: index)
         rows = Array(rows.suffix(Self.shown))
         if let first = rows.first {
             marks.removeAll { $0 < first.start }
