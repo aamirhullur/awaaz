@@ -1,13 +1,6 @@
 (() => {
   // ADR 0018 D3
   const SCAN_DELAY_MS = 250;
-  // ADR 0018 D2
-  const WATCH = {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
-  };
   const BETWEEN = { people: null, muted: null };
 
   const call = new Call();
@@ -32,12 +25,18 @@
   function step() {
     const code = meetingCode(location.pathname);
     const phase = pagePhase(document, code);
-    const opening = !call.inCall;
+    const before = call.inCall;
     for (const message of call.enter(code, phase, Date.now())) {
       send(message);
       if (stopped) return null;
     }
-    if (opening && call.inCall) {
+    if (call.inCall !== before) {
+      // ADR 0018 D3
+      clearTimeout(timer);
+      timer = 0;
+      due = Infinity;
+    }
+    if (call.inCall && !before) {
       micAtStart = lastMic;
       micCurrent = false;
     }

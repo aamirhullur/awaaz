@@ -7,6 +7,8 @@ const SELECTORS = {
   },
   // ADR 0018 D4
   selfName: { checked: "2026-12-04", attribute: "data-self-name" },
+  // ADR 0018 D4
+  selfLabel: { checked: "2026-12-04", labels: ["You"] },
   name: { checked: "2026-12-04", css: ["span.notranslate", ".zWGUib"] },
   speaking: {
     checked: "2026-12-04",
@@ -18,24 +20,38 @@ const SELECTORS = {
     css: ['[data-is-muted][aria-label*="microphone" i]', '[data-is-muted][data-tooltip*="microphone" i]'],
   },
   // ADR 0018 D2
-  outside: {
+  screen: {
     checked: "2026-12-04",
-    css: ['[aria-label*="waiting room" i]'],
-    text: 'button, [role="button"], h1, h2, [role="heading"]',
-    starts: [
+    css: 'h1, h2, [role="heading"], button, [role="button"]',
+    not: '[data-participant-id], [data-message-id], aside, [role="complementary"], [role="log"]',
+    texts: [
       "Ready to join",
       "Join now",
       "Ask to join",
       "Switch here",
       "Asking to be let in",
+      "You'll join the call when someone lets you in",
       "Waiting for the host to let you in",
+      "No one responded to your request to join the call",
+      "You can't join this video call",
       "You left the meeting",
       "Rejoin",
       "Return to home screen",
       "Call ended",
       "Meeting ended",
+      "Meeting has ended",
+      "This meeting has ended",
     ],
   },
+};
+
+// ADR 0018 D2
+const WATCH = {
+  childList: true,
+  subtree: true,
+  characterData: true,
+  attributes: true,
+  attributeFilter: ["class", "hidden", "style", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
 };
 
 // ADR 0018 D3
@@ -67,7 +83,15 @@ function meetingCode(pathname) {
 }
 
 // ADR 0018 D9
-function tiles(doc) {
+/** Whether the browser draws the element: it has a box of some size and is not hidden. */
+function rendered(element) {
+  if (!element.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true })) return false;
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0;
+}
+
+/** Every element shaped like a participant tile, drawn or not. */
+function participantTiles(doc) {
   const found = [];
   for (const css of SELECTORS.tile.css) {
     for (const element of doc.querySelectorAll(css)) {
@@ -77,19 +101,30 @@ function tiles(doc) {
   return found;
 }
 
-/** Whether Meet draws a participant's tile, the sign the person is in the call. */
-function admitted(doc) {
-  return tiles(doc).length > 0;
+function tiles(doc) {
+  return participantTiles(doc).filter(rendered);
 }
 
-/** Whether Meet draws one of its screens outside a call: joining, waiting to be let in, or left. */
+/** Whether Meet draws a participant's tile, the sign the person is in the call. */
+function admitted(doc) {
+  return participantTiles(doc).some(rendered);
+}
+
+/** Text as a screen's words: spaces collapsed, a typographic apostrophe made plain, closing punctuation dropped. */
+function screenWords(text) {
+  return (text ?? "").replace(/\s+/g, " ").replace(/\u2019/g, "'").trim().replace(/[.?!\u2026]+$/, "").trimEnd();
+}
+
+// ADR 0018 D2
+/** Meet's screen outside a call when the page draws one: the heading or button whose whole text or label is one of its known words, and those words; else null. */
 function outsideScreen(doc) {
-  if (firstMatch(doc, SELECTORS.outside.css)) return true;
-  for (const element of doc.querySelectorAll(SELECTORS.outside.text)) {
-    const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (SELECTORS.outside.starts.some((start) => text.startsWith(start))) return true;
+  const { css, not, texts } = SELECTORS.screen;
+  for (const element of doc.querySelectorAll(css)) {
+    const words = [element.textContent, element.getAttribute("aria-label")].map(screenWords).find((text) => texts.includes(text));
+    if (words === undefined || element.closest(not) || !rendered(element)) continue;
+    return { element, words };
   }
-  return false;
+  return null;
 }
 
 // ADR 0018 D2
@@ -97,7 +132,7 @@ function outsideScreen(doc) {
 function pagePhase(doc, code) {
   if (code === null) return "away";
   if (admitted(doc)) return "in";
-  return outsideScreen(doc) ? "outside" : "between";
+  return outsideScreen(doc) === null ? "between" : "outside";
 }
 
 function tileLabel(tile) {
@@ -118,19 +153,15 @@ function micMuted(doc) {
   return value === "true" ? true : value === "false" ? false : null;
 }
 
-/** Reads the call Meet draws: each participant's label, the self name on its tile itself, whether it speaks; and the mic. */
+/** Reads the call Meet draws: each drawn participant's label, the self name on its tile itself, whether it speaks; and the mic. */
 function readCall(doc) {
-  const marker = SELECTORS.selfName.attribute;
   const found = new Map();
   for (const tile of tiles(doc)) {
     const id = tile.getAttribute("data-participant-id");
     if (!id) continue;
-    const seen = found.get(id) ?? { label: null, ownName: null, marked: false, speaks: false };
+    const seen = found.get(id) ?? { label: null, ownName: null, speaks: false };
     seen.label ??= tileLabel(tile);
-    if (tile.hasAttribute(marker)) {
-      seen.marked = true;
-      seen.ownName ??= cleanName(tile.getAttribute(marker));
-    }
+    seen.ownName ??= cleanName(tile.getAttribute(SELECTORS.selfName.attribute));
     seen.speaks ||= holds(tile, SELECTORS.speaking.css);
     found.set(id, seen);
   }
@@ -194,10 +225,10 @@ class Call {
       // ADR 0018 D4
       const bound = this.identify(read.people);
       const names = new Set();
-      if (this.self?.name) names.add(this.self.name);
+      if (this.self !== null) names.add(this.self.name);
       for (const person of read.people) {
         if (person.label === null) continue;
-        if (this.self !== null && (person.id === this.self.id || person.label === this.self.label)) continue;
+        if (this.self !== null && (person.id === this.self.id || this.goesBy(person.label))) continue;
         names.add(person.label);
         if (bound && person.speaks) speaking.add(person.label);
       }
@@ -232,17 +263,24 @@ class Call {
     return out;
   }
 
-  /** Confirms the person's own tile from the self name on one tile itself, and keeps it; rebinds its id only on the same sign once that tile is gone. Returns whether it is drawn now. */
+  /** Confirms the person's own tile from a self name on one drawn tile alone, and keeps it; moves to another tile only when that tile alone carries the same name and the confirmed one is gone. Returns whether the person's tile is drawn now. */
   identify(people) {
-    const marked = people.filter((person) => person.marked);
+    const marked = people.filter((person) => person.ownName !== null);
     const clear = marked.length === 1 ? marked[0] : null;
-    const drawn = () => people.some((person) => person.id === this.self.id);
+    const drawn = () => people.find((person) => person.id === this.self.id);
     if (this.self === null) {
-      if (clear !== null) this.self = { id: clear.id, name: clear.ownName, label: clear.label };
-    } else if (clear !== null && !drawn()) {
+      if (clear !== null) this.self = { id: clear.id, name: clear.ownName, labels: new Set() };
+    } else if (clear !== null && clear.ownName === this.self.name && drawn() === undefined) {
       this.self.id = clear.id;
     }
-    return this.self !== null && drawn();
+    const own = this.self === null ? undefined : drawn();
+    if (own?.label) this.self.labels.add(own.label);
+    return own !== undefined;
+  }
+
+  /** Whether a tile's label is one the confirmed person goes by: their name, a label their own tile carried, or Meet's word for it. */
+  goesBy(label) {
+    return label === this.self.name || this.self.labels.has(label) || SELECTORS.selfLabel.labels.includes(label);
   }
 
   /** Closes the call: a stop for each open turn, then left, when anything was sent. */
