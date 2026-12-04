@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ const READ = `(() => {
     title: document.title,
     heading: text(document.querySelector("h1")),
     inCall: document.querySelector('button[aria-label*="Share screen"]') !== null,
+    buttons: [...document.querySelectorAll("button:not(:has(.google-material-icons))")].map(text),
     leave: document.querySelector('button[aria-label="Leave call"]') !== null,
     tiles: [...document.querySelectorAll('[data-participant-id]:not([role="listitem"])')].map((tile) => ({
       id: tile.getAttribute("data-participant-id"),
@@ -207,6 +208,37 @@ test("the page's own buttons mute, leave and rejoin the call", { skip: why ?? fa
   const page = await chrome.evaluate(READ);
   assert.equal(page.tiles.at(-1).id, "spaces/qrstuvwxyz/devices/104");
   assert.equal(page.mic.muted, "true");
+});
+
+test("with prejoin the page opens on Ready to join, and Join now moves it to the waiting screen or the call", { skip: why ?? false }, async (t) => {
+  const scenario = { ...JSON.parse(readFileSync(new URL("standup.json", scenarios), "utf8")), self: { name: "Jordan Ellis", prejoin: true } };
+  const meet = await start({ scenario });
+  t.after(() => meet.stop());
+  await chrome.open(meet.callUrl);
+  let page = await chrome.evaluate(READ);
+  assert.deepEqual([page.title, page.heading, page.inCall, page.leave, page.tiles.length], ["Meet - qrs-tuvw-xyz", "Ready to join?", false, false, 0]);
+  assert.deepEqual(page.buttons, ["Ask to join"]);
+  assert.deepEqual(page.mic, { muted: "false", label: "Turn off microphone (ctrl + d)" });
+  assert.equal(page.muteButtonIsMic, true, "button[data-mute-button] is the mic on the pre-join screen");
+  assert.equal(await chrome.evaluate(`document.querySelectorAll("[data-is-muted]")[1].getAttribute("aria-label")`), "Turn on camera (ctrl + e)");
+
+  await chrome.click('[data-is-muted][aria-label*="microphone" i]');
+  await chrome.waitFor(`document.querySelector('[data-is-muted][aria-label*="microphone" i]').getAttribute("data-is-muted") === "true"`);
+  await chrome.press("Ask to join");
+  await chrome.waitFor(`self.__meetEmulator.phase === "lobby"`);
+  page = await chrome.evaluate(READ);
+  assert.deepEqual([page.heading, page.leave, page.mic.muted], ["Asking to be let in...", true, "true"]);
+  page = await show(meet, 2000);
+  assert.deepEqual(names(page), ["Mira Castellanos", "Kofi Mensah", "You"]);
+
+  await settle(meet.reset());
+  page = await chrome.evaluate(READ);
+  assert.deepEqual([page.heading, page.tiles.length, page.mic.muted], ["Ready to join?", 0, "false"], "a reset returns to the pre-join screen");
+  page = await show(meet, 3000);
+  assert.deepEqual([page.heading, page.buttons], ["Ready to join?", ["Join now"]], "past the timeline's join of self, the button joins at once");
+  await chrome.press("Join now");
+  await chrome.waitFor(`self.__meetEmulator.phase === "call"`);
+  assert.deepEqual(names(await chrome.evaluate(READ)), ["Mira Castellanos", "Kofi Mensah", "You"]);
 });
 
 test("a test waits for the revision a control returns, so an update still on its way is never read early", { skip: why ?? false }, async (t) => {
