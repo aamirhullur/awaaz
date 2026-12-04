@@ -1,8 +1,10 @@
 import AwaazCore
 import AwaazSpeakers
 import AwaazTestSupport
+import Dispatch
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -88,6 +90,7 @@ import Testing
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
             page.open(try #require(call.transcript?.meeting.id))
+            await page.reloadTask?.value
             #expect(page.openRow?.state == .recording)
             let following = Task { await page.follow(call.meetings) }
             defer { following.cancel() }
@@ -124,6 +127,7 @@ import Testing
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
             page.open(try #require(call.transcript?.meeting.id))
+            await page.reloadTask?.value
             try #require(page.canRenameOpen)
             page.rename(.speaker(first.id), to: "Priya", undo: UndoManager())
             #expect(speakers(call) == ["Priya", "You", "Speaker 2", "Priya"])
@@ -227,7 +231,9 @@ import Testing
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
             page.open(try #require(call.transcript?.meeting.id))
+            await page.reloadTask?.value
             page.rename(.them, to: "Priya", undo: nil)
+            await page.reloadTask?.value
             let renamed = try #require(call.transcript)
             #expect(renamed.speakers.map(\.name) == ["Priya"])
 
@@ -305,6 +311,94 @@ import Testing
     }
 
     // ADR 0017 D14
+    @Test func anOpenPageDoesNotDelayDictationDuringAssignment() async throws {
+        try await withHeldAssignment { call, gate in
+            let page = MeetingsModel(center: NotificationCenter())
+            page.store = call.rig.store
+            page.open(try #require(call.meeting))
+            call.rig.key.press(at: 0)
+            #expect(await eventually { call.rig.recognizer.sessionsStarted == 1 })
+            #expect(gate.holding)
+            gate.release()
+            call.rig.key.release(at: 1)
+            #expect(await eventually { call.rig.storedTakes() == 1 })
+        }
+    }
+
+    @Test func quitWhileAssignmentsArePendingLeavesSortingForRecovery() async throws {
+        try await withHeldAssignment { call, gate in
+            call.meetings.endAtQuit()
+            gate.release()
+        } afterStop: { call in
+            #expect(call.transcript?.meeting.state == .sorting)
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(call.lines.count == 4)
+            await call.meetings.open(call.rig.store)
+            #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    private func withHeldAssignment(
+        _ body: (FakeCall, AssignmentGate) async throws -> Void,
+        afterStop: (FakeCall) async throws -> Void = { _ in }
+    ) async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        let gate = AssignmentGate()
+        try await withSorting(voices) { call in
+            try await call.rig.store.queue.write { db in
+                db.add(
+                    function: DatabaseFunction("hold_assignment", argumentCount: 0) { _ in
+                        gate.hold()
+                        return nil
+                    })
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER hold_speaker_write BEFORE INSERT ON meeting_speakers
+                        BEGIN SELECT hold_assignment(); END
+                        """)
+            }
+            threeCallLines(call)
+            try await call.start()
+            call.play(through: 14.5)
+            try #require(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            let stopping = Task { await call.meetings.stop() }
+            defer { gate.release() }
+            try #require(await eventually { gate.holding })
+            try await body(call, gate)
+            await stopping.value
+            try await afterStop(call)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func finishingAfterCutoffOrQuitDoesNotPublish(quit: Bool) async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        try await withSorting(voices) { call in
+            threeCallLines(call)
+            voices.holdFinish()
+            defer { voices.releaseFinish() }
+            try await call.start()
+            call.play(through: 14.5)
+            try #require(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { voices.finishWaits && call.rig.clock.sleeping == 1 })
+            if quit {
+                call.meetings.endAtQuit()
+            } else {
+                call.rig.clock.advanceWithoutWaking(by: SpeakerWorker.finishBudget + .seconds(1))
+            }
+            voices.releaseFinish()
+            await stopping.value
+            #expect(call.transcript?.meeting.state == (quit ? .sorting : .ready))
+            #expect(call.transcript?.speakers.isEmpty == true)
+            #expect(call.lines.count == 4)
+            if quit {
+                await call.meetings.open(call.rig.store)
+                #expect(call.transcript?.meeting.state == .interrupted)
+            }
+        }
+    }
+
     @Test func failedAssignmentFallsBackToReadyWithEveryLine() async throws {
         let voices = FakeVoices(speakers: [0, 1, 0])
         try await withSorting(voices) { call in
@@ -374,4 +468,25 @@ import Testing
         let label = Dictionary(uniqueKeysWithValues: assigned.speakers.map { ($0.id, $0.label) })
         #expect(assigned.lines.mapValues { label[$0] } == [1: 1, 3: 2, 5: 1])
     }
+}
+
+private nonisolated final class AssignmentGate: Sendable {
+    private let waiting = Mutex(false)
+    private let resume = DispatchSemaphore(value: 0)
+    private let used = Mutex(false)
+
+    var holding: Bool { waiting.withLock { $0 } }
+
+    func hold() {
+        let first = used.withLock { used in
+            defer { used = true }
+            return !used
+        }
+        guard first else { return }
+        waiting.withLock { $0 = true }
+        _ = resume.wait(timeout: .now() + 4)
+        waiting.withLock { $0 = false }
+    }
+
+    func release() { resume.signal() }
 }

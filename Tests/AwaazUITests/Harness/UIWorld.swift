@@ -78,6 +78,7 @@ final class UIWorld {
             let world = try UIWorld(
                 seeded: seeded, settings: settings, englishDownload: englishDownload)
             defer { world.close() }
+            await world.appState.transcripts.reloadTask?.value
             return try await body(world)
         }
     }

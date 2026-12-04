@@ -28,6 +28,7 @@ import Testing
             }
             let model = MeetingsModel(center: NotificationCenter())
             model.store = store
+            await model.reloadTask?.value
             try await body(model, store, fixture)
         }
     }
@@ -64,6 +65,7 @@ import Testing
     @Test func anOpenMeetingReadsWhoSaidWhatAndWhen() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             let conversation = try #require(model.conversation)
             #expect(conversation.title == "Safari call")
             #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
@@ -87,6 +89,7 @@ import Testing
     @Test func callLinesWithNoSortedVoiceAreThem() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.unsortedMeetingID)
+            await model.reloadTask?.value
             let conversation = try #require(model.conversation)
             #expect(conversation.people.map(\.name) == ["You", "Them"])
             #expect(conversation.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
@@ -96,6 +99,7 @@ import Testing
     @Test func anInterruptedMeetingSaysSoAndKeepsItsLines() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.interruptedMeetingID)
+            await model.reloadTask?.value
             let conversation = try #require(model.conversation)
             #expect(conversation.transcript.meeting.state == .interrupted)
             #expect(conversation.turns.count == 3)
@@ -115,6 +119,7 @@ import Testing
     @Test func searchFindsTheLineAndShowsItInTheMeeting() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             model.query = "SIGNING"
             #expect(model.isSearching)
             #expect(model.found.map(\.speaker) == ["You", "Speaker 3"])
@@ -149,6 +154,7 @@ import Testing
                 text: "Jos\u{E9} will send the r\u{E9}sum\u{E9}.")
             model.reload()
             model.open(meeting.id)
+            await model.reloadTask?.value
             model.query = "jose"
             #expect(model.found.map(\.text) == ["Jos\u{E9} will send the r\u{E9}sum\u{E9}."])
             model.query = "RESUME"
@@ -159,8 +165,10 @@ import Testing
     @Test func openingAnotherMeetingClearsTheSearch() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             model.query = "signing"
             model.open(E2EFixture.unsortedMeetingID)
+            await model.reloadTask?.value
             #expect(model.query.isEmpty)
             #expect(model.found.isEmpty)
             model.close()
@@ -173,6 +181,7 @@ import Testing
     @Test func markdownReadsAsAHeadingAndOneParagraphPerTurn() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             let markdown = try #require(model.markdown)
             let paragraphs = markdown.components(separatedBy: "\n\n")
             #expect(paragraphs.first == "# Safari call")
@@ -207,16 +216,19 @@ import Testing
     @Test func aDeletedMeetingIsGoneAndUndoBringsItBack() async throws {
         try await withMeetings { model, store, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             let before = try #require(model.conversation)
             let stored = try #require(try store.storedMeeting(id: E2EFixture.namedMeetingID))
             let undo = UndoManager()
             model.deleteOpen(undo: undo)
+            await model.reloadTask?.value
             #expect(model.openID == nil)
             #expect(!model.rows.contains { $0.id == E2EFixture.namedMeetingID })
             #expect(try store.meeting(id: E2EFixture.namedMeetingID) == nil)
             #expect(undo.canUndo)
             #expect(undo.undoActionName == "Delete Meeting")
             undo.undo()
+            await model.reloadTask?.value
             #expect(model.error == nil)
             #expect(model.openID == E2EFixture.namedMeetingID)
             #expect(model.conversation == before)
@@ -253,12 +265,14 @@ import Testing
             let (meeting, two) = try Self.twoVoices(in: store)
             model.reload()
             model.open(meeting)
+            await model.reloadTask?.value
             #expect(model.canRenameOpen)
             let before = try #require(model.conversation)
             #expect(
                 before.turns.map(\.speaker) == ["Speaker 2", "You", "Speaker 1", "Speaker 2"])
 
             model.rename(.speaker(two.id), to: "  Priya ", undo: UndoManager())
+            await model.reloadTask?.value
 
             #expect(model.error == nil)
             let after = try #require(model.conversation)
@@ -275,7 +289,9 @@ import Testing
 
             let reopened = MeetingsModel(center: NotificationCenter())
             reopened.store = store
+            await reopened.reloadTask?.value
             reopened.open(meeting)
+            await reopened.reloadTask?.value
             #expect(reopened.conversation?.turns.first?.speaker == "Priya")
         }
     }
@@ -287,15 +303,18 @@ import Testing
             let original = try #require(try store.meeting(id: meeting))
             model.reload()
             model.open(meeting)
+            await model.reloadTask?.value
             let undo = UndoManager()
             undo.groupsByEvent = false
             undo.beginUndoGrouping()
             model.rename(.speaker(two.id), to: "Priya", undo: undo)
+            await model.reloadTask?.value
             undo.endUndoGrouping()
             #expect(undo.canUndo)
             #expect(undo.undoActionName == "Rename Speaker")
 
             undo.undo()
+            await model.reloadTask?.value
             #expect(model.error == nil)
             #expect(
                 model.conversation?.turns.map(\.speaker)
@@ -304,6 +323,7 @@ import Testing
 
             #expect(undo.canRedo)
             undo.redo()
+            await model.reloadTask?.value
             #expect(model.conversation?.turns.first?.speaker == "Priya")
         }
     }
@@ -312,8 +332,10 @@ import Testing
     @Test func youCanBeRenamedAndStillReadAsYou() async throws {
         try await withMeetings { model, store, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             let undo = UndoManager()
             model.rename(.you, to: "Robin", undo: undo)
+            await model.reloadTask?.value
 
             let conversation = try #require(model.conversation)
             #expect(
@@ -328,6 +350,7 @@ import Testing
             #expect(you.nameSource == .person)
 
             undo.undo()
+            await model.reloadTask?.value
             #expect(model.conversation?.turns.first?.speaker == "You")
             #expect(model.conversation?.people.map(\.name) == ["You", "Priya", "Speaker 3"])
         }
@@ -337,9 +360,12 @@ import Testing
     @Test func youAndThemWithNoSpeakerOfTheirOwnCanBeRenamed() async throws {
         try await withMeetings { model, store, _ in
             model.open(E2EFixture.unsortedMeetingID)
+            await model.reloadTask?.value
             let undo = UndoManager()
             model.rename(.you, to: "Robin", undo: undo)
+            await model.reloadTask?.value
             model.rename(.them, to: "Mum", undo: undo)
+            await model.reloadTask?.value
 
             #expect(model.error == nil)
             let conversation = try #require(model.conversation)
@@ -352,7 +378,9 @@ import Testing
                     == [.person, .person])
 
             undo.undo()
+            await model.reloadTask?.value
             undo.undo()
+            await model.reloadTask?.value
             #expect(
                 model.conversation?.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
             #expect(try store.meeting(id: E2EFixture.unsortedMeetingID)?.speakers == [])
@@ -363,9 +391,11 @@ import Testing
     @Test func aNameAnotherVoiceHasShowsBothAsThatName() async throws {
         try await withMeetings { model, _, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             let third = try #require(
                 model.conversation?.people.first { $0.name == "Speaker 3" }?.voice)
             model.rename(third, to: "Priya", undo: nil)
+            await model.reloadTask?.value
 
             let conversation = try #require(model.conversation)
             #expect(
@@ -380,12 +410,16 @@ import Testing
     @Test func aBlankOrUnchangedNameChangesNothing() async throws {
         try await withMeetings { model, store, _ in
             model.open(E2EFixture.namedMeetingID)
+            await model.reloadTask?.value
             let before = try store.meeting(id: E2EFixture.namedMeetingID)
             let undo = UndoManager()
             let priya = try #require(model.conversation?.people.first { $0.name == "Priya" }?.voice)
             model.rename(priya, to: "  \n", undo: undo)
+            await model.reloadTask?.value
             model.rename(priya, to: "Priya ", undo: undo)
+            await model.reloadTask?.value
             model.rename(.you, to: "You", undo: undo)
+            await model.reloadTask?.value
             #expect(!undo.canUndo)
             #expect(try store.meeting(id: E2EFixture.namedMeetingID) == before)
         }
@@ -397,8 +431,10 @@ import Testing
             let (meeting, two) = try Self.twoVoices(in: store)
             model.reload()
             model.open(meeting)
+            await model.reloadTask?.value
 
             model.rename(.speaker(two.id), to: " Priya\n\tSharma  \r\n", undo: UndoManager())
+            await model.reloadTask?.value
             #expect(model.conversation?.turns.first?.speaker == "Priya Sharma")
             #expect(try store.meeting(id: meeting)?.speakers.last?.name == "Priya Sharma")
 
@@ -417,9 +453,11 @@ import Testing
             let (meeting, two) = try Self.twoVoices(in: store)
             model.reload()
             model.open(meeting)
+            await model.reloadTask?.value
             let name = #"*Dev* _ops_ `lead` [team] \o/"#
 
             model.rename(.speaker(two.id), to: name, undo: UndoManager())
+            await model.reloadTask?.value
 
             let markdown = try #require(model.markdown)
             #expect(markdown.contains(#"**\*Dev\* \_ops\_ \`lead\` \[team] \\o/** (0:00)"#))
@@ -440,8 +478,10 @@ import Testing
                 to: live.id, track: .call, start: 0, end: 1, heard: "hi", text: "Hi")
             model.reload()
             model.open(live.id)
+            await model.reloadTask?.value
             #expect(!model.canRenameOpen)
             model.rename(.them, to: "Mum", undo: nil)
+            await model.reloadTask?.value
             #expect(try store.meeting(id: live.id)?.speakers == [])
             #expect(model.conversation?.turns.first?.speaker == "Them")
         }
@@ -453,10 +493,12 @@ import Testing
             try store.createMeeting(live)
             model.reload()
             model.open(live.id)
+            await model.reloadTask?.value
             #expect(!model.canDeleteOpen)
             #expect(model.delete(live.id) == nil)
             #expect(try store.meeting(id: live.id) != nil)
             model.open(E2EFixture.unsortedMeetingID)
+            await model.reloadTask?.value
             #expect(model.canDeleteOpen)
         }
     }
@@ -464,6 +506,7 @@ import Testing
     @Test func theRouteOpensAGoneMeetingAsTheList() async throws {
         try await withMeetings { model, _, _ in
             model.open(UUID())
+            await model.reloadTask?.value
             #expect(model.openID == nil)
             #expect(model.conversation == nil)
             #expect(model.hasMeetings)
@@ -492,6 +535,7 @@ import Testing
             #expect(model.rows.first?.isRecording == true)
             #expect(model.sections.first?.rows.first?.id == id)
             model.open(id)
+            await model.reloadTask?.value
             #expect(model.conversation?.turns.isEmpty == true)
             #expect(!model.canDeleteOpen)
             call.play(through: 4)

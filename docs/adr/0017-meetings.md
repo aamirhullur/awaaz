@@ -88,7 +88,7 @@ Stop ends both tracks first, so each cutter gives its last open piece, then wait
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.endAtQuit())
 
-The app has no time to hear the queue or sort the voices at quit, so the coordinator cancels the meeting's tasks, writes the lines the merger still holds and marks the meeting interrupted with its end, synchronously, and logs the seconds left unheard. Its call lines stay unsorted (ADR 0016 D18), and interrupted says so: ready would claim its speakers are settled. A meeting that was already sorting is left sorting and marked interrupted at the next launch (ADR 0007 D107).
+The app has no time to hear the queue or sort the voices at quit, so the coordinator cancels the meeting's tasks, writes the lines the merger still holds and marks the meeting interrupted with its end, synchronously, and logs the seconds left unheard. Its call lines stay unsorted (ADR 0016 D18), and interrupted says so: ready would claim its speakers are settled. Quit cancels the active sorting completion before closing its result stream. A meeting whose ready transaction had yet to commit is left sorting and marked interrupted at the next launch (ADR 0016 D16, ADR 0007 D107).
 
 ### D15. The You track skips the span a dictation key is held
 
