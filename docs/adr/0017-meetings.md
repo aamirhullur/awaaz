@@ -104,9 +104,9 @@ A piece refused as busy, or taken back by a press, goes back to the front (D3), 
 
 ### D17. Each track is cut off the main actor
 
-Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.cut(_:marks:track:anchor:into:))
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.Feed, MeetingCoordinator.cut(_:feed:track:anchor:into:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aMarkCutsTheAudioSentAfterItHoweverItsTasksAreRun, NewestFirst)
 
-Each track's buffers arrive 50 times a second, so each is cut by its own `PauseCutter` in a concurrent task, which merges the audio with the skip and keep marks so both reach the cutter in one order. Only whole pieces and progress reports reach the main actor.
+Each track's buffers arrive 50 times a second, so each is cut by its own `PauseCutter` in a concurrent task. Only whole pieces and progress reports reach the main actor. The cutter reads one stream: the coordinator yields its skip and keep marks straight into it, and only the audio passes through a forwarding task, so a mark reaches the cutter before every buffer that arrives after it is sent. Marks and audio used to reach the cutter through a forwarding task each, and the runtime may run either first. Audio that reaches the cutter before its keep is dropped under the open skip, so on 2026-12-04 the release gate's Thread Sanitizer run of the whole AwaazTests target lost the line said after Resume; reruns that logged each mark's arrival saw Resume's keep arrive 1.76 s of audio late and marks up to 7.98 s late. The test runs the cutter on an executor that runs the newest ready task first, which ran the audio ahead of the marks every time.
 
 ### D18. The soak runs a recorded call through the real pipeline, only when pointed at it
 
