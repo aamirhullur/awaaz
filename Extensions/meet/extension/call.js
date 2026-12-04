@@ -128,6 +128,7 @@ function outsideScreen(doc) {
 }
 
 // ADR 0018 D2
+// ADR 0018 D12
 /** Where the page is: away from a meeting, on a screen outside its call, in the call, or between screens. */
 function pagePhase(doc, code) {
   if (code === null) return "away";

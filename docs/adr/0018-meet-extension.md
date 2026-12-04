@@ -74,7 +74,7 @@ A call ends at the first phase (D2) that says it is over: a screen outside the c
 
 ### D12. Rejected: telling calls and the person apart by their tiles
 
-Where: none; D2, D4 and D11 replaced it
+Where: `Extensions/meet/extension/call.js` (pagePhase), where D2, D4 and D11 replaced it with the screens around a call
 
 Two review rounds on PR #109 (2026-12-04) built call boundaries and the person's identity from tiles. Round 2 ended a call on a new meeting code and opened the next once no tile from the old call was drawn as the same element with the same participant id, and took a self name inside a tile as the person's when it was on one of at least two participants. Round 3 broke each with a page sequence: the old grid drawn again under the new code as new elements with the old ids opened a call with the old roster and speakers; a new grid drawn in the same moment as the address change was recorded as the old one and never read; a copy of the self name inside Priya's tile on a first drawing of two tiles named Priya as the person; tiles that lost and regained their audio attributes on the same elements, and a left screen replaced within 250 ms, both slipped between reads. Each fix closed one sequence and left the next, because a tile's element, id and inner markers say nothing about which call it belongs to or whose it is. So the boundaries come from the screens around a call (D2, D11) and the person only from the self name on their tile itself (D4).
 

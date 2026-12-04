@@ -26,6 +26,7 @@ test("it needs Chrome 121, the first with checkVisibility's visibilityProperty, 
   assert.equal(manifest.minimum_chrome_version, "121");
 });
 
+// ADR 0018 D7
 test("the key fixes the extension id the README gives the host", () => {
   const id = extensionId(manifest.key);
   assert.equal(id, "blcliebjnpmobfcgbkaaoobiebhcjmoa");
