@@ -29,30 +29,9 @@ import Testing
                 == .attention)
     }
 
-    // ADR 0010 D22
-    @Test(arguments: [
-        (TakeCoordinator.Activity.idle, false, AppStatus.recording),
-        (.idle, true, .recording),
-        (.listening, true, .listening),
-        (.writing, false, .writing),
-        (.error("no microphone"), false, .error),
-    ])
-    func aTakeWinsOverARecordingAndARecordingOverThePause(
-        activity: TakeCoordinator.Activity, isPaused: Bool, expected: AppStatus
-    ) {
-        #expect(
-            AppStatus(
-                permissionsMissing: false, activity: activity, isPaused: isPaused,
-                isRecording: true) == expected)
-        #expect(
-            AppStatus(
-                permissionsMissing: true, activity: activity, isPaused: isPaused,
-                isRecording: true) == .attention)
-    }
-
     @Test func everyStatusHasItsOwnImageAndLabel() {
         let statuses: [AppStatus] = [
-            .idle, .listening, .writing, .paused, .recording, .attention, .error,
+            .idle, .listening, .writing, .paused, .attention, .error,
         ]
         #expect(Set(statuses.map(\.imageName)).count == statuses.count)
         #expect(Set(statuses.map(\.accessibilityLabel)).count == statuses.count)
@@ -64,12 +43,19 @@ import Testing
     }
 
     @MainActor
-    @Test(arguments: ["paused", "recording"])
-    func theImageIsATemplateAtBothScales(name: String) {
-        let image = name == "paused" ? MenuBarIcon.paused : MenuBarIcon.recording
+    @Test(arguments: [AppStatus.idle, .listening, .writing, .paused])
+    func theImageIsATemplateAtBothScales(status: AppStatus) {
+        let image = status.menuBarImage
         #expect(image.isTemplate)
         #expect(
             image.size == NSSize(width: Brand.MenuBar.iconSize, height: Brand.MenuBar.iconSize))
         #expect(Set(image.representations.map(\.pixelsWide)) == [18, 36])
+    }
+
+    @MainActor
+    @Test(arguments: [AppStatus.attention, .error])
+    func aSymbolStatusIsATemplateToo(status: AppStatus) {
+        #expect(status.menuBarImage.isTemplate)
+        #expect(status.menuBarImage.isValid)
     }
 }

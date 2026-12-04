@@ -96,7 +96,7 @@ final class HotkeyRecorderModel {
         guard let shortcut = hotkey.shortcut else { return nil }
         let own: [(KeyboardShortcuts.Name, String)] = [
             (.rawMode, "Raw mode"), (.undoLastTake, "Undo last take"),
-            (.copyLastTake, "Copy last take"),
+            (.copyLastTake, "Copy last take"), (.markMeeting, "Mark"),
         ]
         if let (_, title) = own.first(where: {
             KeyboardShortcuts.getShortcut(for: $0.0) == shortcut

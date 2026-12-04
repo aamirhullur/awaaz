@@ -1026,17 +1026,17 @@ Where: `Sources/Awaaz/Hotkey/HotkeyField.swift` (HotkeyField.field)
 
 A capsule like the shortcut recorders under it.
 
-### D171. Status icon split from the menu bar label
+### D171. DEV beside the menu bar icon in Awaaz Dev
 
-Where: `Sources/Awaaz/MenuBar/MenuBarStatusIcon.swift` (MenuBarStatusIcon)
+Where: `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.show(_:)), `Sources/Awaaz/MenuBar/MeetingStatusLabel.swift` (MeetingStatusLabel)
 
-The menu bar icon for one status, with DEV beside it in Awaaz Dev so the two icons are never confused. Apart from the label so the offscreen tests draw every status without the label's launch work.
+Awaaz Dev's item says DEV after its icon, and after the call's capsule while one records, so the two apps' items are never confused.
 
 ### D172. Menu items carry no icons
 
 Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent)
 
-The menu behind the menu bar icon: a status line, the listening toggle, recording a call (D359), the last take with Copy, Undo Last Take and Fix a Word, Takes and Settings, Quit. No item carries an icon, so every title sits in one column.
+The menu behind the menu bar icon: a status line, the listening toggle, recording a call (D359), the last take with Copy, Undo Last Take and Fix a Word, Takes and Settings, Quit. No item carries an icon, so every title sits in one column. While a call records it opens on a right-click instead (D373).
 
 ### D173. Try-it field draws taller than its frame
 
@@ -2243,3 +2243,45 @@ Each name in the people line and on every turn is a button that opens a small po
 Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.speakerName(_:), MeetingsModel.nameLimit), `Sources/Awaaz/Meetings/MeetingPeopleLine.swift` (MeetingPeopleLine, WrappingLine), `Sources/Awaaz/Meetings/SpeakerNameButton.swift` (SpeakerNameButtonStyle)
 
 A name pasted into the rename field can carry newlines and tabs, which would break a turn's one-line label and Copy as Markdown's paragraphs, so before it is saved every run of whitespace becomes one space and the ends are trimmed; the popover compares the same cleaned name, so a name that cleans to the one it has changes nothing. It is cut to 80 characters, longer than any real name and short enough that a paste of a paragraph cannot become a speaker. A name still wider than the pane truncates at its end: each item in the people line is one line, and the wrapping line offers an item wider than the row the row's width instead of its ideal width, so it truncates on a row of its own instead of running past the pane. The name's wash is sized by the same one-line name, so it covers the truncated name and no more.
+
+### D375. While a call records, the menu bar item is the call
+
+Where: `Sources/Awaaz/MenuBar/MeetingStatusLabel.swift` (MeetingStatusLabel), `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.Look, AwaazStatusItem.apply(), AwaazStatusItem.showMenu()), `Tests/AwaazUITests/FeatureTests.swift` (Features.theItemIsTheCallWhileItRecordsAndPausedShowsPlain), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive)
+
+While a meeting records, the item is a filled capsule in a neutral ink with the minutes and the Awaaz mark; paused, it is plain again with the pause glyph and the minutes dimmed. Orange stays the system's microphone dot and red is never read as recording audio. The capsule is the meeting, not a status (ADR 0010 D22): a take mid-call leaves it alone, and it shows even with Show in menu bar off, since a call being written down is always in view. A click opens the panel (D378), not the menu. The menu stays a right-click or Control-click away, and the panel's ellipsis button opens it too, so Settings and Quit are always reachable; it is attached to the item only between calls, since an attached menu takes every click. When the meeting ends the item is the plain icon again.
+
+### D376. Meeting sizes, inks and type in one place
+
+Where: `Sources/Awaaz/Brand/Brand+Meeting.swift` (Brand.Meeting)
+
+The capsule, panel and tag sizes from the v3 design. The capsule is 20 pt high, so the bar's own padding shows around it. Its ink is near black in light and near white in dark, the bar's own text colour, with the opposite ink for its text; the minutes use tabular figures so the capsule does not change width as they count.
+
+### D377. The panel and the tag drop from the item; the item changes at once
+
+Where: `Sources/Awaaz/MenuBar/MeetingWindow.swift` (MeetingWindow), `Sources/Awaaz/MenuBar/MeetingStatusLabel.swift` (MeetingStatusLabel.face), `Sources/Awaaz/Brand/Brand+Meeting.swift` (Brand.Meeting.dropRise), `Tests/AwaazUITests/MeetingLiveSnapshots.swift` (MeetingLive.pauseAndResumeChangeTheItemAtOnce)
+
+The panel and the tag are borderless panels at the pop-up menu level that never activate the app. Each moves as a whole window, so the system shadow moves with it: it fades in over 120 ms while dropping 6 pt over 240 ms on a fast-settling curve, and leaves by lifting 8 pt while it fades out over 110 ms, the way a menu goes. With Reduce Motion both only fade, over 150 ms. Pause and Resume change the item in one frame, as menu bar items change. Any fade between the two looks passes a frame where the text matches the half-faded capsule: a plain cross-fade did at 41 and 62 ms, and flipping the inks at 40 ms still left the dimmed minutes at 1.0:1 against the capsule at 61 and 82 ms (motion strips, 2026-12-03, and design review, 2026-12-04).
+
+### D378. The panel: latest lines, the dictation divider, Mark, Pause and End
+
+Where: `Sources/Awaaz/MenuBar/MeetingPanelContent.swift` (MeetingPanelContent, MeetingPanelContent.lines, LatestRows), `Sources/Awaaz/Brand/Brand+Meeting.swift` (Brand.Meeting.linesHeight, Brand.Meeting.highlight), `Sources/Awaaz/MenuBar/MeetingStatusLabel.swift` (MeetingStatusLabel.body), `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.Look, AwaazStatusItem.openPanel(), AwaazStatusItem.closePanel(then:), AwaazStatusItem.end()), `Tests/AwaazUITests/FeatureTests.swift` (Features.thePanelShowsTheLinesAndItsControlsAct), `Tests/AwaazUITests/MeetingLiveSnapshots.swift` (MeetingLive.panelStates)
+
+A click on the item while a call records opens a 324 pt panel hanging from it: the call app's icon and name, the minutes or Paused, the newest lines as Them and You (voices are told apart only after the call, ADR 0016), a "Your dictation, not kept" divider where a take was held, a flag on a marked line, and Mark with its keys, Pause or Resume, and End. Each part is a section under a hairline, so a Screens row can go between the lines and the controls without moving either. The lines keep one height, 120 pt, so the buttons never move under the pointer: they show only whole rows, the newest that fit, from the top, and the older rows wait above the top edge, so a new row moves the whole stack up as one, and the oldest fades by where it is going, gone 14 pt above the edge, as it slides out under a fade over the section's top inset; cut by the edge alone, it showed a line sliced at nine-tenths ink in dark mode (frame strip, design review, 2026-12-04). Cutting the list at the top edge left a blank band with the specks of a hidden row's descenders, and a row leaving in place sat on the rows sliding up into it for 80 ms (screen recording, design review, 2026-12-04). When a row grew or left, the panel's height followed it and Pause and End jumped 17 pt in one frame (screen recording, design review, 2026-12-04). The rows make room first, moving over 160 ms, and then the new row rises 6 pt as it fades in over 160 ms; a row that entered while the rows moved sat over the row still sliding out of its place (frame strip, 2026-12-04). With Reduce Motion the rows move at once and the new row only fades. Paused, the lines go grey and Mark is off. The panel takes the keyboard without activating the app; Escape or a click elsewhere closes it. With Full Keyboard Access on, a window that becomes key focuses its first control, which drew a focus ring on the menu button whenever the panel opened by mouse; the panel's first responder is its hosting view, which declines, so the window keeps it and Tab still moves into the buttons (probe, 2026-12-04). End lifts the panel before it stops the recording, so the item turns back only after the panel has gone; stopping first froze the panel half faded for 70 ms (screen recording, 2026-12-04). Mark and End close it first, and Pause leaves it open to show the change. While it is open the item is highlighted as it would be for a menu, with the bar's own 22 pt fill, 11% black or 18% white, drawn by the item's label: the status button's highlight draws nothing behind the app's own label (screen recording, 2026-12-04). The fill is a capsule with the same 1 pt ring all round the capsule inside it; the bar's 5 pt corners left wedges at the capsule's ends (design review, 2026-12-04).
+
+### D379. The mark tag hangs from the item for as long as the mark is held
+
+Where: `Sources/Awaaz/MenuBar/MeetingPanelContent.swift` (MeetingMarkTag), `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.showTag(_:))
+
+"Marked at 31m" with a flag, in a small tag under the item while the coordinator holds the mark (ADR 0017 D21); the item itself does not change, and the tag takes no clicks. A mark from the panel waits for the panel to lift before its tag drops, so the two are never on screen together.
+
+### D380. Panels hang under the item, or from the screen's top right
+
+Where: `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.place(_:size:), AwaazStatusItem.buttonFrame, AwaazStatusItem.openPanel()), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aCallLivesInTheMenuBarFromStartToEnd)
+
+Centred under the item, 6 pt below it, and kept 8 pt inside the screen's visible frame. On a notched Mac with many items the item can sit behind the notch, where its window is not visible; then panels hang from the screen's top right. The panel keeps one height (D378). The panel's hosting view reports only its intrinsic size, which measures the content before the first placement without letting it resize the window. With no sizing options its fitting size is zero, so the panel opened with its left edge under the item's centre and jumped back half its width when the drop settled (screen recording, 2026-12-03).
+
+### D381. Meeting panels use the popover material, masked
+
+Where: `Sources/Awaaz/MenuBar/MeetingSurface.swift` (MeetingSurface), `Sources/Awaaz/Brand/Brand+Meeting.swift` (Brand.Meeting.continuousReach, Brand.Meeting.base)
+
+The panel and the tag sit on the system popover material blended behind the window, shaped by the material view's mask image, since a material blended behind the window ignores SwiftUI clipping. The mask is a continuous rounded rectangle stretched from its centre, with caps of 1.53 times the radius, where a continuous corner ends, so the stretch never bends a curve. The pill's two hairlines (D5) edge it on any wallpaper and with Increase Contrast. The window background at 90% lies over the material, since the panel hangs over whatever window is under the bar: bare, the popover material went to #9F over a black window in light mode and #8B over a white one in dark mode, which left Them at 2.0:1 and the lines at 2.8:1 in dark mode. With the base, over black and white windows in both modes, Them holds at 4.3:1 or better, the lines at 11.5:1 or better, and the orange You at 3.0:1 or better, what it has on plain white (probe, 2026-12-04).

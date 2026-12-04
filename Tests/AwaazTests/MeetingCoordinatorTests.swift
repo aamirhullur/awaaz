@@ -1,6 +1,7 @@
 import AVFAudio
 import AwaazAudio
 import AwaazCore
+import AwaazMeetings
 import AwaazRemote
 import AwaazStore
 import AwaazTestSupport
@@ -282,6 +283,11 @@ final class FakeCall {
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
             #expect(call.heard == ["yes I hear you", "after the take"])
+            #expect(
+                call.meetings.excerpt.rows.map(\.content) == [
+                    .line(.you, call.lines.first?.text ?? ""), .dictation,
+                    .line(.you, call.lines.last?.text ?? ""),
+                ])
             let lines = call.lines
             #expect(abs((lines.first?.end ?? 0) - 4) < 0.1, "kept right up to the press")
             #expect(abs((lines.last?.start ?? 0) - 6) < 0.05, "kept again from the release")
@@ -320,8 +326,10 @@ final class FakeCall {
             call.you.pause(15)
             call.you.say(1.5, loudness: 0.2)
             call.you.pause(3.5)
+            let idle = call.rig.clock.sleeping
             try await call.start()
-            let resting = call.rig.clock.sleeping
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             call.play(through: 20)
@@ -343,8 +351,10 @@ final class FakeCall {
             call.them.say(2, loudness: 0.3)
             call.them.pause(1)
             call.you.pause(3)
+            let idle = call.rig.clock.sleeping
             try await call.start()
-            let resting = call.rig.clock.sleeping
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             await call.rig.clock.advance(by: .seconds(10))
@@ -371,8 +381,10 @@ final class FakeCall {
                 call.them.pause(1)
             }
             call.you.pause(15)
+            let idle = call.rig.clock.sleeping
             try await call.start()
-            let resting = call.rig.clock.sleeping
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             for turn in 1...5 {
@@ -396,8 +408,10 @@ final class FakeCall {
             call.them.say(2, loudness: 0.3)
             call.them.pause(1)
             call.you.pause(4)
+            let idle = call.rig.clock.sleeping
             try await call.start()
-            let resting = call.rig.clock.sleeping
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             await call.rig.clock.advance(by: .seconds(10))
@@ -422,8 +436,10 @@ final class FakeCall {
             call.them.say(2, loudness: 0.3)
             call.them.pause(1)
             call.you.pause(4)
+            let idle = call.rig.clock.sleeping
             try await call.start()
-            let resting = call.rig.clock.sleeping
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
             call.inputUse.post([])
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             await call.rig.clock.advance(by: .seconds(10))
@@ -501,6 +517,186 @@ final class FakeCall {
             #expect(call.rig.coordinator.dictating == nil)
             #expect(!call.callTrack.isRunning && !call.youTrack.isRunning)
             #expect(call.meetings.recording == nil)
+        }
+    }
+
+    // ADR 0017 D19
+    @Test func whilePausedTheEndWaitsForResume() async throws {
+        try await withCall { call in
+            call.them.pause(1)
+            for _ in 0..<4 {
+                call.them.say(2, loudness: 0.3)
+                call.them.pause(1)
+            }
+            call.you.pause(13)
+            let idle = call.rig.clock.sleeping
+            try await call.start()
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
+            call.inputUse.post([])
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            call.meetings.pause()
+            #expect(
+                await eventually { call.rig.clock.sleeping == resting },
+                "paused, Awaaz cannot hear whether the call went quiet")
+            call.play(through: 13)
+            await call.rig.clock.advance(by: .seconds(30))
+            #expect(call.isRecording, "the call talked on, unheard, while paused")
+            call.meetings.resume()
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            await call.rig.clock.advance(by: .seconds(14))
+            #expect(call.isRecording)
+            await call.rig.clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.rig.recognizer.piecesHeard == 0, "nothing said while paused is heard")
+        }
+    }
+    // ADR 0017 D19
+    @Test func pauseDropsWhatIsSaidWhilePausedAndKeepsTheMeeting() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.25)
+            call.them.pause(2.5)
+            call.you.pause(5.5)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(7)
+            try await call.start()
+            let id = try #require(call.meeting)
+            call.play(through: 4)
+            try #require(await eventually { call.lines.count == 1 })
+            call.meetings.pause()
+            #expect(call.meetings.isPaused && !call.meetings.canMark)
+            call.play(through: 9)
+            call.meetings.resume()
+            #expect(!call.meetings.isPaused)
+            call.play(through: 14)
+            try #require(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(call.heard == ["welcome to awaz", "after the take"])
+            #expect(call.rig.recognizer.piecesHeard == 2, "nothing said while paused is heard")
+            #expect(call.lines.allSatisfy { $0.end <= 4 || $0.start >= 9 })
+            #expect(call.transcript?.meeting.id == id)
+            #expect(call.callTrack.starts == 1 && call.youTrack.starts == 1)
+        }
+    }
+
+    // ADR 0017 D19
+    @Test func aLineSaidBeforePauseIsKeptWhenItsHearingEndsAfter() async throws {
+        let recognizer = Self.recognizer()
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(10)
+            recognizer.holdPieces()
+            try await call.start()
+            call.play(through: 4)
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            call.meetings.pause()
+            call.play(through: 10)
+            recognizer.releasePieces()
+            try #require(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(recognizer.piecesHeard == 1)
+        }
+    }
+
+    // ADR 0017 D19
+    @Test func aTakeWhilePausedDoesNotReopenTheYouTrack() async throws {
+        try await withCall { call in
+            call.them.pause(14)
+            call.you.pause(1)
+            call.you.say(2, loudness: 0.5)
+            call.you.pause(1)
+            call.you.say(2, loudness: 0.2)
+            call.you.pause(1.5)
+            call.you.say(2, loudness: 0.25)
+            call.you.pause(4.5)
+            try await call.start()
+            call.play(through: 0.5)
+            call.meetings.pause()
+            call.play(through: 1)
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.play(through: 3)
+            call.rig.key.release(at: 2)
+            try #require(await eventually { call.rig.storedTakes() == 1 })
+            call.play(through: 6.5)
+            call.meetings.resume()
+            call.play(through: 14)
+            try #require(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.heard == ["after the take"])
+            #expect(!call.meetings.excerpt.rows.contains { $0.content == .dictation })
+        }
+    }
+
+    // ADR 0017 D21
+    @Test func markSavesTheMomentFlagsItsLineAndShowsItsTagForAMoment() async throws {
+        try await withCall { call in
+            let clock = call.rig.clock
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3.5)
+            call.you.pause(6)
+            let resting = clock.sleeping
+            await call.meetings.mark()
+            try await call.start()
+            let id = try #require(call.meeting)
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            call.play(through: 4)
+            try #require(await eventually { call.lines.count == 1 })
+            await call.meetings.mark()
+            let marks = try call.rig.store.bookmarks(of: id)
+            #expect(marks.count == 1)
+            #expect(abs((marks.first ?? 0) - 4) < 0.01)
+            #expect(call.meetings.markedMinute == 0)
+            let line = try #require(call.meetings.excerpt.rows.first)
+            #expect(call.meetings.excerpt.flagged == [line.id])
+            try #require(await eventually { clock.sleeping == resting + 2 })
+            await clock.advance(by: .milliseconds(1499))
+            #expect(call.meetings.markedMinute == 0)
+            await clock.advance(by: .milliseconds(1))
+            #expect(await eventually { call.meetings.markedMinute == nil })
+            call.meetings.pause()
+            await call.meetings.mark()
+            #expect(try call.rig.store.bookmarks(of: id).count == 1, "no mark while paused")
+            #expect(call.meetings.markedMinute == nil)
+            await call.meetings.stop()
+            #expect(try call.rig.store.bookmarks(of: id).count == 1)
+            #expect(clock.sleeping == resting)
+        }
+    }
+
+    // ADR 0017 D20
+    @Test func theMinuteCountsOnlyWhileAMeetingRecords() async throws {
+        try await withCall { call in
+            let clock = call.rig.clock
+            let resting = clock.sleeping
+            try await call.start()
+            #expect(call.meetings.minute == 0)
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            await clock.advance(by: .seconds(59))
+            #expect(call.meetings.minute == 0)
+            await clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.minute == 1 })
+            call.meetings.pause()
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            await clock.advance(by: .seconds(60))
+            #expect(await eventually { call.meetings.minute == 2 }, "paused, the call goes on")
+            call.meetings.resume()
+            await call.meetings.stop()
+            #expect(clock.sleeping == resting)
+            let woken = clock.woken
+            await clock.advance(by: .seconds(600))
+            #expect(clock.woken == woken, "nothing wakes between calls")
         }
     }
 

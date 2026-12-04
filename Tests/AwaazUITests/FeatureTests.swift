@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazMeetings
 import AwaazStore
 import AwaazTestSupport
 import Foundation
@@ -515,13 +516,9 @@ extension OffscreenUI {
         @Test func theMenuBarIconShowsThePause() async throws {
             try await UIWorld.run { world in
                 world.appState.isPaused = true
-                let paused = try MenuBarLabel(appState: world.appState).inspect()
-                    .find(MenuBarStatusIcon.self).actualView()
-                #expect(paused.status == .paused)
+                #expect(AwaazStatusItem.Look(world.appState).status == .paused)
                 world.appState.isPaused = false
-                let resumed = try MenuBarLabel(appState: world.appState).inspect()
-                    .find(MenuBarStatusIcon.self).actualView()
-                #expect(resumed.status == .idle)
+                #expect(AwaazStatusItem.Look(world.appState).status == .idle)
             }
         }
 
@@ -758,7 +755,10 @@ extension OffscreenUI {
                 appState.menuOpened()
                 try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
                     .tap()
-                #expect(await eventually { appState.status == .recording })
+                #expect(
+                    await eventually {
+                        AwaazStatusItem.Look(appState).meeting == .recording(minute: 0)
+                    })
                 #expect(world.callTrack.isRunning && world.youTrack.isRunning)
                 await AppClock.freeze(at: UIWorld.now.addingTimeInterval(65)) {
                     appState.menuOpened()
@@ -777,11 +777,78 @@ extension OffscreenUI {
                 #expect(try pill.button().isDisabled())
                 try menu.find(button: "Stop Recording").tap()
                 #expect(await eventually { appState.meetings.phase == .idle })
-                #expect(appState.status == .idle)
+                #expect(AwaazStatusItem.Look(appState).meeting == nil)
+                #expect(AwaazStatusItem.Look(appState).status == .idle)
                 #expect(!world.callTrack.isRunning && !world.youTrack.isRunning)
                 #expect(try world.store.meetings(limit: 5).first?.meeting.state == .ready)
                 #expect(appState.history.hasStoredHistory)
             }
+        }
+
+        // ADR 0011 D375
+        @Test func theItemIsTheCallWhileItRecordsAndPausedShowsPlain() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                let appState = world.appState
+                await appState.meetings.open(world.store)
+                appState.presence.showsInMenuBar = false
+                #expect(!AwaazStatusItem.Look(appState).isVisible)
+                await appState.record(UIWorld.callApp)
+                var look = AwaazStatusItem.Look(appState)
+                #expect(look.meeting == .recording(minute: 0) && look.isVisible)
+                appState.isPaused = true
+                #expect(AwaazStatusItem.Look(appState).meeting == .recording(minute: 0))
+                appState.meetings.pause()
+                look = AwaazStatusItem.Look(appState)
+                #expect(look.meeting == .paused(minute: 0))
+                #expect(look.meeting?.accessibilityLabel == "awaaz, call paused, 0 minutes")
+                appState.meetings.resume()
+                await appState.stopRecording()
+                look = AwaazStatusItem.Look(appState)
+                #expect(look.meeting == nil && !look.isVisible && look.status == .paused)
+            }
+        }
+
+        // ADR 0011 D378
+        @Test func thePanelShowsTheLinesAndItsControlsAct() async throws {
+            var marked = 0
+            var paused = 0
+            var ended = 0
+            var menus = 0
+            var excerpt = MeetingExcerpt()
+            excerpt.add([
+                HeardLine(
+                    track: .call, start: 2, end: 4, words: [],
+                    text: "Offline mode ships for every plan on Monday.", level: 0.3),
+                HeardLine(
+                    track: .you, start: 6, end: 8, words: [], text: "Then the email leads with it.",
+                    level: 0.3),
+            ])
+            excerpt.add(dictationAt: 9)
+            excerpt.mark(at: 8)
+            let actions = MeetingPanelContent.Actions(
+                mark: { marked += 1 }, pause: { paused += 1 }, end: { ended += 1 },
+                menu: { menus += 1 })
+            let recording = try MeetingPanelContent(
+                appName: "Parley", appIcon: nil, minute: 42, isPaused: false, excerpt: excerpt,
+                actions: actions
+            ).inspect()
+            #expect(throws: Never.self) { try recording.find(text: "Parley call") }
+            #expect(throws: Never.self) { try recording.find(text: "42m") }
+            #expect(throws: Never.self) { try recording.find(text: "Your dictation, not kept") }
+            #expect(throws: Never.self) { try recording.find(text: "Then the email leads with it.") }
+            try recording.find(button: "Mark").tap()
+            try recording.find(button: "Pause").tap()
+            try recording.find(button: "End").tap()
+            try recording.find(viewWithAccessibilityLabel: "Awaaz Menu").button().tap()
+            #expect([marked, paused, ended, menus] == [Int](repeating: 1, count: 4))
+            let pausedPanel = try MeetingPanelContent(
+                appName: "Parley", appIcon: nil, minute: 42, isPaused: true, excerpt: excerpt,
+                actions: actions
+            ).inspect()
+            #expect(throws: Never.self) { try pausedPanel.find(text: "Paused") }
+            #expect(try pausedPanel.find(button: "Mark").isDisabled())
+            try pausedPanel.find(button: "Resume").tap()
+            #expect(paused == 2)
         }
 
         // ADR 0011 D358
@@ -795,7 +862,7 @@ extension OffscreenUI {
                 appState.history.reload()
                 await appState.meetings.open(world.store)
                 await appState.record(UIWorld.callApp)
-                #expect(appState.status == .recording)
+                #expect(AwaazStatusItem.Look(appState).meeting == .recording(minute: 0))
                 var page = try world.environment(PrivacyPage()).inspect()
                 #expect(
                     try page.find(viewWithAccessibilityIdentifier: "privacy.deleteAll").button()

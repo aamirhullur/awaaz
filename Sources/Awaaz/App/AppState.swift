@@ -112,7 +112,7 @@ final class AppState {
     var status: AppStatus {
         AppStatus(
             permissionsMissing: permissionsMissing, activity: coordinator.activity,
-            isPaused: isPaused, isRecording: meetings.recording != nil)
+            isPaused: isPaused)
     }
 
     var errorMessage: String? {
@@ -161,10 +161,22 @@ final class AppState {
         if let root = E2EMode.root {
             parts.e2e(root: root, heard: E2EMode.heard())
         }
+        var meetingParts = MeetingCoordinator.Parts()
+        // ADR 0013 D327
+        if MeetingFixture.enabled {
+            parts.pieces = MeetingFixture.Speech()
+            meetingParts.inputUse = MeetingFixture.Input()
+            meetingParts.callTrack = { _ in MeetingFixture.Audio(loudness: 0.3) }
+            meetingParts.youTrack = { _ in MeetingFixture.Audio(loudness: 0.2) }
+            meetingParts.route = { .headphones }
+            appsUsingMicrophone = {
+                [CallApp(bundleID: MeetingFixture.bundleID, name: MeetingFixture.appName)]
+            }
+        }
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
-        meetings = MeetingCoordinator(takes: coordinator, settings: settings)
+        meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         coordinator.pastes = pastesTakes
         wirePruner()
         apply(settings)

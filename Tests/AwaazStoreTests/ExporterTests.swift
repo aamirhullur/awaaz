@@ -225,6 +225,7 @@ import Testing
             let marks = [SpeakingMark(name: "Priya", start: 4, end: 9.25)]
             try store.addMeetingNames(names, to: older.id)
             try store.addSpeakingMarks(marks, to: older.id)
+            try store.addBookmark(at: 7.25, to: older.id)
 
             let exporter = Exporter(store: store)
             let takesOnly = try exporter.export(
@@ -249,7 +250,7 @@ import Testing
                             MeetingLineRecord(
                                 id: line, track: .you, speakerID: you.id, start: 1.5,
                                 end: 1.875, heard: "hello", text: "Hello.", words: words)
-                        ], names: names, marks: marks),
+                        ], names: names, marks: marks, bookmarks: [7.25]),
                 ])
             let text = String(decoding: json, as: UTF8.self)
             #expect(text.contains("\"startedAt\" : \"2025-"))

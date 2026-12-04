@@ -130,6 +130,7 @@ extension Brand {
 
     enum MenuBar {
         static let iconSize: CGFloat = 18
+        static let symbolSize: CGFloat = 14
         // ADR 0011 D23
         nonisolated static let takeLineWidth: CGFloat = 210
     }

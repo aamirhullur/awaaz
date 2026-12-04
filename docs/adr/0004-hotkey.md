@@ -515,3 +515,9 @@ Control Option C by default; Control Option Shift C in Awaaz Dev, so one press n
 Where: `Sources/AwaazHotkey/KeyboardShortcuts.Name+Awaaz.swift` (KeyboardShortcuts.Name.undoLastTake)
 
 Control Option Z by default; Control Option Shift Z in Awaaz Dev, so one press never undoes in both apps.
+
+### D86. Control Option M marks a call, only while one records
+
+Where: `Sources/AwaazHotkey/KeyboardShortcuts.Name+Awaaz.swift` (KeyboardShortcuts.Name.markMeeting), `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.allowMark(_:)), `Sources/Awaaz/MenuBar/MeetingPanelContent.swift` (MarkKeys)
+
+Control Option M by default; Control Option Shift M in Awaaz Dev (D85). The shortcut is registered only while a meeting records and is not paused, and released otherwise, so between calls the keys belong to every other app and nothing listens for them. The panel's Mark button shows the keys as set, and the shortcut recorders refuse them.

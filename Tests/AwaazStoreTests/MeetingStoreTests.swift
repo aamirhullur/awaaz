@@ -29,7 +29,8 @@ import Testing
     }
 
     private static let meetingTables = [
-        "meeting_lines", "meeting_marks", "meeting_names", "meeting_speakers", "meetings",
+        "meeting_bookmarks", "meeting_lines", "meeting_marks", "meeting_names", "meeting_speakers",
+        "meetings",
     ]
 
     @Test func migratesAVersionElevenStoreAndKeepsEveryTake() throws {
@@ -70,6 +71,53 @@ import Testing
             let meeting = Self.meeting()
             try store.createMeeting(meeting)
             #expect(try store.meeting(id: meeting.id)?.meeting == meeting)
+        }
+    }
+
+    @Test func bookmarksMigratePreserveSpeakingMarksAndFollowMeetingDeletion() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let old = Self.meeting(state: .ready)
+            do {
+                let queue = try DatabaseQueue(
+                    path: directory.appending(path: TakeStore.databaseName).path(
+                        percentEncoded: false),
+                    configuration: TakeStore.configuration(key: key))
+                try Migrations.migrator.migrate(queue, upTo: "v12")
+                try queue.write { db in
+                    try MeetingRow(old).insert(db)
+                    try db.execute(
+                        sql: "INSERT INTO meeting_marks VALUES (?, ?, ?, ?)",
+                        arguments: [old.id.uuidString, "Priya", 2.0, 4.0])
+                    #expect(try !db.tableExists("meeting_bookmarks"))
+                }
+            }
+            let custody = InMemoryKeyCustody(key: key)
+            do {
+                let store = try TakeStore(directory: directory, custody: custody)
+                #expect(try store.bookmarks(of: old.id).isEmpty)
+                #expect(
+                    try store.speakingMarks(of: old.id) == [
+                        SpeakingMark(name: "Priya", start: 2, end: 4)
+                    ])
+                try store.addBookmark(at: 62, to: old.id)
+                try store.addBookmark(at: 12.5, to: old.id)
+            }
+            let reopened = try TakeStore(directory: directory, custody: custody)
+            #expect(try reopened.bookmarks(of: old.id) == [12.5, 62])
+            #expect(try reopened.exportedMeetings().first?.bookmarks == [12.5, 62])
+            let single = Self.meeting(state: .ready)
+            let all = Self.meeting(startedAt: Self.day.addingTimeInterval(100), state: .ready)
+            for meeting in [single, all] {
+                try reopened.createMeeting(meeting)
+                try reopened.addBookmark(at: 0, to: meeting.id)
+            }
+            try reopened.deleteMeeting(id: single.id)
+            #expect(try reopened.bookmarks(of: single.id).isEmpty)
+            #expect(try reopened.deleteMeetings(startedBefore: Self.day.addingTimeInterval(1)) == 1)
+            #expect(try reopened.bookmarks(of: old.id).isEmpty)
+            #expect(try reopened.deleteAllMeetings() == 1)
+            #expect(try count("meeting_bookmarks", in: reopened) == 0)
         }
     }
 
@@ -668,6 +716,7 @@ import Testing
                     [MeetingName(name: "Priya", source: .meet)], to: meeting.id)
                 try store.addSpeakingMarks(
                     [SpeakingMark(name: "Priya", start: 0, end: 1)], to: meeting.id)
+                try store.addBookmark(at: 0.5, to: meeting.id)
                 if index == 0 {
                     try store.deleteMeeting(id: meeting.id)
                 } else {
@@ -716,15 +765,19 @@ import Testing
             try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
             try store.addSpeakingMarks(
                 [SpeakingMark(name: "Priya", start: 3, end: 5)], to: meeting.id)
+            try store.addBookmark(at: 4, to: meeting.id)
+            try store.addBookmark(at: 1.5, to: meeting.id)
             try store.endMeeting(id: meeting.id, at: Self.day.addingTimeInterval(60), state: .ready)
 
             let stored = try #require(try store.storedMeeting(id: meeting.id))
             #expect(stored.lines.map(\.id) == [first, second])
+            #expect(stored.bookmarks == [1.5, 4])
             #expect(stored.lines.last?.edited == true)
             try store.deleteMeeting(id: meeting.id)
             #expect(try store.storedMeeting(id: meeting.id) == nil)
             try store.restore(stored)
             #expect(try store.storedMeeting(id: meeting.id) == stored)
+            #expect(try store.bookmarks(of: meeting.id) == [1.5, 4])
             #expect(try store.meeting(id: meeting.id)?.lines.map(\.id) == [first, second])
             let next = try store.appendLine(
                 to: meeting.id, track: .you, start: 6, end: 7, heard: "bye", text: "Bye.")
@@ -751,6 +804,7 @@ import Testing
                     [MeetingName(name: "Priya", source: .meet)], to: meeting.id)
                 try store.addSpeakingMarks(
                     [SpeakingMark(name: "Priya", start: 0, end: 1)], to: meeting.id)
+                try store.addBookmark(at: 0.5, to: meeting.id)
             }
             #expect(try store.deleteAllMeetings() == 3)
             for table in Self.meetingTables {
@@ -772,6 +826,7 @@ import Testing
                 try store.createMeeting(meeting, speakers: [MeetingSpeakerRecord(label: 1)])
                 try store.appendLine(
                     to: meeting.id, track: .call, start: 0, end: 1, heard: "a", text: "A")
+                try store.addBookmark(at: 0.5, to: meeting.id)
             }
             #expect(try store.deleteMeetings(startedBefore: cutoff) == 2)
             #expect(
@@ -779,6 +834,7 @@ import Testing
                     == [old[2].id, old[3].id, recent.id])
             #expect(try count("meeting_lines", in: store) == 3)
             #expect(try count("meeting_speakers", in: store) == 3)
+            #expect(try count("meeting_bookmarks", in: store) == 3)
             #expect(try store.deleteMeetings(startedBefore: cutoff) == 0)
         }
     }

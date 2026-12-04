@@ -208,6 +208,16 @@ enum Migrations {
             }
             try db.create(indexOn: "meeting_marks", columns: ["meetingID", "startSeconds"])
         }
+        // ADR 0007 D112
+        migrator.registerMigration("v13") { db in
+            try db.create(table: "meeting_bookmarks") { table in
+                table.autoIncrementedPrimaryKey("id")
+                table.column("meetingID", .text).notNull()
+                    .references("meetings", onDelete: .cascade)
+                table.column("offsetSeconds", .double).notNull()
+            }
+            try db.create(indexOn: "meeting_bookmarks", columns: ["meetingID", "offsetSeconds"])
+        }
         return migrator
     }
 }

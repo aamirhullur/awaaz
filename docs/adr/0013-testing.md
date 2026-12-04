@@ -86,7 +86,7 @@ Whether this state only renders views for the offscreen UI tests: no store of th
 
 ### D14. E2E run takes no global shortcuts
 
-Where: `Sources/Awaaz/App/AppState.swift` (AppState.init)
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.init), `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.init)
 
 An E2E run's hotkey hears only its harness; it never takes the global shortcuts, and asks for no grant.
 
@@ -1949,3 +1949,9 @@ Three meetings seeded into every E2E and UI world store through `TakeStore.resto
 Where: `Tests/AwaazE2ETests/VisualTests.swift` (Visual page screenshots)
 
 The Data fact names the throwaway store, which lives under the checkout, so its height is the checkout's, not the app's: the main checkout's path just fits on one line, and a worktree's wraps to two and moves every row below it (9% of pixels changed on 2026-12-03). A mask cannot hide a wrap. The page is captured and its layout checked; its look is compared offscreen (`privacy.privacy-*` snapshots) and its path by `Privacy.factsArePresentAndPointAtTheThrowawayStore`.
+
+### D327. An E2E launch can record a stand-in call
+
+Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture), `Sources/Awaaz/App/AppState.swift` (AppState.init), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive)
+
+With `--e2e-meeting`, an E2E launch sees Parley using the microphone and records it from two stand-in tracks that each say a line every 3 s, the call louder than you, stamped in host time like real capture and handed over after they are said. The stand-in recognizer hears loud pieces as their lines and quiet ones as yours, from two scripts in turn, so a test tells a new line from an old one. The lines go on for as long as the meeting records, so a pause has something to drop and a resume something to show.

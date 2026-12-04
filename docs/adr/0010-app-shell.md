@@ -78,11 +78,11 @@ Where: `Sources/Awaaz/App/AppState.swift` (AppState.windowRequest)
 
 A window the shell should open, by `WindowID`; set by windows that cannot open a scene.
 
-### D13. Menu bar label hands over window opener
+### D13. The app scene hands over the window opener
 
 Where: `Sources/Awaaz/App/AppState.swift` (AppState.openMainWindow)
 
-Opens the one window and brings it to the front; the menu bar label, the one view alive from launch, hands this over as soon as it has a scene environment to open with.
+Opens the one window and brings it to the front; the app scene hands this over at launch, as soon as it has a scene environment to open with (D57).
 
 ### D14. Menu bar status priority order
 
@@ -136,13 +136,13 @@ Where: `Sources/Awaaz/App/AppState.swift` (AppState.previewDemoAtLaunch)
 
 Where: `Sources/Awaaz/App/AppStatus.swift` (AppStatus.init)
 
-Missing permissions first, then a take in flight or its error, then a meeting recording, then Pause Listening: a take already listening or writing when the pause comes in still shows as one, a take mid-call shows as the take and the recording icon comes back when it ends, and a recording shows even while listening is paused, since pausing stops only the hotkey.
+Missing permissions first, then a take in flight or its error, then Pause Listening: a take already listening or writing when the pause comes in still shows as one. A meeting is not a status: while one records the item is the call's capsule whatever the status says (ADR 0011 D375), even while listening is paused, since pausing stops only the hotkey.
 
 ### D23. Headless launch skips scenes, app survives close
 
 Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazMain)
 
-The entry point. A headless launch (replay, transcribe, export) never reaches SwiftUI's scenes: they would put an icon in the menu bar beside the real app's own. The `isInserted` form of MenuBarExtra once made SwiftUI quit the app the moment its last window went away (seen 2026-09-24, before the app delegate refused to quit on last window closed); with the delegate it now drives Show in menu bar, and closing the window or hiding the pill with the icon out leaves the app running (checked in Awaaz Dev 2026-10-06).
+The entry point. A headless launch (replay, transcribe, export) never reaches SwiftUI's scenes: they would put an icon in the menu bar beside the real app's own. The app delegate refuses to quit when the last window closes, so closing the window or hiding the pill with the menu bar item hidden leaves the app running (the `isInserted` form of MenuBarExtra once quit it, seen 2026-09-24).
 
 ### D24. Headless launches run jobs on the bare run loop
 
@@ -150,11 +150,11 @@ Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.runHeadless)
 
 Runs the job AppState starts in its init on AppKit's run loop, with no scene, window or menu bar item; the job exits the process when it is done.
 
-### D25. Menu bar position kept by AppKit's name
+### D25. The menu bar item is an NSStatusItem under AppKit's own name
 
-Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.body MenuBarExtra)
+Where: `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem)
 
-The icon's place in the menu bar: MenuBarExtra has no autosave name to set (none in the macOS 27 SDK) and hands out no NSStatusItem, so AppKit's own chosen name keeps the place a Cmd-drag gives it. The one item is made first every launch, so that name holds; the preferred position default is AppKit's to write, never ours.
+The item is an NSStatusItem the app makes at launch, not a MenuBarExtra, because while a call records it is a capsule that opens a panel (ADR 0011 D375), which a MenuBarExtra cannot be or do. It keeps AppKit's own name, as the MenuBarExtra it replaced did: the one item is made first every launch, so the place a Cmd-drag gave it, stored under that name, holds across the change. Its autosave name and the preferred position default are AppKit's to write, never ours. Show in menu bar sets its visibility rather than removing it.
 
 ### D26. Settings is a page, not a scene
 
@@ -328,7 +328,7 @@ Where: `Sources/Awaaz/MenuBar/LastTakeSummary.swift` (LastTakeSummary.init)
 
 Where: `Sources/Awaaz/MenuBar/MenuBarIcon.swift` (MenuBarIcon)
 
-The template images the menu bar shows for idle, listening, writing, paused and recording a call, from the resource bundle. Recording is the idle wave with a filled dot where the bar stands, drawn from the idle images so it keeps their stroke. Loaded once; macOS tints them for the light, dark and tinted menu bar appearances.
+The template images the menu bar shows for idle, listening, writing and paused, from the resource bundle; attention and error are SF Symbols at the same size. The idle and paused images are also the Awaaz mark in the call's capsule (ADR 0011 D375). Loaded once; macOS tints them for the light, dark and tinted menu bar appearances.
 
 ### D55. Icon built from 1x and 2x PNGs
 
@@ -336,17 +336,17 @@ Where: `Sources/Awaaz/MenuBar/MenuBarIcon.swift` (MenuBarIcon.template)
 
 Builds one image from the 1x and 2x PNGs so the menu bar picks the right scale.
 
-### D56. Menu bar label opens the window
+### D56. The window scene opens windows asked for from code
 
-Where: `Sources/Awaaz/MenuBar/MenuBarLabel.swift` (MenuBarLabel)
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.body onChange)
 
-The menu bar icon for the app's state. It is the one view alive from launch, so it also opens the window when `--open takes` asked for it, and whenever something that cannot open a scene itself, the first launch window's Open Takes, asks through `AppState.windowRequest`.
+The window scene watches `AppState.windowRequest` from launch, so something that cannot open a scene itself, such as the first launch window's Open Takes, asks through it. The first call, at launch, also makes the menu bar item (D57).
 
-### D57. Menu bar label hands out window opening
+### D57. Launch makes the item and hands out window opening
 
-Where: `Sources/Awaaz/MenuBar/MenuBarLabel.swift` (MenuBarLabel task)
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.launch())
 
-The one view alive from launch hands the app a way to open the window from code that has no scene environment, such as the first launch window.
+Once, at launch: makes the menu bar item, hands the app a way to open the window from code that has no scene environment, such as the first launch window, and opens the window when `--open takes` asked for it (D20).
 
 ### D58. Preview lab only in Awaaz Dev
 
@@ -617,3 +617,9 @@ The app never opens a path for a caller. If it did, a program could get a transc
 Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened(), AppState.callAppsNow()), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (CallApp)
 
 The menu offers to record an app that is using a microphone, so it needs to know which apps are. Nothing runs between calls (ADR 0017 D9), so instead of watching, the app reads the HAL's process list once each time a menu begins tracking, with the time the menu shows a recording's length from, and names each app by its running application. While a meeting records nothing is read. Until call detection exists, any app using a microphone other than Awaaz is offered.
+
+### D103. The window does not open by itself at launch
+
+Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.body defaultLaunchBehavior)
+
+With no MenuBarExtra the window scene is the app's first scene, which SwiftUI would open at every launch. Awaaz starts in the menu bar, so the scene's launch behavior is suppressed and the window opens only when asked (D57).
