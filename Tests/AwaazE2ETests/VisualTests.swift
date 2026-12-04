@@ -38,7 +38,7 @@ enum VisualChecks {
     }
 
     static let sidebarLabels: [(id: String, text: String)] = [
-        ("sidebar.today", "Today"), ("sidebar.takes", "Takes"),
+        ("sidebar.today", "Today, 1 take did not land"), ("sidebar.takes", "Takes"),
         ("sidebar.dictionary", "Dictionary"), ("sidebar.apps", "Apps"),
         ("sidebar.privacy", "Privacy"), ("sidebar.settings", "Settings"),
     ]
@@ -106,7 +106,9 @@ extension E2E {
                 for page in Page.allCases {
                     try await app.show(page)
                     try await VisualChecks.check(page, in: app, screen: page.rawValue)
-                    try await app.screenshot("page-\(page.rawValue)", window: app.mainWindow())
+                    try await app.screenshot(
+                        "page-\(page.rawValue)", window: app.mainWindow(),
+                        redacting: page == .privacy ? E2E.Privacy.storePath : nil)
                 }
                 try await app.show(.takes)
                 try await E2E.Takes.select(app, holding: E2EFixture.missedTodayText)

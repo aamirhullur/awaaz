@@ -7,18 +7,17 @@ extension TakeCoordinator.Parts {
     // ADR 0013 D58
     mutating func e2e(root: URL, heard: String, carries: Bool = E2EMode.carries) {
         let outside = E2EOutside()
+        let log = LandingLog(file: E2EMode.landingLog(in: root))
         // ADR 0013 D59
-        let log =
-            carries
-            ? LandingLog(file: E2EMode.landingLog(in: root), clipboard: PrivateClipboard())
-            : LandingLog(file: E2EMode.landingLog(in: root))
+        let clipboard: any PasteboardWriting =
+            carries ? PrivateClipboard() : GeneralPasteboardWriter()
         hotkey = { PostedHotkey(hotkey: $0, listens: true) }
         capture = ToneCapture()
         recognizer = FixedRecognizer(words: heard)
         focus = outside
         accessibility = outside
         pasteboard = outside
-        paster = { Paster(events: log, pasteboard: log, writes: $0) }
+        paster = { Paster(events: log, pasteboard: log, writes: $0, copyPasteboard: clipboard) }
         undoer = { Undoer(field: outside, events: log, writes: $0) }
         fieldEditor = outside
         watcher = { _ in outside }

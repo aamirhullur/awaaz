@@ -7,6 +7,7 @@ import os
 public struct Paster: Sendable {
     private let events: any KeyEventPosting
     private let pasteboard: any PasteboardWriting
+    private let copyPasteboard: any PasteboardWriting
     private let restoreDelay: Duration
     private let clock: any Clock<Duration>
     private let writes: (any OwnWriteObserving)?
@@ -21,10 +22,11 @@ public struct Paster: Sendable {
     public init(
         events: some KeyEventPosting, pasteboard: some PasteboardWriting,
         restoreDelay: Duration = .milliseconds(250), clock: any Clock<Duration> = ContinuousClock(),
-        writes: (any OwnWriteObserving)? = nil
+        writes: (any OwnWriteObserving)? = nil, copyPasteboard: (any PasteboardWriting)? = nil
     ) {
         self.events = events
         self.pasteboard = pasteboard
+        self.copyPasteboard = copyPasteboard ?? pasteboard
         self.restoreDelay = restoreDelay
         self.clock = clock
         self.writes = writes
@@ -36,7 +38,7 @@ public struct Paster: Sendable {
         let interval = Log.takes.beginInterval("insert")
         defer { Log.takes.endInterval("insert", interval) }
         let previous = pasteboard.contents().restorable
-        let written = try write(.text(text), restoringOnFailure: previous)
+        let written = try write(.text(text), to: pasteboard, restoringOnFailure: previous)
         writes?.awaazWillWrite(pid: context.focus?.pid)
         try events.post(.commandV)
         let insertedAt = Date.now
@@ -54,25 +56,26 @@ public struct Paster: Sendable {
     // ADR 0005 D245
     /// Leaves the text on the pasteboard for the person to paste themselves.
     public func copy(_ text: String) throws {
-        let previous = pasteboard.contents().restorable
-        try write(.copiedTake(text), restoringOnFailure: previous)
+        let previous = copyPasteboard.contents().restorable
+        try write(.copiedTake(text), to: copyPasteboard, restoringOnFailure: previous)
         Log.insert.info("copied \(text.count) characters to the pasteboard")
     }
 
     // ADR 0005 D244
     /// Puts the text on the pasteboard as an ordinary copy, which clipboard managers keep.
     public func copyAsText(_ text: String) throws {
-        let previous = pasteboard.contents().restorable
+        let previous = copyPasteboard.contents().restorable
         try write(
             PasteboardContents(items: [[PasteboardContents.stringType: Data(text.utf8)]]),
-            restoringOnFailure: previous)
+            to: copyPasteboard, restoringOnFailure: previous)
         Log.insert.info("copied \(text.count) characters to the pasteboard as text")
     }
 
     // ADR 0005 D143
     @discardableResult
     private func write(
-        _ contents: PasteboardContents, restoringOnFailure previous: PasteboardContents
+        _ contents: PasteboardContents, to pasteboard: any PasteboardWriting,
+        restoringOnFailure previous: PasteboardContents
     ) throws -> Int {
         do {
             return try pasteboard.write(contents)

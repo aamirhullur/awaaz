@@ -30,21 +30,11 @@ import Testing
         #expect(tracker.row(rows[0].id, isVisible: false, in: rows) == nil)
     }
 
-    @Test func theJumpsOwnScrollKeepsTheHeadersDay() {
-        var tracker = DayTracker()
-        tracker.headerScrolled()
-        _ = tracker.row(rows[1].id, isVisible: true, in: rows)
-        #expect(tracker.listScrolled(in: rows) == nil)
-        tracker.jumpSettled()
-        #expect(tracker.row(rows[0].id, isVisible: true, in: rows) == nil)
-    }
-
-    @Test func aScrollAfterTheJumpSettlesTakesTheLeadBack() {
+    @Test func aPersonScrollingTakesTheLeadBack() {
         var tracker = DayTracker()
         tracker.headerScrolled()
         _ = tracker.row(rows[1].id, isVisible: true, in: rows)
         _ = tracker.row(rows[2].id, isVisible: true, in: rows)
-        tracker.jumpSettled()
         #expect(tracker.listScrolled(in: rows) == rows[1])
         #expect(tracker.row(rows[0].id, isVisible: true, in: rows) == rows[0])
     }
@@ -53,14 +43,12 @@ import Testing
         var tracker = DayTracker()
         _ = tracker.row(rows[1].id, isVisible: true, in: rows)
         #expect(tracker.listScrolled(in: rows) == nil)
-        tracker.jumpSettled()
         #expect(tracker.row(rows[2].id, isVisible: true, in: rows) == rows[1])
     }
 
     @Test func aScrollWithNoRowInViewLeadsNowhere() {
         var tracker = DayTracker()
         tracker.headerScrolled()
-        tracker.jumpSettled()
         #expect(tracker.listScrolled(in: rows) == nil)
     }
 }

@@ -16,7 +16,7 @@ import Testing
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Window/ListScrollWatch.swift": (
-            1, "a clip view's bounds observer, which AppKit posts on the main thread"
+            1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (

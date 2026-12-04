@@ -996,11 +996,11 @@ Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.export)
 
 Exports the take the context menu opened on, or the whole selection when it is part of it. Export left the toolbar on 2026-09-24: a per take export beside Copy and Replay read as a share button; everything at once is on the Privacy page.
 
-### D166. Only a scroll after the header's jump lets the list lead the day
+### D166. Person-driven scrolling lets the list lead the day
 
 Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.Scrolling), `Sources/Awaaz/History/DayTracker.swift` (DayTracker), `Sources/Awaaz/Window/ListScrollWatch.swift` (ListScrollWatch), `Sources/Awaaz/Window/NextWake.swift` (NextWake)
 
-After the header scrolls the list to a day or a take, the rows it brings into view do not move the shown day; the list leads again at the next scroll that is not the jump's own. A centred take can sit under a newer day's rows, so the rows on screen are not the header's day. Any move of the list's clip view counts, so a wheel, a trackpad, the scroller, Home and End, Page Up and Page Down, and a selection the arrow keys move off screen all lead. A move the clip view makes itself, to keep its bounds inside the list when the window or the list changes size, is not a scroll: measured offscreen on 2026-11-23, a window 520 to 680 points tall moved the clip from 368 to 208, exactly where constraining the old origin puts it, and that released the header's day. SwiftUI applies the jump in its next update, not inside the scrollTo call, and measured offscreen on 2026-11-22 always before the main run loop next sleeps, so the jump has settled when the run loop next wakes; a move before that is the jump's. SwiftUI's scroll phase was tried first and stays idle for a List on macOS, and the live scroll notification misses the keyboard (measured 2026-11-22 offscreen). It replaced a fixed 0.8 s mute, which dropped a scroll the person made inside it.
+After a jump to a day or take, row visibility follows the header until the person scrolls. A centred take can sit under a newer day's rows. The scroll view reports live mouse, trackpad and scroller movement. For keyboard navigation AppKit can move the clip without reporting live scrolling, so a bounds move in the run-loop turn of a navigation key to the table also counts. Constraining the old origin excludes automatic clamping during a resize. The next run-loop wake clears the key intent for any later relayout. ScrollViewReader can apply a jump after the next run-loop wake. An E2E trace on 2026-12-03 showed the jump's bounds move landing 26 ms after the scroll request, releasing the header and sending it back to Today.
 
 ### D167. Take line action keeps link colour
 
@@ -1978,7 +1978,7 @@ The mark's caret: 0.65 of the width tall, after a gap of 0.16.
 
 Where: `Tests/AwaazE2ETests/TakesTests.swift` (select)
 
-Makes the take holding `text` the only selection, as a click does, which opens it in its row, and waits for the open take.
+Makes the take holding `text` the only selection, as a click does, which opens it in its row, and waits for the open take. In the journal, setting AXSelected on the row works in the background. Setting AXSelectedRows on the outline returns AXError.failure.
 
 ### D331. What it heard shows only on differences
 
@@ -2153,3 +2153,9 @@ While a meeting starts, records or finishes, Delete All stays off and its row sa
 Where: `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu), `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.meeting)
 
 Below the listening toggle the menu offers Record <App> Call for each app using a microphone (ADR 0010 D102) while nothing records. While a meeting records it shows one line, Recording <App> call with the time since it started as of when the menu opened, and Stop Recording. While a meeting starts or finishes its line says so, without a button, and a meeting that failed to start says why until the next try. Titles follow the menu's title case.
+
+### D360. Announce the missed take count with Today
+
+Where: `Sources/Awaaz/Window/Sidebar.swift` (Sidebar.row)
+
+SwiftUI's combined sidebar label is an AXUnknown element on macOS 27 and drops its accessibility value. Include the missed take count in its label so assistive technology gets the same warning shown by the sidebar badge.

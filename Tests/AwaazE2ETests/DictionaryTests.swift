@@ -9,6 +9,7 @@ extension E2E {
     @Suite @MainActor struct Dictionary {
         // ADR 0013 D110
         static let allCount = 6
+        static let learnedCount = 4
 
         static func tab(_ app: AppSession, _ key: String) async throws -> String {
             try await app.text(.id("dictionary.tab.\(key)"))
@@ -71,7 +72,7 @@ extension E2E {
             try await withApp { app in
                 try await app.show(.dictionary)
                 #expect(try await Self.tab(app, "all") == "All, \(Self.allCount)")
-                #expect(try await Self.tab(app, "learned") == "Learned, 4")
+                #expect(try await Self.tab(app, "learned") == "Learned, \(Self.learnedCount)")
                 #expect(try await Self.tab(app, "snippets") == "Snippets, 2")
                 #expect(try await Self.tab(app, "neverLearn") == "Never learn, 1")
                 #expect(Self.rows(app).count == Self.allCount)
@@ -290,7 +291,7 @@ extension E2E {
                 try await app.show(.dictionary)
                 try await app.press(.id("dictionary.removeAllLearned"))
                 try await app.cancelSheet("dictionary.removeAllLearned.sheet")
-                #expect(try await Self.tab(app, "learned") == "Learned, 4")
+                #expect(try await Self.tab(app, "learned") == "Learned, \(Self.learnedCount)")
             }
         }
 

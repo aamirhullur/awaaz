@@ -80,8 +80,13 @@ struct Sidebar: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(
-            badge.map { $0 == 1 ? "1 take did not land" : "\($0) takes did not land" } ?? ""
+        // ADR 0011 D360
+        .accessibilityLabel(
+            badge.map {
+                $0 == 1
+                    ? "\(item.title), 1 take did not land"
+                    : "\(item.title), \($0) takes did not land"
+            } ?? item.title
         )
         .accessibilityIdentifier("sidebar." + item.rawValue)
     }

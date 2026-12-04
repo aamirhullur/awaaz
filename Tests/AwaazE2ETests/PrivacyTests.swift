@@ -7,6 +7,8 @@ import Testing
 
 extension E2E {
     @Suite @MainActor struct Privacy {
+        static let storePath = AXQuery.containing("/store").with(role: "AXStaticText")
+
         @Test func factsArePresentAndPointAtTheThrowawayStore() async throws {
             try await withApp { app in
                 try await app.show(.privacy)
@@ -18,7 +20,7 @@ extension E2E {
                         "None. The app has no network entitlement and makes no connections."))
                 let store = E2EMode.storeDirectory(in: app.root).path(percentEncoded: false)
                 let shown =
-                    (try await app.text(AXQuery.containing("/store").with(role: "AXStaticText"))
+                    (try await app.text(Self.storePath)
                     as NSString)
                     .expandingTildeInPath
                 #expect(

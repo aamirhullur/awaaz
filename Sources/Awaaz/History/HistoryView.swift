@@ -203,7 +203,6 @@ struct HistoryView: View {
     private func scroll(_ proxy: ScrollViewProxy, to request: HistoryScrollRequest?) {
         guard let request else { return }
         scrolling.days.headerScrolled()
-        NextWake.perform { [scrolling] in scrolling.days.jumpSettled() }
         // ADR 0011 D161
         var still = Transaction()
         still.disablesAnimations = true

@@ -126,7 +126,11 @@ extension OffscreenUI {
                 windowNumber: view.window?.windowNumber ?? 0, context: nil,
                 characters: characters, charactersIgnoringModifiers: characters,
                 isARepeat: false, keyCode: code)
-            if let event { view.window?.sendEvent(event) }
+            if let event {
+                // ADR 0013 D324
+                NSApp.sendEvent(event)
+                view.window?.sendEvent(event)
+            }
         }
 
         private static func wheel(by points: Int32) -> NSEvent {
