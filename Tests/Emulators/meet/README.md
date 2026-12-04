@@ -51,7 +51,7 @@ Times are milliseconds as numbers, or strings such as `"250ms"`, `"1.5s"`, `"1m3
 
 ## The clock and the HTTP controls
 
-With `--clock real` the timeline plays from the moment the emulator starts, and if the process stalls past several changes, each is still sent to the page once, in order, with its own time, also when a pause, a play or a click on the page comes before the late timer. A change any distance ahead, weeks included, waits on timers of at most Node's longest delay (about 24.8 days). With `--clock manual` (the default from node) time stays where it is until something moves it, so a test can step through a call in milliseconds and get the same page every run. Jumping backwards replays the call to that moment.
+With `--clock real` the timeline plays from the moment the emulator starts, and if the process stalls past several changes, each is still sent to the page once, in order, with its own time, also when a pause, a play or a click on the page comes before the late timer. Each control reads the clock once, so the state it sends is stamped with the moment it acted on, and a page that opens mid-call never sees time go back. A change any distance ahead, weeks included, waits on timers of at most Node's longest delay (about 24.8 days). With `--clock manual` (the default from node) time stays where it is until something moves it, so a test can step through a call in milliseconds and get the same page every run. Jumping backwards replays the call to that moment.
 
 | Request | Does |
 |---|---|
@@ -133,7 +133,8 @@ node --test "Tests/Emulators/meet/test/*.test.mjs"
 
 - `scenario.test.mjs`: the timeline at each moment of both examples, times, rejoins, actions on the page, and every scenario that must fail to load.
 - `server.test.mjs`: the page and control routes, the clock moved by HTTP and from node, server-sent events, the real clock, HTTPS and the CLI.
-- `page.test.mjs`: opens the call page in a throwaway headless Chromium from [agent-browser](https://agent-browser.dev), steps the clock, and reads the page through the selectors above: the roster, who speaks, the mic, the People list, leaving and rejoining with the page's own buttons, the self name on every tile, and the call served as `https://meet.google.com/` while every other host fails to resolve. Each browser has its own temporary profile, deleted with its session at the end, uses no proxy, and resolves no host but this machine (ADR 0013 D331). Without agent-browser these tests skip and say why; in CI they fail instead.
+- `page.test.mjs`: opens the call page in a throwaway headless Chromium from [agent-browser](https://agent-browser.dev), steps the clock, and reads the page through the selectors above: the roster, who speaks, the mic, the People list, leaving and rejoining with the page's own buttons, the self name on every tile, and the call served as `https://meet.google.com/` while every other host fails to resolve. Each browser has its own temporary profile, deleted with its session at the end, uses no proxy, and resolves no host but this machine; every agent-browser command repeats the profile and launch flags (ADR 0013 D331). Without agent-browser these tests skip and say why; in CI they fail instead.
+- `browser.test.mjs`: every agent-browser command of a test browser, the cleanup included, carries its profile and launch flags, checked with a stand-in agent-browser that records its arguments.
 - `workflow.test.mjs`: the emulator's CI stays in `.github/workflows/emulators.yml` and the main CI workflow names none of its paths.
 
 ## Known gaps
