@@ -1,0 +1,33 @@
+{
+  "meeting": { "code": "lmn-opqr-stu", "title": "Planning review" },
+  "self": { "name": "Lena Ortiz", "muted": true },
+  "participants": [
+    { "id": "alex", "name": "Alex Moreau" },
+    { "id": "bea", "name": "Bea Lindgren" },
+    { "id": "chidi", "name": "Chidi Okoro" },
+    { "id": "dana", "name": "Dana Whitfield" },
+    { "id": "emil", "name": "Emil Novak" },
+    { "id": "farah", "name": "Farah Qureshi" },
+    { "id": "gus", "name": "Gus Halvorsen", "muted": true },
+    { "id": "hana", "name": "Hana Sato" },
+    { "id": "ivo", "name": "Ivo Petrov" }
+  ],
+  "timeline": [
+    { "at": "0s", "join": ["alex", "bea", "chidi", "dana", "emil", "farah", "gus", "hana"] },
+    { "at": "1s", "join": "self" },
+    { "from": "3s", "to": "10s", "speak": "alex", "say": "Let us start with the roadmap for next quarter." },
+    { "from": "8s", "to": "12s", "speak": "bea", "say": "Before that, can we look at the open bugs?" },
+    { "from": "12s", "to": "18s", "speak": "chidi", "say": "There are four left, two of them are on mobile." },
+    { "from": "15s", "to": "16s", "speak": "dana", "say": "Agreed." },
+    { "at": "20s", "join": "ivo" },
+    { "from": "22s", "to": "27s", "speak": "ivo", "say": "Sorry I am late, the train was delayed." },
+    { "from": "25s", "to": "28s", "speak": "emil", "say": "No problem, we just started on bugs." },
+    { "from": "26s", "to": "29s", "speak": "farah", "say": "I can take the mobile ones." },
+    { "at": "32s", "unmute": "self" },
+    { "from": "33s", "to": "37s", "speak": "self", "say": "I will send the roadmap draft after this call." },
+    { "at": "38s", "mute": "self" },
+    { "at": "40s", "leave": "gus" },
+    { "from": "42s", "to": "45s", "speak": "hana", "say": "Thanks everyone." },
+    { "at": "50s", "leave": "self" }
+  ]
+}
