@@ -8,7 +8,7 @@ A fake Google Meet call on this machine, for testing Meetings without a real cal
 script/emulate-meet.sh --scenario Tests/Emulators/meet/scenarios/standup.json
 ```
 
-It prints the call's address (`http://127.0.0.1:4100/qrs-tuvw-xyz`) and plays the call as written. Open the address in a browser to watch it. Options: `--port <n>` (default 4100, 0 picks a free one), `--host <address>` (default 127.0.0.1), `--clock real|manual` (default real), and `--tls-key <file> --tls-cert <file>` to serve HTTPS (see Using it from the extension tests). Ctrl-C stops it.
+It prints the call's address (`http://127.0.0.1:4100/qrs-tuvw-xyz`) and plays the call as written. Open the address in a browser to watch it. It always listens on 127.0.0.1. Options: `--port <n>` (default 4100, 0 picks a free one), `--clock real|manual` (default real), and `--tls-key <file> --tls-cert <file>` to serve HTTPS (see Using it from the extension tests). Ctrl-C stops it.
 
 ## Scenarios
 
@@ -47,11 +47,11 @@ A scenario is one JSON file. Two examples sit in `scenarios/`: `standup.json`, t
 | `page.peoplePanel` | Start with the People list open (default false; its button opens and closes it). |
 | `page.selfNameOnEveryTile` | Put `data-self-name` inside every tile, as some Meet builds are reported to (ADR 0013 D330). |
 
-Times are milliseconds as numbers, or strings such as `"250ms"`, `"1.5s"`, `"1m30s"` or `"1:30"`. Entries at the same time apply in file order. A scenario that could not happen on Meet fails when it loads, naming the entry: an unknown key or id, joining twice, leaving when absent, speaking while muted or absent, muting or leaving mid-sentence, or one person in two spans at once (ADR 0013 D332).
+Times are milliseconds as numbers, or strings such as `"250ms"`, `"1.5s"`, `"1m30s"` or `"1:30"`, up to 2^53 - 1 ms; a larger one fails, naming its field. Entries at the same time apply in file order. A scenario that could not happen on Meet fails when it loads, naming the entry: an unknown key or id, joining twice, leaving when absent, speaking while muted or absent, muting or leaving mid-sentence, or one person in two spans at once (ADR 0013 D332).
 
 ## The clock and the HTTP controls
 
-With `--clock real` the timeline plays from the moment the emulator starts. With `--clock manual` (the default from node) time stays where it is until something moves it, so a test can step through a call in milliseconds and get the same page every run. Jumping backwards replays the call to that moment.
+With `--clock real` the timeline plays from the moment the emulator starts, and if the process stalls past several changes, each is still sent to the page once, in order, with its own time. With `--clock manual` (the default from node) time stays where it is until something moves it, so a test can step through a call in milliseconds and get the same page every run. Jumping backwards replays the call to that moment.
 
 | Request | Does |
 |---|---|
@@ -81,7 +81,7 @@ meet.act("mute");
 await meet.stop();
 ```
 
-`start` takes `scenario` (a path, or a scenario object as in the file), `port` (default 0), `host` (default 127.0.0.1), `clock` (`manual` by default, or `real`) and `tls` (`{ key, cert }`, file paths or PEM text). The result also has `url`, `port`, `now()`, `play()`, `pause()`, `reset()` and `scenario`. `scenario.mjs` exports `loadScenario` and `stateAt(scenario, time)` for checking a timeline without a server.
+`start` takes `scenario` (a path, a scenario object as in the file, or what `loadScenario` returned), `port` (default 0), `clock` (`manual` by default, or `real`) and `tls` (`{ key, cert }`, file paths or PEM text), and refuses any other option; it always listens on 127.0.0.1. Any scenario object `loadScenario` did not return, a copy of one included, is checked as a file's contents would be. `jump` and `advance` take milliseconds or a time string. The result also has `url` (read from the listening socket), `port`, `now()`, `play()`, `pause()`, `reset()` and `scenario`, which is frozen. `scenario.mjs` exports `loadScenario` and `stateAt(scenario, time)` for checking a timeline without a server.
 
 ## The page
 
@@ -117,7 +117,7 @@ The Meet extension (`Extensions/meet`, once it lands) tests against hand-written
 
 1. Make a throwaway certificate for meet.google.com: `openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=meet.google.com" -addext "subjectAltName=DNS:meet.google.com" -keyout key.pem -out cert.pem`.
 2. Start the emulator over HTTPS: `script/emulate-meet.sh --scenario <file> --port 18443 --clock manual --tls-key key.pem --tls-cert cert.pem`, or `start({ scenario, tls: { key, cert } })` from node.
-3. Start the throwaway headless Chromium with the extension, `--ignore-https-errors`, and `--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:<port>, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, and open `https://meet.google.com/<code>`. The extension sees Meet's address, and nothing else resolves.
+3. Start the throwaway headless Chromium with the extension, `--ignore-https-errors`, `--no-proxy-server`, and `--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:<port>, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, and open `https://meet.google.com/<code>`. The extension sees Meet's address, and nothing else resolves.
 4. Drive the call with the clock instead of swapping fixture pages: before `self` joins is the waiting screen; jumping to the `join` of `self` is joining; the `to` of a span is the speaker going quiet; a `mute` of `self`, or a click on the mic button, is muting; a `leave` of `self`, or a click on Leave call, is leaving; a click on Rejoin is rejoining; opening `https://meet.google.com/` is leaving the call page. After each move, wait for `self.__meetEmulator.time` to reach it.
 5. Read what the host should receive from the scenario: the roster when `self` joins and when anyone joins or leaves, a `speaking` at each span's `from`, a `stopped` one hold after its `to`, `muted` at each mute of `self`, and `left` at the leave.
 
@@ -133,7 +133,8 @@ node --test "Tests/Emulators/meet/test/*.test.mjs"
 
 - `scenario.test.mjs`: the timeline at each moment of both examples, times, rejoins, actions on the page, and every scenario that must fail to load.
 - `server.test.mjs`: the page and control routes, the clock moved by HTTP and from node, server-sent events, the real clock, HTTPS and the CLI.
-- `page.test.mjs`: opens the call page in a throwaway headless Chromium from [agent-browser](https://agent-browser.dev), steps the clock, and reads the page through the selectors above: the roster, who speaks, the mic, the People list, leaving and rejoining with the page's own buttons, the self name on every tile, and the call served as `https://meet.google.com/` while every other host fails to resolve. Each browser has its own temporary profile, deleted with its session at the end (ADR 0013 D331). Without agent-browser these tests skip and say why; in CI they fail instead.
+- `page.test.mjs`: opens the call page in a throwaway headless Chromium from [agent-browser](https://agent-browser.dev), steps the clock, and reads the page through the selectors above: the roster, who speaks, the mic, the People list, leaving and rejoining with the page's own buttons, the self name on every tile, and the call served as `https://meet.google.com/` while every other host fails to resolve. Each browser has its own temporary profile, deleted with its session at the end, uses no proxy, and resolves no host but this machine (ADR 0013 D331). Without agent-browser these tests skip and say why; in CI they fail instead.
+- `workflow.test.mjs`: the emulator's CI stays in `.github/workflows/emulators.yml` and the main CI workflow names none of its paths.
 
 ## Known gaps
 
