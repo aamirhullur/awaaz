@@ -1,4 +1,5 @@
 import AwaazSpeakers
+import AwaazTestSupport
 import Foundation
 import Synchronization
 
@@ -20,6 +21,8 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         var heldAdds: [CheckedContinuation<Void, Never>] = []
         var finishHeld = false
         var heldFinish: CheckedContinuation<Void, Never>?
+        var startupHeld = false
+        var heldStartups: [DispatchSemaphore] = []
     }
 
     private let state = Mutex(State())
@@ -44,6 +47,21 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     var finishes: Int { state.withLock { $0.finishes } }
     var cancellations: Int { state.withLock { $0.cancellations } }
     var finishWaits: Bool { state.withLock { $0.heldFinish != nil } }
+    var startingUp: Int { state.withLock { $0.heldStartups.count } }
+
+    func startUp() -> FakeVoices {
+        let gate = DispatchSemaphore(value: 0)
+        let held = state.withLock { state -> Bool in
+            guard state.startupHeld else { return false }
+            state.heldStartups.append(gate)
+            return true
+        }
+        guard held else { return self }
+        let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
+        _ = gate.wait(timeout: DispatchTime.now() + giveUp)
+        state.withLock { $0.heldStartups.removeAll { $0 === gate } }
+        return self
+    }
 
     func add(_ samples: [Float], at start: TimeInterval) async throws {
         state.withLock { $0.adding += 1 }
@@ -119,6 +137,19 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             return state.heldAdds
         }
         for add in held { add.resume() }
+    }
+
+    func holdStartup() {
+        state.withLock { $0.startupHeld = true }
+    }
+
+    func releaseStartup() {
+        let held = state.withLock { state in
+            state.startupHeld = false
+            defer { state.heldStartups.removeAll() }
+            return state.heldStartups
+        }
+        for gate in held { gate.signal() }
     }
 
     func holdFinish() {
