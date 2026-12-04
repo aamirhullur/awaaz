@@ -81,6 +81,7 @@ SLEEPER="$REPO/.build1/dist/Awaaz E2E.app/Contents/MacOS/Awaaz E2E"
 xcrun clang -o "$SLEEPER" "$WORK/sleeper.c"
 "$SLEEPER" &
 SLEEPER_PID=$!
+disown "$SLEEPER_PID"
 set +e
 
 FAILS=0
