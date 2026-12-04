@@ -320,6 +320,7 @@ final class AppSession {
         switch page {
         case .today: .id("today.headline")
         case .takes: .id("takes.list")
+        case .meetings: .idPrefix("meetings.")
         case .dictionary: .id("dictionary.addWord")
         case .apps: .id("apps.addApp")
         case .privacy: .id("privacy.exportAll")

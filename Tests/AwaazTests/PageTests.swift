@@ -36,7 +36,7 @@ import Testing
     @Test func thePagesAreInSidebarOrder() {
         #expect(
             Page.allCases.map(\.title) == [
-                "Today", "Takes", "Dictionary", "Apps", "Privacy", "Settings",
+                "Today", "Takes", "Meetings", "Dictionary", "Apps", "Privacy", "Settings",
             ])
     }
 }

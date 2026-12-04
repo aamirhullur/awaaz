@@ -7,4 +7,14 @@ struct HistorySection: Identifiable, Equatable {
     let rows: [HistoryRow]
 
     var id: Date { day }
+
+    static func title(for day: Date, today: Date, calendar: Calendar) -> String {
+        if calendar.isDate(day, inSameDayAs: today) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+            calendar.isDate(day, inSameDayAs: yesterday)
+        {
+            return "Yesterday"
+        }
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
 }

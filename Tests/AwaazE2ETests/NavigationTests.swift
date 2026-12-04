@@ -9,7 +9,9 @@ extension E2E {
     @Suite @MainActor struct Navigation {
         @Test func sidebarShowsEveryPageAndSelectsItsRow() async throws {
             try await withApp { app in
-                for page in [Page.takes, .dictionary, .apps, .privacy, .settings, .today] {
+                for page in [
+                    Page.takes, .meetings, .dictionary, .apps, .privacy, .settings, .today,
+                ] {
                     try await app.show(page)
                     for other in Page.allCases {
                         let row = try await app.sidebarRow(other)

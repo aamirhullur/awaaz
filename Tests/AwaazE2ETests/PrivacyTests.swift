@@ -63,7 +63,7 @@ extension E2E {
                 let meetings =
                     try JSONSerialization.jsonObject(
                         with: Data(contentsOf: target.appending(path: "meetings.json"))) as? [Any]
-                #expect(meetings?.isEmpty == true)
+                #expect(meetings?.count == app.fixture.meetings.count)
                 let dictionary =
                     try JSONSerialization.jsonObject(
                         with: Data(contentsOf: target.appending(path: "dictionary.json")))

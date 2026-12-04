@@ -3,8 +3,8 @@ import Testing
 @testable import Awaaz
 
 @Suite struct SidebarTests {
-    @Test func theSidebarListsTheFourPagesThenPrivacyAndSettings() {
-        #expect(Page.top.map(\.title) == ["Today", "Takes", "Dictionary", "Apps"])
+    @Test func theSidebarListsTheFivePagesThenPrivacyAndSettings() {
+        #expect(Page.top.map(\.title) == ["Today", "Takes", "Meetings", "Dictionary", "Apps"])
         #expect(Page.bottom.map(\.title) == ["Privacy", "Settings"])
     }
 
@@ -19,7 +19,7 @@ import Testing
         #expect(Page.today.badge(missedToday: missed) == expected)
     }
 
-    @Test(arguments: [Page.takes, .dictionary, .apps, .privacy, .settings])
+    @Test(arguments: [Page.takes, .meetings, .dictionary, .apps, .privacy, .settings])
     func noOtherRowHasABadge(page: Page) {
         #expect(page.badge(missedToday: 2) == nil)
     }

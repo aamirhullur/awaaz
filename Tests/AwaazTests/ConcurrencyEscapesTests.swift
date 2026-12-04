@@ -13,6 +13,7 @@ import Testing
         ),
         "Awaaz/FixAWord/FixableTextView.swift": (1, "a notification observer on queue .main"),
         "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
+        "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Window/ListScrollWatch.swift": (

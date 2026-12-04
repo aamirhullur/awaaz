@@ -18,6 +18,11 @@ nonisolated struct E2EFixture: Sendable {
     static let missedTodayID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000004")!
     static let audioTakeID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000006")!
     static let missedTodayText = "Paste this sentence back where it belongs."
+    static let safari = App(name: "Safari", bundleID: "com.apple.Safari")
+    static let faceTime = App(name: "FaceTime", bundleID: "com.apple.FaceTime")
+    static let namedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000001")!
+    static let unsortedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000002")!
+    static let interruptedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000003")!
 
     // ADR 0013 D28
     static let words = ["Parakeet", "SwiftUI"]
@@ -43,6 +48,8 @@ nonisolated struct E2EFixture: Sendable {
     let takes: [TakeRecord]
     let learned: [Learned]
     let learnedWord: Learned
+    // ADR 0013 D325
+    let meetings: [StoredMeeting]
 
     init(now: Date, calendar: Calendar = .current) {
         self.now = now
@@ -113,6 +120,72 @@ nonisolated struct E2EFixture: Sendable {
         learnedWord = Learned(
             replacement: Replacement(spoken: Self.learnedWordHeard, written: "SwiftUI"),
             app: Self.notes, at: at(-1, 16, 5))
+        meetings = Self.meetings(at: at)
+    }
+
+    private static func meetings(at: (Int, Int, Int) -> Date) -> [StoredMeeting] {
+        let you = MeetingSpeakerRecord(
+            id: UUID(uuidString: "E2E00000-0000-4000-9100-000000000001")!, label: 1, name: "You",
+            nameSource: .you)
+        let priya = MeetingSpeakerRecord(
+            id: UUID(uuidString: "E2E00000-0000-4000-9100-000000000002")!, label: 2,
+            name: "Priya", nameSource: .meet)
+        let third = MeetingSpeakerRecord(
+            id: UUID(uuidString: "E2E00000-0000-4000-9100-000000000003")!, label: 3)
+        var nextLine: Int64 = 0
+        func line(
+            _ track: MeetingLineRecord.Track, _ speaker: MeetingSpeakerRecord?, at start: Double,
+            _ text: String
+        ) -> MeetingLineRecord {
+            nextLine += 1
+            let seconds = Double(text.split(separator: " ").count) * 0.4
+            return MeetingLineRecord(
+                id: nextLine, track: track, speakerID: speaker?.id, start: start,
+                end: start + seconds, heard: text.lowercased(), text: text)
+        }
+        let named = StoredMeeting(
+            meeting: MeetingRecord(
+                id: namedMeetingID, startedAt: at(0, 14, 0), endedAt: at(0, 14, 24),
+                appBundleID: safari.bundleID, appName: safari.name, state: .ready,
+                locale: "en_US"),
+            speakers: [you, priya, third],
+            lines: [
+                line(.you, you, at: 4, "Hi both, can you hear me all right?"),
+                line(.call, priya, at: 8, "Loud and clear. Shall we start with the release date?"),
+                line(.you, you, at: 72, "Yes. I think we can ship the beta on the twentieth."),
+                line(.you, you, at: 80, "The installer still needs signing, though."),
+                line(.call, third, at: 206, "I can take the signing work this week."),
+                line(.call, priya, at: 331, "Great. Then the twentieth it is."),
+                line(.call, third, at: 756, "Should we send the notes to the whole team?"),
+                line(.you, you, at: 1420, "Yes, I will write them up after this call."),
+            ],
+            names: [MeetingName(name: "Priya", source: .meet)], marks: [])
+        let unsorted = StoredMeeting(
+            meeting: MeetingRecord(
+                id: unsortedMeetingID, startedAt: at(-1, 10, 30), endedAt: at(-1, 10, 38),
+                appBundleID: faceTime.bundleID, appName: faceTime.name, state: .ready,
+                locale: "en_US"),
+            speakers: [],
+            lines: [
+                line(.call, nil, at: 3, "Morning! Did the parcel arrive?"),
+                line(.you, nil, at: 6, "It did, thank you. The lamp is lovely."),
+                line(.call, nil, at: 11, "Good. Does dinner on Saturday still work?"),
+                line(.you, nil, at: 15, "Saturday works. Seven o'clock?"),
+                line(.call, nil, at: 470, "Seven is perfect. See you then."),
+            ],
+            names: [], marks: [])
+        let interrupted = StoredMeeting(
+            meeting: MeetingRecord(
+                id: interruptedMeetingID, startedAt: at(-3, 16, 0), appBundleID: safari.bundleID,
+                appName: safari.name, state: .interrupted, locale: "en_US"),
+            speakers: [],
+            lines: [
+                line(.call, nil, at: 5, "Let us go through the budget line by line."),
+                line(.you, nil, at: 160, "The travel line looks high to me."),
+                line(.call, nil, at: 310, "Agreed, we can cut it by a third."),
+            ],
+            names: [], marks: [])
+        return [named, unsorted, interrupted]
     }
 
     var todayTakes: [TakeRecord] {
@@ -156,6 +229,9 @@ nonisolated struct E2EFixture: Sendable {
         }
         try store.addNeverLearn(Self.neverLearn)
         try store.saveProfile(Self.textEditProfile)
+        for meeting in meetings {
+            try store.restore(meeting)
+        }
     }
 
     static func seedDefaults(_ defaults: UserDefaults) {

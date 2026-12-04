@@ -220,6 +220,8 @@ import Testing
             #expect(all.map(\.meeting.id) == [empty.id, open.id, ended.id])
             #expect(all.map(\.lineCount) == [0, 3, 3])
             #expect(all.map(\.duration) == [0, 27, 1500])
+            #expect(all.map(\.firstLine) == [nil, "B", "A"])
+            #expect(all.map(\.lastLine) == [nil, "B", "A"])
             #expect(all[2].speakers.map(\.name) == ["Robin", "Priya"])
             #expect(all[0].speakers.isEmpty)
 
@@ -532,6 +534,58 @@ import Testing
             }
             #expect(try store.meetings(limit: 10).map(\.meeting) == [kept].compactMap(\.self))
             #expect(try store.takes(limit: 10) == [take])
+        }
+    }
+
+    @Test func theListCarriesEachMeetingsFirstAndLatestLineInTimeOrder() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            try store.appendLine(
+                to: meeting.id, track: .call, start: 9, end: 11, heard: "c", text: "Third")
+            try store.appendLine(
+                to: meeting.id, track: .you, start: 1, end: 2, heard: "a", text: "First")
+            try store.appendLine(
+                to: meeting.id, track: .call, start: 4, end: 6, heard: "b", text: "Second")
+            let summary = try #require(try store.meetings(limit: 1).first)
+            #expect(summary.firstLine == "First")
+            #expect(summary.lastLine == "Third")
+        }
+    }
+
+    // ADR 0007 D110
+    @Test func aDeletedMeetingRestoresWithEverythingStoredForItAndItsLineIDs() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .ready)
+            let you = MeetingSpeakerRecord(label: 1, name: "You", nameSource: .you)
+            let other = MeetingSpeakerRecord(label: 2, name: "Priya", nameSource: .meet)
+            try store.createMeeting(meeting, speakers: [you, other])
+            let first = try store.appendLine(
+                to: meeting.id, track: .you, speakerID: you.id, start: 0.5, end: 2, heard: "hi",
+                text: "Hi.", words: [MeetingWord(text: "hi", start: 0.5, end: 0.9)])
+            let second = try store.appendLine(
+                to: meeting.id, track: .call, speakerID: other.id, start: 3, end: 5,
+                heard: "hello there", text: "Hello there.")
+            try store.updateLine(id: second, text: "Hello, there.")
+            try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
+            try store.addSpeakingMarks(
+                [SpeakingMark(name: "Priya", start: 3, end: 5)], to: meeting.id)
+            try store.endMeeting(id: meeting.id, at: Self.day.addingTimeInterval(60), state: .ready)
+
+            let stored = try #require(try store.storedMeeting(id: meeting.id))
+            #expect(stored.lines.map(\.id) == [first, second])
+            #expect(stored.lines.last?.edited == true)
+            try store.deleteMeeting(id: meeting.id)
+            #expect(try store.storedMeeting(id: meeting.id) == nil)
+            try store.restore(stored)
+            #expect(try store.storedMeeting(id: meeting.id) == stored)
+            #expect(try store.meeting(id: meeting.id)?.lines.map(\.id) == [first, second])
+            let next = try store.appendLine(
+                to: meeting.id, track: .you, start: 6, end: 7, heard: "bye", text: "Bye.")
+            #expect(next > second)
+            #expect(throws: (any Error).self) { try store.restore(stored) }
+            #expect(try store.meeting(id: meeting.id)?.lines.count == 3)
+            #expect(try store.storedMeeting(id: UUID()) == nil)
         }
     }
 

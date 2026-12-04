@@ -10,14 +10,6 @@ public struct Exporter: Sendable {
         var outcomes: [FixOutcome]
     }
 
-    struct Meeting: Codable, Equatable {
-        var meeting: MeetingRecord
-        var speakers: [MeetingSpeakerRecord]
-        var lines: [MeetingLineRecord]
-        var names: [MeetingName]
-        var marks: [SpeakingMark]
-    }
-
     private let store: TakeStore
 
     /// An exporter reading from `store`.
@@ -31,7 +23,7 @@ public struct Exporter: Sendable {
     }
 
     func exportAll(
-        to folder: URL, snapshot: (ids: [UUID], meetings: [Meeting], pending: [PendingFix])
+        to folder: URL, snapshot: (ids: [UUID], meetings: [StoredMeeting], pending: [PendingFix])
     ) throws -> URL {
         try export(
             ids: snapshot.ids, to: folder, includingDictionary: true, meetings: snapshot.meetings,
@@ -51,7 +43,7 @@ public struct Exporter: Sendable {
     }
 
     private func export(
-        ids: [UUID], to folder: URL, includingDictionary: Bool, meetings: [Meeting]?,
+        ids: [UUID], to folder: URL, includingDictionary: Bool, meetings: [StoredMeeting]?,
         pending: [PendingFix]? = nil, skippingGone: Bool = false, date: Date
     ) throws -> URL {
         var records: [TakeRecord] = []

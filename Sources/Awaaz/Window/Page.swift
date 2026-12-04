@@ -4,6 +4,7 @@ import Foundation
 enum Page: String, CaseIterable, Identifiable {
     case today
     case takes
+    case meetings
     case dictionary
     case apps
     case privacy
@@ -15,6 +16,7 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .today: "Today"
         case .takes: "Takes"
+        case .meetings: "Meetings"
         case .dictionary: "Dictionary"
         case .apps: "Apps"
         case .privacy: "Privacy"
@@ -26,6 +28,7 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .today: Brand.Symbol.today
         case .takes: Brand.Symbol.history
+        case .meetings: Brand.Symbol.meetings
         case .dictionary: Brand.Symbol.settingsVocabulary
         case .apps: Brand.Symbol.apps
         case .privacy: Brand.Symbol.privacy
@@ -33,7 +36,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 
-    static let top: [Page] = [.today, .takes, .dictionary, .apps]
+    static let top: [Page] = [.today, .takes, .meetings, .dictionary, .apps]
 
     static let bottom: [Page] = [.privacy, .settings]
 

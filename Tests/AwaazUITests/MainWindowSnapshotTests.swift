@@ -1,4 +1,6 @@
 import AwaazCore
+import AwaazStore
+import Foundation
 import SwiftUI
 import Testing
 
@@ -80,6 +82,52 @@ extension OffscreenUI {
             }
         }
 
+        @Test func meetings() async throws {
+            try await UIWorld.run { world in
+                world.appState.page = .meetings
+                Snapshots.assertWindow(world, named: "meetings")
+            }
+        }
+
+        @Test func meetingsEmpty() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                world.appState.page = .meetings
+                Snapshots.assertWindow(world, named: "meetings-empty")
+            }
+        }
+
+        @Test func meetingsOpen() async throws {
+            try await UIWorld.run { world in
+                world.appState.openMeeting(E2EFixture.namedMeetingID)
+                Snapshots.assertWindow(world, named: "meetings-open")
+            }
+        }
+
+        @Test func meetingsSearched() async throws {
+            try await UIWorld.run { world in
+                world.appState.openMeeting(E2EFixture.namedMeetingID)
+                world.appState.transcripts.query = "signing"
+                Snapshots.assertWindow(world, named: "meetings-searched")
+            }
+        }
+
+        @Test func meetingsInterrupted() async throws {
+            try await UIWorld.run { world in
+                world.appState.openMeeting(E2EFixture.interruptedMeetingID)
+                Snapshots.assertWindow(world, named: "meetings-interrupted")
+            }
+        }
+
+        @Test func meetingsRecording() async throws {
+            try await UIWorld.run { world in
+                let live = try MeetingsSnapshotCall.start(in: world)
+                world.appState.page = .meetings
+                Snapshots.assertWindow(world, named: "meetings-recording")
+                world.appState.openMeeting(live)
+                Snapshots.assertWindow(world, named: "meetings-recording-open")
+            }
+        }
+
         @Test(arguments: DictionaryRows.Tab.allCases)
         func dictionary(tab: DictionaryRows.Tab) async throws {
             try await UIWorld.run { world in
@@ -117,5 +165,26 @@ extension OffscreenUI {
                 Snapshots.assertWindow(world, named: "privacy")
             }
         }
+    }
+}
+
+@MainActor
+enum MeetingsSnapshotCall {
+    static func start(in world: UIWorld) throws -> UUID {
+        let meeting = MeetingRecord(
+            startedAt: UIWorld.now.addingTimeInterval(-12 * 60), appBundleID: "com.apple.FaceTime",
+            appName: "FaceTime", locale: "en_US")
+        try world.store.createMeeting(meeting)
+        for (start, track, text) in [
+            (2.0, MeetingLineRecord.Track.call, "Are you around for a quick one about the launch?"),
+            (5.5, .you, "Sure, go ahead."),
+            (690, .call, "The press kit is ready, we just need the final screenshots."),
+        ] {
+            try world.store.appendLine(
+                to: meeting.id, track: track, start: start, end: start + 2, heard: text,
+                text: text)
+        }
+        world.appState.transcripts.reload()
+        return meeting.id
     }
 }

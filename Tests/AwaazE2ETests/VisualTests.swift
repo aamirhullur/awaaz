@@ -19,6 +19,8 @@ enum VisualChecks {
                 .id("takes.dayTitle"), .id("takes.previousDay"), .id("takes.nextDay"),
                 .id("takes.filter"), .id("takes.search"),
             ]
+        case .meetings:
+            [.role("AXHeading", "Meetings"), .id("page.subtitle"), .id("meetings.list")]
         case .dictionary:
             [
                 .id("dictionary.search"), .id("dictionary.addWord"), .id("dictionary.tab.all"),
@@ -39,7 +41,8 @@ enum VisualChecks {
 
     static let sidebarLabels: [(id: String, text: String)] = [
         ("sidebar.today", "Today, 1 take did not land"), ("sidebar.takes", "Takes"),
-        ("sidebar.dictionary", "Dictionary"), ("sidebar.apps", "Apps"),
+        ("sidebar.meetings", "Meetings"), ("sidebar.dictionary", "Dictionary"),
+        ("sidebar.apps", "Apps"),
         ("sidebar.privacy", "Privacy"), ("sidebar.settings", "Settings"),
     ]
 
@@ -106,8 +109,10 @@ extension E2E {
                 for page in Page.allCases {
                     try await app.show(page)
                     try await VisualChecks.check(page, in: app, screen: page.rawValue)
+                    // ADR 0013 D326
                     try await app.screenshot(
                         "page-\(page.rawValue)", window: app.mainWindow(),
+                        comparesWithReference: page != .privacy,
                         redacting: page == .privacy ? E2E.Privacy.storePath : nil)
                 }
                 try await app.show(.takes)
