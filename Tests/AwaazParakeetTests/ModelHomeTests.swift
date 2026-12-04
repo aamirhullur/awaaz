@@ -56,6 +56,76 @@ import Testing
                 == ModelHome.fingerprint(of: URL(filePath: path, directoryHint: .notDirectory)))
     }
 
+    enum Marker: CaseIterable, Sendable {
+        case missing, pathAndSize, leadingSlash
+    }
+
+    // ADR 0014 D105
+    @Test(arguments: Marker.allCases)
+    func settledFilesThatMatchAreKeptWhateverTheMarkerSays(_ marker: Marker) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["Encoder.mlmodelc/weights.bin": "weights", "vocab.json": "{}"])
+        try #require(ModelHome.settle(bundled, into: home) == home)
+        let current = try ModelHome.fingerprint(of: bundled)
+        let lines = current.split(separator: "\n")
+        let markerFile = home.appendingPathExtension("fingerprint")
+        switch marker {
+        case .missing:
+            try FileManager.default.removeItem(at: markerFile)
+        case .pathAndSize:
+            try lines.map { $0.split(separator: "\t").prefix(2).joined(separator: "\t") }
+                .joined(separator: "\n").write(to: markerFile, atomically: true, encoding: .utf8)
+        case .leadingSlash:
+            try lines.map { "/" + $0 }.joined(separator: "\n")
+                .write(to: markerFile, atomically: true, encoding: .utf8)
+        }
+        let weights = home.appending(path: "Encoder.mlmodelc/weights.bin")
+        let before = try identity(of: weights)
+        #expect(ModelHome.settle(bundled, into: home) == home)
+        #expect(try identity(of: weights) == before)
+        #expect(try String(contentsOf: markerFile, encoding: .utf8) == current)
+    }
+
+    static let temporaryVolumeIgnoresCase =
+        (try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [
+            .volumeSupportsCaseSensitiveNamesKey
+        ]).volumeSupportsCaseSensitiveNames) == false
+
+    // ADR 0014 D106
+    @Test(.enabled(if: temporaryVolumeIgnoresCase))
+    func aBundleURLInAnotherCaseSettlesUnderTheShippedName() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shipped = try bundle(["vocab.json": "{}"])
+        let spelled = shipped.deletingLastPathComponent().appending(path: "MODEL")
+        let homes = root.appending(path: "home")
+        let home = homes.appending(path: "model")
+        func settle() -> URL? {
+            ModelHome.home(for: spelled, in: homes).map { ModelHome.settle(spelled, into: $0) }
+        }
+        #expect(settle() == home)
+        let before = try identity(of: home.appending(path: "vocab.json"))
+        #expect(settle() == home)
+        #expect(try identity(of: home.appending(path: "vocab.json")) == before)
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: homes.path(percentEncoded: false))
+                .sorted() == ["model", "model.fingerprint"])
+    }
+
+    // ADR 0014 D34
+    @Test func aFileMovedWithItsBytesUnchangedMovesInTheSettledCopy() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": "weights"]), into: home)
+        _ = ModelHome.settle(try bundle(["Decoder.mlmodelc/weights.bin": "weights"]), into: home)
+        func exists(_ path: String) -> Bool {
+            FileManager.default.fileExists(
+                atPath: home.appending(path: path).path(percentEncoded: false))
+        }
+        #expect(exists("Decoder.mlmodelc/weights.bin"))
+        #expect(!exists("Encoder.mlmodelc/weights.bin"))
+    }
+
     @Test func changedModelsReplaceTheSettledCopy() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")

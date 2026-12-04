@@ -15,8 +15,15 @@ package enum ModelHome {
     // ADR 0014 D27
     static func home(for bundled: URL) -> URL? {
         guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
-        return URL.cachesDirectory.appending(path: bundleID).appending(path: "Models")
-            .appending(path: bundled.lastPathComponent)
+        return home(
+            for: bundled,
+            in: URL.cachesDirectory.appending(path: bundleID).appending(path: "Models"))
+    }
+
+    // ADR 0014 D106
+    static func home(for bundled: URL, in models: URL) -> URL? {
+        guard let name = try? bundled.resourceValues(forKeys: [.nameKey]).name else { return nil }
+        return models.appending(path: name)
     }
 
     // ADR 0014 D28
@@ -47,9 +54,13 @@ package enum ModelHome {
     private static func settleBundled(_ bundled: URL, into home: URL) -> URL {
         let fingerprintFile = home.appendingPathExtension("fingerprint")
         let manager = FileManager.default
+        // ADR 0014 D105
         func settled(_ wanted: String) -> Bool {
-            (try? String(contentsOf: fingerprintFile, encoding: .utf8)) == wanted
-                && (try? fingerprint(of: home)) == wanted
+            guard (try? fingerprint(of: home)) == wanted else { return false }
+            if (try? String(contentsOf: fingerprintFile, encoding: .utf8)) != wanted {
+                try? wanted.write(to: fingerprintFile, atomically: true, encoding: .utf8)
+            }
+            return true
         }
         removeRetired(beside: home, keeping: bundled.deletingLastPathComponent())
         do {
