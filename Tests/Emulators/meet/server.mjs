@@ -2,7 +2,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import { loadScenario, nextChange, parseTime, refusal, stateAt, ScenarioError } from "./scenario.mjs";
+import { freeze, loadScenario, nextChange, parseTime, refusal, stateAt, ScenarioError } from "./scenario.mjs";
 
 const PAGE = new URL("./page/", import.meta.url);
 const CONTROL = "/__emulator";
@@ -81,7 +81,7 @@ export async function start(options = {}) {
 
   const announce = (at) => {
     revision += 1;
-    published = { ...stateAt(call, at, actions), revision, resets, clock: { mode: clock, playing: time.playing } };
+    published = freeze({ ...stateAt(call, at, actions), revision, resets, clock: { mode: clock, playing: time.playing } });
     send(published);
     return published;
   };
