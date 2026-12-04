@@ -76,7 +76,8 @@ export function loadScenario(source) {
   }
 }
 
-function freeze(value) {
+/** Freezes a value and everything inside it, so whoever holds it can only read it. */
+export function freeze(value) {
   if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
     Object.freeze(value);
     for (const inner of Object.values(value)) freeze(inner);
