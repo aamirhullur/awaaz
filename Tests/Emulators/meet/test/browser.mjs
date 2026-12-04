@@ -22,15 +22,13 @@ export function browser(name, { meetPort = null } = {}) {
   const profile = mkdtempSync(join(tmpdir(), "meet-emulator-profile-"));
   // ADR 0013 D331
   const rules = [...(meetPort ? [`MAP meet.google.com:443 127.0.0.1:${meetPort}`] : []), "MAP * ~NOTFOUND", "EXCLUDE 127.0.0.1"].join(", ");
-  let launched = false;
-  const ab = async (...args) => (await run("agent-browser", ["--session", session, ...args], { timeout: 60_000 })).stdout;
+  const launch = ["--profile", profile, ...(meetPort ? ["--ignore-https-errors"] : []), "--args", `--headless=new\n--no-proxy-server\n--host-resolver-rules=${rules}`];
+  const ab = async (...args) => (await run("agent-browser", ["--session", session, ...launch, ...args], { timeout: 60_000 })).stdout;
 
   return {
     profile,
     async open(url) {
-      if (launched) return ab("open", url);
-      launched = true;
-      return ab("--profile", profile, ...(meetPort ? ["--ignore-https-errors"] : []), "--args", `--headless=new\n--no-proxy-server\n--host-resolver-rules=${rules}`, "open", url);
+      return ab("open", url);
     },
     async evaluate(expression) {
       const script = Buffer.from(`Promise.resolve(${expression}).then((value) => JSON.stringify(value))`).toString("base64");
