@@ -99,7 +99,9 @@ nonisolated struct CommentScan: Sendable {
 nonisolated enum CommentRule {
     static let scanned = ["Sources", "Tests", "script", ".github", "Package.swift"]
     static let pointersOnly = [".claude"]
-    static let copiedCode = "Sources/AwaazParakeet/FluidAudio/"
+    static let copiedCode = [
+        "Sources/AwaazParakeet/FluidAudio/", "Sources/AwaazSpeakers/FluidAudio/",
+    ]
 
     static let allowed: [AllowedComment] = [
         AllowedComment(
@@ -112,7 +114,8 @@ nonisolated enum CommentRule {
                     && $0.target == .publicAPI
             }),
         AllowedComment(
-            kind: "copied code", place: copiedCode, admits: { $0.path.hasPrefix(copiedCode) }),
+            kind: "copied code", place: copiedCode.joined(separator: ", "),
+            admits: { comment in copiedCode.contains { comment.path.hasPrefix($0) } }),
         AllowedComment(
             kind: "swift-tools-version", place: "line 1 of Package.swift",
             admits: {

@@ -1,4 +1,6 @@
+import Dispatch
 import Foundation
+import Synchronization
 import Testing
 
 @testable import AwaazParakeet
@@ -46,6 +48,38 @@ import Testing
         _ = ModelHome.settle(try bundle(["vocab.json": "{\"a\": 1}"]), into: home)
         let text = try String(contentsOf: home.appending(path: "vocab.json"), encoding: .utf8)
         #expect(text == "{\"a\": 1}")
+    }
+
+    @Test(arguments: [false, true])
+    func aDamagedSettledModelIsReplaced(removeFile: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let contents = "intact"
+        let bundled = try bundle(["plda-parameters.json": contents])
+        try #require(ModelHome.settle(bundled, into: home) == home)
+        let file = home.appending(path: "plda-parameters.json")
+        if removeFile {
+            try FileManager.default.removeItem(at: file)
+        } else {
+            try "broken".write(to: file, atomically: true, encoding: .utf8)
+        }
+        #expect(ModelHome.settle(bundled, into: home) == home)
+        #expect(try String(contentsOf: file, encoding: .utf8) == contents)
+    }
+
+    @Test func concurrentSettlementsShareOneCopy() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(
+            Dictionary(uniqueKeysWithValues: (0..<48).map { ("\($0).bin", "weights") }))
+        let attempts = 16
+        let successful = Mutex(0)
+        DispatchQueue.concurrentPerform(iterations: attempts) { _ in
+            if ModelHome.settle(bundled, into: home) == home {
+                successful.withLock { $0 += 1 }
+            }
+        }
+        #expect(successful.withLock { $0 } == attempts)
     }
 
     // ADR 0014 D40

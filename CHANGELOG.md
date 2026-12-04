@@ -9,13 +9,14 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
 - Names on screen: as a take starts, Awaaz reads the names and uncommon words in the window you're dictating into and uses them to fix sound-alike words for that take only, such as cloud for Claude while a chat shows Claude, or groc for Grok. Nothing read is kept. Settings, Dictionary has a switch to turn it off.
 - Let other apps use awaaz, in Settings, General, off by default: scripts and agents on your Mac can have Awaaz transcribe an audio file with the bundled `awaaz` command, over a socket in its data folder that only you can open, with the models it already has loaded, for files up to two hours long. Nothing leaves the Mac, a request never pastes or saves a take, and pressing your dictation key always wins. See docs/remote.md.
+- The groundwork for meetings: Awaaz can tell apart the voices on a call as the call goes on, on this Mac, keeping no audio, and tell whether a voice is one it has a voiceprint for. Nothing in the app uses it yet.
 - Show Pill in Screenshots in the menu bar menu, so a screenshot or recording of a bug can show the pill. It stays on until you turn it off, across restarts.
 
 ### Changed
 
 - Export All also writes meetings.json beside takes.json, and Delete All also deletes meetings, so both cover the text of recorded meetings as Awaaz starts keeping them. A meeting's audio is never stored.
 - Each export uses a fresh folder, so exporting selected takes cannot carry files from a previous export. Export All keeps the app responsive while it prepares the archive.
-- A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size.
+- A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size. Sorting voices in meetings brings back only the parts of FluidAudio's diarizer it runs, in a copy apart from the English engine's, and the app now carries 22 MB of speaker models for it.
 - A take waiting for a click now shows the time left as a small ring where the clipboard icon was, instead of a bar along the bottom, and esc is shown inside the Done button, which now fades with the card and arrives with the caption.
 - The English model is one 601 MB file instead of 1.1 GB: its whole-take pass and its live words share one set of weights, and on 3,947 real takes it heard exactly what the two files did.
 - The macOS prompt for recording other apps' audio now also says Awaaz hears a call's audio when you record a meeting, to write its transcript, ahead of meeting transcripts.

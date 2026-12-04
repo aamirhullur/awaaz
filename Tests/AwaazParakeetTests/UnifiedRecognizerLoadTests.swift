@@ -38,7 +38,6 @@ private final class Loads: Sendable {
             level: AudioLevel(measuring: buffer))
     }
 
-
     // ADR 0002 D129
     @Test func aFailedTakeLoadsTheModelsAgain() async throws {
         let loads = Loads()

@@ -41,6 +41,8 @@ elif [ "$BUNDLE_MODELS" = "0" ]; then
 else
   "$ROOT_DIR/script/fetch-models.sh" unified
   "$ROOT_DIR/script/unified-shared.sh"
+  # ADR 0016 D11
+  "$ROOT_DIR/script/fetch-models.sh" speakers
 fi
 
 # ADR 0014 D47
@@ -74,6 +76,8 @@ chmod +x "$CONTENTS/Helpers/awaaz"
 
 for bundle in "$BIN_DIR"/*.bundle; do
   [ -d "$bundle" ] || continue
+  # ADR 0016 D2
+  [ "${bundle##*/}" != "Awaaz_AwaazSpeakersTests.bundle" ] || continue
   cp -R "$bundle" "$CONTENTS/Resources/"
 done
 
@@ -122,6 +126,8 @@ fi
 if [ "${AWAAZ_NO_MODELS:-0}" != "1" ] && [ "$BUNDLE_MODELS" = "1" ]; then
   echo "==> bundling $UNIFIED"
   stage_unified "$MODELS_DIR" "$CONTENTS/Resources/Models/$UNIFIED"
+  echo "==> bundling $SPEAKERS"
+  stage_speakers "$MODELS_DIR" "$CONTENTS/Resources/Models/$SPEAKERS"
 fi
 
 BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"

@@ -148,6 +148,7 @@ import Testing
             """
         #expect(Self.judged(text) == ["5 comment", "6 trailing comment", "7 block comment"])
         #expect(Self.judged(text, at: "Sources/AwaazParakeet/FluidAudio/Sample.swift").isEmpty)
+        #expect(Self.judged(text, at: "Sources/AwaazSpeakers/FluidAudio/Sample.swift").isEmpty)
         #expect(Self.judged("// swift-tools-version: 6.2\n", at: "Package.swift").isEmpty)
         #expect(
             Self.judged("let a = 1\n// swift-tools-version: 6.2\n", at: "Package.swift") == [

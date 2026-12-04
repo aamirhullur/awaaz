@@ -1,0 +1,144 @@
+import Foundation
+import Testing
+
+@testable import AwaazSpeakers
+
+actor HeldPass {
+    private let pass: SpeakerPass
+
+    init(models: URL) {
+        pass = SpeakerPass(models: models)
+    }
+
+    var mostHeldSeconds: TimeInterval { pass.mostHeldSeconds }
+
+    func add(_ samples: [Float], at start: TimeInterval) async throws {
+        try await pass.add(samples, at: start)
+    }
+
+    func finish() async throws -> SpeakerSorting {
+        try await pass.finish()
+    }
+}
+
+// ADR 0016 D13
+@Suite(
+    .serialized,
+    .enabled(
+        if: Fixture.models != nil, "set AWAAZ_SPEAKER_MODELS to the speaker models' folder"))
+struct SpeakerPassTests {
+    static let rate = WindowFeed.sampleRate
+    static let pieces = [1.3, 7.9, 4.2, 10.0, 2.6, 5.5, 9.1, 0.4, 6.0, 3.3]
+
+    private func folder() throws -> URL {
+        try #require(Fixture.models)
+    }
+
+    private func wholeTrack(_ track: [Float]) async throws -> SpeakerSorting {
+        let manager = OfflineDiarizerManager(config: .default)
+        manager.initialize(models: try await SpeakerModels.load(from: folder()))
+        let result = try await manager.process(audio: track)
+        return SpeakerSorting(result, until: Double(track.count) / Double(Self.rate))
+    }
+
+    private func feed(_ pass: SpeakerPass, _ audio: ArraySlice<Float>, at start: Int) async throws {
+        var index = audio.startIndex
+        var turn = 0
+        while index < audio.endIndex {
+            let end = min(
+                audio.endIndex,
+                index + Int(Self.pieces[turn % Self.pieces.count] * Double(Self.rate)))
+            let at = start + index - audio.startIndex
+            try await pass.add(Array(audio[index..<end]), at: Double(at) / Double(Self.rate))
+            index = end
+            turn += 1
+        }
+    }
+
+    private func der(_ reference: SpeakerSorting, _ heard: SpeakerSorting) -> Double {
+        Scoring.der(reference: Scoring.turns(reference), hypothesis: Scoring.turns(heard))
+    }
+
+    @Test func unevenPiecesSortAsTheWholeTrackDoes() async throws {
+        let audio = try Fixture.synth()
+        let pass = SpeakerPass(models: try folder())
+        try await feed(pass, audio[...], at: 0)
+        #expect(pass.holdsModels)
+        #expect(pass.windows == 12)
+        let sorting = try await pass.finish()
+        let whole = try await wholeTrack(audio)
+        let script = Scoring.der(
+            reference: try Fixture.synthTurns(), hypothesis: Scoring.turns(sorting))
+        print(
+            "speakers: DER \(der(whole, sorting)) against the whole track, \(script) against the script"
+        )
+        #expect(der(whole, sorting) < 0.005)
+        #expect(sorting.speakers == whole.speakers)
+        #expect(sorting.speakers == 4)
+        #expect(script < 0.1)
+        #expect(sorting.centroids.allSatisfy { $0.count == 256 })
+        #expect(pass.mostHeldSeconds <= 20)
+        #expect(pass.skippedWindows == 0)
+        #expect(!pass.holdsModels)
+        #expect(pass.windows == 0)
+    }
+
+    // ADR 0016 D6
+    @Test func aLongSilenceSkipsWindowsAndChangesNothing() async throws {
+        let audio = try Fixture.synth()
+        let cut = 10 * Self.rate
+        let gap = 40 * Self.rate
+        let pass = SpeakerPass(models: try folder())
+        try await feed(pass, audio[..<cut], at: 0)
+        try await feed(pass, audio[cut...], at: cut + gap)
+        let sorting = try await pass.finish()
+        let track = Array(audio[..<cut]) + Array(repeating: 0, count: gap) + Array(audio[cut...])
+        let whole = try await wholeTrack(track)
+        print("speakers: DER \(der(whole, sorting)) against the whole track with a 40 s gap")
+        #expect(pass.skippedWindows == 8)
+        #expect(der(whole, sorting) < 0.005)
+        #expect(sorting.speakers == whole.speakers)
+        #expect(pass.mostHeldSeconds <= 20)
+    }
+
+    // ADR 0016 D6
+    @Test func silenceHearsNoOne() async throws {
+        let config = OfflineDiarizerConfig.default
+        let models = try await SpeakerModels.load(from: folder())
+        let silence = FeedAudio(
+            start: 0, samples: Array(repeating: 0, count: 3 * config.samplesPerWindow))
+        let analysis = try await SpeakerPass.analyze(
+            silence, windows: [0, config.samplesPerStep, 2 * config.samplesPerWindow],
+            models: models,
+            config: config, warmup: true)
+        #expect(analysis.masks.count == 3)
+        #expect(analysis.masks.allSatisfy { $0.allSatisfy { $0 == 0 } })
+        #expect(analysis.embeddings.isEmpty)
+    }
+
+    // ADR 0016 D5
+    @Test func aPrecancelledPieceCanBeSentAgain() async throws {
+        let audio = try Fixture.synth()
+        let cuts = [0, 9 * Self.rate, 21 * Self.rate, audio.count]
+        let pieces = zip(cuts, cuts.dropFirst()).map {
+            (samples: Array(audio[$0..<$1]), start: Double($0) / Double(Self.rate))
+        }
+        let unbroken = SpeakerPass(models: try folder())
+        for piece in pieces {
+            try await unbroken.add(piece.samples, at: piece.start)
+        }
+        let expected = try await unbroken.finish()
+        let held = HeldPass(models: try folder())
+        try await held.add(pieces[0].samples, at: pieces[0].start)
+        let stopped = pieces[1]
+        let stopping = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await held.add(stopped.samples, at: stopped.start)
+        }
+        await #expect(throws: CancellationError.self) { try await stopping.value }
+        for piece in pieces.dropFirst() {
+            try await held.add(piece.samples, at: piece.start)
+        }
+        #expect(try await held.finish() == expected)
+    }
+}
