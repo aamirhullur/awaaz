@@ -31,7 +31,7 @@ final class MeetingCoordinator {
     struct Parts {
         var callTrack: (String) -> any TrackCapturing = { CallTap(app: $0) }
         var youTrack: ([String]) -> any TrackCapturing = { TrackMicrophone(priority: $0) }
-        var inputUse: any InputUseWatching = InputUse()
+        var inputUse: any InputUseWatching = InputUse(isRunning: CallApp.isRunning)
         var route: () -> OutputRoute = { OtherAudioMuter.route() }
         var clock: any Clock<Duration> = ContinuousClock()
         var hostTime: @Sendable (ContinuousClock.Instant) -> UInt64 = { instant in

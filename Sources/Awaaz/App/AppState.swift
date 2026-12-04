@@ -371,7 +371,10 @@ final class AppState {
     }
 
     static func callAppsNow() -> [CallApp] {
-        CallApp.offered(usingMicrophone: InputUse.appsNow(), running: AppCatalog.runningApps())
+        CallApp.offered(
+            processes: InputUse.processesNow(), ownPID: getpid(),
+            open: NSWorkspace.shared.runningApplications.compactMap(CallApp.OpenApp.init),
+            name: { NSRunningApplication(processIdentifier: $0.pid)?.localizedName })
     }
 
     func record(_ app: CallApp) async {

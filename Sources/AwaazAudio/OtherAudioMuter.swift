@@ -29,6 +29,8 @@ public struct AudioProcess: Equatable, Sendable {
     public let object: AudioObjectID
     public let pid: pid_t
     public let bundleID: String
+    /// The path of the process's executable, empty when it cannot be read.
+    public let executable: String
     /// The bundle id of the app the process runs from, its own for an app and the enclosing app's for a helper; empty outside an app.
     public let app: String
     public let isPlaying: Bool
@@ -39,9 +41,32 @@ public struct AudioProcess: Equatable, Sendable {
         object: AudioObjectID, pid: pid_t, bundleID: String, app: String = "", isPlaying: Bool,
         isRecording: Bool = false
     ) {
+        self.init(
+            object: object, pid: pid, bundleID: bundleID, executable: "", app: app,
+            isPlaying: isPlaying, isRecording: isRecording)
+    }
+
+    /// A process as the HAL lists it, with its app read from the outermost app bundle around `executable`.
+    public init(
+        object: AudioObjectID, pid: pid_t, bundleID: String, executable: String, isPlaying: Bool,
+        isRecording: Bool = false
+    ) {
+        let app = OtherAudioMuter.appPath(ofExecutable: executable).flatMap {
+            Bundle(url: URL(filePath: $0))?.bundleIdentifier
+        }
+        self.init(
+            object: object, pid: pid, bundleID: bundleID, executable: executable, app: app ?? "",
+            isPlaying: isPlaying, isRecording: isRecording)
+    }
+
+    private init(
+        object: AudioObjectID, pid: pid_t, bundleID: String, executable: String, app: String,
+        isPlaying: Bool, isRecording: Bool
+    ) {
         self.object = object
         self.pid = pid
         self.bundleID = bundleID
+        self.executable = executable
         self.app = app
         self.isPlaying = isPlaying
         self.isRecording = isRecording
@@ -322,7 +347,7 @@ public final class OtherAudioMuter: OtherAudioMuting {
             return AudioProcess(
                 object: object, pid: pid,
                 bundleID: string(kAudioProcessPropertyBundleID, of: object) ?? "",
-                app: appURL(of: pid).flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "",
+                executable: executablePath(of: pid) ?? "",
                 isPlaying: value(
                     kAudioProcessPropertyIsRunningOutput, of: object, initial: UInt32(0)
                 )
@@ -354,10 +379,14 @@ public final class OtherAudioMuter: OtherAudioMuting {
 
     // ADR 0003 D108
     static func appURL(of pid: pid_t) -> URL? {
+        executablePath(of: pid).flatMap(appPath(ofExecutable:)).map { URL(filePath: $0) }
+    }
+
+    static func executablePath(of pid: pid_t) -> String? {
         guard pid > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        return appPath(ofExecutable: String(cString: buffer)).map { URL(filePath: $0) }
+        return String(cString: buffer)
     }
 
     // ADR 0003 D109
