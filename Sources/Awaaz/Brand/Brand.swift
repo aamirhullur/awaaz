@@ -260,6 +260,7 @@ public enum Brand {
         public static let menuBarListening = "menubar-listening"
         public static let menuBarWriting = "menubar-writing"
         public static let menuBarPaused = "menubar-paused"
+        public static let menuBarRecording = "menubar-recording"
         public static let menuBarError = "exclamationmark.triangle"
         public static let menuBarAttention = "exclamationmark.circle"
         public static let microphone = "mic.fill"

@@ -34,6 +34,12 @@ public struct InputUse: InputUseWatching {
         }
     }
 
+    // ADR 0003 D207
+    /// The apps using a microphone now, by bundle id, read once from the HAL, as for a menu that is opening; it starts no watch.
+    public static func appsNow() -> Set<String> {
+        apps(of: OtherAudioMuter.processes(), ownPID: getpid())
+    }
+
     /// The apps among `processes` running an input now, by bundle id: a helper as the app it runs from, WebKit as Safari, without `ownPID`.
     public static func apps(of processes: [AudioProcess], ownPID: pid_t) -> Set<String> {
         Set(

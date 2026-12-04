@@ -7,7 +7,8 @@ struct MiniPill: View {
     var body: some View {
         let status = MiniPillStatus(
             isPaused: appState.isPaused, permissionsMissing: appState.permissionsMissing,
-            activity: appState.coordinator.activity)
+            activity: appState.coordinator.activity,
+            recording: appState.meetings.recording?.appName)
         let hint = status.hint(
             keyName: appState.settings.hotkey.keyName, toggles: appState.settings.tapsToToggle)
         Button {
@@ -64,7 +65,7 @@ struct MiniPill: View {
             live
             ? appState.preview.levels
             : LevelHistory(
-                settled: status == .ready
+                settled: status == .ready || status.isRecording
                     ? Brand.MiniPill.readyLevels
                     : Array(
                         repeating: LevelHistory.silence, count: Brand.MiniPill.readyLevels.count))

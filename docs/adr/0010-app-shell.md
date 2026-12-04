@@ -136,7 +136,7 @@ Where: `Sources/Awaaz/App/AppState.swift` (AppState.previewDemoAtLaunch)
 
 Where: `Sources/Awaaz/App/AppStatus.swift` (AppStatus.init)
 
-Missing permissions first, then a take in flight or its error, then Pause Listening: a take already listening or writing when the pause comes in still shows as one.
+Missing permissions first, then a take in flight or its error, then a meeting recording, then Pause Listening: a take already listening or writing when the pause comes in still shows as one, a take mid-call shows as the take and the recording icon comes back when it ends, and a recording shows even while listening is paused, since pausing stops only the hotkey.
 
 ### D23. Headless launch skips scenes, app survives close
 
@@ -328,7 +328,7 @@ Where: `Sources/Awaaz/MenuBar/LastTakeSummary.swift` (LastTakeSummary.init)
 
 Where: `Sources/Awaaz/MenuBar/MenuBarIcon.swift` (MenuBarIcon)
 
-The template images the menu bar shows for idle, listening, writing and paused, from the resource bundle. Loaded once; macOS tints them for the light, dark and tinted menu bar appearances.
+The template images the menu bar shows for idle, listening, writing, paused and recording a call, from the resource bundle. Recording is the idle wave with a filled dot where the bar stands, drawn from the idle images so it keeps their stroke. Loaded once; macOS tints them for the light, dark and tinted menu bar appearances.
 
 ### D55. Icon built from 1x and 2x PNGs
 
@@ -611,3 +611,9 @@ Starting the server makes the data folder, takes the lock file and binds the soc
 Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.start), `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.hear)
 
 The app never opens a path for a caller. If it did, a program could get a transcript of a file it cannot read itself, with Awaaz's rights, and a file in Documents or Desktop would make macOS ask the person about Awaaz for a request they did not make. So the caller opens the file and sends the open descriptor with the transcribe line (SCM_RIGHTS); a transcribe line without exactly one descriptor is refused as `noFile`, and every descriptor the server receives is closed on every path: after the request ends however it ends, with a busy answer, with a refused or unreadable line, with any other request, and when the client goes with a line unfinished. The app reads the audio straight through the descriptor by opening `/dev/fd/<n>`, which on macOS duplicates the descriptor rather than opening the file again, so no path, permission or privacy check of Awaaz's own is involved; tried 2026-11-29 with aiff and m4a, both read whole. That shares the caller's file offset, so the app seeks to the start first. Only a regular file is heard: a pipe, socket or device could leave the read waiting forever, so it is unsupported audio. No scratch copy is made.
+
+### D102. Which apps use a microphone is read when a menu opens
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened(), AppState.callAppsNow()), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (CallApp)
+
+The menu offers to record an app that is using a microphone, so it needs to know which apps are. Nothing runs between calls (ADR 0017 D9), so instead of watching, the app reads the HAL's process list once each time a menu begins tracking, with the time the menu shows a recording's length from, and names each app by its running application. While a meeting records nothing is read. Until call detection exists, any app using a microphone other than Awaaz is offered.

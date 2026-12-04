@@ -2,6 +2,7 @@ import AwaazAudio
 import AwaazCore
 import AwaazSpeech
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import SwiftUI
 
@@ -20,10 +21,15 @@ final class UIWorld {
         filePath: NSHomeDirectory() + "/Library/Application Support/Awaaz",
         directoryHint: .isDirectory)
 
+    // ADR 0013 D323
+    static let callApp = CallApp(bundleID: "us.zoom.xos", name: "Zoom")
+
     let fixture: E2EFixture
     let store: TakeStore
     let defaults: UserDefaults
     let appState: AppState
+    let callTrack = FakeTrack()
+    let youTrack = FakeTrack()
     private let directory: URL
     private let suiteName: String
 
@@ -46,9 +52,16 @@ final class UIWorld {
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
         E2EFixture.seedDefaults(defaults)
         self.defaults = defaults
+        var meetingParts = MeetingCoordinator.Parts()
+        meetingParts.callTrack = { [callTrack] _ in callTrack }
+        meetingParts.youTrack = { [youTrack] _ in youTrack }
+        meetingParts.inputUse = FakeInputUse([Self.callApp.bundleID])
+        meetingParts.route = { .headphones }
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
-            storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload)
+            storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,
+            meetingParts: meetingParts)
+        appState.appsUsingMicrophone = { [] }
         appState.permissions.show(
             microphone: .granted, accessibility: .granted, speech: .installed,
             supportedLocales: Self.locales, globeKey: .doNothing)

@@ -73,6 +73,10 @@ final class AppState {
     private(set) var custody: StoreOpener.Custody?
     // ADR 0010 D11
     private(set) var optionHeldAtMenuOpen = false
+    // ADR 0010 D102
+    private(set) var callApps: [CallApp] = []
+    private(set) var menuOpenedAt = AppClock.now
+    @ObservationIgnored var appsUsingMicrophone: () -> [CallApp] = { AppState.callAppsNow() }
     // ADR 0010 D12
     var windowRequest: String?
     // ADR 0007 D2
@@ -107,7 +111,7 @@ final class AppState {
     var status: AppStatus {
         AppStatus(
             permissionsMissing: permissionsMissing, activity: coordinator.activity,
-            isPaused: isPaused)
+            isPaused: isPaused, isRecording: meetings.recording != nil)
     }
 
     var errorMessage: String? {
@@ -203,7 +207,8 @@ final class AppState {
     init(
         offscreen store: TakeStore?, settings: Settings = Settings(), defaults: UserDefaults,
         storeDirectory: URL, custody: StoreOpener.Custody? = .enclave,
-        englishDownload: EnglishDownload.Phase = .notNeeded
+        englishDownload: EnglishDownload.Phase = .notNeeded,
+        meetingParts: MeetingCoordinator.Parts = MeetingCoordinator.Parts()
     ) {
         self.settings = settings
         self.defaults = defaults
@@ -218,7 +223,7 @@ final class AppState {
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
-        meetings = MeetingCoordinator(takes: coordinator, settings: settings)
+        meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
@@ -334,8 +339,45 @@ final class AppState {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.optionHeldAtMenuOpen = NSEvent.modifierFlags.contains(.option)
+                self?.menuOpened()
             }
         }
+    }
+
+    // ADR 0010 D102
+    func menuOpened() {
+        menuOpenedAt = AppClock.now
+        let apps = meetings.recording == nil ? appsUsingMicrophone() : []
+        if apps != callApps { callApps = apps }
+    }
+
+    static func callAppsNow() -> [CallApp] {
+        InputUse.appsNow().map { bundleID in
+            CallApp(
+                bundleID: bundleID,
+                name: NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .first?.localizedName ?? bundleID)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func record(_ app: CallApp) async {
+        callApps = []
+        await meetings.start(app: app.bundleID, name: app.name)
+    }
+
+    func stopRecording() async {
+        await meetings.stop()
+    }
+
+    // ADR 0011 D358
+    var deleteWaitsForTheCall: Bool {
+        meetings.phase != .idle
+    }
+
+    func deleteEverything() {
+        guard !deleteWaitsForTheCall else { return }
+        history.deleteAll()
     }
 
     // ADR 0005 D2
@@ -357,7 +399,10 @@ final class AppState {
         let pruner = pruner
         pruner.isTakeInFlight = { coordinator.hasTakeInFlight }
         pruner.pruned = { history.reload() }
-        meetings.ended = { _ in pruner.prune() }
+        meetings.ended = { _ in
+            pruner.prune()
+            history.reload()
+        }
         coordinator.stored = { [weak coordinator] id in
             pruner.stored(id)
             if let store = coordinator?.store {

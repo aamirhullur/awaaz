@@ -1241,3 +1241,9 @@ An old source that stops delivering without ending, such as a stalled device, wo
 Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.settled), `Tests/AwaazAudioTests/PauseCutterTests.swift` (PauseCutterTests.noPieceToComeStartsBeforeTheSettledTime)
 
 The meeting holds a You line on speakers until every call line that could be its source is known (ADR 0017 D4). A call line comes from a call piece, so the call cutter reports the earliest time a piece still to come can start: the start of a piece waiting to be returned or of the stretch it has not cut yet, read from the buffer spans, or the end of the last accepted buffer when neither is pending. A held line settles once that time is past its end plus the slack.
+
+### D207. Microphone use can be read once, without a watch
+
+Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.appsNow())
+
+The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so the same rule as D200 is applied to one read of the process list, and nothing is left listening afterwards.

@@ -1925,3 +1925,9 @@ A meeting test needs each piece heard as known words. The stand-in maps a piece 
 Where: `Tests/AwaazTests/MeetingCoordinatorTests.swift` (HostNow, Voice, FakeCall)
 
 The meeting coordinator turns a press into host time to skip the You track, and the cutters place pieces by host time. The fake call stamps each 20 ms buffer of both tracks on a fake host clock, delivers them in time order, and moves the clock with them, so a press made after playing to 4 s is at 4 s of the call, without waiting in real time. The coordinator asks for the host time of an instant, and the fake answers with the call time now: the test plays no more of the call until a press or a release has been handled, so that is the time it was made. When the coordinator took host time now and subtracted the real time since the press, a press handled late under a loaded `script/verify.py` run landed early on this clock, which stands still, and the dictation test failed.
+
+### D323. The UI world records meetings with fake tracks
+
+Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.callApp)
+
+The menu, the pill and the Privacy page are tested with a meeting really recording, so the UI world builds its app state with fake call and You tracks, a mic-use stand-in that says the call app holds the microphone, and the headphones route. Nothing reads the real process list: which apps use a microphone is a stand-in that says none until a test says otherwise.

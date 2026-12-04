@@ -85,6 +85,7 @@ let package = Package(
             name: "AwaazUITests",
             dependencies: [
                 "Awaaz",
+                "AwaazTestSupport",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
                 .product(name: "ViewInspector", package: "ViewInspector"),
             ],
