@@ -56,7 +56,7 @@ extension Brand {
         static let tagGap: CGFloat = 6
         static let tag: SwiftUI.Font = .system(size: 12.5, weight: .medium)
 
-        // ADR 0011 D384
+        // ADR 0011 D386
         static let cardWidth: CGFloat = 336
         static let cardPaddingBottom: CGFloat = 11
         static let cardGap: CGFloat = 10

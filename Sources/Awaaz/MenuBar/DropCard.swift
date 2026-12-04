@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// ADR 0011 D383
+// ADR 0011 D385
 final class DropCard {
     var place: (MeetingWindow, NSSize) -> Void = { _, _ in }
     var shownChanged: (Bool) -> Void = { _ in }
@@ -57,7 +57,7 @@ final class DropCard {
         shownChanged(false)
     }
 
-    // ADR 0011 D383
+    // ADR 0011 D385
     private final class Host: NSHostingView<AnyView> {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }

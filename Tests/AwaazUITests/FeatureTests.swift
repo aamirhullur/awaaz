@@ -913,7 +913,7 @@ extension OffscreenUI {
             #expect(paused == 2)
         }
 
-        // ADR 0011 D384
+        // ADR 0011 D386
         @Test func theSavedCardSaysWhatWasKeptAndOpensTheMeeting() throws {
             var opened = 0
             let card = try SavedCard(

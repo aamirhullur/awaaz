@@ -115,7 +115,7 @@ final class MeetingCoordinator {
     // ADR 0017 D12
     private(set) var store: TakeStore?
     @ObservationIgnored var ended: ((UUID) -> Void)?
-    // ADR 0011 D384
+    // ADR 0011 D386
     @ObservationIgnored var saved: ((SavedMeeting) -> Void)?
     // ADR 0017 D23
     @ObservationIgnored var takeBegins: (() -> Void)?
@@ -721,7 +721,7 @@ extension MeetingCoordinator {
         try store.addBookmark(at: offset, to: meeting)
     }
 
-    // ADR 0011 D384
+    // ADR 0011 D386
     @concurrent
     private nonisolated static func saved(
         _ meeting: UUID, in store: TakeStore

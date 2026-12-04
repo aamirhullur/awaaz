@@ -5,7 +5,7 @@ import QuartzCore
 final class MeetingWindow: NSPanel {
     enum Reach {
         case none
-        // ADR 0011 D383
+        // ADR 0011 D385
         case clicks
         case keys
     }
@@ -52,7 +52,7 @@ final class MeetingWindow: NSPanel {
         closes()
     }
 
-    // ADR 0011 D383
+    // ADR 0011 D385
     func trackPointer() {
         guard let contentView, tracking == nil else { return }
         let area = NSTrackingArea(

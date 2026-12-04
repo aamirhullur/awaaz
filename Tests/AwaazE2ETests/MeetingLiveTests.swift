@@ -219,7 +219,7 @@ extension E2E {
             )?.post(tap: .cghidEventTap)
         }
 
-        // ADR 0011 D384
+        // ADR 0011 D386
         @Test func theSavedCardOpensTheMeetingAndNeverTakesTheKeys() async throws {
             try await Self.withCall { app in
                 let front = SystemFocus.frontPID
@@ -248,7 +248,7 @@ extension E2E {
             }
         }
 
-        // ADR 0011 D383
+        // ADR 0011 D385
         @Test func theSavedCardLeavesAfterEightSecondsButNotWhileThePointerIsOnIt() async throws {
             try await Self.withCall { app in
                 _ = try await Self.endWithAMark(app)
@@ -274,7 +274,7 @@ extension E2E {
             }
         }
 
-        // ADR 0011 D384
+        // ADR 0011 D386
         @Test func aNewRecordingLiftsTheSavedCard() async throws {
             try await Self.withCall { app in
                 _ = try await Self.endWithAMark(app)

@@ -5,7 +5,7 @@ import Testing
 
 @testable import Awaaz
 
-// ADR 0011 D384
+// ADR 0011 D386
 @MainActor @Suite struct SavedCardTests {
     nonisolated struct Summary: Sendable, CustomTestStringConvertible {
         let minutes: Double
@@ -89,7 +89,7 @@ import Testing
     }
 }
 
-// ADR 0011 D383
+// ADR 0011 D385
 @MainActor @Suite struct CardHoldTests {
     @Test func theHoldEndsOnceAfterItsTime() async {
         let clock = TestClock()

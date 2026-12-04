@@ -1,6 +1,6 @@
 import Foundation
 
-// ADR 0011 D384
+// ADR 0011 D386
 nonisolated struct SavedMeeting: Equatable, Sendable {
     let id: UUID
     let duration: TimeInterval

@@ -74,7 +74,7 @@ extension OffscreenUI {
                 size: .width(150), named: "tag")
         }
 
-        // ADR 0011 D384
+        // ADR 0011 D386
         @Test func savedCard() {
             let cards: [(String, Int, Int)] = [("all", 23, 3), ("marks", 0, 3), ("plain", 0, 0)]
             for (name, screens, marks) in cards {

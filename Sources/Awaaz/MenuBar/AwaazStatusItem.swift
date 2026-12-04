@@ -84,7 +84,7 @@ final class AwaazStatusItem: NSObject {
             item.menu = look.meeting == nil ? menu : nil
         }
         if look.meeting == nil { closePanel() }
-        // ADR 0011 D384
+        // ADR 0011 D386
         if meetings.phase != .idle { card.dismiss() }
         allowMark(meetings.canMark)
         showTag(meetings.markedMinute)
@@ -229,7 +229,7 @@ final class AwaazStatusItem: NSObject {
         Task.immediate { await appState.meetings.mark() }
     }
 
-    // ADR 0011 D384
+    // ADR 0011 D386
     private func showSaved(_ saved: SavedMeeting) {
         guard appState.meetings.phase == .idle else { return }
         let content = SavedCard(saved: saved) { [weak self] in
