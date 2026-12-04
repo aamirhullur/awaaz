@@ -3,6 +3,7 @@ import { types } from "node:util";
 
 export const SELF = "self";
 const MEETING_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+const DEEPEST = 32;
 const PERSON_ID = /^[a-z0-9][a-z0-9_-]*$/;
 const INSTANTS = ["join", "leave", "mute", "unmute"];
 const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
@@ -91,6 +92,7 @@ function plain(value, where, above) {
   if (typeof value !== "object") throw new ScenarioError(`${where}: a ${typeof value} is not JSON data`);
   if (types.isProxy(value)) throw new ScenarioError(`${where}: a proxy is not JSON data`);
   if (above.includes(value)) throw new ScenarioError(`${where}: refers back to itself`);
+  if (above.length >= DEEPEST) throw new ScenarioError(`${where}: nested deeper than ${DEEPEST} levels, which no scenario needs`);
   const list = Array.isArray(value);
   const prototype = Object.getPrototypeOf(value);
   if (list ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
