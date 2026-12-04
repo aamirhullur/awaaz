@@ -3,7 +3,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRATCH="$ROOT_DIR/.build-e2e"
+# ADR 0013 D337
+source "$ROOT_DIR/script/e2e-paths.sh"
+SCRATCH="$(e2e_scratch "$ROOT_DIR")" || exit 2
 DIST="$SCRATCH/dist"
 APP="$DIST/Awaaz E2E.app"
 BUNDLE_ID="com.razah.awaaz.e2e.dev"
@@ -11,15 +13,28 @@ AWAY=0
 REBUILD=0
 RECORD=0
 KEEP=0
+ALLOW_SKIPS=0
 FILTER=""
+SIMULATE=""
+usage_error() {
+  echo "error: $1" >&2
+  echo "usage: script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--allow-skips] [--simulate-full-screen <app>] [--filter <regex>]" >&2
+  exit 2
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --i-am-away) AWAY=1 ;;
     --rebuild) REBUILD=1 ;;
     --record) RECORD=1 ;;
     --keep) KEEP=1 ;;
-    --filter) FILTER="$2"; shift ;;
-    *) echo "error: unknown option $1" >&2; exit 1 ;;
+    --allow-skips) ALLOW_SKIPS=1 ;;
+    --filter)
+      [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || usage_error "--filter needs a regex"
+      FILTER="$2"; shift ;;
+    --simulate-full-screen)
+      [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || usage_error "--simulate-full-screen needs an app name"
+      SIMULATE="$2"; shift ;;
+    *) usage_error "unknown option $1" ;;
   esac
   shift
 done
@@ -30,7 +45,8 @@ warning: script/e2e.sh builds and drives the real Awaaz E2E app in the backgroun
 appear on screen, behind your apps, without taking the focus, for several minutes, and it
 reads and restores the clipboard. Run it only while you are away from the Mac:
 
-  script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--filter <regex>]
+  script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--allow-skips]
+    [--simulate-full-screen <app>] [--filter <regex>]
 
 The default `swift test` already covers the UI offscreen and opens no window.
 WARNING
@@ -38,8 +54,15 @@ WARNING
 fi
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
-ARTIFACTS="$SCRATCH/artifacts/$STAMP"
-mkdir -p "$ARTIFACTS"
+mkdir -p "$SCRATCH/artifacts"
+ARTIFACTS="$(mktemp -d "$SCRATCH/artifacts/$STAMP-XXXXXX")"
+
+# ADR 0013 D334
+unset AWAAZ_E2E_FULL_SCREEN_APP
+if [ -n "$SIMULATE" ]; then
+  export AWAAZ_E2E_FULL_SCREEN_APP="$SIMULATE"
+  echo "==> simulating a full-screen $SIMULATE in front: every window test will skip"
+fi
 
 if [ "$REBUILD" = "0" ] && [ -d "$APP" ] &&
   [ -z "$(find "$ROOT_DIR/Sources" "$ROOT_DIR/Resources" "$ROOT_DIR/Package.swift" \
@@ -76,7 +99,12 @@ echo "==> swift test (E2E), artifacts in $ARTIFACTS"
 STATUS=0
 AWAAZ_E2E=1 AWAAZ_E2E_RECORD="$RECORD" AWAAZ_E2E_ARTIFACTS="$ARTIFACTS" AWAAZ_E2E_APP="$APP" \
   swift test --scratch-path "$SCRATCH" --no-parallel \
+  --event-stream-output-path "$ARTIFACTS/events.jsonl" --event-stream-version 0 \
   --filter "AwaazE2ETests${FILTER:+.*$FILTER}" 2>&1 | tee "$ARTIFACTS/test.log" || STATUS=$?
+if [ "$STATUS" -gt 128 ]; then
+  echo "==> the test run was stopped by signal $((STATUS - 128)); counting it as a failure"
+  STATUS=1
+fi
 
 snapshot > "$ARTIFACTS/isolation-after.txt"
 if diff -q "$ARTIFACTS/isolation-before.txt" "$ARTIFACTS/isolation-after.txt" >/dev/null; then
@@ -89,7 +117,8 @@ else
 fi
 
 # ADR 0013 D305
-pkill -f "$APP/Contents/MacOS/" >/dev/null 2>&1 || true
+STRAYS="$(e2e_pids "$APP")"
+[ -z "$STRAYS" ] || kill $STRAYS >/dev/null 2>&1 || true
 defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
 rm -rf "$HOME/Library/Saved Application State/$BUNDLE_ID.savedState"
 if [ "$KEEP" = "0" ]; then
@@ -98,4 +127,8 @@ fi
 
 echo "==> artifacts: $ARTIFACTS"
 echo "    screenshots: $ARTIFACTS/screens"
-exit "$STATUS"
+
+# ADR 0013 D335
+VERDICT=0
+python3 -I "$ROOT_DIR/script/e2e-verdict.py" "$ARTIFACTS" "$STATUS" "$ALLOW_SKIPS" || VERDICT=$?
+exit "$VERDICT"
