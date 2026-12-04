@@ -87,7 +87,7 @@ final class AppSession {
             throw E2EError("no app at \(bundle.path(percentEncoded: false)), run script/e2e.sh")
         }
         if opensWindow, let app = SystemFocus.fullScreenApp {
-            try Test.cancel(Self.fullScreenSkip(app))
+            try Skip.becauseFullScreen(app)
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
@@ -192,17 +192,8 @@ final class AppSession {
             }
         } catch  where Screenshot.hasWindowOffScreen(pid: pid) {
             // ADR 0013 D142
-            try Test.cancel(Self.fullScreenSkip(SystemFocus.fullScreenApp ?? "the app in front"))
+            try Skip.becauseFullScreen(SystemFocus.fullScreenApp ?? "the app in front")
         }
-    }
-
-    // ADR 0013 D143
-    static func fullScreenSkip(_ app: String) -> Comment {
-        Comment(
-            rawValue:
-                "skipped: \(app) is full screen, so the main window would open on another Space where"
-                + " Accessibility cannot see it; run window suites with no full-screen app in front"
-        )
     }
 
     func settingsPage(timeout: Duration = .seconds(5)) async throws -> AXElement {
@@ -272,7 +263,7 @@ final class AppSession {
         do {
             try await Wait.until(what, timeout: timeout, effect)
         } catch {
-            try Test.cancel("skipped: no \(what) within \(timeout); \(reason)")
+            try Skip.becauseNoEffect(what, within: timeout, reason: reason)
         }
     }
 

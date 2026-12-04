@@ -83,6 +83,11 @@ nonisolated enum SystemFocus {
 
     // ADR 0013 D171
     static var fullScreenApp: String? {
+        // ADR 0013 D334
+        if let app = ProcessInfo.processInfo.environment["AWAAZ_E2E_FULL_SCREEN_APP"], !app.isEmpty
+        {
+            return app
+        }
         guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
         var window: AnyObject?
         guard

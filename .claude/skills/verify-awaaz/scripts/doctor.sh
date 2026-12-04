@@ -3,7 +3,9 @@
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
-APP="$ROOT/.build-e2e/dist/Awaaz E2E.app"
+source "$ROOT/script/e2e-paths.sh"
+SCRATCH="$(e2e_scratch "$ROOT")" || exit 2
+APP="$SCRATCH/dist/Awaaz E2E.app"
 BUNDLE_ID="com.razah.awaaz.e2e.dev"
 FAIL=0
 ok() { echo "OK    $*"; }
@@ -59,7 +61,7 @@ rm -f "$GRANTS"
   || bad "Screen Recording not granted to this shell's app (screenshots will be blank)"
 case "$FULL" in
   false) ok "the app in front ($FRONT) is not full screen" ;;
-  true) warn "the app in front ($FRONT) is full screen: the Hotkey suite opens no window and runs; every test that opens the main window skips before launching (to prove one, run with no full-screen app in front; never change the person's windows)" ;;
+  true) warn "the app in front ($FRONT) is full screen: the Hotkey suite opens no window and runs; every test that opens the main window skips before launching, and the run exits 4, not verified (to prove one, run with no full-screen app in front; never change the person's windows)" ;;
   *) warn "could not tell whether the app in front ($FRONT) is full screen" ;;
 esac
 
@@ -80,17 +82,17 @@ else
   warn "no $APP yet; drive.sh builds it (about 2 to 10 minutes)"
 fi
 
-STRAYS="$(pgrep -f "$APP/Contents/MacOS/" || true)"
+STRAYS="$(e2e_pids "$APP" | tr '\n' ' ')"
 [ -z "$STRAYS" ] && ok "no Awaaz E2E process running" \
   || warn "Awaaz E2E already running (pid $STRAYS): another run may be driving it; do not start a second, ask"
-if pgrep -f "swift test --scratch-path $ROOT/.build-e2e" >/dev/null; then
+if pgrep -f "swift test --scratch-path $SCRATCH" >/dev/null; then
   bad "an E2E swift test is already running from this checkout; two runs share the screen and pasteboard"
 fi
 
 RUNNING="$(pgrep -lf 'Awaaz Dev.app/Contents/MacOS|/Awaaz.app/Contents/MacOS' | sed 's/^[0-9]* //' | tr '\n' ';' || true)"
 [ -n "$RUNNING" ] && echo "INFO  also running, never touched by this skill: $RUNNING"
 # ADR 0013 D5
-LATEST="$(ls -1d "$ROOT"/.build-e2e/artifacts/[0-9]*-[0-9]*/ 2>/dev/null | tail -1)"
+LATEST="$(ls -1d "$SCRATCH"/artifacts/[0-9]*-[0-9]*/ 2>/dev/null | tail -1)"
 [ -n "$LATEST" ] && echo "INFO  latest evidence: $LATEST"
 
 exit "$FAIL"

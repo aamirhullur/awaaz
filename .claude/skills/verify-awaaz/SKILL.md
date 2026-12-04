@@ -15,6 +15,8 @@ The run puts the app's windows on screen, behind the front app, for minutes. It 
 
 ## Launch
 
+In a worktree, share one build folder with the tests: `export AWAAZ_SCRATCH_PATH=.build` before `script/verify.py tests`, `swift test --scratch-path .build` and any E2E run or helper here. Unset, E2E builds into `.build-e2e`, a second multi-GB build. The paths below say `.build-e2e`; read them as your build folder.
+
 There is no long-lived server. Each test launches its own fresh instance and ends it, so launch means building the app once:
 
 - `AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH="$PWD/.build-e2e" AWAAZ_DIST_DIR="$PWD/.build-e2e/dist" script/build.sh > .build-e2e/build.log 2>&1`. This is the exact build `script/e2e.sh` does. Run it in the background (2 to 10 minutes cold). It is ready when the log ends `==> built .../.build-e2e/dist/Awaaz E2E.app`. It needs no consent: it opens nothing.
@@ -56,9 +58,11 @@ The harness drives the core take from the key's edges on, through the real decod
 
 ## Evidence
 
-Every run writes `.build-e2e/artifacts/<YYYYMMDD-HHMMSS>/`. The folder is gitignored and survives cleanup. It holds:
+Every run writes `<build folder>/artifacts/<YYYYMMDD-HHMMSS>-<random>/`, where the build folder is `$AWAAZ_SCRATCH_PATH`, or `.build-e2e` when it is unset. The folder is gitignored and survives cleanup. It holds:
 
-- `proof.md`: the filter, commit (marked dirty when it is), app build, exit status, isolation result, each test's result, and every file below. Start the report from it.
+- `proof.md`: the filter, commit (marked dirty when it is), app build, exit status, how many tests did not run, isolation result, each test's result, and every file below. Start the report from it.
+- `events.jsonl`: Swift Testing's event stream, which decides whether every test ran.
+- `skipped.tsv`, only when tests did not run: one line per skipped test or case, with its group, test id and reason.
 - `test.log`: the full Swift Testing output. `build.log` appears only when this run built the app.
 - `tests/<Test>-<appearance>/`: that test's screenshots, plus `failure.ax.txt`, its Accessibility tree, when the test threw. `screens/` holds a copy of every screenshot.
 - `isolation-before.txt`, `isolation-after.txt`, and `isolation.diff` when they differ. These cover the data folders and defaults of Awaaz and Awaaz Dev, and `/Applications/Awaaz.app`. A running Awaaz or Awaaz Dev can change them by itself. Say which one before blaming the run.
@@ -69,21 +73,21 @@ Proof standards:
 - Drive the user's path: a sidebar row, a button, a sheet or a menu item, as a person would. Do not drive an internal setter.
 - Capture the action and the resulting state. Assert the visible change (a row, a count in `page.subtitle`, a tab label like `Learned, 2`) and the stored one. For a mutation, relaunch with `app.relaunch()` (same folder) and see it again. Or read the file it wrote under `roots/` (Export writes `takes.json`, `dictionary.json`, `fixes.json` and the `.m4a` files).
 - Open every screenshot you cite (Read it) and check that it shows the window and the thing claimed at a normal size. Never cite one you have not looked at.
-- A test the harness reports skipped (`keysToProcess` keys, a menu item the background app ignored, or a full-screen app in front) is not verified. Report it as skipped with its reason.
+- A test that did not run is not verified. The run reads Swift Testing's event stream, prints `NOT VERIFIED: N test(s) did not run` with each reason, writes them to `skipped.tsv`, and exits 4 (failures exit 1). It also exits 4 when the stream is missing, malformed or never ended, and 3 when no test ran. `--allow-skips` turns only skipped tests into a pass, never an unfinished or malformed stream; a run with it that printed `NOT VERIFIED` is still not verified. Report such a run as "not verified: N window tests skipped" with the reason it printed (a full-screen app in front, `keysToProcess` keys or a menu item the background app ignored, a disabled test), and name the journeys it leaves unproven. Never write "E2E passed" for a run that exited 4, or that was run with `--allow-skips` and printed `NOT VERIFIED`. A 91-test skip went out as "E2E passed" on three PRs on 2026-12-04.
 - The fixture and the throwaway store are the production boundary. Do not mock beyond them.
 
 ## Cleanup
 
-`.claude/skills/verify-awaaz/scripts/cleanup.sh` ends only processes running from `.build-e2e/dist/Awaaz E2E.app` and deletes the E2E defaults domain and saved window state. It also removes every `roots/` throwaway store. It keeps `proof.md`, the logs, `tests/` and `screens/`. Run it after every run, failed ones included, then `ls .build-e2e/artifacts/<stamp>/proof.md` to confirm the evidence is still there. `cleanup.sh --all-evidence` also deletes the evidence folders. Use it only when the person asks. Never `pkill` Awaaz or Awaaz Dev, and never run `script/run.sh` for verification, since it ends every Awaaz Dev.
+`.claude/skills/verify-awaaz/scripts/cleanup.sh` ends only processes whose executable path starts with `<build folder>/dist/Awaaz E2E.app/Contents/MacOS/` (compared as plain text, not a pattern), deletes only real folders inside the build folder's artifacts (never through a symlink), refuses a build folder outside the checkout (exit 2), and deletes the E2E defaults domain and saved window state. It also removes every `roots/` throwaway store. It keeps `proof.md`, the logs, `tests/` and `screens/`. Run it after every run, failed ones included, then `ls .build-e2e/artifacts/<stamp>/proof.md` to confirm the evidence is still there. `cleanup.sh --all-evidence` also deletes the evidence folders. Use it only when the person asks. Never `pkill` Awaaz or Awaaz Dev, and never run `script/run.sh` for verification, since it ends every Awaaz Dev.
 
 ## Helpers
 
 | Command | Does |
 |---|---|
 | `.claude/skills/verify-awaaz/scripts/doctor.sh` | read-only fitness check, exit 0 or 1 |
-| `.claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter <regex> [--rebuild]` | builds if stale, runs the matching E2E tests with `--keep`, writes `proof.md`, prints the evidence folder |
+| `.claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter <regex> [--rebuild] [--allow-skips] [--simulate-full-screen <app>]` | builds if stale, runs the matching E2E tests with `--keep`, writes `proof.md`, prints the evidence folder; exits 4 when tests did not run, 3 when the filter matched none |
 | `.claude/skills/verify-awaaz/scripts/cleanup.sh [--all-evidence]` | ends leftover E2E instances, clears E2E settings and throwaway stores, keeps evidence |
-| `script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--filter <regex>]` | the underlying runner. `--record` rewrites `Tests/AwaazE2ETests/References`, so use it only for a deliberate visual change |
+| `script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--allow-skips] [--simulate-full-screen <app>] [--filter <regex>]` | the underlying runner: exits 0 when every test ran and passed, 1 on a failure, 4 when tests did not run; `--allow-skips` turns that 4 into 0. `--record` rewrites `Tests/AwaazE2ETests/References`, so use it only for a deliberate visual change |
 
 ## Feature map
 

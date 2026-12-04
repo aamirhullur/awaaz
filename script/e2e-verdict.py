@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+# ADR 0013 D335
+import json
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+NOT_RUN = ("testSkipped", "testCancelled", "testCaseCancelled")
+
+
+class Stream:
+    def __init__(self):
+        self.problem = None
+        self.started = 0
+        self.not_run = {}
+
+
+def read_stream(path):
+    stream = Stream()
+
+    def fail(problem):
+        stream.problem = problem
+        return stream
+
+    if not path.exists():
+        return fail("there is no event stream")
+    lines = path.read_text(errors="replace").splitlines()
+    if not lines:
+        return fail("the event stream is empty")
+    in_run = False
+    runs = 0
+    open_tests, open_cases = Counter(), Counter()
+    last = None
+    for number, line in enumerate(lines, 1):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            return fail(f"line {number} is not JSON")
+        if not isinstance(record, dict) or not isinstance(record.get("payload"), dict):
+            return fail(f"line {number} is not a Swift Testing record")
+        version = record.get("version")
+        if type(version) is not int or version != 0:
+            return fail(f"line {number} has version {version!r}; only version 0 is read")
+        payload = record["payload"]
+        kind = payload.get("kind") if record.get("kind") == "event" else record.get("kind")
+        last = kind
+        if record.get("kind") == "test":
+            if in_run:
+                return fail(f"line {number} declares a test inside a run")
+            continue
+        if record.get("kind") != "event":
+            return fail(f"line {number} is a {record.get('kind')!r} record")
+        if kind == "runStarted":
+            if in_run:
+                return fail(f"line {number} starts a run inside a run")
+            in_run, runs = True, runs + 1
+            continue
+        if not in_run:
+            return fail(f"line {number} ({kind}) is outside a run")
+        test = payload.get("testID", "unknown test")
+        if kind == "runEnded":
+            unfinished = sorted(+open_tests) + sorted(+open_cases)
+            if unfinished:
+                return fail(f"the run ended while {unfinished[0]} had started and not ended")
+            in_run = False
+        elif kind == "testStarted":
+            open_tests[test] += 1
+            stream.started += 1
+        elif kind == "testEnded":
+            open_tests[test] -= 1
+            if open_tests[test] < 0:
+                return fail(f"line {number} ends {test}, which never started")
+        elif kind == "testCaseStarted":
+            open_cases[test] += 1
+        elif kind == "testCaseEnded":
+            open_cases[test] -= 1
+            if open_cases[test] < 0:
+                return fail(f"line {number} ends a case of {test}, which never started")
+        if kind in NOT_RUN:
+            comments = payload.get("_comments") or payload.get("comments") or []
+            stream.not_run.setdefault(test, comments[0] if comments else "")
+    if runs == 0:
+        return fail("no run started")
+    if in_run:
+        return fail("the last run never ended")
+    if last != "runEnded":
+        return fail("records follow the last runEnded")
+    return stream
+
+
+def read_skips(path):
+    groups = {}
+    if path.exists():
+        for line in path.read_text(errors="replace").splitlines():
+            fields = line.split("\t")
+            if len(fields) >= 2:
+                groups.setdefault(fields[1], fields[0])
+    return groups
+
+
+def main():
+    folder, status, allow_skips = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3] == "1"
+    events, skips = folder / "events.jsonl", folder / "skipped.tsv"
+    stream = read_stream(events)
+    lines = []
+
+    if stream.problem:
+        lines.append(f"==> NOT VERIFIED: the event stream is not a complete Swift Testing run ({stream.problem}), so nothing says every test ran")
+        lines.append(f"    evidence: {events}")
+    elif stream.not_run:
+        recorded = read_skips(skips)
+        missing = [test for test in sorted(stream.not_run) if test not in recorded]
+        if missing:
+            with skips.open("a") as out:
+                for test in missing:
+                    reason = " ".join((stream.not_run[test] or "no reason given").split())
+                    out.write(f"tests did not run: {reason}\t{test}\t{reason}\n")
+            recorded = read_skips(skips)
+        groups = defaultdict(set)
+        for test in stream.not_run:
+            groups[recorded[test]].add(test)
+        lines.append(f"==> NOT VERIFIED: {len(stream.not_run)} test(s) did not run, so this run proves nothing they cover:")
+        for group, tests in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
+            lines.append(f"    {len(tests)} {group}")
+        lines.append(f"    evidence: {events}; reasons: {skips}")
+    elif stream.started == 0 and status == 0:
+        lines.append("==> NO TESTS RAN: the filter matched no test, so nothing was verified")
+        lines.append(f"    evidence: {events}")
+
+    if status != 0:
+        result = status
+    elif stream.problem:
+        result = 4
+        lines.append("==> exit 4: the run is not verified (--allow-skips does not cover an unfinished or malformed stream)")
+    elif stream.not_run:
+        result = 0 if allow_skips else 4
+        if result == 4:
+            lines.append("==> exit 4: tests did not run (not a failure; --allow-skips exits 0 when the rest passed)")
+    elif stream.started == 0:
+        result = 3
+        lines.append("==> exit 3: no test ran")
+    else:
+        result = 0
+
+    if lines:
+        text = "\n".join(lines) + "\n"
+        print(text, end="")
+        (folder / "verdict.txt").write_text(text)
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())
