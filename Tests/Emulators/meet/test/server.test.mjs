@@ -551,7 +551,7 @@ test("a caller changing a state it was handed changes nothing anyone else reads"
   }
 });
 
-test("a scenario whose own arrays freeze what they map still loads as data nobody can change", async (t) => {
+test("start refuses a scenario whose arrays are not plain arrays, before it listens", async () => {
   class FrozenMapArray extends Array {
     map(callback) {
       return Object.freeze(super.map(callback));
@@ -559,16 +559,7 @@ test("a scenario whose own arrays freeze what they map still loads as data nobod
   }
   const raw = JSON.parse(readFileSync(standup, "utf8"));
   raw.participants = FrozenMapArray.from(raw.participants);
-  const meet = await start({ scenario: raw });
-  t.after(() => meet.stop());
-  const name = meet.jump(4000).people[0].name;
-  try {
-    meet.scenario.participants[0].name = "Changed after start";
-  } catch (error) {
-    assert.ok(error instanceof TypeError, `a refused change fails as a TypeError, not ${error}`);
-  }
-  assert.equal((await (await fetch(`${meet.url}/__emulator/scenario`)).json()).participants[0].name, name);
-  assert.equal(meet.jump(4000).people[0].name, name);
+  await assert.rejects(start({ scenario: raw }), (error) => error instanceof ScenarioError && /participants: .*plain array/.test(error.message));
 });
 
 for (const order of ["the click", "the new page"]) {

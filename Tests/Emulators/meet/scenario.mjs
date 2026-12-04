@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { types } from "node:util";
 
 export const SELF = "self";
 const MEETING_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
@@ -67,7 +68,7 @@ export function loadScenario(source) {
     }
   }
   try {
-    const scenario = freeze(normalize(data(raw)));
+    const scenario = freeze(normalize(plain(raw, "the scenario", [])));
     LOADED.add(scenario);
     return scenario;
   } catch (error) {
@@ -85,12 +86,34 @@ export function freeze(value, seen = new WeakSet()) {
   return value;
 }
 
-function data(raw) {
-  try {
-    return structuredClone(raw);
-  } catch (error) {
-    throw new ScenarioError(`the scenario holds something that is not data: ${error.message}`);
+function plain(value, where, above) {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number") return value;
+  if (typeof value !== "object") throw new ScenarioError(`${where}: a ${typeof value} is not JSON data`);
+  if (types.isProxy(value)) throw new ScenarioError(`${where}: a proxy is not JSON data`);
+  if (above.includes(value)) throw new ScenarioError(`${where}: refers back to itself`);
+  const list = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (list ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
+    throw new ScenarioError(`${where}: expected a plain ${list ? "array" : "object"}, as JSON gives`);
   }
+  if (Object.getOwnPropertySymbols(value).length > 0) throw new ScenarioError(`${where}: a symbol key is not JSON data`);
+  const fields = Object.getOwnPropertyDescriptors(value);
+  const copy = list ? [] : {};
+  const inside = [...above, value];
+  if (list) {
+    for (let index = 0; index < fields.length.value; index++) {
+      if (!(index in fields)) throw new ScenarioError(`${where}[${index}]: a hole is not JSON data`);
+    }
+  }
+  for (const [key, field] of Object.entries(fields)) {
+    if (list && key === "length") continue;
+    const at = list ? `${where}[${key}]` : where === "the scenario" ? key : `${where}.${key}`;
+    if (list && !/^(0|[1-9]\d*)$/.test(key)) throw new ScenarioError(`${at}: an array with named keys is not JSON data`);
+    if (!("value" in field)) throw new ScenarioError(`${at}: a getter or setter is not JSON data`);
+    if (!field.enumerable) throw new ScenarioError(`${at}: a hidden property is not JSON data`);
+    copy[key] = plain(field.value, at, inside);
+  }
+  return copy;
 }
 
 function normalize(raw) {
