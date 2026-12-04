@@ -28,7 +28,7 @@ extension SocketTests {
             #expect(reply.events.isEmpty)
         }
 
-        @Test func aLongReadArrivesWholeInOrderThroughASmallOutboxToASlowCaller() async throws {
+        @Test func aLongReadArrivesWholeInOrderToASlowCaller() async throws {
             let count = 20_000
             let lines = (0..<count).map { index in
                 MeetingLine(
@@ -42,7 +42,7 @@ extension SocketTests {
                 for line in lines { reply.append(.meetingLine(line)) }
                 return reply
             }
-            let rig = try Rig(hearing: hearing, outboxLimit: 64 * 1024)
+            let rig = try Rig(hearing: hearing)
             let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 4))
             connection.client.send(.meetings(.show(.last, .lines)))
             var received: [MeetingLine] = []

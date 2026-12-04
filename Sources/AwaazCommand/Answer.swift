@@ -19,13 +19,11 @@ struct Answer {
 
     private(set) var meetings: [MeetingInfo] = []
     private(set) var lines: [MeetingLine] = []
-    private(set) var text = ""
 
     mutating func append(_ event: Event) {
         switch event {
         case .meeting(let meeting): meetings.append(meeting)
         case .meetingLine(let line): lines.append(line)
-        case .text(let piece): text += piece
         default: break
         }
     }
@@ -43,10 +41,29 @@ struct Answer {
 
     static func row(_ meeting: MeetingInfo) -> String {
         let lines = meeting.lineCount == 1 ? "1 line" : "\(meeting.lineCount) lines"
-        let title = String(meeting.title.map { $0.isNewline ? " " : $0 })
+        let title = printable(meeting.title, keepingLines: false)
         return [
             meeting.id.uuidString, meeting.started.formatted(day), "\(meeting.minutes) min",
             meeting.state.rawValue, lines, title,
         ].joined(separator: "  ")
+    }
+
+    static let hidden = Set<UInt32>([0x061C, 0x200E, 0x200F]).union(0x202A...0x202E).union(
+        0x2066...0x2069)
+
+    // ADR 0015 D17
+    static func printable(_ text: String, keepingLines: Bool) -> String {
+        var shown = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\n": shown.append(keepingLines ? scalar : " ")
+            case "\t": shown.append(scalar)
+            case _
+            where scalar.properties.generalCategory == .control || hidden.contains(scalar.value):
+                shown.append("\u{FFFD}")
+            default: shown.append(scalar)
+            }
+        }
+        return String(shown)
     }
 }

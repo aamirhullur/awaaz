@@ -5,6 +5,7 @@ import Foundation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazRemote
 
 @MainActor @Suite struct MeetingReadTests {
     static let id = UUID(uuidString: "E2E00000-0000-4000-9000-0000000000AA")!
@@ -175,5 +176,70 @@ import Testing
         _ = try await world.ask(.show(.last, .lines))
         _ = try await world.ask(.list(limit: 5))
         #expect(try world.store.storedMeeting(id: Self.id) == Self.stored)
+    }
+
+    static func meeting(seconds: Int, every step: Int) -> StoredMeeting {
+        let speakers = (1...3).map { MeetingSpeakerRecord(label: $0, name: "Speaker \($0)") }
+        let lines = stride(from: 0, to: seconds, by: step).enumerated().map { index, start in
+            MeetingLineRecord(
+                id: Int64(index + 1), track: index.isMultiple(of: 3) ? .you : .call,
+                speakerID: index.isMultiple(of: 3) ? nil : speakers[index % 3].id,
+                start: Double(start), end: Double(start) + Double(step) - 0.5,
+                heard: "heard",
+                text:
+                    "We should ship the beta on the twentieth once signing is done, then tell support."
+            )
+        }
+        return StoredMeeting(
+            meeting: MeetingRecord(
+                id: UUID(), startedAt: Date(timeIntervalSince1970: 1_791_000_000),
+                endedAt: Date(timeIntervalSince1970: 1_791_000_000 + Double(seconds)),
+                appName: "Parley", state: .ready, locale: "en_US"),
+            speakers: speakers, lines: lines, names: [], marks: [],
+            bookmarks: [60, 3_600, 7_200])
+    }
+
+    static func bytes(_ reply: Reply) -> Int {
+        (reply.events + [.done]).map { Wire.line($0).count }.reduce(0, +)
+    }
+
+    @Test func aThreeHourMeetingAnswersFarUnderTheOutboxLimit() throws {
+        let long = Self.meeting(seconds: 3 * 3_600, every: 4)
+        let transcript = MeetingTranscript(
+            meeting: long.meeting, speakers: long.speakers, lines: long.lines)
+        let lines = Self.bytes(MeetingReply.show(transcript, marks: long.bookmarks, as: .lines))
+        let markdown = Self.bytes(MeetingReply.show(transcript, marks: [], as: .markdown))
+        let limit = 8 * 1024 * 1024
+        #expect(lines < limit / 4, "\(lines) bytes as lines")
+        #expect(markdown < limit / 4, "\(markdown) bytes as Markdown")
+    }
+
+    @Test func listAndShowNameTheSamePeople() async throws {
+        let world = try World(answers: true)
+        var named = Self.stored
+        let you = MeetingSpeakerRecord(label: 2, name: "Me", nameSource: .you)
+        named.meeting.id = UUID()
+        named.meeting.startedAt = Self.stored.meeting.startedAt.addingTimeInterval(60)
+        named.speakers = [MeetingSpeakerRecord(label: 1, name: "Ana"), you]
+        named.lines = [
+            MeetingLineRecord(
+                id: 101, track: .you, speakerID: you.id, start: 1, end: 2, heard: "hi", text: "Hi."),
+            MeetingLineRecord(
+                id: 102, track: .call, speakerID: named.speakers[0].id, start: 3, end: 4,
+                heard: "hello", text: "Hello."),
+            MeetingLineRecord(
+                id: 103, track: .call, start: 5, end: 6, heard: "who", text: "Who else?"),
+        ]
+        named.bookmarks = []
+        try world.store.restore(named)
+        let listed = try await world.ask(.list(limit: 1))
+        let shown = try await world.ask(.show(.last, .lines))
+        guard case .meeting(let fromList) = listed.first, case .meeting(let fromShow) = shown.first
+        else {
+            Issue.record("expected meetings, got \(listed) and \(shown)")
+            return
+        }
+        #expect(fromList.people == ["Ana"])
+        #expect(fromShow.people == fromList.people)
     }
 }

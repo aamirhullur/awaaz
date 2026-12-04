@@ -210,6 +210,54 @@ extension SocketTests {
             #expect(run.errors == Outcome.takenBack + "\n")
         }
 
+        @Test func anAppOlderThanAReadSaysToUpdateAwaaz() async throws {
+            let folder = try Rig.makeFolder()
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let path = folder + "/" + SocketPlace.fileName
+            let listener = try Posix.streamSocket()
+            defer { close(listener) }
+            try Posix.bind(listener, to: path)
+            try #require(Darwin.listen(listener, 1) == 0)
+            let app = Task.detached {
+                let fd = accept(listener, nil, nil)
+                var byte: UInt8 = 0
+                while read(fd, &byte, 1) > 0, byte != 10 {}
+                let line = Array(#"{"v":1,"type":"rejected","reason":"unreadableLine"}"#.utf8)
+                _ = (line + [10]).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                while read(fd, &byte, 1) > 0 {}
+                close(fd)
+            }
+            let run = try #require(await Command(["--socket", path, "meetings", "list"]).run())
+            await app.value
+            #expect(run.status == Outcome.failed.rawValue)
+            #expect(
+                run.errors == "The running Awaaz is older than this awaaz command; update Awaaz.\n")
+        }
+
+        @Test func markdownPrintsEachPieceAsItArrives() async throws {
+            let folder = try Rig.makeFolder()
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let path = folder + "/" + SocketPlace.fileName
+            let listener = try Posix.streamSocket()
+            defer { close(listener) }
+            try Posix.bind(listener, to: path)
+            try #require(Darwin.listen(listener, 1) == 0)
+            let app = Task.detached {
+                let fd = accept(listener, nil, nil)
+                var byte: UInt8 = 0
+                while read(fd, &byte, 1) > 0, byte != 10 {}
+                let line = Array(##"{"v":1,"type":"text","text":"# Launch\n\n"}"##.utf8)
+                _ = (line + [10]).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                close(fd)
+            }
+            let run = try #require(
+                await Command(["--socket", path, "meetings", "show", "last"]).run())
+            await app.value
+            #expect(run.output == "# Launch\n\n")
+            #expect(run.errors == "Awaaz closed the connection.\n")
+            #expect(run.status == Outcome.failed.rawValue)
+        }
+
         @Test func anAppNewerThanTheCommandSaysToUseTheAppsCommand() async throws {
             let folder = try Rig.makeFolder()
             defer { try? FileManager.default.removeItem(atPath: folder) }

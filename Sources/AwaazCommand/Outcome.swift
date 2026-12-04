@@ -67,4 +67,13 @@ enum Outcome: Int32 {
             "Awaaz and this awaaz command do not understand each other."
         }
     }
+
+    static let olderApp = "The running Awaaz is older than this awaaz command; update Awaaz."
+
+    static func message(refusingRead rejection: Rejection) -> String {
+        switch rejection {
+        case .unreadableLine: olderApp
+        default: message(rejection)
+        }
+    }
 }

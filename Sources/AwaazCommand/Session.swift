@@ -86,9 +86,14 @@ struct Session {
                             Outcome.message(failure, reading: request), Outcome(failure))
                     }
                     return complain(Outcome.message(failure, locale: locale), Outcome(failure))
+                case .rejected(let rejection) where invocation.reads:
+                    return complain(Outcome.message(refusingRead: rejection), .failed)
                 case .rejected(let rejection):
                     return complain(Outcome.message(rejection), .failed)
-                case .meeting, .meetingLine, .text:
+                case .text(let piece):
+                    let shown = terminal ? Answer.printable(piece, keepingLines: true) : piece
+                    write(Array(shown.utf8), to: .standardOutput)
+                case .meeting, .meetingLine:
                     answer.append(event)
                 case .done:
                     return show(answer)
@@ -118,7 +123,7 @@ struct Session {
                 Answer.json(Answer.Shown(meeting: meeting, lines: answer.lines)),
                 to: .standardOutput)
         case (.show, false):
-            write(Array(answer.text.utf8), to: .standardOutput)
+            break
         }
         return .done
     }
