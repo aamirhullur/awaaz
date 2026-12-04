@@ -2,8 +2,8 @@ import { createServer } from "node:https";
 import { appendFileSync, readFileSync } from "node:fs";
 
 const [, , port, key, cert, log] = process.argv;
-const fixtures = new URL("../fixtures/", import.meta.url);
-const pages = { "/abc-defg-hij": "lobby.html", "/call.html": "call.html", "/left.html": "left.html" };
+const fixtures = new URL("../test/fixtures/", import.meta.url);
+const pages = { "/abc-defg-hij": "lobby.html", "/lobby.html": "lobby.html", "/call.html": "call.html", "/left.html": "left.html" };
 
 createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (request, response) => {
   appendFileSync(log, `${request.method} ${request.headers.host}${request.url}\n`);

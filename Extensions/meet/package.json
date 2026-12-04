@@ -5,7 +5,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "browser": "bash test/browser/run.sh"
+    "browser": "bash browser/run.sh"
   },
   "devDependencies": {
     "linkedom": "0.18.15"

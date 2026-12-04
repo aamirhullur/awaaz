@@ -2,12 +2,12 @@
 # Loads the extension in a throwaway headless Chromium (agent-browser) on the fixtures, served as
 # meet.google.com from this machine, and prints what a stand-in host received. No window opens and
 # no request leaves the machine: every other host name fails to resolve.
-# Usage: test/browser/run.sh [--no-host]. EXTENSION=<dir> loads another copy of the extension.
+# Usage: browser/run.sh [--no-host]. EXTENSION=<dir> loads another copy of the extension.
 # CHROMIUM=<binary> picks the browser; by default Playwright's Chrome for Testing, never an installed Chrome.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-extension=${EXTENSION:-$(cd "$here/../../extension" && pwd)}
+extension=${EXTENSION:-$(cd "$here/../extension" && pwd)}
 id=blcliebjnpmobfcgbkaaoobiebhcjmoa
 port=${PORT:-18443}
 session="meet-extension-$$"
@@ -142,13 +142,15 @@ ab eval "history.pushState({}, '', '/xyz-wxyz-xyz'); location.pathname"
 await_line '"type":"left"' 2
 await_line "host exits" 2
 ab eval "document.querySelector('.Oaajhc').className = 'gjg47c'; 'the old tiles change'"
+show call.html
 sleep 2
 if grep -q '"code":"xyz-wxyz-xyz"' "$record"; then
-  echo "FAIL: the new meeting was read from the old tiles" >&2
+  echo "FAIL: the new meeting was read from the old grid" >&2
   exit 1
 fi
-echo "nothing sent for the new meeting while the old tiles are drawn"
-echo "== Meet draws the new meeting's tiles"
+echo "nothing sent for the new meeting while the old grid is drawn, nor when it is drawn again"
+echo "== Meet shows the new meeting's waiting screen, then its call"
+show lobby.html
 show call.html
 await_line '"code":"xyz-wxyz-xyz"'
 echo "== then the tab navigates away mid-call"
