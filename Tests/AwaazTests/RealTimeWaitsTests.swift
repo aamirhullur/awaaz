@@ -17,6 +17,10 @@ import Testing
             9,
             "plays a recorded call at its own pace and times the real engine, only when pointed at both"
         ),
+        "AwaazTests/FakeVoices.swift": (
+            1,
+            "a held speaker startup gives up at the real-work limit, which only a failing test reaches"
+        ),
         "AwaazTests/PreviewModelHoldTests.swift": (
             1, "lets the wall clock tick so a restarted ring has a later start; nothing waits on it"
         ),
