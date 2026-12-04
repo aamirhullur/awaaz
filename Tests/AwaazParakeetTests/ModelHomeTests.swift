@@ -104,6 +104,7 @@ import Testing
             home.appendingPathExtension("lock").path(percentEncoded: false),
             O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
         try #require(other >= 0)
+        defer { close(other) }
         try #require(flock(other, LOCK_EX) == 0)
         let staging = home.appendingPathExtension("partial-99999")
         try manager.copyItem(at: bundled, to: staging)
@@ -119,9 +120,27 @@ import Testing
         #expect(manager.fileExists(atPath: staging.path(percentEncoded: false)))
         try manager.moveItem(at: staging, to: home)
         let published = try identity(of: home.appending(path: "vocab.json"))
-        close(other)
+        try #require(flock(other, LOCK_UN) == 0)
         #expect(await heard.next() == "settled")
         #expect(try identity(of: home.appending(path: "vocab.json")) == published)
+    }
+
+    // ADR 0014 D108
+    @Test(arguments: [ENOTSUP, EOPNOTSUPP])
+    func aVolumeThatCannotLockStillSettles(error: Int32) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["vocab.json": "{}"])
+        let settled = ModelHome.settle(
+            bundled, into: home,
+            locking: { _, _ in
+                errno = error
+                return -1
+            })
+        #expect(settled == home)
+        #expect(
+            FileManager.default.fileExists(
+                atPath: home.appending(path: "vocab.json").path(percentEncoded: false)))
     }
 
     static let temporaryVolumeIgnoresCase =
@@ -243,6 +262,81 @@ import Testing
         let text = try String(
             contentsOf: home.appending(path: "Encoder.mlmodelc/weights.bin"), encoding: .utf8)
         #expect(text == changed)
+    }
+
+    // ADR 0014 D41
+    @Test func aChangedByteInTheLastPieceOfABigFileReplacesTheSettledCopy() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let offset = ModelHome.pieceBytes + 100
+        let original = String(repeating: "w", count: ModelHome.pieceBytes + 4096)
+        let changed = String(original.prefix(offset) + "x" + original.dropFirst(offset + 1))
+        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": original]), into: home)
+        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": changed]), into: home)
+        let settled = try Data(contentsOf: home.appending(path: "Encoder.mlmodelc/weights.bin"))
+        #expect(settled.count == ModelHome.pieceBytes + 4096)
+        #expect(settled[offset] == UInt8(ascii: "x"))
+    }
+
+    enum Side: CaseIterable {
+        case bundle, settledCopy
+    }
+
+    struct Weights {
+        let settled: String
+        let bundled: String
+    }
+
+    private func weights(changing side: Side, by change: (URL) throws -> Void) throws -> Weights {
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["Encoder.mlmodelc/weights.bin": "weights"])
+        try #require(ModelHome.settle(bundled, into: home) == home)
+        try change(
+            (side == .bundle ? bundled : home).appending(path: "Encoder.mlmodelc/weights.bin"))
+        try #require(ModelHome.settle(bundled, into: home) == home)
+        func text(_ folder: URL) throws -> String {
+            try String(
+                contentsOf: folder.appending(path: "Encoder.mlmodelc/weights.bin"), encoding: .utf8)
+        }
+        return Weights(settled: try text(home), bundled: try text(bundled))
+    }
+
+    // ADR 0014 D105
+    @Test(arguments: Side.allCases)
+    func aSameSizeWriteInPlaceIsCaught(side: Side) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let after = try weights(changing: side) { file in
+            let before = try identity(of: file)
+            let handle = try FileHandle(forUpdating: file)
+            try handle.seek(toOffset: 3)
+            try handle.write(contentsOf: Data("x".utf8))
+            try handle.close()
+            try #require(try identity(of: file) == before)
+        }
+        #expect(after.settled == after.bundled)
+    }
+
+    // ADR 0014 D105
+    @Test(arguments: Side.allCases)
+    func aFileReplacedWithTheSameSizeAndTimeIsCaught(side: Side) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let after = try weights(changing: side) { file in
+            let path = file.path(percentEncoded: false)
+            var old = stat()
+            try #require(stat(path, &old) == 0)
+            try FileManager.default.removeItem(at: file)
+            try Data("weighty".utf8).write(to: file)
+            var times = [old.st_atimespec, old.st_mtimespec]
+            try #require(utimensat(AT_FDCWD, path, &times, 0) == 0)
+            var new = stat()
+            try #require(stat(path, &new) == 0)
+            try #require(new.st_ino != old.st_ino)
+            try #require(new.st_size == old.st_size)
+            try #require(
+                new.st_mtimespec.tv_sec == old.st_mtimespec.tv_sec
+                    && new.st_mtimespec.tv_nsec == old.st_mtimespec.tv_nsec)
+        }
+        #expect(after.settled == after.bundled)
     }
 
     // ADR 0014 D42
