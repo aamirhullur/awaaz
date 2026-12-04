@@ -30,7 +30,7 @@ export function browser(name, { meetPort = null } = {}) {
     async open(url) {
       if (launched) return ab("open", url);
       launched = true;
-      return ab("--profile", profile, ...(meetPort ? ["--ignore-https-errors"] : []), "--args", `--headless=new\n--host-resolver-rules=${rules}`, "open", url);
+      return ab("--profile", profile, ...(meetPort ? ["--ignore-https-errors"] : []), "--args", `--headless=new\n--no-proxy-server\n--host-resolver-rules=${rules}`, "open", url);
     },
     async evaluate(expression) {
       const script = Buffer.from(`Promise.resolve(${expression}).then((value) => JSON.stringify(value))`).toString("base64");

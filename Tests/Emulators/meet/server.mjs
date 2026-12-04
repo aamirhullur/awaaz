@@ -6,6 +6,8 @@ import { loadScenario, nextChange, parseTime, refusal, stateAt, ScenarioError } 
 
 const PAGE = new URL("./page/", import.meta.url);
 const CONTROL = "/__emulator";
+const HOST = "127.0.0.1";
+const OPTIONS = ["scenario", "port", "clock", "tls"];
 const ACTS = ["join", "leave", "mute", "unmute"];
 
 class Clock {
@@ -51,52 +53,70 @@ function escapeHtml(value) {
 }
 
 /** Starts a fake Meet call on 127.0.0.1 and returns its address and the controls for its clock. */
-export async function start({ scenario, port = 0, host = "127.0.0.1", clock = "manual", tls = null } = {}) {
-  const call = typeof scenario === "string" || !Array.isArray(scenario?.events) ? loadScenario(scenario) : scenario;
+export async function start(options = {}) {
+  for (const key of Object.keys(options)) {
+    if (!OPTIONS.includes(key)) throw new Error(`unknown option "${key}" (expected one of ${OPTIONS.join(", ")})`);
+  }
+  const { scenario, port = 0, clock = "manual", tls = null } = options;
+  const call = loadScenario(scenario);
   if (clock !== "manual" && clock !== "real") throw new Error(`clock: "${clock}" is not manual or real`);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`port: ${port} is not a port number`);
+  if (tls !== null && (typeof tls?.key !== "string" || typeof tls?.cert !== "string")) throw new Error("tls: expected { key, cert }, each a file path or PEM text");
   const time = new Clock();
   const clients = new Set();
   let actions = [];
   let timer = null;
+  let shown = 0;
 
-  const snapshot = () => ({ ...stateAt(call, time.now(), actions), clock: { mode: clock, playing: time.playing } });
+  const stateFor = (at) => ({ ...stateAt(call, at, actions), clock: { mode: clock, playing: time.playing } });
+  const snapshot = () => stateFor(time.now());
 
-  const publish = () => {
-    const message = `data: ${JSON.stringify(snapshot())}\n\n`;
+  const send = (state) => {
+    const message = `data: ${JSON.stringify(state)}\n\n`;
     for (const client of clients) client.write(message);
   };
 
   // ADR 0013 D328
+  const catchUp = () => {
+    const now = time.now();
+    for (let next = nextChange(call, shown, actions); next !== null && next <= now; next = nextChange(call, next, actions)) {
+      send(stateFor(next));
+      shown = next;
+    }
+    schedule();
+  };
+
   const schedule = () => {
     clearTimeout(timer);
     timer = null;
     if (!time.playing) return;
-    const now = time.now();
-    const next = nextChange(call, now, actions);
-    if (next === null) return;
-    timer = setTimeout(() => {
-      if (time.now() >= next) publish();
-      schedule();
-    }, next - now);
+    const next = nextChange(call, shown, actions);
+    if (next !== null) timer = setTimeout(catchUp, Math.max(0, next - time.now()));
   };
 
   const moved = () => {
-    publish();
+    const state = snapshot();
+    shown = state.time;
+    send(state);
     schedule();
-    return snapshot();
+    return state;
+  };
+
+  const setTime = (to, where) => {
+    if (!Number.isSafeInteger(to)) throw new ScenarioError(`${where}: ${to} ms is too large to count`);
+    time.set(to);
+    return moved();
   };
 
   const controls = {
     scenario: call,
     now: () => time.now(),
     state: snapshot,
-    advance(ms) {
-      time.set(time.now() + ms);
-      return moved();
+    advance(by) {
+      return setTime(time.now() + parseTime(by, "advance"), "advance");
     },
     jump(to) {
-      time.set(to);
-      return moved();
+      return setTime(parseTime(to, "jump"), "jump");
     },
     play() {
       time.play();
@@ -215,10 +235,10 @@ export async function start({ scenario, port = 0, host = "127.0.0.1", clock = "m
   const server = tls ? createHttpsServer({ key: pem(tls.key), cert: pem(tls.cert) }, handler) : createHttpServer(handler);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, host, resolve);
+    server.listen(port, HOST, resolve);
   });
   const address = server.address();
-  const url = `${tls ? "https" : "http"}://${host}:${address.port}`;
+  const url = `${tls ? "https" : "http"}://${address.address}:${address.port}`;
   if (clock === "real") time.play();
   schedule();
 

@@ -30,6 +30,7 @@ const READ = `(() => {
     })),
     people: [...document.querySelectorAll('[role="list"][aria-label="Participants"] [role="listitem"]')].map((row) => row.getAttribute("aria-label")),
     mic: mic && { muted: mic.getAttribute("data-is-muted"), label: mic.getAttribute("aria-label") },
+    muteButtonIsMic: mic !== null && document.querySelector("button[data-mute-button]") === mic,
   };
 })()`;
 
@@ -65,12 +66,15 @@ test("the standup's page shows the roster, who speaks, the mic and the leave at 
   const shown = await chrome.processes();
   assert.equal(shown.length, 1, "one browser runs on the throwaway profile");
   assert.match(shown[0], /--headless/);
+  assert.match(shown[0], /--no-proxy-server/);
 
   let page = await chrome.evaluate(READ);
   assert.deepEqual([page.heading, page.inCall, page.leave, page.tiles.length], ["Asking to be let in...", false, true, 0]);
   assert.deepEqual(page.mic, { muted: "false", label: "Turn off microphone (ctrl + d)" });
+  assert.equal(page.muteButtonIsMic, true, "button[data-mute-button] is the mic on the waiting screen");
 
   page = await show(meet, 2000);
+  assert.equal(page.muteButtonIsMic, true, "button[data-mute-button] is the mic in the call");
   assert.equal(page.title, "Meet - qrs-tuvw-xyz");
   assert.equal(page.inCall, true);
   assert.deepEqual(names(page), ["Mira Castellanos", "Kofi Mensah", "You"]);
@@ -87,6 +91,7 @@ test("the standup's page shows the roster, who speaks, the mic and the leave at 
 
   page = await show(meet, 34_000);
   assert.deepEqual(page.mic, { muted: "true", label: "Turn on microphone (ctrl + d)" });
+  assert.equal(page.muteButtonIsMic, true);
   assert.deepEqual(page.tiles.map((tile) => tile.muted), [false, false, true]);
   assert.deepEqual(speaking(page), []);
   assert.deepEqual(speaking(await show(meet, 36_000)), ["Mira Castellanos"]);
@@ -129,6 +134,21 @@ test("the ten-person call shows overlapping speech, the late joiner and the peop
   assert.equal(names(page).includes("Gus Halvorsen"), false);
   assert.equal(page.people.length, 9);
   assert.equal((await show(meet, 50_000)).heading, "You left the meeting");
+});
+
+test("jumping back puts restored tiles and People rows where a direct render puts them", { skip: why ?? false }, async (t) => {
+  const meet = await start({ scenario: new URL("big-call.json", scenarios).pathname });
+  t.after(() => meet.stop());
+  meet.jump(39_000);
+  await chrome.open(meet.callUrl);
+  await chrome.click('button[aria-label="People"]');
+  await chrome.waitFor(`document.querySelectorAll('[role="listitem"]').length === 10`);
+  const direct = await chrome.evaluate(READ);
+  assert.deepEqual(direct.people, meet.state().people.map((person) => person.name));
+  assert.equal(names(await show(meet, 41_000)).includes("Gus Halvorsen"), false);
+  const rewound = await show(meet, 39_000);
+  assert.deepEqual(names(rewound), names(direct));
+  assert.deepEqual(rewound.people, direct.people);
 });
 
 test("the page's own buttons mute, leave and rejoin the call", { skip: why ?? false }, async (t) => {
@@ -186,6 +206,12 @@ test("served over HTTPS, the call opens at meet.google.com while every other hos
   assert.deepEqual(names(await mapped.evaluate(READ)), ["Mira Castellanos", "Kofi Mensah", "You"]);
   meet.jump(42_000);
   await mapped.waitFor(`self.__meetEmulator.phase === "left"`);
-  const outside = await mapped.evaluate(`fetch("https://example.com/").then(() => "reached", (error) => "blocked: " + error.message)`);
-  assert.match(outside, /^blocked/);
+  assert.match((await mapped.processes())[0], /--no-proxy-server/);
+  for (const outside of ["https://example.com/", "http://example.com/", "https://accounts.google.com/"]) {
+    const failure = await mapped.open(outside).then(
+      () => "reached",
+      (error) => `${error.stdout ?? ""}${error.stderr ?? ""}`,
+    );
+    assert.match(failure, /ERR_NAME_NOT_RESOLVED/, `${outside} must fail to resolve, not fail later`);
+  }
 });

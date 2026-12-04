@@ -123,6 +123,14 @@ test("a scenario that cannot happen on Meet fails when it loads, naming the entr
   for (const [raw, message] of cases) assert.throws(() => loadScenario(raw), (error) => error instanceof ScenarioError && message.test(error.message), String(message));
 });
 
+test("a time too large to count in milliseconds fails, naming its field", () => {
+  for (const at of [1e300, 2 ** 53, "9999999999999999999s", "99999999999999999:00"]) {
+    assert.throws(() => loadScenario(minimal([{ at, join: "ana" }])), (error) => error instanceof ScenarioError && /timeline\[0\]\.at: .*too large/.test(error.message), String(at));
+  }
+  assert.throws(() => loadScenario(minimal([{ at: 0, join: "ana" }, { from: 0, to: 1e20, speak: "ana" }])), /timeline\[1\]\.to: .*too large/);
+  assert.equal(parseTime(Number.MAX_SAFE_INTEGER, "t"), Number.MAX_SAFE_INTEGER);
+});
+
 test("a file that is not JSON names the file", () => {
   assert.throws(() => loadScenario(new URL("../scenario.mjs", import.meta.url).pathname), (error) => error instanceof ScenarioError && /scenario\.mjs: /.test(error.message));
 });
