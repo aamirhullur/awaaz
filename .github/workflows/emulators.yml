@@ -1,0 +1,32 @@
+name: Emulators
+
+on:
+  push:
+    branches: [main]
+    paths: ["Tests/Emulators/**", "script/emulate-meet.sh", ".github/workflows/emulators.yml"]
+  pull_request:
+    paths: ["Tests/Emulators/**", "script/emulate-meet.sh", ".github/workflows/emulators.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: emulators-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  meet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Browser
+        run: |
+          npm install -g agent-browser@0.41.1
+          agent-browser install --with-deps
+      - name: Tests
+        run: node --test "Tests/Emulators/meet/test/*.test.mjs"
