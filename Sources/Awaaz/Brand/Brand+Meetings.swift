@@ -12,6 +12,10 @@ extension Brand {
         static let foundOpacity: Double = 0.22
         // ADR 0011 D371
         static let followSlack: CGFloat = 24
+        static let renameWidth: CGFloat = 260
+        static let nameWash: CGFloat = 4
+        static let nameWashRadius: CGFloat = 4
+        static let nameReach: CGFloat = 4
     }
 }
 

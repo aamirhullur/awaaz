@@ -28,8 +28,16 @@ struct MeetingConversation: Equatable {
         var text: String { lines.map(\.text).joined(separator: " ") }
     }
 
+    struct Person: Identifiable, Equatable {
+        let voice: Voice
+        let name: String
+
+        var id: Voice { voice }
+    }
+
     let transcript: MeetingTranscript
-    let people: [String]
+    let people: [Person]
+    let you: UUID?
     let turns: [Turn]
 
     // ADR 0011 D361
@@ -37,14 +45,20 @@ struct MeetingConversation: Equatable {
         self.transcript = transcript
         let speakers = Dictionary(
             transcript.speakers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let yours = transcript.lines.first { $0.track == .you && $0.speakerID != nil }?.speakerID
+        func isYou(_ speaker: MeetingSpeakerRecord) -> Bool {
+            speaker.nameSource == .you || speaker.id == yours
+        }
+        let you = transcript.speakers.first(where: isYou)
+        let youName = you.flatMap { $0.nameSource == .you ? nil : $0.name } ?? Self.you
         func voice(of line: MeetingLineRecord) -> Voice {
             guard line.track == .call else { return .you }
             guard let id = line.speakerID, let speaker = speakers[id] else { return .them }
-            return speaker.nameSource == .you ? .you : .speaker(id)
+            return isYou(speaker) ? .you : .speaker(id)
         }
         func name(of voice: Voice) -> String {
             switch voice {
-            case .you: Self.you
+            case .you: youName
             case .them: Self.them
             case .speaker(let id): speakers[id].map(Self.name) ?? Self.them
             }
@@ -60,9 +74,23 @@ struct MeetingConversation: Equatable {
             }
         }
         self.turns = turns
-        let others = transcript.speakers.filter { $0.nameSource != .you }.map(Self.name)
+        self.you = you?.id
+        let others = transcript.speakers.filter { !isYou($0) }.map {
+            Person(voice: .speaker($0.id), name: Self.name($0))
+        }
         let unsorted = transcript.lines.contains { voice(of: $0) == .them }
-        people = [Self.you] + others + (unsorted ? [Self.them] : [])
+        people =
+            [Person(voice: .you, name: youName)] + others
+            + (unsorted ? [Person(voice: .them, name: Self.them)] : [])
+    }
+
+    var lineCounts: [Voice: Int] {
+        turns.reduce(into: [:]) { counts, turn in counts[turn.voice, default: 0] += turn.lines.count
+        }
+    }
+
+    func name(of voice: Voice) -> String? {
+        people.first { $0.voice == voice }?.name
     }
 
     static let you = "You"
@@ -74,10 +102,6 @@ struct MeetingConversation: Equatable {
 
     var title: String {
         MeetingListRow.title(of: transcript.meeting)
-    }
-
-    var peopleList: String {
-        people.formatted(.list(type: .and))
     }
 
     var duration: TimeInterval {
@@ -113,17 +137,30 @@ struct MeetingConversation: Equatable {
         let meeting = transcript.meeting
         let when = meeting.startedAt.formatted(
             .dateTime.weekday(.wide).day().month(.wide).year().hour().minute())
+        let with = people.map { Self.escaped($0.name) }.formatted(.list(type: .and))
         var parts = [
             "# \(title)",
-            "\(when), \(MeetingListRow.durationLabel(duration)). With \(peopleList).",
+            "\(when), \(MeetingListRow.durationLabel(duration)). With \(with).",
         ]
         if let note {
             parts.append("_\(note)_")
         }
         parts += turns.map { turn in
-            "**\(turn.speaker)** (\(Self.clock(turn.start))): \(turn.text)"
+            "**\(Self.escaped(turn.speaker))** (\(Self.clock(turn.start))): \(turn.text)"
         }
         return parts.joined(separator: "\n\n") + "\n"
+    }
+
+    // ADR 0011 D363
+    static func escaped(_ name: String) -> String {
+        var escaped = ""
+        for character in name {
+            if "\\*_`[".contains(character) {
+                escaped.append("\\")
+            }
+            escaped.append(character)
+        }
+        return escaped
     }
 
     static func clock(_ seconds: TimeInterval) -> String {

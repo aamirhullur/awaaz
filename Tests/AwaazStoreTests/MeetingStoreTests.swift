@@ -485,6 +485,152 @@ import Testing
         }
     }
 
+    @Test func namingUnsortedLinesGivesThemOneNewSpeakerAfterTheOthers() throws {
+        try withStore { store in
+            let first = MeetingSpeakerRecord(label: 1)
+            let second = MeetingSpeakerRecord(label: 2, name: "Natan", nameSource: .meet)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting, speakers: [first, second])
+            let tracks: [(MeetingLineRecord.Track, UUID?)] = [
+                (.call, first.id), (.call, nil), (.you, nil), (.call, nil), (.call, second.id),
+            ]
+            for (index, line) in tracks.enumerated() {
+                try store.appendLine(
+                    to: meeting.id, track: line.0, speakerID: line.1, start: Double(index),
+                    end: Double(index) + 1, heard: "x", text: "X")
+            }
+
+            let named = try store.nameUnsortedLines(of: meeting.id, track: .call, to: "Priya")
+
+            let read = try #require(try store.meeting(id: meeting.id))
+            let speaker = try #require(read.speakers.first { $0.id == named })
+            #expect(speaker.label == 3)
+            #expect(speaker.name == "Priya")
+            #expect(speaker.nameSource == .person)
+            #expect(Array(read.speakers.prefix(2)) == [first, second])
+            #expect(read.lines.map(\.speakerID) == [first.id, named, nil, named, second.id])
+        }
+    }
+
+    @Test func namingTheYouTrackRenamesItsSpeakerAndGathersItsLines() throws {
+        try withStore { store in
+            let you = MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .you)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting, speakers: [you])
+            for (index, speaker) in [you.id, nil, nil].enumerated() {
+                try store.appendLine(
+                    to: meeting.id, track: index == 2 ? .call : .you, speakerID: speaker,
+                    start: Double(index), end: Double(index) + 1, heard: "x", text: "X")
+            }
+
+            let named = try store.nameUnsortedLines(
+                of: meeting.id, track: .you, speaker: you.id, to: "Robin")
+
+            #expect(named == you.id)
+            let read = try #require(try store.meeting(id: meeting.id))
+            #expect(read.speakers.map(\.name) == ["Robin"])
+            #expect(read.speakers.map(\.nameSource) == [.person])
+            #expect(read.lines.map(\.speakerID) == [you.id, you.id, nil])
+        }
+    }
+
+    @Test func namingUnsortedLinesOfAnUnknownMeetingOrSpeakerChangesNothing() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .ready)
+            let other = Self.meeting(state: .ready)
+            let theirs = MeetingSpeakerRecord(label: 1)
+            try store.createMeeting(meeting)
+            try store.createMeeting(other, speakers: [theirs])
+            try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "x", text: "X")
+            let before = try store.meeting(id: meeting.id)
+
+            let missing = UUID()
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.nameUnsortedLines(of: missing, track: .call, to: "Priya")
+            }
+            #expect(throws: TakeStoreError.speakerNotFound(theirs.id)) {
+                try store.nameUnsortedLines(
+                    of: meeting.id, track: .call, speaker: theirs.id, to: "Priya")
+            }
+            #expect(try store.meeting(id: meeting.id) == before)
+            #expect(try store.meeting(id: other.id)?.speakers == [theirs])
+        }
+    }
+
+    @Test func theListKnowsWhichSpeakerTheYouTrackPointsAt() throws {
+        try withStore { store in
+            let you = MeetingSpeakerRecord(label: 2, name: "Robin", nameSource: .person)
+            let them = MeetingSpeakerRecord(label: 1)
+            let meeting = Self.meeting(state: .ready)
+            let unsorted = Self.meeting(startedAt: Self.day.addingTimeInterval(-60), state: .ready)
+            try store.createMeeting(meeting, speakers: [them, you])
+            try store.createMeeting(unsorted)
+            try store.appendLine(
+                to: meeting.id, track: .call, speakerID: them.id, start: 0, end: 1, heard: "x",
+                text: "X")
+            try store.appendLine(
+                to: meeting.id, track: .you, speakerID: you.id, start: 1, end: 2, heard: "y",
+                text: "Y")
+            try store.appendLine(
+                to: unsorted.id, track: .you, start: 0, end: 1, heard: "z", text: "Z")
+
+            let summaries = try store.meetings(limit: 10)
+            #expect(summaries.map(\.you) == [you.id, nil])
+        }
+    }
+
+    // ADR 0007 D111
+    @Test func theListPicksTheSpeakerOfTheEarliestYouLineAsTheOpenMeetingDoes() throws {
+        try withStore { store in
+            let early = MeetingSpeakerRecord(label: 1, name: "Robin", nameSource: .person)
+            let late = MeetingSpeakerRecord(label: 2, name: "Sam", nameSource: .person)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting, speakers: [early, late])
+            try store.appendLine(
+                to: meeting.id, track: .you, speakerID: late.id, start: 5, end: 6, heard: "b",
+                text: "B")
+            try store.appendLine(
+                to: meeting.id, track: .you, speakerID: early.id, start: 1, end: 2, heard: "a",
+                text: "A")
+
+            let open = try #require(try store.meeting(id: meeting.id))
+            #expect(
+                open.lines.first { $0.track == .you && $0.speakerID != nil }?.speakerID
+                    == early.id)
+            #expect(try store.meetings(limit: 10).map(\.you) == [early.id])
+        }
+    }
+
+    // ADR 0007 D111
+    @Test func aTypedNameIsReadBackAfterTheStoreIsReopened() throws {
+        try withTemporaryDirectory { directory in
+            let custody = InMemoryKeyCustody()
+            let speaker = MeetingSpeakerRecord(label: 1)
+            let meeting = Self.meeting(state: .ready)
+            let you: UUID
+            do {
+                let store = try TakeStore(directory: directory, custody: custody)
+                try store.createMeeting(meeting, speakers: [speaker])
+                try store.appendLine(
+                    to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
+                    heard: "a", text: "A")
+                try store.appendLine(
+                    to: meeting.id, track: .you, start: 1, end: 2, heard: "b", text: "B")
+                try store.renameSpeaker(id: speaker.id, to: "Priya")
+                you = try store.nameUnsortedLines(of: meeting.id, track: .you, to: "Robin")
+            }
+
+            let reopened = try TakeStore(directory: directory, custody: custody)
+
+            let read = try #require(try reopened.meeting(id: meeting.id))
+            #expect(read.speakers.map(\.name) == ["Priya", "Robin"])
+            #expect(read.speakers.map(\.nameSource) == [.person, .person])
+            #expect(read.lines.map(\.speakerID) == [speaker.id, you])
+            #expect(try reopened.meetings(limit: 10).map(\.you) == [you])
+        }
+    }
+
     @Test func aSpeakerThatGoesLeavesItsLinesWithNoSpeaker() throws {
         try withStore { store in
             let speaker = MeetingSpeakerRecord(label: 1)

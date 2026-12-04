@@ -110,6 +110,82 @@ extension E2E {
             }
         }
 
+        static func rename(_ app: AppSession, to name: String) async throws {
+            let popover = try await app.element(.id("meetings.rename"), in: app.app)
+            let field = try await app.element(.id("meetings.rename.field"), in: popover)
+            try app.enter(name, into: field)
+            try await Wait.until("Rename to be on for \(name)") {
+                popover.first(.id("meetings.rename.save"))?.isEnabled == true
+            }
+            try await app.press(.id("meetings.rename.save"), in: popover)
+            try await app.waitGone(.id("meetings.rename"), in: app.app)
+        }
+
+        // ADR 0011 D373
+        @Test func renamingASpeakerNamesEveryLineAndKeepsTheNameAfterARelaunch() async throws {
+            let clipboard = ClipboardGuard()
+            var copied = ""
+            defer { clipboard.restore(ifHolding: copied) }
+            try await withApp { app in
+                try await Self.open(app, holding: Self.named, title: "Safari call")
+                try await app.press(AXQuery.id("meetings.person").with(text: .exact("Speaker 3")))
+                try await Self.rename(app, to: "Dev")
+                try await Wait.until("both of Speaker 3's turns say Dev") {
+                    let turns = Self.turns(app)
+                    return turns.count == 7 && turns[3].contains("Dev")
+                        && turns[5].contains("Dev") && !turns.contains { $0.contains("Speaker 3") }
+                }
+                #expect(try await app.text(.id("meetings.people")) == "With You, Priya, and Dev")
+                try await app.screenshot(
+                    "meeting-renamed", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+
+                try await app.press(.id("meetings.copy"))
+                copied = try await Wait.value("the meeting on the clipboard") {
+                    ClipboardGuard.string.flatMap { $0.hasPrefix("# Safari call") ? $0 : nil }
+                }
+                #expect(copied.contains("With You, Priya, and Dev."))
+                #expect(copied.contains("**Dev** (3:26): I can take the signing work"))
+                #expect(copied.contains("**Dev** (12:36): Should we send the notes"))
+                #expect(!copied.contains("Speaker 3"))
+
+                try await app.relaunch()
+                try await Self.open(app, holding: Self.named, title: "Safari call")
+                #expect(try await app.text(.id("meetings.people")) == "With You, Priya, and Dev")
+                try await Wait.until("Dev's turns after the relaunch") {
+                    let turns = Self.turns(app)
+                    return turns.count == 7 && turns[3].contains("Dev") && turns[5].contains("Dev")
+                }
+            }
+        }
+
+        // ADR 0011 D373
+        @Test func youAreRenamedFromATurnAndUndoBringsYouBack() async throws {
+            try await withApp { app in
+                try await Self.open(app, holding: Self.unsorted, title: "FaceTime call")
+                let mine = try await app.element(
+                    AXQuery.id("meetings.turn").with(text: .contains("The lamp is lovely")))
+                try mine.perform(named: "Rename You")
+                try await Self.rename(app, to: "Robin")
+                try await Wait.until("my turns say Robin") {
+                    Self.turns(app).filter { $0.contains("Robin") }.count == 2
+                }
+                #expect(try await app.text(.id("meetings.people")) == "With Robin and Them")
+
+                try await app.pressMenuItem(["Edit", "Undo"], identifier: "undo:")
+                try await app.waitOrSkip(
+                    "You back after Edit > Undo",
+                    because:
+                        "Undo acts on the key window, and an app in the background may have none"
+                ) {
+                    app.mainWindowNow?.first(
+                        AXQuery.id("meetings.people").with(text: .exact("With You and Them")))
+                        != nil
+                }
+                #expect(!Self.turns(app).contains { $0.contains("Robin") })
+            }
+        }
+
         @Test func anInterruptedMeetingSaysSoAndKeepsItsLines() async throws {
             try await withApp { app in
                 try await app.show(.meetings)

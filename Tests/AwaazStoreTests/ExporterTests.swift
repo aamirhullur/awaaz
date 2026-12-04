@@ -173,6 +173,34 @@ import Testing
         }
     }
 
+    @Test func exportAllCarriesANameThePersonGaveAVoice() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            let meeting = MeetingRecord(
+                startedAt: Date(timeIntervalSinceReferenceDate: 780_000_000),
+                endedAt: Date(timeIntervalSinceReferenceDate: 780_000_600), state: .ready,
+                locale: "en-US")
+            try store.createMeeting(meeting)
+            try store.appendLine(
+                to: meeting.id, track: .call, start: 1, end: 2, heard: "hi", text: "Hi.")
+            let priya = try store.nameUnsortedLines(of: meeting.id, track: .call, to: "Priya")
+
+            let folder = try Exporter(store: store).export(
+                ids: [], to: directory.appending(path: "all"), includingDictionary: true,
+                includingMeetings: true, date: meeting.startedAt)
+
+            let json = try Data(contentsOf: folder.appending(path: "meetings.json"))
+            let exported = try #require(
+                try Exporter.decoder.decode([StoredMeeting].self, from: json).first)
+            #expect(
+                exported.speakers == [
+                    MeetingSpeakerRecord(id: priya, label: 1, name: "Priya", nameSource: .person)
+                ])
+            #expect(exported.lines.map(\.speakerID) == [priya])
+        }
+    }
+
     @Test func exportAllWritesEveryMeetingAsTextBesideTheTakes() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(

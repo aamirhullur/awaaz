@@ -103,6 +103,19 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D373
+        @Test func meetingsRenamed() async throws {
+            try await UIWorld.run { world in
+                world.appState.openMeeting(E2EFixture.namedMeetingID)
+                let model = world.appState.transcripts
+                let third = try #require(
+                    model.conversation?.people.first { $0.name == "Speaker 3" }?.voice)
+                model.rename(third, to: "Dev", undo: nil)
+                model.rename(.you, to: "Robin", undo: nil)
+                Snapshots.assertWindow(world, named: "meetings-renamed")
+            }
+        }
+
         @Test func meetingsSearched() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.namedMeetingID)

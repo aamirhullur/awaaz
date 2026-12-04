@@ -10,7 +10,13 @@ struct MeetingsPage: View {
     var body: some View {
         Group {
             if model.openID != nil {
-                MeetingDetailView(model: model) { model.deleteOpen(undo: undoManager) }
+                MeetingDetailView(model: model) {
+                    model.deleteOpen(undo: undoManager)
+                } rename: { voice, name in
+                    withAnimation(Brand.Motion.fade) {
+                        model.rename(voice, to: name, undo: undoManager)
+                    }
+                }
             } else {
                 MeetingsListView(model: model)
             }

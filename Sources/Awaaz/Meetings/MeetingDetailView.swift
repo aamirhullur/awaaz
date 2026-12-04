@@ -6,6 +6,7 @@ import SwiftUI
 struct MeetingDetailView: View {
     @Bindable var model: MeetingsModel
     let delete: () -> Void
+    var rename: (MeetingConversation.Voice, String) -> Void = { _, _ in }
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
     @State private var atBottom = true
@@ -153,10 +154,14 @@ struct MeetingDetailView: View {
                         .foregroundStyle(Brand.Color.textTertiary)
                         .padding(.horizontal, Brand.Journal.rowPadding)
                     }
+                    let lines = conversation.lineCounts
                     ForEach(conversation.turns) { turn in
                         MeetingTurnView(
-                            turn: turn, isRevealed: turn.lines.contains { $0.id == model.revealed }
-                        )
+                            turn: turn, isRevealed: turn.lines.contains { $0.id == model.revealed },
+                            voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen
+                        ) { name in
+                            rename(turn.voice, name)
+                        }
                         .id(turn.id)
                     }
                 }
@@ -194,10 +199,13 @@ struct MeetingDetailView: View {
 
     private func about(_ conversation: MeetingConversation) -> some View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
-            Text("With \(conversation.peopleList)")
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textSecondary)
-                .accessibilityIdentifier("meetings.people")
+            MeetingPeopleLine(
+                people: conversation.people, lines: conversation.lineCounts,
+                canRename: model.canRenameOpen, rename: rename
+            )
+            .font(Brand.Journal.meta)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .accessibilityIdentifier("meetings.people")
             if let note = conversation.note {
                 Label {
                     Text(note).foregroundStyle(Brand.Color.textSecondary)

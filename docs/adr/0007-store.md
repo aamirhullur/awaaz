@@ -663,3 +663,9 @@ How long transcripts stay is a separate choice from takes, with the same windows
 Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.restore(_:))
 
 Undo puts a deleted meeting back as `storedMeeting(id:)` read it: the meeting, its speakers, lines, names and marks, in one transaction, the lines under their own ids so anything naming a line still finds it. Line ids are AUTOINCREMENT, so no line stored since can have taken one. A meeting or line id already stored throws and stores nothing, so restoring twice cannot duplicate a meeting. The E2E and UI fixtures seed their meetings the same way.
+
+### D111. A voice with no speaker gets one when the person names it
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.nameUnsortedLines(of:track:speaker:to:), TakeStore.meetings(limit:before:beforeID:)), `Sources/AwaazStore/MeetingSummary.swift` (MeetingSummary.you)
+
+The You track's lines and the call lines no pass has sorted point at no speaker, and a name lives on a speaker row. Naming them stores, in one transaction, the person's name on the given speaker, or on a new one labelled after the meeting's others since a label is unique within its meeting, and points every line of that track with no speaker at it. Lines that already have a speaker keep it. Once the You track's lines point at a speaker, that speaker is the person's own voice even after its name source becomes the person, so the list reads with each meeting which speaker the You track points at, and leaves it out of the people it lists as it leaves out a speaker named as you. The list takes the speaker of the earliest You line with one, ordered by start and then id as the open meeting's lines are, so the row and the open meeting name the same speaker You even if the You track's lines ever point at two.
