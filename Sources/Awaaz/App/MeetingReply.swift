@@ -13,9 +13,10 @@ nonisolated enum MeetingReply {
                 return list(try store.meetings(limit: limit))
             case .show(let reference, let format):
                 guard let id = try id(of: reference, in: store),
-                    let stored = try store.storedMeeting(id: id)
+                    let transcript = try store.meeting(id: id)
                 else { throw TranscribeFailure.notFound }
-                return show(stored, as: format)
+                let marks = format == .lines ? try store.bookmarks(of: id) : []
+                return show(transcript, marks: marks, as: format)
             }
         } catch let failure as TranscribeFailure {
             throw failure
@@ -34,38 +35,37 @@ nonisolated enum MeetingReply {
     static func list(_ summaries: [MeetingSummary]) -> Reply {
         var reply = Reply()
         for summary in summaries {
-            let row = MeetingListRow(summary)
             reply.append(
                 .meeting(
                     info(
                         summary.meeting, duration: summary.duration, lineCount: summary.lineCount,
-                        people: row.people)))
+                        people: MeetingListRow.people(summary.speakers, you: summary.you))))
         }
         return reply
     }
 
-    static func show(_ stored: StoredMeeting, as format: MeetingFormat) -> Reply {
-        let conversation = MeetingConversation(
-            MeetingTranscript(
-                meeting: stored.meeting, speakers: stored.speakers, lines: stored.lines))
+    static func show(
+        _ transcript: MeetingTranscript, marks: [TimeInterval], as format: MeetingFormat
+    ) -> Reply {
+        let conversation = MeetingConversation(transcript)
         var reply = Reply()
         switch format {
         case .markdown:
             reply.append(text: conversation.markdown())
         case .lines:
-            let people = conversation.people.compactMap { person in
-                if case .speaker = person.voice { person.name } else { nil }
-            }
+            let you = transcript.lines.first { $0.track == .you && $0.speakerID != nil }?.speakerID
             reply.append(
                 .meeting(
                     info(
-                        stored.meeting, duration: conversation.duration,
-                        lineCount: stored.lines.count, people: people, marks: stored.bookmarks)))
+                        transcript.meeting, duration: conversation.duration,
+                        lineCount: transcript.lines.count,
+                        people: MeetingListRow.people(transcript.speakers, you: you), marks: marks))
+            )
             for turn in conversation.turns {
                 for line in turn.lines {
                     reply.append(
                         .meetingLine(
-                            Self.line(line, speaker: turn.speaker, marks: stored.bookmarks)))
+                            Self.line(line, speaker: turn.speaker, marks: marks)))
                 }
             }
         }

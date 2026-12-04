@@ -23,8 +23,7 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
         state = meeting.state
         duration = summary.duration
         lineCount = summary.lineCount
-        people = summary.speakers.filter { $0.nameSource != .you && $0.id != summary.you }.map(
-            MeetingConversation.name)
+        people = Self.people(summary.speakers, you: summary.you)
         preview = meeting.state == .recording ? summary.lastLine : summary.firstLine
     }
 
@@ -46,6 +45,10 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
 
     static func emptyLine(recording: Bool) -> String {
         recording ? "Listening for the first line." : "Nothing was heard."
+    }
+
+    static func people(_ speakers: [MeetingSpeakerRecord], you: UUID?) -> [String] {
+        speakers.filter { $0.nameSource != .you && $0.id != you }.map(MeetingConversation.name)
     }
 
     static func title(of meeting: MeetingRecord) -> String {
