@@ -8,17 +8,17 @@ When you change code that has a pointer, read the decision first. If the change 
 |---|---|---|
 | [0001](0001-take-pipeline.md) | Take pipeline | 72 |
 | [0002](0002-recognition.md) | Recognition | 184 |
-| [0003](0003-audio.md) | Audio capture | 206 |
+| [0003](0003-audio.md) | Audio capture | 207 |
 | [0004](0004-hotkey.md) | Hotkey | 85 |
 | [0005](0005-landing.md) | Landing | 253 |
 | [0006](0006-context.md) | Context and app profiles | 44 |
 | [0007](0007-store.md) | Store | 108 |
 | [0008](0008-writing.md) | Writing | 120 |
 | [0009](0009-fix-learning.md) | Learning from fixes | 200 |
-| [0010](0010-app-shell.md) | App shell | 101 |
-| [0011](0011-interface.md) | Interface | 355 |
+| [0010](0010-app-shell.md) | App shell | 102 |
+| [0011](0011-interface.md) | Interface | 358 |
 | [0012](0012-reliability.md) | Reliability | 64 |
-| [0013](0013-testing.md) | Testing | 320 |
+| [0013](0013-testing.md) | Testing | 321 |
 | [0014](0014-build.md) | Build and release | 103 |
 | [0015](0015-remote.md) | Outside API | 13 |
 | [0016](0016-speakers.md) | Speakers | 13 |

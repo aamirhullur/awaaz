@@ -9,7 +9,7 @@ extension OffscreenUI {
     @Suite("Menu bar snapshots")
     struct MenuBarSnapshots {
         static let statuses: [AppStatus] = [
-            .idle, .listening, .writing, .paused, .attention, .error,
+            .idle, .listening, .writing, .paused, .recording, .attention, .error,
         ]
 
         @Test func statuses() {
@@ -22,7 +22,7 @@ extension OffscreenUI {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             Snapshots.assertScreens(
-                strip, size: .fixed(CGSize(width: 260, height: 28)), named: "menuBar-statuses")
+                strip, size: .fixed(CGSize(width: 300, height: 28)), named: "menuBar-statuses")
         }
     }
 }

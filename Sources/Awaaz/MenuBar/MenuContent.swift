@@ -27,6 +27,8 @@ struct MenuContent: View {
             }
         }
 
+        meeting
+
         if let last = appState.history.rows.first {
             Divider()
             lastTake(last)
@@ -68,6 +70,30 @@ struct MenuContent: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    // ADR 0011 D359
+    @ViewBuilder private var meeting: some View {
+        let menu = MeetingMenu(
+            phase: appState.meetings.phase, callApps: appState.callApps,
+            failure: appState.meetings.failure, now: appState.menuOpenedAt)
+        if !menu.items.isEmpty {
+            Divider()
+            ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case .line(let text):
+                    Text(text)
+                case .record(let app):
+                    Button(MeetingMenu.recordTitle(app)) {
+                        Task.immediate { await appState.record(app) }
+                    }
+                case .stop:
+                    Button(MeetingMenu.stopTitle) {
+                        Task.immediate { await appState.stopRecording() }
+                    }
+                }
+            }
+        }
     }
 
     // ADR 0010 D58

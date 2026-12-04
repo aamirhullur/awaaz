@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import SwiftUI
 import Testing
@@ -729,6 +730,92 @@ extension OffscreenUI {
                     .find(viewWithAccessibilityIdentifier: "privacy.deleteAll.sheet.cancel")
                     .button().tap()
                 #expect(try world.store.takes(limit: 20).count == world.fixture.takes.count)
+            }
+        }
+
+        // ADR 0011 D359
+        @Test func aCallIsRecordedAndStoppedFromTheMenu() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                let appState = world.appState
+                await appState.meetings.open(world.store)
+                appState.appsUsingMicrophone = { [UIWorld.callApp] }
+                #expect(
+                    throws: (any Error).self,
+                    performing: {
+                        try world.environment(MenuContent()).inspect().find(
+                            button: "Record Zoom Call")
+                    })
+                appState.menuOpened()
+                let offered = try world.environment(MenuContent()).inspect()
+                    .find(button: "Record Zoom Call")
+                #expect(throws: (any Error).self) { try offered.find(ViewType.Image.self) }
+                appState.appsUsingMicrophone = { [] }
+                appState.menuOpened()
+                #expect(throws: (any Error).self) {
+                    try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
+                }
+                appState.appsUsingMicrophone = { [UIWorld.callApp] }
+                appState.menuOpened()
+                try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
+                    .tap()
+                #expect(await eventually { appState.status == .recording })
+                #expect(world.callTrack.isRunning && world.youTrack.isRunning)
+                await AppClock.freeze(at: UIWorld.now.addingTimeInterval(65)) {
+                    appState.menuOpened()
+                }
+                #expect(appState.callApps.isEmpty)
+                let menu = try world.environment(MenuContent()).inspect()
+                #expect(throws: Never.self) { try menu.find(text: "Recording Zoom call, 1:05") }
+                #expect(throws: (any Error).self) { try menu.find(button: "Record Zoom Call") }
+                #expect(throws: (any Error).self) {
+                    try menu.find(button: "Stop Recording").find(ViewType.Image.self)
+                }
+                let pill = try world.environment(MiniPill()).inspect()
+                    .find(viewWithAccessibilityIdentifier: "pill.mini")
+                #expect(try pill.accessibilityLabel().string() == "awaaz, Recording")
+                #expect(try pill.accessibilityValue().string() == "Zoom call")
+                #expect(try pill.button().isDisabled())
+                try menu.find(button: "Stop Recording").tap()
+                #expect(await eventually { appState.meetings.phase == .idle })
+                #expect(appState.status == .idle)
+                #expect(!world.callTrack.isRunning && !world.youTrack.isRunning)
+                #expect(try world.store.meetings(limit: 5).first?.meeting.state == .ready)
+                #expect(appState.history.hasStoredHistory)
+            }
+        }
+
+        // ADR 0011 D358
+        @Test func deleteAllWaitsForACallBeingRecorded() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                let appState = world.appState
+                try world.store.createMeeting(
+                    MeetingRecord(
+                        startedAt: UIWorld.now.addingTimeInterval(-600), appBundleID: "us.zoom.xos",
+                        appName: "Zoom", state: .ready, locale: "en_US"))
+                appState.history.reload()
+                await appState.meetings.open(world.store)
+                await appState.record(UIWorld.callApp)
+                #expect(appState.status == .recording)
+                var page = try world.environment(PrivacyPage()).inspect()
+                #expect(
+                    try page.find(viewWithAccessibilityIdentifier: "privacy.deleteAll").button()
+                        .isDisabled())
+                #expect(
+                    try !page.find(viewWithAccessibilityIdentifier: "privacy.exportAll").button()
+                        .isDisabled())
+                #expect(throws: Never.self) { try page.find(text: PrivacyPage.deleteWaitsDetail) }
+                appState.deleteEverything()
+                #expect(try world.store.meetings(limit: 5).count == 2)
+                await appState.stopRecording()
+                page = try world.environment(PrivacyPage()).inspect()
+                #expect(
+                    try !page.find(viewWithAccessibilityIdentifier: "privacy.deleteAll").button()
+                        .isDisabled())
+                #expect(throws: (any Error).self) {
+                    try page.find(text: PrivacyPage.deleteWaitsDetail)
+                }
+                appState.deleteEverything()
+                #expect(try world.store.meetings(limit: 5).isEmpty)
             }
         }
 

@@ -110,10 +110,16 @@ extension OffscreenUI {
             }
         }
 
-        @Test(arguments: [false, true])
-        func miniPillElementsKeepApart(paused: Bool) async throws {
+        @Test(arguments: [(false, false), (true, false), (false, true)])
+        func miniPillElementsKeepApart(paused: Bool, recording: Bool) async throws {
             try await UIWorld.run { world in
                 world.appState.isPaused = paused
+                if recording {
+                    await world.appState.meetings.open(world.store)
+                    await world.appState.record(UIWorld.callApp)
+                    try #require(world.appState.meetings.recording != nil)
+                }
+                defer { if recording { world.appState.meetings.endAtQuit() } }
                 let width =
                     Brand.Sidebar.width - Brand.Sidebar.padding.leading
                     - Brand.Sidebar.padding.trailing

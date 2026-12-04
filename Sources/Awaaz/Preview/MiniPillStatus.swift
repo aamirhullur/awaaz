@@ -5,13 +5,20 @@ enum MiniPillStatus: Equatable {
     case writing
     case paused
     case needsPermissions
+    // ADR 0011 D357
+    case recording(app: String)
 
-    init(isPaused: Bool, permissionsMissing: Bool, activity: TakeCoordinator.Activity) {
+    init(
+        isPaused: Bool, permissionsMissing: Bool, activity: TakeCoordinator.Activity,
+        recording: String? = nil
+    ) {
         switch activity {
         case .listening: self = .listening
         case .writing: self = .writing
         case .idle, .error:
-            if permissionsMissing {
+            if let recording {
+                self = .recording(app: recording)
+            } else if permissionsMissing {
                 self = .needsPermissions
             } else {
                 self = isPaused ? .paused : .ready
@@ -26,6 +33,7 @@ enum MiniPillStatus: Equatable {
         case .writing: "Writing"
         case .paused: "Paused"
         case .needsPermissions: "Not ready"
+        case .recording: "Recording"
         }
     }
 
@@ -36,6 +44,7 @@ enum MiniPillStatus: Equatable {
         case .writing: "Almost there"
         case .paused: "Click to listen again"
         case .needsPermissions: "Click to grant access"
+        case .recording(let app): "\(app) call"
         }
     }
 
@@ -44,7 +53,7 @@ enum MiniPillStatus: Equatable {
         case .ready: .pause
         case .paused: .resume
         case .needsPermissions: .grantPermissions
-        case .listening, .writing: .none
+        case .listening, .writing, .recording: .none
         }
     }
 
@@ -55,9 +64,13 @@ enum MiniPillStatus: Equatable {
         case none
     }
 
+    var isRecording: Bool {
+        if case .recording = self { true } else { false }
+    }
+
     var traceStyle: TraceStyle {
         switch self {
-        case .ready, .listening: .live
+        case .ready, .listening, .recording: .live
         case .writing: .draining
         case .paused, .needsPermissions: .resting
         }

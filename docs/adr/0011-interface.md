@@ -1036,7 +1036,7 @@ The menu bar icon for one status, with DEV beside it in Awaaz Dev so the two ico
 
 Where: `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent)
 
-The menu behind the menu bar icon: a status line, the listening toggle, the last take with Copy, Undo Last Take and Fix a Word, Takes and Settings, Quit. No item carries an icon, so every title sits in one column.
+The menu behind the menu bar icon: a status line, the listening toggle, recording a call (D359), the last take with Copy, Undo Last Take and Fix a Word, Takes and Settings, Quit. No item carries an icon, so every title sits in one column.
 
 ### D173. Try-it field draws taller than its frame
 
@@ -2135,3 +2135,21 @@ The playhead and the time read the player's position when they are drawn, inside
 Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.isPointerOnCard); `Sources/Awaaz/Preview/PreviewPanel.swift` (PreviewPanel.trackCard)
 
 A notice waits while the pointer is on the card, so it can be read and its button reached, and runs on for what is left of its hold once the pointer goes. The panel tells the model through a tracking area over the card, active even though the panel is never key, set again as the card changes size, with the pointer read once each time it is set, since a tracking area sends no enter for a pointer already inside it. The hold is one sleep for what is left, so nothing runs while the pointer is away; the hold used to wake every 100 ms to ask where the pointer was (issue #34).
+
+### D357. Recording wins over Ready, Paused and the permissions nudge
+
+Where: `Sources/Awaaz/Preview/MiniPillStatus.swift` (MiniPillStatus.recording)
+
+D225 extended: while a meeting records, the mini pill says Recording with the call app's name, unless a take is in flight, which wins as it does over Paused, so a take mid-call shows as the take and the pill goes back to Recording when it ends. Recording wins over Ready and Paused, and over the permissions nudge, so the person always sees that a call is being written down. The pill does nothing on a click while recording: one stray click would end the transcript, and Stop sits in the menu. It shows no running time, which would need a timer (ADR 0012 D62).
+
+### D358. Delete All waits while a meeting records
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.deleteWaitsForTheCall), `Sources/Awaaz/Pages/PrivacyPage.swift` (PrivacyPage.deleteButton)
+
+While a meeting starts, records or finishes, Delete All stays off and its row says it becomes available once the call stops. Deleting the meeting under the coordinator would leave it recording into nothing, every later line refused. The confirmation's action checks the same rule, so a call started while the sheet is open is safe too. Export All still uses the history and export checks from ADR 0007 D108 and can write lines heard so far. History reloads when a meeting ends and when retention removes meetings (ADR 0007 D109).
+
+### D359. The menu records a call app and stops it
+
+Where: `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu), `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.meeting)
+
+Below the listening toggle the menu offers Record <App> Call for each app using a microphone (ADR 0010 D102) while nothing records. While a meeting records it shows one line, Recording <App> call with the time since it started as of when the menu opened, and Stop Recording. While a meeting starts or finishes its line says so, without a button, and a meeting that failed to start says why until the next try. Titles follow the menu's title case.

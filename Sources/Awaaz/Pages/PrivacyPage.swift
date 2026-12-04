@@ -48,7 +48,11 @@ struct PrivacyPage: View {
                             .accessibilityIdentifier("privacy.exportAll")
                     }
                     AwaazCardDivider()
-                    SettingRow("Delete everything", detail: Self.deleteDetail) {
+                    SettingRow(
+                        "Delete everything",
+                        detail: appState.deleteWaitsForTheCall
+                            ? Self.deleteWaitsDetail : Self.deleteDetail
+                    ) {
                         deleteButton
                     }
                 }
@@ -68,15 +72,16 @@ struct PrivacyPage: View {
         .flavorTitle(Page.privacy.title)
     }
 
+    // ADR 0011 D358
     private var deleteButton: some View {
         Button("Delete All...", systemImage: Brand.Symbol.delete) {
             confirmingDeleteAll = true
         }
         .buttonStyle(.awaazDestructive)
-        .disabled(!canManageHistory)
+        .disabled(!canManageHistory || appState.deleteWaitsForTheCall)
         .accessibilityIdentifier("privacy.deleteAll")
         .awaazConfirmation(Self.deleteAllConfirmation, isPresented: $confirmingDeleteAll) {
-            appState.history.deleteAll()
+            appState.deleteEverything()
         }
     }
 
@@ -142,4 +147,6 @@ struct PrivacyPage: View {
     private static let exportDetail =
         "Your takes, audio, meeting transcripts, dictionary and fixes in a folder."
     private static let deleteDetail = "Every take, its audio and every meeting. Cannot be undone."
+    static let deleteWaitsDetail =
+        "Every take, its audio and every meeting. Available once the call stops."
 }
