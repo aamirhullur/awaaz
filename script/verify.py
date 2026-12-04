@@ -192,6 +192,8 @@ class Bundles:
         """The bundle's environment: a sanitized bundle needs its sanitizer's runtime inserted
         at launch, which `swift test` does and a direct run must do itself, or no test runs."""
         env = dict(self.env)
+        # ADR 0016 D13
+        env.pop("AWAAZ_SPEAKER_MODELS", None)
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:

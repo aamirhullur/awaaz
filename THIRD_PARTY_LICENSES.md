@@ -214,6 +214,62 @@ The files in `Sources/AwaazParakeet/FluidAudio` are copied from FluidAudio 0.17.
    limitations under the License.
 ```
 
+## FluidAudio, the speaker pass
+
+The files in `Sources/AwaazSpeakers/FluidAudio` are copied from FluidAudio 0.18.5 (https://github.com/FluidInference/FluidAudio, tag v0.18.5), each naming the file it comes from, and changed where marked "Awaaz". This copy stands apart from the 0.17.5 copy above: neither uses the other. FluidAudio is licensed under the Apache License 2.0, the same text as above.
+
+Its VBx clustering is FluidAudio's port of VBx by Brno University of Technology, BUT Speech@FIT (https://github.com/BUTSpeechFIT/VBx), under the Apache License 2.0, the same text as above: Copyright 2021-2024 BUT Speech@FIT (original VBx project).
+
+`CentroidLinkage.swift` ports to Swift the centroid linkage of fastcluster (https://danifold.net/fastcluster.html), which FluidAudio links as C++. fastcluster is licensed under the BSD 2-Clause License (the copyright signs and the umlaut in Muellner are written in ASCII here):
+
+```
+Copyright:
+  * Until package version 1.1.23: (c) 2011 Daniel Muellner <https://danifold.net>
+  * All changes from version 1.1.24 on: (c) Google Inc. <https://www.google.com>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Speaker models
+
+The speaker pass runs Fluid Inference's Core ML conversion of pyannote's speaker-diarization-community-1 (https://huggingface.co/FluidInference/speaker-diarization-coreml, commit 7eab74f3), fetched by `script/fetch-models.sh speakers`: `Segmentation.mlmodelc`, `FBank.mlmodelc`, `Embedding.mlmodelc`, `PldaRho.mlmodelc` and `plda-parameters.json`. They are licensed under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/). They are modified works: Fluid Inference converted the PyTorch components to Core ML, gave them fixed and enumerated input shapes and mixed-precision storage, split the filter bank from the embedding model, and compiled them for Apple platforms. Awaaz uses them as published.
+
+- Speaker segmentation and the pipeline: pyannote, speaker-diarization-community-1 (https://huggingface.co/pyannote/speaker-diarization-community-1), CC BY 4.0.
+- Speaker embedding: WeSpeaker, as packaged in community-1.
+- PLDA parameters: Brno University of Technology, BUT Speech@FIT (https://huggingface.co/BUT-FIT/diarizen-wavlm-large-s80-md), CC BY 4.0.
+- Core ML conversion: Fluid Inference (https://huggingface.co/FluidInference).
+
+```
+@inproceedings{Plaquet23,
+  author={Alexis Plaquet and Herv{\'e} Bredin},
+  title={{Powerset multi-class cross entropy loss for neural speaker diarization}},
+  year=2023,
+  booktitle={Proc. INTERSPEECH 2023},
+}
+
+@inproceedings{Wang2023,
+  title={Wespeaker: A research and production oriented speaker embedding learning toolkit},
+  author={Wang, Hongji and Liang, Chengdong and Wang, Shuai and Chen, Zhengyang and Zhang, Binbin and Xiang, Xu and Deng, Yanlei and Qian, Yanmin},
+  booktitle={ICASSP 2023, IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)},
+  pages={1--5},
+  year={2023},
+  organization={IEEE}
+}
+
+@article{Landini2022,
+  author={Landini, Federico and Profant, J{\'a}n and Diez, Mireia and Burget, Luk{\'a}{\v{s}}},
+  title={{Bayesian HMM clustering of x-vector sequences (VBx) in speaker diarization: theory, implementation and analysis on standard tasks}},
+  year={2022},
+  journal={Computer Speech & Language},
+}
+```
+
 ## mobius
 
 The encoder build in `script/unified-shared.sh` follows FluidInference's mobius (https://github.com/FluidInference/mobius, commit 55772002, `models/stt/parakeet-unified-en-0.6b/coreml`). `script/unified-shared/export_encoders.py` mirrors its `convert-coreml.py` and runs its `components.py`, copied verbatim into the build workspace, and `script/unified-shared/quantize.py` uses the int8 recipe of its `quantize_int8.py`. mobius is licensed under the Apache License 2.0, the same text as FluidAudio's above.

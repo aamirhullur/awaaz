@@ -168,11 +168,13 @@ Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.home(for:))
 
 The folder `bundled` settles into: Caches/\<bundle id>/Models/\<model>, so Awaaz and Awaaz Dev each keep their own and the system may purge it, costing one copy and one compile.
 
-### D28. Concurrent settles use private staging folders
+### D28. Settlement takes turns within a process
 
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:))
 
-The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Two processes may settle the same folder at once (script/run.sh prewarms the models in one process and the app loads them in the next; a crash relaunch overlaps the old process): each clones into a staging folder of its own, and the one that finds the home already settled by the other keeps it and drops its clone.
+The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Callers within a process take turns from the first fingerprint check through publication. Without the lock, callers share the same PID-named staging folder and can interfere with its copy or replacement. Each process uses its own staging name, and a caller that finds another process has already settled the home keeps it and drops its clone.
+
+A matching fingerprint marker still needs a fingerprint of the settled files. A missing component or changed sampled bytes require a fresh clone even if the bundle and its marker did not change.
 
 ### D29. Downloaded models are not settled
 
@@ -617,3 +619,13 @@ Swift Testing prints a test's display name as written, so a name holding a newli
 Where: `script/build.sh` (script/build.sh COMMAND)
 
 The `AwaazCommand` product is copied to `Contents/Helpers/awaaz`, stripped and signed with the hardened runtime as the relaunch helper is, under its own identifier (`<bundle id>.command`). It works out the socket from the bundle it sits in, so the copy inside Awaaz Dev.app talks only to Awaaz Dev. Contents/Helpers holds only `AwaazRelaunch` and `awaaz`, so the case-insensitive disk sees no clash; the app's own `Awaaz` binary is in Contents/MacOS.
+
+### D103. Checksums guide staging and retries
+
+Where: `script/fetch-models.sh` (holds, the cache copy, settle)
+
+Before settlement, a file that has the right size but not the SHA-256 the manifest gives is fetched again. The unified model keeps its size-only check on an already settled copy. The pinned speaker model also checks hashes on an already settled copy (ADR 0016 D12). A copy from a local cache that fails its sums falls through to the download instead of stopping the build, and the download fetches again any file in the staging folder whose sum is wrong, not only one whose size is. Unified starts with clean staging only when the seed cache passes those checks, so a corrupt seed preserves verified staged files and the partial downloads needed to resume after an interruption. Before, a single flipped bit in the cache, or a damaged file left in the staging folder by an earlier run, failed every later run until someone deleted the folder by hand (found by the verifier of ADR 0016, 2026-12-02). Files with no sum in the manifest are judged by size, as before.
+
+Once all staged files pass validation, settlement discards `.part` files absent from the current manifest before moving the model into place. Unified packaging copies the model directories recursively, so a partial download can otherwise ship after its file is copied from a verified seed cache or disappears from the upstream listing.
+
+A partial that has reached the expected size is reused only if it passes validation. Otherwise the download starts at byte zero, since a resume at the end cannot recover bad bytes. If a shorter partial resumes but the completed file fails its checksum, the download retries from byte zero once.

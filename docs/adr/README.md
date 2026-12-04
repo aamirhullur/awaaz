@@ -19,5 +19,6 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0011](0011-interface.md) | Interface | 355 |
 | [0012](0012-reliability.md) | Reliability | 64 |
 | [0013](0013-testing.md) | Testing | 318 |
-| [0014](0014-build.md) | Build and release | 102 |
+| [0014](0014-build.md) | Build and release | 103 |
 | [0015](0015-remote.md) | Outside API | 13 |
+| [0016](0016-speakers.md) | Speakers | 13 |

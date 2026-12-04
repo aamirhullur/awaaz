@@ -69,6 +69,8 @@ let package = Package(
             dependencies: ["AwaazSpeech"],
             swiftSettings: library
         ),
+        // ADR 0016 D1
+        .target(name: "AwaazSpeakers", dependencies: ["AwaazParakeet"], swiftSettings: library),
         .target(name: "AwaazRemote", dependencies: ["AwaazCore"], swiftSettings: library),
         .executableTarget(
             name: "AwaazCommand", dependencies: ["AwaazRemote"], swiftSettings: library),
@@ -117,6 +119,9 @@ let package = Package(
         .testTarget(
             name: "AwaazParakeetTests", dependencies: ["AwaazParakeet", "AwaazTestSupport"],
             swiftSettings: library),
+        .testTarget(
+            name: "AwaazSpeakersTests", dependencies: ["AwaazSpeakers", "AwaazTestSupport"],
+            resources: [.copy("Fixtures")], swiftSettings: library),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -1,9 +1,13 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import os
 
 // ADR 0014 D26
-enum ModelHome {
+package enum ModelHome {
+    // ADR 0014 D28
+    private static let settlement = Mutex(())
+
     // ADR 0014 D27
     static func home(for bundled: URL) -> URL? {
         guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
@@ -12,7 +16,7 @@ enum ModelHome {
     }
 
     // ADR 0014 D28
-    static func settle(_ bundled: URL) -> URL {
+    package static func settle(_ bundled: URL) -> URL {
         // ADR 0014 D29
         guard isInBundle(bundled) else { return bundled }
         return settle(bundled, into: home(for: bundled))
@@ -26,11 +30,15 @@ enum ModelHome {
 
     static func settle(_ bundled: URL, into home: URL?) -> URL {
         guard let home else { return bundled }
+        return settlement.withLock { _ in settleBundled(bundled, into: home) }
+    }
+
+    private static func settleBundled(_ bundled: URL, into home: URL) -> URL {
         let fingerprintFile = home.appendingPathExtension("fingerprint")
         let manager = FileManager.default
         func settled(_ wanted: String) -> Bool {
             (try? String(contentsOf: fingerprintFile, encoding: .utf8)) == wanted
-                && manager.fileExists(atPath: home.path(percentEncoded: false))
+                && (try? fingerprint(of: home)) == wanted
         }
         removeRetired(beside: home, keeping: bundled.deletingLastPathComponent())
         do {
