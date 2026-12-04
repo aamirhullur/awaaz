@@ -25,7 +25,7 @@ struct MeetingMenu: Equatable {
         case .recording(let recording):
             let elapsed = Self.elapsed(now.timeIntervalSince(recording.startedAt))
             items = [.line("Recording \(recording.appName) call, \(elapsed)"), .stop]
-        case .stopping(let recording):
+        case .stopping(let recording), .sorting(let recording):
             items = [.line("Finishing \(recording.appName) call")]
         }
     }

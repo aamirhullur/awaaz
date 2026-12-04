@@ -5,8 +5,12 @@ import os
 
 // ADR 0014 D26
 package enum ModelHome {
+    private final class Settlement: Sendable {
+        let lock = Mutex(())
+    }
+
     // ADR 0014 D28
-    private static let settlement = Mutex(())
+    private static let settlements = Mutex<[URL: Settlement]>([:])
 
     // ADR 0014 D27
     static func home(for bundled: URL) -> URL? {
@@ -30,7 +34,14 @@ package enum ModelHome {
 
     static func settle(_ bundled: URL, into home: URL?) -> URL {
         guard let home else { return bundled }
-        return settlement.withLock { _ in settleBundled(bundled, into: home) }
+        let destination = home.standardizedFileURL
+        let settlement = settlements.withLock { locks in
+            if let existing = locks[destination] { return existing }
+            let new = Settlement()
+            locks[destination] = new
+            return new
+        }
+        return settlement.lock.withLock { _ in settleBundled(bundled, into: home) }
     }
 
     private static func settleBundled(_ bundled: URL, into home: URL) -> URL {

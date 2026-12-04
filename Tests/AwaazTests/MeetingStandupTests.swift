@@ -6,7 +6,7 @@ import Testing
 
 @testable import Awaaz
 
-nonisolated final class TimedVoices: VoiceSorting {
+actor TimedVoices: VoiceSorting {
     static let clock = ContinuousClock()
     private let pass: SpeakerPass
     private(set) var reached = 0.0
@@ -101,7 +101,7 @@ struct MeetingStandupTests {
                 played = min(played + 60, seconds)
                 call.play(through: played)
                 if pressWait == nil, played >= 120 {
-                    try #require(await eventually { voices.adding })
+                    try #require(await eventually { await voices.adding })
                     let pressed = TimedVoices.clock.now
                     call.rig.key.press(at: 0)
                     try #require(await eventually { recognizer.sessionsStarted == 1 })
@@ -109,7 +109,7 @@ struct MeetingStandupTests {
                     call.rig.key.release(at: 1)
                     try #require(await eventually { call.rig.storedTakes() == 1 })
                 }
-                try #require(await eventually { voices.reached >= played - 60 })
+                try #require(await eventually { await voices.reached >= played - 60 })
             }
             await call.meetings.stop()
             let transcript = try #require(call.transcript)
@@ -128,14 +128,16 @@ struct MeetingStandupTests {
                 at: call.rig.store.directory, includingPropertiesForKeys: [.fileSizeKey]
             )
             .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-            let work = voices.work.reduce(Duration.zero, +)
+            let feeds = await voices.work
+            let finish = await voices.finishing
+            let work = feeds.reduce(Duration.zero, +)
             print(
                 """
                 standup: \(String(format: "%.1f", seconds)) s, \(lines.count) call lines, \
                 \(pairs.count) sorted, \(transcript.speakers.count) speakers against \
                 \(Set(reference.map(\.speaker)).count), agreement \(String(format: "%.3f", agreement)), \
-                feed \(work) over \(voices.work.count) pieces (longest \(voices.work.max() ?? .zero)), \
-                finish \(voices.finishing ?? .zero), press waited \(pressWait ?? .zero), \
+                feed \(work) over \(feeds.count) pieces (longest \(feeds.max() ?? .zero)), \
+                finish \(finish ?? .zero), press waited \(pressWait ?? .zero), \
                 store \(stored) bytes in \(files)
                 """)
             #expect(transcript.meeting.state == .ready)

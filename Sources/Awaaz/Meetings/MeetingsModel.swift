@@ -8,9 +8,8 @@ import os
 @Observable
 final class MeetingsModel {
     nonisolated struct Progress: Equatable, Sendable {
-        let recording: UUID?
+        let phase: MeetingCoordinator.Phase
         let lines: Int
-        let busy: Bool
     }
 
     static let limit = 200
@@ -235,9 +234,7 @@ final class MeetingsModel {
     // ADR 0011 D367
     func follow(_ meetings: MeetingCoordinator) async {
         let changes = Observations {
-            Progress(
-                recording: meetings.recording?.id, lines: meetings.linesStored,
-                busy: meetings.phase != .idle)
+            Progress(phase: meetings.phase, lines: meetings.linesStored)
         }
         var last: Progress?
         for await progress in changes where progress != last {

@@ -630,9 +630,9 @@ The limit counts meetings and each search result comes with every line that matc
 
 ### D105. The speaker pass replaces every speaker in one transaction
 
-Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.replaceSpeakers(of:with:lines:))
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.replaceSpeakers(of:with:lines:), TakeStore.completeSpeakerSorting(of:speakers:lines:))
 
-The pass hands over its whole answer: every speaker the meeting has, and the speaker of every line it sorted. A line it does not name ends with no speaker, so nothing from an earlier pass survives by accident; a speaker it keeps, such as You, comes back with the same id and its lines named again. It is one transaction: a speaker in `lines` that is not in `speakers`, a line that is not the meeting's, or two speakers with one label throws and leaves the old speakers and lines as they were.
+The pass hands over its whole answer: every speaker the meeting has, and the speaker of every line it sorted. A line it does not name ends with no speaker, so nothing from an earlier pass survives by accident; a speaker it keeps, such as You, comes back with the same id and its lines named again. It is one transaction: a speaker in `lines` that is not in `speakers`, a line that is not the meeting's, or two speakers with one label throws and leaves the old speakers and lines as they were. When finishing a pass, the same transaction changes sorting to ready (ADR 0016 D16).
 
 ### D106. Pruning skips meetings still recording or sorting
 

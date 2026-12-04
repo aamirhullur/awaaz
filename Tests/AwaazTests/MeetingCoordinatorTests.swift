@@ -225,7 +225,7 @@ nonisolated final class LoadingEngine: PieceHearing {
     func withCall(
         recognizer: FakeRecognizer = recognizer(), pieces: (any PieceHearing)? = nil,
         route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
-        voices: @escaping () -> (any VoiceSorting)? = { nil },
+        voices: @escaping @Sendable () -> (any VoiceSorting)? = { nil },
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
