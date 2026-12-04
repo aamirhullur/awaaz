@@ -1,90 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakePort, fixture, onlyAllowedKeys, run, silentConsole } from "./load.js";
+import { meetPage, onlyAllowedKeys } from "./load.js";
 
-function page(documentName) {
-  const ports = [];
-  const observers = [];
-  const timers = new Map();
-  let nextTimer = 1;
-  let now = 1_000_000;
-  const quiet = silentConsole();
-
-  class FakeObserver {
-    constructor(callback) {
-      this.callback = callback;
-      this.options = null;
-      observers.push(this);
-    }
-    observe(_target, options) {
-      this.options = { ...options };
-    }
-    disconnect() {
-      this.options = null;
-    }
-  }
-
-  const context = run(["call.js", "content.js"], {
-    document: fixture(documentName),
-    location: { pathname: "/abc-defg-hij" },
-    MutationObserver: FakeObserver,
-    Date: { now: () => now },
-    setTimeout: (callback, delay) => {
-      const id = nextTimer++;
-      timers.set(id, { at: now + delay, callback });
-      return id;
-    },
-    clearTimeout: (id) => timers.delete(id),
-    console: quiet.console,
-    chrome: {
-      runtime: {
-        id: "blcliebjnpmobfcgbkaaoobiebhcjmoa",
-        connect: ({ name }) => {
-          const port = fakePort(name);
-          ports.push(port);
-          return port;
-        },
-      },
-    },
-  });
-
-  const harness = {
-    ports,
-    console: quiet.calls,
-    get observer() {
-      return observers[0];
-    },
-    get messages() {
-      return ports.flatMap((port) => port.messages);
-    },
-    pendingTimers: () => timers.size,
-    show(name) {
-      context.document = fixture(name);
-      harness.mutate();
-    },
-    mutate() {
-      if (observers[0].options) observers[0].callback([]);
-    },
-    advance(ms) {
-      const until = now + ms;
-      for (;;) {
-        const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        timers.delete(due[0]);
-        now = Math.max(now, due[1].at);
-        due[1].callback();
-      }
-      now = until;
-    },
-    get now() {
-      return now;
-    },
-    get document() {
-      return context.document;
-    },
-  };
-  return harness;
-}
+const page = (name) => meetPage(name);
 
 test("before a call it watches only for new elements and opens nothing", () => {
   const meet = page("lobby.html");
@@ -102,7 +20,7 @@ test("joining opens one connection named meet and sends the roster, mute and who
   assert.equal(meet.ports[0].name, "meet");
   const joinedAt = meet.now;
   assert.deepEqual(meet.messages, [
-    { type: "roster", code: "abc-defg-hij", names: ["Ada Okafor", "Noor Haddad", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"] },
+    { type: "roster", code: "abc-defg-hij", names: ["Ada Okafor", "Priya Raman", "Sam Rivera", "Tomas Lindqvist"] },
     { type: "muted", value: false },
     { type: "speaking", name: "Ada Okafor", start: joinedAt },
     { type: "speaking", name: "Priya Raman", start: joinedAt },

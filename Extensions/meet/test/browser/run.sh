@@ -135,12 +135,17 @@ echo "== the person leaves"
 show left.html
 await_line '"type":"left"'
 await_line "host exits"
-echo "== the person rejoins, then the tab navigates away mid-call"
+echo "== the person rejoins, then the tab moves to another meeting code with the old tiles still drawn"
 show call.html
 await_line '"type":"roster"' 2
-ab open "https://meet.google.com/left.html" >/dev/null
+ab eval "history.pushState({}, '', '/xyz-wxyz-xyz'); location.pathname"
 await_line '"type":"left"' 2
 await_line "host exits" 2
+await_line '"code":"xyz-wxyz-xyz"'
+echo "== then the tab navigates away mid-call"
+ab open "https://meet.google.com/left.html" >/dev/null
+await_line '"type":"left"' 3
+await_line "host exits" 3
 echo "== what the host received"
 cat "$record"
 served

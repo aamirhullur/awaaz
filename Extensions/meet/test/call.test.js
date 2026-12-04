@@ -6,8 +6,8 @@ const { Call, HOLD_MS } = callScript();
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-function read({ inCall = true, code = "abc-defg-hij", names = ["Ada Okafor", "Priya Raman"], speaking = [], muted = false } = {}) {
-  return { inCall, code, names, speaking, muted };
+function read({ inCall = true, code = "abc-defg-hij", names = ["Ada Okafor", "Priya Raman"], speaking = [], muted = false, self = "me" } = {}) {
+  return { inCall, code, names, speakers: speaking.map((name) => ({ id: name, name })), self, muted };
 }
 
 test("joining sends the roster with the meeting code, then the mute state, once", () => {
@@ -19,11 +19,31 @@ test("joining sends the roster with the meeting code, then the mute state, once"
   assert.deepEqual(plain(call.next(read(), 1250)), []);
 });
 
-test("the roster is sent again only when it changes, and without a code when the path has none", () => {
+test("the roster is sent again only when it changes", () => {
   const call = new Call();
-  call.next(read({ code: null }), 0);
-  assert.deepEqual(plain(call.next(read({ code: null, names: ["Ada Okafor"] }), 250)), [{ type: "roster", names: ["Ada Okafor"] }]);
-  assert.deepEqual(plain(call.next(read({ code: null, names: ["Ada Okafor"] }), 500)), []);
+  call.next(read(), 0);
+  assert.deepEqual(plain(call.next(read({ names: ["Ada Okafor"] }), 250)), [{ type: "roster", code: "abc-defg-hij", names: ["Ada Okafor"] }]);
+  assert.deepEqual(plain(call.next(read({ names: ["Ada Okafor"] }), 500)), []);
+});
+
+test("no speaking edges until the person's own tile is known, then never for it, even once its marker is gone", () => {
+  const call = new Call();
+  call.next(read({ self: null }), 0);
+  assert.deepEqual(plain(call.next(read({ self: null, speaking: ["Priya Raman", "me"] }), 250)), []);
+  assert.deepEqual(plain(call.next(read({ speaking: ["Priya Raman", "me"] }), 500)), [{ type: "speaking", name: "Priya Raman", start: 500 }]);
+  assert.deepEqual(plain(call.next(read({ self: null, speaking: ["Priya Raman", "me"] }), 750)), []);
+});
+
+test("a new meeting code ends the old call, then starts the new one fresh", () => {
+  const call = new Call();
+  call.next(read({ speaking: ["Ada Okafor"] }), 0);
+  assert.deepEqual(plain(call.next(read({ code: "xyz-wxyz-xyz", speaking: ["Ada Okafor"] }), 250)), [
+    { type: "stopped", name: "Ada Okafor", end: 250 },
+    { type: "left" },
+    { type: "roster", code: "xyz-wxyz-xyz", names: ["Ada Okafor", "Priya Raman"] },
+    { type: "muted", value: false },
+    { type: "speaking", name: "Ada Okafor", start: 250 },
+  ]);
 });
 
 test("mute is sent on each change and an unread microphone changes nothing", () => {
