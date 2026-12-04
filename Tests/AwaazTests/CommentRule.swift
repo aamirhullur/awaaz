@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum SourceLanguage: Sendable {
-    case swift, python, shell, yaml
+    case swift, python, shell, yaml, javascript
 
     static func of(_ path: String, firstLine: () -> String?) -> SourceLanguage? {
         switch (path as NSString).pathExtension {
@@ -9,6 +9,7 @@ nonisolated enum SourceLanguage: Sendable {
         case "py": return .python
         case "sh", "bash", "zsh": return .shell
         case "yml", "yaml": return .yaml
+        case "js", "mjs": return .javascript
         case "":
             guard let line = firstLine(), line.hasPrefix("#!") else { return nil }
             if line.contains("python") { return .python }
@@ -98,7 +99,7 @@ nonisolated struct CommentScan: Sendable {
 
 nonisolated enum CommentRule {
     static let scanned = ["Sources", "Tests", "script", ".github", "Package.swift"]
-    static let pointersOnly = [".claude"]
+    static let pointersOnly = [".claude", "Extensions"]
     static let copiedCode = [
         "Sources/AwaazParakeet/FluidAudio/", "Sources/AwaazSpeakers/FluidAudio/",
     ]
@@ -164,6 +165,7 @@ nonisolated enum CommentRule {
         case .python: return CommentLexer.python(text).map(plain)
         case .shell: return CommentLexer.shell(text).map(plain)
         case .yaml: return CommentLexer.yaml(text).map(plain)
+        case .javascript: return pointerLines(text, path: path)
         case .swift: break
         }
         let lexed = CommentLexer.swift(text)
@@ -197,6 +199,15 @@ nonisolated enum CommentRule {
             index = last + 1
         }
         return result
+    }
+
+    static func pointerLines(_ text: String, path: String) -> [FoundComment] {
+        text.components(separatedBy: "\n").enumerated().compactMap { index, line in
+            let comment = FoundComment(
+                path: path, line: index + 1, text: line.trimmingCharacters(in: .whitespaces),
+                style: .line, trailing: false, language: .javascript)
+            return comment.pointer == nil ? nil : comment
+        }
     }
 
     private static let introducers: Set<String> = [
@@ -315,7 +326,12 @@ nonisolated enum CommentRule {
             guard
                 let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil)
             else { continue }
-            for case let file as URL in walk where !file.hasDirectoryPath {
+            for case let file as URL in walk {
+                if file.lastPathComponent == "node_modules" {
+                    walk.skipDescendants()
+                    continue
+                }
+                guard !file.hasDirectoryPath else { continue }
                 paths.append(
                     String(
                         String(file.path(percentEncoded: false).dropFirst(base.count))

@@ -49,7 +49,8 @@ CHECKS = {
 SKIPPED = {"tests": {"AwaazE2ETests"}, "thread": {"AwaazE2ETests", "AwaazUITests"},
            "address": {"AwaazE2ETests", "AwaazUITests"}}
 # ADR 0014 D85
-EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude", "docs/adr"]}
+EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude", "Extensions",
+                              "docs/adr"]}
 EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
 UI_SHARDS = 4
 # ADR 0014 D86

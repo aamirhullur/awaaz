@@ -516,7 +516,7 @@ The sanitizers see only code that runs on several threads; the UI suite renders 
 
 Where: `script/verify.py` (script/verify.py EXTRA_TREES, EXTRA_FILES)
 
-Inputs a target reads beyond its own tests and the sources it depends on: AwaazTests holds the guards that scan every file under Sources, and `CommentRuleTests`, which also reads Tests, script, .github, .claude, docs/adr and Package.swift.
+Inputs a target reads beyond its own tests and the sources it depends on: AwaazTests holds the guards that scan every file under Sources, and `CommentRuleTests`, which also reads Tests, script, .github, .claude, Extensions, docs/adr and Package.swift.
 
 ### D86. Per bundle time limits
 
