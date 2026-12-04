@@ -6,8 +6,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TREE="${1:-$ROOT_DIR}"
 WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/awaaz-e2e-selftest.XXXXXX")" && pwd -P)"
 SLEEPER_PID=""
+OWN_PID=""
 cleanup_work() {
   [ -z "$SLEEPER_PID" ] || kill "$SLEEPER_PID" 2>/dev/null || true
+  [ -z "$OWN_PID" ] || kill "$OWN_PID" 2>/dev/null || true
   [ -n "${KEEP_WORK:-}" ] || rm -rf "$WORK"
 }
 trap cleanup_work EXIT
@@ -43,6 +45,8 @@ event() { raw "{\"kind\":\"event\",\"payload\":{\"kind\":\"$1\"${2:+,$2}},\"vers
 ID='"testID":"AwaazE2ETests.E2E/Visual/everyScreen(appearance:)/VisualTests.swift:1:1"'
 WHY='"_comments":["skipped: Probe is full screen"]'
 declared() { raw "{\"kind\":\"test\",\"payload\":{\"kind\":\"function\",\"id\":\"AwaazE2ETests.E2E/Visual/everyScreen(appearance:)/VisualTests.swift:1:1\"},\"version\":$VERSION}"; }
+IDB='"testID":"AwaazE2ETests.E2E/Today/other()/TodayTests.swift:1:1"'
+declared_b() { raw "{\"kind\":\"test\",\"payload\":{\"kind\":\"function\",\"id\":\"AwaazE2ETests.E2E/Today/other()/TodayTests.swift:1:1\"},\"version\":$VERSION}"; }
 one_test() { event testStarted "$ID"; event testEnded "$ID"; }
 passed() { echo "$MARK Test run with 1 test in 1 suite passed after 0.001 seconds."; }
 case "$STUB_MODE" in
@@ -57,7 +61,13 @@ case "$STUB_MODE" in
     done
     event testEnded "$ID"; event runEnded
     echo "$MARK Test everyScreen(appearance:) with 2 test cases passed after 0.003 seconds."; passed ;;
-  disabled) declared; event runStarted; event testSkipped "$ID,$WHY"; event runEnded; passed ;;
+  disabled) declared; declared_b; event runStarted; one_test; event testSkipped "$IDB,$WHY"; event runEnded; passed ;;
+  only-skipped) declared; event runStarted; event testSkipped "$ID,$WHY"; event runEnded; passed ;;
+  declared-never-ran) declared; declared_b; event runStarted; one_test; event runEnded; passed ;;
+  declared-before-empty-run) declared; event runStarted; one_test; event runEnded; declared_b; event runStarted; event runEnded; passed ;;
+  declared-after-end) declared; event runStarted; one_test; event runEnded; declared_b; passed ;;
+  ran-declared-after-end) declared; event runStarted; one_test; event runEnded; declared; passed ;;
+  declared-inside-run) event runStarted; declared; one_test; event runEnded; passed ;;
   no-end) event runStarted; one_test; passed ;;
   killed) kill -TERM $$ ;;
   zero) event runStarted; event runEnded ;;
@@ -78,6 +88,7 @@ chmod +x "$WORK/bin/swift"
 
 printf '#include <unistd.h>\nint main(void) { sleep(900); return 0; }\n' > "$WORK/sleeper.c"
 SLEEPER="$REPO/.build1/dist/Awaaz E2E.app/Contents/MacOS/Awaaz E2E"
+OWN="$REPO/.build-selftest/dist/Awaaz E2E.app/Contents/MacOS/Awaaz E2E"
 xcrun clang -o "$SLEEPER" "$WORK/sleeper.c"
 "$SLEEPER" &
 SLEEPER_PID=$!
@@ -95,14 +106,28 @@ drive() { STUB_MODE="$1"; shift; STUB_MODE="$STUB_MODE" "$REPO/$SCRIPTS/drive.sh
 clean() { "$REPO/$SCRIPTS/cleanup.sh" "$@" > "$WORK/out" 2>&1; echo $?; }
 proof() { sed -n 's/^==> proof: //p' "$WORK/out" | tail -1; }
 count() { grep -c "$1" "$2" 2>/dev/null || true; }
-alive() { kill -0 "$SLEEPER_PID" 2>/dev/null && echo alive || echo stopped; }
+state() {
+  case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in
+    "" | Z*) echo stopped ;;
+    *) echo alive ;;
+  esac
+}
+alive() { state "$SLEEPER_PID"; }
 
 check "every test ran and passed: exit 0" 0 "$(e2e pass --i-am-away)"
 check "no NOT VERIFIED line when every test ran" 0 "$(count 'NOT VERIFIED' "$WORK/out")"
 check "a real stream of several runs: exit 0" 0 "$(e2e real-shape --i-am-away)"
 check "cases cancelled, no skipped.tsv: exit 4" 4 "$(e2e case-cancelled --i-am-away)"
 check "--allow-skips with cases cancelled: exit 0" 0 "$(e2e case-cancelled --i-am-away --allow-skips)"
-check "a .disabled test: exit 4" 4 "$(e2e disabled --i-am-away)"
+check "a .disabled test beside one that ran: exit 4" 4 "$(e2e disabled --i-am-away)"
+check "only a skipped test: exit 3" 3 "$(e2e only-skipped --i-am-away)"
+check "only a skipped test, --allow-skips: exit 3" 3 "$(e2e only-skipped --i-am-away --allow-skips)"
+check "a declared test that never ran: exit 4" 4 "$(e2e declared-never-ran --i-am-away)"
+check "the NOT VERIFIED line names the test that never ran" 1 "$(count 'other()' "$WORK/out")"
+check "a declared test before an empty run: exit 4" 4 "$(e2e declared-before-empty-run --i-am-away)"
+check "a test declared after the last run: exit 4" 4 "$(e2e declared-after-end --i-am-away)"
+check "a test that ran, declared again after the last run: exit 4" 4 "$(e2e ran-declared-after-end --i-am-away)"
+check "a test declared inside a run: exit 4" 4 "$(e2e declared-inside-run --i-am-away)"
 check "no test ran (filter matched none): exit 3" 3 "$(e2e zero --i-am-away --filter DoesNotExist)"
 check "event stream with no run end: exit 4" 4 "$(e2e no-end --i-am-away)"
 check "a broken record between valid ones: exit 4" 4 "$(e2e broken-middle --i-am-away)"
@@ -114,6 +139,7 @@ check "--allow-skips does not pass a broken stream: exit 4" 4 "$(e2e broken-midd
 check "runner killed by a signal: exit 1" 1 "$(e2e killed --i-am-away)"
 check "unknown option: exit 2" 2 "$(e2e pass --i-am-away --bogus)"
 check "--filter with no value: exit 2" 2 "$(e2e pass --i-am-away --filter)"
+check "--filter with an empty value: exit 2" 2 "$(e2e pass --i-am-away --filter '')"
 check "--filter followed by a flag: exit 2" 2 "$(e2e pass --i-am-away --filter --allow-skips)"
 check "--simulate-full-screen followed by a flag: exit 2" 2 "$(e2e pass --i-am-away --simulate-full-screen --allow-skips)"
 AWAAZ_E2E_FULL_SCREEN_APP=Inherited e2e pass --i-am-away > /dev/null
@@ -145,6 +171,24 @@ check "cleanup.sh: the repo itself is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.
 ln -s "$WORK/outside" "$REPO/.build-selftest/artifacts/20260101-000001-bbbbbb"
 clean > /dev/null
 check "cleanup.sh: a symlinked run is not followed" yes "$([ -f "$WORK/outside/roots/marker" ] && echo yes || echo no)"
+cp "$SLEEPER" "$OWN"
+"$OWN" &
+OWN_PID=$!
+disown "$OWN_PID"
+clean > /dev/null
+check "cleanup.sh: stops the E2E app in the build folder in use" stopped "$(state "$OWN_PID")"
+"$OWN" &
+OWN_PID=$!
+disown "$OWN_PID"
+e2e pass --i-am-away > /dev/null
+check "e2e.sh: stops the E2E app in the build folder in use" stopped "$(state "$OWN_PID")"
+mkdir -p "$REPO/Sources"
+touch "$REPO/Sources/Tracked.swift"
+git -C "$REPO" add Sources/Tracked.swift
+git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid commit -q -m tracked
+check "cleanup.sh: a folder with tracked files is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=Sources clean)"
+check "cleanup.sh: .git is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.git clean)"
+check "cleanup.sh: inside .git is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.git/objects clean)"
 AWAAZ_SCRATCH_PATH='.build[12]' clean > /dev/null
 check "cleanup.sh: a path read as a regex stops no other process" alive "$(alive)"
 AWAAZ_SCRATCH_PATH='.build[12]' e2e pass --i-am-away > /dev/null

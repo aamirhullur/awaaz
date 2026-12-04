@@ -12,6 +12,14 @@ e2e_scratch() {
     echo "error: AWAAZ_SCRATCH_PATH must name a folder inside $real_root, not $real" >&2
     return 2
   fi
+  if [ "$real" = "$real_root/.git" ] || [ "${real#"$real_root/.git/"}" != "$real" ]; then
+    echo "error: AWAAZ_SCRATCH_PATH must not be inside .git: $real" >&2
+    return 2
+  fi
+  if [ -n "$(git -C "$real_root" ls-files -- "$real" 2>/dev/null | head -1)" ]; then
+    echo "error: AWAAZ_SCRATCH_PATH must not hold tracked files: $real" >&2
+    return 2
+  fi
   printf '%s\n' "$real"
 }
 

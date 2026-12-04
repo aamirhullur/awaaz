@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1 ;;
     --allow-skips) ALLOW_SKIPS=1 ;;
     --filter)
-      [ $# -ge 2 ] && [ "${2#--}" = "$2" ] || usage_error "--filter needs a regex"
+      [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || usage_error "--filter needs a regex"
       FILTER="$2"; shift ;;
     --simulate-full-screen)
       [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || usage_error "--simulate-full-screen needs an app name"

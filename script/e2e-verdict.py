@@ -30,6 +30,7 @@ def read_stream(path):
     in_run = False
     runs = 0
     open_tests, open_cases = Counter(), Counter()
+    declared, began = {}, set()
     last = None
     for number, line in enumerate(lines, 1):
         try:
@@ -47,6 +48,7 @@ def read_stream(path):
         if record.get("kind") == "test":
             if in_run:
                 return fail(f"line {number} declares a test inside a run")
+            declared[payload.get("id", "unknown test")] = payload.get("kind")
             continue
         if record.get("kind") != "event":
             return fail(f"line {number} is a {record.get('kind')!r} record")
@@ -65,7 +67,9 @@ def read_stream(path):
             in_run = False
         elif kind == "testStarted":
             open_tests[test] += 1
-            stream.started += 1
+            began.add(test)
+            if declared.get(test) != "suite":
+                stream.started += 1
         elif kind == "testEnded":
             open_tests[test] -= 1
             if open_tests[test] < 0:
@@ -85,6 +89,10 @@ def read_stream(path):
         return fail("the last run never ended")
     if last != "runEnded":
         return fail("records follow the last runEnded")
+    never = sorted(test for test in declared if test not in began and test not in stream.not_run)
+    if never:
+        return fail(f"{len(never)} declared test(s) neither started nor were skipped, first {never[0]}")
+    stream.not_run = {test: why for test, why in stream.not_run.items() if declared.get(test) != "suite"}
     return stream
 
 
@@ -123,8 +131,9 @@ def main():
         for group, tests in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
             lines.append(f"    {len(tests)} {group}")
         lines.append(f"    evidence: {events}; reasons: {skips}")
-    elif stream.started == 0 and status == 0:
-        lines.append("==> NO TESTS RAN: the filter matched no test, so nothing was verified")
+    if not stream.problem and stream.started == 0 and status == 0:
+        why = "every selected test was skipped" if stream.not_run else "the filter matched no test"
+        lines.append(f"==> NO TESTS RAN: {why}, so nothing was verified")
         lines.append(f"    evidence: {events}")
 
     if status != 0:
@@ -132,13 +141,13 @@ def main():
     elif stream.problem:
         result = 4
         lines.append("==> exit 4: the run is not verified (--allow-skips does not cover an unfinished or malformed stream)")
+    elif stream.started == 0:
+        result = 3
+        lines.append("==> exit 3: no test ran (--allow-skips does not change that)")
     elif stream.not_run:
         result = 0 if allow_skips else 4
         if result == 4:
             lines.append("==> exit 4: tests did not run (not a failure; --allow-skips exits 0 when the rest passed)")
-    elif stream.started == 0:
-        result = 3
-        lines.append("==> exit 3: no test ran")
     else:
         result = 0
 

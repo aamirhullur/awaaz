@@ -25,7 +25,7 @@ if [ "$AWAY" = "0" ] || [ -z "$FILTER" ]; then
   exit 2
 fi
 
-LOG="$(mktemp -t awaaz-drive)"
+LOG="$(mktemp "${TMPDIR:-/tmp}/awaaz-drive.XXXXXX")"
 "$ROOT/script/e2e.sh" "${ARGS[@]}" 2>&1 | tee "$LOG"
 STATUS="${PIPESTATUS[0]}"
 
