@@ -26,6 +26,14 @@ import Testing
         "AwaazWritingTests/DictionaryMatcherTests.swift": (
             4, "times the matcher for a person's export and prints it; nothing waits on it"
         ),
+        "AwaazTests/MeetingStandupTests.swift": (
+            1,
+            "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
+        ),
+        "AwaazSpeakersTests/RealCallTests.swift": (
+            1,
+            "times the speaker pass over an hour of a real call and prints it; nothing waits on it"
+        ),
         "AwaazHotkeyTests/KeyEdgeReaderTests.swift": (
             1, "a timestamp the reader carries, never waited on"
         ),

@@ -2,6 +2,7 @@ import AVFAudio
 import AwaazAudio
 import AwaazCore
 import AwaazMeetings
+import AwaazSpeakers
 import AwaazSpeech
 import AwaazStore
 import Foundation
@@ -38,6 +39,10 @@ final class MeetingCoordinator {
                 forSeconds: max((ContinuousClock.now - instant).seconds, 0))
             return now > ago ? now - ago : 0
         }
+        // ADR 0016 D14
+        var voices: () -> (any VoiceSorting)? = {
+            SpeakerModels.bundled().map { SpeakerPass(models: $0) }
+        }
     }
 
     // ADR 0017 D17
@@ -65,6 +70,8 @@ final class MeetingCoordinator {
         let wakes: AsyncStream<Void>.Continuation
         var queue = PieceQueue()
         var merger = LineMerger()
+        var voices: (any VoiceSorting)?
+        var unsorted: PieceQueue.Piece?
         var callSettled = -Double.infinity
         var tracksOpen = 2
         var dictations = 0
@@ -106,6 +113,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let route: () -> OutputRoute
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
+    @ObservationIgnored private let voices: () -> (any VoiceSorting)?
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private let logger = Logger.app
 
@@ -118,6 +126,7 @@ final class MeetingCoordinator {
         route = parts.route
         clock = parts.clock
         hostTime = parts.hostTime
+        voices = parts.voices
     }
 
     var recording: Recording? {
@@ -189,6 +198,13 @@ final class MeetingCoordinator {
             startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
         live.watch = watch(callApp: bundleID)
+        live.voices = voices()
+        // ADR 0016 D18
+        if live.voices == nil {
+            logger.notice(
+                "meeting \(meeting.id, privacy: .public) has no speaker models, its call lines stay unsorted"
+            )
+        }
         live.hearing = Task { [weak self] in await self?.hearPieces(wakes) }
         live.minutes = countMinutes()
         self.live = live
@@ -287,10 +303,19 @@ final class MeetingCoordinator {
             await task.value
         }
         takes.dictating = nil
+        let dropped = self.live?.queue.removeAll().count ?? 0
+        let voices = self.live?.voices
         self.live = nil
         if let store {
             do {
-                try await Self.end(recording.id, at: AppClock.now, in: store)
+                // ADR 0016 D16
+                try await Self.end(
+                    recording.id, at: AppClock.now, state: voices == nil ? .ready : .sorting,
+                    in: store)
+                if let voices {
+                    await sortSpeakers(of: recording.id, with: voices, in: store)
+                    try await Self.ready(recording.id, in: store)
+                }
             } catch {
                 logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
             }
@@ -322,7 +347,7 @@ final class MeetingCoordinator {
         guard let store else { return }
         do {
             try Self.append(held, to: recording.id, in: store)
-            try store.endMeeting(id: recording.id, at: AppClock.now, state: .ready)
+            try store.endMeeting(id: recording.id, at: AppClock.now, state: .interrupted)
             logger.notice(
                 "meeting \(recording.id, privacy: .public) ended at quit, \(unheard, format: .fixed(precision: 1), privacy: .public) s unheard"
             )
@@ -459,12 +484,17 @@ final class MeetingCoordinator {
         var engineWaits = false
         while let id = live?.id {
             await store(settled(), in: id)
+            if let piece = live?.unsorted {
+                await feedVoices(piece, in: id)
+                continue
+            }
             if !engineWaits, let piece = live?.queue.next() {
                 let outcome = await takes.hear(piece: piece.samples)
                 guard live?.id == id else { return }
                 switch outcome {
                 case .heard(let heard):
                     await store(line(from: heard, of: piece), in: id)
+                    if piece.track == .call, live?.id == id { live?.unsorted = piece }
                 case .busy, .preempted:
                     live?.queue.putBack(piece)
                     await recognizerFree()
@@ -493,6 +523,30 @@ final class MeetingCoordinator {
         logger.error(
             "meeting \(meeting, privacy: .public) ended with unheard pieces: \(unheard.count, privacy: .public), \(seconds, format: .fixed(precision: 1), privacy: .public) s; no engine can hear them"
         )
+    }
+
+    // ADR 0016 D14
+    private func feedVoices(_ piece: PieceQueue.Piece, in meeting: UUID) async {
+        guard let voices = live?.voices else {
+            live?.unsorted = nil
+            return
+        }
+        let outcome = await takes.meetingTurn {
+            try await voices.add(piece.samples, at: piece.start)
+        }
+        guard live?.id == meeting else { return }
+        switch outcome {
+        case .done:
+            live?.unsorted = nil
+        case .busy, .preempted:
+            await recognizerFree()
+        case .failed(let error):
+            logger.error(
+                "meeting \(meeting, privacy: .public) speaker pass failed, its call lines stay unsorted: \(error)"
+            )
+            live?.voices = nil
+            live?.unsorted = nil
+        }
     }
 
     private func recognizerFree() async {
@@ -637,11 +691,9 @@ extension MeetingCoordinator {
 
     @concurrent
     private nonisolated static func end(
-        _ meeting: UUID, at date: Date, in store: TakeStore
-    )
-        async throws
-    {
-        try store.endMeeting(id: meeting, at: date, state: .ready)
+        _ meeting: UUID, at date: Date, state: MeetingRecord.State, in store: TakeStore
+    ) async throws {
+        try store.endMeeting(id: meeting, at: date, state: state)
     }
 
     @concurrent

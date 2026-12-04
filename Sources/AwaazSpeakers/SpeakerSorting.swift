@@ -19,6 +19,18 @@ public struct SpeakerSorting: Equatable, Sendable {
     /// The number of voices heard.
     public var speakers: Int { speech.count }
 
+    // ADR 0016 D15
+    /// The speaker whose voice covers most of the time from `start` to `end`, the first-numbered on a tie; nil when no voice covers any of it.
+    public func speaker(from start: TimeInterval, to end: TimeInterval) -> Int? {
+        var covered = [TimeInterval](repeating: 0, count: speakers)
+        for span in spans {
+            guard span.start < end else { break }
+            covered[span.speaker] += max(0, min(span.end, end) - max(span.start, start))
+        }
+        guard let most = covered.max(), most > 0 else { return nil }
+        return covered.firstIndex(of: most)
+    }
+
     // ADR 0016 D7
     init(_ result: DiarizationResult, until end: TimeInterval) {
         let heard = result.segments.compactMap {

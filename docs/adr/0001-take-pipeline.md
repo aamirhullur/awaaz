@@ -437,3 +437,9 @@ Dictation comes first. A press cancels the piece in the engine, as it does a rem
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Dictation, TakeCoordinator.dictating)
 
 A take reports its press instant when it begins and the moment its capture stops when it ends, through one callback the meeting sets while it records and clears at its end. The meeting turns them into host time to cut the dictation out of the You track (ADR 0017 D15). The end is reported after the capture stops, not at the release, so the release tail the take still records is skipped too.
+
+### D74. A meeting's work on the recognizer is one turn a press takes back
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.MeetingTurn, TakeCoordinator.meetingTurn(_:))
+
+A meeting uses the recognizer for two things, hearing a piece and feeding the speaker pass (ADR 0016 D14), and both are one kind of turn: refused busy at once while anyone holds the recognizer, otherwise joined to the recognizer line and held as `.meeting` until the work returns, and cancelled by a press (D72). The work checks for cancellation before it starts and between its model runs, so the take's session starts when the run in progress ends. A cancelled turn comes back `.preempted` and the meeting does the same work again after the take.

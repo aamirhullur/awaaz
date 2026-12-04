@@ -39,7 +39,7 @@ struct WindowFeed {
     }
 
     static func sample(at time: TimeInterval) -> Int {
-        precondition(time.isFinite && time >= 0, "a piece starts at or after the call's start")
+        precondition(time.isFinite, "a piece starts at a time")
         return Int((time * Double(sampleRate)).rounded())
     }
 

@@ -41,6 +41,31 @@ import Testing
         let sorting = SpeakerSorting(DiarizationResult(segments: [segment("S1", 4, 6)]), until: 3)
         #expect(sorting == SpeakerSorting(spans: [], speech: [], centroids: []))
     }
+
+    static let threeVoices = SpeakerSorting(
+        spans: [
+            SpeakerSpan(start: 0, end: 4, speaker: 0),
+            SpeakerSpan(start: 3, end: 9, speaker: 1),
+            SpeakerSpan(start: 5, end: 6, speaker: 0),
+            SpeakerSpan(start: 12, end: 14, speaker: 2),
+            SpeakerSpan(start: 13, end: 15, speaker: 0),
+        ],
+        speech: [7, 6, 2], centroids: [[], [], []])
+
+    // ADR 0016 D15
+    @Test(arguments: [
+        (0.0, 3.5, 0), (2.0, 9.0, 1), (3.0, 7.0, 1), (4.5, 6.0, 1), (12.0, 15.0, 0),
+        (12.0, 13.5, 2),
+    ])
+    func aSpanGoesToTheVoiceThatCoversMostOfIt(start: Double, end: Double, speaker: Int) {
+        #expect(Self.threeVoices.speaker(from: start, to: end) == speaker)
+    }
+
+    // ADR 0016 D15
+    @Test(arguments: [(9.0, 12.0), (20.0, 30.0), (4.0, 4.0)])
+    func aSpanNoVoiceCoversHasNoSpeaker(start: Double, end: Double) {
+        #expect(Self.threeVoices.speaker(from: start, to: end) == nil)
+    }
 }
 
 // ADR 0016 D3

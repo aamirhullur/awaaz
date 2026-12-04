@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// Sorts one call's voices from its audio as it arrives, keeping no audio past the windows that need it.
-public final class SpeakerPass {
+public final class SpeakerPass: VoiceSorting {
     private let directory: URL
     private let config = OfflineDiarizerConfig.default
     private var feed: WindowFeed
@@ -29,7 +29,7 @@ public final class SpeakerPass {
     var skippedWindows: Int { feed.skipped }
     var windows: Int { findings.windows }
 
-    /// Adds 16 kHz mono samples that start `start` seconds into the call; a gap before them is silence.
+    /// Adds 16 kHz mono samples that start `start` seconds into the call; a gap before them is silence, and a part before the call's start or before what already came is dropped.
     public func add(_ samples: [Float], at start: TimeInterval) async throws {
         try Task.checkCancellation()
         begin()
