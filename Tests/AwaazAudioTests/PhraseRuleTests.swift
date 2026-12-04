@@ -174,4 +174,65 @@ import Testing
         }
         #expect(opened == 4)
     }
+
+    // ADR 0003 D208
+    @Test func aPadLoudEnoughToOpenThePhraseStillSaysItOpened() {
+        var rule = PhraseRule()
+        var events: [PhraseRule.Event] = []
+        for _ in 0..<10 {
+            events += rule.add(rms: 0.005, voiced: false)
+        }
+        events += rule.add(rms: Self.speech, voiced: true)
+        events += play([.quiet(70)], into: &rule).map(\.event)
+        #expect(events.first == .opened(start: 0))
+        #expect(events.count == 2)
+        guard case .ended(let end, _) = events.last else {
+            Issue.record("no end")
+            return
+        }
+        #expect(end == 21)
+    }
+
+    // ADR 0003 D209
+    @Test func exactlyASecondOfVoiceEndsAtThePause() {
+        var rule = PhraseRule()
+        let heard = play([.speech(50), .quiet(30)], into: &rule)
+        #expect(heard.map(\.at) == [4, 79])
+        guard case .ended(let end, _) = heard.last?.event else {
+            Issue.record("a second of voice did not end at its pause")
+            return
+        }
+        #expect(end == 60)
+        #expect(Int((Double(end) * PhraseRule.bucket * 16_000).rounded()) == 19_200)
+    }
+
+    // ADR 0003 D208
+    @Test func aGroupExactlyAtTheSpeechFloorOpensAPhrase() throws {
+        let floor = try #require(Self.atTheFloor)
+        var rule = PhraseRule()
+        var events: [PhraseRule.Event] = []
+        for _ in 0..<5 {
+            events += rule.add(rms: floor, voiced: true)
+        }
+        #expect(events == [.opened(start: 0)])
+    }
+
+    private static let atTheFloor: Float? = {
+        func group(_ rms: Float) -> Float {
+            var power: Float = 0
+            for _ in 0..<5 {
+                power += rms * rms
+            }
+            return AudioLevel.decibels((power / 5).squareRoot())
+        }
+        var below: Float = 0.003_162_277_6
+        var above = below
+        for _ in 0..<100_000 {
+            if group(below) == AudioLevel.speechFloor { return below }
+            if group(above) == AudioLevel.speechFloor { return above }
+            below = below.nextDown
+            above = above.nextUp
+        }
+        return nil
+    }()
 }

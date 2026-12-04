@@ -9,7 +9,8 @@ public struct TrackTake: Sendable {
     // ADR 0002 D186
     static let endWindow = RollingPass.window - UnifiedRecognizer.wholeTakeSilence
     // ADR 0003 D196
-    static let longestFill = 0.1
+    static let longestFill = Int((0.1 * sampleRate).rounded())
+    static let cutsKept = 16
 
     /// A stretch of the track for the engine to hear, at most one encoder run long.
     public struct Window: Sendable, Equatable {
@@ -17,17 +18,22 @@ public struct TrackTake: Sendable {
         public enum Kind: Sendable, Equatable {
             /// A commit up to a gap between words while the phrase goes on.
             case rolling
-            /// A part of an ended phrase too long for one window, committed up to a gap.
+            /// A part of a phrase too long for one window, committed up to a gap or, with none, up to the margin.
             case part
             /// The last of an ended phrase: every word after the commit turns final.
             case last
         }
 
+        /// The number of the phrase it hears.
         public let phrase: Int
+        /// What hearing it decides.
         public let kind: Kind
         /// Seconds from the meeting's start to its first sample.
         public let start: Double
+        /// The track's samples from `start` on.
         public let samples: [Float]
+        let held: Double
+        let cuts: Int
 
         /// Seconds from the meeting's start to its end.
         public var end: Double { start + Double(samples.count) / TrackTake.sampleRate }
@@ -79,6 +85,8 @@ public struct TrackTake: Sendable {
     private var phrases: [Phrase] = []
     private var commit = RollingPass.Commit(until: -.infinity, boundary: -.infinity)
     private var made = 0
+    private var cutsMade = 0
+    private var recentCuts: [Double] = []
 
     /// Creates a take with no audio.
     public init() {}
@@ -108,9 +116,9 @@ public struct TrackTake: Sendable {
                 start += Double(overlap) / Self.sampleRate
             }
             guard !samples.isEmpty else { return }
-            if start - end <= Self.longestFill {
-                let fill = Int((max(0, start - end) * Self.sampleRate).rounded())
-                runs[last].samples += [Float](repeating: 0, count: fill) + samples
+            let gap = Int(((start - end) * Self.sampleRate).rounded())
+            if gap <= Self.longestFill {
+                runs[last].samples += [Float](repeating: 0, count: max(gap, 0)) + samples
                 trim()
                 return
             }
@@ -142,6 +150,8 @@ public struct TrackTake: Sendable {
     // ADR 0002 D187
     /// Drops the audio from `time` seconds on, as a skip does when it reaches back: a phrase that started there is forgotten, one open across it ends there, and the next phrase is heard with no context before it.
     public mutating func cut(at time: Double) {
+        cutsMade += 1
+        recentCuts = Array((recentCuts + [time]).suffix(Self.cutsKept))
         while let last = runs.last, last.start >= time {
             runs.removeLast()
         }
@@ -160,25 +170,30 @@ public struct TrackTake: Sendable {
     /// The next window to hear: the oldest phrase's end once it ended, else a rolling commit once 12 s of it are not final; nil when none is due.
     public var next: Window? {
         guard let phrase = phrases.first else { return nil }
+        let start = windowStart(of: phrase)
         if let end = phrase.end {
-            let start = max(
-                phrase.resume ?? -.infinity,
-                windowStart(of: phrase, ending: end, longest: Self.endWindow))
             let last = min(end, start + Self.endWindow)
-            return window(phrase, kind: last >= end ? .last : .part, from: start, to: last)
+            return window(
+                phrase, kind: last >= end ? .last : .part, from: start, to: last,
+                held: runs.last?.end ?? last)
         }
+        // ADR 0002 D185
         guard let newest = runs.last?.end,
             newest - max(phrase.start, commit.until) >= RollingPass.cutAfter,
             newest - phrase.triedAt >= RollingPass.cutRetry
         else { return nil }
-        let start = windowStart(of: phrase, ending: newest, longest: RollingPass.window)
+        let last = min(newest, start + RollingPass.window)
         return window(
-            phrase, kind: .rolling, from: start, to: min(newest, start + RollingPass.window))
+            phrase, kind: last < newest ? .part : .rolling, from: start, to: last, held: newest)
     }
 
     /// Takes what the engine heard in `window`, as `next` gave it, and returns the stretch of the phrase that turned final with its words, which can be none; nil when nothing turned final.
     public mutating func heard(_ heard: HeardPiece, in window: Window) -> Segment? {
-        guard let phrase = phrases.first, phrase.id == window.phrase else { return nil }
+        guard !isStale(window), let phrase = phrases.first, phrase.id == window.phrase else {
+            return nil
+        }
+        // ADR 0002 D186
+        let lastSample = window.kind == .last ? window.end : -Double.infinity
         // ADR 0002 D188
         let tokens = heard.words.map {
             RollingPass.Token(
@@ -186,17 +201,18 @@ public struct TrackTake: Sendable {
                 confidence: $0.confidence)
         }
         .filter { token in
-            token.start >= phrase.start && phrase.end.map { token.start < $0 } ?? true
+            token.start >= phrase.start
+                && ((phrase.end.map { token.start < $0 } ?? true) || token.start <= lastSample)
         }
         let fresh = commit.until <= phrase.start
         let basis =
             fresh ? RollingPass.Commit(until: phrase.start, boundary: phrase.start) : commit
         let all = RollingPass.words(of: tokens)
-        let first = RollingPass.firstKept(in: all, after: basis)
+        let first = RollingPass.firstKept(in: all, after: basis, oneWordStartsBefore: basis.until)
         let committed: Range<Int>?
         switch window.kind {
         case .rolling:
-            phrases[0].triedAt = window.end
+            phrases[0].triedAt = window.held
             committed = RollingPass.cutRange(all, first: first, ending: window.end, latest: false)
         case .part:
             if let cut = RollingPass.cutRange(all, first: first, ending: window.end, latest: true),
@@ -210,14 +226,18 @@ public struct TrackTake: Sendable {
             committed = first < all.count ? first..<all.count : nil
         }
         let words = committed.map { Array(all[$0]) } ?? []
-        let until = window.kind == .last ? phrase.end ?? window.end : words.last?.end ?? basis.until
+        var until = window.kind == .last ? phrase.end ?? window.end : words.last?.end ?? basis.until
         let boundary = words.last?.start ?? basis.boundary
         if window.kind == .part {
             // ADR 0002 D36
-            let resume =
+            let resume = max(
+                window.start + 1 / Self.sampleRate,
                 !words.isEmpty && boundary - RollingPass.context > window.start
-                ? boundary - RollingPass.context : window.end - RollingPass.context
-            phrases[0].resume = max(window.start + 1 / Self.sampleRate, resume)
+                    ? boundary - RollingPass.context : window.end - RollingPass.context)
+            phrases[0].resume = resume
+            if words.isEmpty {
+                until = max(until, resume)
+            }
         }
         let segment = segment(
             words, of: phrase, from: fresh ? phrase.start : basis.until, to: until)
@@ -236,9 +256,11 @@ public struct TrackTake: Sendable {
 
     /// Gives up on `window` when the engine failed it, and returns the seconds of the phrase lost: a rolling commit is tried again later, an ended phrase's words not yet final are lost.
     public mutating func drop(_ window: Window) -> Double {
-        guard let phrase = phrases.first, phrase.id == window.phrase else { return 0 }
+        guard !isStale(window), let phrase = phrases.first, phrase.id == window.phrase else {
+            return 0
+        }
         guard window.kind != .rolling, let end = phrase.end else {
-            phrases[0].triedAt = window.end
+            phrases[0].triedAt = window.held
             return 0
         }
         phrases.removeFirst()
@@ -268,25 +290,38 @@ public struct TrackTake: Sendable {
         return kept - from
     }
 
-    private func windowStart(of phrase: Phrase, ending end: Double, longest: Double) -> Double {
+    // ADR 0002 D185
+    private func windowStart(of phrase: Phrase) -> Double {
         let need = commit.until > phrase.start ? commit.boundary : phrase.start
-        let start = min(end - longest, need - RollingPass.context)
+        let start = max(need - RollingPass.context, phrase.resume ?? -.infinity)
         let run = runs.last { $0.start <= phrase.start } ?? runs.first
         return max(start, run?.start ?? start)
     }
 
     private func window(
-        _ phrase: Phrase, kind: Window.Kind, from start: Double, to end: Double
+        _ phrase: Phrase, kind: Window.Kind, from start: Double, to end: Double, held: Double
     ) -> Window {
         guard let run = runs.last(where: { $0.start <= max(start, phrase.start) }) ?? runs.first
-        else { return Window(phrase: phrase.id, kind: kind, start: start, samples: []) }
+        else {
+            return Window(
+                phrase: phrase.id, kind: kind, start: start, samples: [], held: held,
+                cuts: cutsMade)
+        }
         let first = min(
             max(Int(((start - run.start) * Self.sampleRate).rounded()), 0), run.samples.count)
         let count = max(Int(((end - start) * Self.sampleRate).rounded()), 0)
         let last = min(first + count, run.samples.count)
         return Window(
             phrase: phrase.id, kind: kind, start: run.start + Double(first) / Self.sampleRate,
-            samples: Array(run.samples[first..<last]))
+            samples: Array(run.samples[first..<last]), held: held, cuts: cutsMade)
+    }
+
+    // ADR 0002 D187
+    private func isStale(_ window: Window) -> Bool {
+        let since = cutsMade - window.cuts
+        guard since > 0 else { return false }
+        guard since <= recentCuts.count else { return true }
+        return recentCuts.suffix(since).contains { $0 < window.end }
     }
 
     // ADR 0002 D156
@@ -316,9 +351,7 @@ public struct TrackTake: Sendable {
         guard let newest = runs.last?.end else { return }
         let keep: Double
         if let phrase = phrases.first {
-            keep = max(
-                phrase.resume ?? -.infinity,
-                windowStart(of: phrase, ending: phrase.end ?? newest, longest: RollingPass.window))
+            keep = windowStart(of: phrase)
         } else {
             keep = newest - RollingPass.window
         }

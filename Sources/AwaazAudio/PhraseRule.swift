@@ -58,6 +58,7 @@ public struct PhraseRule: Sendable {
 
     /// Adds the next bucket, its RMS and whether it holds a voice over the track's noise floor, and returns what it did, in order.
     public mutating func add(rms: Float, voiced: Bool) -> [Event] {
+        let wasOpen = isOpen
         let index = count
         count += 1
         defer {
@@ -78,11 +79,10 @@ public struct PhraseRule: Sendable {
             current.voiced += 1
             current.power += rms * rms
         }
-        var events: [Event] = []
-        if Self.measure(rms, into: &current) {
-            events.append(.opened(start: current.start))
-        }
+        Self.measure(rms, into: &current)
         stretch = current
+        // ADR 0003 D208
+        var events: [Event] = current.isOpen && !wasOpen ? [.opened(start: current.start)] : []
         let silent = index - current.lastVoice
         if silent >= Self.quietBuckets
             || (silent >= Self.pauseBuckets && current.voiced >= Self.speechBuckets)
@@ -112,19 +112,19 @@ public struct PhraseRule: Sendable {
         guard let stretch, stretch.isOpen else { return [] }
         return [
             .ended(
-                end: min(stretch.lastVoice + 1 + Self.padBuckets, count), level: Self.level(stretch))
+                end: min(stretch.lastVoice + 1 + Self.padBuckets, count), level: Self.level(stretch)
+            )
         ]
     }
 
-    @discardableResult
-    private static func measure(_ rms: Float, into stretch: inout Stretch) -> Bool {
+    private static func measure(_ rms: Float, into stretch: inout Stretch) {
         stretch.group.power += rms * rms
         stretch.group.count += 1
-        guard stretch.group.count == groupBuckets else { return false }
+        guard stretch.group.count == groupBuckets else { return }
         defer { stretch.group = (0, 0) }
-        guard !stretch.isOpen, speaks(stretch.group) else { return false }
-        stretch.isOpen = true
-        return true
+        if speaks(stretch.group) {
+            stretch.isOpen = true
+        }
     }
 
     private static func speaks(_ group: (power: Float, count: Int)) -> Bool {

@@ -114,9 +114,13 @@ public enum RollingPass {
             lastStart: kept.last?.start, keys: kept.map(\.key).filter { !$0.isEmpty })
     }
 
-    static func firstKept(in words: [Word], after commit: Commit) -> Int {
+    static func firstKept(
+        in words: [Word], after commit: Commit, oneWordStartsBefore: Double = .infinity
+    ) -> Int {
         if commit.text.isEmpty, commit.tail.isEmpty { return 0 }
-        if let matched = match(commit, in: words) { return matched + 1 }
+        if let matched = match(commit, in: words, oneWordStartsBefore: oneWordStartsBefore) {
+            return matched + 1
+        }
         return words.firstIndex { !$0.key.isEmpty && $0.start > commit.boundary + jitter }
             ?? words.count
     }
@@ -258,14 +262,18 @@ public enum RollingPass {
         return words
     }
 
-    static func match(_ commit: Commit, in words: [Word]) -> Int? {
+    static func match(
+        _ commit: Commit, in words: [Word], oneWordStartsBefore: Double = .infinity
+    ) -> Int? {
         for count in stride(from: min(3, commit.tail.count), through: 1, by: -1) {
             let tail = Array(commit.tail.suffix(count))
             let reach = count == 1 ? reachOneWord : reach
             var best: (index: Int, distance: Double)?
             for last in words.indices where last + 1 >= count {
                 let run = words[(last + 1 - count)...last]
-                guard run.map(\.key) == tail else { continue }
+                guard run.map(\.key) == tail,
+                    count > 1 || words[last].start < oneWordStartsBefore
+                else { continue }
                 let distance = abs(words[last].start - commit.boundary)
                 if distance <= reach, distance < (best?.distance ?? .infinity) {
                     best = (last, distance)

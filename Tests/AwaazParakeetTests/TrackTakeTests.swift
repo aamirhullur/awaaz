@@ -31,7 +31,9 @@ private enum Script {
         return "w" + letters
     }
 
-    static func phrase(from start: Double, to end: Double, first: Int = 0, period: Bool = true)
+    static func phrase(
+        from start: Double, to end: Double, first: Int = 0, period: Bool = true
+    )
         -> Said
     {
         var words: [Spoken] = []
@@ -110,13 +112,31 @@ private struct Call {
         }
     }
 
-    mutating func hearAll() {
+    mutating func hearAll(limit: Int = 200) {
+        var given = 0
         while let window = take.next {
+            given += 1
+            guard given <= limit else {
+                Issue.record("next kept giving windows with no new audio")
+                return
+            }
             if let segment = take.heard(engine.hear(window), in: window) {
                 segments.append((segment, at))
             }
         }
     }
+}
+
+private func silence(_ seconds: Double) -> [Float] {
+    [Float](repeating: 0, count: Int((seconds * TrackTake.sampleRate).rounded()))
+}
+
+private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Window) -> HeardPiece {
+    HeardPiece(
+        words: words.map {
+            HeardPiece.Word(
+                text: $0.0, start: $0.1 - window.start, end: $0.2 - window.start, confidence: 0.9)
+        })
 }
 
 @Suite struct TrackTakeTests {
@@ -145,8 +165,10 @@ private struct Call {
         var call = Call([first, second])
         call.play(to: 10)
         let window = try #require(call.engine.runs.last)
-        #expect(window.start <= first.start, "the phrase before is heard as context")
-        #expect(call.segments.map(\.segment.words.count) == [first.words.count, second.words.count])
+        #expect(window.start < first.end, "the end of the phrase before is heard as context")
+        #expect(abs(window.start - (second.start - RollingPass.context)) < 0.001)
+        #expect(
+            call.segments.map(\.segment.words.count) == [first.words.count, second.words.count])
         #expect(call.keys == first.keys + second.keys)
         #expect((call.segments.last?.segment.start ?? 0) >= first.end)
     }
@@ -322,5 +344,172 @@ private struct Call {
         call.play(to: 10)
         let opening = try #require(call.segments.last?.segment.words.first)
         #expect(opening.text == "W" + second.words[0].text.dropFirst())
+    }
+
+    // ADR 0002 D185
+    @Test func aLongPhraseTheEngineHearsNothingInMovesOnAsAudioArrives() {
+        var take = TrackTake()
+        take.add(silence(17), at: 0)
+        take.open(at: 0)
+        var given = 0
+        while let window = take.next, given < 50 {
+            given += 1
+            _ = take.heard(HeardPiece(words: []), in: window)
+        }
+        #expect(given < 50, "next gave the same window again with no new audio")
+        for second in 17..<90 {
+            take.add(silence(1), at: Double(second))
+            var step = 0
+            while let window = take.next, step < 50 {
+                step += 1
+                given += 1
+                _ = take.heard(HeardPiece(words: []), in: window)
+            }
+            #expect(step < 50, "next gave the same window again at \(second) s")
+        }
+        #expect(given < 60)
+        #expect((take.unsettled ?? 0) >= 90 - RollingPass.window - RollingPass.cutAfter)
+        #expect(take.seconds < 2 * RollingPass.window)
+    }
+
+    // ADR 0002 D185
+    @Test func aLongPhraseWithNoGapBetweenItsWordsMovesOnLosingAndDoublingNoWord() {
+        var words: [Spoken] = []
+        var at = 1.2
+        while at + 0.3 <= 59.8 {
+            words.append(Spoken(text: Script.name(words.count), start: at, end: at + 0.3))
+            at += 0.3
+        }
+        let said = Said(start: 1, end: 60, words: words)
+        var call = Call([said])
+        call.play(to: 64, step: 0.5)
+        #expect(call.keys == said.keys)
+        #expect(call.engine.runs.count < 60)
+        #expect(call.engine.runs.allSatisfy { $0.samples.count <= RollingPass.windowSamples })
+    }
+
+    // ADR 0002 D187
+    @Test func whatTheEngineHeardFromAudioASkipThenCutIsNeverKept() throws {
+        var take = TrackTake()
+        take.add(silence(9), at: 0)
+        take.open(at: 5)
+        take.end(at: 8)
+        let given = try #require(take.next)
+        #expect(given.end > 7.9)
+        take.cut(at: 7.9)
+        let late = heard(
+            [("Keep", 5.5, 5.8), ("this", 6.0, 6.3), ("dictated", 7.88, 7.96)], in: given)
+        let stale = take.heard(late, in: given)
+        #expect(stale == nil, "the result came from audio the skip cut")
+        #expect(take.drop(given) == 0)
+        let again = try #require(take.next)
+        #expect(again.end <= 7.9 + 1 / TrackTake.sampleRate)
+        let made = take.heard(
+            heard([("Keep", 5.5, 5.8), ("this", 6.0, 6.3)], in: again), in: again)
+        #expect(made?.words.map(\.text) == ["Keep", "this"])
+        #expect(take.isEmpty)
+    }
+
+    @Test func aSkipAfterTheWindowsEndLeavesWhatTheEngineHeard() throws {
+        var take = TrackTake()
+        take.add(silence(4), at: 0)
+        take.open(at: 1)
+        take.end(at: 3)
+        let given = try #require(take.next)
+        take.add(silence(2), at: 4)
+        take.cut(at: 5)
+        let made = take.heard(heard([("Fine", 1.5, 1.8)], in: given), in: given)
+        #expect(made?.words.map(\.text) == ["Fine"])
+    }
+
+    // ADR 0002 D186
+    @Test func aShortLastWordTheEngineEmitsInThePaddingIsKept() throws {
+        var take = TrackTake()
+        take.add(silence(1), at: 10)
+        take.open(at: 10)
+        take.end(at: 11)
+        let window = try #require(take.next)
+        #expect(window.start == 10 && window.end == 11)
+        let piece = UnifiedRecognizer.piece(
+            of: [
+                TokenTiming(token: " Yes", tokenId: 0, startTime: 0.2, endTime: 0.5, confidence: 1),
+                TokenTiming(
+                    token: " sir", tokenId: 0, startTime: 1.12, endTime: 1.2, confidence: 1),
+            ], lasting: 1)
+        #expect(piece.words.last?.start == 1 && piece.words.last?.end == 1)
+        let made = take.heard(piece, in: window)
+        #expect(made?.words.map(\.text) == ["Yes", "sir"])
+        #expect(made?.words.last.map { $0.start == 11 && $0.end == 11 } == true)
+    }
+
+    // ADR 0002 D188
+    @Test func aRepeatedWordJustAfterARollingCommitIsKept() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        #expect(rolling.kind == .rolling)
+        let first = take.heard(
+            heard(
+                [
+                    ("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 10.0), ("go", 10.2, 10.4),
+                    ("now", 10.6, 10.9),
+                ], in: rolling), in: rolling)
+        #expect(first?.words.map(\.text) == ["Get", "ready", "go"])
+        take.add(silence(1), at: 12)
+        take.end(at: 12.9)
+        let last = try #require(take.next)
+        #expect(last.kind == .last)
+        let second = take.heard(
+            heard(
+                [
+                    ("got", 9.0, 9.3), ("red", 9.35, 9.7), ("go", 10.2, 10.4), ("now", 10.6, 10.9),
+                    ("then.", 11.2, 11.5),
+                ], in: last), in: last)
+        #expect(second?.words.map(\.text) == ["go", "now", "then."])
+    }
+
+    @Test func aWordHeardAgainAtTheSeamIsNotKeptTwice() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        _ = take.heard(
+            heard(
+                [("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 10.0), ("now", 10.6, 10.9)],
+                in: rolling),
+            in: rolling)
+        take.add(silence(1), at: 12)
+        take.end(at: 12.9)
+        let last = try #require(take.next)
+        let second = take.heard(
+            heard([("got", 9.0, 9.3), ("go", 9.9, 10.05), ("now", 10.6, 10.9)], in: last), in: last)
+        #expect(second?.words.map(\.text) == ["now"])
+    }
+
+    // ADR 0003 D196
+    @Test func audioThatResumesExactlyTheLongestFillLaterIsHeardAsSilence() {
+        var take = TrackTake()
+        take.add(silence(3), at: 0)
+        take.add(silence(1), at: 3.1)
+        #expect(take.seconds == 4.1)
+        var broken = TrackTake()
+        broken.add(silence(3), at: 0)
+        broken.add(silence(1), at: 3.1 + 2 / TrackTake.sampleRate)
+        #expect(broken.seconds == 4)
+    }
+
+    // ADR 0002 D185
+    @Test func aShortPhraseIsHeardWithTheTwoSecondsBeforeIt() throws {
+        var take = TrackTake()
+        for second in 0..<21 {
+            take.add(silence(1), at: Double(second))
+        }
+        take.open(at: 20)
+        take.end(at: 20.5)
+        let window = try #require(take.next)
+        #expect(window.kind == .last)
+        #expect(abs(window.start - (20 - RollingPass.context)) < 1 / TrackTake.sampleRate)
+        #expect(abs(window.end - 20.5) < 1 / TrackTake.sampleRate)
     }
 }
