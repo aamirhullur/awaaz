@@ -3,6 +3,7 @@ import AwaazAudio
 import AwaazCore
 import AwaazMeetings
 import AwaazRemote
+import AwaazSpeech
 import AwaazStore
 import AwaazTestSupport
 import Foundation
@@ -132,6 +133,57 @@ final class FakeCall {
     }
 }
 
+// ADR 0017 D16
+nonisolated final class LoadingEngine: PieceHearing {
+    private struct State {
+        var loaded: Bool?
+        var refusals = 0
+        var waiting: [CheckedContinuation<Bool, Never>] = []
+    }
+
+    private let state = Mutex(State())
+    private let engine: FakeRecognizer
+
+    init(_ engine: FakeRecognizer) {
+        self.engine = engine
+    }
+
+    var refusals: Int { state.withLock { $0.refusals } }
+    var waiting: Int { state.withLock { $0.waiting.count } }
+
+    func hear(piece samples: [Float]) async throws -> HeardPiece {
+        let loaded = state.withLock { state in
+            if state.loaded != true { state.refusals += 1 }
+            return state.loaded == true
+        }
+        guard loaded else { throw RecognitionError.modelsPreparing }
+        return try await engine.hear(piece: samples)
+    }
+
+    func piecesReady() async -> Bool {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Bool, Never>) in
+            let loaded = state.withLock { state -> Bool? in
+                if state.loaded == nil { state.waiting.append(waiter) }
+                return state.loaded
+            }
+            if let loaded { waiter.resume(returning: loaded) }
+        }
+    }
+
+    func load() { settle(loaded: true) }
+
+    func fail() { settle(loaded: false) }
+
+    private func settle(loaded: Bool) {
+        let waiting = state.withLock { state in
+            state.loaded = loaded
+            defer { state.waiting.removeAll() }
+            return state.waiting
+        }
+        for waiter in waiting { waiter.resume(returning: loaded) }
+    }
+}
+
 // ADR 0017 D9
 @MainActor @Suite struct MeetingCoordinatorTests {
     nonisolated static let said: [Int: String] = [
@@ -149,10 +201,13 @@ final class FakeCall {
     }
 
     func withCall(
-        recognizer: FakeRecognizer = recognizer(), route: OutputRoute = .headphones,
-        keyboard: KeyboardFocus? = nil, _ body: (FakeCall) async throws -> Void
+        recognizer: FakeRecognizer = recognizer(), pieces: (any PieceHearing)? = nil,
+        route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
+        _ body: (FakeCall) async throws -> Void
     ) async throws {
-        try await HotkeyTakeTests().withRig(recognizer: recognizer, keyboard: keyboard) { rig in
+        try await HotkeyTakeTests().withRig(
+            recognizer: recognizer, pieces: pieces, keyboard: keyboard
+        ) { rig in
             let callTrack = FakeTrack()
             let youTrack = FakeTrack()
             let inputUse = FakeInputUse([FakeCall.app])
@@ -718,6 +773,104 @@ final class FakeCall {
             let woken = clock.woken
             await clock.advance(by: .seconds(600))
             #expect(clock.woken == woken, "nothing wakes between calls")
+        }
+    }
+
+    // ADR 0017 D13
+    @Test func aStopWhileTheEngineLoadsWaitsForItAndHearsEveryPiece() async throws {
+        let recognizer = Self.recognizer()
+        let engine = LoadingEngine(recognizer)
+        try await withCall(recognizer: recognizer, pieces: engine) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(3)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(5.5)
+            try await call.start()
+            call.play(through: 10)
+            try #require(await eventually { engine.refusals > 0 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(
+                await eventually {
+                    call.meetings.phase == .idle
+                        || (!call.callTrack.isRunning && !call.youTrack.isRunning
+                            && engine.waiting > 0)
+                })
+            engine.load()
+            await stopping.value
+            #expect(call.heard == ["welcome to awaz", "yes I hear you", "great let us begin"])
+            #expect(call.transcript?.meeting.state == .ready)
+        }
+    }
+
+    // ADR 0017 D13
+    @Test func aStopWithNoEngineToHearEndsTheMeetingAtOnce() async throws {
+        let recognizer = Self.recognizer()
+        let engine = LoadingEngine(recognizer)
+        engine.fail()
+        try await withCall(recognizer: recognizer, pieces: engine) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { engine.refusals > 0 })
+            await call.meetings.stop()
+            #expect(call.lines.isEmpty)
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(recognizer.piecesHeard == 0)
+        }
+    }
+
+    // ADR 0017 D13
+    @Test func aStopWithAPieceInTheEngineAndSpeechStillOpenHearsItAll() async throws {
+        try await withCall { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.you.pause(3)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(2.5)
+            recognizer.holdPieces()
+            try await call.start()
+            call.play(through: 7)
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(
+                await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
+            recognizer.releasePieces()
+            await stopping.value
+            #expect(call.heard == ["welcome to awaz", "yes I hear you", "great let us begin"])
+            #expect(recognizer.piecesHeard == 3)
+        }
+    }
+
+    // ADR 0017 D13
+    @Test func aStopWhileATakeHoldsTheRecognizerHearsTheQueueAfterIt() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(1)
+            call.you.pause(8)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.play(through: 8)
+            let stopping = Task { await call.meetings.stop() }
+            try #require(
+                await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
+            call.rig.key.release(at: 1)
+            await stopping.value
+            #expect(call.heard == ["welcome to awaz", "great let us begin"])
+            #expect(try call.rig.store.takes(limit: 1).first?.rawText == "hello there")
         }
     }
 

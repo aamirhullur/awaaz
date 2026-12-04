@@ -71,6 +71,11 @@ actor RoutedRecognizer: SpeechRecognizing, PieceHearing {
         return try await unified.hear(piece: samples)
     }
 
+    // ADR 0002 D184
+    func piecesReady() async -> Bool {
+        await unified?.piecesReady() ?? false
+    }
+
     var lastFinishUsedFallback: Bool {
         get async { await finished?.lastFinishUsedFallback ?? false }
     }

@@ -184,6 +184,37 @@ private final class WholeLoads: Sendable {
         await recognizer.warmUp()
     }
 
+    @Test func piecesAreReadyOnceARunningLoadEndsAndNeverWithoutOne() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let loads = WholeLoads()
+        let held = Gate()
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)])
+        let recognizer = recognizer(
+            in: folder,
+            loadWhole: { @concurrent _ in
+                loads.add()
+                await held.enter()
+                return whole
+            })
+
+        #expect(await recognizer.piecesReady() == false)
+        #expect(loads.value == 0, "asking starts no load")
+
+        await recognizer.setWholeTake(true)
+        let entered = await eventually { await held.windows > 0 }
+        guard entered else {
+            await held.release()
+            try #require(entered, "whole-take load entered the gate")
+            return
+        }
+        let ready = Task { await recognizer.piecesReady() }
+        await held.release()
+        #expect(await ready.value)
+        #expect(try await recognizer.hear(piece: piece(seconds: 1)).text == "hi")
+        #expect(loads.value == 1)
+    }
+
     @Test func aCancelledPieceThrowsAndTheNextPieceIsHeard() async throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
