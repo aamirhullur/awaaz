@@ -27,6 +27,22 @@ nonisolated final class HostNow: Sendable {
     }
 }
 
+// ADR 0017 D17
+nonisolated final class NewestFirst: TaskExecutor {
+    private let ready = Mutex<[UnownedJob]>([])
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        ready.withLock { $0.append(job) }
+    }
+
+    func runUntilIdle() {
+        while let job = ready.withLock({ $0.popLast() }) {
+            job.runSynchronously(on: asUnownedTaskExecutor())
+        }
+    }
+}
+
 struct Voice {
     static let rate = 16_000.0
 
@@ -712,6 +728,45 @@ nonisolated final class LoadingEngine: PieceHearing {
             #expect(call.heard == ["after the take"])
             #expect(!call.meetings.excerpt.rows.contains { $0.content == .dictation })
         }
+    }
+
+    // ADR 0017 D17
+    @Test func aMarkCutsTheAudioSentAfterItHoweverItsTasksAreRun() async {
+        var you = Voice()
+        you.pause(1)
+        you.say(2, loudness: 0.5)
+        you.pause(1)
+        you.say(2, loudness: 0.25)
+        you.pause(2)
+        let host = { AVAudioTime.hostTime(forSeconds: HostNow.origin + $0) }
+        let anchor = host(0)
+        let executor = NewestFirst()
+        let (audio, delivering) = AsyncStream<CapturedBuffer>.makeStream()
+        let feed = AsyncStream<MeetingCoordinator.Feed>.makeStream()
+        let marking = feed.continuation
+        let (cuts, sink) = AsyncStream<MeetingCoordinator.Cut>.makeStream()
+        let cutting = Task(executorPreference: executor) {
+            await MeetingCoordinator.cut(audio, feed: feed, track: .you, anchor: anchor, into: sink)
+        }
+        executor.runUntilIdle()
+        marking.yield(.skip(host(0.5)))
+        executor.runUntilIdle()
+        for (at, buffer) in you.buffers where at < 3.5 {
+            delivering.yield(buffer)
+        }
+        executor.runUntilIdle()
+        marking.yield(.keep(host(3.5)))
+        for (at, buffer) in you.buffers where at >= 3.5 {
+            delivering.yield(buffer)
+        }
+        delivering.finish()
+        executor.runUntilIdle()
+        await cutting.value
+        var heard: [String] = []
+        for await cut in cuts {
+            heard += cut.pieces.map { Self.heard($0.samples) }
+        }
+        #expect(heard == ["after the take"])
     }
 
     // ADR 0017 D21

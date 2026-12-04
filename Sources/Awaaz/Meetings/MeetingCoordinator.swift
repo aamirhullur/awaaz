@@ -40,9 +40,12 @@ final class MeetingCoordinator {
         }
     }
 
-    nonisolated enum Mark: Sendable {
+    // ADR 0017 D17
+    nonisolated enum Feed: Sendable {
+        case audio(CapturedBuffer)
         case skip(UInt64)
         case keep(UInt64)
+        case ended
     }
 
     nonisolated struct Cut: Sendable {
@@ -57,8 +60,8 @@ final class MeetingCoordinator {
         let locale: Locale
         let call: any TrackCapturing
         let you: any TrackCapturing
-        let callSkips: AsyncStream<Mark>.Continuation
-        let youSkips: AsyncStream<Mark>.Continuation
+        let callMarks: AsyncStream<Feed>.Continuation
+        let youMarks: AsyncStream<Feed>.Continuation
         let wakes: AsyncStream<Void>.Continuation
         var queue = PieceQueue()
         var merger = LineMerger()
@@ -175,15 +178,15 @@ final class MeetingCoordinator {
             await you.stop()
             return fail("the meeting was not stored: \(error)", message: "Could not save the call.")
         }
-        let (callMarks, callSkips) = AsyncStream<Mark>.makeStream()
-        let (youMarks, youSkips) = AsyncStream<Mark>.makeStream()
+        let callFeed = AsyncStream<Feed>.makeStream()
+        let youFeed = AsyncStream<Feed>.makeStream()
         let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var live = Live(
             id: meeting.id, anchor: anchor, locale: locale, call: call, you: you,
-            callSkips: callSkips, youSkips: youSkips, wakes: waking)
+            callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking)
         live.cutting = [
-            startCutting(audio.call, track: .call, marks: callMarks, anchor: anchor),
-            startCutting(audio.you, track: .you, marks: youMarks, anchor: anchor),
+            startCutting(audio.call, track: .call, feed: callFeed, anchor: anchor),
+            startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
         live.watch = watch(callApp: bundleID)
         live.hearing = Task { [weak self] in await self?.hearPieces(wakes) }
@@ -205,8 +208,8 @@ final class MeetingCoordinator {
         guard case .recording(let recording) = phase, let live, !isPaused else { return }
         isPaused = true
         let now = hostTime(.now)
-        live.callSkips.yield(.skip(now))
-        if live.dictations == 0 { live.youSkips.yield(.skip(now)) }
+        live.callMarks.yield(.skip(now))
+        if live.dictations == 0 { live.youMarks.yield(.skip(now)) }
         live.grace?.cancel()
         self.live?.grace = nil
         logger.notice("meeting \(recording.id, privacy: .public) paused")
@@ -217,8 +220,8 @@ final class MeetingCoordinator {
         guard case .recording(let recording) = phase, let live, isPaused else { return }
         isPaused = false
         let now = hostTime(.now)
-        live.callSkips.yield(.keep(now))
-        if live.dictations == 0 { live.youSkips.yield(.keep(now)) }
+        live.callMarks.yield(.keep(now))
+        if live.dictations == 0 { live.youMarks.yield(.keep(now)) }
         logger.notice("meeting \(recording.id, privacy: .public) resumed")
         if live.callAppLeft { startGrace(ending: recording) }
     }
@@ -283,8 +286,6 @@ final class MeetingCoordinator {
         for task in live.cutting {
             await task.value
         }
-        live.callSkips.finish()
-        live.youSkips.finish()
         takes.dictating = nil
         self.live = nil
         if let store {
@@ -347,24 +348,26 @@ final class MeetingCoordinator {
             self.live?.dictations = live.dictations + 1
             guard live.dictations == 0, !isPaused else { return }
             let start = hostTime(pressed)
-            live.youSkips.yield(.skip(start))
+            live.youMarks.yield(.skip(start))
             excerpt.add(dictationAt: Self.seconds(start, since: live.anchor))
         case .ended(let stopped):
             guard live.dictations > 0 else { return }
             let open = live.dictations - 1
             self.live?.dictations = open
             // ADR 0017 D19
-            if open == 0, !isPaused { live.youSkips.yield(.keep(hostTime(stopped))) }
+            if open == 0, !isPaused { live.youMarks.yield(.keep(hostTime(stopped))) }
         }
     }
 
     private func startCutting(
-        _ audio: AsyncStream<CapturedBuffer>, track: Track, marks: AsyncStream<Mark>, anchor: UInt64
+        _ audio: AsyncStream<CapturedBuffer>, track: Track,
+        feed: (stream: AsyncStream<Feed>, continuation: AsyncStream<Feed>.Continuation),
+        anchor: UInt64
     ) -> Task<Void, Never> {
         Task { [weak self] in
             let (cuts, sink) = AsyncStream<Cut>.makeStream()
             async let cutting: Void = Self.cut(
-                audio, marks: marks, track: track, anchor: anchor, into: sink)
+                audio, feed: feed, track: track, anchor: anchor, into: sink)
             for await cut in cuts {
                 self?.received(cut, from: track)
             }
@@ -538,31 +541,21 @@ extension MeetingCoordinator {
     // ADR 0017 D17
     @concurrent
     nonisolated static func cut(
-        _ audio: AsyncStream<CapturedBuffer>, marks: AsyncStream<Mark>, track: Track,
-        anchor: UInt64, into sink: AsyncStream<Cut>.Continuation
+        _ audio: AsyncStream<CapturedBuffer>,
+        feed: (stream: AsyncStream<Feed>, continuation: AsyncStream<Feed>.Continuation),
+        track: Track, anchor: UInt64, into sink: AsyncStream<Cut>.Continuation
     ) async {
-        enum Event: Sendable {
-            case audio(CapturedBuffer)
-            case mark(Mark)
-            case ended
-        }
-        let (events, input) = AsyncStream<Event>.makeStream()
         await withDiscardingTaskGroup { group in
             group.addTask {
                 for await buffer in audio {
-                    input.yield(.audio(buffer))
+                    feed.continuation.yield(.audio(buffer))
                 }
-                input.yield(.ended)
-            }
-            group.addTask {
-                for await mark in marks {
-                    input.yield(.mark(mark))
-                }
+                feed.continuation.yield(.ended)
             }
             var cutter = PauseCutter()
             var told = -Double.infinity
             var toldSpeech = -Double.infinity
-            for await event in events {
+            for await event in feed.stream {
                 switch event {
                 case .audio(let buffer):
                     let pieces = cutter.add(buffer).map { piece($0, of: track, since: anchor) }
@@ -576,14 +569,14 @@ extension MeetingCoordinator {
                     if spoke, let speech {
                         toldSpeech = speech
                     }
-                case .mark(.skip(let time)):
+                case .skip(let time):
                     cutter.skip(from: time)
-                case .mark(.keep(let time)):
+                case .keep(let time):
                     cutter.keep(from: time)
                 case .ended:
                     let pieces = cutter.finish().map { piece($0, of: track, since: anchor) }
                     sink.yield(Cut(pieces: pieces, settled: .infinity, spoke: false))
-                    input.finish()
+                    feed.continuation.finish()
                 }
             }
             group.cancelAll()
