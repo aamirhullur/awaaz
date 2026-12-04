@@ -13,6 +13,10 @@ import Testing
         "AwaazTests/AppleSpeechRecognizerTests.swift": (
             2, "the installed speech model's finish, raced against a 30 s hang deadline"
         ),
+        "AwaazTests/MeetingSoakTests.swift": (
+            9,
+            "plays a recorded call at its own pace and times the real engine, only when pointed at both"
+        ),
         "AwaazTests/PreviewModelHoldTests.swift": (
             1, "lets the wall clock tick so a restarted ring has a later start; nothing waits on it"
         ),

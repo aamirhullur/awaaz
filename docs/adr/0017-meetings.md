@@ -107,3 +107,9 @@ A piece refused as busy, or taken back by a press, goes back to the front (D3), 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.cut(_:marks:track:anchor:into:))
 
 Each track's buffers arrive 50 times a second, so each is cut by its own `PauseCutter` in a concurrent task, which merges the audio with the skip and keep marks so both reach the cutter in one order. Only whole pieces and progress reports reach the main actor.
+
+### D18. The soak runs a recorded call through the real pipeline, only when pointed at it
+
+Where: `Tests/AwaazTests/MeetingSoakTests.swift` (CallSoak, MeetingSoakTests), `script/verify.py` (Bundles)
+
+The coordinator tests run on tones and a scripted recognizer, so they cannot show what a real call does to the cutter, the queue and the engine together. `MeetingSoakTests` feeds a recorded call track, at the pace it was spoken, through the real `MeetingCoordinator`, `TakeCoordinator`, `PauseCutter`, `LineMerger`, shaping, store and English engine, with fake tracks and a fake take recognizer. A second `PauseCutter` over the same buffers says which pieces must come out, so a lost, doubled or reordered piece fails by name, and it gives the queue's backlog at each step. It runs only with `AWAAZ_CALL_AUDIO` set to a folder of call audio files (played in name order) and `AWAAZ_ENGLISH_MODELS` set to the English model folder, with `AWAAZ_CALL_REFERENCE` an optional transcript to compare words with, `AWAAZ_SOAK_SPEED` to play faster than real time, and `AWAAZ_SOAK_MINUTES` for the long run's length; verify.py clears the two gates, as it does the speaker models (ADR 0016 D13). No call audio, path or words are in the repo; a run prints only counts and times.

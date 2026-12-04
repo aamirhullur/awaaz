@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
+import AwaazSpeech
 import AwaazStore
 import AwaazTestSupport
 import Foundation
@@ -20,6 +21,7 @@ import Testing
         let recognizer: FakeRecognizer
         let vocabulary: VocabularyModel
         let store: TakeStore
+        let custody: InMemoryKeyCustody
         let clock: TestClock
 
         var showsLockBadge: Bool {
@@ -43,13 +45,15 @@ import Testing
     func withRig(
         recognizer: FakeRecognizer = FakeRecognizer(
             takes: Array(repeating: "hello there", count: 6)),
+        pieces: (any PieceHearing)? = nil,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-hotkey-take-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let custody = InMemoryKeyCustody()
+        let store = try TakeStore(directory: directory, custody: custody)
         let key = PostedHotkey(hotkey: Self.hotkey)
         let pastes = PasteLog()
         let clock = TestClock()
@@ -58,7 +62,7 @@ import Testing
         parts.quietLanding()
         parts.capture = FakeCapture()
         parts.recognizer = recognizer
-        parts.pieces = recognizer
+        parts.pieces = pieces ?? recognizer
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.focus = FakeFocus()
         parts.accessibility = FakeAccessibility()
@@ -85,7 +89,7 @@ import Testing
         try #require(key.isActive)
         let rig = Rig(
             coordinator: coordinator, preview: preview, key: key, recognizer: recognizer,
-            vocabulary: vocabulary, store: store, clock: clock)
+            vocabulary: vocabulary, store: store, custody: custody, clock: clock)
         try await body(rig)
         #expect(await eventually { rig.isAtRest })
     }
