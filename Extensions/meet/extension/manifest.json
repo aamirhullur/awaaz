@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Awaaz for Meet",
+  "version": "0.1.0",
+  "description": "Tells Awaaz on this Mac who is on a Google Meet call and who is speaking, so its meeting transcripts get names.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAri2qAuOU2ElH4Uq1gmkQ3O6kh0HcNbXH/5evjnzaCfb8ErfTOX45eLRuk8Fg38vyjzVstazbydIx1kxANYIicx2jnUxJ/ETpAVdiZb9gupAuiwfPs2BLVe8VRSVmK3nGbb7icggNeVEHD08YHdsngfWNXMuCZqab3zFZFPCGbKDQ1R5BVrppVHAu+s9/GhnappnJk13b4JY1yrZohWgsla2mct914fwpFU1ChClA23wPd9SZJRr51IIpSsJNZcXDNG/hMlGb6s9J7npXJGFLStMoKyTo0HxZ8K4S8IkoR5q3MKE58tmpI+SIJEEMhqEYtKp1TumFE1krFQzRQjZI1wIDAQAB",
+  "minimum_chrome_version": "105",
+  "permissions": ["nativeMessaging"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["call.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

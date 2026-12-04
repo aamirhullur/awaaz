@@ -1,0 +1,41 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { extensionFiles, source } from "./load.js";
+
+const manifest = JSON.parse(source("manifest.json"));
+const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+
+function extensionId(key) {
+  const digest = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32);
+  return [...digest].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join("");
+}
+
+test("it asks only for native messaging and runs only on meet.google.com", () => {
+  assert.deepEqual(manifest.permissions, ["nativeMessaging"]);
+  for (const key of ["host_permissions", "optional_permissions", "optional_host_permissions", "web_accessible_resources", "externally_connectable"]) {
+    assert.equal(manifest[key], undefined, key);
+  }
+  assert.deepEqual(manifest.content_scripts, [
+    { matches: ["https://meet.google.com/*"], js: ["call.js", "content.js"], run_at: "document_idle" },
+  ]);
+});
+
+test("the key fixes the extension id the README gives the host", () => {
+  const id = extensionId(manifest.key);
+  assert.equal(id, "blcliebjnpmobfcgbkaaoobiebhcjmoa");
+  assert.ok(readme.includes(`chrome-extension://${id}/`));
+});
+
+test("the host name is one constant, and the README names the same one", () => {
+  const names = source("background.js").match(/com\.razah\.awaaz[\w.]*/g);
+  assert.deepEqual(names, ["com.razah.awaaz.meet"]);
+  assert.ok(readme.includes("`com.razah.awaaz.meet`"));
+});
+
+test("every file of the extension is ASCII and is one the manifest loads", () => {
+  const loaded = new Set(["manifest.json", manifest.background.service_worker, ...manifest.content_scripts.flatMap((script) => script.js)]);
+  assert.deepEqual(extensionFiles().sort(), [...loaded].sort());
+  for (const file of loaded) assert.match(source(file), /^[\x09\x0a\x0d\x20-\x7e]*$/, file);
+});
