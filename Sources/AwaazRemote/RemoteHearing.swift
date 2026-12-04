@@ -1,4 +1,4 @@
-/// What the app does for the server: report itself and hear a file with its loaded models.
+/// What the app does for the server: report itself, hear a file with its loaded models and read its meetings.
 public protocol RemoteHearing: Sendable {
     /// Reports the app's version, its models and whether a take is running.
     func status() async -> RemoteStatus
@@ -8,4 +8,10 @@ public protocol RemoteHearing: Sendable {
         _ request: TranscribeRequest, audio: Int32,
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript
+
+    /// Whether the person lets other apps do what `access` names; the server asks before each request that needs it.
+    func allows(_ access: Access) async -> Bool
+
+    /// Reads meetings without changing them; throws notFound for a meeting the store does not hold.
+    func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply
 }

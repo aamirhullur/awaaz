@@ -3,6 +3,7 @@ public enum Request: Sendable, Equatable {
     case status
     case transcribe(TranscribeRequest)
     case cancel
+    case meetings(MeetingsRequest)
 }
 
 /// Asks the app to hear the audio file sent with the request as an open file descriptor.

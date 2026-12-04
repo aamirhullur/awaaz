@@ -8,6 +8,8 @@ import Testing
         .status, .cancel,
         .transcribe(TranscribeRequest()),
         .transcribe(TranscribeRequest(locale: "hi-IN", shaped: false, live: true)),
+        .meetings(.list(limit: 20)), .meetings(.show(.last, .markdown)),
+        .meetings(.show(.id(UUID(uuidString: "E2E00000-0000-4000-9000-000000000001")!), .lines)),
     ]
 
     static let events: [Event] = [
@@ -16,7 +18,18 @@ import Testing
         .finished(
             Transcript(text: "Line one\nline \"two\"", heard: .milliseconds(1250), engine: .apple)),
         .failed(.internal), .failed(.modelsPreparing), .failed(.unsupportedLocale),
-        .failed(.tooLong), .rejected(.newerProtocol),
+        .failed(.tooLong), .failed(.notFound), .rejected(.newerProtocol),
+        .meeting(
+            MeetingInfo(
+                id: UUID(uuidString: "E2E00000-0000-4000-9000-000000000001")!,
+                started: Date(timeIntervalSince1970: 1_791_000_000), ended: nil,
+                title: "Parley call", app: "Parley", minutes: 0, state: .recording, lineCount: 0,
+                people: [])),
+        .meetingLine(
+            MeetingLine(
+                start: 1.25, end: 2.5, track: .them, speaker: "Speaker 2", speakerID: UUID(),
+                text: "Line \"one\"", marks: [2])),
+        .text("# Title\n\n**You** (0:01): Hi.\n"), .done,
     ]
 
     func body(_ line: [UInt8]) -> ArraySlice<UInt8> {
@@ -44,6 +57,8 @@ import Testing
         #"{"type":"status"}"#, #"{"v":0,"type":"status"}"#, #"{"v":"1","type":"status"}"#,
         #"{"v":1,"type":"sing"}"#, #"{"v":1,"type":"transcribe","shaped":"yes"}"#,
         #"{"v":1,"type":"update","text":"a"}"#, "[]", "",
+        #"{"v":1,"type":"meetings.show","id":"yesterday"}"#,
+        #"{"v":1,"type":"meetings.list","limit":0}"#, #"{"v":1,"type":"meetings.list"}"#,
     ])
     func aLineThatIsNoRequestIsUnreadable(line: String) {
         #expect(Wire.request(from: Array(line.utf8)) == .failure(.unreadableLine))

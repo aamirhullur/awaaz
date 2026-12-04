@@ -48,7 +48,7 @@ final class Rig {
 
 final class Connection {
     let client: RemoteClient
-    private var events: AsyncThrowingStream<Event, any Error>.Iterator
+    private var events: RemoteClient.Events.AsyncIterator
 
     init(_ client: RemoteClient) {
         self.client = client
