@@ -2,7 +2,7 @@
 
 Status: accepted.
 
-Context: How other programs on the Mac ask the running app to hear a file: the `AwaazRemote` library (JSON lines over a Unix domain socket, its server and client) and the `awaaz` command. The app's side (the setting, the door, hearing a file) is in ADR 0010 D99 to D101 and ADR 0001 D66 to D68. Each decision below carries a pointer, `ADR 0015 Dn`, beside the code it governs.
+Context: How other programs on the Mac ask the running app to hear a file or read its meetings: the `AwaazRemote` library (JSON lines over a Unix domain socket, its server and client) and the `awaaz` command. The app's side (the setting, the door, hearing a file) is in ADR 0010 D99 to D101 and ADR 0001 D66 to D68. Each decision below carries a pointer, `ADR 0015 Dn`, beside the code it governs.
 
 ## Decisions
 
@@ -32,9 +32,9 @@ The app starts other processes (the relaunch helper among them). A child that in
 
 ### D5. Buffers in both directions are bounded
 
-Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.outboxLimit)
+Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.outboxLimit, LineSocket.hold), `Sources/AwaazRemote/RemoteClient.swift` (RemoteClient.heldEvents)
 
-A client that stops reading would make the server keep every event it could not send. Past 8 MiB waiting, the server closes the connection, which cancels its request. The limit is twice the longest event line a client reads (D8), so the line that ends a request fits behind an update already partly sent, and a slow reader still gets its transcript; at 1 MiB a long live request that ended behind a partly sent update and the newest one held three copies of its text, and its finished line could be refused. A live update does not count against a slow client: it replaces an update still waiting unsent (D9). The client's own event stream holds at most 1024 events a caller has not taken; past that it closes the connection and ends with tooManyEvents, rather than drop events silently.
+A client that stops reading would make the server keep every event it could not send. Past 8 MiB waiting, the server closes the connection, which cancels its request. The limit is twice the longest event line a client reads (D8), so the line that ends a request fits behind an update already partly sent, and a slow reader still gets its transcript; at 1 MiB a long live request that ended behind a partly sent update and the newest one held three copies of its text, and its finished line could be refused. A live update does not count against a slow client: it replaces an update still waiting unsent (D9). The client never drops an event or closes on a slow caller: once 1024 events wait that its caller has not taken, it stops reading the socket (`LineSocket.hold`) and starts again when half of them are taken, so the server's outbox fills instead and the whole chain moves at the caller's pace. It used to close the connection with tooManyEvents at 1024, which a meeting of 20,000 lines read (D15) hit whenever the caller's task ran a moment behind the socket's queue, as under a full test run.
 
 ### D6. Connect stays a blocking call
 
@@ -83,3 +83,15 @@ Where: `Sources/AwaazCommand/LiveLine.swift` (LiveLine.fitting)
 Where: `Sources/AwaazCommand/Session.swift` (Session.run)
 
 The wire ends both a client's own cancel and a press that took the recognizer back (D67 of ADR 0001) as `failed` with reason `cancelled`, but the command knows whether it sent a cancel. A cancel it did not send can only be the app's, so it exits 5, busy, and says to try again when the take ends; a script retries it as it retries a busy answer, and only Control-C exits 130.
+
+### D14. Meetings are read only behind Let other apps use awaaz, through one access check
+
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.read), `Sources/Awaaz/App/AppHearing.swift` (AppHearing.allows), `Sources/Awaaz/App/MeetingReply.swift`
+
+The store is sealed with a key the Secure Enclave keeps for the app, so no other program can read a meeting; `awaaz meetings` asks the running app instead, and the key never leaves it. Meeting text is more private than a file the caller already holds, yet it sits behind the same switch as transcribe and no new one: the socket answers only the person's own user (D3) in a folder only they can open, so whatever runs as them can already read everything they can, and a request only reads (nothing is written to the store and no text is logged). The server asks the app `allows(_:)` with what a request needs before serving it, and the app answers from that one switch, so a later per-kind permission changes that one function and no handler. A request is refused as `failed` with reason `off`, which `awaaz` prints naming the switch; with the switch off there is no socket at all and `awaaz` says the same as not running. The store is read in a `@concurrent` function, never on the main actor, and the Markdown comes from `MeetingConversation.markdown()`, the one owner the Meetings page's Copy as Markdown also calls.
+
+### D15. A read's answer is fed one event a line as the client reads, ended by done
+
+Where: `Sources/AwaazRemote/LineSocket.swift` (LineSocket.write(feed:), LineSocket.refill), `Sources/AwaazRemote/Reply.swift` (Reply.pieceLimit)
+
+A meeting has no length limit, so one line carrying a whole meeting could pass the client's 4 MiB line limit (D8), and writing every line of a long one at once could pass the 8 MiB outbox (D5) and close the connection. A read's answer is a list of events, each sent as its own line, ended by `done`: a meeting list sends one `meeting` per meeting, a meeting's lines one `line` per line, and Markdown or any long text goes as `text` pieces of at most 16 KiB, cut only between characters, which join with nothing between them. A piece of 16 KiB needs at most 96 KiB as JSON, and a stored line is one piece of speech a few seconds long, so every line stays far under D8's limit whatever the meeting's length. The connection holds the events not yet sent and encodes the next only while less than 64 KiB waits unsent, so what a slow reader makes the app hold stays under D5's bound; 20,000 lines of about 200 bytes each arrive whole and in order through a 64 KiB outbox, also when the client holds its reads every 4 events its caller has not taken (D5). A failure ends a read with `failed` and no `done`.

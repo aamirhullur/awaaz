@@ -52,11 +52,16 @@ struct Session {
         case .transcribe(_, let request):
             signal(SIGINT, SIG_IGN)
             client.send(.transcribe(request), file: audio)
+        case .meetings(let request):
+            client.send(.meetings(request))
         }
         var redrawn = false
+        var answer = Answer()
         do {
             for try await event in client.events {
-                if invocation.json { write(Wire.line(event), to: .standardOutput) }
+                if invocation.json, !invocation.reads {
+                    write(Wire.line(event), to: .standardOutput)
+                }
                 switch event {
                 case .status(let status):
                     if !invocation.json { say(describe(status)) }
@@ -76,9 +81,17 @@ struct Session {
                     if failure == .cancelled, !interrupted.withLock({ $0 }) {
                         return complain(Outcome.takenBack, .busy)
                     }
+                    if case .meetings(let request) = invocation.action {
+                        return complain(
+                            Outcome.message(failure, reading: request), Outcome(failure))
+                    }
                     return complain(Outcome.message(failure, locale: locale), Outcome(failure))
                 case .rejected(let rejection):
                     return complain(Outcome.message(rejection), .failed)
+                case .meeting, .meetingLine, .text:
+                    answer.append(event)
+                case .done:
+                    return show(answer)
                 }
             }
             return complain("Awaaz closed the connection.", .failed)
@@ -87,6 +100,27 @@ struct Session {
         } catch {
             return complain("Lost Awaaz: \(error).", .failed)
         }
+    }
+
+    func show(_ answer: Answer) -> Outcome {
+        guard case .meetings(let request) = invocation.action else { return .done }
+        switch (request, invocation.json) {
+        case (.list, true):
+            write(Answer.json(answer.meetings), to: .standardOutput)
+        case (.list, false):
+            if answer.meetings.isEmpty { return complain("Awaaz has no meetings yet.", .done) }
+            for meeting in answer.meetings { say(Answer.row(meeting)) }
+        case (.show, true):
+            guard let meeting = answer.meetings.first else {
+                return complain("Awaaz sent no meeting.", .failed)
+            }
+            write(
+                Answer.json(Answer.Shown(meeting: meeting, lines: answer.lines)),
+                to: .standardOutput)
+        case (.show, false):
+            write(Array(answer.text.utf8), to: .standardOutput)
+        }
+        return .done
     }
 
     var columns: Int {

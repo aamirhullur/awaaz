@@ -165,7 +165,36 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             state.withLock { $0.peers[id]?.task?.cancel() }
         case .transcribe(let transcribe):
             start(transcribe, files: received.files, from: id, on: socket)
+        case .meetings(let meetings):
+            Self.closeAll(received.files)
+            read(meetings, from: id, on: socket)
         }
+    }
+
+    // ADR 0015 D14
+    private func read(_ request: MeetingsRequest, from id: Int, on socket: LineSocket) {
+        let claimed = state.withLock { state in
+            guard let peer = state.peers[id], peer.task == nil else { return false }
+            return true
+        }
+        guard claimed else { return socket.write(Wire.line(.failed(.busy))) }
+        let task = Task { [self] in
+            let answer: [Event]
+            if await hearing.allows(.readMeetings) {
+                do throws(TranscribeFailure) {
+                    answer = try await hearing.meetings(request).events + [.done]
+                } catch {
+                    answer = [.failed(error)]
+                }
+            } else {
+                answer = [.failed(.off)]
+            }
+            queue.async { [self] in
+                state.withLock { $0.peers[id]?.task = nil }
+                socket.write(feed: answer)
+            }
+        }
+        state.withLock { $0.peers[id]?.task = task }
     }
 
     private func start(

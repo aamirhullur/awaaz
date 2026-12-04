@@ -1,6 +1,6 @@
 # Asking Awaaz from other apps
 
-Any script, agent or app on your Mac can ask the running Awaaz to hear an audio file with the models it already has loaded and get the text back. Nothing leaves the Mac: the request travels over a Unix domain socket in Awaaz's own data folder, a file only your user can open, not a network port. It is off until you turn it on.
+Any script, agent or app on your Mac can ask the running Awaaz to hear an audio file with the models it already has loaded and get the text back, or read the meetings it recorded. Nothing leaves the Mac: the request travels over a Unix domain socket in Awaaz's own data folder, a file only your user can open, not a network port. It is off until you turn it on.
 
 ## Turn it on
 
@@ -38,6 +38,17 @@ The models stay loaded in the app, so a short file comes back in 0.1 to 0.2 s, w
 
 `--socket <path>` before or after the command connects to another socket, for a copy of `awaaz` outside the app.
 
+`awaaz meetings list [--limit <n>] [--json]` lists recent meetings, newest first, 20 unless `--limit` says otherwise: each one's id, start time, length in minutes, state (`recording`, `sorting`, `ready` or `interrupted`), number of lines and title (or the call app's name). `awaaz meetings show <id|last> [--json]` prints one meeting, `last` being the one that started last, as exactly the Markdown that Copy as Markdown on the Meetings page gives. With `--json`, `list` prints one JSON array and `show` one JSON object: the meeting's fields, `marks` (the moments you marked, in seconds from the start) and `lines`, each with `start` and `end` in seconds from the meeting's start, `track` (`you` for your microphone, `them` for the call), `speaker` (the name the Meetings page shows, such as You, Priya, Speaker 2 or Them), `speakerID` once the voices are sorted, `text`, and the `marks` made while it was said. The store's key never leaves Awaaz: the running app reads the meetings for the command, never writes to them and never logs their text.
+
+```console
+$ awaaz meetings list
+E2E00000-0000-4000-9000-000000000001  2026-12-04 14:00:00  24 min  ready  8 lines  Safari call
+E2E00000-0000-4000-9000-000000000002  2026-12-03 10:30:00  8 min  ready  5 lines  FaceTime call
+$ awaaz meetings show last --json | jq -r '.lines[] | "\(.start)\t\(.speaker)\t\(.text)"'
+4	You	Hi both, can you hear me all right?
+8	Priya	Loud and clear. Shall we start with the release date?
+```
+
 A request never pastes, never reads the app in front and never saves a take. If you press the dictation key while a request runs, your take wins: the request ends and the take goes ahead, and `awaaz` exits 5 as for busy, so a script can try again later. A request that arrives while a take runs is answered busy at once.
 
 ## Exit codes
@@ -45,10 +56,10 @@ A request never pastes, never reads the app in front and never saves a take. If 
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | the file could not be opened or heard, is longer than two hours, Awaaz cannot hear the locale asked for, or something else failed |
+| 1 | the file could not be opened or heard, is longer than two hours, Awaaz cannot hear the locale asked for, the meeting asked for is not stored, or something else failed |
 | 2 | usage: the arguments were wrong, or `awaaz` is outside the app and has no `--socket` |
 | 3 | Awaaz is not reachable: not running, or Let other apps use awaaz is off |
-| 4 | Awaaz answered that requests from other apps are off (kept for older and newer apps; with the setting off this app has no socket, so you get 3) |
+| 4 | Awaaz answered that requests from other apps are off: Let other apps use awaaz went off while the command ran (with the setting off the app has no socket, so you get 3) |
 | 5 | busy with a take or another request, or a take began while the request ran and cut it off; try again when it ends |
 | 6 | the models are still preparing: for a few seconds after Awaaz starts, or while it downloads them; try again shortly |
 | 130 | cancelled with Control-C |
@@ -91,9 +102,13 @@ Requests:
 {"v":1,"type":"status"}
 {"v":1,"type":"transcribe","shaped":true,"live":false,"locale":"en-US"}
 {"v":1,"type":"cancel"}
+{"v":1,"type":"meetings.list","limit":20}
+{"v":1,"type":"meetings.show","id":"last","format":"markdown"}
 ```
 
 A transcribe line carries no path: the audio file goes with it as exactly one open file descriptor in the same `sendmsg` (SCM_RIGHTS), and a line without one is refused as `noFile`. Awaaz reads only through that descriptor and closes it when the request ends. It hears only a regular file: a pipe, socket or other kind of file is answered `unsupportedAudio`. A transcribe line with more than one descriptor is refused as `noFile` and every descriptor it carried is closed; descriptors sent with a status or cancel line are closed unused. `shaped` defaults to true, `live` to false, and `locale` to the app's own. `cancel` stops the request on this connection; closing the connection does too. Either way the hearing stops at the audio in flight, not the end of the file, and the request ends `cancelled`; Awaaz is free again within about a tenth of a second (82 ms at most on a 265 s file, for a cancel and for a killed client alike). A `cancel` with nothing running gets no answer. One connection runs one request at a time.
+
+`meetings.list` asks for the newest `limit` meetings (at least 1). `meetings.show` asks for one meeting by its `id`, or `last`; `format` is `markdown` (the default) for the text Copy as Markdown gives, or `lines` for its fields and lines. A read's answer is one event a line, sent as fast as you read them, and always ends with `done`, so no line grows with the meeting's length: `list` sends a `meeting` event per meeting, `show` with `lines` sends one `meeting` event and then a `line` event per line in time order, and `show` with `markdown` sends `text` events whose `text` you join with nothing between them, each at most 16 KiB. A read that cannot be served ends with `failed` instead and no `done`: `off` when Let other apps use awaaz is off, `notFound` for a meeting that is not stored, `busy` while this connection still runs another request.
 
 Events:
 
@@ -103,12 +118,19 @@ Events:
 {"engine":"parakeet","heard":1.497625,"text":"Testing 123","type":"finished","v":1}
 {"reason":"busy","type":"failed","v":1}
 {"reason":"unreadableLine","type":"rejected","v":1}
+{"app":"Safari","ended":"2026-12-04T19:24:00.000Z","id":"E2E00000-0000-4000-9000-000000000001","lineCount":8,"marks":[207],"minutes":24,"people":["Priya","Speaker 3"],"started":"2026-12-04T19:00:00.000Z","state":"ready","title":"Safari call","type":"meeting","v":1}
+{"end":12,"marks":[],"speaker":"Priya","speakerID":"E2E00000-0000-4000-9100-000000000002","start":8,"text":"Loud and clear. Shall we start with the release date?","track":"them","type":"line","v":1}
+{"text":"# Safari call\n\n","type":"text","v":1}
+{"type":"done","v":1}
 ```
 
 - `status` answers a status request: `english` is `ready`, `preparing` or `missing`, and `take` is true while a take or a request holds the recognizer.
 - `update` comes only when `live` was true, zero or more times before the end: `text` is everything heard so far and replaces the update before it. A later update may change any of it, so show the newest and never append. A client that reads slowly gets only the newest update that was waiting, never a stale one.
 - `finished` ends a transcribe with the text, the seconds of audio heard and the engine (`parakeet` or `apple`).
-- `failed` ends a transcribe without text. `reason` is `busy`, `modelsPreparing`, `fileUnreadable`, `unsupportedAudio`, `unsupportedLocale` (no speech model on this Mac for the locale asked for), `tooLong` (the file is longer than two hours), `off`, `cancelled` (by the client, or by a take that began) or `internal`. A newer app may add reasons without a new `v`: read one you do not know as `internal`, as `awaaz` does.
+- `meeting` carries one meeting's fields: `id`, `started` and `ended` (ISO 8601, `ended` missing while it records or when Awaaz stopped first), `title`, `app`, `minutes`, `state`, `lineCount`, `people` (the other people's names) and, in `show`, `marks`.
+- `line` carries one line of the meeting before it: `start`, `end`, `track`, `speaker`, `speakerID` when sorted, `text` and `marks`.
+- `text` carries a piece of a text answer; `done` ends a read.
+- `failed` ends a transcribe or a read without its answer. `reason` is `busy`, `modelsPreparing`, `fileUnreadable`, `unsupportedAudio`, `unsupportedLocale` (no speech model on this Mac for the locale asked for), `tooLong` (the file is longer than two hours), `off`, `notFound` (no such meeting), `cancelled` (by the client, or by a take that began) or `internal`. A newer app may add reasons without a new `v`: read one you do not know as `internal`, as `awaaz` does.
 - `rejected` answers a line that is not a request: `unreadableLine` (also for a `type` the app does not know), `lineTooLong`, `noFile` for a transcribe sent without its file, or `newerProtocol` when `v` is higher than the app knows.
 
 Awaaz admits only processes run by your user, and closes a connection that stops reading its events or sends more than four descriptors without ending a line.

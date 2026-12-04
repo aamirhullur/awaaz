@@ -7,7 +7,7 @@ public let remoteProtocolVersion = 1
 public enum Wire {
     enum Field: String, CodingKey {
         case v, type, locale, shaped, live, app, english, take
-        case text, heard, engine, reason
+        case text, heard, engine, reason, limit, id, format
     }
 
     /// One request as a JSON line, newline included.
@@ -51,6 +51,9 @@ public enum Wire {
 
     enum Kind: String, Codable {
         case status, transcribe, cancel, update, finished, failed, rejected
+        case meetingsList = "meetings.list"
+        case meetingsShow = "meetings.show"
+        case meeting, meetingLine = "line", text, done
     }
 
     enum Coded: Codable {
@@ -98,6 +101,28 @@ public enum Wire {
                 self = .event(.failed(TranscribeFailure(rawValue: reason) ?? .internal))
             case .rejected:
                 self = .event(.rejected(try fields.decode(Rejection.self, forKey: .reason)))
+            case .meetingsList:
+                let limit = try fields.decode(Int.self, forKey: .limit)
+                guard limit > 0 else { throw Rejection.unreadableLine }
+                self = .request(.meetings(.list(limit: limit)))
+            case .meetingsShow:
+                guard
+                    let reference = MeetingReference(try fields.decode(String.self, forKey: .id))
+                else { throw Rejection.unreadableLine }
+                self = .request(
+                    .meetings(
+                        .show(
+                            reference,
+                            try fields.decodeIfPresent(MeetingFormat.self, forKey: .format)
+                                ?? .markdown)))
+            case .meeting:
+                self = .event(.meeting(try MeetingInfo(from: decoder)))
+            case .meetingLine:
+                self = .event(.meetingLine(try MeetingLine(from: decoder)))
+            case .text:
+                self = .event(.text(try fields.decode(String.self, forKey: .text)))
+            case .done:
+                self = .event(.done)
             }
         }
 
@@ -133,6 +158,24 @@ public enum Wire {
             case .event(.rejected(let rejection)):
                 try fields.encode(Kind.rejected, forKey: .type)
                 try fields.encode(rejection, forKey: .reason)
+            case .request(.meetings(.list(let limit))):
+                try fields.encode(Kind.meetingsList, forKey: .type)
+                try fields.encode(limit, forKey: .limit)
+            case .request(.meetings(.show(let reference, let format))):
+                try fields.encode(Kind.meetingsShow, forKey: .type)
+                try fields.encode(reference.text, forKey: .id)
+                try fields.encode(format, forKey: .format)
+            case .event(.meeting(let meeting)):
+                try fields.encode(Kind.meeting, forKey: .type)
+                try meeting.encode(to: encoder)
+            case .event(.meetingLine(let line)):
+                try fields.encode(Kind.meetingLine, forKey: .type)
+                try line.encode(to: encoder)
+            case .event(.text(let text)):
+                try fields.encode(Kind.text, forKey: .type)
+                try fields.encode(text, forKey: .text)
+            case .event(.done):
+                try fields.encode(Kind.done, forKey: .type)
             }
         }
     }

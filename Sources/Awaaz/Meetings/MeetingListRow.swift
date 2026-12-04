@@ -1,7 +1,7 @@
 import AwaazStore
 import Foundation
 
-struct MeetingListRow: Identifiable, Equatable {
+nonisolated struct MeetingListRow: Identifiable, Equatable {
     let id: UUID
     let startedAt: Date
     let title: String

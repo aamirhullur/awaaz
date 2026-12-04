@@ -2,6 +2,7 @@ import AwaazCore
 import AwaazParakeet
 import AwaazRemote
 import AwaazSpeech
+import AwaazStore
 import Foundation
 
 nonisolated struct AppHearing: RemoteHearing {
@@ -16,6 +17,28 @@ nonisolated struct AppHearing: RemoteHearing {
         updates: @escaping @Sendable (AwaazRemote.TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript {
         try await Self.transcribe(request, audio: audio, in: app, updates: updates).get()
+    }
+
+    func allows(_ access: Access) async -> Bool {
+        await Self.allows(access, in: app)
+    }
+
+    func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
+        guard let store = await app.coordinator.store else { throw .internal }
+        return try await Self.read(request, from: store)
+    }
+
+    // ADR 0015 D14
+    @MainActor static func allows(_ access: Access, in app: AppState) -> Bool {
+        switch access {
+        case .readMeetings: app.settings.answersOtherApps
+        }
+    }
+
+    @concurrent static func read(
+        _ request: MeetingsRequest, from store: TakeStore
+    ) async throws(TranscribeFailure) -> Reply {
+        try MeetingReply.reply(to: request, from: store)
     }
 
     @MainActor static func status(of app: AppState) -> RemoteStatus {

@@ -159,7 +159,7 @@ nonisolated struct E2EFixture: Sendable {
                 line(.call, third, at: 756, "Should we send the notes to the whole team?"),
                 line(.you, you, at: 1420, "Yes, I will write them up after this call."),
             ],
-            names: [MeetingName(name: "Priya", source: .meet)], marks: [])
+            names: [MeetingName(name: "Priya", source: .meet)], marks: [], bookmarks: [207])
         let unsorted = StoredMeeting(
             meeting: MeetingRecord(
                 id: unsortedMeetingID, startedAt: at(-1, 10, 30), endedAt: at(-1, 10, 38),
