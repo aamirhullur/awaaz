@@ -1094,7 +1094,7 @@ Runs `leaks` on `pid`: its exit status, 0 for none and 1 for some, and its repor
 
 ### D182. Export uses --e2e-export not panel
 
-Where: `Tests/AwaazE2ETests/PrivacyTests.swift` (Privacy.exportEverythingWritesTakesAudioAndDictionary)
+Where: `Tests/AwaazE2ETests/PrivacyTests.swift` (Privacy.exportEverythingWritesTheArchive)
 
 Export All writes into the folder `--e2e-export` names, which the app takes in place of its folder panel, so no system panel is shown or driven.
 

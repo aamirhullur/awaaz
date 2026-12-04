@@ -47,9 +47,14 @@ final class TakePruner {
         let kept = kept(for: retention)
         let stale = AppClock.now.addingTimeInterval(-FixLearner.evidenceWindow)
         pruning = Task {
+            var changedHistory = false
+            defer { if changedHistory { pruned() } }
             do {
                 let expired = try await Self.expireFixes(in: store, before: stale)
-                if expired > 0 { logger.info("dropped \(expired) pending fixes too old to count") }
+                if expired > 0 {
+                    logger.info("dropped \(expired) pending fixes too old to count")
+                    changedHistory = true
+                }
             } catch {
                 logger.error("old pending fixes not dropped: \(error)")
             }
@@ -58,7 +63,7 @@ final class TakePruner {
                 let removed = try await Self.delete(from: store, before: cutoff, keeping: kept)
                 if removed > 0 {
                     logger.info("removed \(removed) takes past keeping (\(retention.rawValue))")
-                    pruned()
+                    changedHistory = true
                 }
                 scheduleWake(store: store)
             } catch {

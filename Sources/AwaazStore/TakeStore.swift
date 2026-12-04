@@ -81,6 +81,23 @@ public final class TakeStore: Sendable {
         Log.store.info("Saved take \(take.id.uuidString, privacy: .public)")
     }
 
+    // ADR 0007 D108
+    /// Whether the store has takes, meetings, pending fixes or sealed audio left to delete.
+    public func hasHistory() throws -> Bool {
+        try queue.read { db in
+            let hasRows = try Bool.fetchOne(
+                db,
+                sql: """
+                    SELECT EXISTS (SELECT 1 FROM takes)
+                        OR EXISTS (SELECT 1 FROM meetings)
+                        OR EXISTS (SELECT 1 FROM pending_fixes)
+                    """)
+            if hasRows == true { return true }
+            guard let files = try? sealedAudioFiles() else { return true }
+            return !files.isEmpty
+        }
+    }
+
     /// The newest `limit` takes, or with `before` the newest that started before that date.
     public func takes(limit: Int, before: Date? = nil) throws -> [TakeRecord] {
         try queue.read { db in
@@ -109,9 +126,7 @@ public final class TakeStore: Sendable {
     // ADR 0007 D99
     /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first.
     public func takes(matching query: String, limit: Int, before: Date) throws -> [TakeRecord] {
-        let escaped = query.replacing("\\", with: "\\\\").replacing("%", with: "\\%")
-            .replacing("_", with: "\\_")
-        let pattern = "%\(escaped)%"
+        let pattern = Self.likePattern(query)
         return try queue.read { db in
             try TakeRow.fetchAll(
                 db,
@@ -169,22 +184,36 @@ public final class TakeStore: Sendable {
 
     /// Removes the row, its fix outcomes, its pending fixes and its sealed audio; an unknown id is not an error.
     public func delete(id: UUID) throws {
+        try delete(rowID: id.uuidString)
+    }
+
+    // ADR 0007 D108
+    /// Removes all takes with their fix outcomes, pending fixes and sealed audio.
+    public func deleteAllTakes() throws {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID IN (SELECT id FROM takes)")
+            try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID IN (SELECT id FROM takes)")
+            try db.execute(sql: "DELETE FROM takes")
+        }
+        if let failure = try sweepUnclaimedAudio().failure { throw failure }
+    }
+
+    private func delete(rowID: String) throws {
         let audioPath = try queue.write { db -> String? in
             try db.execute(
-                sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [id.uuidString])
+                sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [rowID])
             // ADR 0007 D66
             try db.execute(
-                sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [id.uuidString])
-            guard let row = try TakeRow.fetchOne(db, key: id.uuidString) else {
-                return nil
-            }
-            try row.delete(db)
-            return row.audioPath
+                sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [rowID])
+            let path = try String.fetchOne(
+                db, sql: "SELECT audioPath FROM takes WHERE id = ?", arguments: [rowID])
+            try db.execute(sql: "DELETE FROM takes WHERE id = ?", arguments: [rowID])
+            return path
         }
         if let audioPath {
             try removeIfPresent(directory.appending(path: audioPath))
         }
-        Log.store.info("Deleted take \(id.uuidString, privacy: .public)")
+        Log.store.info("Deleted take \(rowID)")
     }
 
     /// The decrypted audio of one take, an m4a.
@@ -206,6 +235,13 @@ public final class TakeStore: Sendable {
             try db.execute(sql: "PRAGMA key = \"x'\(hex)'\"")
         }
         return configuration
+    }
+
+    // ADR 0007 D99
+    static func likePattern(_ query: String) -> String {
+        let escaped = query.replacing("\\", with: "\\\\").replacing("%", with: "\\%")
+            .replacing("_", with: "\\_")
+        return "%\(escaped)%"
     }
 
     static func audioPath(for id: UUID) -> String {

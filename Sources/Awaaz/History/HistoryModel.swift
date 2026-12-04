@@ -28,6 +28,8 @@ final class HistoryModel {
     private(set) var weekStats: TakeStats?
     private(set) var outcomes: [HistoryRow.ID: [FixOutcome]] = [:]
     private(set) var error: String?
+    private(set) var isExportingAll = false
+    private(set) var hasStoredHistory = false
     var store: TakeStore? {
         didSet { reload() }
     }
@@ -80,6 +82,7 @@ final class HistoryModel {
 
     func reload() {
         guard let store else {
+            hasStoredHistory = false
             found = []
             foundHasOlder = false
             hasOlder = false
@@ -90,6 +93,7 @@ final class HistoryModel {
             return
         }
         do {
+            hasStoredHistory = try store.hasHistory()
             today = calendar.startOfDay(for: AppClock.now)
             let deep = try store.takes(since: min(depth ?? today, today))
             let records = deep.count >= Self.limit ? deep : try store.takes(limit: Self.limit)
@@ -329,17 +333,21 @@ final class HistoryModel {
     }
 
     func deleteAll() {
-        guard let store else { return }
-        do {
-            var batch = try store.takes(limit: Self.limit)
-            while !batch.isEmpty {
-                for take in batch {
-                    try store.delete(id: take.id)
-                }
-                batch = try store.takes(limit: Self.limit)
-            }
+        guard let store, !isExportingAll else { return }
+        // ADR 0007 D108
+        let steps: [() throws -> Void] = [
+            { try store.deleteAllTakes() },
             // ADR 0007 D14
-            try store.clearPendingFixes()
+            { try store.clearPendingFixes() },
+            { _ = try store.deleteAllMeetings() },
+        ]
+        var failure: (any Error)?
+        for step in steps {
+            do { try step() } catch { failure = failure ?? error }
+        }
+        do {
+            if let failure { throw failure }
+            hasStoredHistory = false
             depth = nil
             hasOlder = false
             found = []
@@ -350,8 +358,8 @@ final class HistoryModel {
             try readStats(from: store)
             error = nil
         } catch {
-            fail("Not every take could be deleted", error)
             reload()
+            fail("Not all history could be deleted", error)
         }
     }
 
@@ -361,11 +369,10 @@ final class HistoryModel {
         return try store.audio(for: id)
     }
 
-    func export(ids: [HistoryRow.ID], to folder: URL, includingDictionary: Bool = false) {
+    func export(ids: [HistoryRow.ID], to folder: URL) {
         guard let store else { return }
         do {
-            let target = try Exporter(store: store).export(
-                ids: ids, to: folder, includingDictionary: includingDictionary)
+            let target = try Exporter(store: store).export(ids: ids, to: folder)
             error = nil
             Logger.app.info("exported \(ids.count) takes to \(target.path)")
         } catch {
@@ -412,15 +419,35 @@ final class HistoryModel {
         }
     }
 
-    func exportAll(to folder: URL) {
-        guard let store else { return }
+    // ADR 0007 D108
+    func exportAll(
+        to folder: URL,
+        using export: @Sendable (TakeStore, URL) throws -> URL = HistoryModel.writeArchive
+    ) async {
+        guard let store, !isExportingAll else { return }
+        isExportingAll = true
+        defer { isExportingAll = false }
         do {
-            export(
-                ids: try store.takes(limit: Int.max).map(\.id), to: folder,
-                includingDictionary: true)
+            let target = try await Self.exportAll(from: store, to: folder, using: export)
+            error = nil
+            Logger.app.info("exported all history to \(target.path)")
         } catch {
             fail("The export failed", error)
         }
+    }
+
+    @concurrent
+    private static func exportAll(
+        from store: TakeStore, to folder: URL,
+        using export: @Sendable (TakeStore, URL) throws -> URL
+    ) async throws -> URL {
+        try export(store, folder)
+    }
+
+    private nonisolated static func writeArchive(
+        from store: TakeStore, to folder: URL
+    ) throws -> URL {
+        try Exporter(store: store).exportAll(to: folder)
     }
 
     private func derive() {

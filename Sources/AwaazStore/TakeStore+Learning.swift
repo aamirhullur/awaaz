@@ -263,17 +263,19 @@ extension TakeStore {
 
     /// The pending fixes, oldest first; with `heard`, only those of the same heard words in any case.
     public func pendingFixes(heard: String? = nil) throws -> [PendingFix] {
-        try queue.read { db in
-            let rows =
-                if let heard {
-                    try Row.fetchAll(
-                        db, sql: "SELECT * FROM pending_fixes WHERE heard = ? ORDER BY at, id",
-                        arguments: [Replacement.key(heard)])
-                } else {
-                    try Row.fetchAll(db, sql: "SELECT * FROM pending_fixes ORDER BY at, id")
-                }
-            return try rows.map(Self.pendingFix)
-        }
+        try queue.read { try Self.pendingFixes(heard: heard, $0) }
+    }
+
+    static func pendingFixes(heard: String? = nil, _ db: Database) throws -> [PendingFix] {
+        let rows =
+            if let heard {
+                try Row.fetchAll(
+                    db, sql: "SELECT * FROM pending_fixes WHERE heard = ? ORDER BY at, id",
+                    arguments: [Replacement.key(heard)])
+            } else {
+                try Row.fetchAll(db, sql: "SELECT * FROM pending_fixes ORDER BY at, id")
+            }
+        return try rows.map(Self.pendingFix)
     }
 
     /// The pending fixes made to the takes `ids`, oldest first.

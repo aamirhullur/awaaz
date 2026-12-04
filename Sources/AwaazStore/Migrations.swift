@@ -152,6 +152,62 @@ enum Migrations {
                 table.add(column: "takeID", .text)
             }
         }
+        // ADR 0007 D102
+        migrator.registerMigration("v12") { db in
+            try db.create(table: "meetings") { table in
+                table.primaryKey("id", .text)
+                table.column("startedAt", .double).notNull()
+                table.column("endedAt", .double)
+                table.column("title", .text)
+                table.column("appBundleID", .text)
+                table.column("appName", .text)
+                table.column("state", .text).notNull()
+                table.column("locale", .text).notNull()
+            }
+            try db.create(indexOn: "meetings", columns: ["startedAt"])
+            try db.create(table: "meeting_speakers") { table in
+                table.primaryKey("id", .text)
+                table.column("meetingID", .text).notNull()
+                    .references("meetings", onDelete: .cascade)
+                table.column("label", .integer).notNull()
+                table.column("name", .text)
+                table.column("nameSource", .text)
+                table.column("voiceprintID", .text)
+            }
+            try db.create(
+                indexOn: "meeting_speakers", columns: ["meetingID", "label"], options: .unique)
+            try db.create(table: "meeting_lines") { table in
+                table.autoIncrementedPrimaryKey("id")
+                table.column("meetingID", .text).notNull()
+                    .references("meetings", onDelete: .cascade)
+                table.column("track", .text).notNull()
+                table.column("speakerID", .text)
+                    .references("meeting_speakers", onDelete: .setNull)
+                table.column("startSeconds", .double).notNull()
+                table.column("endSeconds", .double).notNull()
+                table.column("heard", .text).notNull()
+                table.column("text", .text).notNull()
+                table.column("words", .blob)
+                table.column("edited", .boolean).notNull().defaults(to: false)
+            }
+            try db.create(indexOn: "meeting_lines", columns: ["meetingID", "startSeconds"])
+            try db.create(indexOn: "meeting_lines", columns: ["speakerID"])
+            try db.create(table: "meeting_names") { table in
+                table.column("meetingID", .text).notNull()
+                    .references("meetings", onDelete: .cascade)
+                table.column("name", .text).notNull()
+                table.column("source", .text).notNull()
+                table.primaryKey(["meetingID", "name"])
+            }
+            try db.create(table: "meeting_marks") { table in
+                table.column("meetingID", .text).notNull()
+                    .references("meetings", onDelete: .cascade)
+                table.column("name", .text).notNull()
+                table.column("startSeconds", .double).notNull()
+                table.column("endSeconds", .double).notNull()
+            }
+            try db.create(indexOn: "meeting_marks", columns: ["meetingID", "startSeconds"])
+        }
         return migrator
     }
 }

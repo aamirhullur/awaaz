@@ -732,7 +732,7 @@ extension OffscreenUI {
             }
         }
 
-        @Test func privacyActionsWaitForTakes() async throws {
+        @Test func privacyActionsWaitForTakesOrMeetings() async throws {
             try await UIWorld.run(seeded: false) { world in
                 let page = try world.environment(PrivacyPage()).inspect()
                 #expect(
@@ -741,6 +741,17 @@ extension OffscreenUI {
                 #expect(
                     try page.find(viewWithAccessibilityIdentifier: "privacy.exportAll").button()
                         .isDisabled())
+
+                try world.store.createMeeting(MeetingRecord(startedAt: .now, locale: "en-US"))
+                world.appState.history.reload()
+                #expect(!world.appState.history.hasTakes)
+                let withMeeting = try world.environment(PrivacyPage()).inspect()
+                #expect(
+                    try !withMeeting.find(viewWithAccessibilityIdentifier: "privacy.deleteAll")
+                        .button().isDisabled())
+                #expect(
+                    try !withMeeting.find(viewWithAccessibilityIdentifier: "privacy.exportAll")
+                        .button().isDisabled())
             }
         }
     }

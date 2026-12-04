@@ -13,6 +13,8 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- Export All also writes meetings.json beside takes.json, and Delete All also deletes meetings, so both cover the text of recorded meetings as Awaaz starts keeping them. A meeting's audio is never stored.
+- Each export uses a fresh folder, so exporting selected takes cannot carry files from a previous export. Export All keeps the app responsive while it prepares the archive.
 - A smaller app: the English engine no longer brings FluidAudio's speech synthesis, diarization and text normalization along, and the app binary is less than half its size.
 - A take waiting for a click now shows the time left as a small ring where the clipboard icon was, instead of a bar along the bottom, and esc is shown inside the Done button, which now fades with the card and arrives with the caption.
 - The English model is one 601 MB file instead of 1.1 GB: its whole-take pass and its live words share one set of weights, and on 3,947 real takes it heard exactly what the two files did.

@@ -86,6 +86,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CrashRelaunch.standDown()
     }
 
+    // ADR 0007 D108
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let archive = ExportPanel.archive else { return .terminateNow }
+        Task {
+            await archive.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }

@@ -221,6 +221,27 @@ import Testing
         }
     }
 
+    @Test func deleteAllKeepsAudioWhenTheRowDeletionCannotCommit() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            let (store, takes) = try Self.seeded(in: directory, key: key)
+            let reader = try TakeStore(
+                directory: store.directory, custody: InMemoryKeyCustody(key: key),
+                sweepsAudio: false)
+            let audio = try store.audio(for: takes[0].id)
+
+            try reader.queue.inTransaction(.deferred) { db in
+                let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM takes")
+                #expect(count == takes.count)
+                #expect(throws: DatabaseError.self) { try store.deleteAllTakes() }
+                return .commit
+            }
+
+            #expect(try store.take(id: takes[0].id) != nil)
+            #expect(try store.audio(for: takes[0].id) == audio)
+        }
+    }
+
     @Test func theOldestTakeStartIsTheEarliest() throws {
         try withTemporaryDirectory { directory in
             let empty = try TakeStore(

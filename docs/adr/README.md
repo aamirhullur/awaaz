@@ -12,7 +12,7 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0004](0004-hotkey.md) | Hotkey | 85 |
 | [0005](0005-landing.md) | Landing | 253 |
 | [0006](0006-context.md) | Context and app profiles | 44 |
-| [0007](0007-store.md) | Store | 100 |
+| [0007](0007-store.md) | Store | 107 |
 | [0008](0008-writing.md) | Writing | 119 |
 | [0009](0009-fix-learning.md) | Learning from fixes | 200 |
 | [0010](0010-app-shell.md) | App shell | 101 |
