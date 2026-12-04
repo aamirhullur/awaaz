@@ -16,3 +16,25 @@ public struct CapturedBuffer: @unchecked Sendable {
         self.level = level
     }
 }
+
+extension CapturedBuffer {
+    var end: UInt64 {
+        time.hostTime
+            + AVAudioTime.hostTime(
+                forSeconds: Double(buffer.frameLength) / buffer.format.sampleRate)
+    }
+
+    func dropping(before instant: UInt64) -> CapturedBuffer? {
+        guard instant > time.hostTime else { return self }
+        let rate = buffer.format.sampleRate
+        let cut = Int(
+            (AVAudioTime.seconds(forHostTime: instant - time.hostTime) * rate).rounded())
+        let frames = Int(buffer.frameLength) - cut
+        guard frames > 0 else { return nil }
+        guard cut > 0 else { return self }
+        guard let pcm = buffer.slice(from: cut, frames: frames) else { return nil }
+        let start = time.hostTime + AVAudioTime.hostTime(forSeconds: Double(cut) / rate)
+        return CapturedBuffer(
+            buffer: pcm, time: AVAudioTime(hostTime: start), level: AudioLevel(measuring: pcm))
+    }
+}

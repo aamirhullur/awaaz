@@ -32,15 +32,19 @@ public struct AudioProcess: Equatable, Sendable {
     /// The bundle id of the app the process runs from, its own for an app and the enclosing app's for a helper; empty outside an app.
     public let app: String
     public let isPlaying: Bool
+    /// Whether it is running a microphone or another input now.
+    public let isRecording: Bool
 
     public init(
-        object: AudioObjectID, pid: pid_t, bundleID: String, app: String = "", isPlaying: Bool
+        object: AudioObjectID, pid: pid_t, bundleID: String, app: String = "", isPlaying: Bool,
+        isRecording: Bool = false
     ) {
         self.object = object
         self.pid = pid
         self.bundleID = bundleID
         self.app = app
         self.isPlaying = isPlaying
+        self.isRecording = isRecording
     }
 
     // ADR 0003 D173
@@ -320,6 +324,10 @@ public final class OtherAudioMuter: OtherAudioMuting {
                 app: appURL(of: pid).flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "",
                 isPlaying: value(
                     kAudioProcessPropertyIsRunningOutput, of: object, initial: UInt32(0)
+                )
+                .map { $0 != 0 } ?? false,
+                isRecording: value(
+                    kAudioProcessPropertyIsRunningInput, of: object, initial: UInt32(0)
                 )
                 .map { $0 != 0 } ?? false)
         }

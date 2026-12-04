@@ -5,12 +5,13 @@ import Testing
 
 @Suite struct CaptureStreamTests {
     private func buffer(
-        at start: Double, rate: Double, silentMS: Double = 0
+        at start: Double, rate: Double, silentMS: Double = 0, amplitude: Float = 0.3
     ) throws
         -> CapturedBuffer
     {
         let frames = AVAudioFrameCount(rate / 10)
-        let pcm = try #require(Sine.buffer(sampleRate: rate, frames: frames, amplitudes: [0.3]))
+        let pcm = try #require(
+            Sine.buffer(sampleRate: rate, frames: frames, amplitudes: [amplitude]))
         if let data = pcm.floatChannelData?[0] {
             for frame in 0..<min(Int(rate * silentMS / 1000), Int(frames)) { data[frame] = 0 }
         }
@@ -19,10 +20,10 @@ import Testing
     }
 
     private func collect(
-        _ body: (CaptureStream) throws -> Void, bridged: Bool = false
+        _ body: (CaptureStream) throws -> Void, bridged: Bool = false, meetingTrack: Bool = false
     ) async rethrows -> [CapturedBuffer] {
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
-        let output = CaptureStream(into: continuation, bridged: bridged)
+        let output = CaptureStream(into: continuation, bridged: bridged, meetingTrack: meetingTrack)
         try body(output)
         output.finish()
         var buffers: [CapturedBuffer] = []
@@ -65,6 +66,44 @@ import Testing
         }
         expectOneTimeline(buffers)
         #expect(abs(seconds(buffers) - 1) < 0.001)
+    }
+
+    @Test(arguments: [24_000.0, 48_000.0])
+    func aMeetingTrackDoesNotKeepTheOldTailAfterASkip(nextRate: Double) async throws {
+        let old = try buffer(at: 0, rate: 48_000, amplitude: 0.5)
+        let new = try buffer(at: 200, rate: nextRate, amplitude: 0.1)
+        let buffers = await collect(
+            { output in
+                output.receive(old, from: .microphone)
+                output.receive(new, from: .microphone)
+            }, meetingTrack: true)
+        var cutter = PauseCutter()
+        cutter.skip(from: old.time.hostTime)
+        cutter.keep(from: new.time.hostTime)
+        var pieces = buffers.flatMap { cutter.add($0) }
+        pieces += cutter.finish()
+
+        let piece = try #require(pieces.first)
+        #expect(pieces.count == 1)
+        #expect(piece.start == new.time.hostTime)
+        #expect(piece.level.peak < 0.2)
+        #expect(piece.samples.count == 1_600)
+    }
+
+    @Test func aMeetingTracksResamplerOutputStaysOnTheInputClock() async throws {
+        let first = try buffer(at: 0, rate: 48_000)
+        let second = try buffer(at: 100, rate: 48_000)
+        let buffers = await collect(
+            { output in
+                output.receive(first, from: .microphone)
+                output.receive(second, from: .microphone)
+            }, meetingTrack: true)
+
+        try #require(buffers.count >= 2)
+        #expect(buffers[0].time.hostTime == first.time.hostTime)
+        #expect(buffers[1].time.hostTime == buffers[0].end)
+        #expect(buffers.allSatisfy { $0.time.isHostTimeValid })
+        #expect(buffers.last?.end == second.end)
     }
 
     @Test func aBridgedTakeJoinsBothMicrophonesIntoOneFormat() async throws {

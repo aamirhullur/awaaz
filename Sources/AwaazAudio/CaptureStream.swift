@@ -21,9 +21,37 @@ public final class CaptureStream: Sendable {
         case bridge
     }
 
+    private struct TrackClock {
+        let firstOutputFrame: AVAudioFramePosition
+        let inputRate: Double
+        var inputFrames: AVAudioFramePosition = 0
+        var inputEnd: UInt64 = 0
+
+        func hasGap(before start: UInt64) -> Bool {
+            let frame = AVAudioTime.hostTime(
+                forSeconds: 1 / min(inputRate, CaptureStream.format.sampleRate))
+            return max(start, inputEnd) - min(start, inputEnd) > frame
+        }
+
+        func time(at outputFrame: AVAudioFramePosition) -> AVAudioTime {
+            let input = AVAudioTime.hostTime(forSeconds: Double(inputFrames) / inputRate)
+            let output = AVAudioTime.hostTime(
+                forSeconds: Double(outputFrame - firstOutputFrame) / CaptureStream.format.sampleRate
+            )
+            let host =
+                if input >= output {
+                    inputEnd - min(inputEnd, input - output)
+                } else {
+                    inputEnd + (output - input)
+                }
+            return AVAudioTime(hostTime: host)
+        }
+    }
+
     private struct State {
         var handover: BridgeHandover?
         var converters: [Source: FormatConverter] = [:]
+        var trackClocks: [Source: TrackClock] = [:]
         var sentFrames: AVAudioFramePosition = 0
         // ADR 0003 D39
         var sentThrough: UInt64 = 0
@@ -38,14 +66,17 @@ public final class CaptureStream: Sendable {
     // ADR 0003 D41
     private let delivering = Mutex(())
     private let continuation: AsyncStream<CapturedBuffer>.Continuation
+    private let meetingTrack: Bool
     // ADR 0003 D42
     private let bridgeEnded: @Sendable () -> Void
 
     init(
         into continuation: AsyncStream<CapturedBuffer>.Continuation, bridged: Bool = false,
+        meetingTrack: Bool = false,
         bridgeEnded: @escaping @Sendable () -> Void = {}
     ) {
         self.continuation = continuation
+        self.meetingTrack = meetingTrack
         self.bridgeEnded = bridgeEnded
         state = Mutex(State(handover: bridged ? BridgeHandover() : nil))
     }
@@ -126,19 +157,46 @@ public final class CaptureStream: Sendable {
 
     private func send(_ captured: CapturedBuffer, from source: Source, in state: inout State) {
         let pcm = captured.buffer
+        // ADR 0003 D48
+        guard !meetingTrack || captured.time.isHostTimeValid else {
+            flush(source, in: &state)
+            return
+        }
         do {
-            if let converter = state.converters[source], converter.source != pcm.format {
-                // ADR 0003 D48
-                emit(try converter.flush(), at: captured.time, in: &state)
-                state.converters[source] = nil
+            if let converter = state.converters[source],
+                converter.source != pcm.format
+                    || state.trackClocks[source]?.hasGap(before: captured.time.hostTime) == true
+            {
+                if meetingTrack {
+                    flush(source, in: &state)
+                } else {
+                    emit(try converter.flush(), at: captured.time, in: &state)
+                    state.converters[source] = nil
+                }
             }
             if state.converters[source] == nil {
                 state.converters[source] = try FormatConverter(from: pcm.format, to: Self.format)
             }
             if let converter = state.converters[source] {
-                emit(try converter.convert(pcm), at: captured.time, in: &state)
+                let converted = try converter.convert(pcm)
+                if meetingTrack {
+                    var clock =
+                        state.trackClocks[source]
+                        ?? TrackClock(
+                            firstOutputFrame: state.sentFrames, inputRate: pcm.format.sampleRate)
+                    clock.inputFrames += AVAudioFramePosition(pcm.frameLength)
+                    clock.inputEnd = captured.end
+                    state.trackClocks[source] = clock
+                    emit(converted, at: clock.time(at: state.sentFrames), in: &state)
+                } else {
+                    emit(converted, at: captured.time, in: &state)
+                }
             }
         } catch {
+            if meetingTrack {
+                state.converters[source] = nil
+                state.trackClocks[source] = nil
+            }
             Log.audio.error("a buffer could not be converted and is dropped: \(error)")
         }
     }
@@ -146,8 +204,9 @@ public final class CaptureStream: Sendable {
     private func flush(_ source: Source, in state: inout State) {
         guard let converter = state.converters[source] else { return }
         state.converters[source] = nil
+        let clock = state.trackClocks.removeValue(forKey: source)
         do {
-            emit(try converter.flush(), at: nil, in: &state)
+            emit(try converter.flush(), at: clock?.time(at: state.sentFrames), in: &state)
         } catch {
             Log.audio.error("a resampler's tail could not be flushed: \(error)")
         }

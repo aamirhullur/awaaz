@@ -1,4 +1,7 @@
+import AwaazTestSupport
 import CoreAudio
+import Dispatch
+import Synchronization
 import Testing
 
 @testable import AwaazAudio
@@ -86,6 +89,33 @@ import Testing
         }
         #expect(inputs.filter(\.isDefault).count <= 1)
         #expect(Set(inputs.map(\.uid)).count == inputs.count)
+    }
+
+    @Test func theInitialSnapshotRunsOnTheListenerQueue() async throws {
+        let queue = DispatchQueue(label: "test.audio.devices")
+        let reads = Mutex(0)
+        let inputs = devices
+        queue.suspend()
+        let stream = AudioDevices.changes(
+            on: queue,
+            read: {
+                reads.withLock { $0 += 1 }
+                return inputs
+            },
+            observe: { _, _ in {} })
+
+        #expect(reads.withLock { $0 } == 0)
+        queue.resume()
+
+        let first = Mutex<[AudioDevice]?>(nil)
+        let watching = Task {
+            var iterator = stream.makeAsyncIterator()
+            let snapshot = await iterator.next()
+            first.withLock { $0 = snapshot }
+        }
+        defer { watching.cancel() }
+        try #require(await eventually { first.withLock { $0 != nil } })
+        #expect(first.withLock { $0 } == inputs)
     }
 
     @Test(

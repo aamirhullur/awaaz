@@ -124,7 +124,7 @@ A take's samples at `SpeechAudio.sampleRate`, mono Float32, converted from whate
 
 Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices)
 
-Typed as a block so the same object is handed to add and remove.
+Typed as a block so the same object is handed to add and remove. The initial device snapshot runs on the listener queue, so it cannot overwrite a newer report after a device change.
 
 ### D21. HAL string comes back retained
 
@@ -292,7 +292,7 @@ Hands every queued buffer to the stream, in order, with `state` released.
 
 Where: `Sources/AwaazAudio/CaptureStream.swift` (CaptureStream)
 
-The source restarted on another format: its old resampler's tail goes first.
+The source restarted on another format: its old resampler's tail goes first. On a meeting track, the output clock uses its latest input's host time and the difference between input and output frames received and sent. The converter can hold back audio for several input buffers, so using the newest input buffer's start for that output could place dictation after the end of its skip. A format change or a host-time discontinuity larger than one sample at the lower of the two rates drains the old tail on that clock and starts a new converter on the new input. An input with no host time drains the known tail and is dropped. A meeting track's final drain also uses its own clock. Dictation keeps its original timestamps.
 
 ### D49. Capture buffers are 20 ms, not 100 ms
 
@@ -316,7 +316,7 @@ An assembler for buffers in `format`, which must be Float32 and deinterleaved.
 
 Where: `Sources/AwaazAudio/ChunkAssembler.swift` (append)
 
-Adds one cycle of `frames` frames of `channels` interleaved samples, which began at `sampleTime` on the device's clock and at `hostTime` when known; returns the buffers it completed, oldest first.
+Adds one cycle of `frames` frames of `channels` interleaved samples, which began at `sampleTime` on the device's clock and at `hostTime` when known; returns the buffers it completed, oldest first. Meeting inputs end a partial chunk when the host stamp appears, disappears, or differs from the chunk's expected end by more than one input sample. This preserves the clock boundary even if the device sample clock remains continuous, so D48 can discard unstamped audio and the cutter can apply a dictation skip to the valid audio.
 
 ### D53. Capture reads the HAL directly, no AVAudioEngine
 
@@ -1097,3 +1097,141 @@ its helper processes are matched through the app bundle they run from.
 Where: `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.bridgedMs)
 
 while the headset switched to its call profile.
+
+### D183. A call is two tracks behind one protocol
+
+Where: `Sources/AwaazAudio/TrackCapturing.swift` (TrackCapturing)
+
+A call is recorded as two tracks, the call app's audio and the person's microphone, each a stream of `CaptureStream.format` buffers stamped on the host clock (D48), so the two line up without a shared device and either can be faked in tests. Meeting audio lives only in these streams and the pieces cut from them: nothing writes it to disk.
+
+### D184. A new source is spliced in on the host clock
+
+Where: `Sources/AwaazAudio/SourceSwitch.swift` (SourceSwitch)
+
+A track moves to a new source (a rebuilt tap, a new microphone) by starting the new one beside the old and holding its buffers until the old one has delivered as far as the new one's first buffer. Only then is the old one stopped, so its last buffers come out, and the held buffers are forwarded from the old source's last host time on. The stream gets every moment once: no gap while the new source starts and no overlap where both ran. Stopping the old one as soon as the new one had started left a 17 ms step in the live tap run (2026-12-02), since a source's first buffer comes a cycle or more after it starts; with the wait, the widest step in the next run was 0.4 ms, at the stream's start rather than the rebuild. A source that will not open leaves the old one running, and an old one that goes away while the next one starts hands over at once.
+
+### D185. A source that ended is stopped before it opens again
+
+Where: `Sources/AwaazAudio/SourceSwitch.swift` (SourceSwitch.change(to:reopening:))
+
+When a source ends by itself (its device went away or changed rate, D56 and D57), it is stopped before the same target opens again, as D96 does for a take: a headset entering its call profile is read by a new input at the new rate, and two inputs on one device are never open at once. A reopen that fails leaves the track idle until the next device or process change names a target.
+
+### D186. The call app is read through a mono private tap
+
+Where: `Sources/AwaazAudio/ProcessTap.swift` (ProcessTap)
+
+A `CATapDescription` mono mixdown of the app's process objects, private to Awaaz, inside a private aggregate device that starts the tap itself, read by the same `DeviceInput` IOProc and `CaptureStream` conversion as a microphone. A probe (2026-12-02) read the tap at 48 kHz mono Float32 with no added latency, and `DeviceInput` took it unchanged. Mono, since pieces are heard as one voice and stereo would only double the work.
+
+### D187. The call tap never mutes
+
+Where: `Sources/AwaazAudio/ProcessTap.swift` (ProcessTap.init(processes:))
+
+`muteBehavior` stays `.unmuted`. A `.muted` or `.mutedWhenTapped` tap registers as a muter of every process it covers, so the person would stop hearing the call for the whole recording (the tap spike, 2026-12-02, read the HAL's muter list in coreaudiod's log).
+
+### D188. Every process of the call app is tapped, beside the muter
+
+Where: `Sources/AwaazAudio/CallTap.swift` (CallTap)
+
+The tap takes every process that `AudioProcess.belongs(to:)` the app, so a browser's helpers and WebKit's GPU process are heard with it, and never Awaaz's own process. It needs nothing from `OtherAudioMuter`: a tap built this way read its app at -33.0 dBFS before, during and after the muting tap in all 10 runs of the tap spike (2026-12-02), in either order and with the muter in another process, because every tap receives a process's samples from before the mute.
+
+### D189. A track's stream holds 30 s
+
+Where: `Sources/AwaazAudio/TrackCapture.swift` (TrackCapture.capacity)
+
+A track's stream keeps the newest 30 s of buffers its reader has not taken, so a reader that falls behind loses the oldest audio, never the newest, and memory stays bounded however long the call runs. Both tracks reserve capture through startup and teardown, so a second start cannot race the previous stop. The first report from a track's source watcher selects its starting source. The same iterator handles every update, so an older queued report cannot undo a newer startup choice. A call with no matching process waits for a change, and a microphone with no initial input fails to start. Stopping or cancelling a start interrupts the wait for the first report and closes the capture. Releasing the track also stops the source on the switch queue and finishes the stream.
+
+### D190. The tap is rebuilt when the app's processes change
+
+Where: `Sources/AwaazAudio/CallTap.swift` (CallTap.processLists())
+
+The HAL's process list is watched with a property listener, never polled, and the tap is rebuilt when the app's set of process objects changes, as when a browser starts a helper for a call already under way. Changing a live tap's process list is refused (`!hog`, 560492391) whether the tap is idle, public, private or its aggregate is stopped, and `processRestoreEnabled` only brings back processes the tap already held, by bundle id, so it cannot add a helper that first plays mid-call. A rebuild of tap, aggregate and IOProc took 29 to 32 ms (2026-12-02), and D184 splices it without a gap.
+
+### D191. The You track is a second microphone reader
+
+Where: `Sources/AwaazAudio/TrackMicrophone.swift` (TrackMicrophone), `Resources/Info.plist` (NSMicrophoneUsageDescription)
+
+The person's side of the call is read by its own `DeviceInput`, beside dictation's `MicrophoneCapture` and never through it, so a take's start, stop and bridge never touch the call recording and the call never changes how dictation behaves. It checks the grant without prompting. The system microphone permission prompt describes both dictation and meeting recording.
+
+### D192. The You track follows dictation's microphone choice
+
+Where: `Sources/AwaazAudio/TrackMicrophone.swift` (TrackMicrophone.start())
+
+The track opens the microphone dictation would pick, `AudioDevices.pick(priority:from:lidClosed:)`, and moves when a device change picks another, so a Bluetooth headset gives way to the Mac's microphone while the lid is open as D160 has it for takes. It has no bridge (D139): the headset's slow start costs the first moments of a whole call, not the first word of a take. The lid closing sends no device event, so the track moves on the next device change.
+
+### D193. Pieces are cut at the speaker's pauses
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter)
+
+Each track is cut into pieces that can be heard while the call goes on: a piece ends at a pause once it holds a second of speech, and never runs past 10 s. Voice is judged per bucket against the track's own noise floor (`NoiseFloor`, D110), so a noisy room and a quiet one cut alike. Stretches with no voice never become pieces.
+
+### D194. A piece's level is its voice's level
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.Piece.level)
+
+A piece carries its loudest sample and the RMS of its voiced buckets only, so its pads and the pauses inside it do not lower it, and pieces from the two tracks can be compared by how loud the voice was.
+
+### D195. Pause, speech, cap and pad lengths
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.bucket)
+
+Buckets of 20 ms, one `CaptureStream` buffer each, so `NoiseFloor`'s constants mean what they mean for the release tail (D114: measured after a fifth of a second). A pause is 0.6 s, longer than the gaps between words and the stops inside a sentence; a piece needs 1 s of voiced buckets before a pause ends it, so a lone "yes" waits for what follows; 10 s is the longest piece; 0.2 s of silence is kept at each end so a soft first or last sound is not clipped. A stop, a gap or a skip can close the piece inside a bucket. The samples already accepted in that partial bucket are measured and kept under the same voice and pad rules.
+
+### D196. A gap in the track ends the piece
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.gap)
+
+A buffer that starts more than 0.1 s after the last one ended (a device that went away, a reopen) closes the open piece there. Shorter gaps can stay inside a piece, and the cutter keeps the host time of each buffered stretch so a late skip can still cut at the right sample.
+
+### D197. Dictation is cut out by host time, not by a flag
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.skip(from:))
+
+What the person dictates mid-call is not part of the call. The cutter drops every sample from the key going down up to the take's end by host time, since buffers can reach the cutter after the key. A skip closes the piece even when the skipped span falls entirely inside a gap. Each sample's host time must be later than the last consumed sample's time, so a later buffer with an overlapping timestamp cannot replay a completed skip. A skip that reaches back drops what is still open from its start. The caller must deliver it before accepting any emitted piece that contains the dictated audio.
+
+### D198. The 10 s cut falls on the longest pause
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.cutAtLongestPause(after:))
+
+When a piece reaches 10 s with no pause long enough, it is cut at its longest quiet stretch after the first voice, the later one on a tie, keeping a pad on each side when the stretch is long enough; with no quiet at all it is cut at 10 s and the next piece starts at the same sample, so nothing is lost.
+
+### D199. A piece under the speech floor is dropped
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.emit(through:))
+
+A piece whose loudest 100 ms is under `AudioLevel.speechFloor` is dropped: in a very quiet room the voice threshold sits low enough that a murmur or a distant sound counts as voice, and a piece of it would only be heard as noise.
+
+### D200. Microphone use is read from the HAL's process events
+
+Where: `Sources/AwaazAudio/InputUse.swift` (InputUse)
+
+Which apps are using a microphone comes from each process's `kAudioProcessPropertyIsRunningInput`, reported as bundle ids with helpers folded into their app and WebKit as Safari, as `AudioProcess.belongs(to:)` matches them, and without Awaaz's own process, which dictates and records.
+
+### D201. Input use is watched with listeners, never a timer
+
+Where: `Sources/AwaazAudio/InputUse.swift` (InputWatch)
+
+A listener on the process list and one on each process's input flag, all on one serial queue, so nothing runs between calls. Each report is the whole set, sent only when it changes, and the first is sent at once.
+
+### D202. The list is read again after new listeners
+
+Where: `Sources/AwaazAudio/InputUse.swift` (InputWatch.look())
+
+A process can start its input between the list being read and its listener being added, and that change would never be reported, so the list is read once more whenever listeners were added.
+
+### D203. Live tap tests play tones at -90 dBFS
+
+Where: `Tests/AwaazAudioTests/CallTapTests.swift` (Players.tone(_:seconds:in:))
+
+The live tap test plays its tones through afplay at a -90 dBFS peak, far under what the speakers make audible, because the person is at the Mac while it runs; the tap reads them at their file's level, so they prove the capture without a sound.
+
+### D204. An unstamped buffer follows the one before it
+
+Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.add(_:))
+
+A buffer can arrive with only a sample time. The cutter places such a buffer right after the last one it heard, so those frames land in the open piece, or in an open skip when the call ends during a take. It drops unstamped buffers before the first stamped buffer, since those samples cannot be placed safely relative to a skip. The live tap run (2026-12-02) ended with an unstamped resampler tail. Meeting capture now stamps the tail on its input's host clock (D48).
+
+### D205. The next source is held for at most half a second
+
+Where: `Sources/AwaazAudio/SourceSwitch.swift` (SourceSwitch.longestHold)
+
+An old source that stops delivering without ending, such as a stalled device, would never reach the new one's first buffer, and the new one's buffers would pile up. Once the new one holds half a second, the old one is stopped anyway: the stream loses what the old one never delivered, and memory stays bounded. While the old source stops, only the newest half second, rounded up to a whole buffer, is kept. Stopping the track or losing its targets drains both sources in host-time order. An incoming source with no valid host time cannot take over. If an incoming source ends before the splice, its final half second is held separately from the replacement and spliced after the still-live source drains.

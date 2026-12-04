@@ -72,7 +72,9 @@ let package = Package(
         .target(name: "AwaazRemote", dependencies: ["AwaazCore"], swiftSettings: library),
         .executableTarget(
             name: "AwaazCommand", dependencies: ["AwaazRemote"], swiftSettings: library),
-        .target(name: "AwaazTestSupport", path: "Tests/AwaazTestSupport", swiftSettings: library),
+        .target(
+            name: "AwaazTestSupport", dependencies: ["AwaazAudio"], path: "Tests/AwaazTestSupport",
+            swiftSettings: library),
         .testTarget(
             name: "AwaazTests", dependencies: ["Awaaz", "AwaazTestSupport"], swiftSettings: app),
         // ADR 0013 D9

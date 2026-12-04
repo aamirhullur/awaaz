@@ -6,7 +6,7 @@
 |---|---|
 | `Awaaz` | the app: menu bar, the window and its pages, the preview pill, the take pipeline (`TakeCoordinator`) |
 | `AwaazCore` | the take state machine, settings, app profiles, landing rules |
-| `AwaazAudio` | microphone capture, devices, format conversion, levels, muting other audio |
+| `AwaazAudio` | microphone capture, devices, format conversion, levels, muting other audio, call tracks (the call app's tap and the person's microphone), pause cutting, which apps use a microphone |
 | `AwaazSpeech` | the `SpeechRecognizing` protocol and Apple's recognizer |
 | `AwaazParakeet` | Parakeet Unified on CoreML, the English engine |
 | `AwaazHotkey` | the global hotkey and its event tap |

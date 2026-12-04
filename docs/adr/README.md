@@ -8,7 +8,7 @@ When you change code that has a pointer, read the decision first. If the change 
 |---|---|---|
 | [0001](0001-take-pipeline.md) | Take pipeline | 69 |
 | [0002](0002-recognition.md) | Recognition | 182 |
-| [0003](0003-audio.md) | Audio capture | 182 |
+| [0003](0003-audio.md) | Audio capture | 205 |
 | [0004](0004-hotkey.md) | Hotkey | 85 |
 | [0005](0005-landing.md) | Landing | 253 |
 | [0006](0006-context.md) | Context and app profiles | 44 |
