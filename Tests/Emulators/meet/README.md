@@ -51,7 +51,7 @@ Times are milliseconds as numbers, or strings such as `"250ms"`, `"1.5s"`, `"1m3
 
 ## The clock and the HTTP controls
 
-With `--clock real` the timeline plays from the moment the emulator starts, and if the process stalls past several changes, each is still sent to the page once, in order, with its own time. With `--clock manual` (the default from node) time stays where it is until something moves it, so a test can step through a call in milliseconds and get the same page every run. Jumping backwards replays the call to that moment.
+With `--clock real` the timeline plays from the moment the emulator starts, and if the process stalls past several changes, each is still sent to the page once, in order, with its own time, also when a pause, a play or a click on the page comes before the late timer. A change any distance ahead, weeks included, waits on timers of at most Node's longest delay (about 24.8 days). With `--clock manual` (the default from node) time stays where it is until something moves it, so a test can step through a call in milliseconds and get the same page every run. Jumping backwards replays the call to that moment.
 
 | Request | Does |
 |---|---|
