@@ -1,0 +1,278 @@
+import AwaazSpeech
+import AwaazTestSupport
+import Foundation
+import Synchronization
+import Testing
+
+@testable import AwaazParakeet
+
+private actor ScriptedWhole: WholeTakeHearing {
+    let gate = Gate()
+    private let tokens: [TokenTiming]
+    private let holdsFirst: Bool
+    private let failure: RecognitionError?
+    private(set) var heard: [Int] = []
+
+    init(
+        _ tokens: [TokenTiming] = [], holdsFirst: Bool = false, failure: RecognitionError? = nil
+    ) {
+        self.tokens = tokens
+        self.holdsFirst = holdsFirst
+        self.failure = failure
+    }
+
+    func transcribeWithTimings(
+        _ samples: [Float]
+    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        heard.append(samples.count)
+        if holdsFirst { await gate.enter() }
+        if let failure { throw failure }
+        return WholeUnifiedEngine.TranscriptionWithTimings(
+            text: tokens.map(\.token).joined(), tokenTimings: tokens)
+    }
+}
+
+private final class WholeLoads: Sendable {
+    private let count = Mutex(0)
+    var value: Int { count.withLock { $0 } }
+    func add() { count.withLock { $0 += 1 } }
+}
+
+@Suite struct UnifiedRecognizerPieceTests {
+    private static let english = Locale(identifier: "en_US")
+
+    private func token(
+        _ text: String, _ start: Double, _ end: Double, confidence: Float = 1
+    ) -> TokenTiming {
+        TokenTiming(
+            token: text, tokenId: 0, startTime: start, endTime: end, confidence: confidence)
+    }
+
+    private func piece(seconds: Double) -> [Float] {
+        [Float](repeating: 0.1, count: Int(seconds * SpeechAudio.sampleRate))
+    }
+
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-piece-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: url.appending(
+                path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
+            withIntermediateDirectories: true)
+        return url
+    }
+
+    private func recognizer(
+        in folder: URL, loadWhole: @escaping UnifiedRecognizer.WholeLoad
+    ) -> UnifiedRecognizer {
+        UnifiedRecognizer(
+            modelsDirectory: folder,
+            loadLive: { @concurrent _, latency in LiveUnifiedEngine(config: latency.config) },
+            loadWhole: loadWhole)
+    }
+
+    private func loaded(_ whole: ScriptedWhole, in folder: URL) async -> UnifiedRecognizer {
+        let recognizer = recognizer(in: folder, loadWhole: { @concurrent _ in whole })
+        await recognizer.warmUp()
+        return recognizer
+    }
+
+    private func finishWhileBlocked(
+        unblock: () async -> Void, operation: @escaping @Sendable () async throws -> Void
+    ) async throws -> Result<Void, any Error> {
+        let finished = Mutex(false)
+        let task = Task {
+            defer { finished.withLock { $0 = true } }
+            try await operation()
+        }
+        let completed = await eventually { finished.withLock { $0 } }
+        if !completed {
+            task.cancel()
+            await unblock()
+        }
+        try #require(completed, "operation finished before unblocking")
+        return await task.result
+    }
+
+    @Test func aPieceIsHeardAsWordsWithTheirTimesAndLeastSureToken() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([
+            token(" Nat", 0.32, 0.4, confidence: 0.9), token("an", 0.4, 0.48, confidence: 0.6),
+            token(" said", 0.8, 0.88, confidence: 0.95), token(" hi", 1.2, 1.28),
+            token(".", 1.28, 1.36, confidence: 0.97),
+        ])
+        let recognizer = await loaded(whole, in: folder)
+
+        let heard = try await recognizer.hear(piece: piece(seconds: 2))
+
+        #expect(
+            heard.words == [
+                HeardPiece.Word(text: "Natan", start: 0.32, end: 0.48, confidence: 0.6),
+                HeardPiece.Word(text: "said", start: 0.8, end: 0.88, confidence: 0.95),
+                HeardPiece.Word(text: "hi.", start: 1.2, end: 1.36, confidence: 0.97),
+            ])
+        #expect(heard.text == "Natan said hi.")
+        #expect(await whole.heard == [32_000 + 4_800], "0.3 s of padding")
+    }
+
+    @Test func aWordHeardInThePaddingEndsWithThePiece() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" so", 0.4, 0.48), token(" late", 1.12, 1.2)])
+        let recognizer = await loaded(whole, in: folder)
+
+        let heard = try await recognizer.hear(piece: piece(seconds: 1))
+
+        #expect(heard.words.map(\.start) == [0.4, 1])
+        #expect(heard.words.map(\.end) == [0.48, 1])
+    }
+
+    @Test func aPieceWhileATakeRunsIsRefusedAtOnce() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)])
+        let recognizer = await loaded(whole, in: folder)
+
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        let samples = piece(seconds: 1)
+        let refused = try await finishWhileBlocked(unblock: { await recognizer.cancel() }) {
+            _ = try await recognizer.hear(piece: samples)
+        }
+        #expect(throws: RecognitionError.alreadyRunning) { try refused.get() }
+        #expect(await whole.heard.isEmpty)
+
+        await recognizer.cancel()
+        #expect(try await recognizer.hear(piece: samples).text == "hi")
+    }
+
+    @Test func aPieceBeforeTheWholeTakeEngineLoadsIsRefusedAndLoadsNothing() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let loads = WholeLoads()
+        let held = Gate()
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)])
+        let recognizer = recognizer(
+            in: folder,
+            loadWhole: { @concurrent _ in
+                loads.add()
+                await held.enter()
+                return whole
+            })
+
+        let samples = piece(seconds: 1)
+        let unloaded = try await finishWhileBlocked(unblock: { await held.release() }) {
+            _ = try await recognizer.hear(piece: samples)
+        }
+        #expect(throws: RecognitionError.modelsPreparing) { try unloaded.get() }
+        #expect(loads.value == 0)
+
+        await recognizer.setWholeTake(true)
+        let entered = await eventually { await held.windows > 0 }
+        guard entered else {
+            await held.release()
+            try #require(entered, "whole-take load entered the gate")
+            return
+        }
+        let loading = try await finishWhileBlocked(unblock: { await held.release() }) {
+            _ = try await recognizer.hear(piece: samples)
+        }
+        #expect(throws: RecognitionError.modelsPreparing) { try loading.get() }
+        #expect(loads.value == 1)
+        #expect(await whole.heard.isEmpty)
+        await held.release()
+        await recognizer.warmUp()
+    }
+
+    @Test func aCancelledPieceThrowsAndTheNextPieceIsHeard() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = await loaded(whole, in: folder)
+
+        let first = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let entered = await eventually { await whole.gate.windows > 0 }
+        first.cancel()
+        await whole.gate.release()
+        let result = await first.result
+        try #require(entered, "piece entered the engine")
+        #expect(throws: CancellationError.self) { try result.get() }
+
+        #expect(try await recognizer.hear(piece: piece(seconds: 1)).text == "hi")
+        #expect(await whole.heard.count == 2)
+    }
+
+    @Test func aTakeStartsWhileAPieceIsInTheEngine() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = await loaded(whole, in: folder)
+
+        let heard = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let entered = await eventually { await whole.gate.windows > 0 }
+        do {
+            try #require(entered, "piece entered the engine")
+            let start = try await finishWhileBlocked(unblock: { await whole.gate.release() }) {
+                _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+            }
+            try start.get()
+        } catch {
+            heard.cancel()
+            await whole.gate.release()
+            _ = await heard.result
+            throw error
+        }
+        await whole.gate.release()
+
+        let result = await heard.result
+        await recognizer.cancel()
+        #expect(try result.get().text == "hi")
+    }
+
+    @Test func cancellationTakesPrecedenceOverAnEngineFailure() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let failure = RecognitionError.analyzerFailed("inference failed")
+        let whole = ScriptedWhole(holdsFirst: true, failure: failure)
+        let recognizer = await loaded(whole, in: folder)
+
+        let first = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let entered = await eventually { await whole.gate.windows > 0 }
+        first.cancel()
+        await whole.gate.release()
+        let result = await first.result
+        try #require(entered, "piece entered the engine")
+        #expect(throws: CancellationError.self) { try result.get() }
+        await #expect(throws: failure) {
+            try await recognizer.hear(piece: piece(seconds: 1))
+        }
+    }
+
+    @Test func aPieceLongerThanOneRunIsRefusedAndOneRunLongIsHeardUnpadded() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)])
+        let recognizer = await loaded(whole, in: folder)
+        let longest = RollingPass.windowSamples
+
+        let tooLong = RecognitionError.pieceTooLong(
+            seconds: Double(longest + 1) / SpeechAudio.sampleRate)
+        await #expect(throws: tooLong) {
+            try await recognizer.hear(piece: [Float](repeating: 0.1, count: longest + 1))
+        }
+        #expect(await whole.heard.isEmpty)
+
+        _ = try await recognizer.hear(piece: [Float](repeating: 0.1, count: longest))
+        #expect(await whole.heard == [longest])
+    }
+
+    @Test func anEmptyPieceIsHeardAsNothing() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)])
+        let recognizer = await loaded(whole, in: folder)
+
+        #expect(try await recognizer.hear(piece: []) == HeardPiece(words: []))
+        #expect(await whole.heard.isEmpty)
+    }
+}

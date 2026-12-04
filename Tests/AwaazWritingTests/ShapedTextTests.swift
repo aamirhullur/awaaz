@@ -8,33 +8,34 @@ import Testing
     private let matcher = DictionaryMatcher(
         words: ["Aedne", "cmux", "T3 Code", "Claude Code", "CLAUDE.md"],
         replacements: [Replacement(spoken: "post grass", written: "Postgres")])
+    private static let replacements = [
+        Replacement(spoken: "post grass", written: "Postgres"),
+        Replacement(spoken: "um", written: ""),
+        Replacement(spoken: "aedne", written: "Aedne Health"),
+        Replacement(spoken: "karan", written: "Karan"),
+        Replacement(spoken: "dont", written: "don't"),
+    ]
     private let shaper = Shaper(
-        replacements: [
-            Replacement(spoken: "post grass", written: "Postgres"),
-            Replacement(spoken: "um", written: ""),
-            Replacement(spoken: "aedne", written: "Aedne Health"),
-            Replacement(spoken: "karan", written: "Karan"),
-            Replacement(spoken: "dont", written: "don't"),
-        ],
+        replacements: replacements,
         snippets: [Snippet(trigger: "my email", text: "name@example.com")])
 
-    @Test(
-        "the text with provenance is the text the passes give",
-        arguments: [
-            "log into Edne and check",
-            "um so post grass is up, um",
-            "send it to my email please",
-            "first line new line second line new paragraph third",
-            "Hello there. this is wrong scratch that Right.",
-            "scratch that",
-            "ping karan, i dont know what see mux is",
-            "So T3 code and claude code, then the Claude MD file",
-            "caf\u{E9} \u{1F600} um emoji \u{1F1EE}\u{1F1F3} flags new line done",
-            "",
-            "   ",
-            "um",
-            "a um, b",
-        ])
+    private static let transcripts = [
+        "log into Edne and check",
+        "um so post grass is up, um",
+        "send it to my email please",
+        "first line new line second line new paragraph third",
+        "Hello there. this is wrong scratch that Right.",
+        "scratch that",
+        "ping karan, i dont know what see mux is",
+        "So T3 code and claude code, then the Claude MD file",
+        "caf\u{E9} \u{1F600} um emoji \u{1F1EE}\u{1F1F3} flags new line done",
+        "",
+        "   ",
+        "um",
+        "a um, b",
+    ]
+
+    @Test("the text with provenance is the text the passes give", arguments: transcripts)
     func textMatches(transcript: String) {
         for mode in [TakeMode.dictate, .raw] {
             let shaped = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: matcher)
@@ -44,6 +45,18 @@ import Testing
             let plain = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: nil)
             #expect(plain.text == shaper.shape(transcript, mode: mode))
             expectWellFormed(plain)
+        }
+    }
+
+    @Test("a meeting line is the dictionary's words then the replacements", arguments: transcripts)
+    func meetingLineMatches(transcript: String) {
+        let replacing = Shaper(replacements: Self.replacements, snippets: [])
+        for dictionary in [matcher, nil] {
+            let line = shaper.shapedLine(transcript, dictionary: dictionary)
+            #expect(line.text == replacing.expand(dictionary?.correct(transcript) ?? transcript))
+            #expect(line.heard == transcript)
+            #expect(line.spans.allSatisfy { $0.origin != .command })
+            expectWellFormed(line)
         }
     }
 

@@ -494,7 +494,7 @@ Applies every replacement and snippet once, left to right.
 
 ### D82. Triggers see through a possessive
 
-Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.match(at:in:))
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.match(at:in:using:))
 
 The highest priority rule whose trigger starts at `start`, with the index of its last token and whether that token is the trigger's last word with "'s" on it. The engine writes "ML's" as one word, so a replacement for "ML" has to see through the possessive.
 
@@ -719,3 +719,9 @@ One part of what a shaping pass wrote: text copied from its input, or text it wr
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shaper(expandsSnippets:))
 
 The store is encrypted so that other programs run by the same user cannot read it, and a snippet can hold anything the person keeps there, an address or a signature. If shaped text for a remote request expanded snippets, any program could read a snippet back by playing audio that says its trigger. So text for another app gets spoken commands, dictionary words and replacements, and never snippets; it never gets screen words either, since a remote request reads nothing from the app in front. Takes and remote requests build their shaper in this one place, and only a take asks for snippets.
+
+### D124. A meeting line gets the dictionary and replacements, never commands or snippets
+
+Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.shapedLine(_:dictionary:))
+
+A meeting line is a record of what people said on a call, and most of it comes from the call app's audio, from other people. A spoken command would act on it: anyone saying "scratch that" would delete the sentence before it, and "new line" or "new paragraph" would break the line, though nobody on the call was talking to Awaaz. A snippet would let anyone on the call put the person's address or signature into a transcript that is later copied out, the same risk as for another app's request (D123). So a line gets the dictionary's words and the replacements. Replacements follow the person's configured wording and can insert different text when the caller says a trigger. That behavior is kept for meeting lines. The entry drops snippet rules itself, so it holds whatever shaper its caller built. A meeting line is not a `TakeMode`: a take's mode is stored with it (`StoredTakeMode`) and carried through its phases, events and paste, and a meeting line is never a take, so a case there would be one every take's switch must handle and could never meet.
