@@ -1,46 +1,55 @@
 (() => {
   // ADR 0018 D3
   const SCAN_DELAY_MS = 250;
-  const BEFORE_CALL = { childList: true, subtree: true };
+  const AT_THE_DOOR = { childList: true, subtree: true };
   const IN_CALL = {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-self-name"],
+    attributeFilter: ["class", "aria-label", "data-audio-level", "data-is-muted", "data-self-name", "data-tooltip"],
   };
+  const OUTSIDE = { inCall: false };
 
   const call = new Call();
-  const observer = new MutationObserver(schedule);
+  const observer = new MutationObserver(() => readAt(Date.now() + SCAN_DELAY_MS));
   let port = null;
   let stopped = false;
-  let scanTimer = 0;
-  let wakeTimer = 0;
-  let inCall = false;
+  let timer = 0;
+  let due = Infinity;
+  let watching = null;
 
-  function schedule() {
-    if (stopped || scanTimer) return;
-    scanTimer = setTimeout(scan, SCAN_DELAY_MS);
+  function readAt(at) {
+    if (stopped || at >= due) return;
+    clearTimeout(timer);
+    due = at;
+    timer = setTimeout(scan, Math.max(0, at - Date.now()));
   }
 
+  // ADR 0018 D2
   function scan() {
-    scanTimer = 0;
+    timer = 0;
+    due = Infinity;
     if (stopped) return;
-    const read = readCall(document, location.pathname);
+    const code = meetingCode(location.pathname);
+    const read = code !== null && admitted(document) ? readCall(document, code) : OUTSIDE;
     for (const message of call.next(read, Date.now())) {
       send(message);
       if (stopped) return;
     }
-    clearTimeout(wakeTimer);
     const wakeAt = call.wakeAt;
-    wakeTimer = wakeAt === null ? 0 : setTimeout(scan, Math.max(0, wakeAt - Date.now()));
-    watch(read.inCall);
+    if (wakeAt !== null) readAt(wakeAt);
+    watch(code === null ? null : read.inCall ? IN_CALL : AT_THE_DOOR);
   }
 
-  function watch(now) {
-    if (now === inCall) return;
-    inCall = now;
+  function watch(options) {
+    if (options === watching) return;
+    watching = options;
     observer.disconnect();
-    observer.observe(document, inCall ? IN_CALL : BEFORE_CALL);
+    if (options) observer.observe(document, options);
+  }
+
+  function routed() {
+    readAt(Date.now());
   }
 
   // ADR 0018 D5
@@ -60,11 +69,11 @@
   function stop() {
     stopped = true;
     port = null;
-    observer.disconnect();
-    clearTimeout(scanTimer);
-    clearTimeout(wakeTimer);
+    watch(null);
+    clearTimeout(timer);
+    navigation.removeEventListener("currententrychange", routed);
   }
 
-  observer.observe(document, BEFORE_CALL);
+  navigation.addEventListener("currententrychange", routed);
   scan();
 })();
