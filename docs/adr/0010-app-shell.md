@@ -614,7 +614,7 @@ The app never opens a path for a caller. If it did, a program could get a transc
 
 ### D102. Which apps use a microphone is read when a menu opens
 
-Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened(), AppState.callAppsNow()), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (CallApp)
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened(), AppState.callAppsNow()), `Sources/Awaaz/MenuBar/CallApp.swift` (CallApp)
 
 The menu offers to record an app that is using a microphone, so it needs to know which apps are. Nothing runs between calls (ADR 0017 D9), so instead of watching, the app reads the HAL's process list once each time a menu begins tracking, with the time the menu shows a recording's length from, and offers the apps on it that ADR 0017 D24 allows. While a meeting records nothing is read.
 

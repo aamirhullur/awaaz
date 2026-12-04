@@ -1204,7 +1204,7 @@ A piece whose loudest 100 ms is under `AudioLevel.speechFloor` is dropped: in a 
 
 Where: `Sources/AwaazAudio/InputUse.swift` (InputUse)
 
-Which apps are using a microphone comes from each process's `kAudioProcessPropertyIsRunningInput`, reported as bundle ids with helpers folded into their app and WebKit as Safari, as `AudioProcess.belongs(to:)` matches them, and without Awaaz's own process, which dictates and records.
+Which apps are using a microphone comes from each process's `kAudioProcessPropertyIsRunningInput`, reported as bundle ids with helpers folded into the outermost app bundle around their executable and WebKit as Safari, as `AudioProcess.belongs(to:)` matches them, a call daemon as its call app (D208), and without Awaaz's own process, which dictates and records. A process in no app bundle is left out: it is a daemon such as CoreSpeech, never an app a call runs in (ADR 0017 D24).
 
 ### D201. Input use is watched with listeners, never a timer
 
@@ -1244,6 +1244,12 @@ The meeting holds a You line on speakers until every call line that could be its
 
 ### D207. Microphone use can be read once, without a watch
 
-Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.appsNow())
+Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.processesNow())
 
-The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so the same rule as D200 is applied to one read of the process list, and nothing is left listening afterwards.
+The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so it reads the process list once and applies the same rule as D200 to it, with the apps open at that moment (ADR 0017 D24), and nothing is left listening afterwards.
+
+### D208. A call daemon's microphone use counts as its call app's
+
+Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.callDaemons, InputUse.apps(of:ownPID:isRunning:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.avconferencedCountsAsTheCallAppThatIsOpen, InputUseTests.theWatchReportsAvconferencedAsTheOpenCallApp)
+
+FaceTime calls and phone calls relayed from an iPhone hold the microphone in `/usr/libexec/avconferenced` rather than in FaceTime or Phone (from the review of PR #107; no call was placed to see it), a process in no app bundle that D200 would leave out. A small table maps such a daemon, by its executable's path, to the apps it runs calls for: avconferenced counts as FaceTime when FaceTime is open, else as Phone when Phone is open, else as FaceTime, which the menu then names FaceTime. The table sits with the helper fold, so the Record menu and a meeting's watch of its call app (ADR 0017 D10) attribute the daemon the same way; whether an app is open is asked only when a daemon in the table holds an input. Two limits follow. A meeting started as FaceTime counts its app as gone if Phone opens while only avconferenced holds the microphone, and then ends once the call has been quiet for 15 s. The call track still taps the processes that belong to the app (D173), and avconferenced is not one of them.
