@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 
 e2e_scratch() {
-  local root real_root wanted real
+  local root real_root wanted real tracked
   root="$1"
   real_root="$(cd "$root" && pwd -P)" || return 2
   wanted="${AWAAZ_SCRATCH_PATH:-.build-e2e}"
@@ -16,7 +16,11 @@ e2e_scratch() {
     echo "error: AWAAZ_SCRATCH_PATH must not be inside .git: $real" >&2
     return 2
   fi
-  if [ -n "$(git -C "$real_root" ls-files -- "$real" 2>/dev/null | head -1)" ]; then
+  if ! tracked="$(git -C "$real_root" ls-files -- ":(literal)$real" 2>/dev/null)"; then
+    echo "error: git could not say whether AWAAZ_SCRATCH_PATH holds tracked files: $real" >&2
+    return 2
+  fi
+  if [ -n "$tracked" ]; then
     echo "error: AWAAZ_SCRATCH_PATH must not hold tracked files: $real" >&2
     return 2
   fi
