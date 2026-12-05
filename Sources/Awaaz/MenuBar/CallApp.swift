@@ -30,11 +30,18 @@ struct CallApp: Equatable, Hashable {
         "com.apple.VoiceMemos": "Voice Memos",
         "com.apple.QuickTimePlayerX": "QuickTime Player",
         "com.granola.app": "Granola",
+        "notion.id": "Notion",
         "com.otterai.desktop": "Otter",
         "video.fathom.electron": "Fathom",
+        "com.loom.desktop": "Loom",
+        "ai.krisp.krispMac": "Krisp",
         "com.rogueamoeba.audiohijack": "Audio Hijack",
         "com.rogueamoeba.Piezo": "Piezo",
+        "com.electron.wispr-flow": "Wispr Flow",
+        "com.superduper.superwhisper": "Superwhisper",
+        "com.goodsnooze.MacWhisper": "MacWhisper",
     ]
+    private static let neverCallIDs = Set(neverCalls.keys.map { $0.lowercased() })
 
     // ADR 0017 D24
     static func offered(
@@ -44,7 +51,7 @@ struct CallApp: Equatable, Hashable {
             open.contains { $0.bundleID == id }
         }
         return using.compactMap { id -> CallApp? in
-            guard !AppFlavor.isAwaaz(id), neverCalls[id] == nil,
+            guard !AppFlavor.isAwaaz(id), !neverCallIDs.contains(id.lowercased()),
                 let app = open.first(where: { $0.bundleID == id && $0.canHoldACall }),
                 let name = name(app)
             else { return nil }
