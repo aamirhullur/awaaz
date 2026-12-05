@@ -61,17 +61,22 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private let queue = DispatchQueue(label: "awaaz.remote.server")
     private let outboxLimit: Int
     private let state = Mutex(State())
+    private let handing: @Sendable () async -> Void
 
     /// Makes a server for the socket at path that admits only the given user.
     public convenience init(path: String, hearing: Hearing, user: uid_t = geteuid()) {
         self.init(path: path, hearing: hearing, user: user, outboxLimit: LineSocket.outboxLimit)
     }
 
-    init(path: String, hearing: Hearing, user: uid_t, outboxLimit: Int) {
+    init(
+        path: String, hearing: Hearing, user: uid_t, outboxLimit: Int,
+        handing: @escaping @Sendable () async -> Void = {}
+    ) {
         self.path = path
         self.hearing = hearing
         self.user = user
         self.outboxLimit = outboxLimit
+        self.handing = handing
     }
 
     /// Takes the socket's path and listens; throws alreadyRunning when another server holds it.
@@ -213,17 +218,19 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
     }
 
+    // ADR 0015 D16
     private func cancel(_ id: Int, on socket: LineSocket) {
         let running = state.withLock { state -> Running? in
             guard let running = state.peers[id]?.running else { return nil }
-            if running.kind == .read { state.peers[id]?.running = nil }
+            if running.kind == .read, !running.handed { state.peers[id]?.running = nil }
             return running
         }
         guard let running else { return }
         running.task?.cancel()
         guard running.kind == .read else { return }
-        socket.dropFeed()
-        socket.write(Wire.line(.failed(.cancelled)))
+        let ending = Wire.line(.failed(.cancelled))
+        guard !running.handed else { return socket.cancelAnswer(with: ending) }
+        socket.write(ending)
         for line in running.waiting { socket.write(line) }
     }
 
@@ -244,16 +251,19 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 answer = [.failed(.off)]
             }
             let lines = answer.map(Wire.line)
-            state.withLock { state in
-                guard let running = state.peers[id]?.running, running.token == token else {
-                    return
-                }
-                state.peers[id]?.running?.handed = true
-                state.peers[id]?.running?.waiting = []
-                socket.write(feed: lines + running.waiting) { [self] in
-                    self.state.withLock { $0.release(id, token: token) }
-                }
-            }
+            await handing()
+            socket.write(
+                answer: lines,
+                accepted: { [self] in
+                    self.state.withLock { state -> [[UInt8]]? in
+                        guard let running = state.peers[id]?.running, running.token == token
+                        else { return nil }
+                        state.peers[id]?.running?.handed = true
+                        state.peers[id]?.running?.waiting = []
+                        return running.waiting
+                    }
+                },
+                drained: { [self] in self.state.withLock { $0.release(id, token: token) } })
         }
         state.withLock { $0.keep(task, for: id, token: token) }
     }

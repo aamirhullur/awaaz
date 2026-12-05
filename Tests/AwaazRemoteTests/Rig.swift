@@ -22,12 +22,14 @@ final class Rig {
 
     init(
         hearing: FakeHearing = FakeHearing(), user: uid_t = geteuid(),
-        outboxLimit: Int = LineSocket.outboxLimit
+        outboxLimit: Int = LineSocket.outboxLimit,
+        handing: @escaping @Sendable () async -> Void = {}
     ) throws {
         folder = try Self.makeFolder()
         path = folder + "/" + SocketPlace.fileName
         self.hearing = hearing
-        server = RemoteServer(path: path, hearing: hearing, user: user, outboxLimit: outboxLimit)
+        server = RemoteServer(
+            path: path, hearing: hearing, user: user, outboxLimit: outboxLimit, handing: handing)
         calls = hearing.calls.makeAsyncIterator()
         try server.start()
     }
