@@ -14,19 +14,26 @@ public protocol InputUseWatching: Sendable {
 public struct InputUse: InputUseWatching {
     private let ownPID: pid_t
     private let processes: @Sendable () -> [AudioProcess]
+    private let isRunning: @Sendable (String) -> Bool
 
-    public init() {
-        self.init(ownPID: getpid(), processes: OtherAudioMuter.processes)
+    /// Watches this Mac's processes; `isRunning` says whether an app with a bundle id is open.
+    public init(isRunning: @escaping @Sendable (String) -> Bool) {
+        self.init(
+            ownPID: getpid(), processes: { OtherAudioMuter.processes() }, isRunning: isRunning)
     }
 
-    init(ownPID: pid_t, processes: @escaping @Sendable () -> [AudioProcess]) {
+    init(
+        ownPID: pid_t, processes: @escaping @Sendable () -> [AudioProcess],
+        isRunning: @escaping @Sendable (String) -> Bool
+    ) {
         self.ownPID = ownPID
         self.processes = processes
+        self.isRunning = isRunning
     }
 
     public func changes() -> AsyncStream<Set<String>> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let watch = InputWatch(ownPID: ownPID, processes: processes) {
+            let watch = InputWatch(ownPID: ownPID, processes: processes, isRunning: isRunning) {
                 continuation.yield($0)
             }
             continuation.onTermination = { _ in watch.cancel() }
@@ -35,21 +42,23 @@ public struct InputUse: InputUseWatching {
     }
 
     // ADR 0003 D207
-    /// The apps using a microphone now, by bundle id, read once from the HAL, as for a menu that is opening; it starts no watch.
-    public static func appsNow() -> Set<String> {
-        apps(of: OtherAudioMuter.processes(), ownPID: getpid())
+    /// The processes running an input now, read once from the HAL, as for a menu that is opening; it starts no watch.
+    public static func recordingNow() -> [AudioProcess] {
+        OtherAudioMuter.processes(runningInput: true)
     }
 
-    /// The apps among `processes` running an input now, by bundle id: a helper as the app it runs from, WebKit as Safari, without `ownPID`.
-    public static func apps(of processes: [AudioProcess], ownPID: pid_t) -> Set<String> {
+    /// The apps among `processes` running an input now, by bundle id, without `ownPID`: a helper as the app it runs from, WebKit as Safari, a process outside any app as the open app with its bundle id, and any other left out.
+    public static func apps(
+        of processes: [AudioProcess], ownPID: pid_t, isRunning: (String) -> Bool
+    ) -> Set<String> {
         Set(
             processes.compactMap { process in
                 guard process.isRecording, process.pid != ownPID else { return nil }
-                let app =
-                    process.bundleID.hasPrefix(AudioProcess.webKit)
-                    ? AudioProcess.safari
-                    : process.app.isEmpty ? process.bundleID : process.app
-                return app.isEmpty ? nil : app
+                if process.bundleID.hasPrefix(AudioProcess.webKit) { return AudioProcess.safari }
+                if !process.app.isEmpty { return process.app }
+                // ADR 0003 D208
+                guard !process.bundleID.isEmpty, isRunning(process.bundleID) else { return nil }
+                return process.bundleID
             })
     }
 }
@@ -71,14 +80,17 @@ private final class InputWatch: Sendable {
     private let state = Mutex(State())
     private let ownPID: pid_t
     private let processes: @Sendable () -> [AudioProcess]
+    private let isRunning: @Sendable (String) -> Bool
     private let tell: @Sendable (Set<String>) -> Void
 
     init(
         ownPID: pid_t, processes: @escaping @Sendable () -> [AudioProcess],
+        isRunning: @escaping @Sendable (String) -> Bool,
         tell: @escaping @Sendable (Set<String>) -> Void
     ) {
         self.ownPID = ownPID
         self.processes = processes
+        self.isRunning = isRunning
         self.tell = tell
     }
 
@@ -134,7 +146,7 @@ private final class InputWatch: Sendable {
         }
         // ADR 0003 D202
         let found = added.isEmpty ? listed : processes()
-        let apps = InputUse.apps(of: found, ownPID: ownPID)
+        let apps = InputUse.apps(of: found, ownPID: ownPID, isRunning: isRunning)
         let changed = state.withLock { state -> Bool in
             guard state.told != apps else { return false }
             state.told = apps

@@ -26,6 +26,8 @@ nonisolated enum MeetingFixture {
         "Sure, before noon.",
     ]
     static let every: Duration = .seconds(3)
+    static let process = AudioProcess(
+        object: 0, pid: 0, bundleID: bundleID, app: bundleID, isPlaying: false, isRecording: true)
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)

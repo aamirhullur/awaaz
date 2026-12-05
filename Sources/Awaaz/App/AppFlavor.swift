@@ -13,6 +13,11 @@ nonisolated enum AppFlavor: Sendable, Equatable {
 
     static let current = AppFlavor(bundleID: Bundle.main.bundleIdentifier)
 
+    // ADR 0017 D24
+    static func isAwaaz(_ bundleID: String) -> Bool {
+        bundleID == prodBundleID || bundleID.hasPrefix(prodBundleID + ".")
+    }
+
     // ADR 0013 D12
     static let shown: AppFlavor = E2EMode.isE2EBundle ? .prod : current
 
