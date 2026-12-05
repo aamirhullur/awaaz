@@ -2,6 +2,7 @@ import AwaazContext
 import AwaazCore
 import AwaazStore
 import AwaazTestSupport
+import AwaazWriting
 import Foundation
 import Synchronization
 import Testing
@@ -173,6 +174,148 @@ nonisolated final class CallWindow: AccessibilityReading {
             await call.meetings.stop()
             #expect(window.reads == 1)
             #expect(window.readsOnMain == 0)
+        }
+    }
+
+    @Test func aLineHeardWhileTheWindowIsReadWaitsForTheRead() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            twoLines(call)
+            try await call.start()
+            try #require(await eventually { window.waiting == 1 })
+            call.play(through: 10.5)
+            try #require(
+                await eventually {
+                    call.rig.recognizer.piecesHeard == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                })
+            #expect(call.lines.isEmpty, "the line waits for the read")
+            window.release()
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == ["so Velsar shared the deck", "and binkut will ship it"])
+        }
+    }
+
+    @Test func aPausedMeetingDoesNotReadTheCallWindow() async throws {
+        let window = CallWindow("Orlen Pask")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            twoLines(call, second: 0.3)
+            let clock = call.rig.clock
+            let resting = clock.sleeping
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            call.meetings.pause()
+            await clock.advance(by: .seconds(60))
+            try #require(await eventually { call.meetings.minute == 1 })
+            await call.meetings.stop()
+            #expect(window.reads == 1)
+        }
+    }
+
+    @Test func resumeReadsTheCallWindowAgain() async throws {
+        let window = CallWindow("Orlen Pask")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(12.5)
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            #expect(call.lines.first?.text == "so vilsar shared the deck")
+            window.text = Self.tiles
+            call.meetings.pause()
+            call.meetings.resume()
+            call.play(through: 12.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(window.reads == 2)
+            #expect(call.lines.last?.text == "so Velsar shared the deck")
+        }
+    }
+
+    @Test func aCallInABrowserNeverReadsItsWindow() async throws {
+        let window = CallWindow(Self.tiles)
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            try await call.start(app: "com.google.Chrome")
+            await call.meetings.stop()
+            #expect(window.reads == 0)
+        }
+    }
+
+    @Test func noReadForALanguageTheDictionarySkips() async throws {
+        let window = CallWindow(Self.tiles)
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            call.meetings.settings.locale = Locale(identifier: "fr_FR")
+            try await call.start()
+            await call.meetings.stop()
+            #expect(window.reads == 0)
+        }
+    }
+
+    @Test func turningNamesOnScreenOffMidCallStopsUsingTheWindow() async throws {
+        let window = CallWindow(Self.tiles + "\nBenkat Ruhl")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            twoLines(call)
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            #expect(call.lines.first?.text == "so Velsar shared the deck")
+            call.meetings.settings.usesScreenWords = false
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(call.lines.last?.text == "and binkut will ship it")
+        }
+    }
+
+    @Test func aReadForAnEarlierCallDoesNotApplyToTheNextOne() async throws {
+        let window = CallWindow("Orlen Pask")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            twoLines(call, second: 0.3)
+            try await call.start()
+            let earlier = try #require(call.meeting)
+            await call.meetings.stop()
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            #expect(!call.meetings.useWindow(ScreenWords(text: Self.tiles), readFor: earlier))
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == Array(repeating: "so vilsar shared the deck", count: 2))
+        }
+    }
+
+    @Test func aWordAddedToTheDictionaryMidCallCorrectsTheNextLine() async throws {
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
+            call.rig.vocabulary.store = call.rig.store
+            twoLines(call)
+            try await call.start()
+            call.meetings.know(["Velsar Okonji"])
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            call.rig.vocabulary.addWord("Benkat")
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == ["so Velsar shared the deck", "and Benkat will ship it"])
         }
     }
 
