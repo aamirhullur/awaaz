@@ -53,7 +53,8 @@ import Testing
     enum Case: String, CaseIterable, CustomTestStringConvertible {
         case chromeHelperOnAMeetCall, accessorySoftphone, softphoneAudioOutsideItsApp
         case recorderToolWithNoOpenApp, backgroundOnlyApp, coreSpeech, avconferencedForFaceTime
-        case awaazDev, voiceMemos, granolaTakingNotes
+        case awaazDev, voiceMemos, granolaTakingNotes, krispBesideASlackCall
+        case recorderWhoseIdHasOtherCapitals
 
         var testDescription: String { rawValue }
     }
@@ -112,6 +113,19 @@ import Testing
             try mac.open("Granola", id: "com.granola.app")
             try mac.open("Google Chrome", id: "com.google.Chrome")
             mac.onMicrophone("com.granola.app", inside: "Granola", at: "Contents/MacOS/Granola")
+            expected = []
+        case .krispBesideASlackCall:
+            try mac.open("Slack", id: "com.tinyspeck.slackmacgap")
+            try mac.open("Krisp", id: "ai.krisp.krispMac", policy: .accessory)
+            mac.onMicrophone(
+                "com.tinyspeck.slackmacgap.helper", inside: "Slack",
+                at: "Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper")
+            mac.onMicrophone("ai.krisp.krispMac", inside: "Krisp", at: "Contents/MacOS/krisp")
+            expected = ["Record Slack Call"]
+        case .recorderWhoseIdHasOtherCapitals:
+            try mac.open("MacWhisper", id: "com.goodsnooze.macwhisper")
+            mac.onMicrophone(
+                "com.goodsnooze.macwhisper", inside: "MacWhisper", at: "Contents/MacOS/MacWhisper")
             expected = []
         }
         #expect(mac.offered() == expected)

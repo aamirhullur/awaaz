@@ -79,7 +79,7 @@ final class AppState {
     @ObservationIgnored var appsUsingMicrophone: () async -> [CallApp] = {
         await CallApp.offeredNow()
     }
-    @ObservationIgnored private var readingCallApps: Task<Void, Never>?
+    @ObservationIgnored private(set) var readingCallApps: Task<Void, Never>?
     // ADR 0010 D12
     var windowRequest: String?
     // ADR 0007 D2
