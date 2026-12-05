@@ -137,21 +137,25 @@ public struct DictionaryMatcher: Sendable {
                 let end = tokens[words[last]].text.endIndex
                 let range = first...last
                 // ADR 0008 D31
-                guard
-                    !protected.contains(where: {
-                        $0.overlaps(range) && !(range.count > $0.count && range.contains($0))
-                    })
-                else { continue }
+                guard !Self.cuts(range, protected) else { continue }
                 let source = text[start..<end]
                 let ending = run.isPossessive ? source.suffix(2) : ""
-                matches += self.matches(
-                    for: run, source: source.dropLast(ending.count), range: range,
-                    startsSentence: Self.startsSentence(at: start, in: text),
-                    followsName: Self.followsName(first, words: words, tokens: tokens)
-                ).map {
+                let heard = source.dropLast(ending.count)
+                let startsSentence = Self.startsSentence(at: start, in: text)
+                var found =
+                    run.spellsLetters
+                        && Self.standsAlone(range, compared, words: words, tokens: tokens)
+                    ? lettersSaid(run, source: heard, range: range, startsSentence: startsSentence)
+                    : []
+                if run.count <= Self.longestRun {
+                    found += self.matches(
+                        for: run, source: heard, range: range, startsSentence: startsSentence,
+                        followsName: Self.followsName(first, words: words, tokens: tokens))
+                }
+                matches += found.map {
                     Match(
                         term: $0.term, range: $0.range, replacement: $0.replacement + ending,
-                        distance: $0.distance, saysLetters: $0.saysLetters)
+                        distance: $0.distance)
                 }
             }
         }
@@ -159,7 +163,7 @@ public struct DictionaryMatcher: Sendable {
         for last in words.indices where last == glued.count || !glued[last] {
             if last > first {
                 // ADR 0008 D32
-                if !protected.contains(first...last) {
+                if !protected[first].contains(last) {
                     matches += gluedMatches(
                         first...last, compared, words: words, tokens: tokens, in: text)
                     matches += dottedLetters(
@@ -168,7 +172,7 @@ public struct DictionaryMatcher: Sendable {
             }
             first = last + 1
         }
-        return splice(chosen(matches), into: tokens, words: words)
+        return splice(chosen(matches, words: words.count), into: tokens, words: words)
     }
 
     // ADR 0008 D33
@@ -215,17 +219,18 @@ public struct DictionaryMatcher: Sendable {
         _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken],
         in text: String
     ) -> [Match] {
-        guard range.dropLast().allSatisfy({ tokens[words[$0] + 1].text == "." }) else {
-            return []
-        }
+        guard range.dropLast().allSatisfy({ tokens[words[$0] + 1].text == "." }),
+            Self.standsAlone(range, compared, words: words, tokens: tokens)
+        else { return [] }
+        let after = words[range.upperBound] + 1
+        let separator = after < tokens.count ? tokens[after].text : ""
+        let next = tokens.dropFirst(after + 1).first
+        guard !Self.beforeName(separator, next: next) else { return [] }
         var run = Run()
         for index in range { run.append(compared[index]) }
         let start = tokens[words[range.lowerBound]].text.startIndex
         let source = text[start..<tokens[words[range.upperBound]].text.endIndex]
-        let after = words[range.upperBound] + 1
-        let takesDot =
-            after < tokens.count && tokens[after].text.first == "."
-            && !Self.dotEndsSentence(tokens[after].text, next: tokens.dropFirst(after + 1).first)
+        let takesDot = separator.first == "." && !Self.dotEndsSentence(separator, next: next)
         return lettersSaid(
             run, source: source, range: range,
             startsSentence: Self.startsSentence(at: start, in: text)
@@ -238,17 +243,51 @@ public struct DictionaryMatcher: Sendable {
 
     // ADR 0008 D127
     private static func dotEndsSentence(_ separator: Substring, next: TextToken?) -> Bool {
-        let rest = separator.dropFirst()
+        let rest = separator.dropFirst().drop { closers.contains($0) }
         guard rest.allSatisfy(\.isWhitespace) else { return false }
         guard let next else { return true }
         return rest.contains(where: \.isNewline) || next.text.first?.isUppercase == true
+    }
+
+    private static let closers: Set<Character> = [
+        "\"", "'", ")", "]", "}", "\u{201D}", "\u{2019}",
+    ]
+
+    // ADR 0008 D131
+    private static func beforeName(_ separator: Substring, next: TextToken?) -> Bool {
+        let gap = separator.first == "." ? separator.dropFirst() : separator
+        return !gap.isEmpty && gap.allSatisfy { $0 == " " || $0 == "\t" }
+            && next?.text.first?.isUppercase == true
+    }
+
+    // ADR 0008 D130
+    private static func standsAlone(
+        _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken]
+    ) -> Bool {
+        var neighbors: [(word: Word, separator: Substring)] = []
+        if range.lowerBound > 0 {
+            neighbors.append(
+                (compared[range.lowerBound - 1], tokens[words[range.lowerBound] - 1].text))
+        }
+        if range.upperBound + 1 < words.count {
+            neighbors.append(
+                (compared[range.upperBound + 1], tokens[words[range.upperBound] + 1].text))
+        }
+        return neighbors.allSatisfy { word, separator in
+            let isLetter = word.isCapitals && word.letters.count == 1
+            let hasDigit = word.letters.contains(where: \.isNumber)
+            return !(joins(separator) && isLetter)
+                && !(hasDigit && !separator.contains(where: \.isWhitespace))
+        }
     }
 
     // ADR 0008 D125
     private func lettersSaid(
         _ run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
     ) -> [Match] {
-        guard run.spellsLetters, !CommonWords.contains(run.joined) else { return [] }
+        guard run.spellsLetters, !CommonWords.contains(run.joined),
+            !Self.acronyms.contains(run.joined)
+        else { return [] }
         let said = run.joined.compactMap { Self.letterSpellings[$0] }.joined()
         let written = { (term: Term) in
             term.text(replacing: source.prefix(1), startsSentence: startsSentence)
@@ -257,13 +296,11 @@ public struct DictionaryMatcher: Sendable {
         for index in byForm[said] ?? [] where index < dictionaryCount {
             let term = terms[index]
             guard term.wordCount == 1, !term.isCommon else { continue }
-            found.append(
-                Match(
-                    term: index, range: range, replacement: written(term), distance: 0,
-                    saysLetters: true))
+            found.append(Match(term: index, range: range, replacement: written(term), distance: 0))
         }
         guard said.count >= Self.nearMissLetters else { return found }
         for (index, form) in bySound[PhoneticKey.of(said)] ?? [] where terms[index].wordCount == 1 {
+            guard Self.sameDigits(said, form) else { continue }
             let edits = Self.editDistance(said, form)
             let distance = Double(edits) / Double(max(said.count, form.count))
             guard edits > 0, edits <= Self.nearMissEdits, distance <= Self.nearMissDistance,
@@ -272,10 +309,23 @@ public struct DictionaryMatcher: Sendable {
             found.append(
                 Match(
                     term: index, range: range, replacement: written(terms[index]),
-                    distance: distance, saysLetters: true))
+                    distance: distance))
         }
         return found
     }
+
+    // ADR 0008 D129
+    private static let acronyms: Set<String> = [
+        "acv", "adr", "agi", "arpu", "asr", "bdr", "cac", "cagr", "ccpa", "cdn", "cicd", "ciso",
+        "cli", "clv", "cmo", "cogs", "cpm", "cpo", "crud", "csat", "csv", "cta", "cto", "dau",
+        "eda", "eks", "elt", "eod", "eow", "etl", "evp", "gcp", "gdpr", "gmv", "gpt", "grpc",
+        "gtm", "hipaa", "iam", "icp", "json", "jwt", "kpi", "kyc", "ldap", "llm", "loi", "lsp",
+        "ltv", "mcp", "mrr", "msa", "mttr", "nlp", "npm", "npx", "nrr", "ocr", "oidc", "okr",
+        "orm", "otp", "pii", "plg", "pnpm", "prd", "pto", "pwa", "qbr", "qoq", "rds", "rfc",
+        "rfp", "rfq", "roas", "rpc", "saml", "sdk", "sdr", "sla", "sli", "slo", "sre", "ssl",
+        "sso", "svg", "svp", "tba", "tbd", "tcv", "tls", "tts", "udp", "uuid", "vpc", "wau",
+        "yaml", "yoy",
+    ]
 
     // ADR 0008 D126
     private static let letterSpellings: [Character: String] = [
@@ -293,17 +343,26 @@ public struct DictionaryMatcher: Sendable {
     }
 
     // ADR 0008 D35
-    private func writtenRuns(_ words: [Int], in tokens: [TextToken]) -> [ClosedRange<Int>] {
-        var protected: [ClosedRange<Int>] = []
+    private func writtenRuns(_ words: [Int], in tokens: [TextToken]) -> [[Int]] {
+        var lasts = [[Int]](repeating: [], count: words.count)
         for first in words.indices {
             var source = ""
             for last in first..<min(first + Self.longestRun, words.count) {
                 if last > first { source += tokens[words[last] - 1].text }
                 source += tokens[words[last]].text
-                if written.contains(source) { protected.append(first...last) }
+                if written.contains(source) { lasts[first].append(last) }
             }
         }
-        return protected
+        return lasts
+    }
+
+    private static func cuts(_ range: ClosedRange<Int>, _ protected: [[Int]]) -> Bool {
+        (max(0, range.lowerBound - longestRun + 1)...range.upperBound).contains { first in
+            protected[first].contains { last in
+                let run = first...last
+                return run.overlaps(range) && !(range.count > run.count && range.contains(run))
+            }
+        }
     }
 
     private func matches(
@@ -311,9 +370,7 @@ public struct DictionaryMatcher: Sendable {
         followsName: Bool
     ) -> [Match] {
         guard !run.isAllNumbers else { return [] }
-        var found = lettersSaid(
-            run, source: source, range: range, startsSentence: startsSentence)
-        guard run.count <= Self.longestRun else { return found }
+        var found: [Match] = []
         // ADR 0008 D36
         var spelled = byForm[run.joined] ?? []
         if run.spoken != run.joined {
@@ -341,10 +398,9 @@ public struct DictionaryMatcher: Sendable {
         }
         for (index, form) in bySound[PhoneticKey.of(run.joined)] ?? [] {
             let term = terms[index]
-            // ADR 0008 D40
-            guard run.count <= term.wordCount + 1,
-                run.joined.filter(\.isNumber) == form.filter(\.isNumber)
-            else { continue }
+            guard run.count <= term.wordCount + 1, Self.sameDigits(run.joined, form) else {
+                continue
+            }
             let edits = Self.editDistance(run.joined, form)
             let distance = Double(edits) / Double(max(run.joined.count, form.count))
             guard edits > 0, edits <= Self.nearMissEdits, distance <= Self.nearMissDistance
@@ -362,7 +418,7 @@ public struct DictionaryMatcher: Sendable {
         let folded = PhoneticKey.accentFolded(PhoneticKey.of(run.joined))
         for (index, form) in byFoldedSound[folded] ?? [] {
             let term = terms[index]
-            guard run.joined.filter(\.isNumber) == form.filter(\.isNumber) else { continue }
+            guard Self.sameDigits(run.joined, form) else { continue }
             let edits = Self.editDistance(run.joined, form)
             let distance = Double(edits) / Double(max(run.joined.count, form.count))
             guard edits > 0, edits <= Self.accentMissEdits, distance <= Self.accentMissDistance
@@ -374,6 +430,11 @@ public struct DictionaryMatcher: Sendable {
                     distance: distance))
         }
         return found
+    }
+
+    // ADR 0008 D40
+    private static func sameDigits(_ heard: String, _ form: String) -> Bool {
+        heard.filter(\.isNumber) == form.filter(\.isNumber)
     }
 
     // ADR 0008 D41
@@ -482,11 +543,18 @@ public struct DictionaryMatcher: Sendable {
     }
 
     // ADR 0008 D49
-    private func chosen(_ matches: [Match]) -> [Match] {
+    private func chosen(_ matches: [Match], words: Int) -> [Match] {
+        var ends: [Spot: [Int]] = [:]
+        for match in matches {
+            ends[Spot(term: match.term, first: match.range.lowerBound), default: []]
+                .append(match.range.upperBound)
+        }
         let tightest = matches.filter { match in
-            !matches.contains {
-                $0.term == match.term && $0.range.count < match.range.count
-                    && match.range.contains($0.range) && !(match.saysLetters && $0.saysLetters)
+            !match.range.contains { first in
+                (ends[Spot(term: match.term, first: first)] ?? []).contains { last in
+                    last <= match.range.upperBound
+                        && (first > match.range.lowerBound || last < match.range.upperBound)
+                }
             }
         }
         let ranked = tightest.sorted { lhs, rhs in
@@ -494,11 +562,18 @@ public struct DictionaryMatcher: Sendable {
             if lhs.range.count != rhs.range.count { return lhs.range.count > rhs.range.count }
             return lhs.range.lowerBound < rhs.range.lowerBound
         }
+        var taken = [Bool](repeating: false, count: words)
         var chosen: [Match] = []
-        for match in ranked where !chosen.contains(where: { $0.range.overlaps(match.range) }) {
+        for match in ranked where !match.range.contains(where: { taken[$0] }) {
+            for word in match.range { taken[word] = true }
             chosen.append(match)
         }
         return chosen.sorted { $0.range.lowerBound < $1.range.lowerBound }
+    }
+
+    private struct Spot: Hashable {
+        let term: Int
+        let first: Int
     }
 
     private func splice(
@@ -649,7 +724,6 @@ public struct DictionaryMatcher: Sendable {
         let range: ClosedRange<Int>
         let replacement: String
         let distance: Double
-        var saysLetters = false
         var takesDot = false
     }
 

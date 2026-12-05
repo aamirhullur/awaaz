@@ -158,7 +158,6 @@ import Testing
             ("MDA's notes", "Emdia's notes"),
             ("ask M D A first", "ask Emdia first"),
             ("ask M-D-A first", "ask Emdia first"),
-            ("the MDA I met", "the Emdia I met"),
             ("send it to G M D A", "send it to Giardia"),
             ("a talk on NDN", "a talk on Endian"),
             ("LNMDA", "Elenemdia"),
@@ -175,15 +174,53 @@ import Testing
         arguments: [
             ("I met M.D.A. yesterday", "I met Emdia yesterday"),
             ("I met M.D.A.", "I met Emdia."),
-            ("I met M.D.A. Then lunch", "I met Emdia. Then lunch"),
             ("Was it M.D.A.? Yes", "Was it Emdia? Yes"),
             ("M.D.A., can you", "Emdia, can you"),
             ("ping M.D.A\nthanks", "ping Emdia\nthanks"),
             ("ping M.D.A.\nthanks", "ping Emdia.\nthanks"),
             ("\"M.D.A.\" said hi", "\"Emdia\" said hi"),
+            ("She said, \"I met M.D.A.\"", "She said, \"I met Emdia.\""),
+            ("(I met M.D.A.) Then lunch", "(I met Emdia.) Then lunch"),
         ])
     func dottedLetters(text: String, expected: String) {
         #expect(DictionaryMatcher(words: ["Emdia"]).correct(text) == expected)
+    }
+
+    @Test(
+        "dotted initials right before a capitalized word are a person's and stay",
+        arguments: [
+            "J.R.R. Tolkien wrote it.", "Ask M.D.A. Smith first.", "by M.D.A Smith",
+            "I met M.D.A. Then lunch",
+        ])
+    func initialsStay(text: String) {
+        #expect(DictionaryMatcher(words: ["Jarar", "Emdia"]).correct(text) == text)
+    }
+
+    @Test(
+        "letters match only as a whole run, never beside more single letters or joined to a digit",
+        arguments: [
+            "Set the value to MDA-2.", "Set it to 2-MDA.", "X Y Z M D A", "M D A B",
+            "the MDA I met", String(repeating: "M D A ", count: 3200),
+        ])
+    func wholeRunsOnly(text: String) {
+        #expect(DictionaryMatcher(words: ["Emdia"]).correct(text) == text)
+    }
+
+    @Test(
+        "a well-known acronym stays, though a dictionary word sounds like its letters",
+        arguments: [
+            ("Our KPI rose again.", "Kapai"), ("Ask the AGI question.", "agio"),
+            ("Ping the CTO today.", "sitio"), ("Start with EDA first.", "Edda"),
+            ("Dates are TBA for now.", "tibia"), ("The SLA is tight.", "osela"),
+            ("Page the SRE now.", "esere"), ("DAU went up.", "Diau"),
+        ])
+    func knownAcronymsStay(text: String, word: String) {
+        #expect(DictionaryMatcher(words: [word]).correct(text) == text)
+    }
+
+    @Test("letters never reach a dictionary word with a digit nobody said")
+    func lettersAddNoDigit() {
+        #expect(DictionaryMatcher(words: ["Emdia2"]).correct("Ask MDA first.") == "Ask MDA first.")
     }
 
     @Test("a lowercase dictionary word reached by letters takes a capital only to start a sentence")

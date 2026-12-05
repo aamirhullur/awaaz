@@ -32,7 +32,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 - A call's voices are still sorted after a long dictation mid-call or when the call starts while the speech engine loads. A couple of minutes of call heard at once used to leave the whole call unsorted, every line reading Them.
 - The English model is ready about 2 s after launch instead of 30 s to 2 minutes. Every launch, and the prewarm before it, copied the model again and the Neural Engine compiled it from scratch, so a take or a call started soon after launch waited for it, and each launch left about 35 MB more in the app's caches.
-- A dictionary word now catches the engine writing it as the letters it sounds like: with Emdia in your dictionary, MDA, M D A and M.D.A. become Emdia, in dictation and in meeting lines. Acronyms you say, such as API, PR or SQL, stay as heard.
+- A dictionary word now catches the engine writing it as the letters it sounds like: with Emdia in your dictionary, MDA, M D A and M.D.A. become Emdia, in dictation and in meeting lines. Acronyms such as API, KPI or SQL stay as heard, as do initials before a name, as in J.R.R. Tolkien, and letters that are part of a code, as in MDA-2.
 - The Takes day stays where you set it when you click Previous day or Next day. The list could jump back to Today as it scrolled into place.
 - Assistive technology reads the missed take count on the Today sidebar item.
 

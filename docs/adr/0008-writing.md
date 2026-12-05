@@ -214,7 +214,7 @@ Whether the heard part of a glued word may stand for the dictionary's: letters o
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (writtenRuns)
 
-The runs of words that already are a dictionary word as written, which stay as they are.
+The runs of words that already are a dictionary word as written, which stay as they are. They are kept by their first word, so a run is checked only against the few that could overlap it: checking every one took 215 ms of CPU time for a 9,600-word take of "Emdia" with Emdia in the dictionary, and 86 ms by first word (optimized build, median of three runs, 2026-12-04).
 
 ### D36. Digits read as words match exactly only
 
@@ -242,9 +242,9 @@ A screen word only rejoins here; a single word is `screenMatches`'s.
 
 ### D40. Near misses keep their digits
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.sameDigits(_:_:))
 
-The sound ignores digits, so a near miss must keep them: "Qwen3" is not "Qwen".
+The sound ignores digits, so a near miss must keep them: "Qwen3" is not "Qwen", and letters said by name (D125) never reach a word with a digit: with only Emdia2 in the dictionary, "Ask MDA first" became "Ask Emdia2 first" in review on 2026-12-04.
 
 ### D41. Rules for screen-word replacement
 
@@ -296,9 +296,9 @@ A sound with its w, h and y sounds left out, which an accent adds or drops: "cla
 
 ### D49. Shorter inner match wins over longer run
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.chosen(_:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.chosen(_:words:))
 
-The matches to apply: closest first, then longest, then leftmost, never two over the same word. A run is dropped when a shorter run inside it matches the same dictionary word, so "a Edne" keeps its "a" and becomes "a Aedne", not "Aedne". Letters said by name (D125) are the exception between themselves: every letter is part of the name, so "M D A" becomes Emdia whole rather than "R D" becoming it and leaving the "A".
+The matches to apply: closest first, then longest, then leftmost, never two over the same word. A run is dropped when a shorter run inside it matches the same dictionary word, so "a Edne" keeps its "a" and becomes "a Aedne", not "Aedne". The matches are indexed by dictionary word and first word, and the words already taken are marked, so choosing costs the same for each match however long the take. Checking each match against every other took 734 ms of CPU time for a 9,600-word take of "Edne" with Aedne in the dictionary, and 129 ms indexed (optimized build, median of three runs, 2026-12-04).
 
 ### D50. Join separators
 
@@ -730,7 +730,7 @@ A meeting line is a record of what people said on a call, and most of it comes f
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.lettersSaid(_:source:range:startsSentence:))
 
-The engine writes a name it does not know as the letters it sounds like: "MDA" for Emdia, said "ar-dee-uh", in a meeting test on 2026-12-04 with Emdia in the dictionary. A run of two to five capitals, as one word ("MDA"), one letter a word ("M D A", "M-D-A") or dotted ("M.D.A."), is also read as its letters' names (D126), "emdia", and that reading becomes a dictionary word when it spells one or is a near miss of one by the rules for a heard word (D19, D20). Capitals mixed with longer words ("MD A", "MDA I") are words side by side, not one name. A run whose letters are a common word stays, which keeps the acronyms people say most (API, AWS, CEO, PR, URL, SQL, ML), since wordfreq holds them, and only an uncommon single dictionary word is reached (D29): the engine writes a common word it knows. A near miss keeps as many vowel runs as the dictionary word, since each letter's name brings its own vowel: "emele" for MLE is no near miss of Emel. Measured on 2026-12-04. Replaying 4,651 real dictate takes with the person's dictionary plus Emdia changed none, nor with 441 uncommon names from /usr/share/dict/propernames added. Of 247 capital runs, the 152 in those takes and common acronyms, each in a sentence, none changed against that dictionary or those names; against all 217,705 uncommon words of /usr/share/dict/words, 8 did (AGI agio, CTO sitio, EDA Edda, TBA tibia, SLA osela, SRE esere, KPI kapai, DAU Diau). Matching the letters' sound key alone also turned CTO into Saad and PRD into Pierette, and counting beats lost Emdia or Giardia, since no spelling rule tells how many beats "ia" has.
+The engine writes a name it does not know as the letters it sounds like: "MDA" for Emdia, said "ar-dee-uh", in a meeting test on 2026-12-04 with Emdia in the dictionary. A run of two to five capitals, as one word ("MDA"), one letter a word ("M D A", "M-D-A") or dotted ("M.D.A."), is also read as its letters' names (D126), "emdia", and that reading becomes a dictionary word when it spells one or is a near miss of one by the rules for a heard word (D19, D20). Capitals mixed with longer words ("MD A") are words side by side, not one name, and letters match only as a whole run (D130). A run whose letters are a common word stays, which keeps the acronyms people say most (API, AWS, CEO, PR, URL, SQL, ML), since wordfreq holds them, and only an uncommon single dictionary word is reached (D29): the engine writes a common word it knows. A near miss keeps as many vowel runs as the dictionary word, since each letter's name brings its own vowel: "emele" for MLE is no near miss of Emel. Measured on 2026-12-04. Replaying 4,651 real dictate takes with the person's dictionary plus Emdia changed none, nor with 441 uncommon names from /usr/share/dict/propernames added. Of 247 capital runs, the 152 in those takes and common acronyms, each in a sentence, none changed against that dictionary or those names; against all 217,705 uncommon words of /usr/share/dict/words, 8 did (AGI agio, CTO sitio, EDA Edda, TBA tibia, SLA osela, SRE esere, KPI kapai, DAU Diau), which now stay as well-known acronyms (D129). Matching the letters' sound key alone also turned CTO into Saad and PRD into Pierette, and counting beats lost Emdia or Giardia, since no spelling rule tells how many beats "ia" has.
 
 ### D126. Letter names as names spell them
 
@@ -742,10 +742,28 @@ How each letter's name is spelled inside a name, one way each: "em", "di" and "a
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.dotEndsSentence(_:next:))
 
-The dot after the last of a run of dotted letters belongs to the letters, so it goes with them ("I met M.D.A. yesterday" becomes "I met Emdia yesterday"), unless it also ends the sentence: at the end of the text, or before a line break or a capital ("I met M.D.A. Then lunch" keeps it).
+The dot after the last of a run of dotted letters belongs to the letters, so it goes with them ("I met M.D.A. yesterday" becomes "I met Emdia yesterday"), unless it also ends the sentence: at the end of the text, or before a line break or a capital, past any closing quotes and brackets ("(I met M.D.A.) Then lunch" keeps it). Without looking past them, `She said, "I met M.D.A."` lost its full stop in review on 2026-12-04.
 
 ### D128. Matcher fixture for letters said by name
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.lettersSaidByName)
 
 "MDA" for Emdia is the engine's spelling from a meeting test on 2026-12-04, with Emdia in the person's dictionary. Giardia, Endian and Elenemdia stand for the other shapes: four letters one to a word, a near miss ("endien" for Endian), and five letters.
+
+### D129. Well-known acronyms stay
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (acronyms)
+
+A run of capitals whose letters are a well-known acronym stays, though a dictionary word sounds like its letters said by name (D125). wordfreq holds the acronyms said most (D29), but not every one said at work: against the 217,705 uncommon words of /usr/share/dict/words, AGI, CTO, EDA, TBA, SLA, SRE, KPI and DAU became agio, sitio, Edda, tibia, osela, esere, kapai and Diau (2026-12-04), and with Kapai in the dictionary "Our KPI rose again." became "Our Kapai rose again." in review. The list holds those and the business and software acronyms wordfreq lacks. An acronym in the person's dictionary still matches as itself (D36).
+
+### D130. Letters match only as a whole run
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.standsAlone(_:_:words:tokens:))
+
+Capitals are read as letters said by name (D125) only as the whole run. A single capital beside them, joined by a space or hyphen, makes them part of longer letters, and a digit joined to them without a space makes them an identifier: in review on 2026-12-04, "X Y Z M D A" became "X Y Z Emdia" and "Set the value to MDA-2." became "Emdia-2". The pronoun I is a single capital too, so "the MDA I met" stays: the rule cannot tell it from a letter, and a missed name is better than a wrong one (D112). A capital word with a digit in it ("MDA2") is never letters at all.
+
+### D131. Dotted initials before a name stay
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.beforeName(_:next:))
+
+Dotted capitals followed by a space and a capitalized word are a person's initials before their surname, with or without the last dot: with Jarar in the dictionary, "J.R.R. Tolkien wrote it." became "Jarar. Tolkien wrote it." in review on 2026-12-04. They stay. A sentence that ends on dotted letters before the next one starts reads the same ("I met M.D.A. Then lunch") and stays too, since a missed name is better than a wrong one (D112); a line break or a closing bracket or quote between them shows the sentence ended (D127).
