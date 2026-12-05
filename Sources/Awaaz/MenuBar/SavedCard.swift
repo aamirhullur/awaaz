@@ -20,10 +20,10 @@ struct SavedCard: View {
                 Text(saved.summary)
                     .font(Brand.Meeting.cardDetail)
                     .foregroundStyle(Brand.Color.textSecondary)
-                    .accessibilityIdentifier("meeting.saved.summary")
             }
             .lineLimit(1)
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("meeting.saved.summary")
             Spacer(minLength: Brand.Meeting.cardButtonGap)
             Button("Open", action: open)
                 .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))

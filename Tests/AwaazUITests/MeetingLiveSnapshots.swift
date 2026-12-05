@@ -76,15 +76,11 @@ extension OffscreenUI {
 
         // ADR 0011 D386
         @Test func savedCard() {
-            let cards: [(String, Int, Int)] = [("all", 23, 3), ("marks", 0, 3), ("plain", 0, 0)]
-            for (name, screens, marks) in cards {
+            for (name, marks) in [("marks", 3), ("plain", 0)] {
                 Snapshots.assertScreens(
-                    SavedCard(
-                        saved: SavedMeeting(
-                            id: UUID(), duration: 46 * 60, screens: screens, marks: marks)
-                    )
-                    .meetingSurface(radius: Brand.Meeting.radius)
-                    .padding(12),
+                    SavedCard(saved: SavedMeeting(id: UUID(), duration: 46 * 60, marks: marks))
+                        .meetingSurface(radius: Brand.Meeting.radius)
+                        .padding(12),
                     size: .width(Brand.Meeting.cardWidth + 24), named: "saved-\(name)")
             }
         }

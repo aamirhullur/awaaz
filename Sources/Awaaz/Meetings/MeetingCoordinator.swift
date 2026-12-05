@@ -733,7 +733,7 @@ extension MeetingCoordinator {
                 let endedAt = record.endedAt
             else { return nil }
             return SavedMeeting(
-                id: meeting, duration: endedAt.timeIntervalSince(record.startedAt), screens: 0,
+                id: meeting, duration: endedAt.timeIntervalSince(record.startedAt),
                 marks: try store.bookmarks(of: meeting).count)
         } catch {
             Logger.app.error("meeting \(meeting, privacy: .public) not read back: \(error)")

@@ -917,7 +917,7 @@ extension OffscreenUI {
         @Test func theSavedCardSaysWhatWasKeptAndOpensTheMeeting() throws {
             var opened = 0
             let card = try SavedCard(
-                saved: SavedMeeting(id: UUID(), duration: 46 * 60, screens: 0, marks: 3),
+                saved: SavedMeeting(id: UUID(), duration: 46 * 60, marks: 3),
                 open: { opened += 1 }
             ).inspect()
             #expect(throws: Never.self) { try card.find(text: "Saved") }

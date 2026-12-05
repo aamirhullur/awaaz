@@ -2,15 +2,35 @@ import AppKit
 import SwiftUI
 
 // ADR 0011 D385
-final class DropCard {
-    var place: (MeetingWindow, NSSize) -> Void = { _, _ in }
-    var shownChanged: (Bool) -> Void = { _ in }
-    private var window: MeetingWindow?
-    private var leaving: MeetingWindow?
-    private let hold: CardHold
+protocol CardWindow: AnyObject {
+    var pointer: (Bool) -> Void { get set }
+    var size: NSSize { get }
+    func hang(at rest: NSRect)
+    func lift(then done: @escaping @MainActor () -> Void)
+    func vanish()
+}
 
-    init(clock: some Clock<Duration> = ContinuousClock()) {
+// ADR 0011 D385
+final class DropCard {
+    struct Place: Equatable {
+        let rest: NSRect
+        let underItem: Bool
+    }
+
+    var place: (NSSize) -> Place? = { _ in nil }
+    var highlight: (Bool) -> Void = { _ in }
+    private var window: (any CardWindow)?
+    private var leaving: (any CardWindow)?
+    private var highlighted = false
+    private let hold: CardHold
+    private let make: @MainActor (AnyView) -> any CardWindow
+
+    init(
+        clock: some Clock<Duration> = ContinuousClock(),
+        make: @escaping @MainActor (AnyView) -> any CardWindow = DropCard.panel
+    ) {
         hold = CardHold(clock: clock)
+        self.make = make
         hold.ends = { [weak self] in self?.dismiss() }
     }
 
@@ -20,20 +40,15 @@ final class DropCard {
         leaving?.vanish()
         leaving = nil
         window?.vanish()
-        let window = MeetingWindow(reach: .clicks)
-        let host = Host(rootView: AnyView(content.meetingSurface(radius: Brand.Meeting.radius)))
-        // ADR 0011 D380
-        host.sizingOptions = [.intrinsicContentSize]
-        window.contentView = host
+        window = nil
+        let window = make(AnyView(content.meetingSurface(radius: Brand.Meeting.radius)))
+        guard let place = place(window.size) else { return lit(false) }
         window.pointer = { [hold] in hold.isPointerOn = $0 }
         self.window = window
-        place(window, host.fittingSize)
-        window.drop()
-        window.orderFrontRegardless()
         hold.isPointerOn = false
         hold.start(duration)
-        window.trackPointer()
-        shownChanged(true)
+        window.hang(at: place.rest)
+        lit(place.underItem)
     }
 
     func dismiss() {
@@ -41,7 +56,7 @@ final class DropCard {
         hold.cancel()
         self.window = nil
         leaving = window
-        shownChanged(false)
+        lit(false)
         window.lift { [weak self, weak window] in
             if let self, leaving === window { leaving = nil }
         }
@@ -51,14 +66,39 @@ final class DropCard {
         hold.cancel()
         leaving?.vanish()
         leaving = nil
-        guard let window else { return }
-        self.window = nil
-        window.vanish()
-        shownChanged(false)
+        window?.vanish()
+        window = nil
+        lit(false)
+    }
+
+    private func lit(_ on: Bool) {
+        guard on != highlighted else { return }
+        highlighted = on
+        highlight(on)
+    }
+
+    static func panel(_ content: AnyView) -> any CardWindow {
+        let window = MeetingWindow(reach: .clicks)
+        let host = Host(rootView: content)
+        // ADR 0011 D380
+        host.sizingOptions = [.intrinsicContentSize]
+        window.contentView = host
+        return window
     }
 
     // ADR 0011 D385
     private final class Host: NSHostingView<AnyView> {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+}
+
+extension MeetingWindow: CardWindow {
+    var size: NSSize { contentView?.fittingSize ?? .zero }
+
+    func hang(at rest: NSRect) {
+        self.rest = rest
+        drop()
+        orderFrontRegardless()
+        trackPointer()
     }
 }

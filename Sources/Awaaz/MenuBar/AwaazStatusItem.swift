@@ -36,7 +36,8 @@ final class AwaazStatusItem: NSObject {
     private var panel: MeetingWindow?
     private var tag: MeetingWindow?
     private var lifting: MeetingWindow?
-    private let card = DropCard()
+    private let saved: SavedCards
+    private var menuTracking = false
     private var tagMinute: Int?
     private var menuDuringCall = false
     private var marks = false
@@ -45,6 +46,7 @@ final class AwaazStatusItem: NSObject {
         self.appState = appState
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu = NSHostingMenu(rootView: MenuContent().environment(appState))
+        saved = SavedCards(meetings: appState.meetings)
         super.init()
         if let button = item.button {
             label.isHidden = true
@@ -61,9 +63,7 @@ final class AwaazStatusItem: NSObject {
             KeyboardShortcuts.onKeyDown(for: .markMeeting) { [weak self] in self?.mark() }
         }
         appState.meetings.takeBegins = { [weak self] in self?.giveWayToTake() }
-        appState.meetings.saved = { [weak self] in self?.showSaved($0) }
-        card.place = { [weak self] in self?.place($0, size: $1) }
-        card.shownChanged = { [weak self] in self?.item.button?.highlight($0) }
+        wireSaved()
         observe()
     }
 
@@ -84,8 +84,6 @@ final class AwaazStatusItem: NSObject {
             item.menu = look.meeting == nil ? menu : nil
         }
         if look.meeting == nil { closePanel() }
-        // ADR 0011 D386
-        if meetings.phase != .idle { card.dismiss() }
         allowMark(meetings.canMark)
         showTag(meetings.markedMinute)
     }
@@ -230,14 +228,33 @@ final class AwaazStatusItem: NSObject {
     }
 
     // ADR 0011 D386
-    private func showSaved(_ saved: SavedMeeting) {
-        guard appState.meetings.phase == .idle else { return }
-        let content = SavedCard(saved: saved) { [weak self] in
-            guard let self else { return }
-            card.dismiss()
-            appState.openMeeting(saved.id)
+    private func wireSaved() {
+        saved.settleItem = { [weak self] in
+            self?.apply()
+            self?.item.button?.window?.layoutIfNeeded()
         }
-        card.show(content, for: Brand.Meeting.savedHold)
+        saved.open = { [appState] in appState.openMeeting($0) }
+        saved.card.place = { [weak self] in self?.hang(size: $0) }
+        saved.card.highlight = { [weak self] on in
+            guard let self, !menuTracking else { return }
+            item.button?.highlight(on)
+        }
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(menuBegins), name: NSMenu.didBeginTrackingNotification,
+            object: menu)
+        center.addObserver(
+            self, selector: #selector(menuEnds), name: NSMenu.didEndTrackingNotification,
+            object: menu)
+    }
+
+    @objc private func menuBegins() {
+        menuTracking = true
+        saved.menuOpens()
+    }
+
+    @objc private func menuEnds() {
+        menuTracking = false
     }
 
     // ADR 0011 D379
@@ -266,7 +283,12 @@ final class AwaazStatusItem: NSObject {
 
     // ADR 0011 D380
     private func place(_ window: MeetingWindow, size: NSSize) {
-        guard let screen = item.button?.window?.screen ?? NSScreen.main else { return }
+        if let place = hang(size: size) { window.rest = place.rest }
+    }
+
+    // ADR 0011 D380
+    private func hang(size: NSSize) -> DropCard.Place? {
+        guard let screen = item.button?.window?.screen ?? NSScreen.main else { return nil }
         let visible = screen.visibleFrame
         let margin = Brand.Meeting.screenMargin
         let anchor = buttonFrame
@@ -275,13 +297,15 @@ final class AwaazStatusItem: NSObject {
             max(center - size.width / 2, visible.minX + margin),
             visible.maxX - size.width - margin)
         let top = min(anchor?.minY ?? visible.maxY, visible.maxY)
-        window.rest = NSRect(
-            x: x.rounded(), y: (top - Brand.Meeting.hangGap - size.height).rounded(),
-            width: size.width, height: size.height)
+        return DropCard.Place(
+            rest: NSRect(
+                x: x.rounded(), y: (top - Brand.Meeting.hangGap - size.height).rounded(),
+                width: size.width, height: size.height),
+            underItem: anchor != nil)
     }
 
     private var buttonFrame: NSRect? {
-        guard let button = item.button, let window = button.window,
+        guard item.isVisible, let button = item.button, let window = button.window,
             window.occlusionState.contains(.visible)
         else { return nil }
         return window.convertToScreen(button.convert(button.bounds, to: nil))
