@@ -168,13 +168,13 @@ Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.home(for:))
 
 The folder `bundled` settles into: Caches/\<bundle id>/Models/\<model>, so Awaaz and Awaaz Dev each keep their own and the system may purge it, costing one copy and one compile.
 
-### D28. Settlement takes turns within a process
+### D28. Settlement takes turns across processes
 
-Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:))
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:into:whileWaiting:locking:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aSettleWaitsWhileAnotherProcessStagesAndKeepsWhatItPublished)
 
-The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and a sample of their bytes, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Callers for the same destination take turns within a process from the first fingerprint check through publication. Without the lock, callers share the same PID-named staging folder and can interfere with its copy or replacement. English and speaker models have separate destinations, so settling the speaker models cannot gate a dictation model reload (ADR 0016 D17). Each process uses its own staging name, and a caller that finds another process has already settled the home keeps it and drops its clone.
+The settled copy of `bundled`: the existing one when its files match the bundle's by relative path, size and every byte, otherwise a fresh clone that replaces it. Falls back to `bundled` itself for an unbundled build or when the copy fails, so the models always load. Every caller, in this process or another, holds an exclusive `flock` on `<model>.lock` beside the home from its first look at the settled copy through publishing a new one. The lock used to be a mutex inside one process, so a prewarm and the app, or two builds, settling at once could remove each other's staging folder or the home the other had just published. A caller that finds the lock held waits, then finds the other's copy and keeps it. English and speaker models have separate lock files, so settling the speaker models cannot gate a dictation model reload (ADR 0016 D17). A volume that cannot lock settles without taking turns (D108).
 
-A matching fingerprint marker still needs a fingerprint of the settled files. A missing component or changed sampled bytes require a fresh clone even if the bundle and its marker did not change.
+The settled files decide, never a marker beside them (D105). A missing component or a changed byte requires a fresh clone even if the bundle did not change.
 
 ### D29. Downloaded models are not settled
 
@@ -198,19 +198,19 @@ Drops the settled copies, fingerprints and staging folders beside `home` of mode
 
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.removeRetired(beside:keeping:))
 
-"name", "name.fingerprint" and "name.partial-\<pid>" all belong to model "name", and a name may hold dots of its own ("parakeet-unified-en-0.6b").
+"name", "name.record", "name.lock", "name.fingerprint" and "name.partial-\<pid>" all belong to model "name", and a name may hold dots of its own ("parakeet-unified-en-0.6b").
 
 ### D33. Remove staging left by dead process
 
-Where: `Sources/AwaazParakeet/ModelHome.swift` (removeStaleStaging)
+Where: `Sources/AwaazParakeet/ModelHome.swift` (removeLeftovers)
 
-Drops the staging folders a process that died mid-settle left beside `home`.
+Drops the staging folders beside `home`. They are removed under the lock (D28), and every settle that stages holds it, so any staging folder found then was left by a process that died mid-settle.
 
-### D34. Fingerprint by size and sampled bytes
+### D34. Fingerprint by every byte
 
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.fingerprint(of:))
 
-Every file under `directory` as its relative path, size and a digest of its first and last `sampleBytes`, one per line, sorted. The sample catches a model converted again to the same size, which a size alone let through; hashing whole files would read 600 MB at every launch.
+Every file under `directory` as its relative path, size and a SHA-256 digest of all its bytes, one per line, sorted; a file's digest hashes its 16 MB pieces in parallel. The path catches a file moved or renamed with its bytes unchanged (`aFileMovedWithItsBytesUnchangedMovesInTheSettledCopy`), and the digest any changed byte, so a model converted again to the same size is caught wherever it changed (D40, D41). It replaced a digest of each file's first and last 64 KB, which kept old weights when only bytes between them changed. Hashing is paid only when a file's identity changes, and D105 gives what it costs; each piece is read 1 MB at a time (D107).
 
 ### D35. Download resumes after a quit
 
@@ -248,11 +248,11 @@ Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.changedBy
 
 A model converted again to the same size, as a requantized encoder is, must replace the settled copy too: a size alone let it through, and the app loaded the old weights.
 
-### D41. Fingerprint samples first and last 64 KB
+### D41. A changed byte anywhere replaces the copy
 
-Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.theFingerprintSamplesBothEndsOfABigFile)
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.aChangedByteAnywhereReplacesTheSettledCopy, aChangedByteDeepInABigFileReplacesTheSettledCopy)
 
-The bytes sampled are the first and last 64 KB: a change in the middle of a big weights file is not seen, by design, and a change at either end is.
+A 192 KiB weights file with only the byte at offset 65,536 changed must replace the settled copy. The fingerprint used to sample a file's first and last 64 KB, saw no change there, and kept the old weights (2026-12-04). So must one changed byte in a file a little over one 16 MB piece, at the last byte of the first piece and just inside the second: every other test file fits in one piece and one 1 MB read (D107), so a piece count rounded down, or a piece that stopped after its first read, would leave most of the 400 MB encoder unhashed and still pass them all.
 
 ### D42. Stale staging folder cleared on settle
 
@@ -629,3 +629,33 @@ Before settlement, a file that has the right size but not the SHA-256 the manife
 Once all staged files pass validation, settlement discards `.part` files absent from the current manifest before moving the model into place. Unified packaging copies the model directories recursively, so a partial download can otherwise ship after its file is copied from a verified seed cache or disappears from the upstream listing.
 
 A partial that has reached the expected size is reused only if it passes validation. Otherwise the download starts at byte zero, since a resume at the end cannot recover bad bytes. If a shorter partial resumes but the completed file fails its checksum, the download retries from byte zero once.
+
+### D104. Fingerprint paths come from the enumerator
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.fingerprint(of:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (theFingerprintIsTheSameHoweverTheFolderIsSpelled)
+
+Each file's path in the fingerprint is the one the directory enumerator gives, relative to the folder, never the folder's path cut off the front of the file's. `standardizedFileURL` keeps a trailing slash on a folder URL built from `Bundle.main.resourceURL` and none on one built from `URL.cachesDirectory`, so the bundle's lines read `vocab.json` and the settled copy's `/vocab.json`: they never matched, and every load cloned the models afresh. A fresh clone is a new file to CoreML, which compiles it again: every launch and every prewarm compiled both engines, 14 to 40 s for the live one and 17 to 71 s for the whole-take one, and each launch left about 35 MB more in the app's compile cache (2026-12-04). With the settled copy kept, only the first load of a new copy compiles; after it, a new process loaded the live engine in 0.4 to 1.1 s and the whole-take one in 0.4 to 0.9 s, both ready 1.9 s after launch.
+
+### D105. A record of file identities decides when to hash
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.settle(_:into:whileWaiting:locking:), ModelHome.Record, removeLeftovers), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aCopyAnEarlierBuildSettledIsKeptAndItsMarkerRemoved, anOrdinaryLaunchReadsNoModelBytes, aSameSizeWriteInPlaceIsCaught, aFileReplacedWithTheSameSizeAndTimeIsCaught)
+
+Beside the settled copy, `<model>.record` keeps the identities of the bundle's files and of the settled copy's (relative path, size, file number, modification time) and the full fingerprint (D34) they share. A write in place keeps a file's number and changes its modification time, and a file replaced by another of the same size can carry the old modification time but never the old number, so the identity holds both. When both sets of identities still match, the copy is kept without reading a model byte. When a bundled file's identity changed, as on the first launch after an update, the bundle is fingerprinted and compared with the recorded one. With no record, as after updating from a build that kept only a marker, the bundle and the settled copy are both fingerprinted once. On the real models (16 files, 590 MB), one settle per new process, three rounds each (2026-12-04): an ordinary launch took 10 to 12 ms; the first launch after an update, with the bundle a new clone of the same bytes, 144 to 158 ms; the first launch after a marker-only build 275 to 302 ms, and the launch after it 12 ms; a first settle, which also clones the models, 141 to 152 ms. Earlier builds kept a `<model>.fingerprint` marker instead, in several formats, and a marker that did not match made the first launch after an update clone the models again and compile them for 60 to 77 s; settling deletes those markers. A record that cannot be written costs one more fingerprint at the next launch, never the settled copy.
+
+### D106. The settled folder takes the shipped folder's name on disk
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.home(for:in:), suffix(of:for:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aBundleURLInAnotherCaseSettlesUnderTheShippedName, aCopyAnEarlierBuildSettledInAnotherCaseIsKept)
+
+The settled copy is named after the bundled folder's name as the volume stores it, never as the URL spells it. On a case-insensitive volume a URL in another case still finds the bundled folder, and a home named after that URL was a second spelling. The retired-model sweep (D31) and the cleanup of leftovers (D33) count an entry as a model's when the model's own spelling of the entry's name resolves to that same item on the volume, never by comparing spellings: a copy an earlier build stored as `MODEL` stays the shipped `model`'s on a case-insensitive volume instead of being removed, cloned and compiled again, and on a case-sensitive volume it is another model.
+
+### D107. Each piece is hashed in 1 MB reads, each drained
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.digest(of:piece:))
+
+A piece is read into its digest 1 MB at a time, each read in its own autorelease pool. `FileHandle` returns its reads autoreleased, and the threads `concurrentPerform` hashes pieces on did not drain them until the whole fingerprint was done, so the first launch after an update held all of the models' bytes at once: a peak footprint of 551 to 584 MB, and 589 to 680 MB when the settled copy was hashed too, against 3 MB for an ordinary launch. Draining each whole 16 MB piece still peaked at 183 MB, a piece per core. With 1 MB reads the peak is 25 to 28 MB at the same speed (2026-12-04; D105 has the times).
+
+### D108. A volume that cannot lock settles without the lock
+
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.lock(beside:whileWaiting:locking:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aVolumeThatCannotLockStillSettles, anotherLockErrorLoadsInPlace)
+
+When `flock` answers ENOTSUP or EOPNOTSUPP, as a network volume holding the home folder can, the settle goes on without taking turns (D28), and the log says so once per process. Giving up instead loaded the bundled models in place on every launch, and CoreML compiled them again each time, about 60 s. Any other error, ENOLCK from a network volume whose lock service is down among them, still loads the bundled models in place for that launch. Without the lock, two processes settling the same models at once can still remove each other's staging folder, as before D28, and the later one can replace the copy the earlier one just published while it loads it; neither ever reads a half-written copy, since publishing is a rename, and the dictation models' load retry settles again. Two different builds settling into one cache at the same moment can also leave a record that names one build's bundle beside the other's copy, so the next launch keeps the wrong models until an update changes a bundled file; that needs a volume without locks, two builds at once and a gap of microseconds, and is accepted.

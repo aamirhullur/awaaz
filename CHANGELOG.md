@@ -28,6 +28,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- The English model is ready about 2 s after launch instead of 30 s to 2 minutes. Every launch, and the prewarm before it, copied the model again and the Neural Engine compiled it from scratch, so a take or a call started soon after launch waited for it, and each launch left about 35 MB more in the app's caches.
 - The Takes day stays where you set it when you click Previous day or Next day. The list could jump back to Today as it scrolled into place.
 - Assistive technology reads the missed take count on the Today sidebar item.
 
