@@ -22,4 +22,4 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0014](0014-build.md) | Build and release | 108 |
 | [0015](0015-remote.md) | Outside API | 13 |
 | [0016](0016-speakers.md) | Speakers | 19 |
-| [0017](0017-meetings.md) | Meetings | 24 |
+| [0017](0017-meetings.md) | Meetings | 25 |

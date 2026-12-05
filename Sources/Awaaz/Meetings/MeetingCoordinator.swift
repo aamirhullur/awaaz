@@ -1,10 +1,12 @@
 import AVFAudio
+import AppKit
 import AwaazAudio
 import AwaazCore
 import AwaazMeetings
 import AwaazSpeakers
 import AwaazSpeech
 import AwaazStore
+import AwaazWriting
 import Foundation
 import Observation
 import os
@@ -44,6 +46,11 @@ final class MeetingCoordinator {
         var voices: @Sendable () -> (any VoiceSorting)? = {
             SpeakerModels.bundled().map { SpeakerPass(models: $0) }
         }
+        // ADR 0017 D25
+        var process: (String) -> pid_t? = {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?
+                .processIdentifier
+        }
     }
 
     // ADR 0017 D17
@@ -62,6 +69,7 @@ final class MeetingCoordinator {
 
     private struct Live {
         let id: UUID
+        let callApp: String
         let anchor: UInt64
         let locale: Locale
         let call: any TrackCapturing
@@ -83,6 +91,10 @@ final class MeetingCoordinator {
         var callAppLeft = false
         var minutes: Task<Void, Never>?
         var tag: Task<Void, Never>?
+        // ADR 0017 D25
+        var words = MeetingWords()
+        var windowRead: Task<Void, Never>?
+        var dictionary: LineDictionary?
     }
 
     // ADR 0017 D10
@@ -114,6 +126,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
     @ObservationIgnored private let voices: @Sendable () -> (any VoiceSorting)?
+    @ObservationIgnored private let process: (String) -> pid_t?
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?
     @ObservationIgnored private let logger = Logger.app
@@ -128,6 +141,7 @@ final class MeetingCoordinator {
         clock = parts.clock
         hostTime = parts.hostTime
         voices = parts.voices
+        process = parts.process
     }
 
     var hasRunningSpeakerWorker: Bool { speakerWorker?.isRunning == true }
@@ -194,7 +208,7 @@ final class MeetingCoordinator {
         let youFeed = AsyncStream<Feed>.makeStream()
         let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var live = Live(
-            id: meeting.id, anchor: anchor, locale: locale, call: call, you: you,
+            id: meeting.id, callApp: bundleID, anchor: anchor, locale: locale, call: call, you: you,
             callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking)
         live.cutting = [
             startCutting(audio.call, track: .call, feed: callFeed, anchor: anchor),
@@ -217,6 +231,40 @@ final class MeetingCoordinator {
         phase = .recording(
             Recording(id: meeting.id, appBundleID: bundleID, appName: name, startedAt: startedAt))
         logger.notice("meeting \(meeting.id, privacy: .public) recording")
+        readCallWindow()
+        return true
+    }
+
+    // ADR 0017 D25
+    func know(_ words: [String]) {
+        live?.words.know(words)
+    }
+
+    // ADR 0017 D25
+    private func readCallWindow() {
+        guard let live, live.windowRead == nil, !isPaused, settings.usesScreenWords,
+            DictionaryMatcher.applies(to: live.locale), !BoxesModel.isBrowser(live.callApp),
+            let pid = process(live.callApp)
+        else { return }
+        let id = live.id
+        let takes = takes
+        let started = ContinuousClock.now
+        self.live?.windowRead = Task { [weak self] in
+            let words = await takes.windowWords(pid: pid)
+            guard let self, useWindow(words, readFor: id) else { return }
+            logger.notice(
+                "meeting \(id, privacy: .public) read \(words.names.count, privacy: .public) call window words in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms"
+            )
+        }
+    }
+
+    // ADR 0017 D25
+    @discardableResult
+    func useWindow(_ words: ScreenWords, readFor meeting: UUID) -> Bool {
+        guard live?.id == meeting else { return false }
+        live?.windowRead = nil
+        guard !isPaused else { return false }
+        live?.words.read(words)
         return true
     }
 
@@ -241,6 +289,7 @@ final class MeetingCoordinator {
         if live.dictations == 0 { live.youMarks.yield(.keep(now)) }
         logger.notice("meeting \(recording.id, privacy: .public) resumed")
         if live.callAppLeft { startGrace(ending: recording) }
+        readCallWindow()
     }
 
     // ADR 0017 D21
@@ -268,7 +317,10 @@ final class MeetingCoordinator {
     // ADR 0017 D20
     private func countMinutes() -> Task<Void, Never> {
         Task { [weak self, clock] in
-            await Self.everyMinute(on: clock) { self?.minute = $0 }
+            await Self.everyMinute(on: clock) { minute in
+                self?.minute = minute
+                self?.readCallWindow()
+            }
         }
     }
 
@@ -303,6 +355,7 @@ final class MeetingCoordinator {
         for task in live.cutting {
             await task.value
         }
+        await self.live?.windowRead?.value
         guard self.live?.id == recording.id else { return }
         takes.dictating = nil
         self.live = nil
@@ -356,7 +409,7 @@ final class MeetingCoordinator {
             phase = .idle
             return
         }
-        let tasks = [live.watch, live.hearing, live.grace, live.minutes, live.tag]
+        let tasks = [live.watch, live.hearing, live.grace, live.minutes, live.tag, live.windowRead]
         for task in live.cutting + tasks.compactMap({ $0 }) {
             task.cancel()
         }
@@ -516,6 +569,9 @@ final class MeetingCoordinator {
                 guard live?.id == id else { return }
                 switch outcome {
                 case .heard(let heard):
+                    // ADR 0017 D25
+                    await live?.windowRead?.value
+                    guard live?.id == id else { return }
                     await store(line(from: heard, of: piece), in: id)
                     if piece.track == .call, live?.id == id { live?.speaker?.offer(piece) }
                 case .busy, .preempted:
@@ -563,8 +619,12 @@ final class MeetingCoordinator {
 
     private func line(from heard: HeardPiece, of piece: PieceQueue.Piece) -> [HeardLine] {
         guard let live, !heard.words.isEmpty else { return [] }
-        let shaped = takes.shapedLine(heard.text, locale: live.locale)
-        guard !shaped.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let dictionary = takes.lineDictionary(
+            locale: live.locale, screen: live.words.screen(usingWindow: settings.usesScreenWords),
+            reusing: live.dictionary)
+        self.live?.dictionary = dictionary
+        let text = takes.shapedLine(heard.text, dictionary: dictionary, meeting: live.id)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
         let line = HeardLine(
@@ -573,7 +633,7 @@ final class MeetingCoordinator {
                 HeardLine.Word(
                     text: $0.text, start: piece.start + $0.start, end: piece.start + $0.end)
             },
-            text: shaped.text, level: piece.level)
+            text: text, level: piece.level)
         let onSpeakers = piece.track == .you && route() == .speakers
         return self.live?.merger.add(line, onSpeakers: onSpeakers) ?? []
     }

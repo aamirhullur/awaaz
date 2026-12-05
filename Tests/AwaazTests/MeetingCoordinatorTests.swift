@@ -124,8 +124,8 @@ final class FakeCall {
         self.host = host
     }
 
-    func start() async throws {
-        try #require(await meetings.start(app: Self.app, name: "Call"))
+    func start(app: String = FakeCall.app) async throws {
+        try #require(await meetings.start(app: app, name: "Call"))
         meeting = meetings.recording?.id
     }
 
@@ -227,10 +227,12 @@ nonisolated final class LoadingEngine: PieceHearing {
         route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
         voices: @escaping @Sendable () -> (any VoiceSorting)? = { nil },
         releaseHolds: () -> Void = {},
+        window: CallWindow? = nil,
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
-            recognizer: recognizer, pieces: pieces, keyboard: keyboard
+            recognizer: recognizer, pieces: pieces, keyboard: keyboard,
+            accessibility: window ?? FakeAccessibility()
         ) { rig in
             let callTrack = FakeTrack()
             let youTrack = FakeTrack()
@@ -245,6 +247,7 @@ nonisolated final class LoadingEngine: PieceHearing {
             parts.clock = rig.clock
             parts.hostTime = { _ in host.hostTime() }
             parts.voices = voices
+            parts.process = { _ in window.map { _ in CallWindow.pid } }
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
