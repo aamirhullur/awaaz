@@ -44,14 +44,16 @@ final class AppSession {
     // ADR 0013 D134
     static func launch(
         _ name: String, appearance: Appearance = .light, opensWindow: Bool = true,
-        arguments: (URL) -> [String] = { _ in [] }
+        root chosen: URL? = nil, arguments: (URL) -> [String] = { _ in [] }
     ) async throws -> AppSession {
         let slug = name.replacing("()", with: "").replacing(" ", with: "-")
         let artifacts = E2EEnvironment.artifacts.appending(
             path: "tests/\(slug)-\(appearance.rawValue)", directoryHint: .isDirectory)
-        let root = E2EEnvironment.artifacts.appending(
-            path: "roots/\(slug)-\(appearance.rawValue)-\(UUID().uuidString.prefix(8))",
-            directoryHint: .isDirectory)
+        let root =
+            chosen
+            ?? E2EEnvironment.artifacts.appending(
+                path: "roots/\(slug)-\(appearance.rawValue)-\(UUID().uuidString.prefix(8))",
+                directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: artifacts, withIntermediateDirectories: true)
         let session = AppSession(
@@ -457,11 +459,11 @@ final class AppSession {
 @MainActor
 func withApp(
     _ name: String = #function, appearance: AppSession.Appearance = .light,
-    opensWindow: Bool = true, arguments: (URL) -> [String] = { _ in [] },
+    opensWindow: Bool = true, root: URL? = nil, arguments: (URL) -> [String] = { _ in [] },
     _ body: (AppSession) async throws -> Void
 ) async throws {
     let session = try await AppSession.launch(
-        name, appearance: appearance, opensWindow: opensWindow, arguments: arguments)
+        name, appearance: appearance, opensWindow: opensWindow, root: root, arguments: arguments)
     do {
         try await body(session)
     } catch {

@@ -20,6 +20,7 @@ nonisolated enum E2EMode {
     static let holdToTalkFlag = "--e2e-hold-to-talk"
     // ADR 0013 D34
     static let carryFlag = "--e2e-carry"
+    static let answersOtherAppsFlag = "--e2e-answers-other-apps"
     static let defaultHeard = "hello from the end to end harness"
 
     static let root: URL? = root(
@@ -117,9 +118,12 @@ nonisolated enum E2EMode {
         if !FileManager.default.fileExists(atPath: store.path(percentEncoded: false)) {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
             E2EFixture.seedDefaults(UserDefaults.standard)
-            if CommandLine.arguments.contains(holdToTalkFlag) {
+            let holds = CommandLine.arguments.contains(holdToTalkFlag)
+            let answers = CommandLine.arguments.contains(answersOtherAppsFlag)
+            if holds || answers {
                 var settings = Settings()
-                settings.tapsToToggle = false
+                settings.tapsToToggle = !holds
+                settings.answersOtherApps = answers
                 settings.save(to: .standard)
             }
             seedsFixture = true

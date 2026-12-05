@@ -5,6 +5,14 @@ public enum Event: Sendable, Equatable {
     case finished(Transcript)
     case failed(TranscribeFailure)
     case rejected(Rejection)
+    /// One meeting's fields, in a list or ahead of its lines.
+    case meeting(MeetingInfo)
+    /// One line of the meeting before it.
+    case meetingLine(MeetingLine)
+    /// A piece of a text answer; the pieces join with nothing between them.
+    case text(String)
+    /// Ends a read; every event of its answer came before it.
+    case done
 }
 
 /// What the running app reports about itself.
@@ -65,7 +73,7 @@ public enum Engine: String, Sendable, Codable {
     case apple
 }
 
-/// Why a request ended without text.
+/// Why a request ended without its answer.
 public enum TranscribeFailure: String, Error, Sendable, Codable {
     case busy
     case modelsPreparing
@@ -76,6 +84,8 @@ public enum TranscribeFailure: String, Error, Sendable, Codable {
     /// The file is longer than the app hears in one request.
     case tooLong
     case off
+    /// The meeting asked for is not in the store.
+    case notFound
     case cancelled
     case `internal`
 }
