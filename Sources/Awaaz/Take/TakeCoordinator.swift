@@ -486,8 +486,45 @@ final class TakeCoordinator {
     }
 
     // ADR 0017 D8
-    func shapedLine(_ heard: String, locale: Locale) -> ShapedText {
-        shaper(expandsSnippets: false).shapedLine(heard, dictionary: dictionary(for: locale))
+    func shapedLine(_ heard: String, dictionary: LineDictionary, meeting: UUID) -> String {
+        var corrected = dictionary.plain?.correct(heard) ?? heard
+        if let withScreen = dictionary.withScreen {
+            // ADR 0017 D25
+            let screened = withScreen.correct(heard) { heard, screen in
+                !dictionary.given.contains(screen.lowercased())
+                    && EverydayWords.contains(heard.lowercased())
+            }
+            let changed = Self.changedWords(corrected, screened)
+            if changed > 0 {
+                logger.notice(
+                    "meeting \(meeting, privacy: .public) screen words changed \(changed, privacy: .public) words"
+                )
+            }
+            corrected = screened
+        }
+        return shaper(expandsSnippets: false).shapedLine(corrected, dictionary: nil).text
+    }
+
+    // ADR 0017 D25
+    func lineDictionary(
+        locale: Locale, screen: ScreenWords, reusing built: LineDictionary?
+    ) -> LineDictionary {
+        let words = vocabulary.vocabulary
+        let replacements = learning.matcherReplacements(words)
+        if let built, built.locale == locale, built.screen == screen, built.vocabulary == words,
+            built.replacements == replacements
+        {
+            return built
+        }
+        let applies = DictionaryMatcher.applies(to: locale)
+        return LineDictionary(
+            locale: locale, screen: screen, vocabulary: words, replacements: replacements,
+            given: Set(screen.known.map { $0.lowercased() }),
+            plain: applies
+                ? DictionaryMatcher(words: words.words, replacements: replacements) : nil,
+            withScreen: applies && !screen.isEmpty
+                ? DictionaryMatcher(words: words.words, replacements: replacements, screen: screen)
+                : nil)
     }
 
     private func dictionary(
@@ -1435,13 +1472,22 @@ final class TakeCoordinator {
         return ScreenWords(text: reader.windowText(pid: app.pid))
     }
 
+    // ADR 0017 D25
+    func windowWords(pid: pid_t) async -> ScreenWords {
+        await Self.windowWords(windowReader, pid: pid)
+    }
+
+    @concurrent
+    private static func windowWords(
+        _ reader: any AccessibilityReading, pid: pid_t
+    ) async -> ScreenWords {
+        EverydayWords.load()
+        return ScreenWords(text: reader.windowText(pid: pid))
+    }
+
     // ADR 0006 D9
     private func logScreenWords(before: String, after: String, take id: UUID) {
-        let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
-        let (old, new) = (words(before), words(after))
-        let changed =
-            old.count == new.count
-            ? zip(old, new).filter { $0 != $1 }.count : max(old.count, new.count)
+        let changed = Self.changedWords(before, after)
         guard changed > 0 else { return }
         if AppFlavor.current == .dev {
             logger.notice(
@@ -1452,6 +1498,13 @@ final class TakeCoordinator {
                 "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
             )
         }
+    }
+
+    private static func changedWords(_ before: String, _ after: String) -> Int {
+        let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
+        let (old, new) = (words(before), words(after))
+        return old.count == new.count
+            ? zip(old, new).filter { $0 != $1 }.count : max(old.count, new.count)
     }
 
     // ADR 0001 D49

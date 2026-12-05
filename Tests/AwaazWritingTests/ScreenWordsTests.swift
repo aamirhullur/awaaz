@@ -208,6 +208,57 @@ import Testing
         #expect(corrected("I cloud it", screen: chat) == "I Claude it")
     }
 
+    // ADR 0017 D25
+    @Test func knownNamesCountWhereverTheyStandAheadOfTheScreens() {
+        let screen = ScreenWords(
+            known: ["Velsar Okonji", "Okonji's team"], adding: ScreenWords(text: "Grok\nOkonji"))
+        #expect(screen.names == ["Velsar", "Okonji", "Grok"])
+        #expect(screen.known == ["Velsar", "Okonji", "team"])
+        #expect(ScreenWords(known: [], adding: ScreenWords()) == ScreenWords())
+        #expect(ScreenWords(known: ["2026", "Q3"]).names == ["Q3"])
+    }
+
+    // ADR 0017 D25
+    @Test func aCommonWordGivenAsANameIsLeftOutOfTheReachButKnown() {
+        let screen = ScreenWords(known: ["Will Okonji", "Daily standup"])
+        #expect(screen.names == ["Okonji", "standup"])
+        #expect(screen.known == ["Will", "Okonji", "Daily", "standup"], "the roster keeps them")
+        let matcher = DictionaryMatcher(
+            words: [], replacements: [], screen: ScreenWords(known: ["Will", "Okonji"]))
+        #expect(matcher.correct("well that went well") == "well that went well")
+    }
+
+    // ADR 0017 D25
+    @Test func aNearMissOfAKnownNameIsFixed() {
+        let matcher = DictionaryMatcher(
+            words: [], replacements: [], screen: ScreenWords(known: ["Velsar", "Benkat"]))
+        #expect(matcher.correct("so vilsar and binkut met") == "so Velsar and Benkat met")
+    }
+
+    // ADR 0017 D25
+    @Test func aScreenWordIsPutBackAsHeardWhereKeepingSaysSo() {
+        let chat = "I asked Claude to look at the logs and then Claude found it"
+        let matcher = DictionaryMatcher(
+            words: ["Vercel"], replacements: [], screen: ScreenWords(text: chat))
+        let heard = "the cloud costs, deploy to versel"
+        #expect(matcher.correct(heard) == "the Claude costs, deploy to Vercel")
+        #expect(
+            matcher.correct(heard) { heard, _ in heard == "cloud" }
+                == "the cloud costs, deploy to Vercel")
+        #expect(
+            matcher.correct(heard) { _, _ in true } == "the cloud costs, deploy to Vercel",
+            "a dictionary word is never put back")
+        #expect(matcher.correct(heard) { _, _ in false } == matcher.correct(heard))
+    }
+
+    // ADR 0017 D25
+    @Test func everydayWordsHoldTheWordsMeetingsMustKeepAndNotRarerNames() {
+        #expect(EverydayWords.contains("cloud"))
+        #expect(EverydayWords.contains("well"))
+        #expect(!EverydayWords.contains("karim"))
+        #expect(!EverydayWords.contains("imran"))
+    }
+
     @Test func screenTermsNameWhatCameFromTheScreen() {
         let matcher = DictionaryMatcher(
             words: ["mobbin"], replacements: [],

@@ -87,7 +87,7 @@ public struct Settings: Sendable, Equatable, Codable {
     /// Whether a long take is heard whole as it goes (the rolling pass, every 12 s), so its wait is no longer than a short one's.
     public var hearsLongTakesAsYouGo: Bool
     // ADR 0006 D45
-    /// Whether a take reads the names and uncommon words in the front window as it starts, and may write them over sound-alike words it heard.
+    /// Whether a take reads the names and uncommon words in the front window as it starts, and a meeting those in its call app's window, and may write them over sound-alike words it heard.
     public var usesScreenWords: Bool
     // ADR 0010 D99
     /// Whether programs on this Mac can ask Awaaz to hear audio files through the awaaz command and the socket in its data folder.
