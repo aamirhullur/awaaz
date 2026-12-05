@@ -143,6 +143,7 @@ final class LineSocket: Sendable {
             let queued = io.withLock { io -> Queued in
                 guard !io.closed else { return .closed }
                 guard io.outboxBytes + io.feedBytes + size <= outboxLimit else { return .full }
+                assert(io.feed.isEmpty && io.answerLines == 0, "an earlier answer is still queued")
                 io.feed += lines + behind
                 io.feedBytes += size
                 io.answerLines = lines.count

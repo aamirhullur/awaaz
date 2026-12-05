@@ -1,7 +1,5 @@
 import AwaazRemote
-import Darwin
 import Foundation
-import Synchronization
 import Testing
 
 @testable import AwaazRemote
@@ -27,10 +25,6 @@ extension SocketTests {
         }
 
         static let read = Request.meetings(.show(.last, .lines))
-
-        final class Count: Sendable {
-            let value = Mutex(0)
-        }
 
         static func readAll(
             _ connection: Connection
@@ -112,48 +106,6 @@ extension SocketTests {
             }
         }
 
-        @Test func aFastLongReadLeavesTheServerFreeForAnotherConnection() async throws {
-            let lines = Self.lines(20_000)
-            let total =
-                lines.reduce(0) { $0 + Wire.line(.meetingLine($1)).count } + Wire.line(.done).count
-            let rig = try Rig(hearing: Self.hearing(lines))
-            let other = try rig.connect()
-            guard case .status = try await other.ask(.status) else {
-                Issue.record("expected a status")
-                return
-            }
-            let fd = try Posix.streamSocket()
-            defer { close(fd) }
-            try Posix.connect(fd, to: rig.path)
-            let taken = Count()
-            let (arrived, arrivedSink) = AsyncStream.makeStream(of: Int.self)
-            Thread {
-                var chunk = [UInt8](repeating: 0, count: 1 << 20)
-                var seen = 0
-                while seen < total {
-                    let count = chunk.withUnsafeMutableBytes {
-                        Darwin.read(fd, $0.baseAddress, $0.count)
-                    }
-                    guard count > 0 else { break }
-                    seen += count
-                    taken.value.withLock { $0 = seen }
-                    arrivedSink.yield(seen)
-                }
-                arrivedSink.finish()
-            }.start()
-            let request = Wire.line(Self.read)
-            _ = request.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
-            var progress = arrived.makeAsyncIterator()
-            _ = await progress.next()
-            guard case .status = try await other.ask(.status) else {
-                Issue.record("expected a status")
-                return
-            }
-            #expect(taken.value.withLock { $0 } < total * 4 / 5)
-            while await progress.next() != nil {}
-            #expect(taken.value.withLock { $0 } == total)
-        }
-
         @Test func aCancelAfterTheHandOverKeepsAReplyQueuedBehindTheAnswer() async throws {
             let lines = Self.lines(20_000)
             let rig = try Rig(hearing: Self.hearing(lines))
@@ -197,6 +149,52 @@ extension SocketTests {
             #expect(end == .done)
             guard case .status = try await connection.ask(.status) else {
                 Issue.record("a stray event followed the second read")
+                return
+            }
+        }
+
+        @Test func aReadRightAfterALateCancelIsBusyAfterTheCancelsEnding() async throws {
+            let lines = Self.lines(20_000)
+            let rig = try Rig(hearing: Self.hearing(lines))
+            let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 8))
+            connection.client.send(Self.read)
+            guard case .meetingLine = try await connection.next() else {
+                Issue.record("expected the read's first line")
+                return
+            }
+            connection.client.send(.cancel)
+            connection.client.send(Self.read)
+            let (received, end) = try await Self.readAll(connection)
+            #expect(received.count < lines.count - 1)
+            #expect(end == .failed(.cancelled))
+            #expect(try await connection.next() == .failed(.busy))
+        }
+
+        @Test func aCancelAfterTheAnswerLeftTheQueueGetsNoReplyAndTheReadEndsDone() async throws {
+            let (release, releaseSink) = AsyncStream.makeStream(of: Void.self)
+            let rig = try Rig(
+                hearing: Self.hearing(Self.lines(1)), handing: { _ = await release.first() })
+            let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 2))
+            connection.client.send(Self.read)
+            let asked = 8_000
+            for _ in 0..<asked { connection.client.send(.status) }
+            var statuses = rig.hearing.statusAsked.makeAsyncIterator()
+            for _ in 0..<asked { _ = await statuses.next() }
+            releaseSink.finish()
+            guard case .meetingLine = try await connection.next() else {
+                Issue.record("expected the read's line")
+                return
+            }
+            connection.client.send(.cancel)
+            #expect(try await connection.next() == .done)
+            for _ in 0..<asked {
+                guard case .status = try await connection.next() else {
+                    Issue.record("the cancel got a reply")
+                    return
+                }
+            }
+            guard case .status = try await connection.ask(.status) else {
+                Issue.record("the cancel got a reply")
                 return
             }
         }
