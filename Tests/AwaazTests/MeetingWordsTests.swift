@@ -74,6 +74,7 @@ nonisolated final class CallWindow: AccessibilityReading {
     nonisolated static let said: [Int: String] = [
         30: "so vilsar shared the deck", 40: "and binkut will ship it",
         50: "the cloud costs went up", 60: "so Karim shared the deck",
+        70: "deploy it to versel today",
     ]
 
     static let claudeChat = "I asked Claude to look at it, then Claude fixed it"
@@ -381,6 +382,79 @@ nonisolated final class CallWindow: AccessibilityReading {
             #expect(await eventually { call.lines.count == 1 })
             await call.meetings.stop()
             #expect(call.lines.map(\.text) == ["the Clowd costs went up"])
+        }
+    }
+
+    @Test func aReadThatLandsWhilePausedIsNotUsed() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(8)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(15.5)
+            try await call.start()
+            try #require(await eventually { window.waiting == 1 })
+            call.rig.recognizer.holdPieces()
+            call.play(through: 5.5)
+            try #require(await eventually { call.rig.recognizer.piecesWaiting == 1 })
+            call.meetings.pause()
+            window.release()
+            call.rig.recognizer.releasePieces()
+            try #require(await eventually { call.lines.count == 1 })
+            #expect(call.lines.first?.text == "so vilsar shared the deck")
+            window.text = "Orlen Pask\nBenkat Ruhl"
+            call.meetings.resume()
+            call.play(through: 15.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(window.reads == 2)
+            #expect(call.lines.last?.text == "and Benkat will ship it")
+        }
+    }
+
+    @Test func namesGivenMidCallCorrectTheNextLine() async throws {
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
+            twoLines(call)
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            call.meetings.know(["Benkat Ruhl"])
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == ["so vilsar shared the deck", "and Benkat will ship it"])
+        }
+    }
+
+    @Test func aLearnedRuleLeavingTheMatcherMidCallStopsCorrecting() async throws {
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
+            let learning = call.rig.coordinator.learning
+            try call.rig.store.learnReplacement(
+                Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
+            call.rig.vocabulary.store = call.rig.store
+            learning.store = call.rig.store
+            try #require(
+                await eventually {
+                    !learning.matcherReplacements(call.rig.vocabulary.vocabulary).isEmpty
+                })
+            lines(call, [0.7, 0.7])
+            try await call.start()
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            learning.store = nil
+            #expect(learning.matcherReplacements(call.rig.vocabulary.vocabulary).isEmpty)
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == [
+                    "deploy it to Vercel today", "deploy it to versel today",
+                ])
         }
     }
 

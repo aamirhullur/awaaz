@@ -316,6 +316,8 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
 
     func piecesReady() async -> Bool { true }
 
+    var piecesWaiting: Int { state.withLock { $0.heldPieces.count } }
+
     func holdPieces() {
         state.withLock { $0.piecesHeld = true }
     }
