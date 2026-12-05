@@ -22,7 +22,31 @@ extension SocketTests {
             private let output = Pipe()
             private let errors = Pipe()
 
-            init(_ arguments: [String], in directory: URL? = nil) throws {
+            static func screen() throws -> (screen: Int32, output: FileHandle) {
+                var screen: Int32 = 0
+                var output: Int32 = 0
+                guard openpty(&screen, &output, nil, nil, nil) == 0 else {
+                    throw RemoteError.system(call: "openpty", errno: errno)
+                }
+                Posix.nonBlocking(screen)
+                return (screen, FileHandle(fileDescriptor: output, closeOnDealloc: true))
+            }
+
+            static func shown(on screen: Int32) -> String {
+                var bytes: [UInt8] = []
+                var chunk = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    let count = chunk.withUnsafeMutableBytes {
+                        Darwin.read(screen, $0.baseAddress, $0.count)
+                    }
+                    guard count > 0 else { break }
+                    bytes += chunk[..<count]
+                }
+                close(screen)
+                return String(decoding: bytes, as: UTF8.self)
+            }
+
+            init(_ arguments: [String], in directory: URL? = nil, onTerminal: Bool = false) throws {
                 let executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
                     .appending(path: "AwaazCommand")
                 let (finished, sink) = AsyncStream.makeStream(of: Run.self)
@@ -30,16 +54,19 @@ extension SocketTests {
                 process.executableURL = executable
                 process.arguments = arguments
                 process.currentDirectoryURL = directory
-                process.standardOutput = output
+                let terminal = onTerminal ? try Self.screen() : nil
+                process.standardOutput = terminal?.output ?? output
                 process.standardError = errors
                 let (output, errors) = (output, errors)
+                let screen = terminal?.screen
                 process.terminationHandler = { process in
                     sink.yield(
                         Run(
                             status: process.terminationStatus,
-                            output: String(
-                                decoding: output.fileHandleForReading.readDataToEndOfFile(),
-                                as: UTF8.self),
+                            output: screen.map(Self.shown(on:))
+                                ?? String(
+                                    decoding: output.fileHandleForReading.readDataToEndOfFile(),
+                                    as: UTF8.self),
                             errors: String(
                                 decoding: errors.fileHandleForReading.readDataToEndOfFile(),
                                 as: UTF8.self)))
@@ -106,6 +133,27 @@ extension SocketTests {
                     #"{"text":"Hello wor","type":"update","v":1}"#,
                     #"{"engine":"parakeet","heard":2,"text":"Hello world.","type":"finished","v":1}"#,
                 ])
+        }
+
+        @Test func aTranscriptsHiddenCharactersAreEscapedInJSONAndReplacedOnATerminal()
+            async throws
+        {
+            let rig = try Rig()
+            let file = try audio()
+            let said = Transcript(text: "pay \u{202E}321", heard: .seconds(1), engine: .apple)
+            let json = try Command([
+                "--socket", rig.path, "transcribe", file.path(percentEncoded: false), "--json",
+            ])
+            try #require(await rig.nextCall()).steps.yield(.finish(said))
+            let printed = try #require(await json.run())
+            #expect(printed.output.contains(#""text":"pay \u202E321""#))
+            #expect(!printed.output.unicodeScalars.contains("\u{202E}"))
+            let terminal = try Command(
+                ["--socket", rig.path, "transcribe", file.path(percentEncoded: false)],
+                onTerminal: true)
+            try #require(await rig.nextCall()).steps.yield(.finish(said))
+            let shown = try #require(await terminal.run())
+            #expect(shown.output == "pay \u{FFFD}321\r\n")
         }
 
         @Test(arguments: [
@@ -208,6 +256,54 @@ extension SocketTests {
             let run = try #require(await command.run())
             #expect(run.status == Outcome.busy.rawValue)
             #expect(run.errors == Outcome.takenBack + "\n")
+        }
+
+        @Test func anAppOlderThanAReadSaysToUpdateAwaaz() async throws {
+            let folder = try Rig.makeFolder()
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let path = folder + "/" + SocketPlace.fileName
+            let listener = try Posix.streamSocket()
+            defer { close(listener) }
+            try Posix.bind(listener, to: path)
+            try #require(Darwin.listen(listener, 1) == 0)
+            let app = Task.detached {
+                let fd = accept(listener, nil, nil)
+                var byte: UInt8 = 0
+                while read(fd, &byte, 1) > 0, byte != 10 {}
+                let line = Array(#"{"v":1,"type":"rejected","reason":"unreadableLine"}"#.utf8)
+                _ = (line + [10]).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                while read(fd, &byte, 1) > 0 {}
+                close(fd)
+            }
+            let run = try #require(await Command(["--socket", path, "meetings", "list"]).run())
+            await app.value
+            #expect(run.status == Outcome.failed.rawValue)
+            #expect(
+                run.errors == "The running Awaaz is older than this awaaz command; update Awaaz.\n")
+        }
+
+        @Test func markdownPrintsEachPieceAsItArrives() async throws {
+            let folder = try Rig.makeFolder()
+            defer { try? FileManager.default.removeItem(atPath: folder) }
+            let path = folder + "/" + SocketPlace.fileName
+            let listener = try Posix.streamSocket()
+            defer { close(listener) }
+            try Posix.bind(listener, to: path)
+            try #require(Darwin.listen(listener, 1) == 0)
+            let app = Task.detached {
+                let fd = accept(listener, nil, nil)
+                var byte: UInt8 = 0
+                while read(fd, &byte, 1) > 0, byte != 10 {}
+                let line = Array(##"{"v":1,"type":"text","text":"# Launch\n\n"}"##.utf8)
+                _ = (line + [10]).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+                close(fd)
+            }
+            let run = try #require(
+                await Command(["--socket", path, "meetings", "show", "last"]).run())
+            await app.value
+            #expect(run.output == "# Launch\n\n")
+            #expect(run.errors == "Awaaz closed the connection.\n")
+            #expect(run.status == Outcome.failed.rawValue)
         }
 
         @Test func anAppNewerThanTheCommandSaysToUseTheAppsCommand() async throws {

@@ -1,19 +1,51 @@
 import Darwin
 import Dispatch
 import Foundation
+import Synchronization
 
 /// One connection to a running server: send requests, read the events it answers with.
 public final class RemoteClient: Sendable {
+    /// The events the server sends, in order, ending when the connection closes.
+    public struct Events: AsyncSequence, Sendable {
+        public typealias Element = Event
+
+        let stream: AsyncThrowingStream<Event, any Error>
+        let taken: @Sendable () -> Void
+
+        /// Reads the next event; a caller that stops reading stops the client reading the socket.
+        public struct AsyncIterator: AsyncIteratorProtocol {
+            var base: AsyncThrowingStream<Event, any Error>.AsyncIterator
+            let taken: @Sendable () -> Void
+
+            /// The next event, or nil once the connection closed.
+            public mutating func next(
+                isolation actor: isolated (any Actor)? = #isolation
+            ) async throws -> Event? {
+                let event = try await base.next(isolation: actor)
+                if event != nil { taken() }
+                return event
+            }
+        }
+
+        /// Starts reading the events.
+        public func makeAsyncIterator() -> AsyncIterator {
+            AsyncIterator(base: stream.makeAsyncIterator(), taken: taken)
+        }
+    }
+
+    // ADR 0015 D5
+    static let heldEvents = 1024
+
     /// The events the server sends, ending when the connection closes.
-    public let events: AsyncThrowingStream<Event, any Error>
+    public let events: Events
     private let socket: LineSocket
 
     /// Connects to the socket at path; throws notRunning when no server listens there.
     public convenience init(path: String) throws(RemoteError) {
-        try self.init(path: path, eventLimit: 1024)
+        try self.init(path: path, heldEvents: Self.heldEvents)
     }
 
-    init(path: String, eventLimit: Int) throws(RemoteError) {
+    init(path: String, heldEvents: Int) throws(RemoteError) {
         let fd = try Posix.streamSocket()
         do throws(RemoteError) {
             try Posix.connect(fd, to: path)
@@ -24,10 +56,15 @@ public final class RemoteClient: Sendable {
         let socket = LineSocket(
             fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"),
             lineLimit: LineSocket.eventLineLimit)
-        let (events, continuation) = AsyncThrowingStream.makeStream(
-            of: Event.self, bufferingPolicy: .bufferingOldest(eventLimit))
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self)
+        let waiting = Mutex(0)
         self.socket = socket
-        self.events = events
+        events = Events(stream: stream) {
+            waiting.withLock { count in
+                count -= 1
+                if count == heldEvents / 2 { socket.hold(false) }
+            }
+        }
         continuation.onTermination = { _ in socket.close() }
         socket.start(
             onLine: { received in
@@ -37,9 +74,11 @@ public final class RemoteClient: Sendable {
                 }
                 switch Wire.event(from: bytes) {
                 case .success(let event):
-                    guard case .dropped = continuation.yield(event) else { return }
-                    continuation.finish(throwing: RemoteError.tooManyEvents)
-                    socket.close()
+                    waiting.withLock { count in
+                        count += 1
+                        if count == heldEvents { socket.hold(true) }
+                        continuation.yield(event)
+                    }
                 case .failure(let rejection): continuation.finish(throwing: rejection)
                 }
             },

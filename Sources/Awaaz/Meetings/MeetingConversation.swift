@@ -1,7 +1,7 @@
 import AwaazStore
 import Foundation
 
-struct MeetingConversation: Equatable {
+nonisolated struct MeetingConversation: Equatable {
     enum Voice: Hashable {
         case you
         case speaker(UUID)

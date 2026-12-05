@@ -1,4 +1,5 @@
 import AwaazRemote
+import Foundation
 
 enum Outcome: Int32 {
     case done = 0
@@ -16,7 +17,8 @@ enum Outcome: Int32 {
         case .off: self = .off
         case .modelsPreparing: self = .notReady
         case .cancelled: self = .cancelled
-        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .tooLong, .internal:
+        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .tooLong, .notFound,
+            .internal:
             self = .failed
         }
     }
@@ -24,14 +26,25 @@ enum Outcome: Int32 {
     static func message(_ failure: TranscribeFailure, locale: String? = nil) -> String {
         switch failure {
         case .busy: "Awaaz is busy with another take or request; try again when it ends."
-        case .off: "Requests from other apps are off in Awaaz Settings."
+        case .off: offline
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
         case .fileUnreadable: "Awaaz could not read the file it was sent."
         case .unsupportedAudio: "Awaaz cannot hear this kind of audio file."
         case .unsupportedLocale: "Awaaz cannot hear \(locale ?? "its own language") on this Mac."
         case .tooLong: "This file is longer than the 2 hours Awaaz hears in one request."
-        case .internal: "Awaaz could not hear the file."
+        case .notFound, .internal: "Awaaz could not hear the file."
+        }
+    }
+
+    static let offline = "Let other apps use awaaz is off in Awaaz Settings, General."
+
+    static func message(_ failure: TranscribeFailure, reading request: MeetingsRequest) -> String {
+        switch (failure, request) {
+        case (.notFound, .show(.id(let id), _)): "Awaaz has no meeting \(id.uuidString)."
+        case (.notFound, _): "Awaaz has no meetings yet."
+        case (.internal, _): "Awaaz could not read its meetings."
+        default: message(failure)
         }
     }
 
@@ -52,6 +65,15 @@ enum Outcome: Int32 {
             "This awaaz command is older than the running app; use the awaaz inside Awaaz.app."
         case .unreadableLine, .lineTooLong, .noFile:
             "Awaaz and this awaaz command do not understand each other."
+        }
+    }
+
+    static let olderApp = "The running Awaaz is older than this awaaz command; update Awaaz."
+
+    static func message(refusingRead rejection: Rejection) -> String {
+        switch rejection {
+        case .unreadableLine: olderApp
+        default: message(rejection)
         }
     }
 }

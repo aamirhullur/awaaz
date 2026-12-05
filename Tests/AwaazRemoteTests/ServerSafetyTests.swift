@@ -149,16 +149,24 @@ extension SocketTests {
             #expect(try await connection.next() == .finished(long))
         }
 
-        @Test func aClientThatStopsTakingEventsIsClosedAndThrows() async throws {
+        @Test func aClientThatStopsTakingEventsHoldsItsReadsAndLosesNone() async throws {
             let rig = try Rig()
-            let connection = Connection(try RemoteClient(path: rig.path, eventLimit: 4))
+            let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 4))
             connection.transcribe(TranscribeRequest(live: true))
             let call = try #require(await rig.nextCall())
             let update = TranscriptUpdate(text: "Hello")
+            let heard = Transcript(text: "Hello there.", heard: .seconds(3), engine: .parakeet)
             for _ in 0..<50 { call.steps.yield(.update(update)) }
-            #expect(await call.ending.first() == .failed(.cancelled))
-            for _ in 0..<4 { #expect(try await connection.next() == .update(update)) }
-            await #expect(throws: RemoteError.tooManyEvents) { try await connection.next() }
+            call.steps.yield(.finish(heard))
+            #expect(await call.ending.first() == .finished)
+            var events: [Event] = []
+            while let event = try await connection.next() {
+                events.append(event)
+                if case .finished = event { break }
+            }
+            #expect(events.last == .finished(heard))
+            #expect(events.count >= 2)
+            #expect(events.dropLast().allSatisfy { $0 == .update(update) })
         }
     }
 }

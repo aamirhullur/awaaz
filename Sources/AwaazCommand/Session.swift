@@ -20,9 +20,7 @@ struct Session {
                 let reason =
                     errno == ENOENT
                     ? "it does not exist" : String(cString: strerror(errno)).lowercased()
-                if invocation.json {
-                    write(Wire.line(.failed(.fileUnreadable)), to: .standardOutput)
-                }
+                if invocation.json { writeJSON(Wire.line(.failed(.fileUnreadable))) }
                 return complain("awaaz could not open \(file): \(reason).", .failed)
             }
             audio = opened
@@ -38,37 +36,40 @@ struct Session {
         }
         defer { client.close() }
         let interrupted = OSAllocatedUnfairLock(initialState: false)
-        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-        defer { interrupt.cancel() }
-        interrupt.setEventHandler {
-            interrupted.withLock { $0 = true }
-            client.send(.cancel)
-            signal(SIGINT, SIG_DFL)
-        }
-        interrupt.activate()
+        var interrupt: (any DispatchSourceSignal)?
+        defer { interrupt?.cancel() }
         switch invocation.action {
         case .status:
             client.send(.status)
         case .transcribe(_, let request):
-            signal(SIGINT, SIG_IGN)
+            interrupt = Self.cancelOnInterrupt(client, interrupted: interrupted)
             client.send(.transcribe(request), file: audio)
+        case .meetings(let request):
+            client.send(.meetings(request))
         }
         var redrawn = false
+        var answer = Answer()
         do {
             for try await event in client.events {
-                if invocation.json { write(Wire.line(event), to: .standardOutput) }
+                if invocation.json, !invocation.reads { writeJSON(Wire.line(event)) }
                 switch event {
                 case .status(let status):
                     if !invocation.json { say(describe(status)) }
                     return .done
                 case .update(let update):
                     guard !invocation.json, terminal else { continue }
-                    let line = LiveLine.fitting(update.text, columns: columns)
+                    let line = LiveLine.fitting(
+                        Answer.printable(update.text, keepingLines: false), columns: columns)
                     write(Array("\r\u{1B}[2K\(line)".utf8), to: .standardOutput)
                     redrawn = true
                 case .finished(let transcript):
                     if redrawn { write(Array("\r\u{1B}[2K".utf8), to: .standardOutput) }
-                    if !invocation.json { say(transcript.text) }
+                    if !invocation.json {
+                        say(
+                            terminal
+                                ? Answer.printable(transcript.text, keepingLines: true)
+                                : transcript.text)
+                    }
                     return .done
                 case .failed(let failure):
                     if redrawn { write(Array("\n".utf8), to: .standardOutput) }
@@ -76,9 +77,22 @@ struct Session {
                     if failure == .cancelled, !interrupted.withLock({ $0 }) {
                         return complain(Outcome.takenBack, .busy)
                     }
+                    if case .meetings(let request) = invocation.action {
+                        return complain(
+                            Outcome.message(failure, reading: request), Outcome(failure))
+                    }
                     return complain(Outcome.message(failure, locale: locale), Outcome(failure))
+                case .rejected(let rejection) where invocation.reads:
+                    return complain(Outcome.message(refusingRead: rejection), .failed)
                 case .rejected(let rejection):
                     return complain(Outcome.message(rejection), .failed)
+                case .text(let piece):
+                    let shown = terminal ? Answer.printable(piece, keepingLines: true) : piece
+                    write(Array(shown.utf8), to: .standardOutput)
+                case .meeting, .meetingLine:
+                    answer.append(event)
+                case .done:
+                    return show(answer)
                 }
             }
             return complain("Awaaz closed the connection.", .failed)
@@ -87,6 +101,25 @@ struct Session {
         } catch {
             return complain("Lost Awaaz: \(error).", .failed)
         }
+    }
+
+    func show(_ answer: Answer) -> Outcome {
+        guard case .meetings(let request) = invocation.action else { return .done }
+        switch (request, invocation.json) {
+        case (.list, true):
+            writeJSON(Answer.json(answer.meetings))
+        case (.list, false):
+            if answer.meetings.isEmpty { return complain("Awaaz has no meetings yet.", .done) }
+            for meeting in answer.meetings { say(Answer.row(meeting)) }
+        case (.show, true):
+            guard let meeting = answer.meetings.first else {
+                return complain("Awaaz sent no meeting.", .failed)
+            }
+            writeJSON(Answer.json(Answer.Shown(meeting: meeting, lines: answer.lines)))
+        case (.show, false):
+            break
+        }
+        return .done
     }
 
     var columns: Int {
@@ -109,6 +142,25 @@ struct Session {
             }
         let take = status.takeRunning ? "busy with a take or a request" : "idle"
         return "Awaaz \(status.appVersion), protocol \(remoteProtocolVersion): \(english), \(take)"
+    }
+
+    static func cancelOnInterrupt(
+        _ client: RemoteClient, interrupted: OSAllocatedUnfairLock<Bool>
+    ) -> any DispatchSourceSignal {
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        interrupt.setEventHandler {
+            interrupted.withLock { $0 = true }
+            client.send(.cancel)
+            signal(SIGINT, SIG_DFL)
+        }
+        interrupt.activate()
+        return interrupt
+    }
+
+    // ADR 0015 D17
+    func writeJSON(_ json: [UInt8]) {
+        write(Answer.jsonLine(json), to: .standardOutput)
     }
 
     func say(_ text: String) {
