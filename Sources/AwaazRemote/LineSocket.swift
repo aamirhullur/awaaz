@@ -23,6 +23,7 @@ final class LineSocket: Sendable {
         var outboxBytes = 0
         var feed: ArraySlice<[UInt8]> = []
         var feedBytes = 0
+        var answerLines = 0
         var drained: (@Sendable () -> Void)?
         var reader: (any DispatchSourceRead)?
         var writer: (any DispatchSourceWrite)?
@@ -132,14 +133,19 @@ final class LineSocket: Sendable {
     }
 
     // ADR 0015 D15
-    func write(feed lines: [[UInt8]], drained: @escaping @Sendable () -> Void) {
-        let size = lines.reduce(0) { $0 + $1.count }
+    func write(
+        answer lines: [[UInt8]], accepted: @escaping @Sendable () -> [[UInt8]]?,
+        drained: @escaping @Sendable () -> Void
+    ) {
         queue.async { [self] in
+            guard let behind = accepted() else { return }
+            let size = (lines + behind).reduce(0) { $0 + $1.count }
             let queued = io.withLock { io -> Queued in
                 guard !io.closed else { return .closed }
                 guard io.outboxBytes + io.feedBytes + size <= outboxLimit else { return .full }
-                io.feed += lines
+                io.feed += lines + behind
                 io.feedBytes += size
+                io.answerLines = lines.count
                 io.drained = drained
                 return .queued
             }
@@ -155,11 +161,16 @@ final class LineSocket: Sendable {
         }
     }
 
-    func dropFeed() {
+    // ADR 0015 D16
+    func cancelAnswer(with ending: [UInt8]) {
+        dispatchPrecondition(condition: .onQueue(queue))
         io.withLock { io in
-            io.feed = []
-            io.feedBytes = 0
-            io.drained = nil
+            guard io.answerLines > 0 else { return }
+            let dropped = io.feed.prefix(io.answerLines)
+            io.feedBytes -= dropped.reduce(0) { $0 + $1.count }
+            io.feed = [ending] + io.feed.dropFirst(io.answerLines)
+            io.feedBytes += ending.count
+            io.answerLines = 0
         }
     }
 
@@ -225,6 +236,7 @@ final class LineSocket: Sendable {
         var control = [UInt8](
             repeating: 0, count: Self.headerSize + Self.filesPerRead * MemoryLayout<Int32>.size)
         var lines: [Received] = []
+        var taken = 0
         while true {
             let (count, files) = chunk.withUnsafeMutableBytes { body in
                 control.withUnsafeMutableBytes { rights in
@@ -261,6 +273,9 @@ final class LineSocket: Sendable {
                     Log.remote.error("closed a connection that sent files without a line")
                     return (lines, true)
                 }
+                taken += count
+                // ADR 0015 D16
+                guard taken < Self.turnLimit else { return (lines, false) }
                 continue
             }
             if count < 0, errno == EINTR { continue }
@@ -325,6 +340,7 @@ final class LineSocket: Sendable {
     private static func refill(_ io: inout IO) {
         while io.outboxBytes < feedLowWater, let line = io.feed.popFirst() {
             io.feedBytes -= line.count
+            io.answerLines = max(io.answerLines - 1, 0)
             io.outbox.append(Outgoing(bytes: line[...], file: nil, replaceable: false))
             io.outboxBytes += line.count
         }
@@ -341,6 +357,7 @@ final class LineSocket: Sendable {
             io.outboxBytes = 0
             io.feed = []
             io.feedBytes = 0
+            io.answerLines = 0
             io.drained = nil
             io.writer?.cancel()
             io.writer = nil

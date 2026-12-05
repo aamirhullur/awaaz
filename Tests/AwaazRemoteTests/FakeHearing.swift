@@ -24,6 +24,8 @@ final class FakeHearing: RemoteHearing {
 
     let calls: AsyncStream<Call>
     private let sink: AsyncStream<Call>.Continuation
+    let statusAsked: AsyncStream<Void>
+    private let statusSink: AsyncStream<Void>.Continuation
     let report: RemoteStatus
     let readsAllowed: Bool
     let answer: @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply
@@ -36,12 +38,16 @@ final class FakeHearing: RemoteHearing {
         }
     ) {
         (calls, sink) = AsyncStream.makeStream(of: Call.self)
+        (statusAsked, statusSink) = AsyncStream.makeStream(of: Void.self)
         self.report = report
         self.readsAllowed = readsAllowed
         self.answer = answer
     }
 
-    func status() async -> RemoteStatus { report }
+    func status() async -> RemoteStatus {
+        statusSink.yield()
+        return report
+    }
 
     func allows(_ access: Access) async -> Bool { readsAllowed }
 

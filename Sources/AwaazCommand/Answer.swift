@@ -32,7 +32,25 @@ struct Answer {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(value) else { return [] }
-        return Array(data) + [UInt8(ascii: "\n")]
+        return Array(escaped(String(decoding: data, as: UTF8.self)).utf8) + [UInt8(ascii: "\n")]
+    }
+
+    // ADR 0015 D17
+    static func escaped(_ json: String) -> String {
+        var shown = ""
+        for scalar in json.unicodeScalars {
+            if hides(scalar) {
+                let hex = String(scalar.value, radix: 16, uppercase: true)
+                shown += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+            } else {
+                shown.unicodeScalars.append(scalar)
+            }
+        }
+        return shown
+    }
+
+    static func hides(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .control || hidden.contains(scalar.value)
     }
 
     static let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
@@ -58,8 +76,7 @@ struct Answer {
             switch scalar {
             case "\n": shown.append(keepingLines ? scalar : " ")
             case "\t": shown.append(scalar)
-            case _
-            where scalar.properties.generalCategory == .control || hidden.contains(scalar.value):
+            case _ where hides(scalar):
                 shown.append("\u{FFFD}")
             default: shown.append(scalar)
             }
