@@ -486,20 +486,23 @@ final class TakeCoordinator {
     }
 
     // ADR 0017 D8
-    func shapedLine(
-        _ heard: String, dictionary: LineDictionary, meeting: UUID
-    ) -> ShapedText {
-        if let plain = dictionary.plain, let withScreen = dictionary.withScreen {
+    func shapedLine(_ heard: String, dictionary: LineDictionary, meeting: UUID) -> String {
+        var corrected = dictionary.plain?.correct(heard) ?? heard
+        if let withScreen = dictionary.withScreen {
             // ADR 0017 D25
-            let changed = Self.changedWords(plain.correct(heard), withScreen.correct(heard))
+            let screened = withScreen.correct(heard) { heard, screen in
+                !dictionary.given.contains(screen.lowercased())
+                    && EverydayWords.contains(heard.lowercased())
+            }
+            let changed = Self.changedWords(corrected, screened)
             if changed > 0 {
                 logger.notice(
                     "meeting \(meeting, privacy: .public) screen words changed \(changed, privacy: .public) words"
                 )
             }
+            corrected = screened
         }
-        return shaper(expandsSnippets: false).shapedLine(
-            heard, dictionary: dictionary.withScreen ?? dictionary.plain)
+        return shaper(expandsSnippets: false).shapedLine(corrected, dictionary: nil).text
     }
 
     // ADR 0017 D25
@@ -516,6 +519,7 @@ final class TakeCoordinator {
         let applies = DictionaryMatcher.applies(to: locale)
         return LineDictionary(
             locale: locale, screen: screen, vocabulary: words, replacements: replacements,
+            given: Set(screen.known.map { $0.lowercased() }),
             plain: applies
                 ? DictionaryMatcher(words: words.words, replacements: replacements) : nil,
             withScreen: applies && !screen.isEmpty
@@ -1462,16 +1466,22 @@ final class TakeCoordinator {
         }
     }
 
+    @concurrent
+    private static func screenWords(_ reader: any AccessibilityReading) async -> ScreenWords {
+        guard let app = reader.frontmostApp() else { return ScreenWords() }
+        return ScreenWords(text: reader.windowText(pid: app.pid))
+    }
+
     // ADR 0017 D25
     func windowWords(pid: pid_t) async -> ScreenWords {
-        await Self.screenWords(windowReader, pid: pid)
+        await Self.windowWords(windowReader, pid: pid)
     }
 
     @concurrent
-    private static func screenWords(
-        _ reader: any AccessibilityReading, pid: pid_t? = nil
+    private static func windowWords(
+        _ reader: any AccessibilityReading, pid: pid_t
     ) async -> ScreenWords {
-        guard let pid = pid ?? reader.frontmostApp()?.pid else { return ScreenWords() }
+        EverydayWords.load()
         return ScreenWords(text: reader.windowText(pid: pid))
     }
 

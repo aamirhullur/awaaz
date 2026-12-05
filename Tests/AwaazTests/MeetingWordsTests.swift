@@ -73,7 +73,10 @@ nonisolated final class CallWindow: AccessibilityReading {
 @MainActor @Suite struct MeetingWordsTests {
     nonisolated static let said: [Int: String] = [
         30: "so vilsar shared the deck", 40: "and binkut will ship it",
+        50: "the cloud costs went up", 60: "so Karim shared the deck",
     ]
+
+    static let claudeChat = "I asked Claude to look at it, then Claude fixed it"
 
     static let tiles = "Orlen Pask\nVelsar Okonji\nChat\nOrlen Pask: the deck is up"
 
@@ -81,6 +84,15 @@ nonisolated final class CallWindow: AccessibilityReading {
         FakeRecognizer(takes: ["hello there"]) { samples in
             said[Int(((samples.map(abs).max() ?? 0) * 100).rounded())] ?? ""
         }
+    }
+
+    private func lines(_ call: FakeCall, _ loudness: [Float]) {
+        call.them.pause(0.5)
+        for level in loudness {
+            call.them.say(2, loudness: level)
+            call.them.pause(3)
+        }
+        call.you.pause(0.5 + 5 * Double(loudness.count))
     }
 
     private func twoLines(_ call: FakeCall, second: Float = 0.4) {
@@ -316,6 +328,59 @@ nonisolated final class CallWindow: AccessibilityReading {
             await call.meetings.stop()
             #expect(
                 call.lines.map(\.text) == ["so Velsar shared the deck", "and Benkat will ship it"])
+        }
+    }
+
+    @Test func aWindowWordNeverReplacesACommonHeardWord() async throws {
+        let window = CallWindow(Self.claudeChat)
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            lines(call, [0.5])
+            try await call.start()
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.lines.map(\.text) == ["the cloud costs went up"])
+        }
+    }
+
+    @Test func aWindowNameStillFixesARareHearingOfIt() async throws {
+        let window = CallWindow("ask Kerim about it, then Kerim replied")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            lines(call, [0.6])
+            try await call.start()
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.lines.map(\.text) == ["so Kerim shared the deck"])
+        }
+    }
+
+    @Test func aDictionaryWordInTheWindowStillCorrectsACommonHearing() async throws {
+        let window = CallWindow(Self.claudeChat + "\nVelsar Okonji")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            call.rig.vocabulary.store = call.rig.store
+            call.rig.vocabulary.addWord("Claude")
+            lines(call, [0.5])
+            try await call.start()
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.lines.map(\.text) == ["the Claude costs went up"])
+        }
+    }
+
+    @Test func aGivenNameStillCorrectsACommonHearing() async throws {
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
+            lines(call, [0.5])
+            try await call.start()
+            call.meetings.know(["Clowd Ferris"])
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.lines.map(\.text) == ["the Clowd costs went up"])
         }
     }
 
