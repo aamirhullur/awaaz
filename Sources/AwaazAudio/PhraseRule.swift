@@ -1,4 +1,4 @@
-// ADR 0003 D208
+// ADR 0003 D209
 /// When a phrase of one track opens and ends, judged on its 20 ms buckets: a phrase is what one person says up to a pause, and it turns final at once when they stop.
 public struct PhraseRule: Sendable {
     /// What a bucket did to the phrase. Bucket numbers count every bucket the rule was given.
@@ -9,7 +9,7 @@ public struct PhraseRule: Sendable {
         case ended(end: Int, level: Float)
     }
 
-    // ADR 0003 D209
+    // ADR 0003 D210
     static let bucket = 0.02
     static let pause = 0.6
     static let speech = 1.0
@@ -81,7 +81,7 @@ public struct PhraseRule: Sendable {
         }
         Self.measure(rms, into: &current)
         stretch = current
-        // ADR 0003 D208
+        // ADR 0003 D209
         var events: [Event] = current.isOpen && !wasOpen ? [.opened(start: current.start)] : []
         let silent = index - current.lastVoice
         if silent >= Self.quietBuckets

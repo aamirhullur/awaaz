@@ -40,7 +40,7 @@ import Testing
         return play(sounds, into: &rule).map(\.event)
     }
 
-    // ADR 0003 D209
+    // ADR 0003 D210
     @Test func aPhraseOpensOnItsSpeechWithAPadBeforeItsFirstVoice() {
         var rule = PhraseRule()
         let heard = play([.quiet(20), .murmur(3), .speech(30)], into: &rule)
@@ -94,7 +94,7 @@ import Testing
         #expect(rule.close().count == 1)
     }
 
-    // ADR 0003 D208
+    // ADR 0003 D209
     @Test func aMurmurUnderTheSpeechFloorOpensNothingAndIsForgotten() {
         var rule = PhraseRule()
         #expect(play([.quiet(10), .murmur(100), .quiet(60)], into: &rule).isEmpty)
@@ -146,7 +146,7 @@ import Testing
         #expect(abs((rule.openLevel ?? 0) - Self.speech) < 0.0001)
     }
 
-    // ADR 0003 D208
+    // ADR 0003 D209
     @Test func noPhraseOpensBeforeTheSettledBucket() {
         var rule = PhraseRule()
         let pattern: [Sound] = [
@@ -175,7 +175,7 @@ import Testing
         #expect(opened == 4)
     }
 
-    // ADR 0003 D208
+    // ADR 0003 D209
     @Test func aPadLoudEnoughToOpenThePhraseStillSaysItOpened() {
         var rule = PhraseRule()
         var events: [PhraseRule.Event] = []
@@ -193,7 +193,7 @@ import Testing
         #expect(end == 21)
     }
 
-    // ADR 0003 D209
+    // ADR 0003 D210
     @Test func exactlyASecondOfVoiceEndsAtThePause() {
         var rule = PhraseRule()
         let heard = play([.speech(50), .quiet(30)], into: &rule)
@@ -206,7 +206,7 @@ import Testing
         #expect(Int((Double(end) * PhraseRule.bucket * 16_000).rounded()) == 19_200)
     }
 
-    // ADR 0003 D208
+    // ADR 0003 D209
     @Test func aGroupExactlyAtTheSpeechFloorOpensAPhrase() throws {
         let floor = try #require(Self.atTheFloor)
         var rule = PhraseRule()
