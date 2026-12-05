@@ -487,12 +487,40 @@ final class TakeCoordinator {
 
     // ADR 0017 D8
     func shapedLine(
-        _ heard: String, locale: Locale, screen: ScreenWords, meeting: UUID
+        _ heard: String, dictionary: LineDictionary, meeting: UUID
     ) -> ShapedText {
-        let matcher = dictionary(
-            dictionary(for: locale), adding: screen, locale: locale, heard: heard,
-            for: "meeting \(meeting)")
-        return shaper(expandsSnippets: false).shapedLine(heard, dictionary: matcher)
+        if let plain = dictionary.plain, let withScreen = dictionary.withScreen {
+            // ADR 0017 D25
+            let changed = Self.changedWords(plain.correct(heard), withScreen.correct(heard))
+            if changed > 0 {
+                logger.notice(
+                    "meeting \(meeting, privacy: .public) screen words changed \(changed, privacy: .public) words"
+                )
+            }
+        }
+        return shaper(expandsSnippets: false).shapedLine(
+            heard, dictionary: dictionary.withScreen ?? dictionary.plain)
+    }
+
+    // ADR 0017 D25
+    func lineDictionary(
+        locale: Locale, screen: ScreenWords, reusing built: LineDictionary?
+    ) -> LineDictionary {
+        let words = vocabulary.vocabulary
+        let replacements = learning.matcherReplacements(words)
+        if let built, built.locale == locale, built.screen == screen, built.vocabulary == words,
+            built.replacements == replacements
+        {
+            return built
+        }
+        let applies = DictionaryMatcher.applies(to: locale)
+        return LineDictionary(
+            locale: locale, screen: screen, vocabulary: words, replacements: replacements,
+            plain: applies
+                ? DictionaryMatcher(words: words.words, replacements: replacements) : nil,
+            withScreen: applies && !screen.isEmpty
+                ? DictionaryMatcher(words: words.words, replacements: replacements, screen: screen)
+                : nil)
     }
 
     private func dictionary(
@@ -1407,10 +1435,12 @@ final class TakeCoordinator {
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
         await sessions[id]?.screenRead?.value
         var dictionary = sessions[id]?.dictionary
-        if let session = sessions[id] {
-            dictionary = self.dictionary(
-                dictionary, adding: session.screen, locale: session.locale, heard: transcript,
-                for: "take \(id)")
+        if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
+            let withScreen = self.dictionary(for: session.locale, screen: session.screen)
+        {
+            logScreenWords(
+                before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
+            dictionary = withScreen
         }
         let shaped = shaper(expandsSnippets: true).shapedWithProvenance(
             transcript, mode: mode, dictionary: dictionary)
@@ -1445,33 +1475,26 @@ final class TakeCoordinator {
         return ScreenWords(text: reader.windowText(pid: pid))
     }
 
-    private func dictionary(
-        _ plain: DictionaryMatcher?, adding screen: ScreenWords, locale: Locale, heard: String,
-        for subject: String
-    ) -> DictionaryMatcher? {
-        guard let plain, !screen.isEmpty, let matcher = dictionary(for: locale, screen: screen)
-        else { return plain }
-        logScreenWords(before: plain.correct(heard), after: matcher.correct(heard), for: subject)
-        return matcher
-    }
-
     // ADR 0006 D9
-    private func logScreenWords(before: String, after: String, for subject: String) {
-        let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
-        let (old, new) = (words(before), words(after))
-        let changed =
-            old.count == new.count
-            ? zip(old, new).filter { $0 != $1 }.count : max(old.count, new.count)
+    private func logScreenWords(before: String, after: String, take id: UUID) {
+        let changed = Self.changedWords(before, after)
         guard changed > 0 else { return }
         if AppFlavor.current == .dev {
             logger.notice(
-                "\(subject, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
+                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
             )
         } else {
             logger.notice(
-                "\(subject, privacy: .public) screen words changed \(changed, privacy: .public) words"
+                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
             )
         }
+    }
+
+    private static func changedWords(_ before: String, _ after: String) -> Int {
+        let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
+        let (old, new) = (words(before), words(after))
+        return old.count == new.count
+            ? zip(old, new).filter { $0 != $1 }.count : max(old.count, new.count)
     }
 
     // ADR 0001 D49

@@ -124,8 +124,8 @@ final class FakeCall {
         self.host = host
     }
 
-    func start() async throws {
-        try #require(await meetings.start(app: Self.app, name: "Call"))
+    func start(app: String = FakeCall.app) async throws {
+        try #require(await meetings.start(app: app, name: "Call"))
         meeting = meetings.recording?.id
     }
 

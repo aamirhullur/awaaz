@@ -92,9 +92,9 @@ final class MeetingCoordinator {
         var minutes: Task<Void, Never>?
         var tag: Task<Void, Never>?
         // ADR 0017 D25
-        var known: [String] = []
-        var window = ScreenWords()
+        var words = MeetingWords()
         var windowRead: Task<Void, Never>?
+        var dictionary: LineDictionary?
     }
 
     // ADR 0017 D10
@@ -237,26 +237,34 @@ final class MeetingCoordinator {
 
     // ADR 0017 D25
     func know(_ words: [String]) {
-        live?.known = words
+        live?.words.know(words)
     }
 
     // ADR 0017 D25
     private func readCallWindow() {
-        guard let live, live.windowRead == nil, settings.usesScreenWords,
-            DictionaryMatcher.applies(to: live.locale), let pid = process(live.callApp)
+        guard let live, live.windowRead == nil, !isPaused, settings.usesScreenWords,
+            DictionaryMatcher.applies(to: live.locale), !BoxesModel.isBrowser(live.callApp),
+            let pid = process(live.callApp)
         else { return }
         let id = live.id
         let takes = takes
         let started = ContinuousClock.now
         self.live?.windowRead = Task { [weak self] in
             let words = await takes.windowWords(pid: pid)
-            guard let self, self.live?.id == id else { return }
-            self.live?.window = words
-            self.live?.windowRead = nil
+            guard let self, useWindow(words, readFor: id) else { return }
             logger.notice(
                 "meeting \(id, privacy: .public) read \(words.names.count, privacy: .public) call window words in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms"
             )
         }
+    }
+
+    // ADR 0017 D25
+    @discardableResult
+    func useWindow(_ words: ScreenWords, readFor meeting: UUID) -> Bool {
+        guard live?.id == meeting else { return false }
+        live?.words.read(words)
+        live?.windowRead = nil
+        return true
     }
 
     // ADR 0017 D19
@@ -280,6 +288,7 @@ final class MeetingCoordinator {
         if live.dictations == 0 { live.youMarks.yield(.keep(now)) }
         logger.notice("meeting \(recording.id, privacy: .public) resumed")
         if live.callAppLeft { startGrace(ending: recording) }
+        readCallWindow()
     }
 
     // ADR 0017 D21
@@ -609,10 +618,11 @@ final class MeetingCoordinator {
 
     private func line(from heard: HeardPiece, of piece: PieceQueue.Piece) -> [HeardLine] {
         guard let live, !heard.words.isEmpty else { return [] }
-        let window = settings.usesScreenWords ? live.window : ScreenWords()
-        let shaped = takes.shapedLine(
-            heard.text, locale: live.locale, screen: ScreenWords(known: live.known, adding: window),
-            meeting: live.id)
+        let dictionary = takes.lineDictionary(
+            locale: live.locale, screen: live.words.screen(usingWindow: settings.usesScreenWords),
+            reusing: live.dictionary)
+        self.live?.dictionary = dictionary
+        let shaped = takes.shapedLine(heard.text, dictionary: dictionary, meeting: live.id)
         guard !shaped.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
