@@ -235,3 +235,64 @@ import Testing
         #expect(cancelling.isEmpty)
     }
 }
+
+// ADR 0013 D342
+@Suite struct PresenceTests {
+    let start = Date(timeIntervalSince1970: 1_000_000)
+
+    @Test func thePersonAwayForFiveMinutesLetsPointerTestsRun() {
+        var presence = Presence()
+        let away = presence.away(lastInput: start, now: start.addingTimeInterval(301))
+        #expect(away == 301)
+        #expect(Presence.letsPointerTestsRun(away: away))
+        #expect(Presence.letsPointerTestsRun(away: 300))
+    }
+
+    @Test func thePersonAtTheMacKeepsThemFromRunning() {
+        var presence = Presence()
+        let away = presence.away(lastInput: start, now: start.addingTimeInterval(12))
+        #expect(!Presence.letsPointerTestsRun(away: away))
+        #expect(!Presence.letsPointerTestsRun(away: 299))
+    }
+
+    @Test func theTestsOwnMovesDoNotCountAsThePerson() {
+        var presence = Presence()
+        #expect(presence.away(lastInput: start, now: start.addingTimeInterval(400)) == 400)
+        let moved = start.addingTimeInterval(400)
+        presence.posted(at: moved)
+        #expect(
+            presence.away(
+                lastInput: moved.addingTimeInterval(0.1), now: moved.addingTimeInterval(20)) == 420)
+    }
+
+    @Test func thePersonMovingAfterTheTestCountsAgain() {
+        var presence = Presence()
+        _ = presence.away(lastInput: start, now: start.addingTimeInterval(400))
+        let moved = start.addingTimeInterval(400)
+        presence.posted(at: moved)
+        let touched = moved.addingTimeInterval(5)
+        #expect(presence.away(lastInput: touched, now: touched.addingTimeInterval(2)) == 2)
+    }
+
+    @Test func onlyTheTestsOwnMovesBeforeAnyCheckLeaveItUnknown() {
+        var presence = Presence()
+        presence.posted(at: start)
+        let away = presence.away(lastInput: start, now: start.addingTimeInterval(400))
+        #expect(away == nil)
+        #expect(!Presence.letsPointerTestsRun(away: away))
+    }
+
+    @Test func everyPointerMoveGoesThroughPointer() throws {
+        let harness = E2EEnvironment.packageRoot.appending(path: "Tests/AwaazE2ETests")
+        let files = try #require(
+            FileManager.default.enumerator(at: harness, includingPropertiesForKeys: nil))
+        let posting = files.compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Presence.swift" }
+            .filter { url in
+                ((try? String(contentsOf: url, encoding: .utf8)) ?? "").contains(
+                    ".post(" + "tap:")
+            }
+            .map(\.lastPathComponent)
+        #expect(posting.isEmpty)
+    }
+}

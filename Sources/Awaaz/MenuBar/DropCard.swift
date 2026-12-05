@@ -6,6 +6,7 @@ protocol CardWindow: AnyObject {
     var pointer: (Bool) -> Void { get set }
     var size: NSSize { get }
     func hang(at rest: NSRect)
+    func move(to rest: NSRect)
     func lift(then done: @escaping @MainActor () -> Void)
     func vanish()
 }
@@ -48,6 +49,13 @@ final class DropCard {
         hold.isPointerOn = false
         hold.start(duration)
         window.hang(at: place.rest)
+        lit(place.underItem)
+    }
+
+    func follow() {
+        guard let window else { return }
+        guard let place = place(window.size) else { return }
+        window.move(to: place.rest)
         lit(place.underItem)
     }
 
@@ -101,4 +109,6 @@ extension MeetingWindow: CardWindow {
         orderFrontRegardless()
         trackPointer()
     }
+
+    func move(to rest: NSRect) { self.rest = rest }
 }

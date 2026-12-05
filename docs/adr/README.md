@@ -18,7 +18,7 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0010](0010-app-shell.md) | App shell | 103 |
 | [0011](0011-interface.md) | Interface | 383 |
 | [0012](0012-reliability.md) | Reliability | 64 |
-| [0013](0013-testing.md) | Testing | 337 |
+| [0013](0013-testing.md) | Testing | 338 |
 | [0014](0014-build.md) | Build and release | 111 |
 | [0015](0015-remote.md) | Outside API | 17 |
 | [0016](0016-speakers.md) | Speakers | 21 |

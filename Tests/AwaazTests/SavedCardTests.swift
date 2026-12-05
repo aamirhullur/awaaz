@@ -1,5 +1,4 @@
 import AppKit
-@testable import AwaazStore
 import AwaazTestSupport
 import Foundation
 import GRDB
@@ -7,6 +6,7 @@ import SwiftUI
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0011 D386
 @MainActor @Suite struct SavedCardTests {
@@ -153,6 +153,8 @@ final class FakeCardWindow: CardWindow {
 
     func hang(at rest: NSRect) { self.rest = rest }
 
+    func move(to rest: NSRect) { self.rest = rest }
+
     func lift(then done: @escaping @MainActor () -> Void) {
         lifts += 1
         finishLift = done
@@ -168,6 +170,7 @@ final class CardRig {
     private(set) var log: [String] = []
     var underItem = true
     var placed = true
+    var x: CGFloat = 600
     private(set) lazy var card: DropCard = {
         let card = DropCard(clock: clock) { [unowned self] _ in
             let window = FakeCardWindow()
@@ -178,7 +181,7 @@ final class CardRig {
             log.append("place")
             guard placed else { return nil }
             return DropCard.Place(
-                rest: NSRect(x: 600, y: 800, width: size.width, height: size.height),
+                rest: NSRect(x: x, y: 800, width: size.width, height: size.height),
                 underItem: underItem)
         }
         card.highlight = { [unowned self] in highlights.append($0) }
@@ -192,6 +195,27 @@ final class CardRig {
 
 // ADR 0011 D385
 @MainActor @Suite struct DropCardTests {
+    @Test func aCardFollowsTheItemWhenItMovesAndKeepsItsHold() async {
+        let rig = CardRig()
+        defer { rig.clock.stop() }
+        rig.show()
+        rig.x = 637
+        rig.underItem = false
+        rig.card.follow()
+        #expect(rig.windows.count == 1)
+        #expect(rig.windows.first?.rest == NSRect(x: 637, y: 800, width: 336, height: 55))
+        #expect(rig.highlights == [true, false])
+        #expect(await eventually { rig.clock.sleeping == 1 })
+        #expect(rig.card.isShown)
+    }
+
+    @Test func nothingFollowsWhenNoCardIsUp() {
+        let rig = CardRig()
+        rig.card.follow()
+        #expect(rig.windows.isEmpty)
+        #expect(!rig.log.contains("place"))
+    }
+
     @Test func aCardHangsWhereItIsPlacedAndLightsTheItem() async {
         let rig = CardRig()
         defer { rig.clock.stop() }

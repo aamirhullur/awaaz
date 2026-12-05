@@ -15,6 +15,23 @@ nonisolated enum Skip {
         )
     }
 
+    // ADR 0013 D342
+    static func unlessThePersonIsAway() throws {
+        let away = Pointer.away()
+        guard !Presence.letsPointerTestsRun(away: away) else { return }
+        guard let away else {
+            try skip(
+                group: "pointer tests did not run: the person may be at the Mac",
+                comment: "skipped: could not tell when the person last used the Mac, so the test"
+                    + " does not move the pointer")
+        }
+        try skip(
+            group: "pointer tests did not run: the person is at the Mac",
+            comment: "skipped: the person used the Mac \(Int(away)) s ago; tests that move the"
+                + " pointer or click wait until nobody has touched it for"
+                + " \(Int(Presence.needed / 60)) min")
+    }
+
     static func becauseNoEffect(
         _ what: String, within timeout: Duration, reason: String
     ) throws

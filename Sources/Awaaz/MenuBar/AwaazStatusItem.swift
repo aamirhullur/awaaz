@@ -246,6 +246,14 @@ final class AwaazStatusItem: NSObject {
         center.addObserver(
             self, selector: #selector(menuEnds), name: NSMenu.didEndTrackingNotification,
             object: menu)
+        guard let window = item.button?.window else { return }
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            center.addObserver(self, selector: #selector(itemMoves), name: name, object: window)
+        }
+    }
+
+    @objc private func itemMoves() {
+        saved.card.follow()
     }
 
     @objc private func menuBegins() {

@@ -202,6 +202,8 @@ extension E2E {
 
         static func endWithAMark(_ app: AppSession) async throws -> AXElement {
             let panel = try await Self.openPanel(app)
+            _ = try await app.element(
+                .containing(MeetingFixture.theirLines[0]), in: panel, timeout: .seconds(20))
             try await app.press(.button("Mark"), in: panel)
             try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
                 Self.window(app, holding: "meeting.marked") == nil
@@ -212,24 +214,6 @@ extension E2E {
                 Self.window(app, holding: "meeting.saved")
             }
         }
-
-        static func movePointer(to point: CGPoint) {
-            CGEvent(
-                mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
-                mouseButton: .left
-            )?.post(tap: .cghidEventTap)
-        }
-
-        static func click(at point: CGPoint) {
-            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                CGEvent(
-                    mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                    mouseButton: .left
-                )?.post(tap: .cghidEventTap)
-            }
-        }
-
-        static var pointer: CGPoint? { CGEvent(source: nil)?.location }
 
         static var parking: CGPoint {
             let screen = NSScreen.screens.first?.frame ?? .zero
@@ -288,23 +272,24 @@ extension E2E {
 
         // ADR 0011 D385
         @Test func realClicksOnTheSavedCardLeaveTheFocusWhereItWas() async throws {
+            try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
-                let back = try #require(Self.pointer)
-                defer { Self.movePointer(to: back) }
-                Self.movePointer(to: Self.parking)
+                let back = try #require(Pointer.location)
+                defer { Pointer.move(to: back) }
+                Pointer.move(to: Self.parking)
                 let card = try await Self.endWithAMark(app)
                 let front = try #require(SystemFocus.frontPID, "an app in front")
                 #expect(front != app.pid)
                 let focused = Self.focusedElement
                 let body = try #require(card.frame)
-                Self.click(at: CGPoint(x: body.minX + 60, y: body.midY))
+                Pointer.click(at: CGPoint(x: body.minX + 60, y: body.midY))
                 try await Task.sleep(for: .milliseconds(500))
                 #expect(SystemFocus.frontPID == front, "a click on the card keeps the app in front")
                 #expect(
                     Self.same(Self.focusedElement, focused), "and its focused field")
                 #expect(Self.window(app, holding: "meeting.saved") != nil)
                 let open = try #require(card.first(.button("Open"))?.frame)
-                Self.click(at: CGPoint(x: open.midX, y: open.midY))
+                Pointer.click(at: CGPoint(x: open.midX, y: open.midY))
                 let window = try await app.mainWindow()
                 _ = try await app.element(.id("meetings.title"), in: window)
                 _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: window)
@@ -316,10 +301,11 @@ extension E2E {
 
         // ADR 0011 D385
         @Test func theSavedCardLeavesAfterEightSecondsButNotWhileThePointerIsOnIt() async throws {
+            try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
-                let back = try #require(Self.pointer)
-                defer { Self.movePointer(to: back) }
-                Self.movePointer(to: Self.parking)
+                let back = try #require(Pointer.location)
+                defer { Pointer.move(to: back) }
+                Pointer.move(to: Self.parking)
                 _ = try await Self.endWithAMark(app)
                 let shown = ContinuousClock.now
                 try await Wait.until("the card to leave by itself", timeout: .seconds(12)) {
@@ -331,10 +317,15 @@ extension E2E {
                 try await Self.recordAgain(app)
                 let again = try await Self.endWithAMark(app)
                 let frame = try #require(again.frame)
-                Self.movePointer(to: CGPoint(x: frame.midX, y: frame.midY))
+                let on = CGPoint(x: frame.midX, y: frame.midY)
+                Pointer.move(to: on)
                 try await Task.sleep(for: .seconds(11))
+                let still = try #require(Pointer.location)
+                try #require(
+                    hypot(still.x - on.x, still.y - on.y) < 1,
+                    "nobody moved the pointer off the card")
                 #expect(Self.window(app, holding: "meeting.saved") != nil, "held under the pointer")
-                Self.movePointer(to: Self.parking)
+                Pointer.move(to: Self.parking)
                 try await Wait.until("the card to leave after the pointer", timeout: .seconds(12)) {
                     Self.window(app, holding: "meeting.saved") == nil
                 }
@@ -345,8 +336,8 @@ extension E2E {
         @Test func clickingTheItemLiftsTheSavedCardAndRecordingAgainKeepsItGone() async throws {
             try await Self.withCall { app in
                 _ = try await Self.endWithAMark(app)
-                let pressed = ContinuousClock.now
                 try #require(app.statusItem).press()
+                let pressed = ContinuousClock.now
                 try await Wait.until("the card to lift as the menu opens", timeout: .seconds(1)) {
                     Self.window(app, holding: "meeting.saved") == nil
                 }
