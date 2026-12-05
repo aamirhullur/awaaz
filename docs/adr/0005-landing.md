@@ -80,9 +80,9 @@ Cursor
 
 ### D13. Browsers remember boxes per site
 
-Where: `Sources/Awaaz/Take/BoxesModel.swift` (BoxesModel.browsers)
+Where: `Sources/Awaaz/Take/BoxesModel.swift` (BoxesModel.browsers, BoxesModel.isBrowser(_:))
 
-Browsers, whose boxes are remembered per site: the Never mute list's, and Arc's successor Dia.
+Browsers, whose boxes are remembered per site: the Never mute list's, Arc's successor Dia (company.thebrowser.dia), and Chromium (org.chromium.Chromium). `isBrowser(_:)` matches a bundle id that starts with one of them, so a browser's web app (com.google.Chrome.app.*, com.microsoft.edgemac.app.*, com.apple.Safari.WebApp.*) counts as its browser. Its second user is a meeting's call window read, which never reads a browser's window (ADR 0017 D25).
 
 ### D14. Terminals and code editors never learn boxes
 

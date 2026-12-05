@@ -262,8 +262,9 @@ final class MeetingCoordinator {
     @discardableResult
     func useWindow(_ words: ScreenWords, readFor meeting: UUID) -> Bool {
         guard live?.id == meeting else { return false }
-        live?.words.read(words)
         live?.windowRead = nil
+        guard !isPaused else { return false }
+        live?.words.read(words)
         return true
     }
 
