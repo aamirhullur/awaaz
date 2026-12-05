@@ -1,0 +1,197 @@
+import AwaazContext
+import AwaazCore
+import AwaazStore
+import AwaazTestSupport
+import Foundation
+import Synchronization
+import Testing
+
+@testable import Awaaz
+
+// ADR 0017 D25
+nonisolated final class CallWindow: AccessibilityReading {
+    static let pid: pid_t = 4242
+
+    private struct State {
+        var text: String
+        var held: Bool
+        var reads = 0
+        var readsOnMain = 0
+        var waiting = 0
+    }
+
+    private let state: Mutex<State>
+    private let gate = DispatchSemaphore(value: 0)
+
+    init(_ text: String, held: Bool = false) {
+        state = Mutex(State(text: text, held: held))
+    }
+
+    var text: String {
+        get { state.withLock { $0.text } }
+        set { state.withLock { $0.text = newValue } }
+    }
+
+    var reads: Int { state.withLock { $0.reads } }
+    var readsOnMain: Int { state.withLock { $0.readsOnMain } }
+    var waiting: Int { state.withLock { $0.waiting } }
+
+    func release() {
+        let waiting = state.withLock { state in
+            state.held = false
+            defer { state.waiting = 0 }
+            return state.waiting
+        }
+        for _ in 0..<waiting { gate.signal() }
+    }
+
+    func windowText(pid: pid_t) -> String {
+        guard pid == Self.pid else { return "" }
+        let onMain = Thread.isMainThread
+        let holds = state.withLock { state in
+            state.reads += 1
+            if onMain { state.readsOnMain += 1 }
+            guard state.held, !onMain else { return false }
+            state.waiting += 1
+            return true
+        }
+        if holds { gate.wait() }
+        return text
+    }
+
+    func frontmostApp() -> FrontmostApp? {
+        FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42)
+    }
+
+    func windowTitle(pid: pid_t) -> String? { "Untitled" }
+
+    func focusedText() -> FocusedText { FocusedText() }
+}
+
+// ADR 0017 D25
+@MainActor @Suite struct MeetingWordsTests {
+    nonisolated static let said: [Int: String] = [
+        30: "so vilsar shared the deck", 40: "and binkut will ship it",
+    ]
+
+    static let tiles = "Orlen Pask\nVelsar Okonji\nChat\nOrlen Pask: the deck is up"
+
+    static func recognizer() -> FakeRecognizer {
+        FakeRecognizer(takes: ["hello there"]) { samples in
+            said[Int(((samples.map(abs).max() ?? 0) * 100).rounded())] ?? ""
+        }
+    }
+
+    private func twoLines(_ call: FakeCall, second: Float = 0.4) {
+        call.them.pause(0.5)
+        call.them.say(2, loudness: 0.3)
+        call.them.pause(3)
+        call.them.say(2, loudness: second)
+        call.them.pause(3)
+        call.you.pause(10.5)
+    }
+
+    @Test func aKnownNameFixesALineHeardWithANearMissOfIt() async throws {
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
+            twoLines(call)
+            try await call.start()
+            call.meetings.know(["Velsar Okonji", "Benkat Ruhl"])
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == ["so Velsar shared the deck", "and Benkat will ship it"])
+            #expect(call.heard == ["so vilsar shared the deck", "and binkut will ship it"])
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aNameInTheCallWindowFixesALine(usesScreenWords: Bool) async throws {
+        let window = CallWindow(Self.tiles)
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            call.meetings.settings.usesScreenWords = usesScreenWords
+            twoLines(call)
+            try await call.start()
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            let first = usesScreenWords ? "so Velsar shared the deck" : "so vilsar shared the deck"
+            #expect(call.lines.map(\.text) == [first, "and binkut will ship it"])
+            #expect(call.heard == ["so vilsar shared the deck", "and binkut will ship it"])
+            #expect(window.reads == (usesScreenWords ? 1 : 0))
+        }
+    }
+
+    @Test func theCallWindowIsReadAgainEachMinute() async throws {
+        let window = CallWindow("Orlen Pask")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            twoLines(call, second: 0.3)
+            let clock = call.rig.clock
+            let resting = clock.sleeping
+            try await call.start()
+            try #require(await eventually { window.reads == 1 })
+            call.play(through: 5.5)
+            try #require(await eventually { call.lines.count == 1 })
+            #expect(call.lines.first?.text == "so vilsar shared the deck")
+            window.text = Self.tiles
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            await clock.advance(by: .seconds(59))
+            #expect(window.reads == 1)
+            await clock.advance(by: .seconds(1))
+            try #require(await eventually { window.reads == 2 })
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(call.lines.last?.text == "so Velsar shared the deck")
+            #expect(call.lines.last?.heard == "so vilsar shared the deck")
+            let woken = clock.woken
+            await clock.advance(by: .seconds(600))
+            #expect(window.reads == 2, "nothing reads the window between calls")
+            #expect(clock.woken == woken)
+        }
+    }
+
+    @Test func theWindowReadIsOffTheMainActorAndNeverHoldsUpAPress() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            call.them.pause(2)
+            call.you.pause(2)
+            try await call.start()
+            try #require(
+                await eventually { window.waiting == 1 }, "the read is held off the main actor")
+            call.rig.key.press(at: 0)
+            #expect(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.rig.key.release(at: 1)
+            #expect(await eventually { call.rig.storedTakes() == 1 })
+            #expect(window.waiting == 1, "the take ran while the call window was still being read")
+            #expect(try call.rig.store.takes(limit: 1).first?.rawText == "hello there")
+            window.release()
+            await call.meetings.stop()
+            #expect(window.reads == 1)
+            #expect(window.readsOnMain == 0)
+        }
+    }
+
+    @Test func withNoNamesAndAnEmptyWindowALineIsShapedAsBefore() async throws {
+        let window = CallWindow("")
+        try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer(), window: window)
+        { call in
+            call.rig.vocabulary.store = call.rig.store
+            call.rig.vocabulary.addWord("Benkat")
+            call.rig.vocabulary.setReplacement(
+                spoken: "shared the deck", written: "sent the slides")
+            twoLines(call)
+            try await call.start()
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(window.reads == 1)
+            #expect(
+                call.lines.map(\.text) == ["so vilsar sent the slides", "and Benkat will ship it"])
+        }
+    }
+}

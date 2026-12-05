@@ -36,7 +36,9 @@ import Testing
             1, "the onboarding demo take's scripted timeline, on the injected clock"
         ),
         "Awaaz/Meetings/MeetingCoordinator.swift": (
-            1, "the minutes shown while a meeting records, one wake a minute (ADR 0017 D20)"
+            1,
+            "the minutes shown and the call window read while a meeting records, one wake a minute"
+                + " (ADR 0017 D20, D25)"
         ),
         "Awaaz/E2E/MeetingFixture.swift": (
             1, "the E2E stand-in call says a line every 3 s while it records, in E2E builds only"

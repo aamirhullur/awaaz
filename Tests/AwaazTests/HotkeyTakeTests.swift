@@ -1,3 +1,4 @@
+import AwaazContext
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
@@ -47,6 +48,7 @@ import Testing
         recognizer: FakeRecognizer = FakeRecognizer(
             takes: Array(repeating: "hello there", count: 6)),
         pieces: (any PieceHearing)? = nil, keyboard: KeyboardFocus? = nil,
+        accessibility: any AccessibilityReading = FakeAccessibility(),
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -66,7 +68,7 @@ import Testing
         parts.pieces = pieces ?? recognizer
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.focus = FakeFocus()
-        parts.accessibility = FakeAccessibility()
+        parts.accessibility = accessibility
         parts.pasteboard = QuietPasteboard()
         parts.paster = {
             if let keyboard {

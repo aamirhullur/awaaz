@@ -57,6 +57,7 @@ final class UIWorld {
         meetingParts.youTrack = { [youTrack] _ in youTrack }
         meetingParts.inputUse = FakeInputUse([Self.callApp.bundleID])
         meetingParts.route = { .headphones }
+        meetingParts.process = { _ in nil }
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
             storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,
