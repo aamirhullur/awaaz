@@ -16,43 +16,114 @@ import Testing
             isRecording: isRecording)
     }
 
+    static func listed(
+        _ object: AudioObjectID, pid: pid_t, bundleID: String, executable: String
+    )
+        -> AudioProcess
+    {
+        AudioProcess(
+            object: object, pid: pid, bundleID: bundleID, executable: executable,
+            isPlaying: false, isRecording: true)
+    }
+
+    static func apps(_ processes: [AudioProcess], running: Set<String> = []) -> Set<String> {
+        InputUse.apps(of: processes, ownPID: 1, isRunning: running.contains)
+    }
+
+    static let softphoneAudio = listed(
+        0x7FFF_0018, pid: 180, bundleID: "com.acme.softphone",
+        executable: "/Library/Application Support/Acme/SoftphoneAudio")
+
     // ADR 0003 D200
     @Test func aHelperRecordingCountsAsItsApp() {
         let helper = Self.recording(
             11, pid: 110, bundleID: "com.google.Chrome.helper", app: "com.google.Chrome")
-        #expect(InputUse.apps(of: [helper], ownPID: 1) == ["com.google.Chrome"])
+        #expect(Self.apps([helper]) == ["com.google.Chrome"])
+    }
+
+    @Test func aHelperIsReadAsTheAppAroundItsExecutable() throws {
+        let bundles = try AppBundles()
+        defer { bundles.remove() }
+        try bundles.install("Google Chrome", id: "com.google.Chrome")
+        let helper = Self.listed(
+            11, pid: 110, bundleID: "com.google.Chrome.helper",
+            executable: bundles.path(
+                "Google Chrome",
+                "Contents/Frameworks/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"))
+        #expect(helper.app == "com.google.Chrome")
+        #expect(Self.apps([helper]) == ["com.google.Chrome"])
     }
 
     @Test func webKitRecordingCountsAsSafari() {
         let webKit = Self.recording(12, pid: 120, bundleID: "com.apple.WebKit.GPU")
-        #expect(InputUse.apps(of: [webKit], ownPID: 1) == ["com.apple.Safari"])
+        #expect(Self.apps([webKit]) == ["com.apple.Safari"])
     }
 
     @Test func onlyProcessesRunningAnInputCount() {
         let zoom = Self.recording(13, pid: 130, bundleID: "us.zoom.xos", app: "us.zoom.xos")
         let music = Self.recording(
             14, pid: 140, bundleID: "com.apple.Music", app: "com.apple.Music", isRecording: false)
-        #expect(InputUse.apps(of: [zoom, music], ownPID: 1) == ["us.zoom.xos"])
+        #expect(Self.apps([zoom, music]) == ["us.zoom.xos"])
     }
 
     @Test func awaazLeavesItselfOut() {
         let awaaz = Self.recording(
             15, pid: 999, bundleID: "com.razah.awaaz", app: "com.razah.awaaz")
-        #expect(InputUse.apps(of: [awaaz], ownPID: 999).isEmpty)
+        #expect(InputUse.apps(of: [awaaz], ownPID: 999, isRunning: { _ in true }).isEmpty)
     }
 
-    @Test func aProcessOutsideAnAppGoesByItsOwnIdAndOneWithNoIdIsLeftOut() {
-        let tool = Self.recording(16, pid: 160, bundleID: "com.example.recorder")
+    @Test func aProcessInNoAppIsLeftOut() {
+        let coreSpeech = Self.listed(
+            16, pid: 160, bundleID: "com.apple.CoreSpeech",
+            executable: "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd")
         let nameless = Self.recording(17, pid: 170, bundleID: "")
-        #expect(InputUse.apps(of: [tool, nameless], ownPID: 1) == ["com.example.recorder"])
+        let avconferenced = Self.listed(
+            18, pid: 180, bundleID: "com.apple.avconferenced",
+            executable: "/usr/libexec/avconferenced")
+        #expect(coreSpeech.app.isEmpty)
+        #expect(
+            Self.apps(
+                [coreSpeech, nameless, avconferenced],
+                running: ["com.apple.FaceTime", "com.apple.mobilephone"]
+            ).isEmpty)
+    }
+
+    // ADR 0003 D208
+    @Test func aProcessOutsideAnAppCountsAsTheOpenAppWithItsBundleID() {
+        #expect(Self.softphoneAudio.app.isEmpty)
+        #expect(
+            Self.apps([Self.softphoneAudio], running: ["com.acme.softphone"])
+                == ["com.acme.softphone"])
+    }
+
+    // ADR 0003 D208
+    @Test func aToolWithNoOpenAppIsLeftOut() {
+        let recorder = Self.listed(
+            19, pid: 190, bundleID: "recorder", executable: "/usr/local/bin/recorder")
+        #expect(Self.apps([recorder], running: ["com.acme.softphone"]).isEmpty)
     }
 
     @Test func theFirstReportIsWhoIsRecordingNow() async {
         let zoom = Self.recording(
             0x7FFF_0013, pid: 130, bundleID: "us.zoom.xos", app: "us.zoom.xos")
-        let use = InputUse(ownPID: 1, processes: { [zoom] })
+        let use = InputUse(ownPID: 1, processes: { [zoom] }, isRunning: { _ in false })
         var changes = use.changes().makeAsyncIterator()
         #expect(await changes.next() == ["us.zoom.xos"])
+    }
+
+    // ADR 0003 D208
+    @Test func theWatchReportsAProcessOutsideAnAppAsItsOpenApp() async {
+        let use = InputUse(
+            ownPID: 1, processes: { [Self.softphoneAudio] },
+            isRunning: { $0 == "com.acme.softphone" })
+        var changes = use.changes().makeAsyncIterator()
+        #expect(await changes.next() == ["com.acme.softphone"])
+    }
+
+    // ADR 0003 D207
+    @Test func theMenuReadListsOnlyTheProcessesRunningAnInput() {
+        let idle = InputUse.recordingNow().filter { !$0.isRecording }
+        #expect(idle.count == 0)
     }
 
     @Test func theFakeReportsNowThenEachChangeAndForgetsAWatcherThatLeaves() async throws {

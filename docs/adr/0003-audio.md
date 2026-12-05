@@ -1204,7 +1204,7 @@ A piece whose loudest 100 ms is under `AudioLevel.speechFloor` is dropped: in a 
 
 Where: `Sources/AwaazAudio/InputUse.swift` (InputUse)
 
-Which apps are using a microphone comes from each process's `kAudioProcessPropertyIsRunningInput`, reported as bundle ids with helpers folded into their app and WebKit as Safari, as `AudioProcess.belongs(to:)` matches them, and without Awaaz's own process, which dictates and records.
+Which apps are using a microphone comes from each process's `kAudioProcessPropertyIsRunningInput`, reported as bundle ids with helpers folded into the outermost app bundle around their executable and WebKit as Safari, as `AudioProcess.belongs(to:)` matches them, and without Awaaz's own process, which dictates and records. A process outside any app bundle counts as the open app with its bundle id (D208), and with no such app it is left out: it is then a daemon such as CoreSpeech or a command-line tool, never an app a call runs in (ADR 0017 D24).
 
 ### D201. Input use is watched with listeners, never a timer
 
@@ -1244,6 +1244,12 @@ The meeting holds a You line on speakers until every call line that could be its
 
 ### D207. Microphone use can be read once, without a watch
 
-Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.appsNow())
+Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.recordingNow()), `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter.processes(runningInput:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.theMenuReadListsOnlyTheProcessesRunningAnInput)
 
-The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so the same rule as D200 is applied to one read of the process list, and nothing is left listening afterwards.
+The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so it reads the process list once and applies the same rule as D200 to it, with the apps open at that moment (ADR 0017 D24), and nothing is left listening afterwards. The read asks each process whether it runs an input first and looks up the bundle id, executable and app only of those that do, because each property is a round trip to coreaudiod, the app lookup reads the bundle's Info.plist from disk, and most processes on the list only play or sit idle. On 2026-12-04, with 34 processes listed and none running an input, on a Mac busy with other builds, reading every process took 9 to 13 ms per opening and asking each whether it runs an input took 3.4 to 5 ms. The mute, the call tap and a meeting's watch of its call app, which listens on every process, still read every process (D173, D175, D201).
+
+### D208. A process outside any app counts as the open app with its bundle id
+
+Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.apps(of:ownPID:isRunning:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.aProcessOutsideAnAppCountsAsTheOpenAppWithItsBundleID, InputUseTests.aToolWithNoOpenAppIsLeftOut, InputUseTests.theWatchReportsAProcessOutsideAnAppAsItsOpenApp)
+
+Some apps run the microphone from a helper installed outside their app bundle, such as `/Library/Application Support/<vendor>/`, where D200 finds no app around the executable (from the review of PR #107; no such app was seen here). Before PR #107 any such process counted as its own bundle id, which put daemons such as CoreSpeech in the Record menu. Now it counts as that bundle id only while an app with the same bundle id is open, as the caller's `isRunning` says, so a softphone's audio helper counts as the softphone while the softphone is open, and corespeechd or a command-line recorder, with no app of its id open, stays out. The library never imports AppKit, so the app passes the check in; it is asked only for a process that runs an input outside any app bundle and has a bundle id.

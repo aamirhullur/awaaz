@@ -1,11 +1,5 @@
 import Foundation
 
-// ADR 0010 D102
-struct CallApp: Equatable, Hashable {
-    let bundleID: String
-    let name: String
-}
-
 // ADR 0011 D359
 struct MeetingMenu: Equatable {
     enum Item: Equatable {

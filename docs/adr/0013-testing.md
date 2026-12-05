@@ -1954,7 +1954,7 @@ The Data fact names the throwaway store, which lives under the checkout, so its 
 
 Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture), `Sources/Awaaz/App/AppState.swift` (AppState.init), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive)
 
-With `--e2e-meeting`, an E2E launch sees Parley using the microphone and records it from two stand-in tracks that each say a line every 3 s, the call louder than you, stamped in host time like real capture and handed over after they are said. The stand-in recognizer hears loud pieces as their lines and quiet ones as yours, from two scripts in turn, so a test tells a new line from an old one. The lines go on for as long as the meeting records, so a pause has something to drop and a resume something to show.
+With `--e2e-meeting`, an E2E launch sees Parley using the microphone and records it from two stand-in tracks that each say a line every 3 s, the call louder than you, stamped in host time like real capture and handed over after they are said. The stand-in recognizer hears loud pieces as their lines and quiet ones as yours, from two scripts in turn, so a test tells a new line from an old one. The lines go on for as long as the meeting records, so a pause has something to drop and a resume something to show. Parley reaches the menu through the same rule and the same read off the main thread as a real app (ADR 0010 D102), with only the process on the microphone and the open app standing in.
 
 ### D328. The Meet emulator's clock lives in its server, and the page follows it
 
