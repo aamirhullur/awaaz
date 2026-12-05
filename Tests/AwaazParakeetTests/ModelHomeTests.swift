@@ -143,6 +143,20 @@ import Testing
                 atPath: home.appending(path: "vocab.json").path(percentEncoded: false)))
     }
 
+    // ADR 0014 D108
+    @Test func anotherLockErrorLoadsInPlace() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["vocab.json": "{}"])
+        let settled = ModelHome.settle(
+            bundled, into: home,
+            locking: { _, _ in
+                errno = ENOLCK
+                return -1
+            })
+        #expect(settled == bundled)
+    }
+
     static let temporaryVolumeIgnoresCase =
         (try? FileManager.default.temporaryDirectory.resourceValues(forKeys: [
             .volumeSupportsCaseSensitiveNamesKey
@@ -265,10 +279,10 @@ import Testing
     }
 
     // ADR 0014 D41
-    @Test func aChangedByteInTheLastPieceOfABigFileReplacesTheSettledCopy() throws {
+    @Test(arguments: [ModelHome.pieceBytes - 1, ModelHome.pieceBytes + 100])
+    func aChangedByteDeepInABigFileReplacesTheSettledCopy(offset: Int) throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home").appending(path: "model")
-        let offset = ModelHome.pieceBytes + 100
         let original = String(repeating: "w", count: ModelHome.pieceBytes + 4096)
         let changed = String(original.prefix(offset) + "x" + original.dropFirst(offset + 1))
         _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": original]), into: home)
