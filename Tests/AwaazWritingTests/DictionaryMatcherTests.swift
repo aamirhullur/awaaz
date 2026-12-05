@@ -159,13 +159,10 @@ import Testing
             ("ask M D A first", "ask Emdia first"),
             ("ask M-D-A first", "ask Emdia first"),
             ("send it to G M D A", "send it to Giardia"),
-            ("a talk on NDN", "a talk on Endian"),
             ("LNMDA", "Elenemdia"),
         ])
     func lettersSaidByName(text: String, expected: String) {
-        let matcher = DictionaryMatcher(words: [
-            "Emdia", "Giardia", "Endian", "Elenemdia", "Aedne", "cmux",
-        ])
+        let matcher = DictionaryMatcher(words: ["Emdia", "Giardia", "Elenemdia", "Aedne", "cmux"])
         #expect(matcher.correct(text) == expected)
     }
 
@@ -181,6 +178,7 @@ import Testing
             ("\"M.D.A.\" said hi", "\"Emdia\" said hi"),
             ("She said, \"I met M.D.A.\"", "She said, \"I met Emdia.\""),
             ("(I met M.D.A.) Then lunch", "(I met Emdia.) Then lunch"),
+            ("I met M.D.A... and then", "I met Emdia... and then"),
         ])
     func dottedLetters(text: String, expected: String) {
         #expect(DictionaryMatcher(words: ["Emdia"]).correct(text) == expected)
@@ -200,7 +198,8 @@ import Testing
         "letters match only as a whole run, never beside more single letters or joined to a digit",
         arguments: [
             "Set the value to MDA-2.", "Set it to 2-MDA.", "X Y Z M D A", "M D A B",
-            "the MDA I met", String(repeating: "M D A ", count: 3200),
+            "the MDA I met", String(repeating: "M D A ", count: 3200), "An MDA-based plan.",
+            "Is it MDA-compliant?",
         ])
     func wholeRunsOnly(text: String) {
         #expect(DictionaryMatcher(words: ["Emdia"]).correct(text) == text)
@@ -213,9 +212,39 @@ import Testing
             ("Ping the CTO today.", "sitio"), ("Start with EDA first.", "Edda"),
             ("Dates are TBA for now.", "tibia"), ("The SLA is tight.", "osela"),
             ("Page the SRE now.", "esere"), ("DAU went up.", "Diau"),
+            ("We use ADT for alarms.", "Aditi"), ("Sign the DPA today.", "Dipia"),
+            ("The SMB plan is cheaper.", "Esembi"), ("Follow the SOP.", "Esopi"),
+            ("It is BAU for now.", "Biau"), ("Book the HRA.", "Achara"),
+            ("Ship it OTA tonight.", "Otia"), ("UAT starts Monday.", "Uati"),
+            ("The DAG failed.", "Diagi"), ("What is the IRR?", "Iarar"),
         ])
     func knownAcronymsStay(text: String, word: String) {
         #expect(DictionaryMatcher(words: [word]).correct(text) == text)
+    }
+
+    @Test(
+        "letters reach a dictionary word only when their names spell it, never by a near miss",
+        arguments: [
+            "Our AML checks passed.", "The RTI fix is in.", "RTE is down again.",
+            "Send the EDI file.", "Open the EHR now.", "Ask the DBA first.",
+        ])
+    func lettersNeedAnExactSpelling(text: String) {
+        let matcher = DictionaryMatcher(words: ["Emel", "Arti", "Edie", "Achar", "Tibia"])
+        #expect(matcher.correct(text) == text)
+    }
+
+    @Test(
+        "letters reach only the dictionary, so a screen word never takes them and keeping leaves them"
+    )
+    func lettersNeverReachScreenWords() {
+        let onScreen = "I asked Emdia about it, then Emdia answered"
+        let screenOnly = DictionaryMatcher(
+            words: ["Claude"], replacements: [], screen: ScreenWords(text: onScreen))
+        #expect(screenOnly.correct("ask MDA now") == "ask MDA now")
+        let both = DictionaryMatcher(
+            words: ["Emdia"], replacements: [],
+            screen: ScreenWords(text: "I asked Claude about it, then Claude answered"))
+        #expect(both.correct("ask MDA and cloud") { _, _ in true } == "ask Emdia and cloud")
     }
 
     @Test("letters never reach a dictionary word with a digit nobody said")
@@ -268,6 +297,8 @@ import Testing
         #expect(matcher.correct("an RDS database") == "an RDS database")
         let both = DictionaryMatcher(words: ["MDA", "Emdia"])
         #expect(both.correct("the MDA for iron") == "the MDA for iron")
+        #expect(both.correct("the M D A for iron") == "the MDA for iron")
+        #expect(both.correct("the M.D.A. for iron") == "the M.D.A. for iron")
     }
 
     @Test(

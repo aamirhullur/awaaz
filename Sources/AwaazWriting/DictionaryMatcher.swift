@@ -230,7 +230,9 @@ public struct DictionaryMatcher: Sendable {
         for index in range { run.append(compared[index]) }
         let start = tokens[words[range.lowerBound]].text.startIndex
         let source = text[start..<tokens[words[range.upperBound]].text.endIndex]
-        let takesDot = separator.first == "." && !Self.dotEndsSentence(separator, next: next)
+        let takesDot =
+            separator.first == "." && separator.dropFirst().first != "."
+            && !Self.dotEndsSentence(separator, next: next)
         return lettersSaid(
             run, source: source, range: range,
             startsSentence: Self.startsSentence(at: start, in: text)
@@ -264,20 +266,21 @@ public struct DictionaryMatcher: Sendable {
     private static func standsAlone(
         _ range: ClosedRange<Int>, _ compared: [Word], words: [Int], tokens: [TextToken]
     ) -> Bool {
-        var neighbors: [(word: Word, separator: Substring)] = []
+        var neighbors: [(word: Int, separator: Substring)] = []
         if range.lowerBound > 0 {
-            neighbors.append(
-                (compared[range.lowerBound - 1], tokens[words[range.lowerBound] - 1].text))
+            neighbors.append((range.lowerBound - 1, tokens[words[range.lowerBound] - 1].text))
         }
         if range.upperBound + 1 < words.count {
-            neighbors.append(
-                (compared[range.upperBound + 1], tokens[words[range.upperBound] + 1].text))
+            neighbors.append((range.upperBound + 1, tokens[words[range.upperBound] + 1].text))
         }
         return neighbors.allSatisfy { word, separator in
-            let isLetter = word.isCapitals && word.letters.count == 1
-            let hasDigit = word.letters.contains(where: \.isNumber)
-            return !(joins(separator) && isLetter)
-                && !(hasDigit && !separator.contains(where: \.isWhitespace))
+            let neighbor = compared[word]
+            let isLetter = neighbor.isCapitals && neighbor.letters.count == 1
+            let isJoined = !separator.contains(where: \.isWhitespace)
+            let hasDigit = neighbor.letters.contains(where: \.isNumber)
+            let isLowercase = tokens[words[word]].text.first?.isLowercase == true
+            return !(joins(separator) && isLetter) && !(isJoined && hasDigit)
+                && !(isJoined && separator.contains("-") && isLowercase)
         }
     }
 
@@ -286,45 +289,31 @@ public struct DictionaryMatcher: Sendable {
         _ run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
     ) -> [Match] {
         guard run.spellsLetters, !CommonWords.contains(run.joined),
-            !Self.acronyms.contains(run.joined)
+            !Self.wellKnownAcronyms.contains(run.joined),
+            !(byForm[run.joined] ?? []).contains(where: { $0 < dictionaryCount })
         else { return [] }
         let said = run.joined.compactMap { Self.letterSpellings[$0] }.joined()
-        let written = { (term: Term) in
-            term.text(replacing: source.prefix(1), startsSentence: startsSentence)
+        return (byForm[said] ?? []).filter { index in
+            index < dictionaryCount && terms[index].wordCount == 1 && !terms[index].isCommon
         }
-        var found: [Match] = []
-        for index in byForm[said] ?? [] where index < dictionaryCount {
-            let term = terms[index]
-            guard term.wordCount == 1, !term.isCommon else { continue }
-            found.append(Match(term: index, range: range, replacement: written(term), distance: 0))
+        .map { index in
+            let written = terms[index].text(
+                replacing: source.prefix(1), startsSentence: startsSentence)
+            return Match(term: index, range: range, replacement: written, distance: 0)
         }
-        guard said.count >= Self.nearMissLetters else { return found }
-        for (index, form) in bySound[PhoneticKey.of(said)] ?? [] where terms[index].wordCount == 1 {
-            guard Self.sameDigits(said, form) else { continue }
-            let edits = Self.editDistance(said, form)
-            let distance = Double(edits) / Double(max(said.count, form.count))
-            guard edits > 0, edits <= Self.nearMissEdits, distance <= Self.nearMissDistance,
-                Self.vowelRuns(said) == Self.vowelRuns(form)
-            else { continue }
-            found.append(
-                Match(
-                    term: index, range: range, replacement: written(terms[index]),
-                    distance: distance))
-        }
-        return found
     }
 
     // ADR 0008 D129
-    private static let acronyms: Set<String> = [
-        "acv", "adr", "agi", "arpu", "asr", "bdr", "cac", "cagr", "ccpa", "cdn", "cicd", "ciso",
-        "cli", "clv", "cmo", "cogs", "cpm", "cpo", "crud", "csat", "csv", "cta", "cto", "dau",
-        "eda", "eks", "elt", "eod", "eow", "etl", "evp", "gcp", "gdpr", "gmv", "gpt", "grpc",
-        "gtm", "hipaa", "iam", "icp", "json", "jwt", "kpi", "kyc", "ldap", "llm", "loi", "lsp",
-        "ltv", "mcp", "mrr", "msa", "mttr", "nlp", "npm", "npx", "nrr", "ocr", "oidc", "okr",
-        "orm", "otp", "pii", "plg", "pnpm", "prd", "pto", "pwa", "qbr", "qoq", "rds", "rfc",
-        "rfp", "rfq", "roas", "rpc", "saml", "sdk", "sdr", "sla", "sli", "slo", "sre", "ssl",
-        "sso", "svg", "svp", "tba", "tbd", "tcv", "tls", "tts", "udp", "uuid", "vpc", "wau",
-        "yaml", "yoy",
+    private static let wellKnownAcronyms: Set<String> = [
+        "acv", "adr", "adt", "agi", "arpu", "asr", "bau", "bdr", "cac", "cagr", "ccpa", "cdn",
+        "cicd", "ciso", "cli", "clv", "cmo", "cogs", "cpm", "cpo", "crud", "csat", "csv", "cta",
+        "cto", "dag", "dau", "dpa", "eda", "eks", "elt", "eod", "eow", "etl", "evp", "gcp", "gdpr",
+        "gmv", "gpt", "grpc", "gtm", "hipaa", "hra", "iam", "icp", "irr", "json", "jwt", "kpi",
+        "kyc", "ldap", "llm", "loi", "lsp", "ltv", "mcp", "mrr", "msa", "mttr", "nlp", "npm",
+        "npx", "nrr", "ocr", "oidc", "okr", "orm", "ota", "otp", "pii", "plg", "pnpm", "prd",
+        "pto", "pwa", "qbr", "qoq", "rds", "rfc", "rfp", "rfq", "roas", "rpc", "saml", "sdk",
+        "sdr", "sla", "sli", "slo", "smb", "sop", "sre", "ssl", "sso", "svg", "svp", "tba", "tbd",
+        "tcv", "tls", "tts", "uat", "udp", "uuid", "vpc", "wau", "yaml", "yoy",
     ]
 
     // ADR 0008 D126
@@ -398,9 +387,10 @@ public struct DictionaryMatcher: Sendable {
         }
         for (index, form) in bySound[PhoneticKey.of(run.joined)] ?? [] {
             let term = terms[index]
-            guard run.count <= term.wordCount + 1, Self.sameDigits(run.joined, form) else {
-                continue
-            }
+            // ADR 0008 D40
+            guard run.count <= term.wordCount + 1,
+                run.joined.filter(\.isNumber) == form.filter(\.isNumber)
+            else { continue }
             let edits = Self.editDistance(run.joined, form)
             let distance = Double(edits) / Double(max(run.joined.count, form.count))
             guard edits > 0, edits <= Self.nearMissEdits, distance <= Self.nearMissDistance
@@ -418,7 +408,7 @@ public struct DictionaryMatcher: Sendable {
         let folded = PhoneticKey.accentFolded(PhoneticKey.of(run.joined))
         for (index, form) in byFoldedSound[folded] ?? [] {
             let term = terms[index]
-            guard Self.sameDigits(run.joined, form) else { continue }
+            guard run.joined.filter(\.isNumber) == form.filter(\.isNumber) else { continue }
             let edits = Self.editDistance(run.joined, form)
             let distance = Double(edits) / Double(max(run.joined.count, form.count))
             guard edits > 0, edits <= Self.accentMissEdits, distance <= Self.accentMissDistance
@@ -430,11 +420,6 @@ public struct DictionaryMatcher: Sendable {
                     distance: distance))
         }
         return found
-    }
-
-    // ADR 0008 D40
-    private static func sameDigits(_ heard: String, _ form: String) -> Bool {
-        heard.filter(\.isNumber) == form.filter(\.isNumber)
     }
 
     // ADR 0008 D41
@@ -511,7 +496,13 @@ public struct DictionaryMatcher: Sendable {
     // ADR 0008 D47
     static func syllables(_ word: String) -> Int {
         let letters = Array(word)
-        var count = vowelRuns(word)
+        var count = 0
+        var inVowel = false
+        for letter in letters {
+            let vowel = "aeiouy".contains(letter)
+            if vowel, !inVowel { count += 1 }
+            inVowel = vowel
+        }
         guard count > 1, letters.count > 3 else { return max(count, 1) }
         let before = letters[letters.count - 3]
         if word.hasSuffix("e"), !word.hasSuffix("le"),
@@ -524,17 +515,6 @@ public struct DictionaryMatcher: Sendable {
             count -= 1
         }
         return max(count, 1)
-    }
-
-    private static func vowelRuns(_ word: String) -> Int {
-        var count = 0
-        var inVowel = false
-        for letter in word {
-            let vowel = "aeiouy".contains(letter)
-            if vowel, !inVowel { count += 1 }
-            inVowel = vowel
-        }
-        return count
     }
 
     // ADR 0008 D48
