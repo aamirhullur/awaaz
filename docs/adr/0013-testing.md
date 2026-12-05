@@ -2041,3 +2041,9 @@ A scripted join of `self` is someone letting them in, so it also decides the pre
 Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.unheardFlag, MeetingFixture.openedLog(in:)), `Sources/Awaaz/App/AppState.swift` (AppState.init), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aCallAwaazCannotHearSaysSoInThePanelAndMenu)
 
 With `--e2e-meeting-unheard` the stand-in call track says nothing, only exact zeros, and the grant check answers denied, as a Mac with System Audio Recording off for awaaz does. An E2E launch never opens a URL: each one it would open is appended to `opened.txt` in its throwaway folder, so a test can choose the line and read where it would go without System Settings coming up on the screen.
+
+### D341. The E2E build can report what macOS shows of its audio grant
+
+Where: `Sources/Awaaz/E2E/ProbeLaunch.swift` (ProbeLaunch), `script/probe-system-audio.sh`
+
+macOS keeps System Audio Recording per app, so a probe of the grant has to run as an app the owner can switch off without touching Awaaz or Awaaz Dev. The E2E build, launched by `open` so it is its own responsible process, with `--e2e-probe-system-audio <report>`, runs `SystemAudioProbe` (ADR 0003 D215), writes the report and quits before it opens a store, a window or a menu. Its grant is signed to its own bundle id, so a rebuild keeps the owner's switch.

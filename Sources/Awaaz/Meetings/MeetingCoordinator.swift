@@ -495,19 +495,32 @@ final class MeetingCoordinator {
             guard callHearing == .waiting else { return }
             callHearing = .checking
             Task { [weak self, systemAudio, clock, limit = Self.grantCheckLimit] in
-                let allowed = await withTaskGroup(of: Bool??.self) { group in
-                    group.addTask { await systemAudio() }
-                    group.addTask {
-                        try? await clock.sleep(for: limit)
-                        return .some(nil)
-                    }
-                    let first = await group.next() ?? nil
-                    group.cancelAll()
-                    return first ?? nil
-                }
+                let allowed = await Self.firstAnswer(of: systemAudio, within: limit, on: clock)
                 self?.checked(allowed, for: live.id)
             }
         }
+    }
+
+    // ADR 0017 D25
+    nonisolated private static func firstAnswer(
+        of check: @escaping @Sendable () async -> Bool?, within limit: Duration,
+        on clock: any Clock<Duration>
+    ) async -> Bool? {
+        let (answers, answer) = AsyncStream<Bool?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let checking = Task { answer.yield(await check()) }
+        let timing = Task {
+            try? await clock.sleep(for: limit)
+            answer.yield(nil)
+        }
+        defer {
+            checking.cancel()
+            timing.cancel()
+            answer.finish()
+        }
+        for await first in answers {
+            return first
+        }
+        return nil
     }
 
     private func checked(_ allowed: Bool?, for meeting: UUID) {

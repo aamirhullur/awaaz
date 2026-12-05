@@ -7,24 +7,46 @@ import Testing
 @testable import Awaaz
 
 nonisolated final class FakeGrant: Sendable {
-    private let answer: Bool?
-    private let hangs: Bool
-    private let count = Mutex(0)
+    enum Hang {
+        case never
+        case untilCancelled
+        case evenWhenCancelled
+    }
 
-    init(_ answer: Bool?, hangs: Bool = false) {
+    private let answer: Bool?
+    private let hang: Hang
+    private let count = Mutex(0)
+    private let held = Mutex<CheckedContinuation<Void, Never>?>(nil)
+
+    init(_ answer: Bool?, hangs hang: Hang = .never) {
         self.answer = answer
-        self.hangs = hangs
+        self.hang = hang
     }
 
     var checks: Int { count.withLock { $0 } }
 
     func check() async -> Bool? {
         count.withLock { $0 += 1 }
-        guard hangs else { return answer }
-        let (never, held) = AsyncStream<Void>.makeStream()
-        for await _ in never {}
-        held.finish()
+        switch hang {
+        case .never:
+            break
+        case .untilCancelled:
+            let (never, open) = AsyncStream<Void>.makeStream()
+            for await _ in never {}
+            open.finish()
+        case .evenWhenCancelled:
+            await withCheckedContinuation { continuation in
+                held.withLock { $0 = continuation }
+            }
+        }
         return answer
+    }
+
+    func release() {
+        held.withLock {
+            $0?.resume()
+            $0 = nil
+        }
     }
 }
 
@@ -112,7 +134,7 @@ nonisolated final class FakeGrant: Sendable {
     }
 
     @Test func aCheckThatNeverAnswersGivesUpWithoutTheLine() async throws {
-        let grant = FakeGrant(false, hangs: true)
+        let grant = FakeGrant(false, hangs: .untilCancelled)
         try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
             call.them.pause(4)
             call.you.pause(4)
@@ -123,6 +145,24 @@ nonisolated final class FakeGrant: Sendable {
             call.play(through: 4)
             try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             #expect(call.meetings.callHearing == .checking)
+            await call.rig.clock.advance(by: MeetingCoordinator.grantCheckLimit)
+            #expect(await eventually { call.meetings.callHearing == .quiet })
+            #expect(!call.meetings.callUnheard)
+        }
+    }
+
+    @Test func aCheckThatIgnoresBeingCancelledStillGivesUpAtTheLimit() async throws {
+        let grant = FakeGrant(false, hangs: .evenWhenCancelled)
+        defer { grant.release() }
+        try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
+            call.them.pause(4)
+            call.you.pause(4)
+            let idle = call.rig.clock.sleeping
+            try await call.start()
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
+            call.play(through: 4)
+            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
             await call.rig.clock.advance(by: MeetingCoordinator.grantCheckLimit)
             #expect(await eventually { call.meetings.callHearing == .quiet })
             #expect(!call.meetings.callUnheard)

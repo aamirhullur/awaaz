@@ -1,6 +1,7 @@
 import AVFAudio
 import CoreAudio
 import Foundation
+import Synchronization
 import os
 
 // ADR 0003 D211
@@ -10,14 +11,147 @@ public enum SystemAudioGrant {
     static let level = Float(pow(10, -100.0 / 20))
     static let frequency = 440.0
     static let listen = 0.5
+    // ADR 0003 D213
+    static let giveUp = 1.5
 
-    /// Plays an inaudible tone, taps awaaz's own process and looks for it: true when the tap hears it, false when the tap reads only exact zeros, nil when the check could not run.
+    enum Heard: Equatable, Sendable {
+        case rendered
+        case outputChanged
+        case read(sounds: Bool, seconds: Double)
+        case ended
+    }
+
+    enum Answer: Equatable {
+        case allowed
+        case denied
+        case unknown
+
+        var allowed: Bool? {
+            switch self {
+            case .allowed: true
+            case .denied: false
+            case .unknown: nil
+            }
+        }
+    }
+
+    // ADR 0003 D213
+    struct Listening {
+        private var rendered = false
+        private var counted = 0.0
+        private var waited = 0.0
+
+        mutating func add(_ heard: Heard) -> Answer? {
+            switch heard {
+            case .outputChanged, .ended:
+                return .unknown
+            case .rendered:
+                rendered = true
+                return nil
+            case .read(sounds: true, _):
+                return .allowed
+            case .read(sounds: false, let seconds):
+                guard rendered else {
+                    waited += seconds
+                    return waited >= SystemAudioGrant.giveUp ? .unknown : nil
+                }
+                counted += seconds
+                return counted >= SystemAudioGrant.listen ? .denied : nil
+            }
+        }
+    }
+
+    struct Playing {
+        var stop: () -> Void
+        var running: () -> Bool
+    }
+
+    struct Parts {
+        var output: () -> AudioStreamBasicDescription?
+        var play: (AsyncStream<Heard>.Continuation) throws -> Playing
+        var tap: (AsyncStream<Heard>.Continuation) throws -> () -> Void
+
+        static var live: Parts {
+            Parts(output: outputFormat, play: playTone, tap: tapOwnProcess)
+        }
+    }
+
+    /// Plays an inaudible tone, taps awaaz's own process and looks for it: true when the tap hears it, false when the tap reads only exact zeros once the tone plays, nil when the check could not tell.
     @concurrent
     public static func check() async -> Bool? {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+        await check(with: .live)
+    }
+
+    static func check(with parts: Parts, trace: (Heard) -> Void = { _ in }) async -> Bool? {
+        guard let output = parts.output() else {
+            Log.audio.error("system audio check: no output format")
             return nil
         }
+        // ADR 0003 D214
+        guard carriesTone(output) else {
+            Log.audio.notice(
+                "system audio check: output \(describe(output), privacy: .public) may drop the tone"
+            )
+            return nil
+        }
+        let (heard, signal) = AsyncStream<Heard>.makeStream()
+        let playing: Playing
+        do {
+            playing = try parts.play(signal)
+        } catch {
+            Log.audio.error("system audio check: no tone (\(error))")
+            return nil
+        }
+        defer { playing.stop() }
+        let stopTap: () -> Void
+        do {
+            stopTap = try parts.tap(signal)
+        } catch {
+            Log.audio.error("system audio check: no tap (\(error))")
+            return nil
+        }
+        defer { stopTap() }
+        var listening = Listening()
+        for await event in heard {
+            trace(event)
+            guard let answer = listening.add(event) else { continue }
+            // ADR 0003 D213
+            if answer == .denied, !playing.running() { return nil }
+            return answer.allowed
+        }
+        return nil
+    }
+
+    // ADR 0003 D214
+    static func carriesTone(_ format: AudioStreamBasicDescription) -> Bool {
+        format.mFormatFlags & kAudioFormatFlagIsFloat != 0 || format.mBitsPerChannel > 16
+    }
+
+    static func describe(_ format: AudioStreamBasicDescription) -> String {
+        let kind = format.mFormatFlags & kAudioFormatFlagIsFloat != 0 ? "float" : "int"
+        return
+            "\(Int(format.mSampleRate)) Hz, \(format.mChannelsPerFrame) ch, \(format.mBitsPerChannel)-bit \(kind)"
+    }
+
+    static func outputFormat() -> AudioStreamBasicDescription? {
+        guard let device = defaultOutput() else { return nil }
+        return AudioProperty.streamFormat(kAudioStreamPropertyPhysicalFormat, of: device)
+    }
+
+    static func defaultOutput() -> AudioObjectID? {
+        AudioProperty.value(
+            kAudioHardwarePropertyDefaultOutputDevice, of: AudioObjectID(kAudioObjectSystemObject),
+            initial: AudioObjectID(kAudioObjectUnknown)
+        ).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
+    }
+
+    static func playTone(_ heard: AsyncStream<Heard>.Continuation) throws -> Playing {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+            throw CaptureError.engineFailed("no tone format")
+        }
         let engine = AVAudioEngine()
+        let first = Once()
+        // ADR 0003 D213
         let source = AVAudioSourceNode(format: format) { _, timestamp, frames, list in
             let start = timestamp.pointee.mSampleTime
             for buffer in UnsafeMutableAudioBufferListPointer(list) {
@@ -27,49 +161,47 @@ public enum SystemAudioGrant {
                     data[index] = level * Float(sin(phase))
                 }
             }
+            if first.take() { heard.yield(.rendered) }
             return noErr
         }
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: format)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { _ in heard.yield(.outputChanged) }
         do {
             try engine.start()
         } catch {
-            Log.audio.error("system audio check: no output (\(error))")
-            return nil
+            NotificationCenter.default.removeObserver(observer)
+            throw error
         }
-        defer { engine.stop() }
+        return Playing(
+            stop: {
+                NotificationCenter.default.removeObserver(observer)
+                engine.stop()
+            }, running: { engine.isRunning })
+    }
+
+    static func tapOwnProcess(_ heard: AsyncStream<Heard>.Continuation) throws -> () -> Void {
         guard let own = processObject(of: getpid()) else {
-            Log.audio.error("system audio check: no process object")
-            return nil
+            throw CaptureError.engineFailed("no process object")
         }
-        let tap: ProcessTap
-        do {
-            tap = try ProcessTap(processes: [own])
-        } catch {
-            Log.audio.error("system audio check: \(error)")
-            return nil
-        }
-        defer { tap.stop() }
-        let (reads, report) = AsyncStream<(sounds: Bool, seconds: Double)>.makeStream()
-        do {
-            try tap.start(
-                into: { captured in
-                    let buffer = captured.buffer
-                    report.yield(
-                        (buffer.hasSound, Double(buffer.frameLength) / buffer.format.sampleRate))
-                },
-                ended: { _ in report.finish() })
-        } catch {
-            Log.audio.error("system audio check: tap did not start (\(error))")
-            return nil
-        }
-        var seconds = 0.0
-        for await read in reads {
-            if read.sounds { return true }
-            seconds += read.seconds
-            if seconds >= listen { return false }
-        }
-        return nil
+        let tap = try ProcessTap(processes: [own])
+        let output = outputFormat().map(describe) ?? "unknown"
+        let tapped = tap.format.map(describe) ?? "unknown"
+        Log.audio.notice(
+            "system audio check: output \(output, privacy: .public), tap \(tapped, privacy: .public)"
+        )
+        try tap.start(
+            into: { captured in
+                let buffer = captured.buffer
+                heard.yield(
+                    .read(
+                        sounds: buffer.hasSound,
+                        seconds: Double(buffer.frameLength) / buffer.format.sampleRate))
+            },
+            ended: { _ in heard.yield(.ended) })
+        return { tap.stop() }
     }
 
     static func processObject(of pid: pid_t) -> AudioObjectID? {
@@ -84,5 +216,13 @@ public enum SystemAudioGrant {
             &qualifier, &size, &object)
         guard status == noErr, object != kAudioObjectUnknown else { return nil }
         return object
+    }
+}
+
+private final class Once: Sendable {
+    private let done = Atomic<Bool>(false)
+
+    func take() -> Bool {
+        !done.exchange(true, ordering: .relaxed)
     }
 }
