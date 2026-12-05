@@ -3,6 +3,7 @@ import SwiftUI
 // ADR 0011 D384
 nonisolated struct LinesFollow: Equatable {
     static let slack: CGFloat = 6
+    static let least: CGFloat = 1
 
     struct Place: Equatable {
         var offset: CGFloat = 0
@@ -11,6 +12,14 @@ nonisolated struct LinesFollow: Equatable {
 
         var isAtBottom: Bool {
             offset + visible >= content - LinesFollow.slack
+        }
+
+        var bottom: CGFloat {
+            max(0, content - visible)
+        }
+
+        var isFlush: Bool {
+            bottom - offset < LinesFollow.least
         }
 
         func grew(from old: Place) -> Bool {
@@ -68,7 +77,7 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     private mutating func catchUp(at place: Place) -> Bool {
-        guard isFollowing, !place.isAtBottom else { return false }
+        guard isFollowing, !place.isFlush else { return false }
         isCatchingUp = true
         return true
     }

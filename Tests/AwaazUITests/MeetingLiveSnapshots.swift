@@ -216,7 +216,7 @@ extension OffscreenUI {
 
                     let grown = scroll.document
                     model.excerpt.add(Self.lines(from: 40, count: 3))
-                    try #require(PanelScroll.pump(host) { scroll.document > grown })
+                    try #require(PanelScroll.pump(host) { scroll.document != grown })
                     let after = try #require(PanelScroll.still(host))
                     #expect(scroll.offset < 1, "new lines leave the place alone")
                     #expect(
@@ -285,7 +285,7 @@ extension OffscreenUI {
                 let place = scroll.offset
                 let grown = scroll.document
                 model.excerpt.add(Self.lines(from: 40, count: 1))
-                try #require(PanelScroll.pump(host) { scroll.document > grown })
+                try #require(PanelScroll.pump(host) { scroll.document != grown })
                 _ = PanelScroll.still(host)
                 #expect(abs(scroll.offset - place) < 1, "a new line lands below what is read")
             }
@@ -324,7 +324,7 @@ extension OffscreenUI {
                 let place = scroll.offset
                 let grown = scroll.document
                 model.excerpt.add([Self.line(.call, at: 9000, "Yes.")])
-                try #require(PanelScroll.pump(host) { scroll.document > grown })
+                try #require(PanelScroll.pump(host) { scroll.document != grown })
                 _ = PanelScroll.still(host)
                 #expect(abs(scroll.offset - place) < 1, "the lines stopped following")
             }
@@ -333,7 +333,7 @@ extension OffscreenUI {
         // ADR 0011 D384
         @Test func theLinesKeepTheirWrapWhateverScrollerTheMacShows() throws {
             for appearance in Offscreen.Appearance.allCases {
-                let model = LinesModel(Self.manyExcerpt(40))
+                let model = LinesModel(Self.longExcerpt)
                 try Offscreen.host(
                     PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
                     appearance: appearance

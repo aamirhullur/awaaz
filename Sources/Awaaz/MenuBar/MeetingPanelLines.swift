@@ -6,63 +6,70 @@ struct MeetingPanelLines: View {
     let isPaused: Bool
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
+    @State private var bottom: CGFloat = 0
+    @State private var position = ScrollPosition()
     @State private var above: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    nonisolated private static let end = "meeting.lines.end"
 
     var body: some View {
         let flagged = excerpt.flagged
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: Brand.Meeting.rowGap) {
-                    ForEach(excerpt.rows) { row in
-                        MeetingPanelRow(
-                            row: row, isFlagged: flagged.contains(row.id), isPaused: isPaused
-                        )
-                        .transition(arrival)
-                    }
-                    Color.clear.frame(height: 0).id(Self.end)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Brand.Meeting.rowGap) {
+                ForEach(excerpt.rows) { row in
+                    MeetingPanelRow(
+                        row: row, isFlagged: flagged.contains(row.id), isPaused: isPaused
+                    )
+                    .transition(arrival)
                 }
-                .padding(.top, Brand.Meeting.sectionGap)
-                .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
-                .background { OverlayScroller() }
+                // ADR 0011 D384
+                Color.clear.frame(height: 0)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollIndicatorsFlash(onAppear: true)
-            .onScrollPhaseChange { _, phase, context in
-                mover = LinesFollow.Mover(phase)
-                if phase == .idle, follow.settled(at: LinesFollow.Place(context.geometry)) {
-                    toLatest(proxy, Brand.Meeting.rowMove)
-                }
+            .padding(.top, Brand.Meeting.sectionGap)
+            .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
+            .background { OverlayScroller() }
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .scrollIndicatorsFlash(onAppear: true)
+        .onScrollPhaseChange { _, phase, context in
+            mover = LinesFollow.Mover(phase)
+            let here = LinesFollow.Place(context.geometry)
+            if phase == .idle, follow.settled(at: here) {
+                scroll(to: here.bottom, Brand.Meeting.rowMove)
             }
-            .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
-                old, new in
-                if follow.moved(from: old, to: new, by: mover) {
-                    toLatest(proxy, Brand.Meeting.rowMove)
-                }
+        }
+        .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
+            old, new in
+            if follow.moved(from: old, to: new, by: mover) {
+                scroll(to: new.bottom, Brand.Meeting.rowMove)
             }
-            .onScrollGeometryChange(for: CGFloat.self) {
-                min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
-            } action: { _, depth in
-                above = depth
+        }
+        // ADR 0011 D384
+        .onScrollGeometryChange(for: CGFloat.self, of: { LinesFollow.Place($0).bottom }) {
+            _, new in
+            bottom = new
+        }
+        .onScrollGeometryChange(for: CGFloat.self) {
+            min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
+        } action: { _, depth in
+            above = depth
+        }
+        .accessibilityIdentifier("meeting.lines")
+        .frame(
+            height: Brand.Meeting.linesHeight + Brand.Meeting.sectionGap
+                + Brand.Meeting.linesEnd
+        )
+        .mask { edges }
+        .overlay {
+            if excerpt.rows.isEmpty {
+                Text("Lines show here as they are heard.")
+                    .font(Brand.Meeting.line)
+                    .foregroundStyle(Brand.Color.textTertiary)
             }
-            .accessibilityIdentifier("meeting.lines")
-            .frame(
-                height: Brand.Meeting.linesHeight + Brand.Meeting.sectionGap
-                    + Brand.Meeting.linesEnd
-            )
-            .mask { edges }
-            .overlay {
-                if excerpt.rows.isEmpty {
-                    Text("Lines show here as they are heard.")
-                        .font(Brand.Meeting.line)
-                        .foregroundStyle(Brand.Color.textTertiary)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if !follow.isFollowing {
-                    latest(proxy).transition(latestTransition)
-                }
+        }
+        .overlay(alignment: .bottom) {
+            if !follow.isFollowing {
+                latest.transition(latestTransition)
             }
         }
     }
@@ -114,10 +121,10 @@ struct MeetingPanelLines: View {
         .frame(height: Brand.Meeting.edgeFade)
     }
 
-    private func latest(_ proxy: ScrollViewProxy) -> some View {
+    private var latest: some View {
         Button {
             follow.jump()
-            toLatest(proxy, Brand.Meeting.jumpMove)
+            scroll(to: bottom, Brand.Meeting.jumpMove)
         } label: {
             Image(systemName: Brand.Symbol.meetingLatest)
                 .font(Brand.Meeting.latestGlyph)
@@ -150,9 +157,9 @@ struct MeetingPanelLines: View {
             removal: .opacity.animation(.easeOut(duration: Brand.Meeting.fadeOutSeconds)))
     }
 
-    private func toLatest(_ proxy: ScrollViewProxy, _ animation: Animation) {
+    private func scroll(to bottom: CGFloat, _ animation: Animation) {
         withAnimation(reduceMotion ? nil : animation) {
-            proxy.scrollTo(Self.end, anchor: .bottom)
+            position.scrollTo(y: bottom)
         }
     }
 

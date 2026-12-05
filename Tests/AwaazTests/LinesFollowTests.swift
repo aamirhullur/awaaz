@@ -131,6 +131,43 @@ import Testing
         #expect(rested, "once the scroll comes to rest, the list goes on to the new line")
     }
 
+    @Test func noScrollIsAskedForThatWouldNotMove() {
+        var follow = LinesFollow()
+        let flush = Self.place(867 - LinesFollow.least / 2)
+        let rested = follow.settled(at: flush)
+        #expect(!rested, "already at the bottom")
+        let grew = follow.moved(
+            from: flush, to: Self.place(flush.offset, content: 1000 + LinesFollow.least),
+            by: .nobody)
+        #expect(grew, "a row that grows by a point is scrolled to")
+    }
+
+    @Test func aScrollThatRestsJustShortOfTheBottomGoesTheRestOfTheWay() {
+        var follow = LinesFollow()
+        let short = Self.place(867 - LinesFollow.slack)
+        _ = follow.moved(from: Self.place(600), to: short, by: .person)
+        #expect(follow.isFollowing, "within the slack the reader is at the bottom")
+        let rested = follow.settled(at: short)
+        #expect(rested, "the list scrolls the last points to the newest line")
+    }
+
+    @Test func latestShowsOnlyWhereItsScrollWouldMove() {
+        let near = stride(from: 850, through: 880, by: 0.5)
+        let ends = near.map { Self.place($0) } + near.map { Self.place($0, content: 1020) }
+        for start in [Self.place(500), Self.bottom] {
+            for end in ends {
+                for mover in [LinesFollow.Mover.person, .nobody] {
+                    var follow = LinesFollow()
+                    _ = follow.moved(from: Self.bottom, to: start, by: .person)
+                    _ = follow.moved(from: start, to: end, by: mover)
+                    #expect(
+                        follow.isFollowing || !end.isFlush,
+                        "Latest shows at \(end.offset) of \(end.bottom) only if its scroll moves")
+                }
+            }
+        }
+    }
+
     @Test func linesShorterThanThePanelAreAlwaysAtTheBottom() {
         var follow = LinesFollow()
         let short = LinesFollow.Place(offset: 0, content: 60, visible: 133)
