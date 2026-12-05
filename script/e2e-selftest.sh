@@ -6,10 +6,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TREE="${1:-$ROOT_DIR}"
 WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/awaaz-e2e-selftest.XXXXXX")" && pwd -P)"
 SLEEPER_PID=""
-OWN_PID=""
+OWN_PIDS=""
 cleanup_work() {
   [ -z "$SLEEPER_PID" ] || kill "$SLEEPER_PID" 2>/dev/null || true
-  [ -z "$OWN_PID" ] || kill "$OWN_PID" 2>/dev/null || true
+  for pid in $OWN_PIDS; do kill "$pid" 2>/dev/null || true; done
   [ -n "${KEEP_WORK:-}" ] || rm -rf "$WORK"
 }
 trap cleanup_work EXIT
@@ -47,6 +47,9 @@ WHY='"_comments":["skipped: Probe is full screen"]'
 declared() { raw "{\"kind\":\"test\",\"payload\":{\"kind\":\"function\",\"id\":\"AwaazE2ETests.E2E/Visual/everyScreen(appearance:)/VisualTests.swift:1:1\"},\"version\":$VERSION}"; }
 IDB='"testID":"AwaazE2ETests.E2E/Today/other()/TodayTests.swift:1:1"'
 declared_b() { raw "{\"kind\":\"test\",\"payload\":{\"kind\":\"function\",\"id\":\"AwaazE2ETests.E2E/Today/other()/TodayTests.swift:1:1\"},\"version\":$VERSION}"; }
+SUITE="AwaazE2ETests.E2E/Visual"
+SUITEB="AwaazE2ETests.E2E/Today"
+suite() { raw "{\"kind\":\"test\",\"payload\":{\"kind\":\"suite\",\"id\":\"$1\"},\"version\":$VERSION}"; }
 one_test() { event testStarted "$ID"; event testEnded "$ID"; }
 passed() { echo "$MARK Test run with 1 test in 1 suite passed after 0.001 seconds."; }
 case "$STUB_MODE" in
@@ -63,6 +66,13 @@ case "$STUB_MODE" in
     echo "$MARK Test everyScreen(appearance:) with 2 test cases passed after 0.003 seconds."; passed ;;
   disabled) declared; declared_b; event runStarted; one_test; event testSkipped "$IDB,$WHY"; event runEnded; passed ;;
   only-skipped) declared; event runStarted; event testSkipped "$ID,$WHY"; event runEnded; passed ;;
+  suite-filtered)
+    suite "$SUITE"; declared; suite "$SUITEB"; declared_b; event runStarted
+    event testStarted "\"testID\":\"$SUITE\""; one_test; event testEnded "\"testID\":\"$SUITE\""
+    event testSkipped "\"testID\":\"$SUITEB\",$WHY"; event testSkipped "$IDB,$WHY"; event runEnded; passed ;;
+  suite-only-started)
+    suite "$SUITE"; declared; event runStarted; event testStarted "\"testID\":\"$SUITE\""
+    event testSkipped "$ID,$WHY"; event testEnded "\"testID\":\"$SUITE\""; event runEnded; passed ;;
   declared-never-ran) declared; declared_b; event runStarted; one_test; event runEnded; passed ;;
   declared-before-empty-run) declared; event runStarted; one_test; event runEnded; declared_b; event runStarted; event runEnded; passed ;;
   declared-after-end) declared; event runStarted; one_test; event runEnded; declared_b; passed ;;
@@ -122,6 +132,10 @@ check "--allow-skips with cases cancelled: exit 0" 0 "$(e2e case-cancelled --i-a
 check "a .disabled test beside one that ran: exit 4" 4 "$(e2e disabled --i-am-away)"
 check "only a skipped test: exit 3" 3 "$(e2e only-skipped --i-am-away)"
 check "only a skipped test, --allow-skips: exit 3" 3 "$(e2e only-skipped --i-am-away --allow-skips)"
+check "a skipped suite beside one that ran: exit 4" 4 "$(e2e suite-filtered --i-am-away)"
+check "the NOT VERIFIED line counts tests, not suites" 1 "$(count '1 test(s) did not run' "$WORK/out")"
+check "a skipped suite beside one that ran, --allow-skips: exit 0" 0 "$(e2e suite-filtered --i-am-away --allow-skips)"
+check "only a suite started, its test skipped: exit 3" 3 "$(e2e suite-only-started --i-am-away)"
 check "a declared test that never ran: exit 4" 4 "$(e2e declared-never-ran --i-am-away)"
 check "the NOT VERIFIED line names the test that never ran" 1 "$(count 'other()' "$WORK/out")"
 check "a declared test before an empty run: exit 4" 4 "$(e2e declared-before-empty-run --i-am-away)"
@@ -174,11 +188,13 @@ check "cleanup.sh: a symlinked run is not followed" yes "$([ -f "$WORK/outside/r
 cp "$SLEEPER" "$OWN"
 "$OWN" &
 OWN_PID=$!
+OWN_PIDS="$OWN_PIDS $OWN_PID"
 disown "$OWN_PID"
 clean > /dev/null
 check "cleanup.sh: stops the E2E app in the build folder in use" stopped "$(state "$OWN_PID")"
 "$OWN" &
 OWN_PID=$!
+OWN_PIDS="$OWN_PIDS $OWN_PID"
 disown "$OWN_PID"
 e2e pass --i-am-away > /dev/null
 check "e2e.sh: stops the E2E app in the build folder in use" stopped "$(state "$OWN_PID")"
@@ -187,6 +203,9 @@ touch "$REPO/Sources/Tracked.swift"
 git -C "$REPO" add Sources/Tracked.swift
 git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid commit -q -m tracked
 check "cleanup.sh: a folder with tracked files is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=Sources clean)"
+check "e2e_scratch: refused when git cannot say what is tracked: exit 2" 2 "$(GIT_DIR="$WORK/no-git" bash -c 'source "$1/script/e2e-paths.sh"; e2e_scratch "$1" > /dev/null 2>&1; echo $?' _ "$REPO")"
+mkdir -p "$REPO/S*"
+check "cleanup.sh: a path read as a glob is not refused: exit 0" 0 "$(AWAAZ_SCRATCH_PATH='S*' clean)"
 check "cleanup.sh: .git is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.git clean)"
 check "cleanup.sh: inside .git is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.git/objects clean)"
 AWAAZ_SCRATCH_PATH='.build[12]' clean > /dev/null
