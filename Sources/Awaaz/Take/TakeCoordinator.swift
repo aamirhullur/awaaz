@@ -486,8 +486,13 @@ final class TakeCoordinator {
     }
 
     // ADR 0017 D8
-    func shapedLine(_ heard: String, locale: Locale) -> ShapedText {
-        shaper(expandsSnippets: false).shapedLine(heard, dictionary: dictionary(for: locale))
+    func shapedLine(
+        _ heard: String, locale: Locale, screen: ScreenWords, meeting: UUID
+    ) -> ShapedText {
+        let matcher = dictionary(
+            dictionary(for: locale), adding: screen, locale: locale, heard: heard,
+            for: "meeting \(meeting)")
+        return shaper(expandsSnippets: false).shapedLine(heard, dictionary: matcher)
     }
 
     private func dictionary(
@@ -1402,12 +1407,10 @@ final class TakeCoordinator {
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
         await sessions[id]?.screenRead?.value
         var dictionary = sessions[id]?.dictionary
-        if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
-            let withScreen = self.dictionary(for: session.locale, screen: session.screen)
-        {
-            logScreenWords(
-                before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
-            dictionary = withScreen
+        if let session = sessions[id] {
+            dictionary = self.dictionary(
+                dictionary, adding: session.screen, locale: session.locale, heard: transcript,
+                for: "take \(id)")
         }
         let shaped = shaper(expandsSnippets: true).shapedWithProvenance(
             transcript, mode: mode, dictionary: dictionary)
@@ -1429,14 +1432,31 @@ final class TakeCoordinator {
         }
     }
 
+    // ADR 0017 D25
+    func windowWords(pid: pid_t) async -> ScreenWords {
+        await Self.screenWords(windowReader, pid: pid)
+    }
+
     @concurrent
-    private static func screenWords(_ reader: any AccessibilityReading) async -> ScreenWords {
-        guard let app = reader.frontmostApp() else { return ScreenWords() }
-        return ScreenWords(text: reader.windowText(pid: app.pid))
+    private static func screenWords(
+        _ reader: any AccessibilityReading, pid: pid_t? = nil
+    ) async -> ScreenWords {
+        guard let pid = pid ?? reader.frontmostApp()?.pid else { return ScreenWords() }
+        return ScreenWords(text: reader.windowText(pid: pid))
+    }
+
+    private func dictionary(
+        _ plain: DictionaryMatcher?, adding screen: ScreenWords, locale: Locale, heard: String,
+        for subject: String
+    ) -> DictionaryMatcher? {
+        guard let plain, !screen.isEmpty, let matcher = dictionary(for: locale, screen: screen)
+        else { return plain }
+        logScreenWords(before: plain.correct(heard), after: matcher.correct(heard), for: subject)
+        return matcher
     }
 
     // ADR 0006 D9
-    private func logScreenWords(before: String, after: String, take id: UUID) {
+    private func logScreenWords(before: String, after: String, for subject: String) {
         let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
         let (old, new) = (words(before), words(after))
         let changed =
@@ -1445,11 +1465,11 @@ final class TakeCoordinator {
         guard changed > 0 else { return }
         if AppFlavor.current == .dev {
             logger.notice(
-                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
+                "\(subject, privacy: .public) screen words changed \(changed, privacy: .public): before [\(before, privacy: .public)] after [\(after, privacy: .public)]"
             )
         } else {
             logger.notice(
-                "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
+                "\(subject, privacy: .public) screen words changed \(changed, privacy: .public) words"
             )
         }
     }

@@ -264,8 +264,8 @@ Where: `Sources/AwaazContext/SystemAccessibility.swift` (SystemAccessibility)
 
 so a stalled app cannot block the take.
 
-### D45. Screen words are never kept past the take
+### D45. Screen words are never kept past the take or the meeting
 
 Where: `Sources/AwaazCore/Settings.swift` (Settings.usesScreenWords)
 
-Nothing read is kept past the take.
+Nothing read is kept past the take, or, for a meeting, past the meeting, and then only in memory (ADR 0017 D25).
