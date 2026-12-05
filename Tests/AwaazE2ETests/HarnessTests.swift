@@ -198,3 +198,40 @@ import Testing
         #expect(E2EEnvironment.bundleID != AppFlavor.prodBundleID)
     }
 }
+
+@Suite struct SkipTests {
+    @Test func aSkipIsOneLineOfGroupTestAndComment() {
+        let line = Skip.line(group: "window tests", test: "a()", comment: "one\ttwo\nthree")
+        #expect(line == "window tests\ta()\tone two three\n")
+    }
+
+    @Test func aSkipThatCannotBeRecordedFailsTheTest() {
+        let underAFile = URL(filePath: "/dev/null/awaaz-e2e", directoryHint: .isDirectory)
+        #expect(throws: E2EError.self) { try Skip.record("line\n", in: underAFile) }
+    }
+
+    @Test func aRecordedSkipAppendsOneLine() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-skip-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Skip.record("a\n", in: folder)
+        try Skip.record("b\n", in: folder)
+        let text = try String(
+            contentsOf: folder.appending(path: Skip.fileName), encoding: .utf8)
+        #expect(text == "a\nb\n")
+    }
+
+    @Test func everySkipGoesThroughSkip() throws {
+        let harness = E2EEnvironment.packageRoot.appending(path: "Tests/AwaazE2ETests")
+        let files = try #require(
+            FileManager.default.enumerator(at: harness, includingPropertiesForKeys: nil))
+        let cancelling = files.compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Skip.swift" }
+            .filter { url in
+                ((try? String(contentsOf: url, encoding: .utf8)) ?? "").contains(
+                    "Test" + ".cancel(")
+            }
+            .map(\.lastPathComponent)
+        #expect(cancelling.isEmpty)
+    }
+}
