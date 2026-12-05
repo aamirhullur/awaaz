@@ -32,7 +32,12 @@ struct Answer {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(value) else { return [] }
-        return Array(escaped(String(decoding: data, as: UTF8.self)).utf8) + [UInt8(ascii: "\n")]
+        return Array(data)
+    }
+
+    static func jsonLine(_ json: [UInt8]) -> [UInt8] {
+        let body = json.last == UInt8(ascii: "\n") ? json.dropLast() : json[...]
+        return Array(escaped(String(decoding: body, as: UTF8.self)).utf8) + [UInt8(ascii: "\n")]
     }
 
     // ADR 0015 D17

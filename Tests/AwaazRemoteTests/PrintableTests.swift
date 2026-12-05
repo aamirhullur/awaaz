@@ -25,7 +25,7 @@ import Testing
             title: title, app: "Parley", minutes: 1, state: .ready, lineCount: 1, people: [])
         let line = MeetingLine(
             start: 0, end: 1, track: .you, speaker: "You", speakerID: nil, text: text, marks: [])
-        let bytes = Answer.json(Answer.Shown(meeting: meeting, lines: [line]))
+        let bytes = Answer.jsonLine(Answer.json(Answer.Shown(meeting: meeting, lines: [line])))
         #expect(bytes.allSatisfy { $0 >= 0x20 && $0 < 0x7F || $0 == 0x0A })
         let object = try #require(
             try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
