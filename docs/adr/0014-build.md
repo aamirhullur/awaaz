@@ -250,9 +250,9 @@ A model converted again to the same size, as a requantized encoder is, must repl
 
 ### D41. A changed byte anywhere replaces the copy
 
-Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.aChangedByteAnywhereReplacesTheSettledCopy, aChangedByteInTheLastPieceOfABigFileReplacesTheSettledCopy)
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.aChangedByteAnywhereReplacesTheSettledCopy, aChangedByteDeepInABigFileReplacesTheSettledCopy)
 
-A 192 KiB weights file with only the byte at offset 65,536 changed must replace the settled copy. The fingerprint used to sample a file's first and last 64 KB, saw no change there, and kept the old weights (2026-12-04). So must one changed byte in the last 16 MB piece of a file a little over one piece: every other test file fits in one piece, so a piece count rounded down would leave the end of the 400 MB encoder unhashed and still pass them all.
+A 192 KiB weights file with only the byte at offset 65,536 changed must replace the settled copy. The fingerprint used to sample a file's first and last 64 KB, saw no change there, and kept the old weights (2026-12-04). So must one changed byte in a file a little over one 16 MB piece, at the last byte of the first piece and just inside the second: every other test file fits in one piece and one 1 MB read (D107), so a piece count rounded down, or a piece that stopped after its first read, would leave most of the 400 MB encoder unhashed and still pass them all.
 
 ### D42. Stale staging folder cleared on settle
 
@@ -656,6 +656,6 @@ A piece is read into its digest 1 MB at a time, each read in its own autorelease
 
 ### D108. A volume that cannot lock settles without the lock
 
-Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.lock(beside:whileWaiting:locking:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aVolumeThatCannotLockStillSettles)
+Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.lock(beside:whileWaiting:locking:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aVolumeThatCannotLockStillSettles, anotherLockErrorLoadsInPlace)
 
-When `flock` answers ENOTSUP or EOPNOTSUPP, as a network volume holding the home folder can, the settle goes on without taking turns (D28), and the log says so once per process. Giving up instead loaded the bundled models in place on every launch, and CoreML compiled them again each time, about 60 s. Without the lock, two processes settling the same models at once can still remove each other's staging folder, as before D28; the one that loses loads in place for that launch.
+When `flock` answers ENOTSUP or EOPNOTSUPP, as a network volume holding the home folder can, the settle goes on without taking turns (D28), and the log says so once per process. Giving up instead loaded the bundled models in place on every launch, and CoreML compiled them again each time, about 60 s. Any other error, ENOLCK from a network volume whose lock service is down among them, still loads the bundled models in place for that launch. Without the lock, two processes settling the same models at once can still remove each other's staging folder, as before D28, and the later one can replace the copy the earlier one just published while it loads it; neither ever reads a half-written copy, since publishing is a rename, and the dictation models' load retry settles again. Two different builds settling into one cache at the same moment can also leave a record that names one build's bundle beside the other's copy, so the next launch keeps the wrong models until an update changes a bundled file; that needs a volume without locks, two builds at once and a gap of microseconds, and is accepted.
