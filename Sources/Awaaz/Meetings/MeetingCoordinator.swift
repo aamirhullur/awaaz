@@ -622,8 +622,8 @@ final class MeetingCoordinator {
             locale: live.locale, screen: live.words.screen(usingWindow: settings.usesScreenWords),
             reusing: live.dictionary)
         self.live?.dictionary = dictionary
-        let shaped = takes.shapedLine(heard.text, dictionary: dictionary, meeting: live.id)
-        guard !shaped.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let text = takes.shapedLine(heard.text, dictionary: dictionary, meeting: live.id)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
         let line = HeardLine(
@@ -632,7 +632,7 @@ final class MeetingCoordinator {
                 HeardLine.Word(
                     text: $0.text, start: piece.start + $0.start, end: piece.start + $0.end)
             },
-            text: shaped.text, level: piece.level)
+            text: text, level: piece.level)
         let onSpeakers = piece.track == .you && route() == .speakers
         return self.live?.merger.add(line, onSpeakers: onSpeakers) ?? []
     }
