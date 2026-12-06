@@ -25,6 +25,7 @@ Before committing: `xcrun swift-format format --configuration .swift-format -i` 
 - **Values first.** Structs and enums, `let` before `var`, `some P` before `any P`, concrete types before protocols. A protocol exists only where two implementations do, a test fake counting as one.
 - **Hardware-free tests.** Capture, recognition, Accessibility and the pasteboard sit behind small protocols with fakes. Deadlines sleep on an injected clock (`TestClock`). Every module with pure logic has Swift Testing tests.
 - **Redacted logs.** `Logger` from `os`, subsystem the bundle id, one category per module, private data with the default redaction. Never `print` in library code.
+- **Made-up test data.** Names of people, companies, apps and machines, and the sentences in tests, docs, screenshots and PRs, are invented for them. Never take them from real takes, a real dictionary or meeting, the people you work with, an employer or its customers, or this Mac.
 - **Plain names.** No type prefixes, `get` prefixes, `Manager` or `Helper`. A file is named after its main type. Public API gets a one-line doc comment; no file headers except the notice on copied code.
 - **ASCII-only.** Code, comments, docs and commits: no em dashes, arrows or middle dots. Markdown paragraphs are one line each.
 
