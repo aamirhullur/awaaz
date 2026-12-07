@@ -1162,7 +1162,7 @@ The track opens the microphone dictation would pick, `AudioDevices.pick(priority
 
 Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter)
 
-Each track's buffers pass through a cutter that passes every sample on as it comes and says, by host time, where each phrase opens and ends by the phrase rule (D209). The take downstream hears the audio in windows with the phrase before as context (ADR 0002 D185), so nothing is cut on a clock and a person who talks for a minute without a pause is one phrase. Voice is judged per bucket against the track's own noise floor (`NoiseFloor`, D110), so a noisy room and a quiet one end phrases alike. Until 2026-12-04 the cutter cut pieces of at most 10 s that were heard alone, and the standup soak showed about four defects a minute where they joined.
+Each track's buffers pass through a cutter that passes every sample on as it comes and says, by host time, where each phrase opens and ends by the phrase rule (D209). The take downstream hears the audio in windows with the phrase before as context (ADR 0002 D185), so nothing is cut on a clock and a person who talks for a minute without a pause is one phrase. Voice is judged per bucket against the track's own noise floor (`NoiseFloor`, D110), so a noisy room and a quiet one end phrases alike. Until 2026-12-04 the cutter cut pieces of at most 10 s that were heard alone, and the standup soak showed 5.6 defects a minute where they joined.
 
 ### D194. A phrase's level is its voice's level
 

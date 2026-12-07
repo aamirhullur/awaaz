@@ -325,17 +325,32 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         #expect(call.keys == heard.keys)
     }
 
-    @Test func droppingTheOldestPhraseFreesItsAudio() {
+    // ADR 0017 D2
+    @Test func aTakeOverItsLimitDropsItsOldestPhrasesUntilItFits() {
         let first = Script.phrase(from: 1, to: 4)
         let second = Script.phrase(from: 30, to: 33, first: 30)
-        var call = Call([first, second])
+        let third = Script.phrase(from: 60, to: 63, first: 60)
+        var call = Call([first, second, third])
         call.hears = false
-        call.play(to: 36)
-        let held = call.take.seconds
-        #expect(call.take.dropOldest() != nil)
-        #expect(call.take.seconds < held - 10)
+        call.play(to: 66)
+        let lost = call.take.hold(atMost: 20)
+        #expect(call.take.seconds <= 20)
+        let said = (first.end - first.start) + (second.end - second.start)
+        #expect(abs(lost - said) < 0.001)
         call.hearAll()
-        #expect(call.keys == second.keys)
+        #expect(call.keys == third.keys)
+    }
+
+    // ADR 0017 D2
+    @Test func anOpenPhraseOverTheLimitKeepsItsNewestWindow() {
+        let said = Script.phrase(from: 1, to: 60)
+        var call = Call([said])
+        call.hears = false
+        call.play(to: 40)
+        let lost = call.take.hold(atMost: 5)
+        #expect(lost > 20)
+        #expect(call.take.seconds < RollingPass.window + RollingPass.context + 0.1)
+        #expect(call.take.hold(atMost: 5) == 0, "nothing newer than one window can go")
     }
 
     // ADR 0002 D156

@@ -671,6 +671,22 @@ struct MeetingSoakTests {
         ]
     }
 
+    func cuts(_ soak: Soak) -> [String] {
+        let cut = Dictionary(grouping: soak.lines, by: \.track).values.flatMap { lines in
+            let lines = lines.sorted { $0.start < $1.start }
+            return zip(lines, lines.dropFirst()).filter { abs($1.start - $0.end) < 0.05 }.map(\.0)
+        }
+        let lengths = cut.map { $0.end - $0.start }
+        let all = soak.lines.map { $0.end - $0.start }
+        let sentences = cut.filter { $0.text.last.map { ".?!".contains($0) } == true }.count
+        func seconds(_ values: [Double], _ share: Double) -> String {
+            String(format: "%.1f", CallSoak.percentile(values, share))
+        }
+        return [
+            "lines cut inside a phrase \(cut.count), \(sentences) ending a sentence, length min \(String(format: "%.1f", lengths.min() ?? 0)) p50 \(seconds(lengths, 0.5)) max \(String(format: "%.1f", lengths.max() ?? 0)) s; all lines p50 \(seconds(all, 0.5)) p95 \(seconds(all, 0.95)) max \(String(format: "%.1f", all.max() ?? 0)) s"
+        ]
+    }
+
     // ADR 0017 D18
     @Test func theStandupBecomesItsTranscriptInOrder() async throws {
         try await withSoak { soak in
@@ -690,6 +706,7 @@ struct MeetingSoakTests {
             report += costs(soak, stopped: stopped)
             report += try overlap(soak)
             report += delays(soak)
+            report += cuts(soak)
             report.append("speed \(CallSoak.speed)x")
             CallSoak.report("standup", report)
             let peak = max(soak.minutes.map(\.footprint).max() ?? 0, CallSoak.footprint())

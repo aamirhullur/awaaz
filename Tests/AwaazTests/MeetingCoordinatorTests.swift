@@ -206,6 +206,32 @@ nonisolated final class LoadingEngine: PieceHearing {
     }
 }
 
+nonisolated final class BrokenEngine: PieceHearing {
+    struct Broken: Error {}
+
+    private let count = Mutex(0)
+
+    var calls: Int { count.withLock { $0 } }
+
+    func hear(piece samples: [Float]) async throws -> HeardPiece {
+        count.withLock { $0 += 1 }
+        throw Broken()
+    }
+
+    func piecesReady() async -> Bool { true }
+}
+
+nonisolated final class HeardOrder: Sendable {
+    private let texts = Mutex<[String]>([])
+
+    var all: [String] { texts.withLock { $0 } }
+
+    func add(_ text: String) -> String {
+        texts.withLock { $0.append(text) }
+        return text
+    }
+}
+
 // ADR 0017 D9
 @MainActor @Suite struct MeetingCoordinatorTests {
     nonisolated static let said: [Int: String] = [
@@ -871,7 +897,7 @@ nonisolated final class LoadingEngine: PieceHearing {
     }
 
     // ADR 0017 D13
-    @Test func aStopWhileTheEngineLoadsWaitsForItAndHearsEveryPiece() async throws {
+    @Test func aStopWhileTheEngineLoadsWaitsForItAndHearsEveryPhrase() async throws {
         let recognizer = Self.recognizer()
         let engine = LoadingEngine(recognizer)
         try await withCall(recognizer: recognizer, pieces: engine) { call in
@@ -1005,7 +1031,6 @@ nonisolated final class LoadingEngine: PieceHearing {
         }
     }
 
-
     // ADR 0003 D193
     @Test func aPhraseLongerThanTenSecondsIsOneLineHeardInOneWindow() async throws {
         try await withCall { call in
@@ -1099,6 +1124,89 @@ nonisolated final class LoadingEngine: PieceHearing {
             recognizer.releasePieces()
             #expect(call.lines.isEmpty)
             #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func aQuitWhileStopHearsTheLastPhraseStillKeepsItsWords() async throws {
+        try await withCall { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            recognizer.holdPieces()
+            try await call.start()
+            call.play(through: 3.5)
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            let drain = call.meetings.drainAtQuit()
+            recognizer.releasePieces()
+            await drain?.value
+            call.meetings.endAtQuit()
+            await stopping.value
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.meetings.phase == .idle)
+        }
+    }
+
+    // ADR 0017 D1
+    @Test func aYouPhraseOlderThanAnOpenCallPhraseIsHeardFirst() async throws {
+        let order = HeardOrder()
+        let recognizer = FakeRecognizer(takes: ["hello there"]) { order.add(Self.heard($0)) }
+        let engine = LoadingEngine(recognizer)
+        try await withCall(recognizer: recognizer, pieces: engine) { call in
+            call.you.pause(0.5)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(14)
+            call.them.pause(1)
+            call.them.say(15, loudness: 0.3)
+            try await call.start()
+            call.play(through: 16)
+            try #require(
+                await eventually { engine.refusals > 0 && call.meetings.unheard > 16 },
+                "both tracks' phrases wait for the engine")
+            engine.load()
+            #expect(await eventually { order.all.count >= 2 })
+            #expect(order.all.first == "yes I hear you")
+        }
+    }
+
+    // ADR 0002 D187
+    @Test func aPhraseACutLeftNoAudioOfIsNeverSentToTheEngine() async throws {
+        try await withCall { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(17)
+            call.you.pause(0.5)
+            call.you.say(16, loudness: 0.2)
+            call.you.pause(0.5)
+            try await call.start()
+            call.play(through: 17)
+            try #require(await eventually { call.lines.count == 1 })
+            let before = recognizer.piecesHeard
+            call.host.now = 1
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.rig.key.release(at: 1)
+            try #require(await eventually { call.rig.storedTakes() == 1 })
+            await call.meetings.stop()
+            #expect(recognizer.piecesHeard == before)
+            #expect(call.lines.count == 1)
+        }
+    }
+
+    // ADR 0003 D194
+    @Test func aPhraseTheEngineFailsOnLeavesNoLevelBehind() async throws {
+        let engine = BrokenEngine()
+        try await withCall(pieces: engine) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2)
+            call.you.pause(4.5)
+            try await call.start()
+            call.play(through: 4.5)
+            try #require(await eventually { engine.calls == 1 && !call.meetings.hasWindowDue })
+            #expect(call.lines.isEmpty)
+            #expect(call.meetings.levelsHeld == 0)
         }
     }
 }

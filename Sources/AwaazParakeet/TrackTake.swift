@@ -145,6 +145,9 @@ public struct TrackTake: Sendable {
     /// Whether a window is due to be heard, as `next` would give one.
     public var isDue: Bool { plan != nil }
 
+    /// The numbers of the phrases not final yet, oldest first.
+    public var phraseNumbers: [Int] { phrases.map(\.id) }
+
     /// Adds the track's samples from `start` seconds on: a gap up to `longestFill` is heard as silence, a longer one starts the next phrase with no context before it, and samples before the last ones added are dropped.
     public mutating func add(_ samples: [Float], at start: Double) {
         var samples = samples
@@ -349,8 +352,19 @@ public struct TrackTake: Sendable {
         return forget(phrase, ending: end)
     }
 
-    /// Drops the oldest unfinished phrase unheard, or the open phrase's audio older than one window, to hold less audio; returns the seconds of speech lost, nil when nothing could go.
-    public mutating func dropOldest() -> Double? {
+    // ADR 0017 D2
+    /// Drops the oldest unfinished phrases unheard, or the open phrase's audio older than one window, until the take holds at most `seconds` of audio or nothing more can go; returns the seconds of speech lost.
+    public mutating func hold(atMost seconds: Double) -> Double {
+        var lost = 0.0
+        while self.seconds > seconds {
+            let held = self.seconds
+            guard let dropped = dropOldest(), self.seconds < held else { break }
+            lost += dropped
+        }
+        return lost
+    }
+
+    private mutating func dropOldest() -> Double? {
         guard let phrase = phrases.first else { return nil }
         if let end = phrase.end {
             return forget(phrase, ending: end)
