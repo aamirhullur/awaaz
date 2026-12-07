@@ -7,6 +7,9 @@ on:
     paths:
       - "Sources/AwaazSpeakers/**"
       - "Sources/AwaazParakeet/**"
+      - "Sources/AwaazSpeech/**"
+      - "Sources/AwaazAudio/**"
+      - "Tests/AwaazTestSupport/**"
       - "Tests/AwaazSpeakersTests/**"
       - "script/fetch-models.sh"
       - "script/speakers.manifest"
@@ -17,6 +20,9 @@ on:
     paths:
       - "Sources/AwaazSpeakers/**"
       - "Sources/AwaazParakeet/**"
+      - "Sources/AwaazSpeech/**"
+      - "Sources/AwaazAudio/**"
+      - "Tests/AwaazTestSupport/**"
       - "Tests/AwaazSpeakersTests/**"
       - "script/fetch-models.sh"
       - "script/speakers.manifest"
@@ -24,7 +30,7 @@ on:
       - "Package.resolved"
       - ".github/workflows/models.yml"
   schedule:
-    - cron: "0 10 * * 1"
+    - cron: "0 10 * * 1,4"
   workflow_dispatch:
 
 concurrency:
@@ -35,8 +41,29 @@ permissions:
   contents: read
 
 jobs:
+  # ADR 0014 D6
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      run: ${{ steps.visibility.outputs.run }}
+    steps:
+      - name: Visibility
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
+          if [ "$EVENT" = workflow_dispatch ] || [ "$private" = false ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   speakers:
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -74,7 +101,9 @@ jobs:
       - name: Restore file times
         run: script/restore-mtimes.py .build-verify/file-times.json
       - name: Build
-        run: swift build --build-tests --scratch-path .build-verify
+        run: |
+          set -o pipefail
+          swift build --build-tests --scratch-path .build-verify 2>&1 | tee build.log
       - name: Speaker tests
         run: |
           set -o pipefail
@@ -83,3 +112,12 @@ jobs:
             2>&1 | tee speaker-tests.log
           # ADR 0016 D20
           grep -E "Suite SpeakerPassTests passed" speaker-tests.log
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: speaker-logs
+          path: |
+            build.log
+            speaker-tests.log
+          if-no-files-found: ignore
