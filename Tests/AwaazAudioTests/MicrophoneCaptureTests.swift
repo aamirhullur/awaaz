@@ -32,7 +32,13 @@ final class ScriptedSource: CaptureSource {
         into sink: @escaping @Sendable (CapturedBuffer) -> Void,
         ended: @escaping @Sendable (DeviceInput.Ending) -> Void
     ) throws(CaptureError) {
-        gate?.wait()
+        if let gate {
+            if onSwiftPool {
+                Issue.record("a held start would hold a thread of the Swift pool")
+            } else {
+                gate.wait()
+            }
+        }
         if fails { throw .engineFailed("scripted failure") }
         state.withLock {
             $0.sink = sink
