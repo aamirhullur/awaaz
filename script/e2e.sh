@@ -50,6 +50,9 @@ fi
 if [ -n "$FILTER" ] && [ -n "$EXPECTED_SKIPS" ]; then
   usage_error "--expected-skips checks a whole run, so it does not go with --filter"
 fi
+if [ -n "$EXPECTED_SKIPS" ]; then
+  python3 -I "$ROOT_DIR/script/e2e-verdict.py" --check-list "$EXPECTED_SKIPS" || exit 2
+fi
 if [ "$AWAY" = "0" ]; then
   cat >&2 <<'WARNING'
 warning: script/e2e.sh builds and drives the real Awaaz E2E app in the background. Its windows

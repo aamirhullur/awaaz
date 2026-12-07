@@ -115,12 +115,22 @@ def without_place(test):
 
 
 def read_expected(path):
-    expected = {}
-    for line in path.read_text().splitlines():
-        if line.strip():
-            test, group = line.split("\t", 1)
+    expected, problems = {}, []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        test, tab, group = line.partition("\t")
+        if not tab:
+            problems.append(f"line {number} of {path}: no tab between the test and its reason")
+        elif not test.strip() or not group.strip():
+            problems.append(f"line {number} of {path}: the test or its reason is empty")
+        elif test != test.strip() or group != group.strip():
+            problems.append(f"line {number} of {path}: spaces around the test or its reason")
+        elif test in expected:
+            problems.append(f"line {number} of {path}: {test} is listed twice")
+        else:
             expected[test] = group
-    return expected
+    return expected, problems
 
 
 def uncompared(folder):
@@ -136,9 +146,22 @@ def uncompared(folder):
             for why, count in sorted(reasons.items())]
 
 
+def list_problems(path):
+    _, problems = read_expected(path)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 2 if problems else 0
+
+
 def main():
+    if sys.argv[1] == "--check-list":
+        return list_problems(Path(sys.argv[2]))
     folder, status, allow_skips = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3] == "1"
-    expected = read_expected(Path(sys.argv[4])) if len(sys.argv) > 4 else None
+    expected = None
+    if len(sys.argv) > 4:
+        if list_problems(Path(sys.argv[4])):
+            return 2
+        expected, _ = read_expected(Path(sys.argv[4]))
     events, skips = folder / "events.jsonl", folder / "skipped.tsv"
     stream = read_stream(events)
     lines = uncompared(folder)
