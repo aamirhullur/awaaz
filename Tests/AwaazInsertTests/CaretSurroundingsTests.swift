@@ -24,7 +24,7 @@ import Testing
 
     @Test("a character outside the basic plane is read whole")
     func surrogatePairs() {
-        let face = "\u{1F600}"
+        let face: Character = "\u{1F600}"
         let field = FakeField(text: "a\(face)b\(face)c", caret: 4)
         #expect(CaretSurroundings.read(from: field) == CaretSurroundings(before: "b", after: face))
         field.update { $0.caret = 3 }
