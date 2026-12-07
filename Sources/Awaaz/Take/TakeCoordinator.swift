@@ -600,7 +600,8 @@ final class TakeCoordinator {
         let device =
             settings.keepsMicrophoneReadyAfterTakes && microphoneWanted && !isPaused
             ? AudioDevices.pick(priority: settings.microphonePriority) : nil
-        Task.detached(priority: .utility) { [capture] in
+        // ADR 0012 D65
+        Task.detached(priority: .userInitiated) { [capture] in
             await capture.keepReady(on: device)
         }
     }
