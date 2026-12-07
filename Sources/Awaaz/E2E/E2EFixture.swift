@@ -143,6 +143,16 @@ nonisolated struct E2EFixture: Sendable {
                 id: nextLine, track: track, speakerID: speaker?.id, start: start,
                 end: start + seconds, heard: text.lowercased(), text: text)
         }
+        func stretch(
+            _ track: MeetingLineRecord.Track, from start: Double, _ texts: [String]
+        ) -> [MeetingLineRecord] {
+            var start = start
+            return texts.map { text in
+                let said = line(track, nil, at: start, text)
+                start = said.end + 0.5
+                return said
+            }
+        }
         let named = StoredMeeting(
             meeting: MeetingRecord(
                 id: namedMeetingID, startedAt: at(0, 14, 0), endedAt: at(0, 14, 24),
@@ -153,7 +163,7 @@ nonisolated struct E2EFixture: Sendable {
                 line(.you, you, at: 4, "Hi both, can you hear me all right?"),
                 line(.call, priya, at: 8, "Loud and clear. Shall we start with the release date?"),
                 line(.you, you, at: 72, "Yes. I think we can ship the beta on the twentieth."),
-                line(.you, you, at: 80, "The installer still needs signing, though."),
+                line(.you, you, at: 77, "The installer still needs signing, though."),
                 line(.call, third, at: 206, "I can take the signing work this week."),
                 line(.call, priya, at: 331, "Great. Then the twentieth it is."),
                 line(.call, third, at: 756, "Should we send the notes to the whole team?"),
@@ -171,8 +181,34 @@ nonisolated struct E2EFixture: Sendable {
                 line(.you, nil, at: 6, "It did, thank you. The lamp is lovely."),
                 line(.call, nil, at: 11, "Good. Does dinner on Saturday still work?"),
                 line(.you, nil, at: 15, "Saturday works. Seven o'clock?"),
-                line(.call, nil, at: 470, "Seven is perfect. See you then."),
-            ],
+            ]
+                + stretch(
+                    .call, from: 18,
+                    [
+                        "Seven is perfect, your father likes to eat early anyway.",
+                        "He has talked about the new grill all week.",
+                        "So we will cook outside if the weather holds.",
+                        "If it rains we can move everything into the kitchen.",
+                        "Your aunt is coming too, with the cousins.",
+                        "That makes nine of us, so we need the big table.",
+                        "Could you bring the folding chairs from the garage?",
+                        "The key is under the blue pot by the back door.",
+                        "And the street is closed on Saturday for the market.",
+                        "Park by the library instead, it is a short walk.",
+                        "Oh, and bring a coat, it gets cold in the garden.",
+                        "Last time everyone was shivering by nine.",
+                    ])
+                + stretch(
+                    .call, from: 72,
+                    [
+                        "Now, what was I going to ask you?",
+                        "Oh yes, dessert.",
+                        "Could you make the lemon tart again?",
+                    ])
+                + [
+                    line(.you, nil, at: 81, "Of course. I will bring the tart and the chairs."),
+                    line(.call, nil, at: 470, "Lovely. See you on Saturday, then."),
+                ],
             names: [], marks: [])
         let interrupted = StoredMeeting(
             meeting: MeetingRecord(

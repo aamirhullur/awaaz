@@ -103,6 +103,14 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D361
+        @Test func meetingsParagraphs() async throws {
+            try await UIWorld.run { world in
+                world.appState.openMeeting(E2EFixture.unsortedMeetingID)
+                Snapshots.assertWindow(world, named: "meetings-paragraphs")
+            }
+        }
+
         // ADR 0011 D373
         @Test func meetingsRenamed() async throws {
             try await UIWorld.run { world in

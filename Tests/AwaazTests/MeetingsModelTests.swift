@@ -89,7 +89,37 @@ import Testing
             model.open(E2EFixture.unsortedMeetingID)
             let conversation = try #require(model.conversation)
             #expect(conversation.people.map(\.name) == ["You", "Them"])
-            #expect(conversation.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
+            #expect(
+                conversation.turns.map(\.speaker) == [
+                    "Them", "You", "Them", "You", "Them", "Them", "Them", "You", "Them",
+                ])
+        }
+    }
+
+    // ADR 0011 D361
+    @Test func aLongStretchFromThemReadsAsParagraphsEachWithItsTime() async throws {
+        try await withMeetings { model, _, _ in
+            model.open(E2EFixture.unsortedMeetingID)
+            let conversation = try #require(model.conversation)
+            #expect(
+                conversation.turns.map { "\($0.speaker) \(MeetingConversation.clock($0.start))" }
+                    == [
+                        "Them 0:03", "You 0:06", "Them 0:11", "You 0:15", "Them 0:18", "Them 1:01",
+                        "Them 1:12", "You 1:21", "Them 7:50",
+                    ])
+            #expect(conversation.turns.map(\.lines.count) == [1, 1, 1, 1, 10, 2, 3, 1, 1])
+            #expect(conversation.turns.flatMap(\.lines) == conversation.transcript.lines)
+            let markdown = try #require(model.markdown)
+            let paragraphs = markdown.components(separatedBy: "\n\n")
+            #expect(
+                paragraphs.filter { $0.hasPrefix("**Them** (") }.map { $0.prefix(16) } == [
+                    "**Them** (0:03):", "**Them** (0:11):", "**Them** (0:18):", "**Them** (1:01):",
+                    "**Them** (1:12):", "**Them** (7:50):",
+                ])
+            #expect(
+                paragraphs.contains(
+                    "**Them** (1:12): Now, what was I going to ask you? Oh yes, dessert. Could you make the lemon tart again?"
+                ))
         }
     }
 
@@ -242,7 +272,7 @@ import Testing
         for (index, line) in lines.enumerated() {
             try store.appendLine(
                 to: meeting.id, track: line.0, speakerID: line.1?.id, start: Double(index * 10),
-                end: Double(index * 10 + 5), heard: line.2.lowercased(), text: line.2)
+                end: Double(index * 10 + 9), heard: line.2.lowercased(), text: line.2)
         }
         return (meeting.id, two)
     }
@@ -343,7 +373,10 @@ import Testing
 
             #expect(model.error == nil)
             let conversation = try #require(model.conversation)
-            #expect(conversation.turns.map(\.speaker) == ["Mum", "Robin", "Mum", "Robin", "Mum"])
+            #expect(
+                conversation.turns.map(\.speaker) == [
+                    "Mum", "Robin", "Mum", "Robin", "Mum", "Mum", "Mum", "Robin", "Mum",
+                ])
             #expect(conversation.turns[1].voice == .you)
             #expect(conversation.people.map(\.name) == ["Robin", "Mum"])
             #expect(model.rows.first { $0.id == E2EFixture.unsortedMeetingID }?.people == ["Mum"])
@@ -354,7 +387,9 @@ import Testing
             undo.undo()
             undo.undo()
             #expect(
-                model.conversation?.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
+                model.conversation?.turns.map(\.speaker) == [
+                    "Them", "You", "Them", "You", "Them", "Them", "Them", "You", "Them",
+                ])
             #expect(try store.meeting(id: E2EFixture.unsortedMeetingID)?.speakers == [])
         }
     }

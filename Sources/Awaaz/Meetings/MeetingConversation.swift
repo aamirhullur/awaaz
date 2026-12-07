@@ -26,6 +26,13 @@ nonisolated struct MeetingConversation: Equatable {
 
         var id: Int64 { lines.first?.id ?? 0 }
         var text: String { lines.map(\.text).joined(separator: " ") }
+
+        // ADR 0011 D361
+        func continues(with line: MeetingLineRecord, from voice: Voice) -> Bool {
+            guard voice == self.voice, let last = lines.last else { return false }
+            return line.start - last.end < MeetingConversation.paragraphPause
+                && last.end - start < MeetingConversation.paragraphLength
+        }
     }
 
     struct Person: Identifiable, Equatable {
@@ -66,7 +73,7 @@ nonisolated struct MeetingConversation: Equatable {
         var turns: [Turn] = []
         for line in transcript.lines {
             let voice = voice(of: line)
-            if let last = turns.last, last.voice == voice {
+            if let last = turns.last, last.continues(with: line, from: voice) {
                 turns[turns.count - 1] = Turn(
                     voice: voice, speaker: last.speaker, lines: last.lines + [line])
             } else {
@@ -95,6 +102,9 @@ nonisolated struct MeetingConversation: Equatable {
 
     static let you = "You"
     static let them = "Them"
+    // ADR 0011 D361
+    static let paragraphPause: TimeInterval = 1.5
+    static let paragraphLength: TimeInterval = 40
 
     static func name(_ speaker: MeetingSpeakerRecord) -> String {
         speaker.name ?? "Speaker \(speaker.label)"
