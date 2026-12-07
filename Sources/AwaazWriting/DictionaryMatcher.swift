@@ -32,7 +32,7 @@ public struct DictionaryMatcher: Sendable {
     private let written: Set<String>
     // ADR 0008 D27
     private let gluedTerms: [Int]
-    // ADR 0008 D129
+    // ADR 0008 D132
     private let heldLetters: Set<String>
 
     /// Creates a matcher for the dictionary `words`. A word without letters or digits is ignored.
@@ -46,12 +46,15 @@ public struct DictionaryMatcher: Sendable {
     }
 
     // ADR 0008 D111
-    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`.
-    public init(words: [String], replacements: [Replacement], screen: ScreenWords = ScreenWords()) {
+    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`; capitals spelling the letters of a replacement's spoken side or of anything in `holding` stay as heard.
+    public init(
+        words: [String], replacements: [Replacement], holding: [String] = [],
+        screen: ScreenWords = ScreenWords()
+    ) {
         var seen = Set<String>()
         self.init(
             words: (words + replacements.map(\.written)).filter { seen.insert($0).inserted },
-            spoken: replacements.map(\.spoken), screen: screen)
+            spoken: replacements.map(\.spoken) + holding, screen: screen)
     }
 
     private init(words: [String], spoken: [String], screen: ScreenWords) {
@@ -100,15 +103,16 @@ public struct DictionaryMatcher: Sendable {
         self.byFoldedSound = byFoldedSound
         written = Set(terms.map(\.text))
         gluedTerms = dictionary.indices.filter { dictionary[$0].glued != nil }
-        heldLetters = Self.heldLetters(words + spoken)
+        heldLetters = Self.heldLetters(dictionary.map(\.parts) + spoken.map(Self.parts(of:)))
     }
 
-    private static func heldLetters(_ entries: [String]) -> Set<String> {
+    private static func parts(of entry: String) -> [String] {
+        TextToken.tokenize(entry[...]).filter(\.isWord).map { letters(of: String($0.text)) }
+    }
+
+    private static func heldLetters(_ entries: [[String]]) -> Set<String> {
         var held = Set<String>()
-        for entry in entries {
-            let parts = TextToken.tokenize(entry[...]).filter(\.isWord).map {
-                letters(of: String($0.text))
-            }
+        for parts in entries {
             for part in parts + [parts.joined()] where !part.isEmpty {
                 held.insert(part)
                 if part.count > 1, part.hasSuffix("s") { held.insert(String(part.dropLast())) }
@@ -745,6 +749,7 @@ public struct DictionaryMatcher: Sendable {
         // ADR 0008 D56
         let forms: [String]
         let isCommon: Bool
+        let parts: [String]
         // ADR 0008 D57
         let adaptsCase: Bool
         // ADR 0008 D58
@@ -765,6 +770,7 @@ public struct DictionaryMatcher: Sendable {
                     })
                 ? (parts, separators) : nil
             self.text = text
+            self.parts = parts
             wordCount = words.count
             forms = [written] + Self.sounded(written)
             isCommon = words.count == 1 && CommonWords.contains(words[0].text.lowercased())

@@ -201,7 +201,7 @@ import Testing
         arguments: [
             "Set the value to MDA-2.", "Set it to 2-MDA.", "X Y Z M D A", "M D A B",
             "the MDA I met", String(repeating: "M D A ", count: 3200), "An MDA-based plan.",
-            "Is it MDA-compliant?",
+            "Is it MDA-compliant?", "a non-MDA plan",
         ])
     func wholeRunsOnly(text: String) {
         #expect(DictionaryMatcher(words: ["Emdia"]).correct(text) == text)

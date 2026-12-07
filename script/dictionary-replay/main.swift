@@ -35,7 +35,9 @@ let takes = try decoder.decode(
 let words = try decoder.decode(
     Words.self, from: Data(contentsOf: folder.appending(path: "vocabulary.json")))
 let started = ContinuousClock.now
-let matcher = DictionaryMatcher(words: words.words, replacements: words.replacements)
+let matcher = DictionaryMatcher(
+    words: words.words, replacements: words.replacements,
+    holding: words.snippets.map(\.trigger))
 let shaper = Shaper(replacements: words.replacements, snippets: words.snippets)
 let encoder = JSONEncoder()
 encoder.outputFormatting = .sortedKeys

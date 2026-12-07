@@ -180,6 +180,24 @@ import Testing
     }
 
     @Test(
+        "letters a snippet's trigger uses go to the snippet, not to a name they spell",
+        arguments: [
+            ("open MDA now", "open Monthly Data Audit now"),
+            ("open M D A now", "open M D A now"),
+            ("open M.D.A. now", "open M.D.A. now"),
+        ])
+    func snippetHoldsItsLetters(text: String, expected: String) {
+        let snippet = Snippet(trigger: "MDA", text: "Monthly Data Audit")
+        let matcher = DictionaryMatcher(
+            words: ["Emdia"], replacements: [], holding: [snippet.trigger])
+        let shaper = Shaper(replacements: [], snippets: [snippet])
+        #expect(matcher.correct(text) == text)
+        #expect(
+            shaper.shapedWithProvenance(text, mode: .dictate, dictionary: matcher).text
+                == expected)
+    }
+
+    @Test(
         "letters a replacement listens for go to the replacement, not to a name they spell",
         arguments: [
             ("the MDA for iron", "the MINIMUM DAILY AMOUNT for iron"),
