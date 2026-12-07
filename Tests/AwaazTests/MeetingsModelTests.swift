@@ -91,7 +91,7 @@ import Testing
             #expect(conversation.people.map(\.name) == ["You", "Them"])
             #expect(
                 conversation.turns.map(\.speaker) == [
-                    "Them", "You", "Them", "You", "Them", "Them", "Them", "You", "Them",
+                    "Them", "You", "Them", "You", "Them", "Them", "You", "Them",
                 ])
         }
     }
@@ -104,21 +104,28 @@ import Testing
             #expect(
                 conversation.turns.map { "\($0.speaker) \(MeetingConversation.clock($0.start))" }
                     == [
-                        "Them 0:03", "You 0:06", "Them 0:11", "You 0:15", "Them 0:18", "Them 1:01",
-                        "Them 1:12", "You 1:21", "Them 7:50",
+                        "Them 0:03", "You 0:06", "Them 0:11", "You 0:15", "Them 0:18", "Them 1:03",
+                        "You 1:23", "Them 7:50",
                     ])
-            #expect(conversation.turns.map(\.lines.count) == [1, 1, 1, 1, 10, 2, 3, 1, 1])
+            #expect(conversation.turns.map(\.lines.count) == [1, 1, 1, 1, 11, 5, 1, 1])
             #expect(conversation.turns.flatMap(\.lines) == conversation.transcript.lines)
             let markdown = try #require(model.markdown)
             let paragraphs = markdown.components(separatedBy: "\n\n")
             #expect(
                 paragraphs.filter { $0.hasPrefix("**Them** (") }.map { $0.prefix(16) } == [
-                    "**Them** (0:03):", "**Them** (0:11):", "**Them** (0:18):", "**Them** (1:01):",
-                    "**Them** (1:12):", "**Them** (7:50):",
+                    "**Them** (0:03):", "**Them** (0:11):", "**Them** (0:18):", "**Them** (1:03):",
+                    "**Them** (7:50):",
                 ])
+            let page = conversation.turns.map {
+                "**\($0.speaker)** (\(MeetingConversation.clock($0.start))): \($0.text)"
+            }
+            #expect(
+                (paragraphs.suffix(page.count).joined(separator: "\n\n"))
+                    == page.joined(separator: "\n\n") + "\n",
+                "Copy as Markdown has the page's paragraphs, times and words")
             #expect(
                 paragraphs.contains(
-                    "**Them** (1:12): Now, what was I going to ask you? Oh yes, dessert. Could you make the lemon tart again?"
+                    "**Them** (1:03): Oh, and bring a coat, it gets cold in the garden. Last time everyone was shivering by nine. Now, what was I going to ask you? Oh yes, dessert. Could you make the lemon tart again?"
                 ))
         }
     }
@@ -375,7 +382,7 @@ import Testing
             let conversation = try #require(model.conversation)
             #expect(
                 conversation.turns.map(\.speaker) == [
-                    "Mum", "Robin", "Mum", "Robin", "Mum", "Mum", "Mum", "Robin", "Mum",
+                    "Mum", "Robin", "Mum", "Robin", "Mum", "Mum", "Robin", "Mum",
                 ])
             #expect(conversation.turns[1].voice == .you)
             #expect(conversation.people.map(\.name) == ["Robin", "Mum"])
@@ -388,7 +395,7 @@ import Testing
             undo.undo()
             #expect(
                 model.conversation?.turns.map(\.speaker) == [
-                    "Them", "You", "Them", "You", "Them", "Them", "Them", "You", "Them",
+                    "Them", "You", "Them", "You", "Them", "Them", "You", "Them",
                 ])
             #expect(try store.meeting(id: E2EFixture.unsortedMeetingID)?.speakers == [])
         }

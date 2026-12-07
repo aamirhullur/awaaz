@@ -42,18 +42,61 @@ import Testing
         }
     }
 
-    @Test func aPauseOfASecondAndAHalfStartsANewParagraphOfTheSameVoice() {
+    @Test func aTurnUnderFortySecondsStaysOneParagraphThroughItsPauses() {
         let conversation = Self.conversation([
             Said(track: .call, start: 0, end: 5, text: "The build is green again."),
             Said(track: .call, start: 6.4, end: 10, text: "I fixed the flaky test."),
-            Said(track: .call, start: 11.5, end: 15, text: "Next, the release notes."),
+            Said(track: .call, start: 13, end: 17, text: "Next, the release notes."),
+            Said(track: .call, start: 25, end: 30, text: "Those can wait until Monday."),
         ])
-        #expect(conversation.turns.map(\.speaker) == ["Them", "Them"])
-        #expect(conversation.turns.map(\.start) == [0, 11.5])
+        #expect(conversation.turns.map(\.speaker) == ["Them"])
+        #expect(conversation.turns.map(\.start) == [0])
         #expect(
             conversation.turns.map(\.text) == [
-                "The build is green again. I fixed the flaky test.", "Next, the release notes.",
+                "The build is green again. I fixed the flaky test. Next, the release notes. Those can wait until Monday."
             ])
+    }
+
+    @Test func aLongTurnBreaksAtTheFirstSentenceEndPastFortySeconds() {
+        var said = Self.stretch(.call, from: 0, lines: 7, each: 5, apart: 0.5)
+        said += [
+            Said(track: .call, start: 38.5, end: 43, text: "And the street is closed on Saturday"),
+            Said(
+                track: .call, start: 43.5, end: 47, text: "for the market, so park by the library,"),
+            Said(track: .call, start: 47.5, end: 50, text: "it is a short walk from there."),
+            Said(track: .call, start: 50.5, end: 54, text: "Bring a coat, too."),
+        ]
+        let conversation = Self.conversation(said)
+        #expect(conversation.turns.map { MeetingConversation.clock($0.start) } == ["0:00", "0:50"])
+        #expect(conversation.turns.map(\.lines.count) == [10, 1])
+        #expect(conversation.turns.map(\.text).last == "Bring a coat, too.")
+        for turn in conversation.turns {
+            #expect(MeetingConversation.endsASentence(turn.text), "\(turn.text)")
+        }
+        let paragraphs = conversation.markdown().components(separatedBy: "\n\n").dropFirst(2)
+        #expect(
+            paragraphs.last == "**Them** (0:50): Bring a coat, too.\n",
+            "Copy as Markdown breaks where the page does")
+    }
+
+    @Test func aLongTurnWithNoSentenceEndRunsOnRatherThanBreakMidSentence() {
+        let said = (0..<12).map { index in
+            Said(
+                track: .call, start: Double(index) * 5, end: Double(index) * 5 + 4.5,
+                text: "and then part \(index + 1) of one long thought")
+        }
+        let conversation = Self.conversation(said)
+        #expect(conversation.turns.count == 1)
+        #expect(conversation.turns.first?.lines.count == 12)
+    }
+
+    @Test func aSentenceEndsAtItsStopEvenInsideQuotes() {
+        #expect(MeetingConversation.endsASentence("She said \"yes.\""))
+        #expect(MeetingConversation.endsASentence("Really? "))
+        #expect(MeetingConversation.endsASentence("(See the notes.)"))
+        #expect(!MeetingConversation.endsASentence("so park by the library,"))
+        #expect(!MeetingConversation.endsASentence("and then"))
+        #expect(!MeetingConversation.endsASentence(""))
     }
 
     @Test func aLongStretchOfOneVoiceBreaksOnceAParagraphRunsFortySeconds() {
@@ -109,8 +152,8 @@ import Testing
                     Said(track: .call, speaker: sam.id, start: 70, end: 72, text: "After a pause.")
                 ],
             speakers: [sam])
-        #expect(conversation.turns.map(\.speaker) == ["You", "You", "Sam", "Sam", "Sam"])
-        #expect(conversation.turns.map(\.start) == [0, 6, 10, 54, 70])
+        #expect(conversation.turns.map(\.speaker) == ["You", "Sam", "Sam"])
+        #expect(conversation.turns.map(\.start) == [0, 10, 54])
         #expect(conversation.lineCounts == [.you: 2, .speaker(sam.id): 11])
     }
 

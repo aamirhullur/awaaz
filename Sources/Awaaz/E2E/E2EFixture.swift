@@ -163,7 +163,7 @@ nonisolated struct E2EFixture: Sendable {
                 line(.you, you, at: 4, "Hi both, can you hear me all right?"),
                 line(.call, priya, at: 8, "Loud and clear. Shall we start with the release date?"),
                 line(.you, you, at: 72, "Yes. I think we can ship the beta on the twentieth."),
-                line(.you, you, at: 77, "The installer still needs signing, though."),
+                line(.you, you, at: 80, "The installer still needs signing, though."),
                 line(.call, third, at: 206, "I can take the signing work this week."),
                 line(.call, priya, at: 331, "Great. Then the twentieth it is."),
                 line(.call, third, at: 756, "Should we send the notes to the whole team?"),
@@ -193,20 +193,21 @@ nonisolated struct E2EFixture: Sendable {
                         "That makes nine of us, so we need the big table.",
                         "Could you bring the folding chairs from the garage?",
                         "The key is under the blue pot by the back door.",
-                        "And the street is closed on Saturday for the market.",
-                        "Park by the library instead, it is a short walk.",
+                        "And the street is closed on Saturday",
+                        "for the market, so park by the library instead,",
+                        "it is a short walk from there.",
                         "Oh, and bring a coat, it gets cold in the garden.",
                         "Last time everyone was shivering by nine.",
                     ])
                 + stretch(
-                    .call, from: 72,
+                    .call, from: 74,
                     [
                         "Now, what was I going to ask you?",
                         "Oh yes, dessert.",
                         "Could you make the lemon tart again?",
                     ])
                 + [
-                    line(.you, nil, at: 81, "Of course. I will bring the tart and the chairs."),
+                    line(.you, nil, at: 83, "Of course. I will bring the tart and the chairs."),
                     line(.call, nil, at: 470, "Lovely. See you on Saturday, then."),
                 ],
             names: [], marks: [])

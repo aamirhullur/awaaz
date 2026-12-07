@@ -30,8 +30,8 @@ nonisolated struct MeetingConversation: Equatable {
         // ADR 0011 D361
         func continues(with line: MeetingLineRecord, from voice: Voice) -> Bool {
             guard voice == self.voice, let last = lines.last else { return false }
-            return line.start - last.end < MeetingConversation.paragraphPause
-                && last.end - start < MeetingConversation.paragraphLength
+            return last.end - start < MeetingConversation.paragraphLength
+                || !MeetingConversation.endsASentence(last.text)
         }
     }
 
@@ -103,8 +103,17 @@ nonisolated struct MeetingConversation: Equatable {
     static let you = "You"
     static let them = "Them"
     // ADR 0011 D361
-    static let paragraphPause: TimeInterval = 1.5
     static let paragraphLength: TimeInterval = 40
+
+    // ADR 0011 D361
+    static func endsASentence(_ text: String) -> Bool {
+        let closers = "\"')]\u{2019}\u{201D}"
+        var rest = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        while let last = rest.last, closers.contains(last) {
+            rest = rest.dropLast()
+        }
+        return rest.last.map { ".?!\u{2026}".contains($0) } ?? false
+    }
 
     static func name(_ speaker: MeetingSpeakerRecord) -> String {
         speaker.name ?? "Speaker \(speaker.label)"
