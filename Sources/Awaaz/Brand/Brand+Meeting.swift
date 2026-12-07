@@ -78,6 +78,13 @@ extension Brand {
         static let settle = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
         // ADR 0011 D385
         static let turn = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+
+        static func timing(_ curve: WindowMotion.Curve) -> CAMediaTimingFunction {
+            switch curve {
+            case .settle: settle
+            case .turn: turn
+            }
+        }
     }
 }
 

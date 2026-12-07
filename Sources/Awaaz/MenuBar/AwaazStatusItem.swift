@@ -242,6 +242,7 @@ final class AwaazStatusItem: NSObject {
         anchor.highlight = { [weak self] in self?.item.button?.highlight($0) }
         anchor.menuOpens = { [saved] in saved.menuOpens() }
         anchor.itemMoves = { [saved] in saved.card.follow() }
+        saved.card.up = { [anchor] in anchor.follows($0) }
     }
 
     // ADR 0011 D379

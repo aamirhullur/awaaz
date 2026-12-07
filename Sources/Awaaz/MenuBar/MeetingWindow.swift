@@ -26,7 +26,7 @@ final class MeetingWindow: NSPanel {
     }
 
     private let reach: Reach
-    private var motion = WindowMotion()
+    private(set) var motion = WindowMotion()
     private var tracking: NSTrackingArea?
 
     init(reach: Reach) {
@@ -96,7 +96,7 @@ final class MeetingWindow: NSPanel {
     private func settle(_ move: WindowMotion.Move) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = move.seconds
-            context.timingFunction = move.turns ? Brand.Meeting.turn : Brand.Meeting.settle
+            context.timingFunction = Brand.Meeting.timing(move.curve)
             animator().setFrame(rest, display: true)
         } completionHandler: { [weak self] in
             Task { @MainActor in

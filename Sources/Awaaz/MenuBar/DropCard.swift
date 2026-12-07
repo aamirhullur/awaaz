@@ -22,6 +22,7 @@ final class DropCard {
 
     var place: (NSSize) -> Place? = { _ in nil }
     var highlight: (Bool) -> Void = { _ in }
+    var up: (Bool) -> Void = { _ in }
     private var window: (any CardWindow)?
     private var leaving: (any CardWindow)?
     private var highlighted = false
@@ -46,7 +47,10 @@ final class DropCard {
         window?.vanish()
         window = nil
         let window = make(AnyView(content.meetingSurface(radius: Brand.Meeting.radius)))
-        guard let place = place(window.size) else { return lit(false) }
+        guard let place = place(window.size) else {
+            lit(false)
+            return up(false)
+        }
         window.pointer = { [hold] in hold.isPointerOn = $0 }
         self.window = window
         display = place.display
@@ -54,6 +58,7 @@ final class DropCard {
         hold.start(duration)
         window.hang(at: place.rest)
         lit(place.underItem)
+        up(true)
     }
 
     func follow() {
@@ -70,6 +75,7 @@ final class DropCard {
         self.window = nil
         leaving = window
         lit(false)
+        up(false)
         window.lift { [weak self, weak window] in
             if let self, leaving === window { leaving = nil }
         }
@@ -82,6 +88,7 @@ final class DropCard {
         window?.vanish()
         window = nil
         lit(false)
+        up(false)
     }
 
     private func lit(_ on: Bool) {

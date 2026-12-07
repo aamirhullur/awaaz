@@ -243,7 +243,7 @@ import Testing
     static func ready() -> Presence {
         var presence = Presence()
         presence.listens()
-        let checked301 = presence.check(idle: 301)
+        let checked301 = presence.check(idle: 301, mayListen: true)
         #expect(checked301 == nil)
         return presence
     }
@@ -255,14 +255,14 @@ import Testing
     @Test func thePersonAtTheMacKeepsThePointerStill() {
         var presence = Presence()
         presence.listens()
-        let checked299 = presence.check(idle: 299)
+        let checked299 = presence.check(idle: 299, mayListen: true)
         #expect(checked299 == .away(seconds: 299))
         #expect(presence.refusal() == .neverAway)
     }
 
     @Test func withoutAnEventTapNothingMoves() {
         var presence = Presence()
-        let checked3600 = presence.check(idle: 3600)
+        let checked3600 = presence.check(idle: 3600, mayListen: true)
         #expect(checked3600 == .cannotListen)
         #expect(presence.refusal() == .cannotListen)
     }
@@ -279,7 +279,7 @@ import Testing
         var presence = Self.ready()
         for _ in 0..<50 { presence.saw(userData: Presence.marker) }
         #expect(presence.refusal() == nil)
-        let checked0 = presence.check(idle: 0)
+        let checked0 = presence.check(idle: 0, mayListen: true)
         #expect(checked0 == nil)
     }
 
@@ -287,7 +287,7 @@ import Testing
         var presence = Self.ready()
         presence.saw(userData: Self.person)
         #expect(presence.refusal() == .personBack)
-        let checked3600 = presence.check(idle: 3600)
+        let checked3600 = presence.check(idle: 3600, mayListen: true)
         #expect(checked3600 == .personBack)
     }
 
@@ -297,46 +297,127 @@ import Testing
         #expect(presence.refusal() != nil)
     }
 
-    static let pointerCalls = [
-        "CGWarp" + "MouseCursorPosition", "CGDisplay" + "MoveCursorToPoint",
-        "mouseCursor" + "Position", "mouseEvent" + "Source", "mouse" + "Type:", "CGEvent" + "Post",
-        "post" + "ToPid\\(", "\\." + "\\s*post\\s*\\(",
+    @Test func withoutTheListenPermissionNothingMoves() {
+        var presence = Presence()
+        presence.listens()
+        let checked = presence.check(idle: 3600, mayListen: false)
+        #expect(checked == .cannotListen)
+        #expect(presence.refusal() == .neverAway)
+    }
+
+    @Test func aTapIsMadeOnceAndNeverAgainAfterThePersonIsBack() {
+        var presence = Presence()
+        #expect(presence.startsTap)
+        presence.listens()
+        #expect(!presence.startsTap)
+        presence.stopsListening()
+        #expect(!presence.startsTap)
+        var back = Self.ready()
+        back.saw(userData: Self.person)
+        #expect(!back.startsTap)
+    }
+
+    @Test func theTapHearsEveryKindOfEvent() {
+        let kinds: [UInt32] = [10, 11, 12, 14, 18, 22, 25, 27, 29, 30, 31, 32]
+        for kind in kinds {
+            #expect(Pointer.listensTo & (1 << CGEventMask(kind)) != 0, "event type \(kind)")
+        }
+    }
+
+    @Test func aClickThatStartedAlwaysLetsGoAndNothingPostsAfterThePersonIsBack() {
+        var back = false
+        var posted: [CGEventType] = []
+        let refusal: () -> Presence.Refusal? = { back ? .personBack : nil }
+        let clicked = Pointer.sequence([.leftMouseDown, .leftMouseUp], refusal: refusal) {
+            posted.append($0)
+            back = true
+        }
+        #expect(clicked == nil)
+        #expect(posted == [.leftMouseDown, .leftMouseUp])
+        let moved = Pointer.sequence([.mouseMoved], refusal: refusal) { posted.append($0) }
+        #expect(moved == .personBack)
+        #expect(posted == [.leftMouseDown, .leftMouseUp])
+    }
+}
+
+// ADR 0013 D342
+@Suite struct PointerScanTests {
+    static let samples: [(String, String)] = [
+        ("warp", "CGWarp" + "MouseCursorPosition(.zero)"),
+        ("display move", "CGDisplay" + "MoveCursorToPoint(0, .zero)"),
+        ("mouse position", "mouse" + "CursorPosition: p"),
+        ("event source", "let s = mouse" + "EventSource"),
+        ("mouse type", "mouse" + "Type: .leftMouseDown"),
+        ("C post", "CGEvent" + "Post(.cghidEventTap, e)"),
+        ("pid post", "event." + "post" + "ToPid(1)"),
+        ("tap post", "event.\n    ." + "post(tap: .cghidEventTap)"),
+        ("unapplied post", "let send = event." + "post"),
+        ("AX keys", "AXUIElement" + "PostKeyboardEvent(app, 0, 9, true)"),
+        ("tap proxy post", "CGEvent.tap" + "PostEvent(proxy, event)"),
+        ("PyObjC mouse", "Quartz.CGEventCreate" + "MouseEvent(None, 5, (0, 0), 0)"),
+        ("an AppleScript UI app", "tell application \"System" + " Events\" to beep"),
+        ("AppleScript keys", "key" + "stroke \"v\" using command down"),
+        ("AppleScript key code", "key" + " code 36"),
+        ("AppleScript click", "click" + " at {10, 20}"),
+        ("a click tool", "cli" + "click c:10,20"),
     ]
 
-    @Test func everyPointerMoveGoesThroughPointerPost() throws {
+    @Test func everyKindOfPointerOrKeyPostIsFlagged() throws {
+        for (name, sample) in Self.samples {
+            #expect(try !PointerScan.stray(in: sample).isEmpty, "\(name) is not flagged")
+        }
+    }
+
+    @Test func notificationsAndNoticesAreNotFlagged() throws {
+        #expect(try PointerScan.stray(in: "center.post(name: .changed, object: nil)").isEmpty)
+        #expect(try PointerScan.stray(in: "call.inputUse.post([])").isEmpty)
+        let notice = "osascript -e 'display notification \"Awaaz crashed\" with title \"Awaaz\"'"
+        #expect(try PointerScan.stray(in: notice).isEmpty)
+    }
+
+    @Test func everyPointerOrKeyPostOutsidePresenceIsFlagged() throws {
         let root = E2EEnvironment.packageRoot
         var stray: [String] = []
-        for folder in ["Tests/AwaazE2ETests", "script"] {
+        for folder in PointerScan.folders {
+            let url = root.appending(path: folder, directoryHint: .isDirectory)
+            try #require(
+                FileManager.default.fileExists(atPath: url.path(percentEncoded: false)),
+                "\(folder) moved")
             let files = try #require(
                 FileManager.default.enumerator(
-                    at: root.appending(path: folder), includingPropertiesForKeys: nil))
-            for case let url as URL in files
-            where ["swift", "sh", "py"].contains(url.pathExtension) {
-                var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-                if url.lastPathComponent == "Presence.swift" { text = Self.outsidePost(text) }
-                if url.lastPathComponent == "SystemBits.swift" { text = Self.outsideKeyboard(text) }
-                for call in Self.pointerCalls {
-                    if text.contains(try Regex(call)) {
-                        stray.append("\(url.lastPathComponent): \(call)")
-                    }
-                }
+                    at: url, includingPropertiesForKeys: [.isRegularFileKey]))
+            for case let file as URL in files {
+                guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+                else { continue }
+                let path = String(
+                    file.path(percentEncoded: false).dropFirst(
+                        root.path(percentEncoded: false).count)
+                )
+                .trimmingPrefix("/")
+                guard path != PointerScan.exempt else { continue }
+                let data = try #require(try? Data(contentsOf: file), "\(path) does not read")
+                guard let text = String(data: data, encoding: .utf8) else { continue }
+                stray += try PointerScan.stray(in: text).map { "\(path): \($0)" }
             }
         }
         #expect(stray.isEmpty)
     }
+}
 
-    static func outsidePost(_ text: String) -> String {
-        cut(text, from: "    private static func post(", to: "\n    }\n")
-    }
+// ADR 0013 D342
+nonisolated enum PointerScan {
+    static let folders = ["Tests", "script", ".claude"]
+    static let exempt = "Tests/AwaazE2ETests/Harness/" + "Presence.swift"
+    static let patterns = [
+        "CGWarp" + "MouseCursorPosition", "CGDisplay" + "MoveCursorToPoint",
+        "mouseCursor" + "Position", "mouseEvent" + "Source", "mouse" + "Type:", "CGEvent" + "Post",
+        "post" + "ToPid\\(", "\\." + "\\s*post\\s*\\(\\s*tap\\b", "\\." + "\\s*post\\b(?!\\s*\\()",
+        "AXUIElement" + "PostKeyboardEvent", "tap" + "PostEvent\\(", "CGEventCreate" + "MouseEvent",
+        "(?i)System" + " Events", "(?i)\\bkey" + "stroke\\s+\"", "(?i)\\bkey" + " code\\s+\\d",
+        "(?i)\\bclick" + " at\\s*\\{", "\\bcli" + "click\\b",
+    ]
 
-    static func outsideKeyboard(_ text: String) -> String {
-        cut(text, from: "    static func press(_ key: CGKeyCode", to: "\n    }\n")
-    }
-
-    static func cut(_ text: String, from start: String, to end: String) -> String {
-        guard let head = text.range(of: start),
-            let tail = text.range(of: end, range: head.upperBound..<text.endIndex)
-        else { return text }
-        return String(text[..<head.lowerBound] + text[tail.upperBound...])
+    static func stray(in text: String) throws -> [String] {
+        try patterns.filter { text.contains(try Regex($0)) }
     }
 }

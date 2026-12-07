@@ -55,17 +55,6 @@ nonisolated enum Keyboard {
     static let delete: CGKeyCode = 51
     static let downArrow: CGKeyCode = 125
     static let upArrow: CGKeyCode = 126
-
-    static func press(_ key: CGKeyCode, flags: CGEventFlags = [], to pid: pid_t) {
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
-            else { continue }
-            event.flags = flags
-            // ADR 0013 D342
-            event.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
-            event.postToPid(pid)
-        }
-    }
 }
 
 // ADR 0013 D170

@@ -275,7 +275,7 @@ extension E2E {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
                 let back = try #require(Pointer.location)
-                defer { try? Pointer.move(to: back) }
+                defer { Pointer.moveBackIfAllowed(to: back) }
                 try Pointer.move(to: Self.leftOfTheMainScreen)
                 let card = try await Self.endWithAMark(app)
                 let front = try #require(SystemFocus.frontPID, "an app in front")
@@ -304,7 +304,7 @@ extension E2E {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
                 let back = try #require(Pointer.location)
-                defer { try? Pointer.move(to: back) }
+                defer { Pointer.moveBackIfAllowed(to: back) }
                 try Pointer.move(to: Self.leftOfTheMainScreen)
                 _ = try await Self.endWithAMark(app)
                 let shown = ContinuousClock.now
@@ -320,6 +320,7 @@ extension E2E {
                 let on = CGPoint(x: frame.midX, y: frame.midY)
                 try Pointer.move(to: on)
                 try await Task.sleep(for: .seconds(11))
+                if let refusal = Pointer.refusal() { try Skip.becausePointerRefused(refusal) }
                 let still = try #require(Pointer.location)
                 try #require(
                     hypot(still.x - on.x, still.y - on.y) < 1,

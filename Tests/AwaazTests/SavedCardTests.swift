@@ -168,6 +168,7 @@ final class CardRig {
     let clock = TestClock()
     private(set) var windows: [FakeCardWindow] = []
     private(set) var highlights: [Bool] = []
+    private(set) var ups: [Bool] = []
     private(set) var log: [String] = []
     var underItem = true
     var placed = true
@@ -187,6 +188,7 @@ final class CardRig {
                 underItem: underItem, display: display)
         }
         card.highlight = { [unowned self] in highlights.append($0) }
+        card.up = { [unowned self] in ups.append($0) }
         return card
     }()
 
@@ -234,6 +236,22 @@ final class CardRig {
         #expect(rig.windows[0].rest == NSRect(x: 600, y: 800, width: 336, height: 55))
         #expect(!rig.card.isShown)
         #expect(rig.highlights == [true, false])
+    }
+
+    @Test func theItemIsWatchedOnlyWhileACardIsUp() async {
+        let rig = CardRig()
+        defer { rig.clock.stop() }
+        rig.show()
+        #expect(rig.ups == [true])
+        rig.card.dismiss()
+        #expect(rig.ups == [true, false])
+        rig.show()
+        rig.card.vanish()
+        #expect(rig.ups == [true, false, true, false])
+        rig.show()
+        rig.placed = false
+        rig.show()
+        #expect(rig.ups == [true, false, true, false, true, false])
     }
 
     @Test func nothingFollowsWhenNoCardIsUp() {
@@ -507,6 +525,7 @@ final class CardRig {
     @Test func theCardFollowsOnlyTheItemsWindow() {
         let log = Log()
         let anchor = anchor(log) { [window] in window }
+        anchor.follows(true)
         center.post(name: NSWindow.didResizeNotification, object: window)
         center.post(name: NSWindow.didMoveNotification, object: window)
         center.post(name: NSWindow.didMoveNotification, object: NSWindow())
@@ -514,10 +533,23 @@ final class CardRig {
         withExtendedLifetime(anchor) {}
     }
 
+    @Test func withNoCardUpTheItemsMovesAreNotWatched() {
+        let log = Log()
+        let anchor = anchor(log) { [window] in window }
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        anchor.follows(true)
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        anchor.follows(false)
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        #expect(log.moves == 1)
+        withExtendedLifetime(anchor) {}
+    }
+
     @Test func aWindowTheItemGetsLaterIsFollowedToo() {
         let log = Log()
         var current: NSWindow? = window
         let anchor = anchor(log) { current }
+        anchor.follows(true)
         center.post(name: NSWindow.didMoveNotification, object: window)
         #expect(log.moves == 1)
         let later = NSWindow()
@@ -541,6 +573,17 @@ final class CardRig {
         #expect(MeetingWindow(reach: .keys).canBecomeKey)
         #expect(MeetingWindow(reach: .none).ignoresMouseEvents)
     }
+
+    @Test func aLiftStopsTheDropFromLanding() {
+        let card = MeetingWindow(reach: .none)
+        card.lift {}
+        #expect(card.motion.phase == .lifting)
+    }
+
+    @Test func aTurnEasesOnTheTurnCurveAndADropOnTheSettle() {
+        #expect(Brand.Meeting.timing(.turn) === Brand.Meeting.turn)
+        #expect(Brand.Meeting.timing(.settle) === Brand.Meeting.settle)
+    }
 }
 
 // ADR 0011 D385
@@ -551,7 +594,7 @@ final class CardRig {
         let turned = motion.turn(at: 10.1)
         let turn = try #require(turned)
         #expect(abs(turn.seconds - 0.14) < 0.000_001)
-        #expect(turn.turns && !drop.turns)
+        #expect(drop.curve == .settle && turn.curve == .turn)
         let dropLands = motion.lands(drop)
         #expect(!dropLands)
         #expect(motion.phase != .still)

@@ -8,10 +8,15 @@ nonisolated struct WindowMotion: Equatable {
         case lifting
     }
 
+    enum Curve: Equatable {
+        case settle
+        case turn
+    }
+
     struct Move: Equatable {
         let id: Int
         let seconds: TimeInterval
-        var turns = false
+        let curve: Curve
     }
 
     private(set) var phase = Phase.still
@@ -19,12 +24,12 @@ nonisolated struct WindowMotion: Equatable {
 
     mutating func drop(at now: TimeInterval, for seconds: TimeInterval) -> Move {
         phase = .dropping(ends: now + seconds)
-        return next(seconds)
+        return next(seconds, .settle)
     }
 
     mutating func turn(at now: TimeInterval) -> Move? {
         guard case .dropping(let ends) = phase else { return nil }
-        return next(max(ends - now, 0), turns: true)
+        return next(max(ends - now, 0), .turn)
     }
 
     mutating func stand() {
@@ -43,8 +48,8 @@ nonisolated struct WindowMotion: Equatable {
         return true
     }
 
-    private mutating func next(_ seconds: TimeInterval, turns: Bool = false) -> Move {
+    private mutating func next(_ seconds: TimeInterval, _ curve: Curve) -> Move {
         moves += 1
-        return Move(id: moves, seconds: seconds, turns: turns)
+        return Move(id: moves, seconds: seconds, curve: curve)
     }
 }
