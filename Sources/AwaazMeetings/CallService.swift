@@ -43,9 +43,9 @@ public enum CallService: String, Sendable, CaseIterable {
     var opensInBrowser: Bool { self != .facetime }
 
     // ADR 0017 D27
-    /// Whether a call in the app `bundleID` can be one of this service's: its own app, or a known browser for a service that opens in one.
-    public func runs(in bundleID: String) -> Bool {
-        apps.contains(bundleID) || (opensInBrowser && Browsers.contains(bundleID))
+    /// Whether a call in the app `bundleID`, a browser when `isBrowser` says so, can be one of this service's: its own app, or a browser for a service that opens in one.
+    public func runs(in bundleID: String, isBrowser: Bool) -> Bool {
+        apps.contains(bundleID) || (opensInBrowser && isBrowser)
     }
 
     static func linked(in text: String) -> Set<CallService> {
