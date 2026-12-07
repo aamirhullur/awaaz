@@ -735,24 +735,24 @@ extension OffscreenUI {
             try await UIWorld.run(seeded: false) { world in
                 let appState = world.appState
                 await appState.meetings.open(world.store)
-                appState.appsUsingMicrophone = { [UIWorld.callApp] }
                 #expect(
                     throws: (any Error).self,
                     performing: {
                         try world.environment(MenuContent()).inspect().find(
                             button: "Record Zoom Call")
                     })
-                appState.menuOpened()
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
                 let offered = try world.environment(MenuContent()).inspect()
                     .find(button: "Record Zoom Call")
                 #expect(throws: (any Error).self) { try offered.find(ViewType.Image.self) }
-                appState.appsUsingMicrophone = { [] }
-                appState.menuOpened()
+                world.microphone.post([])
+                #expect(await eventually { appState.callApps.isEmpty })
                 #expect(throws: (any Error).self) {
                     try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
                 }
-                appState.appsUsingMicrophone = { [UIWorld.callApp] }
-                appState.menuOpened()
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
                 try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
                     .tap()
                 #expect(
@@ -782,66 +782,6 @@ extension OffscreenUI {
                 #expect(!world.callTrack.isRunning && !world.youTrack.isRunning)
                 #expect(try world.store.meetings(limit: 5).first?.meeting.state == .ready)
                 #expect(appState.history.hasStoredHistory)
-            }
-        }
-
-        @MainActor final class Gate {
-            private var waiting: [CheckedContinuation<Void, Never>] = []
-            private var isOpen = false
-
-            func wait() async {
-                guard !isOpen else { return }
-                await withCheckedContinuation { waiting.append($0) }
-            }
-
-            func open() {
-                isOpen = true
-                for waiter in waiting { waiter.resume() }
-                waiting = []
-            }
-        }
-
-        // ADR 0010 D102
-        @Test func anOlderReadNeverReplacesANewerList() async throws {
-            try await UIWorld.run(seeded: false) { world in
-                let appState = world.appState
-                let gate = Gate()
-                let softphone = CallApp(bundleID: "com.example.softphone", name: "Softphone")
-                appState.appsUsingMicrophone = {
-                    await gate.wait()
-                    return [softphone]
-                }
-                appState.menuOpened()
-                let older = try #require(appState.readingCallApps)
-                appState.appsUsingMicrophone = { [UIWorld.callApp] }
-                appState.menuOpened()
-                #expect(appState.callApps == [UIWorld.callApp])
-                gate.open()
-                await older.value
-                #expect(appState.callApps == [UIWorld.callApp])
-            }
-        }
-
-        // ADR 0010 D102
-        @Test func aReadThatLandsOnceAMeetingRecordsIsDropped() async throws {
-            try await UIWorld.run(seeded: false) { world in
-                let appState = world.appState
-                await appState.meetings.open(world.store)
-                let gate = Gate()
-                appState.appsUsingMicrophone = {
-                    await gate.wait()
-                    return [UIWorld.callApp]
-                }
-                appState.menuOpened()
-                let read = try #require(appState.readingCallApps)
-                await appState.meetings.start(
-                    app: UIWorld.callApp.bundleID, name: UIWorld.callApp.name)
-                try #require(appState.meetings.recording != nil)
-                gate.open()
-                await read.value
-                #expect(appState.callApps.isEmpty)
-                await appState.stopRecording()
-                #expect(await eventually { appState.meetings.phase == .idle })
             }
         }
 

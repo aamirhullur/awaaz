@@ -1,4 +1,5 @@
 import AVFAudio
+import AppKit
 import AwaazAudio
 import AwaazSpeech
 import Foundation
@@ -26,8 +27,15 @@ nonisolated enum MeetingFixture {
         "Sure, before noon.",
     ]
     static let every: Duration = .seconds(3)
-    static let process = AudioProcess(
-        object: 0, pid: 0, bundleID: bundleID, app: bundleID, isPlaying: false, isRecording: true)
+    @MainActor static var callParts: CallWatcher.Parts {
+        var parts = CallWatcher.Parts()
+        parts.inputUse = Input()
+        parts.open = { [CallApp.OpenApp(pid: 0, bundleID: bundleID, policy: .regular)] }
+        parts.name = { _ in appName }
+        parts.isBrowser = { _, _ in false }
+        parts.site = { _ in nil }
+        return parts
+    }
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)

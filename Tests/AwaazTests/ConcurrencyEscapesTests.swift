@@ -64,6 +64,9 @@ import Testing
             1, "the ring's hit test after OwnWindows.cover, on a Dispatch thread"
         ),
         "Awaaz/Meetings/SpeakerWorker.swift": (1, "making the speaker pass, on a Dispatch thread"),
+        "Awaaz/Meetings/CallWatcher.swift": (
+            1, "Accessibility in a browser on the microphone, never awaaz, on a Dispatch thread"
+        ),
         "Awaaz/App/StoreOpener.swift": (
             1, "opening the store and its keychain retries, on a Dispatch thread"
         ),

@@ -1,3 +1,4 @@
+import AppKit
 import AwaazAudio
 import AwaazCore
 import AwaazSpeech
@@ -30,6 +31,8 @@ final class UIWorld {
     let appState: AppState
     let callTrack = FakeTrack()
     let youTrack = FakeTrack()
+    // ADR 0017 D36
+    let microphone = FakeInputUse()
     private let directory: URL
     private let suiteName: String
 
@@ -58,11 +61,17 @@ final class UIWorld {
         meetingParts.inputUse = FakeInputUse([Self.callApp.bundleID])
         meetingParts.route = { .headphones }
         meetingParts.process = { _ in nil }
+        var callParts = CallWatcher.Parts.quiet
+        callParts.inputUse = microphone
+        callParts.open = {
+            [CallApp.OpenApp(pid: 1, bundleID: Self.callApp.bundleID, policy: .regular)]
+        }
+        callParts.name = { _ in Self.callApp.name }
+        callParts.isBrowser = { _, _ in false }
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
             storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,
-            meetingParts: meetingParts)
-        appState.appsUsingMicrophone = { [] }
+            meetingParts: meetingParts, callParts: callParts)
         appState.permissions.show(
             microphone: .granted, accessibility: .granted, speech: .installed,
             supportedLocales: Self.locales, globeKey: .doNothing)

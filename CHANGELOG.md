@@ -6,7 +6,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
-- Groundwork for noticing calls on their own: Awaaz knows which apps carry calls (Zoom, Teams, Slack huddles, FaceTime, Webex) and a Meet, Slack, Teams or Zoom tab in a browser, and keeps a rule per call app or service (ask, always, never), asking by default. Nothing is asked yet; the watch is wired up next.
+- Awaaz notices a call starting on its own: the Record menu lists a call as soon as its app takes the microphone, named by its service (Record Slack Huddle, Record Google Meet Call for a Meet tab in a browser). Recorders and note takers are never offered. The card that asks, and the setting to always record an app, come next.
 - A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
 - Names on screen: as a take starts, Awaaz reads the names and uncommon words in the window you're dictating into and uses them to fix sound-alike words for that take only, such as cloud for Claude while a chat shows Claude, or groc for Grok. Nothing read is kept. Settings, Dictionary has a switch to turn it off.
 - Let other apps use awaaz, in Settings, General, off by default: scripts and agents on your Mac can have Awaaz transcribe an audio file with the bundled `awaaz` command, over a socket in its data folder that only you can open, with the models it already has loaded, for files up to two hours long. Nothing leaves the Mac, a request never pastes or saves a take, and pressing your dictation key always wins. See docs/remote.md.
