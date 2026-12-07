@@ -23,6 +23,10 @@ final class HeldTeardown: Sendable {
 
     func hold() {
         entered.store(true, ordering: .releasing)
+        guard !onSwiftPool else {
+            Issue.record("a held teardown would hold a thread of the Swift pool")
+            return
+        }
         gate.wait()
     }
 

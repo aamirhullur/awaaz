@@ -869,7 +869,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             }
         ) {
             let manager = WholeUnifiedEngine()
-            try await manager.loadModels(from: ModelHome.settle(bundled))
+            try await manager.loadModels(from: await ModelHome.settled(bundled))
             return manager
         }
         // ADR 0002 D98
@@ -904,7 +904,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 }
             ) {
                 let manager = LiveUnifiedEngine(config: latency.config)
-                try await manager.loadModels(from: ModelHome.settle(bundled))
+                try await manager.loadModels(from: await ModelHome.settled(bundled))
                 return manager
             }
             Log.parakeet.notice(

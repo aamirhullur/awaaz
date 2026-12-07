@@ -9,6 +9,7 @@ import AwaazTestSupport
 import AwaazWriting
 import Foundation
 import Synchronization
+import Testing
 
 @testable import Awaaz
 
@@ -678,8 +679,13 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
             var inField = state.clickInField
             if let arrives = state.focusArrivesOnCheck { inField = state.clickChecks >= arrives }
             if let at = state.fieldAt { inField = inField && at == point }
-            if state.checksHeld { state.heldChecks += 1 }
-            return (state.checksHeld, inField)
+            guard state.checksHeld else { return (false, inField) }
+            guard !onSwiftPool else {
+                Issue.record("a held click check would hold a thread of the Swift pool")
+                return (false, inField)
+            }
+            state.heldChecks += 1
+            return (true, inField)
         }
         if held { checkGate.wait() }
         return inField

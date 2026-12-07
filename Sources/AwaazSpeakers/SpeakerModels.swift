@@ -14,6 +14,6 @@ public enum SpeakerModels {
     // ADR 0016 D9
     @concurrent
     static func load(from directory: URL) async throws -> OfflineDiarizerModels {
-        try OfflineDiarizerModels.load(from: ModelHome.settle(directory))
+        try OfflineDiarizerModels.load(from: await ModelHome.settled(directory))
     }
 }

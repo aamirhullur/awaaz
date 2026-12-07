@@ -619,6 +619,11 @@ private nonisolated final class MeetingGate: Sendable {
             return true
         }
         guard first else { return }
+        guard !onSwiftPool else {
+            Issue.record("a held cancel would hold a thread of the Swift pool")
+            state.withLock { $0.holding = false }
+            return
+        }
         _ = resume.wait(timeout: .now() + 4)
         state.withLock { $0.holding = false }
     }

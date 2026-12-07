@@ -1,4 +1,5 @@
 import AVFoundation
+import AwaazCore
 import Synchronization
 import os
 
@@ -62,6 +63,8 @@ public final class MicrophoneCapture: AudioCapturing {
 
     private let state = Mutex(State())
     private let ready = Mutex<Ready?>(nil)
+    // ADR 0012 D65
+    private let devices = DispatchQueue(label: "com.razah.awaaz.audio.capture", qos: .userInitiated)
     private let open: Opener
     private let bridgeDevice: @Sendable (AudioDevice) -> AudioDevice?
     private let authorization: @Sendable () -> AVAuthorizationStatus
@@ -144,6 +147,15 @@ public final class MicrophoneCapture: AudioCapturing {
     func start(
         device: AudioDevice?, from pressed: UInt64, preRoll: Bool = true
     ) async throws -> AsyncStream<CapturedBuffer> {
+        // ADR 0012 D65
+        try await Blocking.run(on: devices) { [self] in
+            try startNow(device: device, from: pressed, preRoll: preRoll)
+        }
+    }
+
+    private func startNow(
+        device: AudioDevice?, from pressed: UInt64, preRoll: Bool
+    ) throws -> AsyncStream<CapturedBuffer> {
         let status = authorization()
         guard status == .authorized else {
             throw CaptureError.microphoneNotAuthorized(status)
@@ -166,7 +178,8 @@ public final class MicrophoneCapture: AudioCapturing {
             if take.isReady {
                 drainBacklog(into: take.stream)
             } else if take.microphone == nil {
-                Task.detached(priority: .userInitiated) { [self] in
+                // ADR 0012 D65
+                DispatchQueue.global(qos: .userInitiated).async { [self] in
                     startHeadset(of: take)
                 }
             }
@@ -202,7 +215,8 @@ public final class MicrophoneCapture: AudioCapturing {
                 try? await clock.sleep(for: .milliseconds(5))
             }
         }
-        return end(with: nil)
+        // ADR 0012 D65
+        return await Blocking.run(on: devices) { [self] in end(with: nil) }
     }
 
     private func makeTake(
@@ -253,6 +267,11 @@ public final class MicrophoneCapture: AudioCapturing {
     /// Keeps `device` open between takes so the next take begins before its press; nil, a Bluetooth headset or no grant closes it.
     @concurrent
     public func keepReady(on device: AudioDevice?) async {
+        // ADR 0012 D65
+        await Blocking.run(on: devices) { [self] in keepReadyNow(on: device) }
+    }
+
+    private func keepReadyNow(on device: AudioDevice?) {
         let wanted = device.flatMap {
             $0.transport == .bluetooth || authorization() != .authorized ? nil : $0
         }
@@ -377,14 +396,15 @@ public final class MicrophoneCapture: AudioCapturing {
         }
         guard let gone else { return }
         let feeding = gone.feeding != nil
-        Task.detached(priority: .userInitiated) { [self] in
+        // ADR 0012 D65
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             gone.source.stop()
             if feeding {
                 end(
                     with: ending == .formatChanged
                         ? .configurationChanged : .deviceGone(gone.device))
             } else if ending == .formatChanged {
-                await keepReady(on: gone.device)
+                Task { await keepReady(on: gone.device) }
             } else {
                 Log.audio.error("the ready microphone went away")
             }
@@ -467,7 +487,8 @@ public final class MicrophoneCapture: AudioCapturing {
             return (take, old)
         }
         guard let (take, old) = replaced else { return }
-        Task.detached(priority: .userInitiated) { [self] in
+        // ADR 0012 D65
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             old.stop()
             do {
                 let microphone = try startMicrophone(on: take.device, into: take.stream)

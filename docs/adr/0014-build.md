@@ -659,3 +659,15 @@ A piece is read into its digest 1 MB at a time, each read in its own autorelease
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.lock(beside:whileWaiting:locking:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aVolumeThatCannotLockStillSettles, anotherLockErrorLoadsInPlace)
 
 When `flock` answers ENOTSUP or EOPNOTSUPP, as a network volume holding the home folder can, the settle goes on without taking turns (D28), and the log says so once per process. Giving up instead loaded the bundled models in place on every launch, and CoreML compiled them again each time, about 60 s. Any other error, ENOLCK from a network volume whose lock service is down among them, still loads the bundled models in place for that launch. Without the lock, two processes settling the same models at once can still remove each other's staging folder, as before D28, and the later one can replace the copy the earlier one just published while it loads it; neither ever reads a half-written copy, since publishing is a rename, and the dictation models' load retry settles again. Two different builds settling into one cache at the same moment can also leave a record that names one build's bundle beside the other's copy, so the next launch keeps the wrong models until an update changes a bundled file; that needs a volume without locks, two builds at once and a gap of microseconds, and is accepted.
+
+### D109. A hung test process is sampled before it is stopped
+
+Where: `script/verify.py` (Bundles.run, stacks)
+
+When a test bundle runs past its time limit, `verify.py` samples every thread of it and of the processes it started for 3 s, into `<bundle>.stacks.txt` beside its log, and only then stops it. CI uploads the logs folder on a failure, so a hang there names the waits it was stuck in, not only the tests that had not ended. On 2026-12-07 the first CI run of the public repo hung in AwaazTests with over a thousand tests open at once, and the log alone could not say what they waited on. The test helper `swift test` uses is signed to allow being sampled, so this needs no extra rights.
+
+### D110. A pinned action keeps its version as a trailing comment
+
+Where: `Tests/AwaazTests/CommentRule.swift` (CommentRule.allowed), `.github/workflows/`
+
+A workflow step that pins an action to a commit names its release in a trailing comment, as `uses: actions/checkout@<sha> # v4.4.0`. Dependabot reads that comment to know which release the commit is and rewrites it when it bumps the pin, so it is a tool directive, and the comment rule admits a trailing `# v` and a version on a workflow line. Without it, pinning the actions on 2026-12-07 failed the comment rule on every CI run.

@@ -1466,10 +1466,14 @@ final class TakeCoordinator {
         }
     }
 
-    @concurrent
-    private static func screenWords(_ reader: any AccessibilityReading) async -> ScreenWords {
-        guard let app = reader.frontmostApp() else { return ScreenWords() }
-        return ScreenWords(text: reader.windowText(pid: app.pid))
+    // ADR 0012 D65
+    private nonisolated static func screenWords(
+        _ reader: any AccessibilityReading
+    ) async -> ScreenWords {
+        await Blocking.run {
+            guard let app = reader.frontmostApp() else { return ScreenWords() }
+            return ScreenWords(text: reader.windowText(pid: app.pid))
+        }
     }
 
     // ADR 0017 D25
@@ -1477,12 +1481,14 @@ final class TakeCoordinator {
         await Self.windowWords(windowReader, pid: pid)
     }
 
-    @concurrent
-    private static func windowWords(
+    // ADR 0012 D65
+    private nonisolated static func windowWords(
         _ reader: any AccessibilityReading, pid: pid_t
     ) async -> ScreenWords {
-        EverydayWords.load()
-        return ScreenWords(text: reader.windowText(pid: pid))
+        await Blocking.run {
+            EverydayWords.load()
+            return ScreenWords(text: reader.windowText(pid: pid))
+        }
     }
 
     // ADR 0006 D9
@@ -1651,7 +1657,7 @@ final class TakeCoordinator {
         }
         for (way, find) in tries {
             // ADR 0005 D33
-            guard let field = await Task.detached(operation: find).value else {
+            guard let field = await Blocking.run({ find() }) else {
                 logger.notice("landing: \(way.caption, privacy: .public): no box found")
                 continue
             }
@@ -1710,7 +1716,7 @@ final class TakeCoordinator {
         boxLearning = Task {
             guard let memory = await memoryKey(for: front) else { return }
             // ADR 0005 D34
-            guard let print = await Task.detached(operation: { landing.focusedPrint() }).value
+            guard let print = await Blocking.run({ landing.focusedPrint() })
             else { return }
             boxes.record(print, app: memory.key, name: memory.name)
         }
@@ -1723,7 +1729,7 @@ final class TakeCoordinator {
         guard BoxesModel.isBrowser(bundleID) else { return (bundleID, appName) }
         let landing = landing
         let pid = front.pid
-        guard let host = await Task.detached(operation: { landing.site(in: pid) }).value else {
+        guard let host = await Blocking.run({ landing.site(in: pid) }) else {
             return nil
         }
         return (BoxesModel.key(bundleID: bundleID, site: host), BoxesModel.siteName(host))
@@ -1799,7 +1805,7 @@ final class TakeCoordinator {
         // ADR 0005 D39
         guard !ownWindowCovers(point) else { return false }
         let landing = landing
-        let clickedIn = await Task.detached { landing.clickFocusedField(at: point) }.value
+        let clickedIn = await Blocking.run { landing.clickFocusedField(at: point) }
         guard clickedIn else {
             logger.notice("carried take not dropped: the click was not into a text field")
             return false

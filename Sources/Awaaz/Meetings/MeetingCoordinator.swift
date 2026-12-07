@@ -43,7 +43,7 @@ final class MeetingCoordinator {
             return now > ago ? now - ago : 0
         }
         // ADR 0016 D14
-        var voices: @Sendable () -> (any VoiceSorting)? = {
+        var voices: @Sendable () -> sending (any VoiceSorting)? = {
             SpeakerModels.bundled().map { SpeakerPass(models: $0) }
         }
         // ADR 0017 D25
@@ -125,7 +125,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let route: () -> OutputRoute
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
-    @ObservationIgnored private let voices: @Sendable () -> (any VoiceSorting)?
+    @ObservationIgnored private let voices: @Sendable () -> sending (any VoiceSorting)?
     @ObservationIgnored private let process: (String) -> pid_t?
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?

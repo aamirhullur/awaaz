@@ -1,4 +1,5 @@
 import AppKit
+import AwaazCore
 import AwaazInsert
 import SwiftUI
 
@@ -76,7 +77,7 @@ final class CarryOutline: CarryOutlining {
         let finder = finder
         let own = ProcessInfo.processInfo.processIdentifier
         Task {
-            let frame = await Task.detached { finder.ringFrame(at: point, excluding: own) }.value
+            let frame = await Blocking.run { finder.ringFrame(at: point, excluding: own) }
             looking = false
             guard isCarrying else { return }
             show(frame)

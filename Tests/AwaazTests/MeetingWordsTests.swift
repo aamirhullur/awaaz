@@ -53,6 +53,10 @@ nonisolated final class CallWindow: AccessibilityReading {
             state.reads += 1
             if onMain { state.readsOnMain += 1 }
             guard state.held, !onMain else { return false }
+            guard !onSwiftPool else {
+                Issue.record("a held window read would hold a thread of the Swift pool")
+                return false
+            }
             state.waiting += 1
             return true
         }
