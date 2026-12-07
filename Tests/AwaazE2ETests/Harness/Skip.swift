@@ -35,9 +35,11 @@ nonisolated enum Skip {
         case .neverAway:
             "no check found the person away for \(Int(Presence.needed / 60)) min, so the test"
                 + " does not move the pointer"
-        case .away(let seconds):
-            "the person used the Mac \(seconds) s ago; tests that move the pointer or click wait"
-                + " until nobody has touched it for \(Int(Presence.needed / 60)) min"
+        case .away(let seconds, let by):
+            "the person used the Mac \(seconds) s ago"
+                + (by.map { " (event type \($0.type) from process \($0.pid))" } ?? "")
+                + "; tests that move the pointer or click wait until nobody has touched it for"
+                + " \(Int(Presence.needed / 60)) min"
         case .secureInput:
             "an app turned on secure keyboard entry during the run, which hides the person's keys"
                 + " from the test, so the test stops moving the pointer"
@@ -63,6 +65,21 @@ nonisolated enum Skip {
             comment: "skipped: no \(what) within \(timeout); \(reason)")
     }
 
+    static func becauseGitHubActions(_ reason: String) throws -> Never {
+        try skip(
+            group: "tests did not run on the GitHub runner (\(reason))",
+            comment: "skipped on the GitHub runner: \(reason)")
+    }
+
+    // ADR 0013 D344
+    static let uncomparedFileName = "uncompared.tsv"
+
+    static func notCompared(_ screenshot: String, because reason: String) throws {
+        try record(
+            line(group: screenshot, test: reason, comment: ""), in: E2EEnvironment.artifacts,
+            file: uncomparedFileName)
+    }
+
     static func line(group: String, test: String, comment: String) -> String {
         [group, test, comment].map { field in
             field.replacing("\t", with: " ").replacing("\n", with: " ")
@@ -75,8 +92,8 @@ nonisolated enum Skip {
         try Test.cancel(Comment(rawValue: comment))
     }
 
-    static func record(_ line: String, in folder: URL) throws {
-        let file = folder.appending(path: fileName)
+    static func record(_ line: String, in folder: URL, file name: String = fileName) throws {
+        let file = folder.appending(path: name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {

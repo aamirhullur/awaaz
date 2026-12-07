@@ -277,17 +277,22 @@ extension E2E {
                 let back = try #require(Pointer.location)
                 defer { Pointer.moveBackIfAllowed(to: back) }
                 try Pointer.move(to: Self.leftOfTheMainScreen)
-                let card = try await Self.endWithAMark(app)
-                let front = try #require(SystemFocus.frontPID, "an app in front")
-                #expect(front != app.pid)
-                let focused = Self.focusedElement
-                let body = try #require(card.frame)
-                try Pointer.click(at: CGPoint(x: body.minX + 60, y: body.midY))
-                try await Task.sleep(for: .milliseconds(500))
-                try Pointer.stillAllowed()
-                #expect(SystemFocus.frontPID == front, "a click on the card keeps the app in front")
-                #expect(
-                    Self.same(Self.focusedElement, focused), "and its focused field")
+                // ADR 0013 D352
+                let card = try await FrontStandIn.inFront {
+                    let card = try await Self.endWithAMark(app)
+                    let front = try #require(SystemFocus.frontPID, "an app in front")
+                    #expect(front != app.pid)
+                    let focused = Self.focusedElement
+                    let body = try #require(card.frame)
+                    try Pointer.click(at: CGPoint(x: body.minX + 60, y: body.midY))
+                    try await Task.sleep(for: .milliseconds(500))
+                    try Pointer.stillAllowed()
+                    #expect(
+                        SystemFocus.frontPID == front, "a click on the card keeps the app in front")
+                    #expect(
+                        Self.same(Self.focusedElement, focused), "and its focused field")
+                    return card
+                }
                 #expect(Self.window(app, holding: "meeting.saved") != nil)
                 let open = try #require(card.first(.button("Open"))?.frame)
                 try Pointer.click(at: CGPoint(x: open.midX, y: open.midY))

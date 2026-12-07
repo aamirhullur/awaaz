@@ -7,6 +7,11 @@ extension E2E {
     // ADR 0013 D179
     @Suite @MainActor struct Leaks {
         @Test func everyPageTwiceLeaksNothing() async throws {
+            // ADR 0013 D345
+            if E2EEnvironment.isGitHubActions {
+                try Skip.becauseGitHubActions(
+                    "leaks there finds only the system's own App Intents connection cycle")
+            }
             try await withApp { app in
                 for _ in 0..<2 {
                     for page in Page.allCases {

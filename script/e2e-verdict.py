@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # ADR 0013 D335
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -13,6 +14,7 @@ class Stream:
         self.problem = None
         self.started = 0
         self.not_run = {}
+        self.ran = set()
 
 
 def read_stream(path):
@@ -93,6 +95,7 @@ def read_stream(path):
     if never:
         return fail(f"{len(never)} declared test(s) neither started nor were skipped, first {never[0]}")
     stream.not_run = {test: why for test, why in stream.not_run.items() if declared.get(test) != "suite"}
+    stream.ran = {test for test in began if declared.get(test) != "suite" and test not in stream.not_run}
     return stream
 
 
@@ -106,11 +109,69 @@ def read_skips(path):
     return groups
 
 
+# ADR 0013 D347
+def without_place(test):
+    return re.sub(r"/[^/]+\.swift:\d+:\d+$", "", test)
+
+
+def read_expected(path):
+    expected, problems = {}, []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        return expected, [f"{path} is not UTF-8 (byte {error.start})"]
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip(" "):
+            continue
+        test, tab, group = line.partition("\t")
+        if not tab:
+            problems.append(f"line {number} of {path}: no tab between the test and its reason")
+        elif "\t" in group:
+            problems.append(f"line {number} of {path}: more than one tab, so more than two columns")
+        elif not test.strip() or not group.strip():
+            problems.append(f"line {number} of {path}: the test or its reason is empty")
+        elif test != test.strip() or group != group.strip():
+            problems.append(f"line {number} of {path}: spaces around the test or its reason")
+        elif test in expected:
+            problems.append(f"line {number} of {path}: {test} is listed twice")
+        else:
+            expected[test] = group
+    return expected, problems
+
+
+def uncompared(folder):
+    path = folder / "uncompared.tsv"
+    if not path.exists():
+        return []
+    reasons = defaultdict(int)
+    for line in path.read_text(errors="replace").splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 2:
+            reasons[fields[1]] += 1
+    return [f"==> NOT COMPARED: {count} screenshot(s) captured but not compared with the references ({why})"
+            for why, count in sorted(reasons.items())]
+
+
+def list_problems(path):
+    _, problems = read_expected(path)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 2 if problems else 0
+
+
 def main():
+    if sys.argv[1] == "--check-list":
+        return list_problems(Path(sys.argv[2]))
     folder, status, allow_skips = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3] == "1"
+    expected = None
+    if len(sys.argv) > 4:
+        if list_problems(Path(sys.argv[4])):
+            return 2
+        expected, _ = read_expected(Path(sys.argv[4]))
     events, skips = folder / "events.jsonl", folder / "skipped.tsv"
     stream = read_stream(events)
-    lines = []
+    lines = uncompared(folder)
+    off_list = []
 
     if stream.problem:
         lines.append(f"==> NOT VERIFIED: the event stream is not a complete Swift Testing run ({stream.problem}), so nothing says every test ran")
@@ -131,6 +192,20 @@ def main():
         for group, tests in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
             lines.append(f"    {len(tests)} {group}")
         lines.append(f"    evidence: {events}; reasons: {skips}")
+        if expected is not None:
+            for test in sorted(stream.not_run):
+                if expected.get(without_place(test)) != recorded[test]:
+                    off_list.append(f"    {without_place(test)} did not run ({recorded[test]}), and that is not on the expected list")
+    if expected is not None and not stream.problem:
+        ran = {without_place(test) for test in stream.ran}
+        for test in sorted(set(expected) & ran):
+            off_list.append(f"    {test} ran, so take it off the expected list")
+        seen = ran | {without_place(test) for test in stream.not_run}
+        for test in sorted(set(expected) - seen):
+            off_list.append(f"    {test} is in no test of this run, so take it off the expected list")
+    if off_list:
+        lines.append("==> EXPECTED SKIPS DO NOT MATCH: the list of tests expected not to run is out of date or a test stopped running")
+        lines.extend(off_list)
     if not stream.problem and stream.started == 0 and status == 0:
         why = "every selected test was skipped" if stream.not_run else "the filter matched no test"
         lines.append(f"==> NO TESTS RAN: {why}, so nothing was verified")
@@ -144,8 +219,11 @@ def main():
     elif stream.started == 0:
         result = 3
         lines.append("==> exit 3: no test ran (--allow-skips does not change that)")
+    elif off_list:
+        result = 4
+        lines.append("==> exit 4: the skips do not match the expected list")
     elif stream.not_run:
-        result = 0 if allow_skips else 4
+        result = 0 if allow_skips or expected is not None else 4
         if result == 4:
             lines.append("==> exit 4: tests did not run (not a failure; --allow-skips exits 0 when the rest passed)")
     else:
