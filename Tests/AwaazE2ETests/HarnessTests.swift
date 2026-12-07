@@ -248,16 +248,28 @@ import Testing
         Presence.Senses(now: now, idle: idle, mayListen: mayListen, secureInput: secureInput)
     }
 
-    static func ready() -> Presence {
+    static func listening(_ senses: Presence.Senses) -> Presence {
         var presence = Presence()
-        presence.listens()
+        _ = presence.listens(mayListen: true, startTap: { true }, sense: { senses })
+        return presence
+    }
+
+    static func post(_ presence: inout Presence, _ senses: Presence.Senses, tap: Bool = true) {
+        presence.posts(mayListen: tap, startTap: { tap }, sense: { senses }) {}
+    }
+
+    static func ready() -> Presence {
+        var presence = listening(at(1000, idle: 301))
         let checked = presence.check(at(1000, idle: 301))
         #expect(checked == nil)
         return presence
     }
 
-    static func seePerson(_ presence: inout Presence, _ stranger: Presence.Stranger = moved) {
-        presence.saw(userData: person, type: stranger.type, pid: stranger.pid)
+    static func seePerson(
+        _ presence: inout Presence, _ stranger: Presence.Stranger = moved,
+        at now: TimeInterval = 1001
+    ) {
+        presence.saw(userData: person, type: stranger.type, pid: stranger.pid, at: now)
     }
 
     @Test func thePersonAwayForFiveMinutesLetsThePointerMove() {
@@ -267,8 +279,7 @@ import Testing
     }
 
     @Test func thePersonAtTheMacKeepsThePointerStill() {
-        var presence = Presence()
-        presence.listens()
+        var presence = Self.listening(Self.at(1000, idle: 299))
         let checked = presence.check(Self.at(1000, idle: 299))
         #expect(checked == .away(seconds: 299))
         let refusal = presence.refusal(Self.at(1001, idle: 300))
@@ -285,7 +296,7 @@ import Testing
 
     @Test func anUnmarkedEventBetweenTwoPostsRefusesTheSecond() {
         var presence = Self.ready()
-        presence.saw(userData: Presence.marker, type: 5, pid: 1)
+        presence.saw(userData: Presence.marker, type: 5, pid: 1, at: 1001)
         let first = presence.refusal(Self.at(1001, idle: 302))
         #expect(first == nil)
         Self.seePerson(&presence)
@@ -305,15 +316,15 @@ import Testing
 
     @Test func theTestsOwnPostsNeverCountAsThePerson() {
         var presence = Self.ready()
-        for _ in 0..<50 { presence.saw(userData: Presence.marker, type: 5, pid: 1) }
-        presence.posts(at: 1001.9, idle: 302.9)
+        for _ in 0..<50 { presence.saw(userData: Presence.marker, type: 5, pid: 1, at: 1001) }
+        Self.post(&presence, Self.at(1001.9, idle: 302.9))
         let checked = presence.check(Self.at(1002, idle: 0))
         #expect(checked == nil)
     }
 
     @Test func inputTheTapNeverReportedStopsThePointer() {
         var presence = Self.ready()
-        presence.posts(at: 1005, idle: 306)
+        Self.post(&presence, Self.at(1005, idle: 306))
         let ownPost = presence.refusal(Self.at(1005.1, idle: 0))
         #expect(ownPost == nil)
         let missed = presence.refusal(Self.at(1010, idle: 2))
@@ -325,36 +336,72 @@ import Testing
     // ADR 0013 D351
     @Test func keysAnEarlierTestPostedNeverCountAsThePerson() {
         var presence = Presence()
-        presence.posts(at: 1000, idle: 3600)
-        presence.posts(at: 1004, idle: 4)
-        presence.listens()
+        Self.post(&presence, Self.at(1000, idle: 3600))
+        Self.post(&presence, Self.at(1004, idle: 4))
         let checked = presence.check(Self.at(1008, idle: 8))
         #expect(checked == nil)
     }
 
-    @Test func thePersonBetweenTheTestsOwnPostsKeepsThePointerStill() {
+    @Test func thePersonAtAnyTimeAfterTheFirstPostKeepsThePointerStill() {
+        for after: TimeInterval in [0.001, 0.1, 0.25, 0.5, 1, 2.9, 3, 30] {
+            var presence = Presence()
+            Self.post(&presence, Self.at(1000, idle: 3600))
+            Self.seePerson(&presence, at: 1000 + after)
+            Self.post(&presence, Self.at(1000 + after + 0.08, idle: 0.08))
+            let checked = presence.check(Self.at(1000 + after + 60.5, idle: 60.4))
+            #expect(checked == .away(seconds: 60), "the person \(after) s after a post")
+        }
+    }
+
+    @Test func thePersonBeforeTheCheckOnlyDelaysIt() {
         var presence = Presence()
-        presence.posts(at: 1000, idle: 3600)
-        presence.posts(at: 1004, idle: 1)
-        presence.listens()
-        let checked = presence.check(Self.at(1008, idle: 4))
-        #expect(checked == .away(seconds: 5))
+        Self.post(&presence, Self.at(1000, idle: 3600))
+        Self.seePerson(&presence, at: 1001)
+        let early = presence.check(Self.at(1200, idle: 199))
+        #expect(early == .away(seconds: 199))
+        let later = presence.check(Self.at(1302, idle: 1))
+        #expect(later == nil)
     }
 
     @Test func thePersonJustBeforeTheFirstPostKeepsThePointerStill() {
         var presence = Presence()
-        presence.posts(at: 1000, idle: 10)
-        presence.listens()
+        Self.post(&presence, Self.at(1000, idle: 10))
         let checked = presence.check(Self.at(1008, idle: 8))
         #expect(checked == .away(seconds: 18))
     }
 
-    @Test func thePersonAfterTheLastPostKeepsThePointerStill() {
+    @Test func eachPostStartsTheTapThenReadsTheSystemThenPosts() {
         var presence = Presence()
-        presence.posts(at: 1000, idle: 3600)
-        presence.listens()
-        let checked = presence.check(Self.at(1008, idle: 3))
-        #expect(checked == .away(seconds: 3))
+        var order: [String] = []
+        let tap = {
+            order.append("tap")
+            return true
+        }
+        let sense = {
+            order.append("sense")
+            return Self.at(1000, idle: 3600)
+        }
+        presence.posts(mayListen: true, startTap: tap, sense: sense) { order.append("post") }
+        presence.posts(mayListen: true, startTap: tap, sense: sense) { order.append("post") }
+        #expect(order == ["tap", "sense", "post", "sense", "post"])
+        #expect(presence.personLast == -2600)
+    }
+
+    @Test func postsMadeWithoutTheTapStopThePointerForTheRest() {
+        var presence = Presence()
+        Self.post(&presence, Self.at(1000, idle: 3600), tap: false)
+        let checked = presence.check(mayListen: true, startTap: { true }) {
+            Self.at(1400, idle: 400)
+        }
+        #expect(presence.listening)
+        #expect(checked == .cannotListen)
+    }
+
+    @Test func secureKeyboardEntryAtAPostStopsThePointer() {
+        var presence = Presence()
+        Self.post(&presence, Self.at(1000, idle: 3600, secureInput: true))
+        let checked = presence.check(Self.at(1400, idle: 400))
+        #expect(checked == .secureInput)
     }
 
     @Test func secureKeyboardEntryStopsThePointerForTheRest() {
@@ -363,8 +410,7 @@ import Testing
         #expect(hidden == .secureInput)
         let after = presence.refusal(Self.at(1002, idle: 303))
         #expect(after == .secureInput)
-        var first = Presence()
-        first.listens()
+        var first = Self.listening(Self.at(1000, idle: 3600, secureInput: true))
         let checked = first.check(Self.at(1000, idle: 3600, secureInput: true))
         #expect(checked == .secureInput)
         #expect(first.checked == nil)
@@ -387,8 +433,7 @@ import Testing
     }
 
     @Test func withoutTheListenPermissionNothingMoves() {
-        var presence = Presence()
-        presence.listens()
+        var presence = Self.listening(Self.at(1000, idle: 3600))
         let checked = presence.check(Self.at(1000, idle: 3600, mayListen: false))
         #expect(checked == .cannotListen)
         let refusal = presence.refusal(Self.at(1001, idle: 3601))
@@ -399,7 +444,7 @@ import Testing
         var presence = Presence()
         #expect(!presence.startsTap(mayListen: false))
         #expect(presence.startsTap(mayListen: true))
-        presence.listens()
+        _ = presence.listens(mayListen: true, startTap: { true }) { Self.at(1000, idle: 3600) }
         #expect(!presence.startsTap(mayListen: true))
         presence.stopsListening()
         #expect(!presence.startsTap(mayListen: true))

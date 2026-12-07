@@ -37,18 +37,37 @@ nonisolated struct Presence: Equatable {
     private(set) var stranger: Stranger?
     private var posted: TimeInterval?
     private(set) var personLast: TimeInterval?
+    private(set) var unwatched = false
 
     func startsTap(mayListen: Bool) -> Bool { mayListen && !listening && !personBack }
 
-    mutating func listens() {
+    // ADR 0013 D351
+    mutating func listens(mayListen: Bool, startTap: () -> Bool, sense: () -> Senses) -> Senses {
+        guard startsTap(mayListen: mayListen), startTap() else { return sense() }
         listening = true
+        let senses = sense()
+        if !unwatched { personLast = senses.now - senses.idle }
+        return senses
+    }
+
+    mutating func posts(
+        mayListen: Bool, startTap: () -> Bool, sense: () -> Senses, _ post: () -> Void
+    ) {
+        let senses = listens(mayListen: mayListen, startTap: startTap, sense: sense)
+        if !listening { unwatched = true }
+        if senses.secureInput { blind = true }
+        posted = max(posted ?? senses.now, senses.now)
+        post()
+    }
+
+    mutating func check(mayListen: Bool, startTap: () -> Bool, sense: () -> Senses) -> Refusal? {
+        check(listens(mayListen: mayListen, startTap: startTap, sense: sense))
     }
 
     mutating func check(_ senses: Senses) -> Refusal? {
-        guard senses.mayListen, listening else { return .cannotListen }
+        guard senses.mayListen, listening, let personLast else { return .cannotListen }
         if checked == nil, !personBack, !blind, !senses.secureInput {
-            notes(input: senses.now - senses.idle)
-            let quiet = senses.now - (personLast ?? senses.now - senses.idle)
+            let quiet = senses.now - personLast
             guard quiet >= Self.needed else { return .away(seconds: Int(quiet)) }
             checked = senses.now
         }
@@ -65,19 +84,12 @@ nonisolated struct Presence: Equatable {
         return personBack ? .personBack(stranger) : nil
     }
 
-    // ADR 0013 D351
-    mutating func posts(at now: TimeInterval, idle: TimeInterval) {
-        notes(input: now - idle)
-        posted = now
-    }
-
-    private mutating func notes(input: TimeInterval) {
-        guard input > (posted ?? -.infinity) + Self.postLands else { return }
-        personLast = max(personLast ?? input, input)
-    }
-
-    mutating func saw(userData: Int64, type: UInt32, pid: Int64) {
+    mutating func saw(userData: Int64, type: UInt32, pid: Int64, at now: TimeInterval) {
         guard userData != Self.marker else { return }
+        guard checked != nil else {
+            personLast = max(personLast ?? now, now)
+            return
+        }
         if !personBack { stranger = Stranger(type: type, pid: pid) }
         personBack = true
     }
@@ -97,11 +109,11 @@ nonisolated enum Pointer {
 
     static func check() -> Presence.Refusal? {
         let mayListen = CGPreflightListenEventAccess()
-        if presence.withLock({ $0.startsTap(mayListen: mayListen) }), Listener.start() {
-            presence.withLock { $0.listens() }
+        return presence.withLock {
+            $0.check(mayListen: mayListen, startTap: Listener.start) {
+                senses(mayListen: mayListen)
+            }
         }
-        let senses = senses(mayListen: mayListen)
-        return presence.withLock { $0.check(senses) }
     }
 
     static func refusal() -> Presence.Refusal? {
@@ -139,35 +151,34 @@ nonisolated enum Pointer {
     }
 
     static func saw(userData: Int64, type: UInt32, pid: Int64) {
-        presence.withLock { $0.saw(userData: userData, type: type, pid: pid) }
+        let now = ProcessInfo.processInfo.systemUptime
+        presence.withLock { $0.saw(userData: userData, type: type, pid: pid, at: now) }
     }
 
     static func stopsListening() {
         presence.withLock { $0.stopsListening() }
     }
 
-    static func posts() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let idle = idle()
-        presence.withLock { $0.posts(at: now, idle: idle) }
-    }
-
-    private static func idle() -> TimeInterval {
-        CGEventSource.secondsSinceLastEventType(
-            .hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+    static func posts(_ post: () -> Void) {
+        let mayListen = CGPreflightListenEventAccess()
+        presence.withLock {
+            $0.posts(
+                mayListen: mayListen, startTap: Listener.start,
+                sense: { senses(mayListen: mayListen) }, post)
+        }
     }
 
     private static func senses(mayListen: Bool) -> Presence.Senses {
         Presence.Senses(
             now: ProcessInfo.processInfo.systemUptime,
-            idle: idle(),
+            idle: CGEventSource.secondsSinceLastEventType(
+                .hidSystemState, eventType: CGEventType(rawValue: ~0)!),
             mayListen: mayListen, secureInput: IsSecureEventInputEnabled())
     }
 
     private static func send(_ types: [CGEventType], at point: CGPoint) -> Presence.Refusal? {
         sequence(types, make: { event($0, at: point) }, refusal: refusal) { event in
-            posts()
-            event.post(tap: .cghidEventTap)
+            posts { event.post(tap: .cghidEventTap) }
         }
     }
 
@@ -219,8 +230,7 @@ extension Keyboard {
             event.flags = flags
             // ADR 0013 D342
             event.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
-            Pointer.posts()
-            event.postToPid(pid)
+            Pointer.posts { event.postToPid(pid) }
         }
     }
 }
