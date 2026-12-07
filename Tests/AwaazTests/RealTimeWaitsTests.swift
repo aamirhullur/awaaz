@@ -25,7 +25,8 @@ import Testing
             1, "lets the wall clock tick so a restarted ring has a later start; nothing waits on it"
         ),
         "AwaazParakeetTests/FakeServer.swift": (
-            1, "drips a reply in pieces on the loader's thread, as a slow network does"
+            1,
+            "a paced reply waits on the loader's thread for the client to take each piece, up to the real-work limit, which only a failing test reaches"
         ),
         "AwaazWritingTests/DictionaryMatcherTests.swift": (
             4, "times the matcher for a person's export and prints it; nothing waits on it"

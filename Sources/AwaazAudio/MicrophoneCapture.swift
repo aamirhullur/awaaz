@@ -147,11 +147,20 @@ public final class MicrophoneCapture: AudioCapturing {
     func start(
         device: AudioDevice?, from pressed: UInt64, preRoll: Bool = true
     ) async throws -> AsyncStream<CapturedBuffer> {
+        let asked = ContinuousClock.now
         // ADR 0012 D65
-        try await Blocking.run(on: devices) { [self] in
-            try startNow(device: device, from: pressed, preRoll: preRoll)
+        return try await Blocking.run(on: devices) { [self] in
+            let queued = ContinuousClock.now - asked
+            if queued >= Self.queuedNotice {
+                Log.audio.notice(
+                    "capture start waited \(Int(queued / .milliseconds(1)), privacy: .public) ms behind a device open or close"
+                )
+            }
+            return try startNow(device: device, from: pressed, preRoll: preRoll)
         }
     }
+
+    static let queuedNotice: Duration = .milliseconds(5)
 
     private func startNow(
         device: AudioDevice?, from pressed: UInt64, preRoll: Bool
@@ -196,9 +205,12 @@ public final class MicrophoneCapture: AudioCapturing {
     @discardableResult
     public func stop() async -> CaptureSummary? {
         let called = hostTime()
-        let running = state.withLock { state -> (CaptureStream, ReleaseTail)? in
-            guard case .running(let take) = state.phase else { return nil }
-            return (take.stream, tail(take.device))
+        // ADR 0012 D65
+        let running = await Blocking.run(on: devices) { [self] in
+            state.withLock { state -> (CaptureStream, ReleaseTail)? in
+                guard case .running(let take) = state.phase else { return nil }
+                return (take.stream, tail(take.device))
+            }
         }
         Log.audio.info(
             "capture stop asked, \(running == nil ? "nothing running" : "waiting out the tail", privacy: .public)"

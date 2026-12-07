@@ -1,13 +1,27 @@
+import AwaazTestSupport
 import Foundation
 import Synchronization
 
 // ADR 0013 D208
 final class FakeServer: URLProtocol {
+    // ADR 0013 D209
+    final class Pace: Sendable {
+        private let taken = DispatchSemaphore(value: 0)
+
+        func took() { taken.signal() }
+
+        func waitForTake() {
+            let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
+            _ = taken.wait(timeout: DispatchTime.now() + giveUp)
+        }
+    }
+
     struct Reply: Sendable {
         var status = 200
         var headers: [String: String] = [:]
         var body = Data()
         var failure: URLError.Code?
+        var pace: Pace?
 
         static func failing(_ code: URLError.Code) -> Reply {
             Reply(failure: code)
@@ -77,13 +91,13 @@ final class FakeServer: URLProtocol {
                 ["Content-Length": "\(reply.body.count)"], uniquingKeysWith: { first, _ in first }))!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         // ADR 0013 D209
-        let piece = max(1, reply.body.count / 8)
         var offset = 0
-        while offset < reply.body.count {
-            let end = min(reply.body.count, offset + piece)
+        for index in 1...8 {
+            let end = reply.body.count * index / 8
+            guard end > offset else { continue }
             client?.urlProtocol(self, didLoad: reply.body.subdata(in: offset..<end))
             offset = end
-            if offset < reply.body.count { Thread.sleep(forTimeInterval: 0.005) }
+            reply.pace?.waitForTake()
         }
         if let failure = reply.failure {
             client?.urlProtocol(self, didFailWithError: URLError(failure))
