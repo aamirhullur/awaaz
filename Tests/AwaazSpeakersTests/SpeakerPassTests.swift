@@ -106,7 +106,7 @@ struct SpeakerPassTests {
         ))
     func withoutANeuralEngineTheScriptKeepsMostOfItsVoices() async throws {
         let score = try await scriptScore()
-        #expect(score.voices >= 3)
+        #expect((3...4).contains(score.voices))
         #expect(score.der < 0.3)
     }
 

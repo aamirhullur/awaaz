@@ -38,9 +38,9 @@ Thread Sanitizer over main once a night, and by hand. It needs a build of its ow
 
 ### D6. Visibility gate asks GitHub on Linux
 
-Where: `.github/workflows/sanitizers.yml` (sanitizers.yml gate job)
+Where: `.github/workflows/sanitizers.yml` (sanitizers.yml gate job), `.github/workflows/models.yml` (models.yml gate job)
 
-A scheduled event may carry no repository in its payload, so the visibility is asked for, on Linux, where a minute costs a tenth of a macOS one. While the repo is private this is the one automatic run: about a Linux minute a night, inside the included minutes.
+A scheduled event may carry no repository in its payload, so the visibility is asked for, on Linux, where a minute costs a tenth of a macOS one. While the repo is private these gates are the only automatic runs: the sanitizers gate every night, and the models gate every Monday and Thursday and on each push or PR that touches the speaker build (ADR 0016 D20). Each is about a Linux minute, inside the included minutes.
 
 ### D7. Approachable concurrency features listed one by one
 
