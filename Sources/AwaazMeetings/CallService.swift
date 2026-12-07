@@ -60,8 +60,15 @@ public enum CallService: String, Sendable, CaseIterable {
             })
     }
 
+    // ADR 0017 D27
     static func placed(in location: String) -> Set<CallService> {
-        let place = location.lowercased()
-        return Set(allCases.filter { place.contains($0.placeName) })
+        let places = location.lowercased().split(separator: ";").map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        return Set(
+            allCases.filter { service in
+                let names = ["", " meeting", " call"].map { service.placeName + $0 }
+                return places.contains { names.contains($0) }
+            })
     }
 }

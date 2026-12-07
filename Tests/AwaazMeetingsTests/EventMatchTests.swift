@@ -150,6 +150,9 @@ import Testing
                 "\(block.title)")
             #expect(Self.match([block], in: Self.zoomApp) == nil, "\(block.title)")
         }
+        let cafe = Self.event("Block", from: -2, to: 58, location: "Zoomtown Cafe", attendees: [])
+        #expect(Self.match([cafe, oneOnOne], in: Self.zoomApp) == "Tamsin / Mira 1:1")
+        #expect(Self.match([cafe], in: Self.zoomApp) == nil)
         let hours = Self.event(
             "Office hours", from: -2, to: 58, location: Self.zoomLink, attendees: [])
         #expect(Self.match([hours], in: Self.zoomApp) == "Office hours")
@@ -313,6 +316,13 @@ import Testing
             ("Room 4B", "we can zoom out on the roadmap", []),
             (nil, "https://notzoom.us/j/1", []),
             ("Zoom", "or dial in", [.zoom]),
+            ("Zoom Meeting", nil, [.zoom]),
+            ("Microsoft Teams Meeting; Room 4B", nil, [.teams]),
+            ("Zoomtown Cafe", nil, []),
+            ("Zoom Room 3, 2nd floor", nil, []),
+            ("Huddle room (has Zoom)", nil, []),
+            ("https://zoom.example.test/j/123", nil, []),
+            ("https://example.test/zoomprep", nil, []),
         ] as [(String?, String?, [CallService])])
     func anEventNamesItsServiceByItsLinkOrLocation(
         location: String?, notes: String?, services: [CallService]
