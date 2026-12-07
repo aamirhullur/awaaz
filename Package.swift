@@ -42,7 +42,7 @@ let package = Package(
         // ADR 0010 D1
         .executableTarget(name: "AwaazRelaunch", swiftSettings: library),
         .target(name: "AwaazCore", swiftSettings: library),
-        .target(name: "AwaazAudio", swiftSettings: library),
+        .target(name: "AwaazAudio", dependencies: ["AwaazCore"], swiftSettings: library),
         .target(
             name: "AwaazSpeech", dependencies: ["AwaazAudio"], exclude: ["README.md"],
             swiftSettings: library),
@@ -67,7 +67,7 @@ let package = Package(
             path: "script/dictionary-replay", swiftSettings: library),
         .target(
             name: "AwaazParakeet",
-            dependencies: ["AwaazSpeech"],
+            dependencies: ["AwaazCore", "AwaazSpeech"],
             swiftSettings: library
         ),
         // ADR 0016 D1
