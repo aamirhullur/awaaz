@@ -33,8 +33,7 @@ URL="https://github.com/$REPO/releases/download/$TAG/$UNIFIED.aar"
 cat > "$PIN" <<SWIFT
 import Foundation
 
-// Written by script/package-model.sh from the archive it packed; run it again rather than
-// editing this by hand.
+// ADR 0014 D22
 extension ModelArchive {
     /// Parakeet Unified as the release carries it, for a build without it in the bundle.
     public static let english = ModelArchive(
