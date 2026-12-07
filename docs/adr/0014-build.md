@@ -16,7 +16,7 @@ Free and unlimited once the repo is public. A private repo pays ten times the Li
 
 Where: `.github/workflows/ci.yml` (ci.yml runs-on)
 
-Xcode 27 on macOS 27: the package needs both to build and run.
+Xcode 27 on macOS 27: the package needs both to build and run. It stays on `xcode-27` when that pool is short: `macos-26` and `macos-latest` ship Xcode 26.6 at most and macOS 26, so there is no Xcode 27 to select, and the package does not compile against their SDK (2026-12-07: run 47943991497 on `macos-26` failed in the tests build with `cannot find type 'AVReadOnlyAudioPCMBuffer'`), while `xcode-27-xlarge` is a paid runner.
 
 ### D3. CI restores main's build and test record
 
@@ -689,3 +689,9 @@ A failed run prints each compiler error with its source and caret lines, and eve
 Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDENTITY)
 
 `AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.
+
+### D114. CI skips changes no Swift test reads
+
+Where: `.github/workflows/ci.yml` (paths-ignore)
+
+CI runs on every change except Markdown, `docs/`, `LICENSE`, `assets/`, `.greptile/` and `.gitignore`. The ignore list stays that short because `AwaazTests` reads far more than Swift: the comment rule scans `Sources`, `Tests` (the Meet emulator's JavaScript included), `script`, `.github` and `.claude`, so a change to a workflow, a script or the emulator can fail CI and must run it. Images, the review bot's settings and the ignore file are read by no test (2026-12-07: of the 38 pull requests opened since 2026-12-05, one, #43, changed only such paths; on that day 64 `xcode-27` jobs were cancelled unstarted after a median 15 minutes queued, as GitHub's hosted Mac pool ran short).
