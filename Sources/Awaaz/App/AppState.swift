@@ -169,7 +169,8 @@ final class AppState {
         }
         var meetingParts = MeetingCoordinator.Parts()
         // ADR 0017 D29
-        meetingParts.calendar = E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar()
+        meetingParts.calendar =
+            E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar.eventKit
         // ADR 0013 D327
         if MeetingFixture.enabled {
             parts.pieces = MeetingFixture.Speech()

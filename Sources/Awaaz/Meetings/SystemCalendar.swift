@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazMeetings
 import EventKit
 import Foundation
@@ -5,23 +6,32 @@ import os
 
 // ADR 0017 D29
 nonisolated struct SystemCalendar: MeetingCalendar {
+    let status: @Sendable () -> CalendarAccess
+    let ask: @Sendable () async -> Void
+    let read: @Sendable (Date, Date) -> [CalendarEvent]
+
+    static let eventKit = SystemCalendar(
+        status: { access(EKEventStore.authorizationStatus(for: .event)) },
+        ask: { await request() },
+        read: { readNow(from: $0, to: $1) })
+
     func access() async -> CalendarAccess {
-        await Self.status()
+        // ADR 0012 D65
+        await Blocking.run { status() }
     }
 
     func requestAccess() async -> CalendarAccess {
-        await Self.request()
-        return await Self.status()
+        await ask()
+        return await access()
     }
 
     func events(from start: Date, to end: Date) async -> [CalendarEvent] {
-        await Self.read(from: start, to: end)
+        // ADR 0012 D65
+        await Blocking.run { read(start, end) }
     }
 
-    // ADR 0017 D29
-    @concurrent
-    private static func status() async -> CalendarAccess {
-        switch EKEventStore.authorizationStatus(for: .event) {
+    private static func access(_ status: EKAuthorizationStatus) -> CalendarAccess {
+        switch status {
         case .fullAccess: .granted
         case .notDetermined, .writeOnly: .undecided
         case .denied, .restricted: .denied
@@ -29,17 +39,17 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         }
     }
 
-    @concurrent
     private static func request() async {
+        // ADR 0012 D65
+        let store = await Blocking.run { EKEventStore() }
         do {
-            _ = try await EKEventStore().requestFullAccessToEvents()
+            _ = try await store.requestFullAccessToEvents()
         } catch {
             Logger.app.error("calendar access not asked: \(error)")
         }
     }
 
-    @concurrent
-    private static func read(from start: Date, to end: Date) async -> [CalendarEvent] {
+    private static func readNow(from start: Date, to end: Date) -> [CalendarEvent] {
         let store = EKEventStore()
         let own = store.defaultCalendarForNewEvents?.calendarIdentifier
         let overlapping = store.predicateForEvents(withStart: start, end: end, calendars: nil)
