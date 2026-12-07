@@ -166,7 +166,8 @@ public final class MicrophoneCapture: AudioCapturing {
             if take.isReady {
                 drainBacklog(into: take.stream)
             } else if take.microphone == nil {
-                Task.detached(priority: .userInitiated) { [self] in
+                // ADR 0012 D65
+                DispatchQueue.global(qos: .userInitiated).async { [self] in
                     startHeadset(of: take)
                 }
             }
@@ -377,14 +378,15 @@ public final class MicrophoneCapture: AudioCapturing {
         }
         guard let gone else { return }
         let feeding = gone.feeding != nil
-        Task.detached(priority: .userInitiated) { [self] in
+        // ADR 0012 D65
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             gone.source.stop()
             if feeding {
                 end(
                     with: ending == .formatChanged
                         ? .configurationChanged : .deviceGone(gone.device))
             } else if ending == .formatChanged {
-                await keepReady(on: gone.device)
+                Task { await keepReady(on: gone.device) }
             } else {
                 Log.audio.error("the ready microphone went away")
             }
@@ -467,7 +469,8 @@ public final class MicrophoneCapture: AudioCapturing {
             return (take, old)
         }
         guard let (take, old) = replaced else { return }
-        Task.detached(priority: .userInitiated) { [self] in
+        // ADR 0012 D65
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             old.stop()
             do {
                 let microphone = try startMicrophone(on: take.device, into: take.stream)

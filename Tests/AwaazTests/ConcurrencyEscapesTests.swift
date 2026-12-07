@@ -49,14 +49,9 @@ import Testing
 
     // ADR 0012 D47
     static let detachedInApp: Reviewed = [
-        "Awaaz/Take/CarryOutline.swift": (1, "the ring's hit test, after OwnWindows.cover"),
         "Awaaz/Pages/Apps/AppChooserSheet.swift": (1, "reads the Applications folders"),
         "Awaaz/Pages/Settings/NeverMuteList.swift": (1, "asks Core Audio which apps play"),
-        "Awaaz/Take/TakeCoordinator.swift": (
-            6,
-            "the capture's stop, the microphone's open, and Accessibility in the app in front, "
-                + "which is never awaaz (FrontApp.now), or at a point after ownWindowCovers"
-        ),
+        "Awaaz/Take/TakeCoordinator.swift": (2, "the capture's stop and the microphone's open"),
     ]
 
     // ADR 0012 D48

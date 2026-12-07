@@ -225,7 +225,7 @@ nonisolated final class LoadingEngine: PieceHearing {
     func withCall(
         recognizer: FakeRecognizer = recognizer(), pieces: (any PieceHearing)? = nil,
         route: OutputRoute = .headphones, keyboard: KeyboardFocus? = nil,
-        voices: @escaping @Sendable () -> (any VoiceSorting)? = { nil },
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)? = { nil },
         releaseHolds: () -> Void = {},
         window: CallWindow? = nil,
         _ body: (FakeCall) async throws -> Void
