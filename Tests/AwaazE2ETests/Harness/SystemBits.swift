@@ -61,6 +61,8 @@ nonisolated enum Keyboard {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
             else { continue }
             event.flags = flags
+            // ADR 0013 D342
+            event.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
             event.postToPid(pid)
         }
     }

@@ -17,19 +17,31 @@ nonisolated enum Skip {
 
     // ADR 0013 D342
     static func unlessThePersonIsAway() throws {
-        let away = Pointer.away()
-        guard !Presence.letsPointerTestsRun(away: away) else { return }
-        guard let away else {
-            try skip(
-                group: "pointer tests did not run: the person may be at the Mac",
-                comment: "skipped: could not tell when the person last used the Mac, so the test"
-                    + " does not move the pointer")
-        }
+        if let refusal = Pointer.check() { try becausePointerRefused(refusal) }
+    }
+
+    // ADR 0013 D342
+    static func becausePointerRefused(_ refusal: Presence.Refusal) throws -> Never {
         try skip(
-            group: "pointer tests did not run: the person is at the Mac",
-            comment: "skipped: the person used the Mac \(Int(away)) s ago; tests that move the"
-                + " pointer or click wait until nobody has touched it for"
-                + " \(Int(Presence.needed / 60)) min")
+            group: "pointer tests did not run: the person may be at the Mac",
+            comment: "skipped: " + reason(refusal))
+    }
+
+    static func reason(_ refusal: Presence.Refusal) -> String {
+        switch refusal {
+        case .cannotListen:
+            "the test cannot listen for the person's input (no event tap), so it does not move"
+                + " the pointer"
+        case .neverAway:
+            "no check found the person away for \(Int(Presence.needed / 60)) min, so the test"
+                + " does not move the pointer"
+        case .away(let seconds):
+            "the person used the Mac \(seconds) s ago; tests that move the pointer or click wait"
+                + " until nobody has touched it for \(Int(Presence.needed / 60)) min"
+        case .personBack:
+            "the person touched the keyboard or mouse during the run, so the test stops moving"
+                + " the pointer"
+        }
     }
 
     static func becauseNoEffect(

@@ -5,6 +5,7 @@ import SwiftUI
 protocol CardWindow: AnyObject {
     var pointer: (Bool) -> Void { get set }
     var size: NSSize { get }
+    var hasPointer: Bool { get }
     func hang(at rest: NSRect)
     func move(to rest: NSRect)
     func lift(then done: @escaping @MainActor () -> Void)
@@ -16,6 +17,7 @@ final class DropCard {
     struct Place: Equatable {
         let rest: NSRect
         let underItem: Bool
+        var display: CGDirectDisplayID?
     }
 
     var place: (NSSize) -> Place? = { _ in nil }
@@ -23,6 +25,7 @@ final class DropCard {
     private var window: (any CardWindow)?
     private var leaving: (any CardWindow)?
     private var highlighted = false
+    private var display: CGDirectDisplayID?
     private let hold: CardHold
     private let make: @MainActor (AnyView) -> any CardWindow
 
@@ -46,6 +49,7 @@ final class DropCard {
         guard let place = place(window.size) else { return lit(false) }
         window.pointer = { [hold] in hold.isPointerOn = $0 }
         self.window = window
+        display = place.display
         hold.isPointerOn = false
         hold.start(duration)
         window.hang(at: place.rest)
@@ -53,9 +57,10 @@ final class DropCard {
     }
 
     func follow() {
-        guard let window else { return }
-        guard let place = place(window.size) else { return }
+        guard let window, let place = place(window.size) else { return }
+        guard place.display == display else { return dismiss() }
         window.move(to: place.rest)
+        hold.isPointerOn = window.hasPointer
         lit(place.underItem)
     }
 
@@ -102,6 +107,7 @@ final class DropCard {
 
 extension MeetingWindow: CardWindow {
     var size: NSSize { contentView?.fittingSize ?? .zero }
+    var hasPointer: Bool { rest.contains(NSEvent.mouseLocation) }
 
     func hang(at rest: NSRect) {
         self.rest = rest

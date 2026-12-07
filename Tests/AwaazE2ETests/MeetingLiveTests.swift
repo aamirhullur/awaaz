@@ -215,9 +215,9 @@ extension E2E {
             }
         }
 
-        static var parking: CGPoint {
-            let screen = NSScreen.screens.first?.frame ?? .zero
-            return CGPoint(x: screen.minX + 40, y: screen.maxY - 40)
+        static var leftOfTheMainScreen: CGPoint {
+            let screen = CGDisplayBounds(CGMainDisplayID())
+            return CGPoint(x: screen.minX + 40, y: screen.midY)
         }
 
         static var focusedElement: AXElement? {
@@ -275,21 +275,21 @@ extension E2E {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
                 let back = try #require(Pointer.location)
-                defer { Pointer.move(to: back) }
-                Pointer.move(to: Self.parking)
+                defer { try? Pointer.move(to: back) }
+                try Pointer.move(to: Self.leftOfTheMainScreen)
                 let card = try await Self.endWithAMark(app)
                 let front = try #require(SystemFocus.frontPID, "an app in front")
                 #expect(front != app.pid)
                 let focused = Self.focusedElement
                 let body = try #require(card.frame)
-                Pointer.click(at: CGPoint(x: body.minX + 60, y: body.midY))
+                try Pointer.click(at: CGPoint(x: body.minX + 60, y: body.midY))
                 try await Task.sleep(for: .milliseconds(500))
                 #expect(SystemFocus.frontPID == front, "a click on the card keeps the app in front")
                 #expect(
                     Self.same(Self.focusedElement, focused), "and its focused field")
                 #expect(Self.window(app, holding: "meeting.saved") != nil)
                 let open = try #require(card.first(.button("Open"))?.frame)
-                Pointer.click(at: CGPoint(x: open.midX, y: open.midY))
+                try Pointer.click(at: CGPoint(x: open.midX, y: open.midY))
                 let window = try await app.mainWindow()
                 _ = try await app.element(.id("meetings.title"), in: window)
                 _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: window)
@@ -304,8 +304,8 @@ extension E2E {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
                 let back = try #require(Pointer.location)
-                defer { Pointer.move(to: back) }
-                Pointer.move(to: Self.parking)
+                defer { try? Pointer.move(to: back) }
+                try Pointer.move(to: Self.leftOfTheMainScreen)
                 _ = try await Self.endWithAMark(app)
                 let shown = ContinuousClock.now
                 try await Wait.until("the card to leave by itself", timeout: .seconds(12)) {
@@ -318,14 +318,14 @@ extension E2E {
                 let again = try await Self.endWithAMark(app)
                 let frame = try #require(again.frame)
                 let on = CGPoint(x: frame.midX, y: frame.midY)
-                Pointer.move(to: on)
+                try Pointer.move(to: on)
                 try await Task.sleep(for: .seconds(11))
                 let still = try #require(Pointer.location)
                 try #require(
                     hypot(still.x - on.x, still.y - on.y) < 1,
                     "nobody moved the pointer off the card")
                 #expect(Self.window(app, holding: "meeting.saved") != nil, "held under the pointer")
-                Pointer.move(to: Self.parking)
+                try Pointer.move(to: Self.leftOfTheMainScreen)
                 try await Wait.until("the card to leave after the pointer", timeout: .seconds(12)) {
                     Self.window(app, holding: "meeting.saved") == nil
                 }

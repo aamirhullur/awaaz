@@ -76,6 +76,8 @@ extension Brand {
         static let fadeOutSeconds = 0.11
         static let reducedSeconds = 0.15
         static let settle = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        // ADR 0011 D385
+        static let turn = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
     }
 }
 

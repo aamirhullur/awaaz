@@ -238,61 +238,105 @@ import Testing
 
 // ADR 0013 D342
 @Suite struct PresenceTests {
-    let start = Date(timeIntervalSince1970: 1_000_000)
+    static let person: Int64 = 0
 
-    @Test func thePersonAwayForFiveMinutesLetsPointerTestsRun() {
+    static func ready() -> Presence {
         var presence = Presence()
-        let away = presence.away(lastInput: start, now: start.addingTimeInterval(301))
-        #expect(away == 301)
-        #expect(Presence.letsPointerTestsRun(away: away))
-        #expect(Presence.letsPointerTestsRun(away: 300))
+        presence.listens()
+        let checked301 = presence.check(idle: 301)
+        #expect(checked301 == nil)
+        return presence
     }
 
-    @Test func thePersonAtTheMacKeepsThemFromRunning() {
-        var presence = Presence()
-        let away = presence.away(lastInput: start, now: start.addingTimeInterval(12))
-        #expect(!Presence.letsPointerTestsRun(away: away))
-        #expect(!Presence.letsPointerTestsRun(away: 299))
+    @Test func thePersonAwayForFiveMinutesLetsThePointerMove() {
+        #expect(Self.ready().refusal() == nil)
     }
 
-    @Test func theTestsOwnMovesDoNotCountAsThePerson() {
+    @Test func thePersonAtTheMacKeepsThePointerStill() {
         var presence = Presence()
-        #expect(presence.away(lastInput: start, now: start.addingTimeInterval(400)) == 400)
-        let moved = start.addingTimeInterval(400)
-        presence.posted(at: moved)
-        #expect(
-            presence.away(
-                lastInput: moved.addingTimeInterval(0.1), now: moved.addingTimeInterval(20)) == 420)
+        presence.listens()
+        let checked299 = presence.check(idle: 299)
+        #expect(checked299 == .away(seconds: 299))
+        #expect(presence.refusal() == .neverAway)
     }
 
-    @Test func thePersonMovingAfterTheTestCountsAgain() {
+    @Test func withoutAnEventTapNothingMoves() {
         var presence = Presence()
-        _ = presence.away(lastInput: start, now: start.addingTimeInterval(400))
-        let moved = start.addingTimeInterval(400)
-        presence.posted(at: moved)
-        let touched = moved.addingTimeInterval(5)
-        #expect(presence.away(lastInput: touched, now: touched.addingTimeInterval(2)) == 2)
+        let checked3600 = presence.check(idle: 3600)
+        #expect(checked3600 == .cannotListen)
+        #expect(presence.refusal() == .cannotListen)
     }
 
-    @Test func onlyTheTestsOwnMovesBeforeAnyCheckLeaveItUnknown() {
-        var presence = Presence()
-        presence.posted(at: start)
-        let away = presence.away(lastInput: start, now: start.addingTimeInterval(400))
-        #expect(away == nil)
-        #expect(!Presence.letsPointerTestsRun(away: away))
+    @Test func anUnmarkedEventBetweenTwoPostsRefusesTheSecond() {
+        var presence = Self.ready()
+        #expect(presence.refusal() == nil)
+        presence.saw(userData: Presence.marker)
+        presence.saw(userData: Self.person)
+        #expect(presence.refusal() == .personBack)
     }
 
-    @Test func everyPointerMoveGoesThroughPointer() throws {
-        let harness = E2EEnvironment.packageRoot.appending(path: "Tests/AwaazE2ETests")
-        let files = try #require(
-            FileManager.default.enumerator(at: harness, includingPropertiesForKeys: nil))
-        let posting = files.compactMap { $0 as? URL }
-            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Presence.swift" }
-            .filter { url in
-                ((try? String(contentsOf: url, encoding: .utf8)) ?? "").contains(
-                    ".post(" + "tap:")
+    @Test func theTestsOwnMarkedEventsNeverCountAsThePerson() {
+        var presence = Self.ready()
+        for _ in 0..<50 { presence.saw(userData: Presence.marker) }
+        #expect(presence.refusal() == nil)
+        let checked0 = presence.check(idle: 0)
+        #expect(checked0 == nil)
+    }
+
+    @Test func thePersonsEventJustBeforeAPostIsNeverTakenForTheTests() {
+        var presence = Self.ready()
+        presence.saw(userData: Self.person)
+        #expect(presence.refusal() == .personBack)
+        let checked3600 = presence.check(idle: 3600)
+        #expect(checked3600 == .personBack)
+    }
+
+    @Test func aTapTheSystemTurnsOffStopsThePointer() {
+        var presence = Self.ready()
+        presence.stopsListening()
+        #expect(presence.refusal() != nil)
+    }
+
+    static let pointerCalls = [
+        "CGWarp" + "MouseCursorPosition", "CGDisplay" + "MoveCursorToPoint",
+        "mouseCursor" + "Position", "mouseEvent" + "Source", "mouse" + "Type:", "CGEvent" + "Post",
+        "post" + "ToPid\\(", "\\." + "\\s*post\\s*\\(",
+    ]
+
+    @Test func everyPointerMoveGoesThroughPointerPost() throws {
+        let root = E2EEnvironment.packageRoot
+        var stray: [String] = []
+        for folder in ["Tests/AwaazE2ETests", "script"] {
+            let files = try #require(
+                FileManager.default.enumerator(
+                    at: root.appending(path: folder), includingPropertiesForKeys: nil))
+            for case let url as URL in files
+            where ["swift", "sh", "py"].contains(url.pathExtension) {
+                var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                if url.lastPathComponent == "Presence.swift" { text = Self.outsidePost(text) }
+                if url.lastPathComponent == "SystemBits.swift" { text = Self.outsideKeyboard(text) }
+                for call in Self.pointerCalls {
+                    if text.contains(try Regex(call)) {
+                        stray.append("\(url.lastPathComponent): \(call)")
+                    }
+                }
             }
-            .map(\.lastPathComponent)
-        #expect(posting.isEmpty)
+        }
+        #expect(stray.isEmpty)
+    }
+
+    static func outsidePost(_ text: String) -> String {
+        cut(text, from: "    private static func post(", to: "\n    }\n")
+    }
+
+    static func outsideKeyboard(_ text: String) -> String {
+        cut(text, from: "    static func press(_ key: CGKeyCode", to: "\n    }\n")
+    }
+
+    static func cut(_ text: String, from start: String, to end: String) -> String {
+        guard let head = text.range(of: start),
+            let tail = text.range(of: end, range: head.upperBound..<text.endIndex)
+        else { return text }
+        return String(text[..<head.lowerBound] + text[tail.upperBound...])
     }
 }

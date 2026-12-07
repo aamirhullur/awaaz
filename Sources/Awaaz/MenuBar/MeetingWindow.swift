@@ -15,25 +15,19 @@ final class MeetingWindow: NSPanel {
     var rest = NSRect.zero {
         didSet {
             guard rest != oldValue else { return }
-            switch motion {
+            switch motion.phase {
             case .still: setFrame(rest, display: true)
             // ADR 0011 D385
-            case .dropping: settle(to: rest, over: Brand.Meeting.dropSeconds)
+            case .dropping:
+                if let move = motion.turn(at: CACurrentMediaTime()) { settle(move) }
             case .lifting: break
             }
         }
     }
 
     private let reach: Reach
-    private var motion = Motion.still
-    private var moves = 0
+    private var motion = WindowMotion()
     private var tracking: NSTrackingArea?
-
-    private enum Motion {
-        case still
-        case dropping
-        case lifting
-    }
 
     init(reach: Reach) {
         self.reach = reach
@@ -72,7 +66,7 @@ final class MeetingWindow: NSPanel {
             owner: self)
         contentView.addTrackingArea(area)
         tracking = area
-        pointer(rest.contains(NSEvent.mouseLocation))
+        pointer(hasPointer)
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -90,27 +84,24 @@ final class MeetingWindow: NSPanel {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         setFrame(reduced ? rest : rest.offsetBy(dx: 0, dy: Brand.Meeting.dropRise), display: true)
         invalidateShadow()
-        motion = reduced ? .still : .dropping
         NSAnimationContext.runAnimationGroup { context in
             context.duration = reduced ? Brand.Meeting.reducedSeconds : Brand.Meeting.fadeInSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().alphaValue = 1
         }
-        guard !reduced else { return }
-        settle(to: rest, over: Brand.Meeting.dropSeconds)
+        guard !reduced else { return motion.stand() }
+        settle(motion.drop(at: CACurrentMediaTime(), for: Brand.Meeting.dropSeconds))
     }
 
-    private func settle(to rest: NSRect, over seconds: TimeInterval) {
-        moves += 1
-        let move = moves
+    private func settle(_ move: WindowMotion.Move) {
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = seconds
-            context.timingFunction = Brand.Meeting.settle
+            context.duration = move.seconds
+            context.timingFunction = move.turns ? Brand.Meeting.turn : Brand.Meeting.settle
             animator().setFrame(rest, display: true)
         } completionHandler: { [weak self] in
             Task { @MainActor in
-                guard let self, self.moves == move else { return }
-                self.settled()
+                guard let self, self.motion.lands(move) else { return }
+                if self.frame != self.rest { self.setFrame(self.rest, display: true) }
             }
         }
     }
@@ -119,8 +110,7 @@ final class MeetingWindow: NSPanel {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         closes = {}
         pointer = { _ in }
-        motion = .lifting
-        moves += 1
+        motion.lift()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = reduced ? Brand.Meeting.reducedSeconds : Brand.Meeting.fadeOutSeconds
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -141,10 +131,5 @@ final class MeetingWindow: NSPanel {
         closes = {}
         pointer = { _ in }
         orderOut(nil)
-    }
-
-    private func settled() {
-        motion = .still
-        if frame != rest { setFrame(rest, display: true) }
     }
 }

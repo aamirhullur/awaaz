@@ -37,16 +37,19 @@ final class AwaazStatusItem: NSObject {
     private var tag: MeetingWindow?
     private var lifting: MeetingWindow?
     private let saved: SavedCards
-    private var menuTracking = false
+    private let anchor: CardAnchor
     private var tagMinute: Int?
     private var menuDuringCall = false
     private var marks = false
 
     init(appState: AppState) {
         self.appState = appState
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        menu = NSHostingMenu(rootView: MenuContent().environment(appState))
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let menu = NSHostingMenu(rootView: MenuContent().environment(appState))
+        self.item = item
+        self.menu = menu
         saved = SavedCards(meetings: appState.meetings)
+        anchor = CardAnchor(menu: menu) { [weak item] in item?.button?.window }
         super.init()
         if let button = item.button {
             label.isHidden = true
@@ -235,34 +238,10 @@ final class AwaazStatusItem: NSObject {
         }
         saved.open = { [appState] in appState.openMeeting($0) }
         saved.card.place = { [weak self] in self?.hang(size: $0) }
-        saved.card.highlight = { [weak self] on in
-            guard let self, !menuTracking else { return }
-            item.button?.highlight(on)
-        }
-        let center = NotificationCenter.default
-        center.addObserver(
-            self, selector: #selector(menuBegins), name: NSMenu.didBeginTrackingNotification,
-            object: menu)
-        center.addObserver(
-            self, selector: #selector(menuEnds), name: NSMenu.didEndTrackingNotification,
-            object: menu)
-        guard let window = item.button?.window else { return }
-        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
-            center.addObserver(self, selector: #selector(itemMoves), name: name, object: window)
-        }
-    }
-
-    @objc private func itemMoves() {
-        saved.card.follow()
-    }
-
-    @objc private func menuBegins() {
-        menuTracking = true
-        saved.menuOpens()
-    }
-
-    @objc private func menuEnds() {
-        menuTracking = false
+        saved.card.highlight = { [anchor] in anchor.light($0) }
+        anchor.highlight = { [weak self] in self?.item.button?.highlight($0) }
+        anchor.menuOpens = { [saved] in saved.menuOpens() }
+        anchor.itemMoves = { [saved] in saved.card.follow() }
     }
 
     // ADR 0011 D379
@@ -309,7 +288,9 @@ final class AwaazStatusItem: NSObject {
             rest: NSRect(
                 x: x.rounded(), y: (top - Brand.Meeting.hangGap - size.height).rounded(),
                 width: size.width, height: size.height),
-            underItem: anchor != nil)
+            underItem: anchor != nil,
+            display: screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+                as? CGDirectDisplayID)
     }
 
     private var buttonFrame: NSRect? {

@@ -146,6 +146,7 @@ import Testing
 final class FakeCardWindow: CardWindow {
     var pointer: (Bool) -> Void = { _ in }
     let size = NSSize(width: 336, height: 55)
+    var hasPointer = false
     private(set) var rest: NSRect?
     private(set) var lifts = 0
     private(set) var vanished = 0
@@ -171,6 +172,7 @@ final class CardRig {
     var underItem = true
     var placed = true
     var x: CGFloat = 600
+    var display: CGDirectDisplayID? = 1
     private(set) lazy var card: DropCard = {
         let card = DropCard(clock: clock) { [unowned self] _ in
             let window = FakeCardWindow()
@@ -182,7 +184,7 @@ final class CardRig {
             guard placed else { return nil }
             return DropCard.Place(
                 rest: NSRect(x: x, y: 800, width: size.width, height: size.height),
-                underItem: underItem)
+                underItem: underItem, display: display)
         }
         card.highlight = { [unowned self] in highlights.append($0) }
         return card
@@ -207,6 +209,31 @@ final class CardRig {
         #expect(rig.highlights == [true, false])
         #expect(await eventually { rig.clock.sleeping == 1 })
         #expect(rig.card.isShown)
+    }
+
+    @Test func aCardThatMovesUnderAStillPointerWaitsForIt() async {
+        let rig = CardRig()
+        defer { rig.clock.stop() }
+        rig.show()
+        #expect(await eventually { rig.clock.sleeping == 1 })
+        rig.windows[0].hasPointer = true
+        rig.x = 637
+        rig.card.follow()
+        await rig.clock.advance(by: .seconds(9))
+        #expect(rig.windows[0].lifts == 0)
+        #expect(rig.card.isShown)
+    }
+
+    @Test func anItemThatMovesToAnotherScreenLiftsTheCard() {
+        let rig = CardRig()
+        defer { rig.clock.stop() }
+        rig.show()
+        rig.display = 2
+        rig.card.follow()
+        #expect(rig.windows[0].lifts == 1)
+        #expect(rig.windows[0].rest == NSRect(x: 600, y: 800, width: 336, height: 55))
+        #expect(!rig.card.isShown)
+        #expect(rig.highlights == [true, false])
     }
 
     @Test func nothingFollowsWhenNoCardIsUp() {
@@ -439,5 +466,129 @@ final class CardRig {
         hold.isPointerOn = false
         await clock.advance(by: .seconds(20))
         #expect(ended == 0)
+    }
+}
+
+// ADR 0011 D386
+@MainActor @Suite struct CardAnchorTests {
+    let center = NotificationCenter()
+    let menu = NSMenu()
+    let window = NSWindow()
+
+    final class Log {
+        var opens = 0
+        var moves = 0
+        var lit: [Bool] = []
+    }
+
+    func anchor(_ log: Log, window: @escaping () -> NSWindow?) -> CardAnchor {
+        let anchor = CardAnchor(menu: menu, center: center, window: window)
+        anchor.menuOpens = { log.opens += 1 }
+        anchor.itemMoves = { log.moves += 1 }
+        anchor.highlight = { log.lit.append($0) }
+        return anchor
+    }
+
+    @Test func theMenuOpeningLiftsTheCardAndOwnsTheHighlightWhileItTracks() {
+        let log = Log()
+        let anchor = anchor(log) { [window] in window }
+        anchor.light(true)
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(log.opens == 1)
+        anchor.light(false)
+        #expect(log.lit == [true])
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        anchor.light(false)
+        #expect(log.lit == [true, false])
+        center.post(name: NSMenu.didBeginTrackingNotification, object: NSMenu())
+        #expect(log.opens == 1)
+    }
+
+    @Test func theCardFollowsOnlyTheItemsWindow() {
+        let log = Log()
+        let anchor = anchor(log) { [window] in window }
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        center.post(name: NSWindow.didMoveNotification, object: NSWindow())
+        #expect(log.moves == 2)
+        withExtendedLifetime(anchor) {}
+    }
+
+    @Test func aWindowTheItemGetsLaterIsFollowedToo() {
+        let log = Log()
+        var current: NSWindow? = window
+        let anchor = anchor(log) { current }
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        #expect(log.moves == 1)
+        let later = NSWindow()
+        current = later
+        center.post(name: NSWindow.didResizeNotification, object: later)
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        #expect(log.moves == 2)
+        current = nil
+        center.post(name: NSWindow.didResizeNotification, object: later)
+        #expect(log.moves == 2)
+        withExtendedLifetime(anchor) {}
+    }
+}
+
+// ADR 0011 D385
+@MainActor @Suite struct MeetingWindowReachTests {
+    @Test func aCardTakesClicksButNeverTheKeys() {
+        let card = MeetingWindow(reach: .clicks)
+        #expect(!card.canBecomeKey)
+        #expect(!card.ignoresMouseEvents)
+        #expect(MeetingWindow(reach: .keys).canBecomeKey)
+        #expect(MeetingWindow(reach: .none).ignoresMouseEvents)
+    }
+}
+
+// ADR 0011 D385
+@Suite struct WindowMotionTests {
+    @Test func aTurnWhileDroppingLandsAtTheNewRestInTheTimeLeft() throws {
+        var motion = WindowMotion()
+        let drop = motion.drop(at: 10, for: 0.24)
+        let turned = motion.turn(at: 10.1)
+        let turn = try #require(turned)
+        #expect(abs(turn.seconds - 0.14) < 0.000_001)
+        #expect(turn.turns && !drop.turns)
+        let dropLands = motion.lands(drop)
+        #expect(!dropLands)
+        #expect(motion.phase != .still)
+        let turnLands = motion.lands(turn)
+        #expect(turnLands)
+        #expect(motion.phase == .still)
+    }
+
+    @Test func aBurstOfTurnsNeverStretchesTheDrop() {
+        var motion = WindowMotion()
+        _ = motion.drop(at: 10, for: 0.24)
+        var seconds: [TimeInterval] = []
+        for now in [10.1, 10.2, 10.3] {
+            if let turn = motion.turn(at: now) { seconds.append(turn.seconds) }
+        }
+        #expect(seconds.count == 3)
+        #expect(seconds.allSatisfy { $0 <= 0.14 + 0.000_001 })
+        #expect(seconds.last == 0)
+    }
+
+    @Test func aLiftDuringADropIsNeverSnappedBackByTheDrop() {
+        var motion = WindowMotion()
+        let drop = motion.drop(at: 10, for: 0.24)
+        motion.lift()
+        let lands = motion.lands(drop)
+        #expect(!lands)
+        #expect(motion.phase == .lifting)
+        let turn = motion.turn(at: 10.1)
+        #expect(turn == nil)
+    }
+
+    @Test func nothingTurnsWhileStill() {
+        var motion = WindowMotion()
+        let still = motion.turn(at: 1)
+        #expect(still == nil)
+        motion.stand()
+        let stood = motion.turn(at: 1)
+        #expect(stood == nil)
     }
 }
