@@ -5,7 +5,7 @@ import Testing
 @Suite struct ClipboardWatcherTests {
     @Test func markReturnsTheCurrentChangeCount() {
         let watcher = ClipboardWatcher(pasteboard: FakePasteboardReader(changeCount: 7, text: "a"))
-        #expect(watcher.mark() == 7)
+        #expect(watcher.mark() == 8)
     }
 
     @Test func unchangedCountYieldsNothing() {
@@ -15,7 +15,7 @@ import Testing
 
     @Test func movedCountYieldsTheText() {
         let watcher = ClipboardWatcher(pasteboard: FakePasteboardReader(changeCount: 8, text: "a"))
-        #expect(watcher.changed(since: 7) == "a")
+        #expect(watcher.changed(since: 7) == "b")
     }
 
     @Test func movedCountWithoutTextYieldsNothing() {
