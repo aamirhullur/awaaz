@@ -29,7 +29,10 @@ public enum EventMatch {
             let hiding = running.filter {
                 event.start > start && ($0.youAccepted || !event.youAccepted)
             }
-            if hiding.contains(where: { rank.distance < start.timeIntervalSince($0.start) }) {
+            if hiding.contains(where: {
+                rank.distance < start.timeIntervalSince($0.start)
+                    || event.start.timeIntervalSince($0.start) <= sameStart
+            }) {
                 return nil
             }
             if hiding.isEmpty { ranked.append((key, event, rank)) }

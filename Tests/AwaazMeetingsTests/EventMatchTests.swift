@@ -134,12 +134,14 @@ import Testing
 
     @Test(arguments: [(1.5, nil), (2.0, nil), (2.5, "Nearer")] as [(Double, String?)])
     func startsWithinTwoMinutesOfEachOtherAreEquallyNear(apart: Double, named: String?) {
-        let events = [
-            Self.event("Nearer", from: 1, to: 31, notes: Self.meetLink),
-            Self.event("Farther", from: 1 + apart, to: 31, notes: Self.meetLink),
-        ]
-        #expect(Self.match(events) == named)
-        #expect(Self.match(events.reversed()) == named)
+        for first in [1, 0, -0.5] {
+            let events = [
+                Self.event("Nearer", from: first, to: 31, notes: Self.meetLink),
+                Self.event("Farther", from: first + apart, to: 31, notes: Self.meetLink),
+            ]
+            #expect(Self.match(events) == named, "the first starts at \(first)")
+            #expect(Self.match(events.reversed()) == named, "the first starts at \(first)")
+        }
     }
 
     @Test func aBlockOfFourHoursOrMoreIsNeverTheCall() {
