@@ -1,3 +1,4 @@
+import AwaazAudio
 import AwaazSpeech
 import Foundation
 
@@ -17,7 +18,7 @@ public struct TrackTake: Sendable {
     // ADR 0002 D188
     static let jitter = sample(at: RollingPass.jitter)
     static let commitGap = 2 * jitter
-    static let reach = sample(at: 0.6)
+    static let reach = sample(at: PhraseRule.pause)
     // ADR 0003 D196
     static let longestFill = sample(at: 0.1)
     // ADR 0002 D187
@@ -168,11 +169,9 @@ public struct TrackTake: Sendable {
     }
 
     // ADR 0002 D185
-    /// Ends the track: the open phrase ends at the last sample added, and an ended phrase whose end is past it is heard with the audio there is.
+    /// Ends the track: the open phrase ends at the last sample added, or at its start when none was, and an ended phrase whose end is past it is heard with the audio there is.
     public mutating func finish() {
-        if let end = runs.last?.end {
-            close(at: end)
-        }
+        close(at: runs.last?.end ?? 0)
         broken = true
     }
 
@@ -210,8 +209,9 @@ public struct TrackTake: Sendable {
         if let end = phrase.end {
             let last = min(end, first + Self.endWindow)
             guard last <= run.end || isClosed(run) else { return nil }
+            let isLast = last >= end || (isClosed(run) && last >= run.end)
             return window(
-                phrase, kind: last >= end ? .last : .part, in: run, from: first, to: last,
+                phrase, kind: isLast ? .last : .part, in: run, from: first, to: last,
                 held: runs.last?.end ?? last)
         }
         let newest = run.end
@@ -241,28 +241,32 @@ public struct TrackTake: Sendable {
         let windowEnd = window.first + window.samples.count
         let limit = windowEnd - Self.margin
         let ready = words.prefix { $0.end <= limit }.count
+        let middle = (notFinal(phrase) + windowEnd) / 2
         var kept: Int
         let reached: Int
         switch window.kind {
         case .rolling:
             phrases[0].triedAt = window.held
-            guard let gap = Self.gapToCommit(in: words, upTo: ready, latest: false) else {
-                return nil
-            }
+            guard
+                let gap = Self.gapToCommit(
+                    in: words, upTo: ready, endingAfter: middle, latest: false)
+            else { return nil }
             kept = gap
             reached = Self.between(words[gap - 1], words[gap])
         case .part:
             let movesOn = { (gap: Int) in
                 Self.between(words[gap - 1], words[gap]) - Self.lookback > window.first
             }
-            if let gap = Self.gapToCommit(in: words, upTo: ready, latest: true, where: movesOn) {
+            if let gap = Self.gapToCommit(
+                in: words, upTo: ready, endingAfter: middle, latest: true, where: movesOn)
+            {
                 kept = gap
             } else if ready == words.count {
                 kept = ready
+            } else if let gap = Self.spreadGap(in: words, upTo: ready, where: movesOn) {
+                kept = gap
             } else {
-                kept = Self.unsplit(
-                    words,
-                    keeping: Self.spreadGap(in: words, upTo: ready, where: movesOn) ?? ready)
+                kept = Self.unsplit(words, keeping: ready)
             }
             if kept == 0, let first = words.first, first.start < from + Self.jitter {
                 kept = 1
@@ -380,14 +384,19 @@ public struct TrackTake: Sendable {
 
     // ADR 0002 D185
     private static func gapToCommit(
-        in words: [Placed], upTo ready: Int, latest: Bool,
+        in words: [Placed], upTo ready: Int, endingAfter middle: Int, latest: Bool,
         where allowed: (Int) -> Bool = { _ in true }
     ) -> Int? {
         let gaps = gaps(in: words, upTo: ready).filter {
             words[$0].start - words[$0 - 1].end >= commitGap && allowed($0)
         }
-        let ended = gaps.last { words[$0 - 1].text.last.map { ".?!".contains($0) } ?? false }
+        let ended = gaps.last { endsSentence(words[$0 - 1].text) && words[$0 - 1].end >= middle }
         return ended ?? (latest ? gaps.last : widest(of: gaps, in: words))
+    }
+
+    // ADR 0002 D185
+    private static func endsSentence(_ text: String) -> Bool {
+        text.last { !"\"')]}".contains($0) }.map { ".?!".contains($0) } ?? false
     }
 
     private static func spreadGap(
@@ -450,9 +459,7 @@ public struct TrackTake: Sendable {
                     words: [])
                 : nil
         }
-        if let mark = lastText.last, ".!?".contains(mark), let letter = first.text.first,
-            letter.isLowercase
-        {
+        if Self.endsSentence(lastText), let letter = first.text.first, letter.isLowercase {
             made[0] = Word(
                 text: letter.uppercased() + first.text.dropFirst(), start: first.start,
                 end: first.end)

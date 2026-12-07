@@ -11,7 +11,8 @@ public struct PhraseRule: Sendable {
 
     // ADR 0003 D210
     static let bucket = 0.02
-    static let pause = 0.6
+    /// The silence that ends a phrase, in seconds.
+    public static let pause = 0.6
     static let speech = 1.0
     static let quiet = 1.2
     static let pad = 0.2

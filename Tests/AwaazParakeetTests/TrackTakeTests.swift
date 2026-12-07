@@ -792,4 +792,80 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         #expect(call.engine.runs.filter { $0.kind == .rolling }.count >= 2)
         #expect(call.words == said.words.map(\.text))
     }
+
+    // ADR 0002 D185
+    @Test func aSentenceEndEarlyInALongTurnGivesWayToAWiderGapLater() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        var said = [("Sure.", 0.6, 1.0)]
+        for step in 0..<20 {
+            let start = 1.3 + 0.4 * Double(step)
+            said.append(("go", start, start + 0.3))
+        }
+        said += [("then", 9.8, 10.1), ("we", 10.2, 10.5)]
+        let made = take.heard(heard(said, in: rolling), in: rolling)
+        #expect(made?.words.count == 21, "the line runs to the wide gap, not the early period")
+        #expect(made.map { abs($0.end - 9.5) < 0.01 } == true)
+    }
+
+    // ADR 0002 D185
+    @Test(arguments: ["today.\"", "today.)", "today?]", "today!'"])
+    func aSentenceEndBeforeAClosingQuoteOrBracketEndsTheLine(mark: String) throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        let made = take.heard(
+            heard(
+                [
+                    ("We", 6.0, 6.3), ("ship", 6.4, 6.7), (mark, 6.8, 7.2), ("Then", 7.5, 7.8),
+                    ("we", 7.9, 8.1), ("wait", 8.7, 9.0), ("for", 9.1, 9.3), ("it", 10.6, 10.8),
+                ], in: rolling), in: rolling)
+        #expect(made?.words.map(\.text) == ["We", "ship", mark])
+    }
+
+    // ADR 0002 D156
+    @Test func aPhraseAfterAQuotedSentenceEndStartsWithACapital() throws {
+        var take = TrackTake()
+        take.add(silence(6), at: 0)
+        take.open(at: 0.5)
+        take.end(at: 2)
+        take.open(at: 3)
+        take.end(at: 5)
+        let first = try #require(take.next)
+        _ = take.heard(heard([("ship", 0.7, 1.0), ("today.\"", 1.1, 1.6)], in: first), in: first)
+        let second = try #require(take.next)
+        let made = take.heard(
+            heard([("then", 3.2, 3.5), ("wait", 3.6, 4.0)], in: second), in: second)
+        #expect(made?.words.first?.text == "Then")
+    }
+
+    // ADR 0002 D185
+    @Test func aTrackThatEndsBeforeAnyAudioClosesItsOpenPhrase() throws {
+        var take = TrackTake()
+        take.open(at: 1)
+        take.finish()
+        let window = try #require(take.next)
+        #expect(window.kind == .last && window.samples.isEmpty)
+        #expect(take.heard(HeardPiece(words: []), in: window) == nil)
+        #expect(take.isEmpty)
+    }
+
+    // ADR 0002 D185
+    @Test func aLongPhraseEndedPastAudioThatStoppedTurnsFinalWithTheAudioItHas() {
+        var take = TrackTake()
+        take.open(at: 0)
+        take.add(silence(20), at: 0)
+        take.end(at: 60)
+        take.finish()
+        var kinds: [TrackTake.Window.Kind] = []
+        while let window = take.next, kinds.count < 10 {
+            kinds.append(window.kind)
+            _ = take.heard(HeardPiece(words: []), in: window)
+        }
+        #expect(kinds == [.part, .last])
+        #expect(take.isEmpty)
+    }
 }

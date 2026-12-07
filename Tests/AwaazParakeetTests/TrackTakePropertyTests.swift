@@ -54,7 +54,8 @@ private struct Script {
     static let pad = 3_200
     static let padding = 4_800
     static let frame = 1_280
-    static let vocabulary = ["go", "now", "the", "yes", "so", "and"]
+    static let vocabulary = ["go", "now", "the", "yes", "so", "and", "done.", "why?", "wow!"]
+    static let shift = (TrackTake.jitter - 1) / 2
 
     var said: [Spoken] = []
     var phrases: [Phrase] = []
@@ -72,7 +73,7 @@ private struct Script {
             .map(\.index)
     }
 
-    init(seed: UInt64, placing: TrackTakePropertyTests.Placing, shift: Int = frame / 2) {
+    init(seed: UInt64, placing: TrackTakePropertyTests.Placing, shift: Int = Self.shift) {
         self.seed = seed
         self.shift = shift
         var rng = Seeded(state: seed)
@@ -119,7 +120,8 @@ private struct Script {
                 let end = voiced + Int.random(in: 1_600...6_400, using: &rng) + Self.pad
                 spans.append(Span(start: said[first].start - Self.pad, end: end))
                 let start = Int.random(
-                    in: max(end - Self.pad, voiced + Self.pad)...(end - 1), using: &rng)
+                    in: max(end - Self.pad, voiced + TrackTake.jitter + 2 * shift + 1)...(end - 1),
+                    using: &rng)
                 said.append(
                     Spoken(
                         index: said.count, text: Self.vocabulary.randomElement(using: &rng)!,
@@ -127,7 +129,8 @@ private struct Script {
                         placed: start, placedEnd: 0, soft: true))
                 said[said.count - 1].placedEnd = said[said.count - 1].end
                 softAfter.insert(spans.count - 1)
-                at = Int.random(in: (end + 6_400)...(start + 12_160), using: &rng)
+                at = Int.random(
+                    in: (end + 6_400)...(start + Self.pad + TrackTake.reach - shift), using: &rng)
             } else {
                 spans.append(Span(start: said[first].start - Self.pad, end: voiced + Self.pad))
                 at =
