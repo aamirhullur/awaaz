@@ -34,7 +34,7 @@ import Testing
         let app: AppState
         let server: RemoteServer<AppHearing>
         let defaults: UserDefaults
-        let suite = "awaaz-meeting-read-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "awaaz-meeting-read-\(UUID().uuidString)"
 
         init(may: Set<Access> = [.readTakes]) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
