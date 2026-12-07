@@ -247,13 +247,17 @@ final class MeetingsModel {
         sections = Self.sections(of: rows, calendar: calendar, today: AppClock.now)
     }
 
+    // ADR 0011 D361
     private func readOpen(from store: TakeStore) throws {
         guard let openID else { return }
         guard let transcript = try store.meeting(id: openID) else {
             close()
             return
         }
-        let conversation = MeetingConversation(transcript)
+        let shown = self.conversation.flatMap {
+            $0.transcript.meeting.id == openID ? $0.starts : nil
+        }
+        let conversation = MeetingConversation(transcript, keeping: shown ?? [])
         if conversation != self.conversation {
             self.conversation = conversation
             found = conversation.found(query)

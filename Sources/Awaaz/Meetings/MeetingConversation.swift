@@ -26,6 +26,13 @@ nonisolated struct MeetingConversation: Equatable {
 
         var id: Int64 { lines.first?.id ?? 0 }
         var text: String { lines.map(\.text).joined(separator: " ") }
+
+        // ADR 0011 D361
+        func continues(with line: MeetingLineRecord, from voice: Voice) -> Bool {
+            guard voice == self.voice, let last = lines.last else { return false }
+            return last.end - start < MeetingConversation.paragraphLength
+                || !MeetingConversation.endsASentence(last.text)
+        }
     }
 
     struct Person: Identifiable, Equatable {
@@ -41,7 +48,7 @@ nonisolated struct MeetingConversation: Equatable {
     let turns: [Turn]
 
     // ADR 0011 D361
-    init(_ transcript: MeetingTranscript) {
+    init(_ transcript: MeetingTranscript, keeping starts: Set<Int64> = []) {
         self.transcript = transcript
         let speakers = Dictionary(
             transcript.speakers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -66,7 +73,9 @@ nonisolated struct MeetingConversation: Equatable {
         var turns: [Turn] = []
         for line in transcript.lines {
             let voice = voice(of: line)
-            if let last = turns.last, last.voice == voice {
+            if let last = turns.last, !starts.contains(line.id),
+                last.continues(with: line, from: voice)
+            {
                 turns[turns.count - 1] = Turn(
                     voice: voice, speaker: last.speaker, lines: last.lines + [line])
             } else {
@@ -84,6 +93,9 @@ nonisolated struct MeetingConversation: Equatable {
             + (unsorted ? [Person(voice: .them, name: Self.them)] : [])
     }
 
+    // ADR 0011 D361
+    var starts: Set<Int64> { Set(turns.map(\.id)) }
+
     var lineCounts: [Voice: Int] {
         turns.reduce(into: [:]) { counts, turn in counts[turn.voice, default: 0] += turn.lines.count
         }
@@ -95,6 +107,26 @@ nonisolated struct MeetingConversation: Equatable {
 
     static let you = "You"
     static let them = "Them"
+    // ADR 0011 D361
+    static let paragraphLength: TimeInterval = 40
+
+    // ADR 0011 D361
+    static let closers = "\"')]}\u{2019}\u{201D}\u{00AB}\u{00BB}\u{2039}\u{203A}"
+    static let stops = ".?!\u{2026}\u{0964}\u{0965}\u{3002}\u{FF01}\u{FF1F}"
+    static let abbreviations: Set<String> = [
+        "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "jr.", "sr.", "vs.", "e.g.", "i.e.",
+    ]
+
+    // ADR 0011 D361
+    static func endsASentence(_ text: String) -> Bool {
+        var rest = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        while let last = rest.last, closers.contains(last) {
+            rest = rest.dropLast()
+        }
+        guard let last = rest.last, stops.contains(last) else { return false }
+        let word = rest.split(separator: " ").last.map { $0.lowercased() } ?? ""
+        return !abbreviations.contains(word)
+    }
 
     static func name(_ speaker: MeetingSpeakerRecord) -> String {
         speaker.name ?? "Speaker \(speaker.label)"
