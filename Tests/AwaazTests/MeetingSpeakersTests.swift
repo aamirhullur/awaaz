@@ -404,10 +404,11 @@ import Testing
         }
     }
 
-    @Test func speakerBacklogCostsNoTranscriptLines() async throws {
-        let voices = FakeVoices()
+    // ADR 0016 D21
+    @Test func aBacklogOfHeardPiecesIsStillSorted() async throws {
+        let count = 12
+        let voices = FakeVoices(speakers: Array(repeating: 0, count: count))
         try await withSorting(voices) { call in
-            let count = SpeakerWorker.pendingPieces + 2
             for _ in 0..<count {
                 call.them.say(2, loudness: 0.3)
                 call.them.pause(2)
@@ -419,15 +420,17 @@ import Testing
             try #require(await eventually { voices.adding == 1 })
             call.play(through: Double(count * 4))
             try #require(await eventually { call.lines.count == count })
-            await call.meetings.stop()
-            #expect(call.transcript?.meeting.state == .ready)
-            #expect(call.lines.count == count)
-            #expect(call.transcript?.speakers.isEmpty == true)
-            try #require(await eventually { voices.cancellations == 1 })
             voices.releaseAdds()
-            #expect(await eventually { voices.adding == 0 })
-            #expect(voices.added.isEmpty)
-            #expect(voices.finishes == 0)
+            await call.meetings.stop()
+            let transcript = try #require(call.transcript)
+            #expect(transcript.meeting.state == .ready)
+            #expect(transcript.lines.count == count)
+            #expect(
+                voices.added.map(\.start) == transcript.lines.map(\.start),
+                "every heard piece fed once, in order")
+            #expect(voices.cancellations == 0)
+            #expect(transcript.speakers.map(\.label) == [1])
+            #expect(transcript.lines.allSatisfy { $0.speakerID != nil })
         }
     }
 
