@@ -81,24 +81,92 @@ import Testing
 
     static let bounded = SourceScan.root.appending(path: "script/bounded.py").path(
         percentEncoded: false)
+    static let scripts = SourceScan.root.appending(path: "script").path(percentEncoded: false)
 
-    // ADR 0014 D112
+    static func driven(_ driver: String) async throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-bounded-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ran = try await python([
+            "-c", driver, scripts, folder.path(percentEncoded: false),
+        ])
+        return ran.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // ADR 0014 D113
     @Test(.timeLimit(.minutes(1)))
     func aCommandPastItsBoundIsStoppedWithEverythingItStarted() async throws {
-        let pidFile = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-bounded-\(UUID().uuidString).pid")
-        defer { try? FileManager.default.removeItem(at: pidFile) }
-        let path = pidFile.path(percentEncoded: false)
-        let ran = try await Self.python([
-            Self.bounded, "1", "/bin/sh", "-c", "/bin/sleep 50 & echo $! > '\(path)'; wait",
-        ])
-        #expect(ran.status == 124, "\(ran.output)")
-        #expect(ran.output.contains("ran past 1 s and was stopped"))
-        let child = try #require(
-            Int32(
-                try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(
-                    in: .whitespacesAndNewlines)))
-        #expect(kill(child, 0) == -1, "the command's own child outlived the bound")
+        let said = try await Self.driven(
+            """
+            import os, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            pid = os.path.join(sys.argv[2], "pid")
+            ran = bounded.run(["/bin/sh", "-c", f"/bin/sleep 50 & echo $! > {pid}; wait"], 1)
+            print(ran.returncode, "alive" if bounded.alive(int(open(pid).read())) else "gone")
+            """)
+        #expect(said.hasSuffix("124 gone"), "\(said)")
+        #expect(said.contains("ran past 1 s and was stopped"), "\(said)")
+    }
+
+    // ADR 0014 D113
+    @Test(.timeLimit(.minutes(1)))
+    func aDescendantInANewSessionHoldingTheOutputIsStoppedAndCannotHoldTheRun() async throws {
+        let said = try await Self.driven(
+            """
+            import os, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            pid = os.path.join(sys.argv[2], "pid")
+            child = "import os, sys, time; os.setsid(); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(50)"
+            started = time.monotonic()
+            ran = bounded.run(["/bin/sh", "-c", f'{sys.executable} -c "$0" "$1" & wait', child, pid], 1,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            took = time.monotonic() - started
+            print(ran.returncode, "quick" if took < 15 else f"took {took:.0f} s",
+                  "alive" if bounded.alive(int(open(pid).read())) else "gone")
+            """)
+        #expect(said.hasSuffix("124 quick gone"), "\(said)")
+    }
+
+    // ADR 0014 D113
+    @Test(.timeLimit(.minutes(1)))
+    func anOrphanHoldingTheOutputCannotHoldTheRun() async throws {
+        let said = try await Self.driven(
+            """
+            import os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            pid = os.path.join(sys.argv[2], "pid")
+            child = "import os, sys, time; os.setsid(); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(50)"
+            started = time.monotonic()
+            ran = bounded.run(["/bin/sh", "-c", f'{sys.executable} -c "$0" "$1" &', child, pid], 1,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            took = time.monotonic() - started
+            os.kill(int(open(pid).read()), signal.SIGKILL)
+            print("quick" if took < 15 else f"took {took:.0f} s")
+            """)
+        #expect(said.hasSuffix("quick"), "\(said)")
+    }
+
+    // ADR 0014 D113
+    @Test(.timeLimit(.minutes(1)))
+    func aStoppedRunLetsTheLockGoOnlyOnceItsCommandHasEnded() async throws {
+        let said = try await Self.driven(
+            """
+            import fcntl, os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            lock, pid = os.path.join(sys.argv[2], "lock"), os.path.join(sys.argv[2], "pid")
+            child = "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(50)"
+            runner = subprocess.Popen([sys.executable, "-I", os.path.join(sys.argv[1], "bounded.py"),
+                                       "--lock", lock, "60", sys.executable, "-c", child, pid])
+            while not (os.path.exists(pid) and open(pid).read()):
+                time.sleep(0.05)
+            runner.send_signal(signal.SIGTERM)
+            holder = open(lock, "a")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            print("alive" if bounded.alive(int(open(pid).read())) else "gone")
+            runner.wait()
+            """)
+        #expect(said.hasSuffix("gone"), "\(said)")
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -113,31 +181,64 @@ import Testing
             [
                 "-c",
                 "import sys; sys.path.insert(0, sys.argv[1]); import bounded; print(bounded.limit())",
-                SourceScan.root.appending(path: "script").path(percentEncoded: false),
+                Self.scripts,
             ], environment: set.map { ["AWAAZ_HEAVY_TIMEOUT": $0] } ?? [:])
         #expect(ran.output.trimmingCharacters(in: .whitespacesAndNewlines) == seconds)
     }
 
+    static func unbounded(_ name: String, _ text: String) -> [String] {
+        let language = name.hasSuffix(".py") ? "python" : "shell"
+        let code = CommentLexer.uncommented(text, language: language)
+        var problems: [String] = []
+        if code.contains("awaaz-heavy.lock") {
+            if !code.contains("bounded.py\" --lock") && !code.contains("bounded.py --lock") {
+                problems.append(
+                    "script/\(name) takes /private/tmp/awaaz-heavy.lock without script/bounded.py --lock, so a hang there holds every other worktree's build (ADR 0014 D113)"
+                )
+            }
+            if code.contains("lockf") {
+                problems.append(
+                    "script/\(name) takes the heavy lock with lockf, which lets it go on a TERM while the build runs on (ADR 0014 D113)"
+                )
+            }
+        }
+        return problems
+    }
+
+    @Test func aCommentNamingTheBoundDoesNotBoundAScript() {
+        let commented = """
+            LOCK=/private/tmp/awaaz-heavy.lock
+            # script/bounded.py --lock is what this should use
+            exec /usr/bin/lockf -k "$LOCK" swift build
+            """
+        #expect(Self.unbounded("check.sh", commented).count == 2)
+        let bounded = """
+            LOCK=/private/tmp/awaaz-heavy.lock
+            exec python3 -I "$ROOT_DIR/script/bounded.py" --lock "$LOCK" heavy swift build
+            """
+        #expect(Self.unbounded("check.sh", bounded).isEmpty)
+    }
+
     @Test func everyScriptThatTakesTheHeavyLockBoundsItsWork() throws {
-        let scripts = SourceScan.root.appending(path: "script")
-        let names = try FileManager.default.contentsOfDirectory(
-            atPath: scripts.path(percentEncoded: false))
+        let folder = SourceScan.root.appending(path: "script")
+        let names = try FileManager.default.contentsOfDirectory(atPath: Self.scripts)
         var takers: [String] = []
         for name in names.sorted() {
             guard
-                let text = try? String(contentsOf: scripts.appending(path: name), encoding: .utf8),
+                let text = try? String(contentsOf: folder.appending(path: name), encoding: .utf8),
                 text.contains("awaaz-heavy.lock")
             else { continue }
             takers.append(name)
-            #expect(
-                text.contains("bounded.py"),
-                "script/\(name) takes /private/tmp/awaaz-heavy.lock without script/bounded.py, so a hang there holds every other worktree's build (ADR 0014 D112)"
-            )
+            for problem in Self.unbounded(name, text) {
+                Issue.record(Comment(rawValue: problem))
+            }
         }
         #expect(!takers.isEmpty, "no script takes the heavy lock; this check reads nothing")
-        let verify = try String(contentsOf: scripts.appending(path: "verify.py"), encoding: .utf8)
+        let verify = CommentLexer.uncommented(
+            try String(contentsOf: folder.appending(path: "verify.py"), encoding: .utf8),
+            language: "python")
         #expect(
             verify.contains(#"build = bounded.run(["swift", "build", "--build-tests""#),
-            "script/verify.py builds its tests without a bound (ADR 0014 D112)")
+            "script/verify.py builds its tests without a bound (ADR 0014 D113)")
     }
 }

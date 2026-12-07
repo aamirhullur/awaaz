@@ -42,7 +42,7 @@ import Testing
         for file in SourceScan.testFiles(under: "AwaazE2ETests") {
             for test in Self.untagged(in: try SourceScan.testText(of: file)) {
                 Issue.record(
-                    "\(file): \(test) posts keys with keysToProcess but lacks .tags(.keysToProcess), so a dropped key fails it instead of skipping (ADR 0013 D158)"
+                    "\(file): \(test) posts keys with keysToProcess but lacks .tags(.keysToProcess), so a dropped key fails it instead of skipping (ADR 0013 D158). A test that posts keys through a helper of its own is out of this scan's reach."
                 )
             }
         }

@@ -39,12 +39,7 @@ if [ "$FREE_GB" -lt 6 ]; then
 fi
 
 LOCK=/private/tmp/awaaz-heavy.lock
-if ! /usr/bin/lockf -k -t 0 "$LOCK" /usr/bin/true 2> /dev/null; then
-  echo "==> waiting for $LOCK, another build holds it" >&2
-fi
-
 cd "$ROOT_DIR"
-# ADR 0014 D112
-exec nice -n 10 /usr/bin/lockf -k "$LOCK" \
-  python3 -I "$ROOT_DIR/script/bounded.py" heavy \
+# ADR 0014 D113
+exec nice -n 10 python3 -I "$ROOT_DIR/script/bounded.py" --lock "$LOCK" heavy \
   swift build --scratch-path "$SCRATCH" "${FLAGS[@]+"${FLAGS[@]}"}"

@@ -23,16 +23,15 @@ enum ExportPanel {
         if let folder = E2EMode.exportFolder {
             return folder
         }
+        // ADR 0013 D35
+        guard !E2EMode.staysInBackground else { return nil }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Export"
         panel.message = message
-        // ADR 0013 D35
-        if !E2EMode.staysInBackground {
-            NSApplication.shared.activate()
-        }
+        NSApplication.shared.activate()
         guard panel.runModal() == .OK else { return nil }
         return panel.url
     }

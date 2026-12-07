@@ -318,7 +318,7 @@ def verify(check, args, root_tree, targets, toolchain):
     if args.dry_run:
         return True
     started = time.monotonic()
-    # ADR 0014 D112
+    # ADR 0014 D113
     build = bounded.run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
                          *config["flags"]], bounded.limit(), cwd=ROOT, text=True,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
