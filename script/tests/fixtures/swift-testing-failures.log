@@ -1,0 +1,55 @@
+\u25c7 Test run started.
+\u21b3 Testing Library Version: 2084
+\u21b3 Target Platform: arm64e-apple-macos14.0
+\u25c7 Suite WindowMotionTests started.
+\u25c7 Suite AudioPumpTests started.
+\u25c7 Test case passing 1 argument level \u2192 .standard to theChangesPutBothSidesBackTogether(level:) started.
+\u25c7 Test case passing 1 argument level \u2192 .full to theChangesPutBothSidesBackTogether(level:) started.
+\u2718 Test everyADREntryHasAPointer() recorded an issue at CommentRuleTests.swift:17:9: Expectation failed: orphans.isEmpty
+\u21b3 1 ADR entries have no pointer beside the code they govern (AGENTS.md, Documentation, says which comments the code may hold):
+  docs/adr/0003-audio.md:1245 ADR entry 0003/D207 that no pointer names
+\u21b3 orphans.isEmpty \u2192 false
+\u21b3   orphans \u2192 ["docs/adr/0003-audio.md:1245 ADR entry 0003/D207 that no pointer names"]
+\u21b3   isEmpty \u2192 false
+\u2718 Test everySleepInALoopIsReviewed() recorded an issue at IdleFreeTests.swift:189:13: Expectation failed: reviewed[file]?.count == count
+\u21b3 Awaaz/Meetings/CallWatcher.swift has 1 sleeps inside a loop; make it event driven, or review it in IdleFreeTests
+\u21b3 reviewed[file]?.count == count \u2192 false
+\u21b3   reviewed[file]?.count \u2192 nil
+\u21b3   count \u2192 1
+\u25c7 Test case passing 2 arguments arguments \u2192 [], expected \u2192 nil to "the launch arguments parse into a request" started.
+\u25c7 Test case passing 2 arguments arguments \u2192 ["Awaaz"], expected \u2192 nil to "the launch arguments parse into a request" started.
+\u25c7 Test case passing 2 arguments arguments \u2192 ["Awaaz", "--onboarding"], expected \u2192 .full to "the launch arguments parse into a request" started.
+\u25c7 Test case passing 2 arguments arguments \u2192 ["Awaaz", "--onboarding-step", "1"], expected \u2192 .step(Awaaz.OnboardingStep.welcome) to "the launch arguments parse into a request" started.
+\u25c7 Test case passing 2 arguments symbol \u2192 "partial apply for closure #1 in TakeCoordinator.land(in:)", readable \u2192 "TakeCoordinator.land(in:)" to aSymbolReadsWithoutItsWrapping(symbol:readable:) started.
+\u25c7 Test case passing 2 arguments symbol \u2192 "HangWatchdog.run()", readable \u2192 "HangWatchdog.run()" to aSymbolReadsWithoutItsWrapping(symbol:readable:) started.
+\u2718 Test noWriteAwaitsInTheMiddle() recorded an issue at AwaitInWriteTests.swift:28:9: Expectation failed: found.isEmpty
+\u21b3 await into a local first: CallWatcher.swift:85
+\u21b3 found.isEmpty \u2192 false
+\u21b3   found \u2192 ["CallWatcher.swift:85"]
+\u21b3   isEmpty \u2192 false
+\u25c7 Test case passing 1 argument usage \u2192 .showEmojiAndSymbols to "the Globe key status is pending until it is Do Nothing" started.
+\u25c7 Test case passing 1 argument usage \u2192 .changeInputSource to "the Globe key status is pending until it is Do Nothing" started.
+\u25c7 Test case passing 1 argument usage \u2192 .startDictation to "the Globe key status is pending until it is Do Nothing" started.
+\u25c7 Test case passing 1 argument scene \u2192 .krispBesideASlackCall to onlyAnAppThatCanHoldACallIsOffered(_:) started.
+\u25c7 Test case passing 1 argument scene \u2192 .recorderWhoseIdHasOtherCapitals to onlyAnAppThatCanHoldACallIsOffered(_:) started.
+\u2718 Test everyBlockingCallIsReviewed() recorded an issue at BlockingCallsTests.swift:38:13: Expectation failed: Self.reviewed[file]?.count == count
+\u21b3 Awaaz/Meetings/CallWatcher.swift has 1 blocking calls; review them and update BlockingCallsTests
+\u21b3 Self.reviewed[file]?.count == count \u2192 false
+\u21b3   Self.reviewed[file]?.count \u2192 nil
+\u21b3   count \u2192 1
+\u2718 Test everyBlockingCallIsReviewed() recorded an issue at BlockingCallsTests.swift:38:13: Expectation failed: Self.reviewed[file]?.count == count
+\u21b3 AwaazMeetings/CallWatch.swift has 1 blocking calls; review them and update BlockingCallsTests
+\u21b3 Self.reviewed[file]?.count == count \u2192 false
+\u21b3   Self.reviewed[file]?.count \u2192 nil
+\u21b3   count \u2192 1
+\u25c7 Test case passing 1 argument rawShortcutHeld \u2192 false to aSecureFocusNeverRewrites(rawShortcutHeld:) started.
+\u25c7 Test case passing 1 argument rawShortcutHeld \u2192 true to aSecureFocusNeverRewrites(rawShortcutHeld:) started.
+\u25c7 Test case passing 1 argument selection \u2192 nil to noSelectionDictates(selection:) started.
+\u25c7 Test case passing 1 argument selection \u2192 "" to noSelectionDictates(selection:) started.
+\u2718 Test everyADREntryHasAPointer() failed after 18.335 seconds with 1 issue.
+\u2714 Test everyRepeatingTimerIsReviewed() passed after 18.403 seconds.
+\u2718 Test everySleepInALoopIsReviewed() failed after 18.406 seconds with 1 issue.
+\u2718 Test noWriteAwaitsInTheMiddle() failed after 18.406 seconds with 1 issue.
+\u2718 Test everyBlockingCallIsReviewed() failed after 19.635 seconds with 2 issues.
+\u2718 Suite CommentRuleTests failed after 19.713 seconds with 1 issue.
+\u2718 Test run with 801 tests in 105 suites failed after 41.239 seconds with 5 issues.
