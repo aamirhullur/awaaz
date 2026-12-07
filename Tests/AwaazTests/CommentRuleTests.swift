@@ -174,11 +174,18 @@ import Testing
     }
 
     @Test func aPinnedActionKeepsItsVersion() {
-        let yaml = "steps:\n  - uses: actions/checkout@0123abcd # v4.4.0\n  - run: make # note\n"
+        let yaml =
+            "steps:\n  - uses: actions/checkout@0123abcd # v4.4.0\n  - run: make # note\n"
+            + "  - run: make # v1\n"
         #expect(
             CommentRule.violations(
                 CommentRule.found(in: yaml, path: ".github/workflows/a.yml", language: .yaml)
             )
-            .map(\.line) == [3])
+            .map(\.line) == [3, 4])
+        #expect(
+            CommentRule.violations(
+                CommentRule.found(in: yaml, path: ".github/dependabot.yml", language: .yaml)
+            )
+            .map(\.line) == [2, 3, 4])
     }
 }
