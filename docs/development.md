@@ -1,6 +1,6 @@
 # Development
 
-Awaaz Dev runs beside Awaaz. Coordinate any restart with the person using this Mac because `script/run.sh` quits the running Dev app.
+Awaaz Dev runs beside Awaaz. Coordinate any restart with the person using this Mac because `script/run.sh` quits the running Dev app and opens `dist/Awaaz Dev.app`.
 
 Use `script/check.sh` for compile checks and `script/build.sh` to prepare Awaaz Dev for live verification. See [testing](testing.md) for evidence and [the release guide](releasing.md) for the installed app.
 
