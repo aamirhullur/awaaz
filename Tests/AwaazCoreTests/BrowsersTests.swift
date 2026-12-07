@@ -38,14 +38,31 @@ import Testing
     // ADR 0005 D13
     @Test func aChromiumBrowserOffTheListIsABrowserAndSoAreItsHelpers() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let emdia = try app("Emdia", framework: "Chromium Framework", loader: true)
-        #expect(!Browsers.contains("com.emdia.browser"))
-        #expect(Browsers.contains("com.emdia.browser", at: emdia))
-        let helper = emdia.appending(
+        let ember = try app("Ember", framework: "Chromium Framework", loader: true)
+        #expect(!Browsers.contains("com.example.ember"))
+        #expect(Browsers.contains("com.example.ember", at: ember))
+        let helper = ember.appending(
             path:
                 "Contents/Frameworks/Chromium Framework.framework/Versions/140.0.1/Helpers/Chromium Helper (Renderer).app"
         )
-        #expect(Browsers.contains("com.emdia.browser.helper.renderer", at: helper))
+        #expect(Browsers.contains("com.example.ember.helper.renderer", at: helper))
+    }
+
+    // ADR 0005 D13
+    @Test func aBundleIsProbedOnceUntilItChanges() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ember = try app("Ember", framework: "Chromium Framework", loader: true)
+        #expect(Browsers.contains("com.example.ember", at: ember))
+        let loader = ember.appending(
+            path:
+                "Contents/Frameworks/Chromium Framework.framework/Versions/140.0.1/Helpers/app_mode_loader"
+        )
+        try FileManager.default.removeItem(at: loader)
+        #expect(Browsers.contains("com.example.ember", at: ember), "read from the cache")
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: 60)],
+            ofItemAtPath: ember.path(percentEncoded: false))
+        #expect(!Browsers.contains("com.example.ember", at: ember), "probed again once it changed")
     }
 
     // ADR 0005 D13

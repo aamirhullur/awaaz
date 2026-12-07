@@ -557,6 +557,25 @@ import Testing
         }
     }
 
+    // ADR 0005 D13
+    @Test func inAChromiumBrowserOffTheListABoxIsLearnedForTheSite() async throws {
+        let bundles = try AppBundles()
+        defer { bundles.remove() }
+        let ember = try bundles.installChromium("Ember", id: "com.example.ember")
+        let front = FrontApp(pid: 42, bundleID: "com.example.ember", name: "Ember", url: ember)
+        try await withRig(front: front) { rig in
+            rig.focus.now = FakeFocus.field
+            rig.landing.focused = Self.composer
+            rig.landing.page = "app.slack.com"
+            await take(rig)
+            #expect(
+                await eventually {
+                    rig.coordinator.boxes.memory.boxes["com.example.ember#app.slack.com"] != nil
+                })
+            #expect(rig.coordinator.boxes.memory.boxes["com.example.ember"] == nil)
+        }
+    }
+
     @Test func aBoxLearnedOnOneSiteIsNotUsedOnAnother() async throws {
         var settings = AwaazCore.Settings(locale: Locale(identifier: "en_US"), saveAudio: false)
         settings.carriesToClick = false
@@ -618,10 +637,26 @@ import Testing
     @Test(arguments: [
         "company.thebrowser.dia", "org.chromium.Chromium", "com.google.Chrome", "com.apple.Safari",
     ])
-    func everyBrowserRemembersBoxesPerSiteAndKeepsEveryTabPlaying(bundleID: String) {
-        #expect(Browsers.contains(bundleID))
+    func everyListedBrowserKeepsEveryTabPlaying(bundleID: String) {
         #expect(Browsers.contains(bundleID + ".helper"))
-        #expect(NeverMuteList.note(for: bundleID, installed: true) != nil)
+        #expect(NeverMuteList.note(for: bundleID, installed: true, isBrowser: false) != nil)
+    }
+
+    // ADR 0003 D3
+    @Test func aChromiumBrowserOffTheListGetsTheNeverMuteNote() async throws {
+        let bundles = try AppBundles()
+        defer { bundles.remove() }
+        let ember = try bundles.installChromium("Ember", id: "com.example.ember")
+        try bundles.install("Chatterbox", id: "com.example.chatterbox")
+        let urls = ["com.example.ember": ember]
+        let found = await NeverMuteList.browsers(
+            among: ["com.example.ember", "com.example.chatterbox"]) { urls[$0] }
+        #expect(found == ["com.example.ember"])
+        #expect(
+            NeverMuteList.note(for: "com.example.ember", installed: true, isBrowser: true) != nil)
+        #expect(
+            NeverMuteList.note(for: "com.example.chatterbox", installed: true, isBrowser: false)
+                == nil)
     }
 
     @Test func aTerminalNeverLearnsEvenUnderAKey() {

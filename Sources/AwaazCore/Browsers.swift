@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // ADR 0005 D13
 /// The web browsers Awaaz knows: a listed one by bundle identifier, matched by prefix so its helpers, web apps, betas and nightlies count, or any Chromium browser by its bundle.
@@ -16,12 +17,24 @@ public enum Browsers {
         bundleIDs.contains { bundleID.hasPrefix($0) }
     }
 
-    /// Whether the app `bundleID`, running from `app` when known, is a browser: listed, or a Chromium browser read from the outermost app bundle around `app`. Reads the disk; keep it off the main actor.
+    /// Whether the app `bundleID`, at `app` when known, is a browser: listed, or a Chromium browser read once from the outermost app bundle around `app`. Reads the disk; keep it off the main actor.
     public static func contains(_ bundleID: String, at app: URL?) -> Bool {
         if contains(bundleID) { return true }
         guard let app else { return false }
-        return isChromium(outermostApp(around: app))
+        let bundle = outermostApp(around: app)
+        let path = bundle.path(percentEncoded: false)
+        // ADR 0005 D13
+        let changed =
+            (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+        if let known = probed.withLock({ $0[path] }), known.changed == changed {
+            return known.isChromium
+        }
+        let isChromium = isChromium(bundle)
+        probed.withLock { $0[path] = (changed, isChromium) }
+        return isChromium
     }
+
+    private static let probed = Mutex<[String: (changed: Date?, isChromium: Bool)]>([:])
 
     // ADR 0005 D13
     static func isChromium(_ app: URL) -> Bool {
