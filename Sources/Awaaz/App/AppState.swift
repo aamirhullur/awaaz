@@ -373,6 +373,7 @@ final class AppState {
     }
 
     // ADR 0017 D36
+    // ADR 0003 D207
     var callApps: [CallApp] {
         meetings.recording == nil ? callWatcher.calls.map(CallApp.init) : []
     }
@@ -383,15 +384,18 @@ final class AppState {
 
     // ADR 0017 D36
     private func watchCalls() {
-        let meetings = meetings
         let callWatcher = callWatcher
         callWatcher.rules = { [weak self] in self?.settings.callRules ?? [:] }
-        callWatcher.starts = { call in
-            await meetings.start(app: call.bundleID, name: call.appName)
+        callWatcher.meetingRuns = { [weak meetings] in (meetings?.phase ?? .idle) != .idle }
+        callWatcher.canStart = { [weak meetings] in meetings?.store != nil }
+        callWatcher.starts = { [weak meetings] call in
+            await meetings?.start(app: call.bundleID, name: call.appName) ?? false
         }
-        Task {
-            for await recording in Observations({ meetings.recording?.appBundleID }) {
-                callWatcher.recording(recording)
+        let runs = Observations { [weak meetings] in (meetings?.phase ?? .idle) != .idle }
+        Task { [weak callWatcher] in
+            for await isRunning in runs {
+                guard let callWatcher else { return }
+                callWatcher.meeting(isRunning: isRunning)
             }
         }
         callWatcher.follow()
@@ -476,6 +480,7 @@ final class AppState {
                 profiles.store = opened.store
                 history.store = opened.store
                 await meetings.open(opened.store)
+                callWatcher.startsAllowed()
                 // ADR 0017 D12
                 transcripts.store = opened.store
                 pruner.store = opened.store

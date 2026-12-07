@@ -22,6 +22,10 @@ final class CallWatcher {
         var site: (pid_t) async -> String? = { pid in
             await Blocking.run { AccessibilityLandingFinder().site(in: pid) }
         }
+        var tabChanges: (pid_t) -> AsyncStream<Void> = {
+            AccessibilityLandingFinder().tabChanges(in: $0)
+        }
+        var workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
         var clock: any Clock<Duration> = ContinuousClock()
 
         static var quiet: Parts {
@@ -29,6 +33,8 @@ final class CallWatcher {
             parts.inputUse = Silent()
             parts.open = { [] }
             parts.site = { _ in nil }
+            parts.tabChanges = { _ in AsyncStream { $0.finish() } }
+            parts.workspace = NotificationCenter()
             return parts
         }
     }
@@ -39,17 +45,33 @@ final class CallWatcher {
         }
     }
 
+    private struct Tab {
+        var generation: Int
+        var service: CallApps.Service?
+        var reading = false
+        var again = false
+        var changes: Task<Void, Never>?
+    }
+
     private(set) var calls: [CallWatch.Call] = []
     private(set) var asking: CallWatch.Call?
     @ObservationIgnored var starts: ((CallWatch.Call) async -> Bool)?
     @ObservationIgnored var rules: () -> [String: CallRule] = { [:] }
+    @ObservationIgnored var meetingRuns: () -> Bool = { false }
+    @ObservationIgnored var canStart: () -> Bool = { true }
 
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var watch: CallWatch
+    @ObservationIgnored private var apps: Set<String> = []
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored private var browsers: [String: Bool] = [:]
-    @ObservationIgnored private var tabs: [String: CallApps.Service?] = [:]
+    @ObservationIgnored private var probing: Set<String> = []
+    @ObservationIgnored private var tabs: [String: Tab] = [:]
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var graces: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var held: CallWatch.Call?
+    @ObservationIgnored private var starting: CallWatch.Call?
     @ObservationIgnored private let logger = Logger.app
 
     init(ownBundleID: String = AppFlavor.prodBundleID, parts: Parts = Parts()) {
@@ -57,18 +79,52 @@ final class CallWatcher {
         self.parts = parts
     }
 
+    isolated deinit { stop() }
+
     func follow() {
         guard following == nil else { return }
         let changes = parts.inputUse.changes()
         following = Task { [weak self] in
-            for await apps in changes {
-                await self?.saw(apps)
-            }
+            for await apps in changes { self?.saw(apps) }
         }
+        observers = [
+            parts.workspace.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak self] note in
+                let app =
+                    note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let pid = app?.processIdentifier else { return }
+                MainActor.assumeIsolated { self?.activated(pid) }
+            },
+            parts.workspace.addObserver(
+                forName: NSWorkspace.didTerminateApplicationNotification, object: nil,
+                queue: .main
+            ) { [weak self] note in
+                let app =
+                    note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let id = app?.bundleIdentifier else { return }
+                MainActor.assumeIsolated { self?.quit(id) }
+            },
+        ]
     }
 
-    func recording(_ bundleID: String?) {
-        act(on: watch.recording(bundleID))
+    // ADR 0017 D36
+    func stop() {
+        following?.cancel()
+        following = nil
+        for observer in observers { parts.workspace.removeObserver(observer) }
+        observers = []
+        for grace in graces.values { grace.cancel() }
+        graces = [:]
+        for tab in tabs.values { tab.changes?.cancel() }
+        tabs = [:]
+    }
+
+    var isFollowing: Bool { following != nil }
+
+    func meeting(isRunning: Bool) {
+        guard starting == nil, held == nil else { return }
+        act(on: watch.meeting(isRunning: isRunning))
     }
 
     func answered(_ call: CallWatch.Call) {
@@ -77,30 +133,130 @@ final class CallWatcher {
     }
 
     // ADR 0017 D36
-    private func saw(_ apps: Set<String>) async {
-        let users = CallApp.users(of: apps, open: parts.open(), name: parts.name)
-        let onMicrophone = Set(users.map(\.app.bundleID))
-        tabs = tabs.filter { onMicrophone.contains($0.key) }
-        for user in users where browsers[user.app.bundleID] == nil {
-            browsers[user.app.bundleID] = await parts.isBrowser(user.app.bundleID, user.app.pid)
+    func startsAllowed() {
+        guard let call = held else { return }
+        held = nil
+        guard apps.contains(call.bundleID), watch.calls.contains(where: { $0.id == call.id }) else {
+            logger.notice("call watch: a held start's call is over")
+            act(on: watch.meeting(isRunning: meetingRuns()))
+            return
         }
-        for user in users
-        where browsers[user.app.bundleID] == true && tabs[user.app.bundleID] == nil {
-            let host = await parts.site(user.app.pid)
-            tabs[user.app.bundleID] = .some(host.flatMap(CallApps.service(atHost:)))
+        start(call)
+    }
+
+    // ADR 0017 D36
+    private func saw(_ apps: Set<String>) {
+        for gone in self.apps.subtracting(apps) {
+            guard var tab = tabs[gone] else { continue }
+            tab.changes?.cancel()
+            tab.changes = nil
+            if tab.service == nil {
+                tabs[gone] = nil
+            } else {
+                tab.generation = -1
+                tabs[gone] = tab
+            }
+        }
+        self.apps = apps
+        evaluate()
+        logger.notice(
+            "call watch: \(apps.count, privacy: .public) apps on the microphone, \(self.calls.count, privacy: .public) calls, \(self.calls.filter(\.isKnown).count, privacy: .public) known"
+        )
+    }
+
+    // ADR 0017 D36
+    func activated(_ pid: pid_t) {
+        guard let app = parts.open().first(where: { $0.pid == pid }), let tab = tabs[app.bundleID]
+        else { return }
+        read(app, generation: tab.generation)
+    }
+
+    // ADR 0017 D34
+    func quit(_ bundleID: String) {
+        tabs.removeValue(forKey: bundleID)?.changes?.cancel()
+        act(on: watch.quit(bundleID))
+        calls = watch.calls
+    }
+
+    private func evaluate() {
+        let users = CallApp.users(of: apps, open: parts.open(), name: parts.name)
+        for user in users {
+            let id = user.app.bundleID
+            switch browsers[id] {
+            case nil: probe(user.app)
+            case true? where (tabs[id]?.generation ?? -1) < 0: watchTab(of: user.app)
+            default: break
+            }
         }
         let micUsers = users.map { user in
             CallWatch.MicUser(
                 bundleID: user.app.bundleID, name: user.name,
                 isBrowser: browsers[user.app.bundleID] ?? false,
-                tab: tabs[user.app.bundleID] ?? nil)
+                tab: tabs[user.app.bundleID]?.service)
         }
-        let decisions = watch.micUsers(micUsers, rules: rules())
+        act(on: watch.micUsers(micUsers, rules: rules()))
         calls = watch.calls
-        logger.notice(
-            "call watch: \(apps.count, privacy: .public) apps on the microphone, \(self.calls.count, privacy: .public) calls, \(self.calls.filter(\.isKnown).count, privacy: .public) known"
-        )
-        act(on: decisions)
+    }
+
+    private func probe(_ app: CallApp.OpenApp) {
+        guard probing.insert(app.bundleID).inserted else { return }
+        let isBrowser = parts.isBrowser
+        Task { [weak self] in
+            let found = await isBrowser(app.bundleID, app.pid)
+            guard let self else { return }
+            probing.remove(app.bundleID)
+            browsers[app.bundleID] = found
+            guard apps.contains(app.bundleID) else { return }
+            evaluate()
+        }
+    }
+
+    // ADR 0017 D36
+    private func watchTab(of app: CallApp.OpenApp) {
+        generation += 1
+        let mine = generation
+        let changes = parts.tabChanges(app.pid)
+        var tab = Tab(generation: mine, service: tabs[app.bundleID]?.service)
+        tab.changes = Task { [weak self] in
+            for await _ in changes { self?.read(app, generation: mine) }
+        }
+        tabs[app.bundleID] = tab
+        read(app, generation: mine)
+    }
+
+    private func read(_ app: CallApp.OpenApp, generation: Int) {
+        guard var tab = tabs[app.bundleID], tab.generation == generation, tab.changes != nil else {
+            return
+        }
+        guard !tab.reading else {
+            tab.again = true
+            tabs[app.bundleID] = tab
+            return
+        }
+        tab.reading = true
+        tabs[app.bundleID] = tab
+        let site = parts.site
+        Task { [weak self] in
+            let host = await site(app.pid)
+            self?.landed(host, for: app, generation: generation)
+        }
+    }
+
+    private func landed(_ host: String?, for app: CallApp.OpenApp, generation: Int) {
+        guard var tab = tabs[app.bundleID], tab.generation == generation else { return }
+        tab.reading = false
+        let found = host.flatMap(CallApps.service(atHost:))
+        let again = tab.again && found == nil
+        tab.again = false
+        if let found {
+            tab.service = found
+            tab.changes?.cancel()
+            tab.changes = nil
+        }
+        tabs[app.bundleID] = tab
+        if again { read(app, generation: generation) }
+        guard found != nil else { return }
+        evaluate()
     }
 
     private func act(on decisions: [CallWatch.Decision]) {
@@ -109,32 +265,49 @@ final class CallWatcher {
             case .ask(let call):
                 asking = call
                 logger.notice("call watch: asks about a call")
-            case .withdraw(let call), .ended(let call):
+            case .withdraw(let call):
                 if asking == call { asking = nil }
+            case .ended(let call):
+                if asking == call { asking = nil }
+                if held == call { held = nil }
+                graces.removeValue(forKey: call.id)?.cancel()
+                if !apps.contains(call.bundleID) { tabs[call.bundleID] = nil }
             case .start(let call):
-                logger.notice("call watch: starts a call its rule records")
-                let starts = starts
-                Task { [weak self] in
-                    guard await starts?(call) != true else { return }
-                    self?.logger.error("call watch: a call its rule records did not start")
-                    self?.recording(nil)
+                guard canStart() else {
+                    logger.notice("call watch: holds a start until the store opens")
+                    held = call
+                    continue
                 }
-            case .wait(let call):
-                wait(for: call.bundleID)
+                start(call)
+            case .grace(let call):
+                startGrace(of: call)
             case .resume(let call):
-                graces.removeValue(forKey: call.bundleID)?.cancel()
+                graces.removeValue(forKey: call.id)?.cancel()
             }
         }
     }
 
+    private func start(_ call: CallWatch.Call) {
+        logger.notice("call watch: starts a call its rule records")
+        starting = call
+        let starts = starts
+        Task { [weak self] in
+            let started = await starts?(call) == true
+            guard let self else { return }
+            starting = nil
+            if !started { logger.error("call watch: a call its rule records did not start") }
+            act(on: watch.meeting(isRunning: meetingRuns()))
+        }
+    }
+
     // ADR 0017 D36
-    private func wait(for bundleID: String) {
-        graces[bundleID]?.cancel()
-        graces[bundleID] = Task { [weak self, clock = parts.clock] in
+    private func startGrace(of call: CallWatch.Call) {
+        graces[call.id]?.cancel()
+        graces[call.id] = Task { [weak self, clock = parts.clock] in
             try? await clock.sleep(for: MeetingCoordinator.endGrace)
             guard !Task.isCancelled, let self else { return }
-            graces[bundleID] = nil
-            act(on: watch.graceEnded(bundleID))
+            graces[call.id] = nil
+            act(on: watch.graceEnded(call))
         }
     }
 }
