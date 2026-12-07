@@ -188,7 +188,7 @@ final class SpeakerWorker {
 }
 
 extension Clock where Duration == Swift.Duration {
-    nonisolated func speakerDeadline(after duration: Duration) -> SpeakerWorker.Deadline {
+    nonisolated func deadline(after duration: Duration) -> SpeakerWorker.Deadline {
         let deadline = now.advanced(by: duration)
         return SpeakerWorker.Deadline(
             passed: { self.now >= deadline },
