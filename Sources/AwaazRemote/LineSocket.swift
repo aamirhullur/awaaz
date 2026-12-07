@@ -30,6 +30,7 @@ final class LineSocket: Sendable {
         var closed = false
         var held = false
         var onClose: (@Sendable () -> Void)?
+        var emptied: [CheckedContinuation<Void, Never>] = []
     }
 
     enum Kind {
@@ -188,6 +189,19 @@ final class LineSocket: Sendable {
         queue.async { [self] in shut() }
     }
 
+    func emptied() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let now = io.withLock { io in
+                    guard !io.closed, !io.outbox.isEmpty || !io.feed.isEmpty else { return true }
+                    io.emptied.append(continuation)
+                    return false
+                }
+                if now { continuation.resume() }
+            }
+        }
+    }
+
     static func send(_ bytes: ArraySlice<UInt8>, file: Int32, on fd: Int32) -> Int {
         var control = [UInt8](repeating: 0, count: headerSize + MemoryLayout<Int32>.size)
         control.withUnsafeMutableBytes { raw in
@@ -326,6 +340,8 @@ final class LineSocket: Sendable {
             }
             io.writer?.cancel()
             io.writer = nil
+            for waiting in io.emptied { waiting.resume() }
+            io.emptied = []
             return (false, false)
         }
         let drained = io.withLock { io -> (@Sendable () -> Void)? in
@@ -366,6 +382,8 @@ final class LineSocket: Sendable {
             io.held = false
             io.reader?.cancel()
             io.reader = nil
+            for waiting in io.emptied { waiting.resume() }
+            io.emptied = []
             defer { io.onClose = nil }
             return (true, io.onClose)
         }

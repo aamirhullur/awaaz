@@ -26,6 +26,20 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private struct Peer {
         let socket: LineSocket
         var running: Running?
+        var meet: AsyncStream<MeetSignal>.Continuation?
+        var left = false
+        var room = 0
+
+        // ADR 0015 D20
+        func end() {
+            if !left { meet?.yield(.left) }
+            meet?.finish()
+        }
+    }
+
+    private enum Taken {
+        case taken
+        case overflowed
     }
 
     private struct State {
@@ -62,6 +76,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private let outboxLimit: Int
     private let state = Mutex(State())
     private let handing: @Sendable () async -> Void
+    // ADR 0015 D21
+    static var meetBacklog: Int { 1024 }
 
     /// Makes a server for the socket at path that admits only the given user.
     public convenience init(path: String, hearing: Hearing, user: uid_t = geteuid()) {
@@ -118,6 +134,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         close(listening.lock)
         for peer in peers {
             peer.running?.task?.cancel()
+            peer.end()
             peer.socket.close()
         }
     }
@@ -205,7 +222,44 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         case .meetings(let meetings):
             Self.closeAll(received.files)
             read(meetings, from: id, on: socket)
+        case .meet(let signal):
+            Self.closeAll(received.files)
+            meet(signal, from: id, on: socket)
         }
+    }
+
+    // ADR 0015 D21
+    private func meet(_ signal: MeetSignal, from id: Int, on socket: LineSocket) {
+        let taken = state.withLock { state -> Taken in
+            guard var peer = state.peers[id], !peer.left else { return .taken }
+            if peer.meet == nil {
+                let (signals, sink) = AsyncStream.makeStream(
+                    of: MeetSignal.self, bufferingPolicy: .bufferingOldest(Self.meetBacklog + 1))
+                peer.meet = sink
+                peer.room = Self.meetBacklog + 1
+                Task { [self] in
+                    for await signal in signals {
+                        // ADR 0010 D104
+                        if await hearing.allows(.meetNames) {
+                            await hearing.meet(signal, call: id)
+                        } else if signal != .left {
+                            reply(.failed(.off), to: id, on: socket)
+                        }
+                    }
+                }
+            }
+            guard signal == .left || peer.room > 1,
+                case .enqueued(let room) = peer.meet?.yield(signal)
+            else { return .overflowed }
+            peer.room = room
+            peer.left = signal == .left
+            if peer.left { peer.meet?.finish() }
+            state.peers[id] = peer
+            return .taken
+        }
+        guard taken == .overflowed else { return }
+        Log.remote.error("closed a connection that sent Meet signals faster than the app took them")
+        socket.close()
     }
 
     // ADR 0015 D16
@@ -304,6 +358,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private func transcribe(
         _ request: TranscribeRequest, audio: Int32, on socket: LineSocket
     ) async -> Event {
+        // ADR 0010 D104
+        guard await hearing.allows(.transcribe) else { return .failed(.off) }
         do {
             let transcript = try await hearing.transcribe(request, audio: audio) { update in
                 if request.live { socket.write(Wire.line(.update(update)), as: .update) }
@@ -319,7 +375,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     }
 
     private func drop(_ id: Int) {
-        let task = state.withLock { $0.peers.removeValue(forKey: id)?.running?.task }
-        task?.cancel()
+        let peer = state.withLock { $0.peers.removeValue(forKey: id) }
+        peer?.running?.task?.cancel()
+        peer?.end()
     }
 }

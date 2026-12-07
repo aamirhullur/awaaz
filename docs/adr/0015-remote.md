@@ -107,3 +107,33 @@ A connection has one request slot, which a transcribe or a read claims with a to
 Where: `Sources/AwaazCommand/Answer.swift` (Answer.printable, Answer.escaped), `Sources/AwaazCommand/Session.swift` (Session.writeJSON)
 
 Meeting titles, names and lines come from a call and from what a person typed, so they can hold an escape sequence that would retitle or rewrite a terminal. `awaaz meetings list` always prints titles with control characters (Unicode Cc, including ESC, BEL and the C1 range) and the direction overrides (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C) as U+FFFD and newlines as spaces. `awaaz meetings show` does the same to its Markdown, keeping newlines and tabs, only when standard output is a terminal, so piped output stays exactly what Copy as Markdown gives. Joiners and other format characters stay, so emoji and scripts such as Devanagari print whole: the zero-width space, non-joiner and joiner and the line and paragraph separators (U+200B, U+200C, U+200D, U+2028, U+2029) cannot control a terminal, and the joiner is needed for emoji, though a zero-width space can make two names look alike. `awaaz transcribe` prints its text and live line the same way on a terminal. Every `--json` output (`meetings`, `status`, `transcribe`) goes through one writer, `Session.writeJSON`, which writes every character the terminal output replaces as a `\uXXXX` escape, always; the wire's bytes are unchanged for other clients: `JSONEncoder` escapes only U+0000 to U+001F, so DEL, the C1 range and the direction overrides went out raw, and an escape is lossless for any JSON reader and safe on a terminal, so JSON needs no terminal check.
+
+### D18. The helper serves only the Meet extension's origin, named once
+
+Where: `Sources/AwaazCommand/MeetHost.swift` (MeetHost.extensionID, MeetHost.serve, MeetHost.manifest)
+
+A browser starts a native messaging host with the calling extension's origin as its first argument, and only for an origin the host's manifest lists. The id comes from the extension's fixed public key (Extensions/meet, ADR 0018), so it is the same wherever the folder is loaded from. It is written once, in `MeetHost.extensionID`; `awaaz meet-manifest` prints the manifest from it, with the path of the helper that printed it, and the helper refuses to read anything when started for any other origin (exit 2). The browser's own check and the helper's agree because both come from the one constant.
+
+### D19. A Meet message is checked whole before it is relayed
+
+Where: `Sources/AwaazRemote/MeetSignal.swift` (MeetSignal), `Sources/AwaazCommand/NativeFrames.swift` (NativeFrames.limit)
+
+The helper reads what a web page fed to an extension, so every message is held to the shape the extension's README promises, and one that is not is dropped without an answer: a frame over 64 KB (the server's request line limit, D8) is skipped without being held, and so is anything that is not a JSON object of a known `type` with its fields of the right kind. A name is 1 to 200 characters with no space at either end and no control, format or separator characters, so no name can carry a newline into a line or reorder text (D12); a roster has at most 1000 names, the most Meet admits to one call; a code is up to 64 letters, digits, hyphens and underscores; a time is a whole number of milliseconds from 1970 to 2100. Keys the extension may add later are ignored, so a newer extension still sends names. The server checks a `meet` line by the same code, since any program the user runs can send one, and answers a line that fails it `unreadableLine`. The names are never logged, by the helper or the app.
+
+### D20. A connection that sent Meet signals ends its call when it goes
+
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.Peer.end)
+
+Each connection that sends Meet signals is one call, and the app holds what it said until the call is left. If the helper dies, the browser quits or the app stops the server before `left` arrives, the server hands the app `left` itself, so no call stays open in the app and no speaking turn stays open forever. The helper also sends `left` when its input ends without one, as the extension's README asks.
+
+### D21. Meet signals reach the app in the order sent, and a flood closes the connection
+
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.meetBacklog)
+
+A speaking mark means something only beside the marks around it, so the signals of one connection go through one stream that a single task hands to the app in order, never a task per line, which could run them out of order. The stream holds at most 1024 signals the app has not taken; a client that gets that far ahead is not the extension, which sends a few a second, and its connection is closed. One place in the stream is always kept free, so the `left` that closing hands the app (D20) still fits.
+
+### D22. The helper keeps the roster and mute and sends them again on a new connection
+
+Where: `Sources/AwaazCommand/MeetHost.swift` (MeetHost.run)
+
+The extension sends the roster on joining and then only when it changes, and the mute only when it toggles. If Awaaz was not running, or Names from Meet was off, when the call began, those first messages found no socket and were dropped, and the app would know no names until someone joined or left. So the helper keeps the last roster and mute, connects again on the next message once the socket answers, and sends them first on the new connection. Connecting happens only when a message comes, never on a timer. Speaking marks are not kept: a mark from before the app listened has no meeting to belong to.

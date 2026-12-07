@@ -1,0 +1,119 @@
+import AwaazCore
+import AwaazMeetings
+import AwaazRemote
+import AwaazTestSupport
+import Darwin
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct MeetDoorTests {
+    final class Marker {}
+
+    let folder = URL(filePath: NSTemporaryDirectory()).appending(
+        path: "md-\(UUID().uuidString.prefix(8))")
+    let suite = "awaaz-meet-door-\(UUID().uuidString)"
+
+    var socket: String { folder.appending(path: SocketPlace.fileName).path(percentEncoded: false) }
+
+    func app(_ settings: Settings = Settings()) throws -> AppState {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        return AppState(
+            offscreen: nil, settings: settings, defaults: defaults, storeDirectory: folder)
+    }
+
+    func clean() {
+        try? FileManager.default.removeItem(at: folder)
+        UserDefaults().removePersistentDomain(forName: suite)
+    }
+
+    static func frame(_ json: String) -> [UInt8] {
+        let bytes = Array(json.utf8)
+        let length = UInt32(bytes.count)
+        return (0..<4).map { UInt8(truncatingIfNeeded: length >> ($0 * 8)) } + bytes
+    }
+
+    @Test func theMeetCodeLogsNoValues() throws {
+        let meetFiles = [
+            "Awaaz/Meetings/MeetCalls.swift", "AwaazMeetings/MeetSignals.swift",
+            "AwaazRemote/MeetSignal.swift", "AwaazCommand/MeetHost.swift",
+            "AwaazCommand/NativeFrames.swift",
+        ]
+        let logging = try SourceScan.count(
+            Regex(#"Log\.|Logger\.|standardError"#), keeping: { $0.contains("\\(") })
+        #expect(logging.filter { meetFiles.contains($0.key) }.isEmpty)
+        let present = SourceScan.files()
+        #expect(meetFiles.allSatisfy(present.contains))
+    }
+
+    @Test func withBothSettingsOffNothingOpens() async throws {
+        defer { clean() }
+        let app = try app()
+        let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
+        door.isOpen = RemoteDoor.opens(for: app.settings)
+        await door.settled?.value
+        #expect(door.settled == nil)
+        #expect(!FileManager.default.fileExists(atPath: socket))
+        #expect(throws: RemoteError.notRunning) { try RemoteClient(path: socket) }
+        #expect(RemoteDoor.opens(for: Settings(namesFromMeet: true)))
+        #expect(RemoteDoor.opens(for: Settings(answersOtherApps: true)))
+        #expect(await !AppHearing(app: app).allows(.meetNames))
+        #expect(await !AppHearing(app: app).allows(.transcribe))
+    }
+
+    @Test func theHelperHandsARosterAndSpeakingToTheMeetingWithOnlyNamesFromMeetOn() async throws {
+        defer { clean() }
+        let app = try app(Settings(namesFromMeet: true))
+        let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
+        door.isOpen = RemoteDoor.opens(for: app.settings)
+        await door.settled?.value
+        let client = try RemoteClient(path: socket)
+        defer { client.close() }
+        var events = client.events.makeAsyncIterator()
+        let null = open("/dev/null", O_RDONLY)
+        defer { close(null) }
+        client.send(.transcribe(TranscribeRequest()), file: null)
+        #expect(try await events.next(isolation: #isolation) == .failed(.off))
+        #expect(await !AppHearing(app: app).allows(.readMeetings))
+
+        let helper = Process()
+        let input = Pipe()
+        helper.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
+            .appending(path: "AwaazCommand")
+        helper.arguments = [
+            "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/", "--socket", socket,
+        ]
+        helper.standardInput = input
+        try helper.run()
+        let writer = input.fileHandleForWriting
+        try writer.write(
+            contentsOf: Self.frame(
+                #"{"type":"roster","code":"abc-defg-hij","names":["Rin Kato","Ada Ode"]}"#)
+                + Self.frame(#"{"type":"muted","value":true}"#)
+                + Self.frame(#"{"type":"speaking","name":"Ada Ode","start":1796406303411}"#)
+                + Self.frame(#"{"type":"stopped","name":"Ada Ode","end":1796406304213}"#)
+                + Self.frame(#"{"type":"speaking","name":"Rin Kato","start":1796406305000}"#))
+        let calls = app.meetings.meet
+        #expect(await eventually { calls.live?.turns.count == 2 })
+        let live = try #require(calls.live)
+        #expect(live.roster == ["Ada Ode", "Rin Kato"])
+        #expect(live.code == "abc-defg-hij")
+        #expect(live.muted == true)
+        #expect(
+            live.turns.first
+                == MeetSignals.Turn(
+                    name: "Ada Ode", start: Date(timeIntervalSince1970: 1_796_406_303.411),
+                    end: Date(timeIntervalSince1970: 1_796_406_304.213)))
+        #expect(live.turns.last?.end == nil)
+        try writer.write(contentsOf: Self.frame(#"{"type":"left"}"#))
+        #expect(await eventually { calls.live == nil })
+        let ended = try #require(calls.calls.values.first)
+        #expect(ended.leftAt != nil)
+        #expect(ended.turns.allSatisfy { $0.end != nil })
+        #expect(await eventually { !helper.isRunning })
+        #expect(helper.terminationStatus == 0)
+        door.isOpen = false
+        await door.settled?.value
+    }
+}

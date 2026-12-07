@@ -175,3 +175,15 @@ The read runs off the main actor as the meeting starts, again at each minute's w
 The words, and the two matchers built from them (without and with the screen words, the first only to count what the second changed), are kept for the meeting and rebuilt only when a read lands, the given names change, Use names on screen flips (it picks between the given names alone and the names with the window), or the dictionary or its learned rules change; every other line reuses them. Measured on 2026-12-04 (median of 50 lines, debug build, 200 dictionary words, 300 window words, 5 given names): rebuilding both matchers for each line, as the first version of this change did, took 8.0 ms of the main actor per line, and rebuilding the plain matcher alone for each line, as lines did before screen words, 2.4 ms; reusing them takes 1.2 ms, and one rebuild 6.3 ms. With the gate (the same test, run again later that day while other builds ran) a reused line takes 0.9 ms against 1.3 ms for the same lines without it, since the screen matcher no longer runs twice for a line, and one rebuild 7.5 ms. The list is read into a set once, off the main actor, by the first window read, so no line pays for it.
 
 Nothing read or given is stored. A read logs how many words it found and how long it took. A line logs only how many words the screen words changed, in Awaaz Dev too: a take's change is logged in full there (ADR 0006 D9), but a line is mostly other people's speech, so its text stays out of the system log. The words and matchers go with the meeting (ADR 0006 D45).
+
+### D26. A call's Meet record ignores what cannot happen and stops growing
+
+Where: `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals)
+
+The record keeps the extension's promises even if a message breaks them: a second `speaking` for a name whose turn is open, a `stopped` with no open turn or an end before its start, and anything after `left` are ignored, and leaving ends every open turn at the time the app heard it. A call keeps at most 20,000 turns, about one every 0.36 s for two hours, so a sender gone wrong cannot grow it without bound; past that, new turns are dropped and the earlier ones kept, as the speaker naming that reads them needs the whole call.
+
+### D27. The app keeps one Meet record per call until the next call begins
+
+Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls)
+
+Each connection from the helper is one call, keyed by the server's connection id, and its record lives on the meeting coordinator, which later reads it for the meeting's names, its speaker naming and its end. A call that has left is kept until another call begins, so a meeting that ends a little after the person leaves can still read it. At most eight calls are kept, the oldest dropped first. Only that a call began or ended is logged, never a name.

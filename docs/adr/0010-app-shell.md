@@ -623,3 +623,9 @@ The menu offers to record an app that is using a microphone, so it needs to know
 Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.body defaultLaunchBehavior)
 
 With no MenuBarExtra the window scene is the app's first scene, which SwiftUI would open at every launch. Awaaz starts in the menu bar, so the scene's launch behavior is suppressed and the window opens only when asked (D57).
+
+### D104. Names from Meet opens the socket for Meet signals only
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.namesFromMeet), `Sources/Awaaz/App/RemoteDoor.swift` (RemoteDoor.opens), `Sources/Awaaz/App/AppHearing.swift` (AppHearing.allows), `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.meet, RemoteServer.transcribe)
+
+The Meet extension's helper reaches the app through the same socket as other apps, but letting a browser extension hand over names is a smaller grant than letting any program hear files with the loaded models or read meetings. So the socket opens when either Let other apps use awaaz or Names from Meet is on, and the server asks the app's one access check (ADR 0015 D14) before each kind: a transcribe and a meetings read are answered `off` unless Let other apps use awaaz is on, and a Meet signal is answered `off` unless Names from Meet is on. Before this a transcribe needed no check, since with the switch off there was no socket. Status is answered whenever the socket is open. Names from Meet is off by default and settings stored before it existed decode as off, so a Mac that never turned it on has no socket, as D99 promises. With both off the door stays shut.

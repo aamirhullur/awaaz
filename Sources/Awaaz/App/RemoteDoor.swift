@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Foundation
 import os
@@ -17,6 +18,11 @@ final class RemoteDoor {
                 await Self.set(server, open: open, in: folder)
             }
         }
+    }
+
+    // ADR 0010 D104
+    static func opens(for settings: Settings) -> Bool {
+        settings.answersOtherApps || settings.namesFromMeet
     }
 
     init(folder: URL, hearing: AppHearing) {

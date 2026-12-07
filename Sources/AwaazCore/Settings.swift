@@ -92,6 +92,9 @@ public struct Settings: Sendable, Equatable, Codable {
     // ADR 0010 D99
     /// Whether programs on this Mac can ask Awaaz to hear audio files through the awaaz command and the socket in its data folder.
     public var answersOtherApps: Bool
+    // ADR 0010 D104
+    /// Whether the awaaz helper may hand the app who is on a Google Meet call and who is speaking, from the Meet extension.
+    public var namesFromMeet: Bool
 
     /// Creates settings; every argument defaults to the shipped value.
     public init(
@@ -114,7 +117,8 @@ public struct Settings: Sendable, Equatable, Codable {
         tapsToToggle: Bool = true,
         hearsLongTakesAsYouGo: Bool = true,
         usesScreenWords: Bool = true,
-        answersOtherApps: Bool = false
+        answersOtherApps: Bool = false,
+        namesFromMeet: Bool = false
     ) {
         self.hotkey = hotkey
         self.microphonePriority = microphonePriority
@@ -136,6 +140,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.hearsLongTakesAsYouGo = hearsLongTakesAsYouGo
         self.usesScreenWords = usesScreenWords
         self.answersOtherApps = answersOtherApps
+        self.namesFromMeet = namesFromMeet
     }
 
     /// Decodes leniently: a key missing from older stored settings takes its default.
@@ -205,6 +210,9 @@ public struct Settings: Sendable, Equatable, Codable {
         answersOtherApps =
             (try? container.decodeIfPresent(Bool.self, forKey: .answersOtherApps))
             ?? defaults.answersOtherApps
+        namesFromMeet =
+            (try? container.decodeIfPresent(Bool.self, forKey: .namesFromMeet))
+            ?? defaults.namesFromMeet
     }
 
     // ADR 0007 D38

@@ -195,7 +195,7 @@ final class AppState {
         if runLaunchDemo() || runReplay() { return }
         openStore()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
-        remoteDoor?.isOpen = settings.answersOtherApps
+        remoteDoor?.isOpen = RemoteDoor.opens(for: settings)
         englishDownload.installed = { [weak self] directory in
             self?.loadDownloadedModel(from: directory)
         }
@@ -457,7 +457,7 @@ final class AppState {
         permissions.hotkey = settings.hotkey
         permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
             permissions.locale, unified: unified != nil)
-        remoteDoor?.isOpen = settings.answersOtherApps
+        remoteDoor?.isOpen = RemoteDoor.opens(for: settings)
     }
 
     // ADR 0007 D4

@@ -22,22 +22,32 @@ final class FakeHearing: RemoteHearing {
         let ending: AsyncStream<Ending>
     }
 
+    struct Signal: Sendable, Equatable {
+        let signal: MeetSignal
+        let call: Int
+    }
+
     let calls: AsyncStream<Call>
+    let signals: AsyncStream<Signal>
+    private let signalSink: AsyncStream<Signal>.Continuation
     private let sink: AsyncStream<Call>.Continuation
     let statusAsked: AsyncStream<Void>
     private let statusSink: AsyncStream<Void>.Continuation
     let report: RemoteStatus
     let readsAllowed: Bool
+    let refused: Set<Access>
     let answer: @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply
 
     init(
         report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false),
-        readsAllowed: Bool = true,
+        readsAllowed: Bool = true, refused: Set<Access> = [],
         answer: @escaping @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply = { _ in
             Reply()
         }
     ) {
         (calls, sink) = AsyncStream.makeStream(of: Call.self)
+        (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
+        self.refused = refused
         (statusAsked, statusSink) = AsyncStream.makeStream(of: Void.self)
         self.report = report
         self.readsAllowed = readsAllowed
@@ -49,7 +59,15 @@ final class FakeHearing: RemoteHearing {
         return report
     }
 
-    func allows(_ access: Access) async -> Bool { readsAllowed }
+    func allows(_ access: Access) async -> Bool {
+        !refused.contains(access) && (access != .readMeetings || readsAllowed)
+    }
+
+    func finishSignals() { signalSink.finish() }
+
+    func meet(_ signal: MeetSignal, call: Int) async {
+        signalSink.yield(Signal(signal: signal, call: call))
+    }
 
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
         try answer(request)

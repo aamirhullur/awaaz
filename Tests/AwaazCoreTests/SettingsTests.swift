@@ -29,6 +29,7 @@ import Testing
         #expect(settings.tapsToToggle)
         #expect(settings.hearsLongTakesAsYouGo)
         #expect(!settings.answersOtherApps)
+        #expect(!settings.namesFromMeet)
     }
 
     @Test("loading from an empty suite gives the defaults")
@@ -92,6 +93,9 @@ import Testing
         let loaded = Settings.load(from: defaults)
         #expect(!loaded.answersOtherApps)
         #expect(loaded.hotkey == .fnGlobe)
+        #expect(!loaded.namesFromMeet)
+        Settings(namesFromMeet: true).save(to: defaults)
+        #expect(Settings.load(from: defaults).namesFromMeet)
     }
 
     @Test("unreadable stored settings fall back to the defaults")

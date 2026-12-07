@@ -31,8 +31,18 @@ nonisolated struct AppHearing: RemoteHearing {
     // ADR 0015 D14
     @MainActor static func allows(_ access: Access, in app: AppState) -> Bool {
         switch access {
-        case .readMeetings: app.settings.answersOtherApps
+        case .readMeetings, .transcribe: app.settings.answersOtherApps
+        // ADR 0010 D104
+        case .meetNames: app.settings.namesFromMeet
         }
+    }
+
+    func meet(_ signal: MeetSignal, call: Int) async {
+        await Self.meet(signal, call: call, in: app)
+    }
+
+    @MainActor static func meet(_ signal: MeetSignal, call: Int, in app: AppState) {
+        app.meetings.meet.receive(signal, call: call)
     }
 
     @concurrent static func read(
