@@ -14,11 +14,12 @@ REBUILD=0
 RECORD=0
 KEEP=0
 ALLOW_SKIPS=0
+EXPECTED_SKIPS=""
 FILTER=""
 SIMULATE=""
 usage_error() {
   echo "error: $1" >&2
-  echo "usage: script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--allow-skips] [--simulate-full-screen <app>] [--filter <regex>]" >&2
+  echo "usage: script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--allow-skips | --expected-skips <file>] [--simulate-full-screen <app>] [--filter <regex>]" >&2
   exit 2
 }
 while [ $# -gt 0 ]; do
@@ -28,6 +29,10 @@ while [ $# -gt 0 ]; do
     --record) RECORD=1 ;;
     --keep) KEEP=1 ;;
     --allow-skips) ALLOW_SKIPS=1 ;;
+    --expected-skips)
+      [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || usage_error "--expected-skips needs a file"
+      [ -f "$2" ] || usage_error "no expected skips file at $2"
+      EXPECTED_SKIPS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift ;;
     --filter)
       [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || usage_error "--filter needs a regex"
       FILTER="$2"; shift ;;
@@ -39,14 +44,17 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if [ "$ALLOW_SKIPS" = "1" ] && [ -n "$EXPECTED_SKIPS" ]; then
+  usage_error "--allow-skips and --expected-skips do not go together"
+fi
 if [ "$AWAY" = "0" ]; then
   cat >&2 <<'WARNING'
 warning: script/e2e.sh builds and drives the real Awaaz E2E app in the background. Its windows
 appear on screen, behind your apps, without taking the focus, for several minutes, and it
 reads and restores the clipboard. Run it only while you are away from the Mac:
 
-  script/e2e.sh --i-am-away [--rebuild] [--record] [--keep] [--allow-skips]
-    [--simulate-full-screen <app>] [--filter <regex>]
+  script/e2e.sh --i-am-away [--rebuild] [--record] [--keep]
+    [--allow-skips | --expected-skips <file>] [--simulate-full-screen <app>] [--filter <regex>]
 
 The default `swift test` already covers the UI offscreen and opens no window.
 WARNING
@@ -65,8 +73,7 @@ if [ -n "$SIMULATE" ]; then
 fi
 
 if [ "$REBUILD" = "0" ] && [ -d "$APP" ] &&
-  [ -z "$(find "$ROOT_DIR/Sources" "$ROOT_DIR/Resources" "$ROOT_DIR/Package.swift" \
-    -newer "$APP/Contents/Info.plist" -print -quit)" ]; then
+  [ -z "$(e2e_build_inputs "$ROOT_DIR" | xargs -0 -I{} find {} -newer "$APP/Contents/Info.plist" -print | head -1)" ]; then
   echo "==> reusing $APP"
 else
   AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH="$SCRATCH" \
@@ -130,5 +137,6 @@ echo "    screenshots: $ARTIFACTS/screens"
 
 # ADR 0013 D335
 VERDICT=0
-python3 -I "$ROOT_DIR/script/e2e-verdict.py" "$ARTIFACTS" "$STATUS" "$ALLOW_SKIPS" || VERDICT=$?
+python3 -I "$ROOT_DIR/script/e2e-verdict.py" "$ARTIFACTS" "$STATUS" "$ALLOW_SKIPS" \
+  ${EXPECTED_SKIPS:+"$EXPECTED_SKIPS"} || VERDICT=$?
 exit "$VERDICT"
