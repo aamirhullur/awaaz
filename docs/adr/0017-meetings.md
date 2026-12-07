@@ -132,11 +132,11 @@ Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.mar
 
 Mark stores the seconds since the meeting began, read from host time at the press like the lines' own times, so a mark lines up with what was being said (ADR 0007 D112). It opens nothing: `markedMinute` holds the minute shown for 1.5 s on the injected clock, long enough to read three words and gone before the next glance, and a second mark starts the hold again. Mark does nothing while paused, starting or finishing, since nothing is being heard. A mark saved after its meeting ended shows no tag.
 
-### D22. The panel's excerpt keeps the newest eight rows in the order said
+### D22. The panel's excerpt keeps every row of the call in the order said
 
-Where: `Sources/Awaaz/Meetings/MeetingExcerpt.swift` (MeetingExcerpt), `Tests/AwaazTests/MeetingExcerptTests.swift` (MeetingExcerptTests)
+Where: `Sources/Awaaz/Meetings/MeetingExcerpt.swift` (MeetingExcerpt), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.stop), `Tests/AwaazTests/MeetingExcerptTests.swift` (MeetingExcerptTests), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (theCallsLinesAndMarksLeaveThePanelWhenItEnds)
 
-What the panel shows is kept on the coordinator as lines are stored, so opening the panel reads nothing from the store. The rows are the newest eight by the time they were said, not the time they were heard, since the two tracks are heard piece by piece out of order. Eight is more than ever fit in the panel's lines (ADR 0011 D378), so a row that leaves the excerpt has already moved out of view; with four, the oldest row faded out in place while the rows under it slid up through it (screen recording, design review, 2026-12-04). A dictation adds one divider at its press, and dictations side by side share it. A mark flags the latest line begun by its time, so a line said before the press and heard after it still gets the flag; a mark older than every row shown is dropped.
+What the panel shows is kept on the coordinator as lines are stored, so opening the panel reads nothing from the store. The rows are every row of the call, since the panel scrolls back through all of it (ADR 0011 D384), in the order they were said, not the order they were heard, since the two tracks are heard piece by piece out of order. A dictation adds one divider at its press, and dictations side by side share it. A mark flags the latest line begun by its time, so a line said before the press and heard after it still gets the flag, and it stays on that line however many lines follow; a mark before every line flags nothing. The excerpt is emptied once the call stops and its last lines are heard, so a long call's rows and marks are not kept in memory until the next recording (review, 2026-12-04).
 
 ### D23. A take that begins during a meeting tells the meeting at its press
 

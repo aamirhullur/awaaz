@@ -13,7 +13,8 @@ nonisolated enum MeetingFixture {
     static let theirLines = [
         "Offline mode ships for every plan on Monday.",
         "Pricing stays the same for every team.",
-        "Support gets the new help page first.",
+        "Support gets the new help page first, before the release notes go out on Tuesday, "
+            + "and the email leads with offline mode and says it twice so nobody misses it.",
         "The release notes go out on Tuesday.",
         "Shortcuts get one line at the end.",
         "Can you send the draft before lunch?",
