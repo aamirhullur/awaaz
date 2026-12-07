@@ -14,6 +14,8 @@ This file is for anyone changing the code, people and agents alike.
 - Off macOS 27 on Apple Silicon, as in a cloud session, nothing builds: edit only and report not verified.
 - A change to how a screen looks or moves gets a design review before the PR opens, by a reviewer who did not make the change, applying the `emil-design-eng` skill to the `script/snapshot-review.sh` sheets and, for motion, a strip from `script/motion-strip.sh` or `Offscreen.frames`; the sheets go in the PR's before and after. On 2026-11-12 Done sat on the countdown bar and two captions overlapped, and both passed every test.
 
+To check that a change compiles, run `script/check.sh`: it builds the app and its helpers in debug, under a lock every worktree shares, in about 40 s the first time in a worktree and seconds after; `--tests` adds the test targets, about seven times the work.
+
 Before committing: `xcrun swift-format format --configuration .swift-format -i` on the Swift files changed; `script/verify.py tests` (only targets whose inputs changed; once the repo is public CI runs it on each PR without the UI snapshots and Thread Sanitizer nightly, and `script/release.sh` runs both sanitizers before shipping); after a deliberate change to a screen's look, `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and a look at every image git shows changed (`=failed` keeps a change under the 0.5% tolerance out of git and out of review); a line under Unreleased in `CHANGELOG.md` for anything a user would notice. `script/release.sh` ships the installed app, only when asked.
 
 ## What defines Awaaz
