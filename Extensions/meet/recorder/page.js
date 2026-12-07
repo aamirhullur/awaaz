@@ -8,6 +8,8 @@
   let last = "";
   let firstSelf = null;
   let batches = null;
+  let lastMarkup = "";
+  let lastPhase = null;
 
   function record(entry) {
     if (port === null) {
@@ -116,6 +118,89 @@
     };
   }
 
+  // ADR 0018 D14
+  function markupWords(text) {
+    const words = (text ?? "").replace(/\s+/g, " ").trim();
+    if (words.length === 0) return null;
+    const phrase = screenWords(words);
+    return MARKUP.texts.includes(phrase) ? phrase : token(words);
+  }
+
+  function markupValue(name, value) {
+    if (MARKUP.codeAttributes.includes(name) && MARKUP.code.test(value)) return value;
+    if (name === "role" || MARKUP.plain.test(value)) return value;
+    return markupWords(value) ?? "";
+  }
+
+  function markupNode(element, depth, budget, shallow = false) {
+    budget.nodes += 1;
+    const node = { tag: element.tagName.toLowerCase() };
+    if (element.classList?.length) node.cls = [...element.classList];
+    const attrs = {};
+    for (const { name, value } of element.attributes) {
+      if (MARKUP.attribute.test(name)) attrs[name] = markupValue(name, value);
+    }
+    if (Object.keys(attrs).length > 0) node.attrs = attrs;
+    node.drawn = drawn(element);
+    const display = globalThis.getComputedStyle?.(element)?.display;
+    if (display) node.display = display;
+    if (shallow) {
+      node.children = element.children.length;
+      return node;
+    }
+    const kids = [];
+    let more = 0;
+    for (const child of element.childNodes) {
+      if (child.nodeType === 3) {
+        const text = markupWords(child.data);
+        if (text !== null) kids.push({ text });
+      } else if (child.nodeType === 1) {
+        if (depth >= MARKUP.limits.depth || budget.nodes >= MARKUP.limits.nodes) more += 1;
+        else kids.push(markupNode(child, depth + 1, budget));
+      }
+    }
+    if (kids.length > 0) node.kids = kids;
+    if (more > 0) node.more = more;
+    return node;
+  }
+
+  function markupRoots() {
+    const budget = { nodes: 0 };
+    const path = (element) => {
+      const out = [];
+      for (let up = element.parentElement; up && out.length < MARKUP.limits.up; up = up.parentElement) out.push(markupNode(up, 0, budget, true));
+      return out;
+    };
+    const roots = participantTiles(document).map((tile) => ({ why: "tile", p: alias(tile.getAttribute("data-participant-id") ?? ""), path: path(tile), tree: markupNode(tile, 0, budget) }));
+    const seen = new Set();
+    for (const element of document.querySelectorAll("body *")) {
+      if (element.closest(tileCss)) continue;
+      for (const child of element.childNodes) {
+        if (child.nodeType !== 3) continue;
+        const words = screenWords(child.data.replace(/\s+/g, " ").trim());
+        if (!MARKUP.texts.includes(words)) continue;
+        let root = element;
+        for (let up = 0; up < MARKUP.limits.around && root.parentElement && root.parentElement !== document.body; up += 1) root = root.parentElement;
+        if (seen.has(root)) continue;
+        seen.add(root);
+        roots.push({ why: "text", words, path: path(root), tree: markupNode(root, 0, budget) });
+      }
+    }
+    const toggle = micToggle(document);
+    if (toggle) roots.push({ why: "mic", path: path(toggle), tree: markupNode(toggle, 0, budget) });
+    return roots;
+  }
+
+  function capture(phase) {
+    const [roots, ms] = timed(() => markupRoots());
+    const text = JSON.stringify(roots);
+    const reason = phase === lastPhase ? "tiles" : "phase";
+    lastPhase = phase;
+    if (text === lastMarkup) return;
+    lastMarkup = text;
+    record({ kind: "markup", reason, ms, roots });
+  }
+
   function changes(records) {
     const counts = {};
     const count = (key) => {
@@ -174,6 +259,7 @@
     if (text === last) return;
     last = text;
     record({ kind: "page", ...state });
+    if (code !== null) capture(phase);
   }
 
   new MutationObserver((records) => note("batch", records)).observe(document, WATCH);

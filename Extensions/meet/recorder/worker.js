@@ -1,4 +1,4 @@
-importScripts("background.js", "call.js");
+importScripts("background.js", "call.js", "recorder-markup.js");
 
 // ADR 0018 D13
 const RECORDER = "com.razah.awaaz.meet.recorder";
@@ -27,8 +27,19 @@ function aliasIn(map, prefix, key) {
   return map.get(key);
 }
 
+// ADR 0018 D14
+const texts = new Map();
+const links = [];
+
+function nameOf(key) {
+  const known = names.has(key);
+  const alias = aliasIn(names, "n", key);
+  if (!known && texts.has(key)) links.push({ name: alias, text: texts.get(key) });
+  return alias;
+}
+
 function nameAlias(name) {
-  const alias = aliasIn(names, "n", token(name));
+  const alias = nameOf(token(name));
   return selves.has(alias) ? `${alias} (self)` : alias;
 }
 
@@ -88,13 +99,54 @@ function selfTile(value, drop) {
   if (kept === undefined) return undefined;
   const { name, ...flags } = kept;
   if (name === undefined) return { alias: null, ...flags };
-  const alias = aliasIn(names, "n", name);
+  const alias = nameOf(name);
   selves.add(alias);
   return { alias, ...flags };
 }
 
 const timing = shape({ max: number, total: number });
 const callName = (value) => (typeof value === "string" ? nameAlias(value) : undefined);
+
+// ADR 0018 D14
+function markupText(value) {
+  if (MARKUP.texts.includes(value)) return value;
+  if (hash(value) === undefined) return undefined;
+  return names.get(value) ?? aliasIn(texts, "t", value);
+}
+
+function markupValue(key, value) {
+  if (typeof value !== "string") return undefined;
+  if (key === "role") return MARKUP.roles.includes(value) ? value : "other";
+  if (MARKUP.codeAttributes.includes(key) && MARKUP.code.test(value)) return value;
+  if (MARKUP.plain.test(value)) return value;
+  return markupText(value);
+}
+
+function markupAttrs(value, drop) {
+  if (!isObject(value)) return undefined;
+  const out = {};
+  for (const [key, inner] of Object.entries(value)) {
+    const kept = MARKUP.attribute.test(key) ? markupValue(key, inner) : undefined;
+    if (kept === undefined) drop();
+    else out[key] = kept;
+  }
+  return out;
+}
+
+const markupTextNode = shape({ text: markupText });
+
+function markupNode(value, drop) {
+  return shape({
+    tag: matching(MARKUP.tag),
+    cls: list(matching(MARKUP.classToken)),
+    attrs: markupAttrs,
+    drawn: DRAWN,
+    display: knownOr(MARKUP.displays),
+    children: number,
+    more: number,
+    kids: list((kid, inner) => (isObject(kid) && Object.hasOwn(kid, "text") ? markupTextNode(kid, inner) : markupNode(kid, inner))),
+  })(value, drop);
+}
 
 const PAGE_ENTRIES = {
   start: { version: matching(/^\d+(\.\d+){0,3}$/) },
@@ -107,6 +159,11 @@ const PAGE_ENTRIES = {
     near: list(shape({ words: PHRASE, source: oneOf(["text", "label"]), extra: number, panel: flag, drawn: DRAWN })),
     tiles: list(shape({ p: matching(/^p\d{1,5}$/), drawn: DRAWN, self: nullable(selfTile), selfInside: number, speaks: flag, label: nullable(oneOf(["self label", "name"])) })),
     mic: nullable(shape({ muted: knownOr(["true", "false"]), drawn: DRAWN })),
+  },
+  markup: {
+    reason: oneOf(["phase", "tiles"]),
+    ms: number,
+    roots: list(shape({ why: oneOf(["tile", "text", "mic"]), p: matching(/^p\d{1,5}$/), words: oneOf(MARKUP.texts), path: list(markupNode), tree: markupNode })),
   },
 };
 
@@ -152,6 +209,7 @@ function record(entry) {
     log.postMessage({ t: Date.now(), kind: "aliases", event: "new" });
   }
   log.postMessage(entry);
+  for (const link of links.splice(0)) log.postMessage({ t: entry.t, kind: "aliases", event: "same", ...link });
 }
 
 chrome.runtime.onConnect.addListener((page) => {

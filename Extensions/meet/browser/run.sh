@@ -112,6 +112,8 @@ show() {
 
 ab --executable-path "$chromium" --profile "$work/profile" --extension "$extension" --ignore-https-errors \
   --args "--headless=new
+--use-mock-keychain
+--password-store=basic
 --host-resolver-rules=MAP meet.google.com:443 127.0.0.1:$port, MAP * ~NOTFOUND
 --enable-logging
 --v=0" open "https://meet.google.com/abc-defg-hij" >/dev/null

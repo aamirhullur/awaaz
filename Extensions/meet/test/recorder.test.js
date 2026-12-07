@@ -49,6 +49,10 @@ function assertNoSecrets(text, where) {
   for (const secret of SECRETS) assert.equal(text.includes(secret), false, `${secret} in ${where}`);
 }
 
+function withoutMarkupWords(entries) {
+  return JSON.stringify(entries).replaceAll('{"text":"You"}', "{}");
+}
+
 function recorderWorker() {
   const natives = [];
   const listeners = [];
@@ -73,7 +77,10 @@ function recorderWorker() {
   });
   context.self = context;
   context.importScripts = (...files) => {
-    for (const file of files) vm.runInContext(source(file), context, { filename: file });
+    for (const file of files) {
+      const text = file === "recorder-markup.js" ? readFileSync(recorderFile("markup.js"), "utf8") : source(file);
+      vm.runInContext(text, context, { filename: file });
+    }
   };
   vm.runInContext(readFileSync(recorderFile("worker.js"), "utf8"), context, { filename: "recorder/worker.js" });
   return {
@@ -109,7 +116,7 @@ test("the recorder build is the extension's own files unchanged, plus the record
     const out = build(join(dir, "build"));
     const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
     const shipped = JSON.parse(shippedFile("manifest.json"));
-    assert.deepEqual(manifest.content_scripts[0].js, ["call.js", "recorder-page.js", "content.js"]);
+    assert.deepEqual(manifest.content_scripts[0].js, ["call.js", "recorder-markup.js", "recorder-page.js", "content.js"]);
     assert.equal(manifest.background.service_worker, "recorder-worker.js");
     assert.equal(manifest.name, `${shipped.name} (recorder, dev only)`);
     assert.deepEqual({ ...manifest, name: shipped.name, background: shipped.background, content_scripts: shipped.content_scripts }, shipped);
@@ -117,6 +124,7 @@ test("the recorder build is the extension's own files unchanged, plus the record
       if (file !== "manifest.json") assert.equal(readFileSync(join(out, file), "utf8"), shippedFile(file), file);
     }
     assert.equal(readFileSync(join(out, "recorder-page.js"), "utf8"), readFileSync(recorderFile("page.js"), "utf8"));
+    assert.equal(readFileSync(join(out, "recorder-markup.js"), "utf8"), readFileSync(recorderFile("markup.js"), "utf8"));
     assert.throws(() => build(out), /not empty/);
   } finally {
     rmSync(dir, { recursive: true });
@@ -203,13 +211,13 @@ test("the recorder keeps no chat or caption text, no name, no participant id and
   meet.advance(1500);
   const page = meet.recorded.filter((entry) => entry.kind === "page").at(-1);
   assert.deepEqual(page.near, [{ words: "You left the meeting", source: "text", extra: 6, panel: true, drawn: "drawn" }]);
-  assertNoSecrets(JSON.stringify(meet.recorded), "the page's entries");
-  const log = sw.log.map((entry) => JSON.stringify(entry)).join("\n");
+  assertNoSecrets(withoutMarkupWords(meet.recorded), "the page's entries");
+  const log = withoutMarkupWords(sw.log);
   assert.ok(sw.log.some((entry) => entry.kind === "sent" && entry.message.type === "roster"));
   assert.ok(sw.log.some((entry) => entry.kind === "sent" && entry.message.type === "speaking"));
   assert.ok(sw.log.some((entry) => entry.kind === "page" && entry.tiles?.some((tile) => tile.self)));
   assertNoSecrets(log, "the log");
-  assertNoSecrets(summary(log), "the summary");
+  assertNoSecrets(summary(sw.log.map((entry) => JSON.stringify(entry)).join("\n")), "the summary");
   assert.deepEqual(sw.log.filter((entry) => "dropped" in entry || "dropped" in (entry.message ?? {}) || entry.kind === "unknown"), []);
 });
 
@@ -376,4 +384,130 @@ test("a recorder log reads as a timeline of page states, connections and message
   assert.ok(lines.some((line) => line.includes('sent {"type":"roster","code":"c1","names":["n2","n3","n1 (self)","n4"]}')));
   assert.ok(lines.some((line) => line.includes('sent {"type":"left"}')));
   assert.match(lines.at(-1), /^\d+ observer batches in \d+ entries; phase max 0 ms, total 0 ms; page max 0 ms, total 0 ms; changes max 0 ms, total 0 ms; changes \{\}$/);
+});
+
+function markupTexts(node, out = []) {
+  if (node.text !== undefined) out.push(node.text);
+  for (const kid of node.kids ?? []) markupTexts(kid, out);
+  return out;
+}
+
+function markupNodes(node) {
+  return node.text !== undefined ? 0 : 1 + (node.kids ?? []).reduce((sum, kid) => sum + markupNodes(kid), 0);
+}
+
+test("at each phase change and each new tile reading the recorder logs a markup snapshot of every tile and the microphone, with its ancestors, tags, roles, classes and attributes, and every text and value it does not know as a hash", () => {
+  const meet = callAndLeave(true);
+  const markups = meet.recorded.filter((entry) => entry.kind === "markup");
+  assert.ok(markups.length >= 3, `${markups.length} snapshots`);
+  const inCall = markups.find((entry) => entry.roots.some((root) => root.why === "tile"));
+  const tiles = inCall.roots.filter((root) => root.why === "tile");
+  assert.deepEqual(tiles.map((root) => root.p), ["p1", "p2", "p3", "p4", "p2", "p5"]);
+  const self = meet.recorded.find((entry) => entry.kind === "page" && entry.tiles?.length).tiles[0].self.name;
+  const first = tiles[0].tree;
+  assert.equal(first.tag, "div");
+  assert.deepEqual(first.cls, ["tile"]);
+  assert.equal(first.attrs["data-self-name"], self);
+  assert.match(first.attrs["data-participant-id"], /^h:[0-9a-f]{16}$/);
+  assert.equal(first.drawn, "drawn");
+  assert.deepEqual(markupTexts(first), ["You"]);
+  assert.equal(first.kids[0].attrs["data-self-name"], self);
+  assert.deepEqual(tiles[0].path.map((node) => [node.tag, node.cls ?? [], node.children]), [["div", ["grid"], 6], ["div", [], 4], ["body", [], 1], ["html", [], 2]]);
+  assert.equal(tiles[0].path[1].attrs.jsname, "BOHaEe");
+  assert.equal(tiles[0].path[1].attrs.role, "main");
+  assert.ok(markupTexts(tiles[1].tree)[0].startsWith("h:"));
+  assert.ok(inCall.roots.some((root) => root.why === "mic" && root.tree.attrs["data-is-muted"] === "false"));
+  assert.equal(typeof inCall.ms, "number");
+  assert.equal(inCall.reason, "phase");
+});
+
+test("a known Meet sentence, such as the lobby's wait for the host, is captured word for word with the tree around it", () => {
+  const meet = meetPage("lobby.html", {
+    recorder: true,
+    edit: (doc) => {
+      doc.querySelector("h1").textContent = "Please wait until a meeting host brings you into the call";
+    },
+  });
+  const markup = meet.recorded.find((entry) => entry.kind === "markup");
+  const root = markup.roots.find((entry) => entry.why === "text");
+  assert.equal(root.words, "Please wait until a meeting host brings you into the call");
+  assert.ok(markupTexts(root.tree).includes("Please wait until a meeting host brings you into the call"));
+  assert.ok(markupTexts(root.tree).some((text) => text.startsWith("h:")), "the name beside it is a hash");
+});
+
+test("a snapshot stops at its size limit and says how many children it left out, and the same page is not captured twice", () => {
+  const meet = meetPage("call.html", {
+    recorder: true,
+    edit: (doc) => {
+      const tile = doc.querySelector(".tile");
+      for (let i = 0; i < 3000; i += 1) tile.appendChild(doc.createElement("i"));
+    },
+  });
+  const markups = meet.recorded.filter((entry) => entry.kind === "markup");
+  const all = markups[0].roots.reduce((sum, root) => sum + markupNodes(root.tree), 0);
+  assert.ok(all <= 1500 + markups[0].roots.length * 5, `${all} nodes`);
+  assert.ok(markups[0].roots[0].tree.more > 0);
+  meet.mutate("class");
+  meet.advance(1000);
+  assert.equal(meet.recorded.filter((entry) => entry.kind === "markup").length, markups.length);
+});
+
+test("in the log a snapshot's names are aliases matching the roster's, and its classes, tags, roles and values pass the worker's table, and nothing else does", () => {
+  const sw = recorderWorker();
+  callAndLeave(true, wired(sw));
+  const markup = sw.log.find((entry) => entry.kind === "markup" && entry.roots.some((root) => root.why === "tile"));
+  assert.equal(markup.roots[0].tree.attrs["data-self-name"], "n1");
+  const roster = sw.log.find((entry) => entry.kind === "sent" && entry.message.type === "roster").message.names;
+  const same = new Map(sw.log.filter((entry) => entry.kind === "aliases" && entry.event === "same").map((entry) => [entry.text, entry.name]));
+  const named = markup.roots.filter((root) => root.why === "tile").flatMap((root) => markupTexts(root.tree)).map((text) => same.get(text) ?? text);
+  assert.ok(roster.filter((name) => !name.endsWith("(self)")).every((name) => named.includes(name)), `${roster} in ${named}`);
+  assertNoSecrets(withoutMarkupWords(sw.log), "the log");
+  const recorder = sw.connect("meet-recorder");
+  recorder.deliver({
+    t: 1,
+    kind: "markup",
+    reason: "phase",
+    ms: 1,
+    roots: [
+      {
+        why: "tile",
+        p: "p1",
+        path: [{ tag: "Ada Okafor", cls: ["Sam Rivera", "ok"], attrs: { role: "Priya", "data-x": "Lunch at noon?", onclick: "x" }, drawn: "drawn", children: 2 }],
+        tree: { tag: "div", attrs: { "data-self-name": "h:0123456789abcdef", jsname: "Tomas Lindqvist" }, display: "contents", kids: [{ text: "Chat Only Person" }, { text: "You" }, { text: "h:0123456789abcdef" }] },
+      },
+      "secret caption text",
+    ],
+  });
+  const last = sw.log.at(-1);
+  assert.deepEqual(last, {
+    t: 1,
+    kind: "markup",
+    reason: "phase",
+    ms: 1,
+    roots: [
+      {
+        why: "tile",
+        p: "p1",
+        path: [{ cls: ["ok"], attrs: { role: "other" }, drawn: "drawn", children: 2 }],
+        tree: { tag: "div", attrs: { "data-self-name": last.roots[0].tree.attrs["data-self-name"] }, display: "contents", kids: [{}, { text: "You" }, { text: last.roots[0].tree.attrs["data-self-name"] }] },
+      },
+    ],
+    dropped: 7,
+  });
+  assert.match(last.roots[0].tree.attrs["data-self-name"], /^t\d+$/);
+  assertNoSecrets(withoutMarkupWords(sw.log), "the log");
+});
+
+test("the summary counts the snapshots, and with --markup prints each one's line, roots and trees", () => {
+  const sw = recorderWorker();
+  callAndLeave(true, wired(sw));
+  const text = sw.log.map((entry) => JSON.stringify(entry)).join("\n");
+  assert.match(summary(text).split("\n").at(-2), /^\d+ markup snapshots, \d+ elements, max [\d.]+ ms; --markup prints them$/);
+  assert.equal(summary(text).includes("markup phase"), false);
+  const trees = summary(text, { markup: true });
+  assert.ok(trees.split("\n").some((line) => /markup phase: tile p1, .*mic; \d+ nodes, [\d.]+ ms$/.test(line)));
+  assert.match(trees, /^  tile p1 in div\.grid drawn < div \[jsname=BOHaEe role=main\] drawn < body drawn < html drawn$/m);
+  assert.match(trees, /^ {4}div\.tile \[data-participant-id=t\d+ data-self-name=n1\] drawn$/m);
+  assert.match(trees, /^ {8}"You"$/m);
+  assert.match(trees, /aliases same n1 = t\d+$/m);
 });

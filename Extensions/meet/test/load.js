@@ -165,6 +165,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
     };
   }
   if (recorder) {
+    vm.runInContext(readFileSync(new URL("../recorder/markup.js", import.meta.url), "utf8"), context, { filename: "recorder/markup.js" });
     vm.runInContext(readFileSync(new URL("../recorder/page.js", import.meta.url), "utf8"), context, { filename: "recorder/page.js" });
   }
   vm.runInContext(source("content.js"), context, { filename: "content.js" });
