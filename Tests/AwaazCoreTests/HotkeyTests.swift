@@ -31,7 +31,7 @@ import Testing
             .keyCombo(keyCode: 49, key: "Space", modifiers: [.control, .option]),
         ])
     func roundTrip(hotkey: Hotkey) {
-        let defaults = UserDefaults(suiteName: "HotkeyTests.\(UUID())")!
+        let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "HotkeyTests.\(UUID())")!
         Settings(hotkey: hotkey).save(to: defaults)
         #expect(Settings.load(from: defaults).hotkey == hotkey)
     }
@@ -42,7 +42,7 @@ import Testing
             ("fnGlobe", Hotkey.fnGlobe), ("rightOption", Hotkey.rightOption),
         ])
     func legacy(stored: String, hotkey: Hotkey) {
-        let defaults = UserDefaults(suiteName: "HotkeyTests.\(UUID())")!
+        let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "HotkeyTests.\(UUID())")!
         defaults.set(["hotkey": stored, "saveAudio": false], forKey: Settings.defaultsKey)
         let settings = Settings.load(from: defaults)
         #expect(settings.hotkey == hotkey)
@@ -51,7 +51,7 @@ import Testing
 
     @Test("a hotkey this build cannot read falls back to Fn and keeps every other setting")
     func unreadable() {
-        let defaults = UserDefaults(suiteName: "HotkeyTests.\(UUID())")!
+        let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "HotkeyTests.\(UUID())")!
         defaults.set(
             ["hotkey": ["modifierKeys": ["hyper"]], "saveAudio": false],
             forKey: Settings.defaultsKey)

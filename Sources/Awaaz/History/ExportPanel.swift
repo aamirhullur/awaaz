@@ -23,6 +23,8 @@ enum ExportPanel {
         if let folder = E2EMode.exportFolder {
             return folder
         }
+        // ADR 0013 D35
+        guard !E2EMode.staysInBackground else { return nil }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

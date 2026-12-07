@@ -376,7 +376,7 @@ Opens the bundle through Launch Services, so the app keeps its own grants. It fi
 
 Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests)
 
-Awaaz is idle-free: nothing wakes on a timer or polls while nothing happens. A repeating timer or a sleep inside a loop fails this test until it is made event driven or reviewed and listed with why. The open workaround issues it names leave the list when they are fixed. A one-shot sleep, a deadline, is not scanned.
+Awaaz is idle-free: nothing wakes on a timer or polls while nothing happens. A repeating timer or a sleep inside a loop fails this test until it is made event driven or reviewed and listed with why. The open workaround issues it names leave the list when they are fixed. A one-shot sleep, a deadline, is not scanned. A `TimelineView` that wakes on a schedule (`.everyMinute`, `.periodic`, or `.animation` that is never paused) is a timer too and is listed the same way.
 
 ### D63. Sleeps found inside loops by their braces
 

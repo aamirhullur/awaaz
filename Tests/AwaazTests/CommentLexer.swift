@@ -12,6 +12,7 @@ nonisolated struct CodeComment: Equatable, Sendable {
 nonisolated struct Lexed: Sendable {
     let comments: [CodeComment]
     let code: [String]
+    var text: [String] = []
 }
 
 nonisolated enum CommentLexer {
@@ -19,7 +20,8 @@ nonisolated enum CommentLexer {
         var scanner = Scanner(text)
         scanner.shebang()
         scanner.swiftCode(closing: nil)
-        return Lexed(comments: scanner.comments, code: scanner.codeLines)
+        return Lexed(
+            comments: scanner.comments, code: scanner.codeLines, text: scanner.uncommentedLines)
     }
 
     static func python(_ text: String) -> [CodeComment] {
@@ -27,6 +29,13 @@ nonisolated enum CommentLexer {
         scanner.shebang()
         scanner.pythonCode()
         return scanner.comments
+    }
+
+    static func uncommented(_ text: String, language: String) -> String {
+        var scanner = Scanner(text)
+        scanner.shebang()
+        if language == "python" { scanner.pythonCode() } else { scanner.shellCode(closing: nil) }
+        return scanner.uncommentedLines.joined(separator: "\n")
     }
 
     static func shell(_ text: String) -> [CodeComment] {
@@ -110,6 +119,7 @@ nonisolated enum CommentLexer {
 nonisolated private struct Scanner {
     let bytes: [UInt8]
     var blanked: [UInt8]
+    var uncommented: [UInt8]
     var index = 0
     var end: Int
     var line = 1
@@ -122,11 +132,16 @@ nonisolated private struct Scanner {
     init(_ text: String) {
         bytes = Array(text.utf8)
         blanked = bytes
+        uncommented = bytes
         end = bytes.count
     }
 
     var codeLines: [String] {
         String(decoding: blanked, as: UTF8.self).components(separatedBy: "\n")
+    }
+
+    var uncommentedLines: [String] {
+        String(decoding: uncommented, as: UTF8.self).components(separatedBy: "\n")
     }
 
     func byte(_ offset: Int = 0) -> UInt8? {
@@ -179,6 +194,9 @@ nonisolated private struct Scanner {
         comments.append(
             CodeComment(line: line ?? self.line, style: style, text: text, trailing: trailing))
         blank(from: start)
+        for position in start..<min(index, bytes.count) where uncommented[position] != .newline {
+            uncommented[position] = .space
+        }
     }
 
     mutating func shebang() {
