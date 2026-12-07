@@ -18,7 +18,7 @@ VERSION="${AWAAZ_VERSION:-0.1.0}"
 CONFIG="${AWAAZ_CONFIG:-release}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# ADR 0014 D111
+# ADR 0014 D112
 if [ "${AWAAZ_SIGN_IDENTITY:-}" = "-" ] && [ "$FLAVOR" != "e2e" ]; then
   echo "error: ad hoc signing is only for the e2e flavor, not $FLAVOR" >&2
   exit 1

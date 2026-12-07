@@ -680,8 +680,6 @@ Measured on 2026-12-07 on a 10-core Mac under `nice -n 10`: a cold `swift build 
 
 ### D112. Ad hoc signing for builds without an identity
 
-### D112. Ad hoc signing for builds without an identity
-
 Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDENTITY)
 
 `AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.
