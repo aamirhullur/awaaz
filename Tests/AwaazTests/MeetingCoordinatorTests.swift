@@ -221,7 +221,7 @@ nonisolated final class BrokenEngine: PieceHearing {
     func piecesReady() async -> Bool { true }
 }
 
-private final class Finished {
+final class Finished {
     var value = false
 }
 

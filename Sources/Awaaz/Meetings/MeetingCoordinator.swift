@@ -402,7 +402,8 @@ final class MeetingCoordinator {
         for task in closing.cutting {
             await task.value
         }
-        await live?.windowRead?.value
+        // ADR 0017 D25
+        live?.windowRead?.cancel()
         if let naming = live?.naming { await wait(on: naming, until: namingEnds) }
         guard live?.id == recording.id else { return }
         takes.dictating = nil
@@ -748,9 +749,6 @@ final class MeetingCoordinator {
                 guard live?.id == id else { return }
                 switch outcome {
                 case .heard(let heard):
-                    // ADR 0017 D25
-                    await live?.windowRead?.value
-                    guard live?.id == id else { return }
                     guard let segment = live?.phrases[track]?.take.heard(heard, in: window)
                     else { break }
                     let made = line(from: segment, of: track)

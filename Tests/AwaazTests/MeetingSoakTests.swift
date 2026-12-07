@@ -285,6 +285,7 @@ final class Soak {
     private(set) var storeBefore = 0
     private(set) var cpuBefore = 0.0
     private var wall: ContinuousClock.Instant?
+    private var speed = CallSoak.speed
 
     init(
         rig: HotkeyTakeTests.Rig, meetings: MeetingCoordinator, hearing: TimedHearing,
@@ -347,9 +348,7 @@ final class Soak {
                 youTrack.deliver(CallSoak.buffer(sent, you))
                 sent += 1
             }
-            while storedAt.count < meetings.linesStored {
-                storedAt.append(self.seconds)
-            }
+            noteStored(at: self.seconds)
             let backlog = self.backlog
             backlogs.append(backlog)
             if sent % Self.buffers(60) == 0 || sent == target {
@@ -359,7 +358,6 @@ final class Soak {
                         cpu: CallSoak.cpuSeconds() - cpuBefore,
                         hearing: hearing.runs.reduce(0) { $0 + $1.seconds }, backlog: backlog))
             }
-            let speed: Double
             switch pace {
             case .realTime(let pace):
                 speed = pace
@@ -378,8 +376,23 @@ final class Soak {
 
     func stop() async -> Double {
         let started = ContinuousClock.now
+        let meetings = meetings
+        let stored = Task {
+            for await count in Observations({ meetings.linesStored }) {
+                guard !Task.isCancelled else { return }
+                noteStored(count, at: seconds + (ContinuousClock.now - started).seconds * speed)
+            }
+        }
         await meetings.stop()
+        noteStored(at: seconds + (ContinuousClock.now - started).seconds * speed)
+        stored.cancel()
         return (ContinuousClock.now - started).seconds
+    }
+
+    private func noteStored(_ count: Int? = nil, at seconds: Double) {
+        while storedAt.count < count ?? meetings.linesStored {
+            storedAt.append(seconds)
+        }
     }
 }
 

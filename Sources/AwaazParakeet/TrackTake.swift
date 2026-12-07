@@ -228,9 +228,13 @@ public struct TrackTake: Sendable {
                     phrase: plan.phrase.id, kind: plan.kind, samples: [], first: plan.first,
                     held: plan.held, cuts: cutsMade)
             }
-            return window(
+            let window = window(
                 plan.phrase, kind: plan.kind, in: run, from: plan.first, to: plan.last,
                 held: plan.held)
+            assert(
+                plan.kind == .last || !window.samples.isEmpty,
+                "only a phrase's last window can hold no audio")
+            return window
         }
     }
 
