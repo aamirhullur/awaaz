@@ -115,6 +115,8 @@ final class MeetingCoordinator {
     // ADR 0017 D12
     private(set) var store: TakeStore?
     @ObservationIgnored var ended: ((UUID) -> Void)?
+    // ADR 0011 D386
+    @ObservationIgnored var saved: ((SavedMeeting) -> Void)?
     // ADR 0017 D23
     @ObservationIgnored var takeBegins: (() -> Void)?
 
@@ -359,6 +361,7 @@ final class MeetingCoordinator {
         guard self.live?.id == recording.id else { return }
         takes.dictating = nil
         self.live = nil
+        var saved: SavedMeeting?
         if let store {
             do {
                 // ADR 0016 D16
@@ -371,12 +374,14 @@ final class MeetingCoordinator {
                 live.speaker?.cancel()
                 logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
             }
+            saved = await Self.saved(recording.id, in: store)
         }
         guard self.recording?.id == recording.id else { return }
         isPaused = false
         phase = .idle
         logger.notice("meeting \(recording.id, privacy: .public) ended")
         ended?(recording.id)
+        if let saved { self.saved?(saved) }
     }
 
     // ADR 0016 D16
@@ -714,6 +719,26 @@ extension MeetingCoordinator {
         at offset: Double, to meeting: UUID, in store: TakeStore
     ) async throws {
         try store.addBookmark(at: offset, to: meeting)
+    }
+
+    // ADR 0011 D386
+    @concurrent
+    private nonisolated static func saved(
+        _ meeting: UUID, in store: TakeStore
+    ) async
+        -> SavedMeeting?
+    {
+        do {
+            guard let record = try store.meetingRecord(id: meeting), record.state == .ready,
+                let endedAt = record.endedAt
+            else { return nil }
+            return SavedMeeting(
+                id: meeting, duration: endedAt.timeIntervalSince(record.startedAt),
+                marks: try store.bookmarks(of: meeting).count)
+        } catch {
+            Logger.app.error("meeting \(meeting, privacy: .public) not read back: \(error)")
+            return nil
+        }
     }
 
     @concurrent
