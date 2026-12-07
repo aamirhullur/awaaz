@@ -13,19 +13,25 @@ import Testing
 
     @Test func withNothingRecordingEachAppOnTheMicrophoneCanBeRecorded() {
         let menu = MeetingMenu(
-            phase: .idle, callApps: [Self.safari, Self.zoom], failure: nil, now: Self.start)
+            phase: .idle, callApps: [Self.safari, Self.zoom], failure: nil, calendar: .denied,
+            hasMeetings: false,
+            now: Self.start)
         #expect(menu.items == [.record(Self.safari), .record(Self.zoom)])
         #expect(MeetingMenu.recordTitle(Self.zoom) == "Record zoom.us Call")
     }
 
     @Test func withNoAppOnTheMicrophoneTheMenuHasNoMeetingItems() {
-        #expect(MeetingMenu(phase: .idle, callApps: [], failure: nil, now: Self.start).items == [])
+        #expect(
+            MeetingMenu(
+                phase: .idle, callApps: [], failure: nil, calendar: .denied, hasMeetings: false,
+                now: Self.start
+            ).items == [])
     }
 
     @Test func aRecordingShowsItsAppAndTimeAndAStop() {
         let menu = MeetingMenu(
             phase: .recording(Self.recording), callApps: [Self.safari], failure: nil,
-            now: Self.start.addingTimeInterval(245))
+            calendar: .denied, hasMeetings: false, now: Self.start.addingTimeInterval(245))
         #expect(menu.items == [.line("Recording zoom.us call, 4:05"), .stop])
         #expect(MeetingMenu.stopTitle == "Stop Recording")
     }
@@ -34,19 +40,52 @@ import Testing
         #expect(
             MeetingMenu(
                 phase: .starting(appName: "zoom.us"), callApps: [Self.zoom], failure: nil,
-                now: Self.start
+                calendar: .denied, hasMeetings: false, now: Self.start
             ).items == [.line("Starting to record zoom.us")])
         #expect(
             MeetingMenu(
-                phase: .stopping(Self.recording), callApps: [], failure: nil, now: Self.start
+                phase: .stopping(Self.recording), callApps: [], failure: nil, calendar: .denied,
+                hasMeetings: false,
+                now: Self.start
             ).items == [.line("Finishing zoom.us call")])
     }
 
     @Test func aFailedStartSaysWhyAboveTheOffer() {
         let menu = MeetingMenu(
             phase: .idle, callApps: [Self.zoom], failure: "Could not record the call.",
-            now: Self.start)
+            calendar: .denied, hasMeetings: false, now: Self.start)
         #expect(menu.items == [.line("Could not record the call."), .record(Self.zoom)])
+    }
+
+    // ADR 0011 D383
+    @Test func theCalendarIsOfferedOnlyWhileUndecidedLastInTheSection() {
+        let idle = MeetingMenu(
+            phase: .idle, callApps: [Self.zoom], failure: nil, calendar: .undecided,
+            hasMeetings: false, now: Self.start)
+        #expect(idle.items == [.record(Self.zoom), .useCalendar])
+        let recording = MeetingMenu(
+            phase: .recording(Self.recording), callApps: [], failure: nil, calendar: .undecided,
+            hasMeetings: false, now: Self.start)
+        #expect(recording.items == [.line("Recording zoom.us call, 0:00"), .stop, .useCalendar])
+        for decided in [CalendarAccess.granted, .denied] {
+            let menu = MeetingMenu(
+                phase: .idle, callApps: [Self.zoom], failure: nil, calendar: decided,
+                hasMeetings: true, now: Self.start)
+            #expect(menu.items == [.record(Self.zoom)])
+        }
+        #expect(MeetingMenu.calendarTitle == "Name Meetings from Calendar...")
+    }
+
+    // ADR 0011 D383
+    @Test func theCalendarIsOfferedOnlyToSomeoneWhoRecordsCalls() {
+        let quiet = MeetingMenu(
+            phase: .idle, callApps: [], failure: nil, calendar: .undecided, hasMeetings: false,
+            now: Self.start)
+        #expect(quiet.items == [], "no call app and no meeting yet: nothing to name")
+        let recorded = MeetingMenu(
+            phase: .idle, callApps: [], failure: nil, calendar: .undecided, hasMeetings: true,
+            now: Self.start)
+        #expect(recorded.items == [.useCalendar])
     }
 
     @Test(arguments: [

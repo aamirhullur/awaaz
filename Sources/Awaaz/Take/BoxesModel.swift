@@ -65,11 +65,8 @@ final class BoxesModel {
     ]
 
     // ADR 0005 D13
-    static let browsers =
-        NeverMuteList.browsers + ["company.thebrowser.dia", "org.chromium.Chromium"]
-
     static func isBrowser(_ bundleID: String) -> Bool {
-        browsers.contains { bundleID.hasPrefix($0) }
+        Browsers.contains(bundleID)
     }
 
     static func key(bundleID: String, site: String) -> String {

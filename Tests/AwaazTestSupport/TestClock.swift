@@ -43,6 +43,8 @@ public nonisolated final class TestClock: Clock, Sendable {
 
     public var woken: Int { state.withLock { $0.woken } }
 
+    public var deadlines: [Instant] { state.withLock { $0.sleepers.map(\.deadline) } }
+
     public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         try Task.checkCancellation()
         let id = state.withLock { state in

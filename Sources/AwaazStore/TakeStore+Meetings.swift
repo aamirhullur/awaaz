@@ -81,6 +81,19 @@ extension TakeStore {
         )
     }
 
+    // ADR 0007 D113
+    /// Gives one meeting `title` only if it has none, and returns whether it did; an unknown id throws `meetingNotFound`.
+    @discardableResult
+    public func titleUntitledMeeting(id: UUID, _ title: String) throws -> Bool {
+        try queue.write { db in
+            try Self.requireMeeting(id, db)
+            try db.execute(
+                sql: "UPDATE meetings SET title = ? WHERE id = ? AND title IS NULL",
+                arguments: [title, id.uuidString])
+            return db.changesCount > 0
+        }
+    }
+
     // ADR 0016 D16
     package func finishUnsortedRecording(_ meeting: UUID, at date: Date) throws {
         guard Exporter.canRepresentDate(date) else { throw TakeStoreError.invalidMeetingTime }

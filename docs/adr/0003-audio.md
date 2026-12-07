@@ -20,9 +20,9 @@ The apps playing audio, read when the list appears and again as the pointer reac
 
 ### D3. Browser exceptions keep every tab playing
 
-Where: `Sources/Awaaz/Pages/Settings/NeverMuteList.swift` (NeverMuteList.browsers)
+Where: `Sources/Awaaz/Pages/Settings/NeverMuteList.swift` (NeverMuteList.note(for:installed:)), `Sources/AwaazCore/Browsers.swift` (Browsers)
 
-Browsers play every tab as one app, so an exception for one keeps its videos playing too.
+Browsers play every tab as one app, so an exception for one keeps its videos playing too. The browsers are the one list in `Browsers`, which box memory and the meeting matcher share (ADR 0005 D13, ADR 0017 D27).
 
 ### D4. Microphone list reads devices before changes
 

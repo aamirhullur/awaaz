@@ -45,6 +45,10 @@ MARKDOWN_ROOT_ALLOWED = {
 PERSONAL_ALLOWED = {
     "THIRD_PARTY_LICENSES.md": "copyright lines of copied code name their upstream authors",
 }
+EMAIL_DOMAINS_ALLOWED = {
+    "zoom.us": "a call service's own host: the meeting tests show an address there is no call link",
+    "meet.google.com": "a call service's own host: the meeting tests show an address there is no call link",
+}
 
 ENV_ALLOWED = {
     "SNAPSHOT_TESTING_RECORD": "read by the swift-snapshot-testing package, not by this repo",
@@ -316,7 +320,7 @@ def check_personal(repo):
             domain = match.group(1).lower()
             if match.group(0).startswith("git@"):
                 continue
-            if domain == "users.noreply.github.com" or EXAMPLE_DOMAIN.search(domain):
+            if domain == "users.noreply.github.com" or domain in EMAIL_DOMAINS_ALLOWED or EXAMPLE_DOMAIN.search(domain):
                 continue
             problems.append(problem(path, line_of(text, match.start()), "personal", "email address; use an example domain"))
     return problems
@@ -676,6 +680,7 @@ def self_test():
         ("doc-refs", {}, {"Tests/AwaazE2ETests/More.swift": "extension E2E {\n    @Suite struct Other {}\n}\n"}),
         ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
         ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
+        ("personal", {"Tests/A.swift": "let notes = \"help" + at + "zoom.us, someone" + at + "meet.google.com\"\n"}, {"Tests/A.swift": "let notes = \"help" + at + "notzoom.us\"\n"}),
         ("personal", {"script/a.sh": "#!/bin/sh\ngit" + at + "github.com:owner/repo\n"}, {"script/a.sh": "#!/bin/sh\necho " + "/ho" + "me/someone/x\n"}),
         ("adr", {}, {"docs/adr/0001-other.md": "### D9. Nine\n"}),
         ("adr", {"Tests/AwaazTests/CommentRuleTests.swift": "let text = \"" + pointer + "9\"\nlet raw = #\"\"\"\n" + pointer + "8\n\"\"\"#\n"}, {"Tests/AwaazTests/CommentRuleTests.swift": "let a = 1 " + pointer + "9\n"}),

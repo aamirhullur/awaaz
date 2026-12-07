@@ -30,6 +30,7 @@ Preconditions:
 - **Copy.** Use `copyAsMarkdownPutsTheMeetingOnTheClipboard`. The clipboard starts with `# Safari call` and holds `**Priya** (0:08): Loud and clear.`; `meetings.copy` reads `Copied`.
 - **Delete and undo.** Use `deleteRemovesAMeetingAndUndoPutsItBack`. Deleting the FaceTime call leaves `2 meetings`; Edit > Undo brings back `FaceTime call` with its 5 turns.
 - **Interrupted.** Use `anInterruptedMeetingSaysSoAndKeepsItsLines` (`meetings.note`, 3 turns).
+- **Named from the calendar.** Run `drive.sh --i-am-away --filter 'CalendarNames/'`. The launch passes `--e2e-calendar undecided` or `denied`, which gives the app a made-up calendar (`MeetingFixture.Schedule`) and never the Mac's. Undecided: the menu offers `Name Meetings from Calendar...`, choosing it allows the made-up calendar and the item is gone, and a Parley call recorded next is saved as `Kestrel weekly sync` on the page and in meetings.json. Denied: no offer, and the call is `Parley call` with no title. The menu is captured as `calendar-offer-*.png` and `calendar-decided-*.png` in the run's artifacts.
 - **Proof.** Screenshot the window with a meeting open and pair it with the asserted texts. The Visual suite captures the list as `page-meetings`.
 
 ## Gotchas

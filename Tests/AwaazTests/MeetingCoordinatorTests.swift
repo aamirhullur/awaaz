@@ -228,6 +228,7 @@ nonisolated final class LoadingEngine: PieceHearing {
         voices: @escaping @Sendable () -> sending (any VoiceSorting)? = { nil },
         releaseHolds: () -> Void = {},
         window: CallWindow? = nil,
+        calendar: any MeetingCalendar = NoCalendar(),
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -248,6 +249,7 @@ nonisolated final class LoadingEngine: PieceHearing {
             parts.hostTime = { _ in host.hostTime() }
             parts.voices = voices
             parts.process = { _ in window.map { _ in CallWindow.pid } }
+            parts.calendar = calendar
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
