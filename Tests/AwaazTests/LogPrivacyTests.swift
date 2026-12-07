@@ -54,7 +54,11 @@ import Testing
                 "dropped, format: .fixed(precision: 1)", "live.id", "track.rawValue",
                 "recording.id", "recording.id", "recording.id", "id", "meeting", "unheard.count",
                 "seconds, format: .fixed(precision: 1)", "meeting", "meeting",
-            ], "\(ids), \(timings), the track's name"),
+                "context.people.count", "context.companies.count", "recording.id", "recording.id",
+                "recording.id", "recording.id",
+            ],
+            "\(ids), \(timings), the track's name, and how many people and companies a call's calendar context names"
+        ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
             ["meeting", "assignment.speakers.count", "meeting", "meeting"],
             "meeting ids and speaker counts"),
