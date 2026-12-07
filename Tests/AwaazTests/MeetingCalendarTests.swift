@@ -261,16 +261,21 @@ import Testing
             try await call.start()
             try #require(await eventually { calendar.waiting == 1 })
             let meetings = call.meetings
+            let clock = call.rig.clock
+            let bound = clock.now.advanced(by: .seconds(3))
             let ending = Task { await meetings.stop() }
             try #require(
                 await eventually {
                     if case .stopping = meetings.phase { true } else { false }
                 })
-            await call.rig.clock.advance(by: .milliseconds(2900))
+            await clock.advance(by: .milliseconds(2900))
             try #require(await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
-            for _ in 0..<200 { await Task.yield() }
+            try #require(
+                await eventually { clock.deadlines.contains(bound) },
+                "End waits for the calendar until 3 s after its press")
+            #expect(calendar.waiting == 1)
             #expect(meetings.phase != .idle, "End waits for the calendar up to its bound")
-            await call.rig.clock.advance(by: .milliseconds(100))
+            await clock.advance(by: .milliseconds(100))
             let ended = await eventually { meetings.phase == .idle }
             calendar.release()
             await ending.value
@@ -279,6 +284,35 @@ import Testing
             for _ in 0..<20 { try await call.rig.store.queue.write { _ in } }
             #expect(call.transcript?.meeting.title == nil, "a late answer names nothing")
             #expect(meetings.eventContext == nil)
+        }
+    }
+
+    // ADR 0017 D26
+    @Test func cancellingEndStopsItsWaitForTheCalendar() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.around)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            try #require(await eventually { calendar.waiting == 1 })
+            let meetings = call.meetings
+            let clock = call.rig.clock
+            let bound = clock.now.advanced(by: .seconds(3))
+            let ending = Task { await meetings.stop() }
+            try #require(await eventually { clock.deadlines.contains(bound) })
+            ending.cancel()
+            let ended = await eventually { meetings.phase == .idle }
+            if !ended {
+                calendar.release()
+                await clock.advance(by: .seconds(3))
+            }
+            await ending.value
+            #expect(ended, "a cancelled End stops waiting at once")
+            #expect(!clock.deadlines.contains(bound), "its timeout is cancelled")
+            #expect(calendar.cancelled == 1, "its lookup is cancelled")
+            calendar.release()
+            try #require(await eventually { calendar.answered == 1 })
+            for _ in 0..<20 { try await call.rig.store.queue.write { _ in } }
+            #expect(call.transcript?.meeting.title == nil, "a late answer names nothing")
         }
     }
 

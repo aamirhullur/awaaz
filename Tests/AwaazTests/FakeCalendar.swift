@@ -11,6 +11,7 @@ nonisolated final class FakeCalendar: MeetingCalendar {
         var asked = 0
         var checked = 0
         var answered = 0
+        var cancelled = 0
         var reads: [ClosedRange<Date>] = []
         var holds = false
         var held: [CheckedContinuation<Void, Never>] = []
@@ -32,6 +33,7 @@ nonisolated final class FakeCalendar: MeetingCalendar {
     var asked: Int { state.withLock { $0.asked } }
     var checked: Int { state.withLock { $0.checked } }
     var answered: Int { state.withLock { $0.answered } }
+    var cancelled: Int { state.withLock { $0.cancelled } }
     var reads: [ClosedRange<Date>] { state.withLock { $0.reads } }
     var waiting: Int { state.withLock { $0.held.count } }
 
@@ -56,12 +58,16 @@ nonisolated final class FakeCalendar: MeetingCalendar {
             return state.holds
         }
         if holds {
-            await withCheckedContinuation { waiter in
-                let waits = state.withLock { state in
-                    if state.holds { state.held.append(waiter) }
-                    return state.holds
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter in
+                    let waits = state.withLock { state in
+                        if state.holds { state.held.append(waiter) }
+                        return state.holds
+                    }
+                    if !waits { waiter.resume() }
                 }
-                if !waits { waiter.resume() }
+            } onCancel: {
+                state.withLock { $0.cancelled += 1 }
             }
         }
         defer { state.withLock { $0.answered += 1 } }
