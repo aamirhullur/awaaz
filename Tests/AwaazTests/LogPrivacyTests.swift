@@ -113,6 +113,7 @@ import Testing
                 "running == nil ? \"nothing running\" : \"waiting out the tail\"",
                 "String(describing: wanted.transport)", "String(describing: device.transport)",
                 "ContinuousClock.now - started", "ContinuousClock.now - started",
+                "Int(queued / .milliseconds(1))",
             ], "the device's transport, the state and timings"),
         "AwaazAudio/TrackMicrophone.swift": .init(
             ["String(describing: device.transport)"], "the device's transport"),
