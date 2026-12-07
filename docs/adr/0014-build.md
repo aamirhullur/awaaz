@@ -690,7 +690,7 @@ Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDEN
 
 `AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.
 
-### D114. CI skips changes no Swift test reads
+### D115. CI skips changes no Swift test reads
 
 Where: `.github/workflows/ci.yml` (paths-ignore)
 
