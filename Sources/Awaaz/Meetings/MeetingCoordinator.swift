@@ -70,6 +70,7 @@ final class MeetingCoordinator {
     private struct Live {
         let id: UUID
         let callApp: String
+        let callIsBrowser: Bool
         let anchor: UInt64
         let locale: Locale
         let call: any TrackCapturing
@@ -179,6 +180,8 @@ final class MeetingCoordinator {
         guard case .idle = phase, let store else { return false }
         phase = .starting(appName: name)
         failure = nil
+        // ADR 0017 D25
+        let callIsBrowser = await Browsers.contains(bundleID, pid: process(bundleID))
         let call = callTrack(bundleID)
         let you = youTrack(settings.microphonePriority)
         let anchor = hostTime(.now)
@@ -210,7 +213,8 @@ final class MeetingCoordinator {
         let youFeed = AsyncStream<Feed>.makeStream()
         let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var live = Live(
-            id: meeting.id, callApp: bundleID, anchor: anchor, locale: locale, call: call, you: you,
+            id: meeting.id, callApp: bundleID, callIsBrowser: callIsBrowser, anchor: anchor,
+            locale: locale, call: call, you: you,
             callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking)
         live.cutting = [
             startCutting(audio.call, track: .call, feed: callFeed, anchor: anchor),
@@ -245,7 +249,7 @@ final class MeetingCoordinator {
     // ADR 0017 D25
     private func readCallWindow() {
         guard let live, live.windowRead == nil, !isPaused, settings.usesScreenWords,
-            DictionaryMatcher.applies(to: live.locale), !BoxesModel.isBrowser(live.callApp),
+            DictionaryMatcher.applies(to: live.locale), !live.callIsBrowser,
             let pid = process(live.callApp)
         else { return }
         let id = live.id

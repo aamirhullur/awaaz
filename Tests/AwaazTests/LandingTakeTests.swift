@@ -610,8 +610,18 @@ import Testing
     @Test func aSitesKeyKeepsItsBrowser() {
         let key = BoxesModel.key(bundleID: "company.thebrowser.Browser", site: "app.slack.com")
         #expect(BoxesModel.bundleID(ofKey: key) == "company.thebrowser.Browser")
-        #expect(BoxesModel.isBrowser("company.thebrowser.Browser"))
-        #expect(!BoxesModel.isBrowser("com.t3tools.t3code"))
+        #expect(Browsers.contains("company.thebrowser.Browser"))
+        #expect(!Browsers.contains("com.t3tools.t3code"))
+    }
+
+    // ADR 0005 D13
+    @Test(arguments: [
+        "company.thebrowser.dia", "org.chromium.Chromium", "com.google.Chrome", "com.apple.Safari",
+    ])
+    func everyBrowserRemembersBoxesPerSiteAndKeepsEveryTabPlaying(bundleID: String) {
+        #expect(Browsers.contains(bundleID))
+        #expect(Browsers.contains(bundleID + ".helper"))
+        #expect(NeverMuteList.note(for: bundleID, installed: true) != nil)
     }
 
     @Test func aTerminalNeverLearnsEvenUnderAKey() {

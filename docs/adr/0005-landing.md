@@ -80,9 +80,9 @@ Cursor
 
 ### D13. Browsers remember boxes per site
 
-Where: `Sources/Awaaz/Take/BoxesModel.swift` (BoxesModel.browsers, BoxesModel.isBrowser(_:))
+Where: `Sources/AwaazCore/Browsers.swift` (Browsers), `Sources/Awaaz/App/Browsers+Running.swift` (Browsers.contains(_:pid:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.memoryKey(for:)), `Tests/AwaazCoreTests/BrowsersTests.swift` (BrowsersTests)
 
-Browsers, whose boxes are remembered per site: the Never mute list's, Arc's successor Dia (company.thebrowser.dia), and Chromium (org.chromium.Chromium). `isBrowser(_:)` matches a bundle id that starts with one of them, so a browser's web app (com.google.Chrome.app.*, com.microsoft.edgemac.app.*, com.apple.Safari.WebApp.*) counts as its browser. Its second user is a meeting's call window read, which never reads a browser's window (ADR 0017 D25).
+Browsers, whose boxes are remembered per site, are the one list in AwaazCore's `Browsers`, which Never mute's note, a meeting's call window read and the call watch read too (ADR 0003 D3, ADR 0017 D25): the Never mute list's browsers, Arc's successor Dia (company.thebrowser.dia) and Chromium (org.chromium.Chromium). A bundle id that starts with one of them counts as its browser, so a browser's helpers (com.google.Chrome.helper.*) and web apps (com.google.Chrome.app.*, com.microsoft.edgemac.app.*, com.apple.Safari.WebApp.*) do too. A browser that is not listed still counts when it is built on Chromium: every Chromium browser ships the loader its installed web apps start from (`app_mode_loader` in its framework's Helpers folder), and Electron apps, which carry the same helpers and crash handler, do not. Read on 2026-12-07 on the owner's Mac: Chrome, Brave, Arc, Dia and an unlisted Chromium browser the owner uses for calls each have it, and Slack and Claude (Electron) do not. So a Chromium fork counts without its bundle id in the repo, and a helper process counts through the outermost app bundle around it. The bundle is read only when the list does not settle it and the app's location is known from its running process, off the main actor (ADR 0012 D43); the take's own fakes have no running process, so they keep the list alone.
 
 ### D14. Terminals and code editors never learn boxes
 
