@@ -226,8 +226,9 @@ class Bundles:
             try:
                 status = process.wait(timeout=limit)
             except subprocess.TimeoutExpired:
-                pids = tree_of(process.pid)
+                pids = [process.pid]
                 try:
+                    pids = tree_of(process.pid)
                     stacks(pids, Path(log).with_suffix(".stacks.txt"))
                 except (OSError, subprocess.SubprocessError) as error:
                     say(f"    could not sample the hung process: {error}")

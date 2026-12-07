@@ -1,0 +1,7 @@
+AwaazE2ETests.E2E/Apps/arrowsMoveThroughAProfilesApps()	tests stopped early: the app in the background did not answer (the keys were posted to the app's process only, and an app in the background may drop them)
+AwaazE2ETests.E2E/Dictionary/arrowsSelectARowAndReturnEditsIt()	tests stopped early: the app in the background did not answer (the keys were posted to the app's process only, and an app in the background may drop them)
+AwaazE2ETests.E2E/Leaks/everyPageTwiceLeaksNothing()	tests did not run on the GitHub runner (leaks there finds only the system's own App Intents connection cycle)
+AwaazE2ETests.E2E/Meetings/deleteRemovesAMeetingAndUndoPutsItBack()	tests stopped early: the app in the background did not answer (Undo acts on the key window, and an app in the background may have none)
+AwaazE2ETests.E2E/Meetings/youAreRenamedFromATurnAndUndoBringsYouBack()	tests stopped early: the app in the background did not answer (Undo acts on the key window, and an app in the background may have none)
+AwaazE2ETests.E2E/Takes/deleteRemovesATakeAndUndoPutsItBack()	tests stopped early: the app in the background did not answer (Undo acts on the key window, and an app in the background may have none)
+AwaazE2ETests.E2E/Takes/editDeleteDeletesTheOpenTake()	tests stopped early: the app in the background did not answer (Delete acts on the key window's focus, and an app in the background may have none)
