@@ -15,7 +15,7 @@ import Testing
     }
 
     static func conversation(
-        _ said: [Said], speakers: [MeetingSpeakerRecord] = []
+        _ said: [Said], speakers: [MeetingSpeakerRecord] = [], keeping starts: Set<String> = []
     ) -> MeetingConversation {
         let meeting = MeetingRecord(
             startedAt: Date(timeIntervalSinceReferenceDate: 0),
@@ -27,7 +27,8 @@ import Testing
                 start: said.start, end: said.end, heard: said.text.lowercased(), text: said.text)
         }
         return MeetingConversation(
-            MeetingTranscript(meeting: meeting, speakers: speakers, lines: lines))
+            MeetingTranscript(meeting: meeting, speakers: speakers, lines: lines),
+            keeping: Set(lines.filter { starts.contains($0.text) }.map(\.id)))
     }
 
     static func stretch(
@@ -79,6 +80,58 @@ import Testing
             "Copy as Markdown breaks where the page does")
     }
 
+    @Test func aLateLineAnywhereKeepsEveryParagraphStartAlreadyShown() {
+        var them = Self.stretch(.call, from: 0, lines: 7, each: 5, apart: 0.5)
+        them += [
+            Said(track: .call, start: 39, end: 40.5, text: "That is all for the build."),
+            Said(track: .call, start: 41, end: 45, text: "Now the release notes."),
+            Said(track: .call, start: 45.5, end: 50, text: "They go out on Monday."),
+        ]
+        func starts(_ conversation: MeetingConversation) -> Set<String> {
+            Set(conversation.turns.compactMap { $0.lines.first?.text })
+        }
+        let shown = Self.conversation(them)
+        #expect(shown.turns.map { MeetingConversation.clock($0.start) } == ["0:00", "0:41"])
+        for late in stride(from: 0.25, through: 49.75, by: 0.5) {
+            let said = (them + [Said(track: .you, start: late, end: late + 0.2, text: "Right.")])
+                .sorted { $0.start < $1.start }
+            let byTime = Self.conversation(said)
+            let after = Self.conversation(said, keeping: starts(shown))
+            #expect(
+                starts(shown).isSubset(of: starts(after)),
+                "a You line at \(late) s keeps every paragraph start already shown")
+            #expect(after.turns.flatMap(\.lines) == after.transcript.lines)
+            #expect(byTime.turns.flatMap(\.lines) == byTime.transcript.lines)
+        }
+    }
+
+    @Test func aParagraphBreaksOnALineEndingExactlyAtFortySeconds() {
+        let conversation = Self.conversation([
+            Said(track: .call, start: 0, end: 20, text: "First half of the plan."),
+            Said(track: .call, start: 20.5, end: 40, text: "Second half of the plan."),
+            Said(track: .call, start: 40.5, end: 44, text: "Questions?"),
+        ])
+        #expect(conversation.turns.map(\.start) == [0, 40.5])
+    }
+
+    @Test func aParagraphBreaksAfterTheFirstLineToCrossFortySecondsWhenItEndsASentence() {
+        let conversation = Self.conversation([
+            Said(track: .call, start: 0, end: 30, text: "Most of the plan."),
+            Said(track: .call, start: 30.5, end: 41, text: "The rest of it."),
+            Said(track: .call, start: 41.5, end: 44, text: "Questions?"),
+        ])
+        #expect(conversation.turns.map(\.start) == [0, 41.5])
+    }
+
+    @Test func aLineOfOnlyAStopEndsTheSentenceBeforeIt() {
+        let conversation = Self.conversation([
+            Said(track: .call, start: 0, end: 38, text: "So that leaves the budget"),
+            Said(track: .call, start: 38.5, end: 41, text: "..."),
+            Said(track: .call, start: 41.5, end: 44, text: "Anyway."),
+        ])
+        #expect(conversation.turns.map(\.start) == [0, 41.5])
+    }
+
     @Test func aLongTurnWithNoSentenceEndRunsOnRatherThanBreakMidSentence() {
         let said = (0..<12).map { index in
             Said(
@@ -90,13 +143,34 @@ import Testing
         #expect(conversation.turns.first?.lines.count == 12)
     }
 
-    @Test func aSentenceEndsAtItsStopEvenInsideQuotes() {
-        #expect(MeetingConversation.endsASentence("She said \"yes.\""))
-        #expect(MeetingConversation.endsASentence("Really? "))
-        #expect(MeetingConversation.endsASentence("(See the notes.)"))
-        #expect(!MeetingConversation.endsASentence("so park by the library,"))
-        #expect(!MeetingConversation.endsASentence("and then"))
-        #expect(!MeetingConversation.endsASentence(""))
+    @Test(arguments: [
+        "She said \"yes.\"", "Really? ", "(See the notes.)", "Wait!", "So...", "So\u{2026}",
+        "Done.}", "\u{00AB}Oui.\u{00BB}", "\u{00BB}Ja.\u{00AB}", "\u{2039}Non.\u{203A}",
+        "Theek hai\u{0964}", "Bas\u{0965}", "Hao\u{3002}", "Shi ma\u{FF1F}", "Hao\u{FF01}", "?",
+        "We meet at 10.30 on Friday, as agreed.", "It costs 3.5 now.",
+    ])
+    func aSentenceEnds(_ text: String) {
+        #expect(MeetingConversation.endsASentence(text))
+    }
+
+    @Test(arguments: [
+        "so park by the library,", "and then", "", "\")", "we meet at 10.30", "it grew 3.5",
+        "I asked Dr.", "talk to Mr.", "and Mrs.", "for example, e.g.", "that is, i.e.",
+        "Main St.", "the home team vs.",
+    ])
+    func aSentenceGoesOn(_ text: String) {
+        #expect(!MeetingConversation.endsASentence(text))
+    }
+
+    @Test func numbersAndAbbreviationsKeepAParagraphOpenPastFortySeconds() {
+        let conversation = Self.conversation([
+            Said(track: .call, start: 0, end: 38, text: "The meeting moved to 10.30"),
+            Said(track: .call, start: 38.5, end: 42, text: "and the budget grew 3.5"),
+            Said(track: .call, start: 42.5, end: 45, text: "according to Dr."),
+            Said(track: .call, start: 45.5, end: 48, text: "Okafor, who signed it."),
+            Said(track: .call, start: 48.5, end: 50, text: "Next item."),
+        ])
+        #expect(conversation.turns.map(\.start) == [0, 48.5])
     }
 
     @Test func aLongStretchOfOneVoiceBreaksOnceAParagraphRunsFortySeconds() {

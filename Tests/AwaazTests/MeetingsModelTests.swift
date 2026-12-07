@@ -474,6 +474,58 @@ import Testing
         }
     }
 
+    // ADR 0011 D361
+    @Test func aLateLineNeverMovesAParagraphTheOpenMeetingAlreadyShows() async throws {
+        try await withMeetings { model, store, _ in
+            let live = MeetingRecord(startedAt: Self.now, appName: "FaceTime", locale: "en_US")
+            try store.createMeeting(live)
+            for index in 0..<7 {
+                let start = Double(index) * 5.5
+                try store.appendLine(
+                    to: live.id, track: .call, start: start, end: start + 5,
+                    heard: "line \(index + 1)", text: "Line \(index + 1) of the update.")
+            }
+            try store.appendLine(
+                to: live.id, track: .call, start: 39, end: 40.5, heard: "that is all",
+                text: "That is all for the build.")
+            try store.appendLine(
+                to: live.id, track: .call, start: 41, end: 45, heard: "now the notes",
+                text: "Now the release notes.")
+            model.reload()
+            model.open(live.id)
+            @MainActor func read(_ model: MeetingsModel) -> [String] {
+                model.conversation?.turns.map {
+                    "\($0.speaker) \(MeetingConversation.clock($0.start)) \($0.lines.first?.text ?? "")"
+                } ?? []
+            }
+            #expect(
+                read(model) == [
+                    "Them 0:00 Line 1 of the update.", "Them 0:41 Now the release notes.",
+                ])
+
+            try store.appendLine(
+                to: live.id, track: .you, start: 38, end: 38.6, heard: "right", text: "Right.")
+            model.reload()
+            #expect(
+                read(model) == [
+                    "Them 0:00 Line 1 of the update.", "You 0:38 Right.",
+                    "Them 0:39 That is all for the build.", "Them 0:41 Now the release notes.",
+                ],
+                "the late line splits the paragraph it lands in, and 0:41 still starts one")
+            #expect(model.markdown?.contains("**Them** (0:41): Now the release notes.") == true)
+
+            let reopened = MeetingsModel(center: NotificationCenter())
+            reopened.store = store
+            reopened.open(live.id)
+            #expect(
+                read(reopened) == [
+                    "Them 0:00 Line 1 of the update.", "You 0:38 Right.",
+                    "Them 0:39 That is all for the build.",
+                ],
+                "opened afresh, the meeting reads by time")
+        }
+    }
+
     @Test func aMeetingStillRecordingCannotBeRenamed() async throws {
         try await withMeetings { model, store, _ in
             let live = MeetingRecord(startedAt: Self.now, appName: "FaceTime", locale: "en_US")

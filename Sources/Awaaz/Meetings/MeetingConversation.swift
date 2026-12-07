@@ -48,7 +48,7 @@ nonisolated struct MeetingConversation: Equatable {
     let turns: [Turn]
 
     // ADR 0011 D361
-    init(_ transcript: MeetingTranscript) {
+    init(_ transcript: MeetingTranscript, keeping starts: Set<Int64> = []) {
         self.transcript = transcript
         let speakers = Dictionary(
             transcript.speakers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -73,7 +73,9 @@ nonisolated struct MeetingConversation: Equatable {
         var turns: [Turn] = []
         for line in transcript.lines {
             let voice = voice(of: line)
-            if let last = turns.last, last.continues(with: line, from: voice) {
+            if let last = turns.last, !starts.contains(line.id),
+                last.continues(with: line, from: voice)
+            {
                 turns[turns.count - 1] = Turn(
                     voice: voice, speaker: last.speaker, lines: last.lines + [line])
             } else {
@@ -91,6 +93,9 @@ nonisolated struct MeetingConversation: Equatable {
             + (unsorted ? [Person(voice: .them, name: Self.them)] : [])
     }
 
+    // ADR 0011 D361
+    var starts: Set<Int64> { Set(turns.map(\.id)) }
+
     var lineCounts: [Voice: Int] {
         turns.reduce(into: [:]) { counts, turn in counts[turn.voice, default: 0] += turn.lines.count
         }
@@ -106,13 +111,21 @@ nonisolated struct MeetingConversation: Equatable {
     static let paragraphLength: TimeInterval = 40
 
     // ADR 0011 D361
+    static let closers = "\"')]}\u{2019}\u{201D}\u{00AB}\u{00BB}\u{2039}\u{203A}"
+    static let stops = ".?!\u{2026}\u{0964}\u{0965}\u{3002}\u{FF01}\u{FF1F}"
+    static let abbreviations: Set<String> = [
+        "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "jr.", "sr.", "vs.", "e.g.", "i.e.",
+    ]
+
+    // ADR 0011 D361
     static func endsASentence(_ text: String) -> Bool {
-        let closers = "\"')]\u{2019}\u{201D}"
         var rest = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
         while let last = rest.last, closers.contains(last) {
             rest = rest.dropLast()
         }
-        return rest.last.map { ".?!\u{2026}".contains($0) } ?? false
+        guard let last = rest.last, stops.contains(last) else { return false }
+        let word = rest.split(separator: " ").last.map { $0.lowercased() } ?? ""
+        return !abbreviations.contains(word)
     }
 
     static func name(_ speaker: MeetingSpeakerRecord) -> String {
