@@ -57,3 +57,7 @@ A build made with `AWAAZ_BUNDLE_MODELS=0` downloads the model instead. `script/p
 ## Signing
 
 `script/build.sh` signs with the Apple Development identity in the keychain and the team id read from that certificate, with the hardened runtime and `Resources/Awaaz.entitlements` (the microphone, and reading the calendar for meeting names). The identity stays the same across builds, so the Microphone, Accessibility and Calendar grants survive a rebuild. There is no notarization. The history's key lives in the Secure Enclave by default; `AWAAZ_KEYCHAIN=1` builds the keychain variant, which needs a provisioning profile (`script/profile-probe.sh`).
+
+## Reviews
+
+Greptile reviews a pull request only when asked: run `greptile review` on its branch, or comment `@greptileai` on it. `.greptile/config.json` sets `autoReview` to none, and Greptile reads it from each pull request's own branch, so a branch cut before the file landed is reviewed on its next push until it merges main.
