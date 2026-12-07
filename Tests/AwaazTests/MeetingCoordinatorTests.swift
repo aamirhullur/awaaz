@@ -413,13 +413,15 @@ nonisolated final class HeardOrder: Sendable {
             try #require(await eventually { call.rig.storedTakes() == 1 })
             call.play(through: 12)
             #expect(await eventually { call.lines.count == 2 })
+            let said = call.lines.map(\.text)
+            #expect(
+                await eventually {
+                    call.meetings.excerpt.rows.map(\.content) == [
+                        .line(.you, said.first ?? ""), .dictation, .line(.you, said.last ?? ""),
+                    ]
+                })
             await call.meetings.stop()
             #expect(call.heard == ["yes I hear you", "after the take"])
-            #expect(
-                call.meetings.excerpt.rows.map(\.content) == [
-                    .line(.you, call.lines.first?.text ?? ""), .dictation,
-                    .line(.you, call.lines.last?.text ?? ""),
-                ])
             let lines = call.lines
             #expect(abs((lines.first?.end ?? 0) - 4) < 0.1, "kept right up to the press")
             #expect(abs((lines.last?.start ?? 0) - 6) < 0.05, "kept again from the release")
@@ -785,9 +787,10 @@ nonisolated final class HeardOrder: Sendable {
             call.meetings.resume()
             call.play(through: 14)
             try #require(await eventually { call.lines.count == 1 })
+            try #require(await eventually { !call.meetings.excerpt.rows.isEmpty })
+            #expect(!call.meetings.excerpt.rows.contains { $0.content == .dictation })
             await call.meetings.stop()
             #expect(call.heard == ["after the take"])
-            #expect(!call.meetings.excerpt.rows.contains { $0.content == .dictation })
         }
     }
 
@@ -872,6 +875,24 @@ nonisolated final class HeardOrder: Sendable {
             await call.meetings.stop()
             #expect(try call.rig.store.bookmarks(of: id).count == 1)
             #expect(clock.sleeping == resting)
+        }
+    }
+
+    // ADR 0017 D22
+    @Test func theCallsLinesAndMarksLeaveThePanelWhenItEnds() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3.5)
+            call.you.pause(6)
+            try await call.start()
+            call.play(through: 4)
+            try #require(await eventually { !call.meetings.excerpt.rows.isEmpty })
+            await call.meetings.mark()
+            #expect(!call.meetings.excerpt.flagged.isEmpty)
+            await call.meetings.stop()
+            #expect(
+                call.meetings.excerpt == MeetingExcerpt(), "nothing of the call stays in memory")
         }
     }
 

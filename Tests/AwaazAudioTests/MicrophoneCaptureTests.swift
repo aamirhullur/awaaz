@@ -365,16 +365,22 @@ final class ThreadedSource: CaptureSource, @unchecked Sendable {
     // ADR 0012 D65
     @Test func aHeldMicrophoneStartHoldsNoPoolThreadAndAStopWaitsForIt() async throws {
         let microphone = ScriptedSource(holdsStart: true)
-        let capture = capture([Self.builtIn.id: microphone])
+        let clock = TestClock()
+        let capture = capture(
+            on: microphone, tail: .fixed(.milliseconds(100)), clock: clock,
+            release: mach_absolute_time())
         let starting = Task { try await capture.start(device: Self.builtIn) }
         try #require(await eventually { microphone.entered == 1 })
         let stopping = Task { await capture.stop() }
         microphone.releaseStart()
         let stream = try await starting.value
+        #expect(await clock.run { microphone.stops > 0 })
         let summary = await stopping.value
         #expect(summary?.device == Self.builtIn, "the stop ended the take the start began")
         #expect(microphone.stops == 1)
         #expect(!microphone.isRunning)
+        let tail = Duration.milliseconds(100) + MicrophoneCapture.tailGrace
+        #expect(clock.now.offset >= tail, "the stop waited out the release tail")
         #expect(await drain(stream) == 0)
     }
 

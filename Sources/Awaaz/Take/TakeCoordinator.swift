@@ -610,7 +610,8 @@ final class TakeCoordinator {
         let device =
             settings.keepsMicrophoneReadyAfterTakes && microphoneWanted && !isPaused
             ? AudioDevices.pick(priority: settings.microphonePriority) : nil
-        Task.detached(priority: .utility) { [capture] in
+        // ADR 0012 D65
+        Task.detached(priority: .userInitiated) { [capture] in
             await capture.keepReady(on: device)
         }
     }
@@ -1738,7 +1739,7 @@ final class TakeCoordinator {
     private func memoryKey(for front: FrontApp) async -> (key: String, name: String)? {
         guard let bundleID = front.bundleID else { return nil }
         let appName = front.name ?? "the app"
-        guard BoxesModel.isBrowser(bundleID) else { return (bundleID, appName) }
+        guard await Browsers.contains(bundleID, at: front.url) else { return (bundleID, appName) }
         let landing = landing
         let pid = front.pid
         guard let host = await Blocking.run({ landing.site(in: pid) }) else {

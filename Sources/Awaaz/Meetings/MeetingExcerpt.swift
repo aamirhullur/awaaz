@@ -19,8 +19,6 @@ struct MeetingExcerpt: Equatable {
         var phrase: Int?
     }
 
-    static let shown = 8
-
     private(set) var rows: [Row] = []
     private var marks: [Double] = []
     private var made = 0
@@ -64,9 +62,5 @@ struct MeetingExcerpt: Equatable {
         }
         made += 1
         rows.insert(Row(id: made, start: start, content: content, phrase: phrase), at: index)
-        rows = Array(rows.suffix(Self.shown))
-        if let first = rows.first {
-            marks.removeAll { $0 < first.start }
-        }
     }
 }

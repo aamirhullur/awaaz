@@ -258,7 +258,8 @@ public struct TrackTake: Sendable {
             phrase.triedAt.map({ newest - $0 >= Self.cutRetry }) ?? true
         else { return nil }
         let last = min(newest, first + RollingPass.windowSamples)
-        return (phrase, last < newest ? .part : .rolling, run, first, last, newest)
+        let isPart = last < newest || newest - notFinal(phrase) >= Self.cutAfter + Self.cutRetry
+        return (phrase, isPart ? .part : .rolling, run, first, last, newest)
     }
 
     /// Takes what the engine heard in `window`, as `next` gave it, and returns the stretch of the phrase that turned final with its words, which can be none; nil when nothing turned final.
@@ -502,8 +503,10 @@ public struct TrackTake: Sendable {
         let gaps = gaps(in: words, upTo: ready).filter {
             words[$0].start - words[$0 - 1].end >= commitGap && allowed($0)
         }
-        let ended = gaps.last { endsSentence(words[$0 - 1].text) && words[$0 - 1].end >= middle }
-        return ended ?? (latest ? gaps.last : widest(of: gaps, in: words))
+        let late = gaps.filter { words[$0 - 1].end >= middle }
+        let ended = late.last { endsSentence(words[$0 - 1].text) }
+        return ended
+            ?? (latest ? gaps.last : widest(of: late, in: words) ?? widest(of: gaps, in: words))
     }
 
     // ADR 0002 D185

@@ -608,14 +608,14 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         let first = 16_708.0 / TrackTake.sampleRate
         take.add(silence(RollingPass.window), at: first)
         take.open(at: first)
-        let rolling = try #require(take.next)
-        #expect(rolling.kind == .rolling)
-        #expect(rolling.samples.count == RollingPass.windowSamples)
+        let window = try #require(take.next)
+        #expect(window.kind == .part, "14 s or more not final is heard as a part")
+        #expect(window.samples.count == RollingPass.windowSamples)
         let words = [
             HeardPiece.Word(text: "one", start: 12.46, end: 12.96, confidence: 0.9),
             HeardPiece.Word(text: "two", start: 13.3, end: 13.6, confidence: 0.9),
         ]
-        let made = take.heard(HeardPiece(words: words), in: rolling)
+        let made = take.heard(HeardPiece(words: words), in: window)
         #expect(made?.words.map(\.text) == ["one"])
     }
 
@@ -823,6 +823,47 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         let made = take.heard(heard(said, in: rolling), in: rolling)
         #expect(made?.words.count == 21, "the line runs to the wide gap, not the early period")
         #expect(made.map { abs($0.end - 9.5) < 0.01 } == true)
+    }
+
+    // ADR 0002 D185
+    @Test func aLongTurnsLineEndsInItsLaterHalfRatherThanAtAWiderGapEarly() throws {
+        var take = TrackTake()
+        take.add(silence(14), at: 0)
+        take.open(at: 2)
+        let rolling = try #require(take.next)
+        #expect(rolling.kind == .rolling)
+        var said = [("so", 2.2, 2.5), ("we", 2.6, 2.9), ("shipped", 3.0, 3.5)]
+        for step in 0..<12 {
+            let start = 4.2 + 0.4 * Double(step)
+            said.append(("go", start, start + 0.35))
+        }
+        said += [
+            ("and", 9.3, 9.6), ("then", 10.0, 10.3), ("we", 10.35, 10.6), ("wait", 10.65, 11.0),
+        ]
+        let made = take.heard(heard(said, in: rolling), in: rolling)
+        #expect(
+            made?.words.map(\.text) == ["so", "we", "shipped"] + Array(repeating: "go", count: 12)
+                + ["and"],
+            "the line runs to the later gap, so its last word is not left waiting most of 12 s")
+    }
+
+    // ADR 0002 D185
+    @Test func aGaplessTurnFromTheCallsStartMovesOnAt14SecondsAsOneWithContextDoes() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let said = (0..<70).map { index in
+            (Script.name(index), 0.2 * Double(index), 0.2 * Double(index) + 0.2)
+        }
+        let rolling = try #require(take.next)
+        #expect(rolling.kind == .rolling)
+        let tried = take.heard(heard(said.filter { $0.2 <= rolling.end }, in: rolling), in: rolling)
+        #expect(tried == nil)
+        take.add(silence(2), at: 12)
+        let retry = try #require(take.next)
+        #expect(retry.kind == .part, "the retry 14 s in moves on with no context before it too")
+        let made = take.heard(heard(said.filter { $0.2 <= retry.end }, in: retry), in: retry)
+        #expect(made?.words.first?.text == said[0].0)
     }
 
     // ADR 0002 D185
