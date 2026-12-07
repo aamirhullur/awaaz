@@ -27,7 +27,7 @@ import Testing
         for piece in pieces { worker.offer(piece) }
         voices.releaseStartup()
         let sorting = await worker.awaitSorting(
-            until: TestClock().speakerDeadline(after: SpeakerWorker.finishBudget))
+            until: TestClock().deadline(after: SpeakerWorker.finishBudget))
         return (sorting, voices)
     }
 
@@ -57,7 +57,7 @@ import Testing
             #expect(worker.canFinish)
         }
         let sorting = await worker.awaitSorting(
-            until: TestClock().speakerDeadline(after: SpeakerWorker.finishBudget))
+            until: TestClock().deadline(after: SpeakerWorker.finishBudget))
         #expect(sorting?.spans.count == 3)
         #expect(voices.added.map(\.start) == call.map(\.start))
         #expect(voices.finishes == 1)
@@ -74,7 +74,7 @@ import Testing
         let clock = TestClock()
         let sorting = Task {
             await worker.awaitSorting(
-                until: clock.speakerDeadline(after: SpeakerWorker.finishBudget))
+                until: clock.deadline(after: SpeakerWorker.finishBudget))
         }
         try #require(await eventually { clock.sleeping == 1 })
         worker.offer(call[1])

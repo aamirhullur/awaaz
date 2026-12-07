@@ -1,0 +1,329 @@
+import AwaazMeetings
+import AwaazTestSupport
+import Foundation
+import GRDB
+import Testing
+
+@testable import Awaaz
+@testable import AwaazStore
+
+// ADR 0017 D26
+@MainActor @Suite(.timeLimit(.minutes(1))) struct MeetingCalendarTests {
+    nonisolated static let title = "Kestrel weekly sync"
+    nonisolated static let invited = [
+        CalendarEvent.Attendee(
+            name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
+        CalendarEvent.Attendee(name: nil, email: "jonah.abernathy@kestrel.example"),
+        CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example"),
+    ]
+
+    nonisolated static func around(_ start: Date) -> [CalendarEvent] {
+        [
+            CalendarEvent(
+                title: "Offsite", start: start.addingTimeInterval(-3600),
+                end: start.addingTimeInterval(36_000), origin: .own, isAllDay: true,
+                attendees: invited),
+            CalendarEvent(
+                title: title, start: start.addingTimeInterval(-120),
+                end: start.addingTimeInterval(1680), origin: .own, attendees: invited),
+            CalendarEvent(
+                title: "Later review", start: start.addingTimeInterval(1800),
+                end: start.addingTimeInterval(3600), origin: .own, attendees: invited),
+        ]
+    }
+
+    nonisolated static func before(_ start: Date) -> [CalendarEvent] {
+        [
+            CalendarEvent(
+                title: "Over already", start: start.addingTimeInterval(-3600), end: start,
+                origin: .own,
+                attendees: invited),
+            CalendarEvent(
+                title: "Offsite", start: start.addingTimeInterval(-3600),
+                end: start.addingTimeInterval(36_000), origin: .own, isAllDay: true,
+                attendees: invited),
+        ]
+    }
+
+    static func talk(_ call: FakeCall) {
+        call.them.pause(0.5)
+        call.them.say(2, loudness: 0.3)
+        call.them.pause(3)
+        call.you.pause(3)
+        call.you.say(1.5, loudness: 0.2)
+        call.you.pause(1)
+    }
+
+    @Test func aMatchingEventNamesTheMeetingAndGivesItItsPeople() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.around)
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            Self.talk(call)
+            try await call.start()
+            #expect(await eventually { call.meetings.eventContext != nil })
+            let context = try #require(call.meetings.eventContext)
+            #expect(context.title == Self.title)
+            #expect(context.people == ["Mira Castellanos", "Jonah Abernathy", "Ines Okafor"])
+            #expect(context.companies == ["Kestrel"])
+            let read = try #require(calendar.reads.first)
+            let started = try #require(call.meetings.recording?.startedAt)
+            #expect(read.lowerBound == started)
+            #expect(read.upperBound.timeIntervalSince(started) >= EventMatch.lead)
+            call.play(through: 6.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == Self.title)
+            #expect(call.meetings.eventContext == nil, "the names go with the meeting")
+            #expect(call.heard == ["welcome to awaz", "yes I hear you"])
+            #expect(calendar.asked == 0)
+            #expect(calendar.checked == 1, "one status read per meeting start")
+        }
+    }
+
+    @Test func aTitleThePersonTypedIsNeverReplaced() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.around)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            let id = try #require(call.meeting)
+            try #require(await eventually { calendar.waiting == 1 })
+            try await call.rig.store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meetings SET title = ? WHERE id = ?",
+                    arguments: ["Pricing, my notes", id.uuidString])
+            }
+            calendar.release()
+            #expect(await eventually { call.meetings.eventContext != nil })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == "Pricing, my notes")
+            #expect(call.meetings.phase == .idle)
+        }
+    }
+
+    @Test(arguments: [
+        ("denied", CalendarAccess.denied, false),
+        ("undecided", CalendarAccess.undecided, false),
+        ("granted, nothing at that time", CalendarAccess.granted, true),
+    ])
+    func withoutAccessOrAnEventTheMeetingIsSavedAsToday(
+        _ name: String, access: CalendarAccess, reads: Bool
+    ) async throws {
+        var baseline: [String] = []
+        try await MeetingCoordinatorTests().withCall { call in
+            Self.talk(call)
+            try await call.start()
+            call.play(through: 6.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            baseline = call.lines.map(\.text)
+        }
+        let calendar = FakeCalendar(access: access, events: Self.before)
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            Self.talk(call)
+            try await call.start()
+            call.play(through: 6.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            let meeting = try #require(call.transcript?.meeting)
+            #expect(meeting.title == nil)
+            #expect(meeting.appName == "Call")
+            #expect(MeetingListRow.title(of: meeting) == "Call call")
+            #expect(meeting.state == .ready)
+            #expect(call.lines.map(\.text) == baseline)
+            #expect(call.meetings.eventContext == nil)
+            #expect(calendar.reads.isEmpty == !reads)
+            #expect(calendar.asked == 0, "a meeting never asks on its own")
+        }
+    }
+
+    // ADR 0017 D30
+    @Test func allowingTheCalendarMidCallNamesTheCall() async throws {
+        let calendar = FakeCalendar(access: .undecided, events: Self.around)
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            #expect(await call.meetings.calendarAccess() == .undecided)
+            #expect(await call.meetings.askForCalendar() == .granted)
+            #expect(await eventually { call.meetings.eventContext?.title == Self.title })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == Self.title)
+            #expect(calendar.asked == 1)
+        }
+    }
+
+    nonisolated static let misheard = "so okafer has the kestral numbers"
+
+    nonisolated static func meeting(
+        _ title: String, with attendees: [CalendarEvent.Attendee]
+    ) -> @Sendable (Date) -> [CalendarEvent] {
+        { start in
+            [
+                CalendarEvent(
+                    title: title, start: start.addingTimeInterval(-60),
+                    end: start.addingTimeInterval(1740), origin: .own, attendees: attendees)
+            ]
+        }
+    }
+
+    func line(
+        heard text: String = misheard, with calendar: any MeetingCalendar,
+        once ready: (MeetingCoordinator) -> Bool
+    ) async throws -> MeetingLineRecord? {
+        var line: MeetingLineRecord?
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"],
+            hears: { samples in
+                Int(((samples.map(abs).max() ?? 0) * 100).rounded()) == 30 ? text : ""
+            })
+        try await MeetingCoordinatorTests().withCall(recognizer: recognizer, calendar: calendar) {
+            call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            #expect(await eventually { ready(call.meetings) })
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            line = call.lines.first
+        }
+        return line
+    }
+
+    // ADR 0017 D28
+    @Test func anInviteesNameAndCompanyFixTheWordsHeardForThem() async throws {
+        let invited = try #require(
+            try await line(
+                with: FakeCalendar(access: .granted, events: Self.around),
+                once: { $0.eventContext != nil }))
+        #expect(invited.heard == Self.misheard)
+        #expect(invited.text.contains("Okafor has the Kestrel numbers"))
+        let elsewhere = FakeCalendar(access: .granted, events: Self.before)
+        let unmatched = try #require(
+            try await line(with: elsewhere, once: { _ in !elsewhere.reads.isEmpty }))
+        #expect(unmatched.text.contains("okafer has the kestral numbers"))
+        let uninvited = try #require(try await line(with: NoCalendar(), once: { _ in true }))
+        #expect(uninvited.text.contains("okafer has the kestral numbers"))
+    }
+
+    // ADR 0017 D28
+    @Test func aCompanyOnlyAnInviteesAddressNamesChangesNoWord() async throws {
+        let invited = [
+            CalendarEvent.Attendee(
+                name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
+            CalendarEvent.Attendee(name: "Pat Example", email: "pat.example@orvanai.example"),
+        ]
+        let calendar = FakeCalendar(
+            access: .granted, events: Self.meeting("Weekly sync", with: invited))
+        let line = try #require(
+            try await line(
+                heard: "we use OrvanAI for the drafts", with: calendar,
+                once: { $0.eventContext != nil }))
+        #expect(line.text.contains("use OrvanAI for the drafts"))
+    }
+
+    // ADR 0017 D28
+    @Test func anInviteeNamedLikeACommonWordNeverReplacesIt() async throws {
+        let invited = [
+            CalendarEvent.Attendee(
+                name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
+            CalendarEvent.Attendee(name: "Claude", email: "claude@kestrel.example"),
+        ]
+        let calendar = FakeCalendar(
+            access: .granted, events: Self.meeting("Weekly sync", with: invited))
+        let line = try #require(
+            try await line(
+                heard: "we moved it to the cloud last week", with: calendar,
+                once: { $0.eventContext != nil }))
+        #expect(line.text.contains("moved it to the cloud last week"))
+    }
+
+    // ADR 0017 D28
+    @Test func shortInviteeNamesNeverReplaceCommonWords() async throws {
+        let invited = [
+            CalendarEvent.Attendee(
+                name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
+            CalendarEvent.Attendee(name: "Bo Li", email: "bo.li@kestrel.example"),
+            CalendarEvent.Attendee(name: "Ty Ng", email: "ty.ng@kestrel.example"),
+        ]
+        let calendar = FakeCalendar(
+            access: .granted, events: Self.meeting("Weekly sync", with: invited))
+        let heard = "so we can be there by two to try it and then lie low"
+        let line = try #require(
+            try await line(heard: heard, with: calendar, once: { $0.eventContext != nil }))
+        #expect(line.text.lowercased().contains(heard.dropFirst(3)))
+    }
+
+    // ADR 0017 D26
+    @Test func endWaitsAtMostThreeSecondsForTheCalendar() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.around)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            try #require(await eventually { calendar.waiting == 1 })
+            let meetings = call.meetings
+            let clock = call.rig.clock
+            let bound = clock.now.advanced(by: .seconds(3))
+            let ending = Task { await meetings.stop() }
+            try #require(
+                await eventually {
+                    if case .stopping = meetings.phase { true } else { false }
+                })
+            await clock.advance(by: .milliseconds(2900))
+            try #require(await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
+            try #require(
+                await eventually { clock.deadlines.contains(bound) },
+                "End waits for the calendar until 3 s after its press")
+            #expect(calendar.waiting == 1)
+            #expect(meetings.phase != .idle, "End waits for the calendar up to its bound")
+            await clock.advance(by: .milliseconds(100))
+            let ended = await eventually { meetings.phase == .idle }
+            calendar.release()
+            await ending.value
+            #expect(ended, "End stops waiting for the calendar 3 s after its press")
+            try #require(await eventually { calendar.answered == 1 })
+            for _ in 0..<20 { try await call.rig.store.queue.write { _ in } }
+            #expect(call.transcript?.meeting.title == nil, "a late answer names nothing")
+            #expect(meetings.eventContext == nil)
+        }
+    }
+
+    // ADR 0017 D26
+    @Test func cancellingEndStopsItsWaitForTheCalendar() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.around)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            try #require(await eventually { calendar.waiting == 1 })
+            let meetings = call.meetings
+            let clock = call.rig.clock
+            let bound = clock.now.advanced(by: .seconds(3))
+            let ending = Task { await meetings.stop() }
+            try #require(await eventually { clock.deadlines.contains(bound) })
+            ending.cancel()
+            let ended = await eventually { meetings.phase == .idle }
+            if !ended {
+                calendar.release()
+                await clock.advance(by: .seconds(3))
+            }
+            await ending.value
+            #expect(ended, "a cancelled End stops waiting at once")
+            #expect(!clock.deadlines.contains(bound), "its timeout is cancelled")
+            #expect(calendar.cancelled == 1, "its lookup is cancelled")
+            calendar.release()
+            try #require(await eventually { calendar.answered == 1 })
+            for _ in 0..<20 { try await call.rig.store.queue.write { _ in } }
+            #expect(call.transcript?.meeting.title == nil, "a late answer names nothing")
+        }
+    }
+
+    @Test func aRefusalChangesNothing() async throws {
+        let calendar = FakeCalendar(access: .undecided, answer: .denied, events: Self.around)
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            #expect(await call.meetings.askForCalendar() == .denied)
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == nil)
+            #expect(calendar.reads.isEmpty)
+        }
+    }
+}
