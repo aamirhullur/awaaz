@@ -13,7 +13,7 @@ public enum MeetSignal: Sendable, Equatable {
     /// The person left the call; nothing follows on this connection.
     case left
 
-    // ADR 0015 D19
+    // ADR 0015 D23
     static let nameLimit = 200
     static let rosterLimit = 1000
     static let codeLimit = 64

@@ -102,10 +102,9 @@ public final class RemoteClient: Sendable {
         socket.close()
     }
 
-    /// Waits until every request sent so far has gone out, then closes the connection.
-    public func finish() async {
-        await socket.emptied()
-        socket.close()
+    /// Stops reading and closes the connection once every request sent so far has gone out, or after limit.
+    public func finish(within limit: DispatchTimeInterval) {
+        socket.finish(within: limit)
     }
 
     func send(line: [UInt8], file: Int32? = nil) {

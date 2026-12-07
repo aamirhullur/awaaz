@@ -44,13 +44,13 @@ struct MeetHost {
     }
 
     static let name = "com.razah.awaaz.meet"
-    // ADR 0015 D18
+    // ADR 0015 D22
     static let extensionID = "blcliebjnpmobfcgbkaaoobiebhcjmoa"
     static let origin = "chrome-extension://\(extensionID)/"
 
     let socket: String
     let output: FileHandle
-    var drainLimit: Duration = .seconds(2)
+    var drainLimit = DispatchTimeInterval.seconds(2)
 
     static func frame(_ message: some Collection<UInt8>) -> [UInt8] {
         let length = UInt32(message.count)
@@ -90,7 +90,7 @@ struct MeetHost {
         return await host.run(FileHandle.standardInput.bytes.makeAsyncIterator())
     }
 
-    // ADR 0015 D22
+    // ADR 0015 D26
     func run<Input: AsyncIteratorProtocol<UInt8, any Error>>(_ input: Input) async -> Outcome {
         var frames = NativeFrames(input)
         var link: Link?
@@ -110,25 +110,15 @@ struct MeetHost {
         }
         if !left, let open = link, open.isOpen { open.client.offer(.meet(.left)) }
         if let link {
-            await Self.drain(link.client, within: drainLimit)
+            // ADR 0015 D28
+            link.client.finish(within: drainLimit)
             await link.replies.value
         }
         return .done
     }
 
-    // ADR 0015 D24
-    private static func drain(_ client: RemoteClient, within limit: Duration) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await client.finish() }
-            group.addTask { try? await Task.sleep(for: limit) }
-            await group.next()
-            group.cancelAll()
-            client.close()
-        }
-    }
-
     private func relay(_ signal: MeetSignal, on link: Link?, then kept: [MeetSignal]) -> Link? {
-        // ADR 0015 D24
+        // ADR 0015 D28
         if let link, link.isOpen {
             link.client.offer(.meet(signal))
             return link

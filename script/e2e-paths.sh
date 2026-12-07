@@ -47,3 +47,12 @@ e2e_remove_inside() {
   [ "${real#"$inside"/}" != "$real" ] || return 0
   rm -rf "$real"
 }
+
+# ADR 0013 D349
+e2e_build_inputs() {
+  local input
+  for input in Sources Resources Package.swift Package.resolved script/build.sh script/signing.sh \
+    script/model-layout.sh; do
+    if [ -e "$1/$input" ]; then printf '%s\0' "$1/$input"; fi
+  done
+}

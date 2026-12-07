@@ -71,6 +71,9 @@ public struct Settings: Sendable, Equatable, Codable {
     // ADR 0007 D109
     /// How long a meeting's transcript stays before the app deletes it.
     public var keepMeetings: TakeRetention
+    // ADR 0017 D35
+    /// What Awaaz does when a call starts, by call app bundle id or, for a call in a browser, by service; a call missing here is asked about.
+    public var callRules: [String: CallRule]
     /// Whether each take's audio is kept in history alongside its text.
     public var saveAudio: Bool
     /// Whether Awaaz watches the text it pastes and learns from the person's fixes to it. Off, nothing reads a field after a paste.
@@ -90,11 +93,8 @@ public struct Settings: Sendable, Equatable, Codable {
     /// Whether a take reads the names and uncommon words in the front window as it starts, and a meeting those in its call app's window, and may write them over sound-alike words it heard.
     public var usesScreenWords: Bool
     // ADR 0010 D99
-    /// Whether programs on this Mac can ask Awaaz to hear audio files through the awaaz command and the socket in its data folder.
-    public var answersOtherApps: Bool
-    // ADR 0010 D104
-    /// Whether the awaaz helper may hand the app who is on a Google Meet call and who is speaking, from the Meet extension.
-    public var namesFromMeet: Bool
+    /// The kinds of request programs on this Mac may make through the awaaz command and the socket in its data folder; with none, there is no socket.
+    public var otherAppsMay: Set<Access>
 
     /// Creates settings; every argument defaults to the shipped value.
     public init(
@@ -109,6 +109,7 @@ public struct Settings: Sendable, Equatable, Codable {
         launchAtLogin: Bool = false,
         keepTakes: TakeRetention = .forever,
         keepMeetings: TakeRetention = .forever,
+        callRules: [String: CallRule] = [:],
         saveAudio: Bool = true,
         learnFromFixes: Bool = true,
         landsWherePointed: Bool = true,
@@ -117,8 +118,7 @@ public struct Settings: Sendable, Equatable, Codable {
         tapsToToggle: Bool = true,
         hearsLongTakesAsYouGo: Bool = true,
         usesScreenWords: Bool = true,
-        answersOtherApps: Bool = false,
-        namesFromMeet: Bool = false
+        otherAppsMay: Set<Access> = []
     ) {
         self.hotkey = hotkey
         self.microphonePriority = microphonePriority
@@ -131,6 +131,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.launchAtLogin = launchAtLogin
         self.keepTakes = keepTakes
         self.keepMeetings = keepMeetings
+        self.callRules = callRules
         self.saveAudio = saveAudio
         self.learnFromFixes = learnFromFixes
         self.landsWherePointed = landsWherePointed
@@ -139,8 +140,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.tapsToToggle = tapsToToggle
         self.hearsLongTakesAsYouGo = hearsLongTakesAsYouGo
         self.usesScreenWords = usesScreenWords
-        self.answersOtherApps = answersOtherApps
-        self.namesFromMeet = namesFromMeet
+        self.otherAppsMay = otherAppsMay
     }
 
     /// Decodes leniently: a key missing from older stored settings takes its default.
@@ -184,6 +184,9 @@ public struct Settings: Sendable, Equatable, Codable {
         keepMeetings =
             (try? container.decodeIfPresent(TakeRetention.self, forKey: .keepMeetings))
             ?? defaults.keepMeetings
+        callRules =
+            (try? container.decodeIfPresent([String: CallRule].self, forKey: .callRules))
+            ?? defaults.callRules
         saveAudio =
             try container.decodeIfPresent(Bool.self, forKey: .saveAudio) ?? defaults.saveAudio
         learnFromFixes =
@@ -207,18 +210,19 @@ public struct Settings: Sendable, Equatable, Codable {
         usesScreenWords =
             (try? container.decodeIfPresent(Bool.self, forKey: .usesScreenWords))
             ?? defaults.usesScreenWords
-        answersOtherApps =
-            (try? container.decodeIfPresent(Bool.self, forKey: .answersOtherApps))
-            ?? defaults.answersOtherApps
-        namesFromMeet =
-            (try? container.decodeIfPresent(Bool.self, forKey: .namesFromMeet))
-            ?? defaults.namesFromMeet
+        // ADR 0010 D104
+        let legacyAnswers = try? legacy.decodeIfPresent(Bool.self, forKey: .answersOtherApps)
+        otherAppsMay =
+            (try? container.decodeIfPresent([String].self, forKey: .otherAppsMay))
+            .map { Set($0.compactMap(Access.init(rawValue:))) }
+            ?? (legacyAnswers == true ? [.hearFiles] : defaults.otherAppsMay)
     }
 
     // ADR 0007 D38
     private enum LegacyKeys: String, CodingKey {
         case retentionDays
         case otherAudio
+        case answersOtherApps
     }
 
     /// The stored settings, or `fallback` when nothing valid is stored.

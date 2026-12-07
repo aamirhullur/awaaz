@@ -40,7 +40,7 @@ public enum Wire {
         return Array(data) + [UInt8(ascii: "\n")]
     }
 
-    // ADR 0015 D19
+    // ADR 0015 D23
     static func isText(_ bytes: some Collection<UInt8>) -> Bool {
         !bytes.contains(0) && String(validating: bytes, as: UTF8.self) != nil
     }

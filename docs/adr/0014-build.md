@@ -683,3 +683,9 @@ Measured on 2026-12-07 on a 10-core Mac under `nice -n 10`: a cold `swift build 
 Where: `script/verify.py` (script/verify.py failure report)
 
 A failed run prints each compiler error with its source and caret lines, and every issue each failed test recorded with its detail lines, so the CI log alone says what broke (2026-12-07: run 47857572655 printed the last 4000 characters of the build, which a single 4000 character compile command filled, and never showed its one compiler error; run 47871761019 failed 4 tests and printed only the first line of the first). It shows at most 40 lines a failure and 400 in all, and names the cut and the full log: past that a log is too long to read in the console, and CI uploads the verify-logs folder, which now holds the build log too. The folder is emptied before each run that builds, so it never carries the logs of an earlier run.
+
+### D113. Ad hoc signing for builds without an identity
+
+Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDENTITY)
+
+`AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.

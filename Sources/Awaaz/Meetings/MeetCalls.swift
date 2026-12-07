@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import os
 
-// ADR 0017 D33
+// ADR 0017 D37
 @Observable
 final class MeetCalls {
     /// What ties connections to one meeting: its code, or the connection until its roster names one.
@@ -65,7 +65,7 @@ final class MeetCalls {
         return .code(code)
     }
 
-    // ADR 0017 D34
+    // ADR 0017 D38
     private func join(_ call: Int, at key: Key) -> Key {
         if meetings[key]?.leftAt != nil || meetings[key] == nil {
             begin(key)

@@ -19,8 +19,8 @@ nonisolated struct AppHearing: RemoteHearing {
         try await Self.transcribe(request, audio: audio, in: app, updates: updates).get()
     }
 
-    func allows(_ access: Access) async -> Bool {
-        await Self.allows(access, in: app)
+    func allows(_ ask: Ask) async -> Bool {
+        await Self.allows(ask, in: app)
     }
 
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
@@ -29,19 +29,19 @@ nonisolated struct AppHearing: RemoteHearing {
     }
 
     // ADR 0015 D14
-    @MainActor static func allows(_ access: Access, in app: AppState) -> Bool {
-        switch access {
-        case .readMeetings, .transcribe: app.settings.answersOtherApps
-        // ADR 0010 D104
-        case .meetNames: app.settings.namesFromMeet
-        }
+    @MainActor static func allows(_ ask: Ask, in app: AppState) -> Bool {
+        let allowed = app.settings.otherAppsMay.contains(ask.access)
+        app.recentRequests.note(ask, refused: !allowed)
+        return allowed
     }
 
     func meet(_ signal: MeetSignal, call: Int) async {
         await Self.meet(signal, call: call, in: app)
     }
 
+    // ADR 0010 D106
     @MainActor static func meet(_ signal: MeetSignal, call: Int, in app: AppState) {
+        guard app.settings.otherAppsMay.contains(.meetNames) else { return }
         app.meetings.meet.receive(signal, call: call)
     }
 

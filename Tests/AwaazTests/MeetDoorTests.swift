@@ -65,26 +65,41 @@ import Testing
         #expect(relay.allSatisfy(SourceScan.files().contains))
     }
 
-    @Test func withBothSettingsOffNothingOpens() async throws {
+    @Test func theMeetSwitchIsOffByDefaultAndAloneOpensTheSocket() async throws {
         defer { clean() }
         let app = try app()
+        #expect(!app.settings.otherAppsMay.contains(.meetNames))
+        #expect(await !AppHearing(app: app).allows(Ask(.meetCall, caller: nil)))
         let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
-        door.isOpen = RemoteDoor.opens(for: app.settings)
+        door.allowed = [.meetNames]
         await door.settled?.value
-        #expect(door.settled == nil)
-        #expect(!FileManager.default.fileExists(atPath: socket))
-        #expect(throws: RemoteError.notRunning) { try RemoteClient(path: socket) }
-        #expect(RemoteDoor.opens(for: Settings(namesFromMeet: true)))
-        #expect(RemoteDoor.opens(for: Settings(answersOtherApps: true)))
-        #expect(await !AppHearing(app: app).allows(.meetNames))
-        #expect(await !AppHearing(app: app).allows(.transcribe))
+        #expect(FileManager.default.fileExists(atPath: socket))
+        door.allowed = []
+        await door.settled?.value
+    }
+
+    @Test func withTheSwitchOffTheAppTakesNoSignalAndTurningItOffEndsTheCall() throws {
+        defer { clean() }
+        let app = try app()
+        let calls = app.meetings.meet
+        AppHearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1, in: app)
+        #expect(calls.meetings.isEmpty)
+        app.settings.otherAppsMay = [.meetNames]
+        AppHearing.meet(.roster(names: ["Ada Ode"], code: "abc-defg-hij"), call: 1, in: app)
+        AppHearing.meet(.speaking(name: "Ada Ode", start: 1000), call: 1, in: app)
+        #expect(calls.live?.turns.count == 1)
+        app.settings.otherAppsMay = []
+        #expect(calls.live == nil)
+        #expect(calls.meetings.values.allSatisfy { $0.turns.allSatisfy { $0.end != nil } })
+        AppHearing.meet(.speaking(name: "Rin Kato", start: 2000), call: 1, in: app)
+        #expect(calls.live == nil)
     }
 
     @Test func theHelperHandsARosterAndSpeakingToTheMeetingWithOnlyNamesFromMeetOn() async throws {
         defer { clean() }
-        let app = try app(Settings(namesFromMeet: true))
+        let app = try app(Settings(otherAppsMay: [.meetNames]))
         let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
-        door.isOpen = RemoteDoor.opens(for: app.settings)
+        door.allowed = app.settings.otherAppsMay
         await door.settled?.value
         let client = try RemoteClient(path: socket)
         defer { client.close() }
@@ -93,7 +108,7 @@ import Testing
         defer { close(null) }
         client.send(.transcribe(TranscribeRequest()), file: null)
         #expect(try await events.next(isolation: #isolation) == .failed(.off))
-        #expect(await !AppHearing(app: app).allows(.readMeetings))
+        #expect(await !AppHearing(app: app).allows(Ask(.listMeetings, caller: nil)))
 
         let helper = Process()
         let input = Pipe()
@@ -131,7 +146,7 @@ import Testing
         #expect(ended.turns.allSatisfy { $0.end != nil })
         #expect(await eventually { !helper.isRunning })
         #expect(helper.terminationStatus == 0)
-        door.isOpen = false
+        door.allowed = []
         await door.settled?.value
     }
 }

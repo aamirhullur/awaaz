@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Darwin
 import Foundation
@@ -21,6 +22,7 @@ final class FakeHearing: RemoteHearing {
         let content: [UInt8]
         let steps: AsyncStream<Step>.Continuation
         let ending: AsyncStream<Ending>
+        let updates: @Sendable (TranscriptUpdate) -> Void
     }
 
     /// Holds every Meet signal at the door until opened.
@@ -56,29 +58,28 @@ final class FakeHearing: RemoteHearing {
     let calls: AsyncStream<Call>
     let signals: AsyncStream<Signal>
     private let signalSink: AsyncStream<Signal>.Continuation
+    let gate: Gate?
     private let sink: AsyncStream<Call>.Continuation
     let statusAsked: AsyncStream<Void>
     private let statusSink: AsyncStream<Void>.Continuation
     let report: RemoteStatus
-    let readsAllowed: Bool
-    let refused: Set<Access>
-    let gate: Gate?
+    private let switches: Mutex<Set<Access>>
+    private let asked = Mutex<[Ask]>([])
     let answer: @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply
 
     init(
         report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false),
-        readsAllowed: Bool = true, refused: Set<Access> = [], gate: Gate? = nil,
+        allowed: Set<Access> = Set(Access.allCases), gate: Gate? = nil,
         answer: @escaping @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply = { _ in
             Reply()
         }
     ) {
         (calls, sink) = AsyncStream.makeStream(of: Call.self)
-        (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
-        self.refused = refused
-        self.gate = gate
         (statusAsked, statusSink) = AsyncStream.makeStream(of: Void.self)
         self.report = report
-        self.readsAllowed = readsAllowed
+        switches = Mutex(allowed)
+        self.gate = gate
+        (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
         self.answer = answer
     }
 
@@ -87,8 +88,16 @@ final class FakeHearing: RemoteHearing {
         return report
     }
 
-    func allows(_ access: Access) async -> Bool {
-        !refused.contains(access) && (access != .readMeetings || readsAllowed)
+    var asks: [Ask] { asked.withLock { $0 } }
+
+    func allows(_ ask: Ask) async -> Bool {
+        asked.withLock { $0.append(ask) }
+        return switches.withLock { $0.contains(ask.access) }
+    }
+
+    var allowed: Set<Access> {
+        get { switches.withLock { $0 } }
+        set { switches.withLock { $0 = newValue } }
     }
 
     func finishSignals() { signalSink.finish() }
@@ -114,7 +123,8 @@ final class FakeHearing: RemoteHearing {
         defer { endingSink.finish() }
         sink.yield(
             Call(
-                request: request, audio: audio, content: content, steps: stepSink, ending: ending))
+                request: request, audio: audio, content: content, steps: stepSink, ending: ending,
+                updates: updates))
         for await step in steps {
             switch step {
             case .update(let update):

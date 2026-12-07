@@ -64,11 +64,6 @@ final class BoxesModel {
         "dev.zed.Zed", "com.jetbrains.intellij", "com.sublimetext.4",
     ]
 
-    // ADR 0005 D13
-    static func isBrowser(_ bundleID: String) -> Bool {
-        Browsers.contains(bundleID)
-    }
-
     static func key(bundleID: String, site: String) -> String {
         "\(bundleID)#\(site)"
     }

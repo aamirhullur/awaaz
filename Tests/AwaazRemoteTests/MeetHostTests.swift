@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Darwin
 import Foundation
@@ -199,7 +200,8 @@ extension SocketTests {
         }
 
         @Test func meetSignalsAreRefusedWhenNamesFromMeetIsOff() async throws {
-            let rig = try Rig(hearing: FakeHearing(refused: [.meetNames]))
+            let rig = try Rig(
+                hearing: FakeHearing(allowed: Set(Access.allCases).subtracting([.meetNames])))
             let connection = try rig.connect()
             #expect(try await connection.ask(.meet(.muted(true))) == .failed(.off))
             let host = try Host([MeetHost.origin, "--socket", rig.path])
@@ -211,7 +213,7 @@ extension SocketTests {
         }
 
         @Test func aTranscribeIsRefusedWhenOnlyNamesFromMeetIsOn() async throws {
-            let rig = try Rig(hearing: FakeHearing(refused: [.transcribe]))
+            let rig = try Rig(hearing: FakeHearing(allowed: [.meetNames]))
             let connection = try rig.connect()
             #expect(try await connection.askTranscribe() == .failed(.off))
             #expect(try await connection.ask(.status) == .status(rig.hearing.report))

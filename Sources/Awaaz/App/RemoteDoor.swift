@@ -4,12 +4,24 @@ import Foundation
 import os
 
 // ADR 0010 D100
-final class RemoteDoor {
-    private let server: RemoteServer<AppHearing>
+final class RemoteDoor<Hearing: RemoteHearing> {
+    private let server: RemoteServer<Hearing>
     private let folder: URL
     private(set) var settled: Task<Void, Never>?
 
-    var isOpen = false {
+    var allowed: Set<Access> = [] {
+        didSet {
+            // ADR 0015 D20
+            let revoked = oldValue.subtracting(allowed)
+            if !revoked.isEmpty { server.revoke(revoked) }
+            // ADR 0015 D29
+            let granted = allowed.subtracting(oldValue)
+            if !granted.isEmpty { server.grant(granted) }
+            isOpen = !allowed.isEmpty
+        }
+    }
+
+    private var isOpen = false {
         didSet {
             guard isOpen != oldValue else { return }
             let (previous, server, folder, open) = (settled, server, folder, isOpen)
@@ -20,12 +32,9 @@ final class RemoteDoor {
         }
     }
 
-    // ADR 0010 D104
-    static func opens(for settings: Settings) -> Bool {
-        settings.answersOtherApps || settings.namesFromMeet
-    }
+    var path: String { server.path }
 
-    init(folder: URL, hearing: AppHearing) {
+    init(folder: URL, hearing: Hearing) {
         self.folder = folder
         server = RemoteServer(
             path: folder.appending(path: SocketPlace.fileName).path(percentEncoded: false),
@@ -34,7 +43,7 @@ final class RemoteDoor {
 
     @concurrent
     private static func set(
-        _ server: RemoteServer<AppHearing>, open: Bool, in folder: URL
+        _ server: RemoteServer<Hearing>, open: Bool, in folder: URL
     ) async {
         guard open else {
             server.stop()

@@ -1,4 +1,4 @@
-// ADR 0015 D19
+// ADR 0015 D23
 struct NativeFrames<Input: AsyncIteratorProtocol<UInt8, any Error>> {
     enum Frame: Equatable {
         case message([UInt8])
