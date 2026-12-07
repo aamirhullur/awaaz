@@ -18,8 +18,14 @@ VERSION="${AWAAZ_VERSION:-0.1.0}"
 CONFIG="${AWAAZ_CONFIG:-release}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=script/signing.sh
-source "$ROOT_DIR/script/signing.sh"
+# ADR 0014 D111
+if [ "${AWAAZ_SIGN_IDENTITY:-}" = "-" ]; then
+  SIGN_IDENTITY="-"
+  TEAM_ID="ad hoc"
+else
+  # shellcheck source=script/signing.sh
+  source "$ROOT_DIR/script/signing.sh"
+fi
 RESOURCES_DIR="$ROOT_DIR/Resources"
 DIST_DIR="${AWAAZ_DIST_DIR:-$ROOT_DIR/dist}"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
@@ -152,6 +158,10 @@ ENTITLEMENTS="$RESOURCES_DIR/$PRODUCT.entitlements"
 PROFILE="$RESOURCES_DIR/embedded.provisionprofile"
 if [ "${AWAAZ_KEYCHAIN:-0}" = "1" ] && [ "$FLAVOR" != "prod" ]; then
   echo "error: AWAAZ_KEYCHAIN=1 needs the prod flavor, the profile is for com.razah.awaaz" >&2
+  exit 1
+fi
+if [ "${AWAAZ_KEYCHAIN:-0}" = "1" ] && [ "$SIGN_IDENTITY" = "-" ]; then
+  echo "error: AWAAZ_KEYCHAIN=1 needs an Apple Development identity, not ad hoc signing" >&2
   exit 1
 fi
 if [ "${AWAAZ_KEYCHAIN:-0}" = "1" ] && [ ! -f "$PROFILE" ]; then
