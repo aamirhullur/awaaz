@@ -675,3 +675,9 @@ The You track's lines and the call lines no pass has sorted point at no speaker,
 Where: `Sources/AwaazStore/Migrations.swift` (Migrations v13), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.addBookmark(at:to:)), `Tests/AwaazStoreTests/MeetingStoreTests.swift` (MeetingStoreTests.bookmarksMigratePreserveSpeakingMarksAndFollowMeetingDeletion)
 
 A person's marks (ADR 0017 D21) are rows of `meeting_bookmarks`, apart from `meeting_marks`, which hold the speaking spans the speaker sorting reads; the store calls them bookmarks so the two never mix. Each is the seconds since the meeting began. The table cascades from `meetings`, so deleting a meeting, Delete All (D108) and meeting keeping (D109) take its marks with it, and undoing a delete puts them back (D110), and Export All writes them under `bookmarks` with their meeting. Migration v13 adds the table and leaves every earlier row as it was.
+
+### D113. A title from the calendar fills only an untitled meeting
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.titleUntitledMeeting(id:_:)), `Tests/AwaazStoreTests/MeetingStoreTests.swift` (MeetingStoreTests.aTitleFillsOnlyAnUntitledMeeting)
+
+A meeting starts with no title and the page reads it as its app's call. The calendar's title (ADR 0017 D26) is written in one statement that changes the row only while its title is empty, so a title the person typed, before or during the lookup, is never replaced, and a second lookup changes nothing.

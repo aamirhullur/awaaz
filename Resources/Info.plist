@@ -36,6 +36,8 @@
   <string>Awaaz listens while you hold the hotkey so it can turn your voice into text. It also listens to your microphone while you record a meeting. Audio never leaves this Mac.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Awaaz can mute other apps while you hold the hotkey, so a video on your speakers is not typed as your words. When you record a meeting, it hears the call's audio to write the transcript. Audio never leaves this Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Awaaz reads the calendar event a recorded meeting belongs to, so the transcript gets the event's name and spells the names of the people invited. It never changes your calendar, and nothing leaves this Mac.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
   <!-- Keeps the app's info logs, which the system otherwise drops, so a take that hangs can
