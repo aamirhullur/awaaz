@@ -58,7 +58,7 @@ extension SocketTests {
         }
 
         @Test func aReadTheSwitchForbidsIsRefusedAsOff() async throws {
-            let rig = try Rig(hearing: FakeHearing(readsAllowed: false))
+            let rig = try Rig(hearing: FakeHearing(allowed: []))
             let connection = try rig.connect()
             #expect(try await connection.ask(.meetings(.list(limit: 3))) == .failed(.off))
         }

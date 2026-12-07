@@ -75,7 +75,8 @@ let package = Package(
         .target(name: "AwaazRemote", dependencies: ["AwaazCore"], swiftSettings: library),
         .target(name: "AwaazMeetings", dependencies: ["AwaazCore"], swiftSettings: library),
         .executableTarget(
-            name: "AwaazCommand", dependencies: ["AwaazRemote"], swiftSettings: library),
+            name: "AwaazCommand", dependencies: ["AwaazCore", "AwaazRemote"],
+            swiftSettings: library),
         .target(
             name: "AwaazTestSupport", dependencies: ["AwaazAudio"], path: "Tests/AwaazTestSupport",
             swiftSettings: library),

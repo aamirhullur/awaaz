@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Foundation
 import Testing
@@ -8,10 +9,10 @@ import Testing
     @Test func aTerminalNeverGetsAControlSequenceFromMeetingText() {
         let text = "# Call\u{1B}]0;owned\u{07}\n\n**Eve\u{9B}31m** (0:01): hi\u{202E}there\tok\r\n"
         #expect(
-            Answer.printable(text, keepingLines: true)
+            Printable.cleaned(text, keepingLines: true)
                 == "# Call\u{FFFD}]0;owned\u{FFFD}\n\n**Eve\u{FFFD}31m** (0:01): hi\u{FFFD}there\tok\u{FFFD}\n"
         )
-        #expect(Answer.printable("a\nb\u{1B}c", keepingLines: false) == "a b\u{FFFD}c")
+        #expect(Printable.cleaned("a\nb\u{1B}c", keepingLines: false) == "a b\u{FFFD}c")
     }
 
     @Test func jsonWritesEveryHiddenCharacterAsAnEscapeAndKeepsItsText() throws {
@@ -34,9 +35,24 @@ import Testing
         #expect(lines.first?["text"] as? String == text)
     }
 
+    // ADR 0015 D17
+    @Test func lineAndParagraphSeparatorsAndFormatCharactersAreHidden() throws {
+        let hidden: [UInt32] = [
+            0x2028, 0x2029, 0x00AD, 0x200B, 0x2060, 0x2061, 0x2064, 0x206A, 0x206F, 0xFEFF, 0xFFF9,
+            0xFFFB, 0x110BD, 0xE0001, 0xE0041, 0xE007F,
+        ]
+        for value in hidden {
+            let scalar = try #require(Unicode.Scalar(value))
+            let name = "Dee" + String(scalar) + "Quill"
+            #expect(Printable.hides(scalar), "U+\(String(value, radix: 16, uppercase: true))")
+            #expect(Printable.cleaned(name, keepingLines: false) == "Dee\u{FFFD}Quill")
+            #expect(Printable.cleaned(name, keepingLines: true) == "Dee\u{FFFD}Quill")
+        }
+    }
+
     @Test func emojiAndOtherScriptsPassUntouched() {
         let text =
             "Priya \u{1F469}\u{200D}\u{1F4BB} \u{0928}\u{092E}\u{0938}\u{094D}\u{0924}\u{0947}\n"
-        #expect(Answer.printable(text, keepingLines: true) == text)
+        #expect(Printable.cleaned(text, keepingLines: true) == text)
     }
 }

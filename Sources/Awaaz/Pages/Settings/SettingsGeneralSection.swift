@@ -53,15 +53,7 @@ struct SettingsGeneralSection: View {
             appState.settings.launchAtLogin = LaunchAtLogin.isEnabled
         }
         LandingSettings()
-        AwaazCard {
-            SettingToggle(
-                "Let other apps use awaaz",
-                detail:
-                    "Any app on this Mac can transcribe audio files with the awaaz command and your dictionary. Nothing leaves the Mac.",
-                isOn: $appState.settings.answersOtherApps
-            )
-            .accessibilityIdentifier("settings.general.answersOtherApps")
-        }
+        OtherAppsSettings()
     }
 
     private var holdsMenuBar: Bool {

@@ -32,14 +32,22 @@ extension OffscreenUI {
             }
         }
 
-        @Test func theOtherAppsToggleTurnsTheSettingOn() async throws {
+        @Test func eachOtherAppsSwitchTurnsOnItsOwnKind() async throws {
             try await UIWorld.run { world in
-                #expect(!world.appState.settings.answersOtherApps)
+                #expect(world.appState.settings.otherAppsMay.isEmpty)
                 let section = world.environment(SettingsGeneralSection())
                 try section.inspect()
-                    .find(viewWithAccessibilityIdentifier: "settings.general.answersOtherApps")
+                    .find(viewWithAccessibilityIdentifier: "settings.general.otherApps.readTakes")
                     .find(ViewType.Toggle.self).tap()
-                #expect(world.appState.settings.answersOtherApps)
+                #expect(world.appState.settings.otherAppsMay == [.readTakes])
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.general.otherApps.hearFiles")
+                    .find(ViewType.Toggle.self).tap()
+                #expect(world.appState.settings.otherAppsMay == [.hearFiles, .readTakes])
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.general.otherApps.readTakes")
+                    .find(ViewType.Toggle.self).tap()
+                #expect(world.appState.settings.otherAppsMay == [.hearFiles])
             }
         }
 

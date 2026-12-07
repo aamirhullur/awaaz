@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Darwin
 import Foundation
@@ -5,7 +6,65 @@ import Testing
 
 @testable import Awaaz
 
-@MainActor @Suite struct RemoteDoorTests {
+@MainActor @Suite(.timeLimit(.minutes(1))) struct RemoteDoorTests {
+    nonisolated final class HeldHearing: RemoteHearing {
+        let started: AsyncStream<Void>
+        private let startedSink: AsyncStream<Void>.Continuation
+
+        init() {
+            (started, startedSink) = AsyncStream.makeStream(of: Void.self)
+        }
+
+        func status() async -> RemoteStatus {
+            RemoteStatus(appVersion: "1.0", english: .ready, takeRunning: false)
+        }
+
+        func allows(_ ask: Ask) async -> Bool { true }
+
+        func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
+            Reply()
+        }
+
+        func transcribe(
+            _ request: TranscribeRequest, audio: Int32,
+            updates: @escaping @Sendable (TranscriptUpdate) -> Void
+        ) async throws(TranscribeFailure) -> Transcript {
+            startedSink.yield()
+            let (forever, _) = AsyncStream.makeStream(of: Void.self)
+            for await _ in forever {}
+            throw .cancelled
+        }
+    }
+
+    // ADR 0015 D20
+    @Test func turningHearOffStopsARunningTranscribeAndKeepsTheSocketForReads() async throws {
+        let folder = URL(filePath: NSTemporaryDirectory()).appending(
+            path: "rd-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hearing = HeldHearing()
+        let door = RemoteDoor(folder: folder, hearing: hearing)
+        defer { door.allowed = [] }
+        door.allowed = [.hearFiles, .readTakes]
+        await door.settled?.value
+        let client = try RemoteClient(path: door.path)
+        defer { client.close() }
+        let null = open("/dev/null", O_RDONLY)
+        defer { close(null) }
+        client.send(.transcribe(TranscribeRequest()), file: null)
+        for await _ in hearing.started { break }
+        door.allowed = [.readTakes]
+        var events = client.events.makeAsyncIterator()
+        #expect(try await events.next(isolation: #isolation) == .failed(.off))
+        await door.settled?.value
+        client.send(.status)
+        guard case .status = try await events.next(isolation: #isolation) else {
+            Issue.record("the socket should stay open for reads")
+            return
+        }
+    }
+
     @Test func openingListensForTheAppAndClosingRemovesTheSocket() async throws {
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "rd-\(UUID().uuidString.prefix(8))")
@@ -16,7 +75,7 @@ import Testing
         let app = AppState(offscreen: nil, defaults: defaults, storeDirectory: folder)
         let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
         let socket = folder.appending(path: SocketPlace.fileName).path(percentEncoded: false)
-        door.isOpen = true
+        door.allowed = [.hearFiles]
         await door.settled?.value
         var info = stat()
         #expect(lstat(socket, &info) == 0)
@@ -33,7 +92,7 @@ import Testing
         }
         #expect(!status.takeRunning)
         client.close()
-        door.isOpen = false
+        door.allowed = []
         await door.settled?.value
         #expect(!FileManager.default.fileExists(atPath: socket))
         #expect(throws: RemoteError.notRunning) { try RemoteClient(path: socket) }

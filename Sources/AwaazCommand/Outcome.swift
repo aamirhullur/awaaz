@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Foundation
 
@@ -26,7 +27,7 @@ enum Outcome: Int32 {
     static func message(_ failure: TranscribeFailure, locale: String? = nil) -> String {
         switch failure {
         case .busy: "Awaaz is busy with another take or request; try again when it ends."
-        case .off: offline
+        case .off: off(.hearFiles)
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
         case .fileUnreadable: "Awaaz could not read the file it was sent."
@@ -37,13 +38,17 @@ enum Outcome: Int32 {
         }
     }
 
-    static let offline = "Let other apps use awaaz is off in Awaaz Settings, General."
+    // ADR 0015 D18
+    static func off(_ access: Access) -> String {
+        "\(access.name) is off in Awaaz Settings, General, Other apps."
+    }
 
     static func message(_ failure: TranscribeFailure, reading request: MeetingsRequest) -> String {
         switch (failure, request) {
         case (.notFound, .show(.id(let id), _)): "Awaaz has no meeting \(id.uuidString)."
         case (.notFound, _): "Awaaz has no meetings yet."
         case (.internal, _): "Awaaz could not read its meetings."
+        case (.off, _): off(.readTakes)
         default: message(failure)
         }
     }

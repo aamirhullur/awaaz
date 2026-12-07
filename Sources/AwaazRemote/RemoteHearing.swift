@@ -9,8 +9,8 @@ public protocol RemoteHearing: Sendable {
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript
 
-    /// Whether the person lets other apps do what `access` names; the server asks before each request that needs it.
-    func allows(_ access: Access) async -> Bool
+    /// Whether the person lets other apps make this request; the server asks before serving each one that needs a switch, served or not.
+    func allows(_ ask: Ask) async -> Bool
 
     /// Reads meetings without changing them; throws notFound for a meeting the store does not hold.
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply
