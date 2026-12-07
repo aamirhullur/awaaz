@@ -319,7 +319,7 @@ public struct DictionaryMatcher: Sendable {
         guard run.spellsLetters, !CommonWords.contains(run.joined),
             !Self.wellKnownAcronyms.contains(run.joined), !heldLetters.contains(run.joined)
         else { return [] }
-        let said = run.joined.compactMap { Self.letterSpellings[$0] }.joined()
+        let said = Self.reading(of: run.joined)
         return (byForm[said] ?? []).filter { index in
             index < dictionaryCount && terms[index].wordCount == 1 && !terms[index].isCommon
                 && terms[index].forms[0] == said
@@ -343,6 +343,10 @@ public struct DictionaryMatcher: Sendable {
         "sli", "slo", "smb", "sop", "sre", "ssl", "sso", "svg", "svp", "tba", "tbd", "tcv", "tls",
         "tts", "uat", "udp", "uuid", "vpc", "wau", "yaml", "yoy", "zk",
     ]
+
+    static func reading(of letters: String) -> String {
+        letters.compactMap { letterSpellings[$0] }.joined()
+    }
 
     // ADR 0008 D126
     private static let letterSpellings: [Character: String] = [

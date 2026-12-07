@@ -163,7 +163,7 @@ import Testing
             ("LNMDA", "Elenemdia"),
         ])
     func lettersSaidByName(text: String, expected: String) {
-        let matcher = DictionaryMatcher(words: ["Emdia", "Giemdia", "Elenemdia", "Aedne", "cmux"])
+        let matcher = DictionaryMatcher(words: ["Emdia", "Giemdia", "Elenemdia", "Aedne", "qorvix"])
         #expect(matcher.correct(text) == expected)
     }
 
@@ -188,8 +188,8 @@ import Testing
     @Test(
         "initials right before a capitalized word are a person's and stay",
         arguments: [
-            "J.R.R. Tolkien wrote it.", "Ask M.D.A. Smith first.", "by M.D.A Smith",
-            "I met M.D.A. Then lunch", "J R R Tolkien wrote it", "JRR Tolkien",
+            "J.R.R. Tavelmoor wrote it.", "Ask M.D.A. Smith first.", "by M.D.A Smith",
+            "I met M.D.A. Then lunch", "J R R Tavelmoor wrote it", "JRR Tavelmoor",
             "Ask MDA Smith first.",
         ])
     func initialsStay(text: String) {
@@ -208,20 +208,22 @@ import Testing
     }
 
     @Test(
-        "a well-known acronym stays, though a dictionary word sounds like its letters",
+        "a well-known acronym stays, though the dictionary has the word its letters said by name spell",
         arguments: [
-            ("Our KPI rose again.", "Kapii"), ("Ask the AGI question.", "agii"),
-            ("Ping the CTO today.", "citio"), ("Start with EDA first.", "Edia"),
-            ("Dates are TBA for now.", "tibia"), ("The SLA is tight.", "esela"),
-            ("Page the SRE now.", "esare"), ("DAU went up.", "Diau"),
-            ("We use ADT for alarms.", "Aditi"), ("Sign the DPA today.", "Dipia"),
-            ("The SMB plan is cheaper.", "Esembi"), ("Follow the SOP.", "Esopi"),
-            ("It is BAU for now.", "Biau"), ("Book the HRA.", "Achara"),
-            ("Ship it OTA tonight.", "Otia"), ("UAT starts Monday.", "Uati"),
-            ("The DAG failed.", "Diagi"), ("What is the IRR?", "Iarar"),
-            ("Is it a ZK proof?", "Zika"), ("Ask the CNA today.", "Ciena"),
+            ("Our KPI rose again.", "KPI"), ("Ask the AGI question.", "AGI"),
+            ("Ping the CTO today.", "CTO"), ("Start with EDA first.", "EDA"),
+            ("Dates are TBA for now.", "TBA"), ("The SLA is tight.", "SLA"),
+            ("Page the SRE now.", "SRE"), ("DAU went up.", "DAU"),
+            ("We use ADT for alarms.", "ADT"), ("Sign the DPA today.", "DPA"),
+            ("The SMB plan is cheaper.", "SMB"), ("Follow the SOP.", "SOP"),
+            ("It is BAU for now.", "BAU"), ("Book the HRA.", "HRA"),
+            ("Ship it OTA tonight.", "OTA"), ("UAT starts Monday.", "UAT"),
+            ("The DAG failed.", "DAG"), ("What is the IRR?", "IRR"),
+            ("Is it a ZK proof?", "ZK"), ("Ask the CNA today.", "CNA"),
         ])
-    func knownAcronymsStay(text: String, word: String) {
+    func knownAcronymsStay(text: String, acronym: String) {
+        let word = DictionaryMatcher.reading(of: acronym.lowercased()).capitalized
+        #expect(word.count > acronym.count)
         #expect(DictionaryMatcher(words: [word]).correct(text) == text)
     }
 
@@ -242,11 +244,12 @@ import Testing
     func lettersNeverReachScreenWords() {
         let onScreen = "I asked Emdia about it, then Emdia answered"
         let screenOnly = DictionaryMatcher(
-            words: ["Claude"], replacements: [], screen: ScreenWords(text: onScreen))
+            words: ["Vantor"], replacements: [], screen: ScreenWords(text: onScreen))
         #expect(screenOnly.correct("ask MDA now") == "ask MDA now")
         let both = DictionaryMatcher(
             words: ["Emdia"], replacements: [],
-            screen: ScreenWords(text: "I asked Claude about it, then Claude answered"))
+            screen: ScreenWords(text: "I asked Clowd about it, then Clowd answered"))
+        #expect(both.correct("ask MDA and cloud") == "ask Emdia and Clowd")
         #expect(both.correct("ask MDA and cloud") { _, _ in true } == "ask Emdia and cloud")
     }
 
@@ -277,14 +280,15 @@ import Testing
         arguments: [
             "API", "AWS", "CEO", "PR", "iOS", "URL", "SQL", "MCP", "SDK", "CLI", "LLM", "GPT",
             "CSV", "JSON", "KPI", "NPM", "SVG", "HTML", "UI", "UX", "AI", "ML", "VM", "DM", "ID",
-            "CTO", "GCP", "PRD", "RDS", "CPU", "CI", "CRM", "VPN", "PSST", "AGI", "TBD", "TBA",
+            "CTO", "GCP", "PRD", "RDS", "CPU", "CI", "CRM", "VPN", "SFTP", "AGI", "TBD", "TBA",
             "EOD", "ETA", "FYI", "OKR", "QA", "SRE", "SLA", "KT", "KC", "IV", "EV", "CC", "DJ",
             "LNA", "MLE", "LX", "RT", "LN", "NV", "RD", "M L", "K T", "C.T.O.", "P.R.",
         ])
     func acronymsStay(acronym: String) {
         let matcher = DictionaryMatcher(words: [
-            "T3 Code", "Aedne", "cmux", "Claude", "ChatGPT", "CLAUDE.md", "Tailscale", "Hertz",
-            "Xcode", "Gabcorp", "Codex", "Parakeet", "Raycast", "Qwen", "Emdia", "Pierre", "Saad",
+            "Q7 Desk", "Aedne", "qorvix", "Corvane", "ChatQRX", "CORVANE.md", "Wirelume", "Herrow",
+            "Buildora", "Gabcorp", "Scribex", "Wrenlet", "Beamdock", "Qorra", "Emdia", "Pierre",
+            "Saad",
             "Josip", "Debi", "Pierette", "Emil", "Emel", "Kati", "Katie", "Casey", "Cici", "Evi",
             "Ivy", "Esme", "Evie", "Cece", "Deejay", "Dija", "Elsa", "Alex", "Elena", "Emily",
             "Ellie", "Artie", "Ellen",
