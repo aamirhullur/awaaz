@@ -18,8 +18,8 @@ import Observation
 
         var summary: String {
             switch what {
-            case .hearFile: "Heard a file"
-            case .listMeetings: "Listed meetings"
+            case .hearFile: "Hear a file"
+            case .listMeetings: "List meetings"
             case .readMeeting: "Read a meeting"
             }
         }

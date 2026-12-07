@@ -59,7 +59,7 @@ import Testing
         }
 
         isolated deinit {
-            app.remoteDoor?.isOpen = false
+            app.remoteDoor?.allowed = []
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
@@ -104,7 +104,10 @@ import Testing
         #expect(entries.map(\.what) == [.hearFile, .readMeeting, .listMeetings])
         #expect(entries.map(\.refused) == [true, false, false])
         #expect(entries.map(\.access) == [.hearFiles, .readTakes, .readTakes])
-        #expect(entries.map(\.summary) == ["Heard a file", "Read a meeting", "Listed meetings"])
+        #expect(entries.map(\.summary) == ["Hear a file", "Read a meeting", "List meetings"])
+        #expect(
+            OtherAppsSettings.spoken(entries[0]).contains(
+                "refused because Hear audio files was off"))
         let me = ProcessInfo.processInfo.processName
         #expect(entries.allSatisfy { $0.caller.map(me.hasPrefix) == true })
         #expect(zip(entries, entries.dropFirst()).allSatisfy { $0.at >= $1.at })

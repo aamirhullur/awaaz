@@ -7,7 +7,7 @@ import Testing
 @testable import AwaazRemote
 
 extension SocketTests {
-    @Suite struct AccessKindsTests {
+    @Suite(.timeLimit(.minutes(1))) struct AccessKindsTests {
         typealias Command = CommandTests.Command
 
         let heard = Transcript(text: "Hello world.", heard: .seconds(2), engine: .parakeet)
@@ -110,5 +110,117 @@ extension SocketTests.AccessKindsTests {
         let caller = try #require(rig.hearing.asks.first?.caller)
         #expect(caller != Posix.commandName)
         #expect(ProcessInfo.processInfo.processName.hasPrefix(caller))
+    }
+}
+
+extension SocketTests.AccessKindsTests {
+    typealias Lines = SocketTests.OneRequestTests
+
+    // ADR 0015 D20
+    @Test func revokingReadsEndsAReadNotYetHandedOverWithOff() async throws {
+        let (reached, reachedSink) = AsyncStream.makeStream(of: Void.self)
+        let (release, releaseSink) = AsyncStream.makeStream(of: Void.self)
+        let rig = try Rig(
+            hearing: Lines.hearing(Lines.lines(2_000)),
+            handing: {
+                reachedSink.yield()
+                _ = await release.first()
+            })
+        let connection = try rig.connect()
+        connection.client.send(Lines.read)
+        _ = await reached.first()
+        rig.server.revoke([.readTakes])
+        #expect(try await connection.next() == .failed(.off))
+        releaseSink.finish()
+        guard case .status = try await connection.ask(.status) else {
+            Issue.record("no line of the revoked read may follow its off")
+            return
+        }
+    }
+
+    // ADR 0015 D20
+    @Test func revokingReadsStopsAnAnswerAlreadyHandedToASlowReader() async throws {
+        let lines = Lines.lines(20_000)
+        let rig = try Rig(hearing: Lines.hearing(lines))
+        let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 8))
+        connection.client.send(Lines.read)
+        guard case .meetingLine = try await connection.next() else {
+            Issue.record("expected the read's first line")
+            return
+        }
+        rig.server.revoke([.readTakes])
+        let (received, end) = try await Lines.readAll(connection)
+        #expect(received.count < lines.count - 1)
+        #expect(end == .failed(.off))
+        guard case .status = try await connection.ask(.status) else {
+            Issue.record("the connection should answer after the read ended off")
+            return
+        }
+    }
+
+    // ADR 0015 D20
+    @Test func revokingHearingEndsARunningTranscribeWithOffAndLeavesReads() async throws {
+        let rig = try rig(allowed: [.hearFiles, .readTakes])
+        let hearer = try rig.connect()
+        hearer.transcribe()
+        let call = try #require(await rig.nextCall())
+        let reader = try rig.connect()
+        reader.client.send(Lines.read)
+        rig.server.revoke([.hearFiles])
+        #expect(try await hearer.next() == .failed(.off))
+        #expect(await call.ending.first() == .failed(.cancelled))
+        var end: Event?
+        while let event = try await reader.next() {
+            end = event
+            if event == .done { break }
+        }
+        #expect(end == .done)
+    }
+}
+
+extension SocketTests.AccessKindsTests {
+    func run(_ executable: URL, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+    }
+
+    func command(named name: String, in folder: URL) throws -> URL {
+        let built = Bundle(for: SocketTests.CommandTests.Marker.self).bundleURL
+            .deletingLastPathComponent().appending(path: "AwaazCommand")
+        let named = folder.appending(path: name)
+        try FileManager.default.copyItem(at: built, to: named)
+        return named
+    }
+
+    // ADR 0015 D19
+    @Test func aShellBetweenTheProgramAndTheCommandIsWalkedPast() async throws {
+        let rig = try rig(allowed: [.readTakes])
+        let folder = URL(filePath: try Rig.makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let awaaz = try command(named: Posix.commandName, in: folder)
+        try run(
+            URL(filePath: "/bin/sh"),
+            [
+                "-c",
+                "'\(awaaz.path(percentEncoded: false))' --socket '\(rig.path)' meetings list; exit 0",
+            ])
+        let caller = try #require(rig.hearing.asks.first?.caller)
+        #expect(caller != "sh")
+        #expect(ProcessInfo.processInfo.processName.hasPrefix(caller))
+    }
+
+    // ADR 0015 D19
+    @Test func aCallersNameNeverCarriesAControlOrDirectionCharacter() async throws {
+        let rig = try rig(allowed: [.readTakes])
+        let folder = URL(filePath: try Rig.makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let tricky = try command(named: "Note\u{202E}well\u{1B}", in: folder)
+        try run(tricky, ["--socket", rig.path, "meetings", "list"])
+        #expect(rig.hearing.asks.first?.caller == "Note\u{FFFD}well\u{FFFD}")
     }
 }

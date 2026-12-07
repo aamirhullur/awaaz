@@ -129,7 +129,7 @@ final class AppState {
     @ObservationIgnored private(set) var unified: UnifiedRecognizer?
     // ADR 0002 D2
     @ObservationIgnored private var router: RoutedRecognizer?
-    @ObservationIgnored private(set) var remoteDoor: RemoteDoor?
+    @ObservationIgnored private(set) var remoteDoor: RemoteDoor<AppHearing>?
     let recentRequests = RecentRequests()
 
     private func watchEnglishModel(_ unified: UnifiedRecognizer) {
@@ -196,7 +196,7 @@ final class AppState {
         if runLaunchDemo() || runReplay() { return }
         openStore()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
-        remoteDoor?.isOpen = !settings.otherAppsMay.isEmpty
+        remoteDoor?.allowed = settings.otherAppsMay
         englishDownload.installed = { [weak self] directory in
             self?.loadDownloadedModel(from: directory)
         }
@@ -462,7 +462,7 @@ final class AppState {
         permissions.hotkey = settings.hotkey
         permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
             permissions.locale, unified: unified != nil)
-        remoteDoor?.isOpen = !settings.otherAppsMay.isEmpty
+        remoteDoor?.allowed = settings.otherAppsMay
     }
 
     // ADR 0007 D4

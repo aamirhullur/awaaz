@@ -1,3 +1,4 @@
+import AwaazCore
 import Darwin
 import Dispatch
 import Synchronization
@@ -18,8 +19,10 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
         let token: Int
         let kind: Kind
+        let what: Ask.What
         var task: Task<Void, Never>?
         var handed = false
+        var revoked = false
         var waiting: [[UInt8]] = []
     }
 
@@ -37,10 +40,10 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         var nextToken = 0
 
         // ADR 0015 D16
-        mutating func claim(_ id: Int, for kind: Running.Kind) -> Int? {
+        mutating func claim(_ id: Int, for kind: Running.Kind, _ what: Ask.What) -> Int? {
             guard peers[id] != nil, peers[id]?.running == nil else { return nil }
             nextToken += 1
-            peers[id]?.running = Running(token: nextToken, kind: kind)
+            peers[id]?.running = Running(token: nextToken, kind: kind, what: what)
             return nextToken
         }
 
@@ -102,6 +105,39 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             }
         }
         Log.remote.info("listening")
+    }
+
+    /// Ends every running request whose kind is in kinds with failed off; the person turned those switches off.
+    public func revoke(_ kinds: Set<Access>) {
+        // ADR 0015 D20
+        queue.async { [self] in
+            let ended = state.withLock { state -> [(LineSocket, Running)] in
+                var ended: [(LineSocket, Running)] = []
+                for (id, peer) in state.peers {
+                    guard let running = peer.running, !running.revoked,
+                        kinds.contains(running.what.access)
+                    else { continue }
+                    if running.kind == .read, !running.handed {
+                        state.peers[id]?.running = nil
+                    } else {
+                        state.peers[id]?.running?.revoked = true
+                    }
+                    ended.append((peer.socket, running))
+                }
+                return ended
+            }
+            for (socket, running) in ended {
+                running.task?.cancel()
+                guard running.kind == .read else { continue }
+                let ending = Wire.line(.failed(.off))
+                guard !running.handed else {
+                    socket.cancelAnswer(with: ending)
+                    continue
+                }
+                socket.write(ending)
+                for line in running.waiting { socket.write(line) }
+            }
+        }
     }
 
     /// Stops listening, ends every connection and removes the socket; safe to call again.
@@ -239,7 +275,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
     // ADR 0015 D14
     private func read(_ request: MeetingsRequest, from id: Int, on socket: LineSocket) {
-        guard let token = state.withLock({ $0.claim(id, for: .read) }) else {
+        guard let token = state.withLock({ $0.claim(id, for: .read, request.what) }) else {
             return reply(.failed(.busy), to: id, on: socket)
         }
         let task = Task { [self] in
@@ -280,7 +316,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             return reply(.rejected(.noFile), to: id, on: socket)
         }
         let token = state.withLock { state -> Int? in
-            guard state.holder == nil, let token = state.claim(id, for: .transcribe) else {
+            guard state.holder == nil, let token = state.claim(id, for: .transcribe, .hearFile)
+            else {
                 return nil
             }
             state.holder = id
@@ -294,11 +331,13 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             let ending = await self.transcribe(transcribe, audio: audio, from: id, on: socket)
             close(audio)
             queue.async { [self] in
-                state.withLock { state in
+                let revoked = state.withLock { state in
+                    let running = state.peers[id]?.running
                     if state.holder == id { state.holder = nil }
                     state.release(id, token: token)
+                    return running?.token == token && running?.revoked == true
                 }
-                socket.write(Wire.line(ending), as: .end)
+                socket.write(Wire.line(revoked ? .failed(.off) : ending), as: .end)
             }
         }
         state.withLock { $0.keep(task, for: id, token: token) }

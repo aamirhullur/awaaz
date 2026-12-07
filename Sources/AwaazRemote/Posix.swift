@@ -1,3 +1,4 @@
+import AwaazCore
 import Darwin
 
 enum Posix {
@@ -95,13 +96,20 @@ enum Posix {
         var pid: pid_t = 0
         var size = socklen_t(MemoryLayout<pid_t>.size)
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0,
-            let peer = process(pid)
+            var caller = process(pid)
         else { return nil }
-        guard peer.name == commandName, let parent = process(peer.parent) else { return peer.name }
-        return parent.name
+        for _ in 0..<passedLimit {
+            guard passed.contains(caller.name), let parent = process(caller.parent) else { break }
+            caller = parent
+        }
+        return Printable.cleaned(caller.name, keepingLines: false)
     }
 
     static let commandName = "awaaz"
+    static let passed: Set<String> = [
+        commandName, "sh", "bash", "zsh", "fish", "dash", "login", "env",
+    ]
+    static let passedLimit = 8
 
     private static func process(_ pid: pid_t) -> (name: String, parent: pid_t)? {
         var info = proc_bsdinfo()

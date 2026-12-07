@@ -39,7 +39,7 @@ struct OtherAppsSettings: View {
     }
 
     static let recentNote =
-        "Kept until awaaz quits: who asked and for what, never what was read or heard."
+        "Kept until Awaaz quits: who asked and for what, never what was read or heard."
 
     static func detail(_ access: Access) -> String {
         switch access {
@@ -81,7 +81,7 @@ struct OtherAppsSettings: View {
 
     static func spoken(_ entry: RecentRequests.Entry) -> String {
         let time = entry.at.formatted(date: .omitted, time: .shortened)
-        let refused = entry.refused ? ", refused because \(entry.access.name) is off" : ""
+        let refused = entry.refused ? ", refused because \(entry.access.name) was off" : ""
         return "\(entry.callerName): \(entry.summary)\(refused), at \(time)"
     }
 

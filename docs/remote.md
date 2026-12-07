@@ -9,7 +9,7 @@ Open Awaaz, then Settings, General, and under **Other apps** turn on the kinds o
 - **Hear audio files** lets programs send an audio file and get its text (`awaaz transcribe`).
 - **Read takes and meetings** lets programs list your meetings and read every word of them (`awaaz meetings`).
 
-Turning on one never allows the other: a program that may hear files cannot read your meetings. No switch lets a program read your snippets back, take audio out of Awaaz, delete anything, or turn a switch on; the switches change only in Settings. If you had the earlier single switch, Let other apps use awaaz, on, Awaaz now starts with Hear audio files on and Read takes and meetings off.
+Turning on one never allows the other: a program that may hear files cannot read your meetings. No switch lets a program read your snippets back, take audio out of Awaaz or delete anything, and no request can turn a switch on. The switches are kept in Awaaz's preferences, though, so a program running as you can still edit those and relaunch Awaaz with a switch on; they will move into Awaaz's sealed store. Turning a switch off ends a request of that kind that is still running, with `failed` reason `off`. If you had the earlier single switch, Let other apps use awaaz, on, Awaaz now starts with Hear audio files on and Read takes and meetings off.
 
 While at least one switch is on, Awaaz makes `remote.sock` in its data folder (`~/Library/Application Support/Awaaz`, or `~/Library/Application Support/Awaaz Dev` for the development build, Awaaz Dev) and listens there. Turn every switch off and the socket is gone. The switches survive a restart. Beside the socket, `remote.sock.lock` stays in the folder for good: its lock keeps two copies of the app from listening on one socket. Quitting Awaaz leaves `remote.sock` behind, answering no one (a command finds it not running, exit code 3), until the next launch replaces it.
 
@@ -60,7 +60,7 @@ A request never pastes, never reads the app in front and never saves a take. If 
 
 ## Recent requests
 
-Under the switches, **Recent requests** lists each request another program made since Awaaz opened, newest first, up to 20: the program that sent it (for `awaaz`, the shell, script or agent that ran it; a program when Awaaz cannot tell), what it asked for in a few words (Heard a file, Listed meetings, Read a meeting), when, and whether it was refused because its switch was off. It never shows what was read or heard, and it is kept only in memory: quitting Awaaz clears it, and nothing of it is written to disk or logged. A status request needs no switch and is not listed.
+Under the switches, **Recent requests** lists each request another program made since Awaaz opened, newest first, up to 20: the program that sent it (for `awaaz`, the shell, script or agent that ran it; a program when Awaaz cannot tell), what it asked for in a few words (Hear a file, List meetings, Read a meeting), when, and whether it was refused because its switch was off. The program's name is what that program calls itself, so it can be faked; it is there to inform you and decides nothing. It never shows what was read or heard, and it is kept only in memory: quitting Awaaz clears it, and nothing of it is written to disk or logged. A status or cancel request needs no switch and is not listed. While any switch is on, a status tells any program running as you whether a take or a recording holds the recognizer, which shows when you are dictating, though never what you say.
 
 ## Exit codes
 
