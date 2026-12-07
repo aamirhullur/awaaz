@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-// ADR 0013 D352
+// ADR 0013 D354
 @Suite nonisolated struct CodeRulesTests {
     static func isCopied(_ file: String) -> Bool { file.contains("/FluidAudio/") }
     static func isLibrary(_ file: String) -> Bool { !file.hasPrefix("Awaaz/") }
@@ -77,7 +77,7 @@ import Testing
             let count = Self.count(Self.print, in: try SourceScan.text(of: file))
             #expect(
                 count == 0,
-                "\(file) prints \(count) times; library code logs through Logger, never print (AGENTS.md, ADR 0013 D352)"
+                "\(file) prints \(count) times; library code logs through Logger, never print (AGENTS.md, ADR 0013 D354)"
             )
         }
     }
@@ -88,7 +88,7 @@ import Testing
             let count = Self.count(Self.vagueType, in: text) + Self.count(Self.getter, in: text)
             #expect(
                 count == 0,
-                "\(file) names \(count) types Manager or Helper or functions get...; use plain names (AGENTS.md, ADR 0013 D352)"
+                "\(file) names \(count) types Manager or Helper or functions get...; use plain names (AGENTS.md, ADR 0013 D354)"
             )
         }
     }
