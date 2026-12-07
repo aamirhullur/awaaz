@@ -80,6 +80,8 @@ final class AppState {
         await CallApp.offeredNow()
     }
     @ObservationIgnored private(set) var readingCallApps: Task<Void, Never>?
+    // ADR 0011 D383
+    private(set) var calendarAccess = CalendarAccess.denied
     // ADR 0010 D12
     var windowRequest: String?
     // ADR 0007 D2
@@ -110,6 +112,7 @@ final class AppState {
     @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var quitObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var launchObserver: NotificationCenter.ObservationToken?
+    @ObservationIgnored private var activeObserver: NotificationCenter.ObservationToken?
 
     // ADR 0010 D14
     var status: AppStatus {
@@ -165,6 +168,8 @@ final class AppState {
             parts.e2e(root: root, heard: E2EMode.heard())
         }
         var meetingParts = MeetingCoordinator.Parts()
+        // ADR 0017 D29
+        meetingParts.calendar = E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar()
         // ADR 0013 D327
         if MeetingFixture.enabled {
             parts.pieces = MeetingFixture.Speech()
@@ -191,6 +196,7 @@ final class AppState {
         wirePruner()
         apply(settings)
         watchMenuOpenings()
+        watchCalendarAccess()
         stopWatchingFieldsAtQuit()
         if runLaunchDemo() || runReplay() { return }
         openStore()
@@ -388,6 +394,21 @@ final class AppState {
         }
     }
 
+    // ADR 0017 D29
+    private func watchCalendarAccess() {
+        Task { await refreshCalendarAccess() }
+        activeObserver = NotificationCenter.default.addObserver(
+            of: NSApplication.self, for: .didBecomeActive
+        ) { [weak self] _ in
+            Task { await self?.refreshCalendarAccess() }
+        }
+    }
+
+    func refreshCalendarAccess() async {
+        let access = await meetings.calendarAccess()
+        if access != calendarAccess { calendarAccess = access }
+    }
+
     func record(_ app: CallApp) async {
         readingCallApps?.cancel()
         callApps = []
@@ -396,6 +417,11 @@ final class AppState {
 
     func stopRecording() async {
         await meetings.stop()
+    }
+
+    // ADR 0017 D30
+    func askForCalendar() async {
+        calendarAccess = await meetings.askForCalendar()
     }
 
     // ADR 0011 D358

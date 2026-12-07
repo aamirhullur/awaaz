@@ -1,5 +1,6 @@
 import AVFAudio
 import AwaazAudio
+import AwaazMeetings
 import AwaazSpeech
 import Foundation
 import Synchronization
@@ -31,6 +32,61 @@ nonisolated enum MeetingFixture {
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)
+    }
+
+    // ADR 0013 D340
+    static let calendarFlag = "--e2e-calendar"
+    static let eventTitle = "Kestrel weekly sync"
+    static let invited = [
+        CalendarEvent.Attendee(
+            name: "Mira Castellanos", email: "mira.castellanos@kestrel.example", isYou: true),
+        CalendarEvent.Attendee(name: nil, email: "jonah.abernathy@kestrel.example"),
+        CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example"),
+        CalendarEvent.Attendee(
+            name: "Studio 4B", email: "studio4b@resource.calendar.google.com", kind: .room),
+    ]
+
+    static func calendar(arguments: [String] = CommandLine.arguments) -> Schedule {
+        let named = arguments.firstIndex(of: calendarFlag).flatMap { index in
+            arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+        }
+        let access: CalendarAccess =
+            switch named {
+            case "undecided": .undecided
+            case "granted": .granted
+            default: .denied
+            }
+        return Schedule(access: access)
+    }
+
+    final class Schedule: MeetingCalendar {
+        private let granted: Mutex<CalendarAccess>
+
+        init(access: CalendarAccess) {
+            granted = Mutex(access)
+        }
+
+        func access() async -> CalendarAccess { granted.withLock { $0 } }
+
+        func requestAccess() async -> CalendarAccess {
+            granted.withLock { access in
+                if access == .undecided { access = .granted }
+                return access
+            }
+        }
+
+        func events(from start: Date, to end: Date) async -> [CalendarEvent] {
+            guard granted.withLock({ $0 }) == .granted else { return [] }
+            return [
+                CalendarEvent(
+                    title: "Offsite", start: start.addingTimeInterval(-3600),
+                    end: start.addingTimeInterval(36_000), origin: .own, isAllDay: true,
+                    attendees: invited),
+                CalendarEvent(
+                    title: eventTitle, start: start.addingTimeInterval(-120),
+                    end: start.addingTimeInterval(1680), origin: .own, attendees: invited),
+            ]
+        }
     }
 
     struct Input: InputUseWatching {

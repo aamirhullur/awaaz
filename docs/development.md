@@ -15,7 +15,7 @@
 | `AwaazContext` | the app in front, its window, the selection and field text |
 | `AwaazStore` | the encrypted history: SQLCipher, sealed audio, the key, export |
 | `AwaazWriting` | the shaper (spoken commands, replacements, snippets), the dictionary matcher, learning from fixes |
-| `AwaazMeetings` | a call's pieces waiting to be heard, in start order, and the line merger that orders both tracks' lines and drops the call's echo on speakers |
+| `AwaazMeetings` | a call's pieces waiting to be heard, in start order, the line merger that orders both tracks' lines and drops the call's echo on speakers, and which calendar event a recorded call is, with the names it gives |
 | `AwaazRemote` | the outside API: JSON lines over a Unix domain socket in the data folder, with the audio file passed as an open descriptor; its server and client ([remote.md](remote.md)) |
 | `AwaazCommand` | the `awaaz` command in `Contents/Helpers`, which opens the file or asks for meetings and speaks to the running app through `AwaazRemote` |
 | `AwaazRelaunch` | the helper that reopens the app after a crash and says so |
@@ -56,4 +56,4 @@ A build made with `AWAAZ_BUNDLE_MODELS=0` downloads the model instead. `script/p
 
 ## Signing
 
-`script/build.sh` signs with the Apple Development identity in the keychain and the team id read from that certificate, with the hardened runtime and `Resources/Awaaz.entitlements`. The identity stays the same across builds, so the Microphone and Accessibility grants survive a rebuild. There is no notarization. The history's key lives in the Secure Enclave by default; `AWAAZ_KEYCHAIN=1` builds the keychain variant, which needs a provisioning profile (`script/profile-probe.sh`).
+`script/build.sh` signs with the Apple Development identity in the keychain and the team id read from that certificate, with the hardened runtime and `Resources/Awaaz.entitlements` (the microphone, and reading the calendar for meeting names). The identity stays the same across builds, so the Microphone, Accessibility and Calendar grants survive a rebuild. There is no notarization. The history's key lives in the Secure Enclave by default; `AWAAZ_KEYCHAIN=1` builds the keychain variant, which needs a provisioning profile (`script/profile-probe.sh`).
