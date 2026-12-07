@@ -62,4 +62,24 @@ import Testing
         #expect(voices.added.map(\.start) == call.map(\.start))
         #expect(voices.finishes == 1)
     }
+
+    @Test func aPieceOfferedOnceStopClosedTheBacklogIsNeverFed() async throws {
+        let call = pieces(2, seconds: 6)
+        let voices = FakeVoices(speakers: [0, 0])
+        voices.holdAdds()
+        defer { voices.releaseHolds() }
+        let worker = SpeakerWorker(voices: { voices.startUp() })
+        worker.offer(call[0])
+        try #require(await eventually { voices.adding == 1 })
+        let clock = TestClock()
+        let sorting = Task {
+            await worker.awaitSorting(
+                until: clock.speakerDeadline(after: SpeakerWorker.finishBudget))
+        }
+        try #require(await eventually { clock.sleeping == 1 })
+        worker.offer(call[1])
+        voices.releaseAdds()
+        #expect(await sorting.value?.spans.count == 1)
+        #expect(voices.added.map(\.start) == [call[0].start])
+    }
 }

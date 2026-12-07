@@ -53,9 +53,13 @@ final class SpeakerWorker {
             return state.withLock { $0.queue.next() }
         }
 
-        func close() {
-            state.withLock { $0.open = false }
+        func close() -> Double {
+            let waiting = state.withLock { state in
+                state.open = false
+                return state.queue.seconds
+            }
             wake.finish()
+            return waiting
         }
 
         func discard() {
@@ -72,6 +76,7 @@ final class SpeakerWorker {
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
     private let discard = Discard()
+    private var dropped: (start: Double, end: Double, seconds: Double)?
 
     var isRunning: Bool { task != nil }
     var canFinish: Bool { isRunning && !discard.isSet }
@@ -98,10 +103,23 @@ final class SpeakerWorker {
 
     // ADR 0016 D21
     func offer(_ piece: PieceQueue.Piece) {
-        let dropped = backlog.add(piece).reduce(0) { $0 + $1.duration }
-        guard dropped > 0 else { return }
-        Logger.app.notice(
-            "speaker backlog over \(PieceQueue.limit, privacy: .public) s, dropped the oldest \(dropped, format: .fixed(precision: 1), privacy: .public) s; their lines stay unsorted"
+        let lost = backlog.add(piece)
+        guard let first = lost.first, let last = lost.last else {
+            reportDropped()
+            return
+        }
+        let seconds = lost.reduce(0) { $0 + $1.duration }
+        dropped = (
+            dropped?.start ?? first.start, last.end, (dropped?.seconds ?? 0) + seconds
+        )
+    }
+
+    // ADR 0016 D21
+    private func reportDropped() {
+        guard let dropped else { return }
+        self.dropped = nil
+        Logger.app.error(
+            "speaker backlog over \(PieceQueue.limit, privacy: .public) s, dropped \(dropped.seconds, format: .fixed(precision: 1), privacy: .public) s from \(dropped.start, format: .fixed(precision: 1), privacy: .public) s to \(dropped.end, format: .fixed(precision: 1), privacy: .public) s of the call; its lines there stay unsorted"
         )
     }
 
@@ -120,7 +138,11 @@ final class SpeakerWorker {
             } catch {}
         }
         defer { timeout.cancel() }
-        backlog.close()
+        reportDropped()
+        let waiting = backlog.close()
+        Logger.app.notice(
+            "speaker backlog closed with \(waiting, format: .fixed(precision: 1), privacy: .public) s waiting"
+        )
         var iterator = results.makeAsyncIterator()
         if let sorting = await iterator.next(), !deadline.passed() { return sorting }
         cancel()
@@ -130,6 +152,7 @@ final class SpeakerWorker {
     // ADR 0016 D16
     func cancel() {
         guard discard.set() else { return }
+        reportDropped()
         backlog.discard()
         output.finish()
         if let task {
