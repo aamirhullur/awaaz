@@ -51,6 +51,21 @@ import Testing
             .map { "\($0.line) \($0.kind)" }
     }
 
+    @Test func aPinnedActionNamesItsVersionOnlyInAWorkflow() {
+        let text = """
+            steps:
+              - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v4.4.0
+              - run: make # build it
+            # v4.4.0
+            """
+        func flagged(at path: String) -> [Int] {
+            CommentRule.violations(CommentRule.found(in: text, path: path, language: .yaml))
+                .map(\.line)
+        }
+        #expect(flagged(at: ".github/workflows/ci.yml") == [3, 4])
+        #expect(flagged(at: ".github/dependabot.yml") == [2, 3, 4])
+    }
+
     @Test func docCommentsOnlyOnPublicAPI() {
         let text = #"""
             /// Public.

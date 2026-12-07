@@ -141,6 +141,12 @@ nonisolated enum CommentRule {
             }),
         AllowedComment(
             kind: "shebang", place: "line 1 of a script", admits: { $0.style == .shebang }),
+        AllowedComment(
+            kind: "pinned action version", place: "trailing, in .github/workflows",
+            admits: {
+                $0.language == .yaml && $0.trailing && $0.path.hasPrefix(".github/workflows/")
+                    && $0.text.wholeMatch(of: #/# v\d+(\.\d+)*/#) != nil
+            }),
     ]
 
     static func violations(_ found: [FoundComment]) -> [FoundComment] {

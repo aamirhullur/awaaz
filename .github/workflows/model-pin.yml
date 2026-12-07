@@ -3,7 +3,6 @@ name: Model pin
 on:
   push:
     branches: [main]
-    paths: ["Sources/AwaazParakeet/Download/PinnedModel.swift", "script/check-model-pin.sh", ".github/workflows/model-pin.yml"]
   pull_request:
     paths: ["Sources/AwaazParakeet/Download/PinnedModel.swift", "script/check-model-pin.sh", ".github/workflows/model-pin.yml"]
   schedule:

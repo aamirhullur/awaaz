@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # ADR 0014 D71
 set -euo pipefail
-umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=script/model-layout.sh
@@ -10,6 +9,10 @@ MODELS_DIR="${AWAAZ_MODELS_DIR:-$HOME/Library/Application Support/awaaz/models}"
 OUT_DIR="${AWAAZ_MODEL_OUT:-$ROOT_DIR/dist/models}"
 PIN="$ROOT_DIR/Sources/AwaazParakeet/Download/PinnedModel.swift"
 REPO="${AWAAZ_MODEL_REPO:-$(git -C "$ROOT_DIR" remote get-url origin | sed -E 's#^(ssh://)?(git@github\.com[:/]|https://github\.com/)##; s#/$##; s#\.git$##')}"
+if [[ ! "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "error: could not read owner/name from the origin remote; set AWAAZ_MODEL_REPO" >&2
+  exit 1
+fi
 
 "$ROOT_DIR/script/fetch-models.sh" unified
 "$ROOT_DIR/script/unified-shared.sh"
@@ -18,6 +21,9 @@ STAGING="$(mktemp -d -t awaaz-model)"
 trap 'rm -rf "$STAGING"' EXIT
 echo "==> staging $UNIFIED"
 stage_unified "$MODELS_DIR" "$STAGING/$UNIFIED"
+find "$STAGING/$UNIFIED" -type d -exec chmod 700 {} +
+find "$STAGING/$UNIFIED" -type f -exec chmod 600 {} +
+chmod 755 "$STAGING/$UNIFIED"
 
 mkdir -p "$OUT_DIR"
 ARCHIVE="$OUT_DIR/$UNIFIED.aar"
