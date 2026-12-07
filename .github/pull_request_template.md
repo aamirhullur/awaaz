@@ -1,4 +1,4 @@
-<!-- Write for a reviewer who has the diff but has not seen the work. Short, plain sentences. Name a type or file only where it carries the change. Drop a section with nothing to say, except Scope and Verification. Title: `type(scope): plain summary`, such as "fix(app): a locked take always stops on the next tap". -->
+<!-- Write for a reviewer who has the diff but has not seen the work. Short, plain sentences. Name a type or file only where it carries the change. Drop a section with nothing to say, except Scope and Verification. Title: `type(scope): plain summary`, 3 to 6 plain words, such as "fix(app): locked takes stop on tap". -->
 
 ## Why
 

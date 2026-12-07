@@ -24,10 +24,11 @@ import Testing
 
     @Test("a character outside the basic plane is read whole")
     func surrogatePairs() {
-        let field = FakeField(text: "a😀b😀c", caret: 4)
-        #expect(CaretSurroundings.read(from: field) == CaretSurroundings(before: "b", after: "😀"))
+        let face: Character = "\u{1F600}"
+        let field = FakeField(text: "a\(face)b\(face)c", caret: 4)
+        #expect(CaretSurroundings.read(from: field) == CaretSurroundings(before: "b", after: face))
         field.update { $0.caret = 3 }
-        #expect(CaretSurroundings.read(from: field) == CaretSurroundings(before: "😀", after: "b"))
+        #expect(CaretSurroundings.read(from: field) == CaretSurroundings(before: face, after: "b"))
     }
 
     @Test("nil when the field reports no caret, one past its text, or cannot be read")

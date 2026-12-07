@@ -86,11 +86,6 @@ nonisolated struct CommentScan: Sendable {
 
     var violations: [FoundComment] { CommentRule.violations(found) }
 
-    var unresolved: [String] {
-        pointers.filter { $0.pointer.map { entries[$0] == nil } ?? false }
-            .map { "\($0.path):\($0.line) ADR pointer to no entry \($0.text)" }
-    }
-
     var orphans: [String] {
         let named = Set(pointers.compactMap(\.pointer))
         return entries.filter { !named.contains($0.key) }
