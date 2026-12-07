@@ -63,7 +63,7 @@ def signal_all(pids, group, sent):
 def stop(process):
     """Ends `process` and every process it started, its group and anything that left it: a
     TERM, then after GRACE seconds a KILL for any left."""
-    # ADR 0014 D113
+    # ADR 0014 D114
     pids = tree(process.pid)
     for sent in (signal.SIGTERM, signal.SIGKILL):
         signal_all(pids, process.pid, sent)
@@ -92,7 +92,7 @@ def run(command, seconds, **options):
     """`command` run to its end, as subprocess.run does, or stopped once it ran past `seconds`,
     with the return code TIMED_OUT. The command runs in a session of its own, so it can be
     stopped whole, and an interrupt here is passed on to all of it before this returns."""
-    # ADR 0014 D113
+    # ADR 0014 D114
     process = subprocess.Popen(command, start_new_session=True, **options)
 
     def interrupted(number, _frame):

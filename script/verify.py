@@ -494,7 +494,7 @@ def verify(check, args, root_tree, targets, toolchain):
     shutil.rmtree(logs, ignore_errors=True)
     logs.mkdir(parents=True, exist_ok=True)
     budget = [SHOWN_IN_ALL]
-    # ADR 0014 D113
+    # ADR 0014 D114
     build = bounded.run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
                          *config["flags"]], bounded.limit(), cwd=ROOT, text=True,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)

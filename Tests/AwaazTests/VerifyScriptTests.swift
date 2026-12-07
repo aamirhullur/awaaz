@@ -94,7 +94,7 @@ import Testing
         return ran.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // ADR 0014 D113
+    // ADR 0014 D114
     @Test(.timeLimit(.minutes(1)))
     func aCommandPastItsBoundIsStoppedWithEverythingItStarted() async throws {
         let said = try await Self.driven(
@@ -109,7 +109,7 @@ import Testing
         #expect(said.contains("ran past 1 s and was stopped"), "\(said)")
     }
 
-    // ADR 0014 D113
+    // ADR 0014 D114
     @Test(.timeLimit(.minutes(1)))
     func aDescendantInANewSessionHoldingTheOutputIsStoppedAndCannotHoldTheRun() async throws {
         let said = try await Self.driven(
@@ -128,7 +128,7 @@ import Testing
         #expect(said.hasSuffix("124 quick gone"), "\(said)")
     }
 
-    // ADR 0014 D113
+    // ADR 0014 D114
     @Test(.timeLimit(.minutes(1)))
     func anOrphanHoldingTheOutputCannotHoldTheRun() async throws {
         let said = try await Self.driven(
@@ -147,7 +147,7 @@ import Testing
         #expect(said.hasSuffix("quick"), "\(said)")
     }
 
-    // ADR 0014 D113
+    // ADR 0014 D114
     @Test(.timeLimit(.minutes(1)))
     func aStoppedRunLetsTheLockGoOnlyOnceItsCommandHasEnded() async throws {
         let said = try await Self.driven(
@@ -193,12 +193,12 @@ import Testing
         if code.contains("awaaz-heavy.lock") {
             if !code.contains("bounded.py\" --lock") && !code.contains("bounded.py --lock") {
                 problems.append(
-                    "script/\(name) takes /private/tmp/awaaz-heavy.lock without script/bounded.py --lock, so a hang there holds every other worktree's build (ADR 0014 D113)"
+                    "script/\(name) takes /private/tmp/awaaz-heavy.lock without script/bounded.py --lock, so a hang there holds every other worktree's build (ADR 0014 D114)"
                 )
             }
             if code.contains("lockf") {
                 problems.append(
-                    "script/\(name) takes the heavy lock with lockf, which lets it go on a TERM while the build runs on (ADR 0014 D113)"
+                    "script/\(name) takes the heavy lock with lockf, which lets it go on a TERM while the build runs on (ADR 0014 D114)"
                 )
             }
         }
@@ -239,6 +239,6 @@ import Testing
             language: "python")
         #expect(
             verify.contains(#"build = bounded.run(["swift", "build", "--build-tests""#),
-            "script/verify.py builds its tests without a bound (ADR 0014 D113)")
+            "script/verify.py builds its tests without a bound (ADR 0014 D114)")
     }
 }

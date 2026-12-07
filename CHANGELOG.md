@@ -22,6 +22,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- Every browser built on Chromium counts as a browser, listed or not: Dia and Chromium now get the Never mute note that every tab keeps playing, and a Chromium browser Awaaz does not list remembers boxes per site and never has its window read during a meeting.
 - A recorded call's lines are corrected with the names in the call app's window, as a take is with the window you dictate into: a name on a video tile or in the call's chat fixes a sound-alike heard for it, such as vilsar for Velsar. A word in the window never replaces a common English word that was heard, so "the cloud costs" stays as said while Claude is on screen. The window is read as the recording starts, again each minute and at Resume, never while paused, and never for a call in a browser, whose front window is often another page. What is read is kept only in memory until the call ends and never stored, and Settings, Dictionary, Use names on screen turns it off.
 - Export All also writes meetings.json beside takes.json, and Delete All also deletes meetings, so both cover the text of recorded meetings as Awaaz starts keeping them. A meeting's audio is never stored.
 - Each export uses a fresh folder, so exporting selected takes cannot carry files from a previous export. Export All keeps the app responsive while it prepares the archive.
