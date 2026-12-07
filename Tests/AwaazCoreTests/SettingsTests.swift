@@ -22,6 +22,7 @@ import Testing
         #expect(!settings.launchAtLogin)
         #expect(settings.keepTakes == .forever)
         #expect(settings.keepMeetings == .forever)
+        #expect(settings.callRules.isEmpty)
         #expect(settings.saveAudio)
         #expect(settings.learnFromFixes)
         #expect(settings.mutesOtherAudio)
@@ -61,6 +62,7 @@ import Testing
             launchAtLogin: true,
             keepTakes: .thirtyDays,
             keepMeetings: .sevenDays,
+            callRules: ["us.zoom.xos": .always, "meet": .never],
             saveAudio: false,
             learnFromFixes: false,
             tapsToToggle: false,
@@ -75,10 +77,24 @@ import Testing
         #expect(stored?["launchAtLogin"] as? Bool == true)
         #expect(stored?["keepTakes"] as? String == "thirtyDays")
         #expect(stored?["keepMeetings"] as? String == "sevenDays")
+        #expect(
+            stored?["callRules"] as? [String: String] == ["us.zoom.xos": "always", "meet": "never"])
         #expect(stored?["learnFromFixes"] as? Bool == false)
         #expect(stored?["mutesOtherAudio"] as? Bool == false)
         #expect(stored?["tapsToToggle"] as? Bool == false)
         #expect(stored?["answersOtherApps"] as? Bool == true)
+    }
+
+    // ADR 0017 D35
+    @Test func callRulesRoundTrip() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        Settings(callRules: ["com.tinyspeck.slackmacgap": .always]).save(to: defaults)
+        #expect(Settings.load(from: defaults).callRules == ["com.tinyspeck.slackmacgap": .always])
+        var stored = defaults.dictionary(forKey: Settings.defaultsKey) ?? [:]
+        stored["callRules"] = ["us.zoom.xos": "sometimes"]
+        defaults.set(stored, forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).callRules.isEmpty)
     }
 
     @Test("settings stored before other apps could ask keep other apps out")
