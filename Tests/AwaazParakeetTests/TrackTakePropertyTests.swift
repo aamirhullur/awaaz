@@ -120,7 +120,7 @@ private struct Script {
                 let end = voiced + Int.random(in: 1_600...6_400, using: &rng) + Self.pad
                 spans.append(Span(start: said[first].start - Self.pad, end: end))
                 let start = Int.random(
-                    in: max(end - Self.pad, voiced + TrackTake.jitter + 2 * shift + 1)...(end - 1),
+                    in: max(end - Self.pad, voiced + 1)...(end - 1),
                     using: &rng)
                 said.append(
                     Spoken(
@@ -398,7 +398,8 @@ private struct Run {
         var testDescription: String { rawValue }
     }
 
-    static let seeds: ClosedRange<UInt64> = 1...300
+    static let seeds: ClosedRange<UInt64> =
+        1...(ProcessInfo.processInfo.environment["AWAAZ_TAKE_SEEDS"].flatMap(UInt64.init) ?? 300)
 
     // ADR 0002 D188
     @Test(arguments: Placing.allCases)

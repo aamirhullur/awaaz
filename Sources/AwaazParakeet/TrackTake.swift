@@ -19,6 +19,7 @@ public struct TrackTake: Sendable {
     static let jitter = sample(at: RollingPass.jitter)
     static let commitGap = 2 * jitter
     static let reach = sample(at: PhraseRule.pause)
+    static let anchors = 3
     // ADR 0003 D196
     static let longestFill = sample(at: 0.1)
     // ADR 0002 D187
@@ -99,6 +100,13 @@ public struct TrackTake: Sendable {
         let end: Int
     }
 
+    private struct Seam {
+        let at: Int
+        let words: [Placed]
+        let kept: Int
+        let end: Int
+    }
+
     private var runs: [Run] = []
     private var broken = true
     private var phrases: [Phrase] = []
@@ -107,6 +115,7 @@ public struct TrackTake: Sendable {
     private var made = 0
     private var cutsMade = 0
     private var recentCuts: [Int] = []
+    private var seam: Seam?
 
     /// Creates a take with no audio.
     public init() {}
@@ -231,13 +240,14 @@ public struct TrackTake: Sendable {
         }
         // ADR 0002 D188
         let from = keptFrom(phrase)
-        let words = heard.words.compactMap { word -> Placed? in
+        let placed = heard.words.compactMap { word -> Placed? in
             let text = word.text.trimmingCharacters(in: .whitespaces)
             let start = window.first + Self.sample(at: word.start)
-            guard !text.isEmpty, start >= from else { return nil }
+            guard !text.isEmpty else { return nil }
             return Placed(
                 text: text, start: start, end: max(window.first + Self.sample(at: word.end), start))
         }
+        let words = Array(placed[firstNew(in: placed, from: from, heardFrom: window.first)...])
         let windowEnd = window.first + window.samples.count
         let limit = windowEnd - Self.margin
         let ready = words.prefix { $0.end <= limit }.count
@@ -289,9 +299,14 @@ public struct TrackTake: Sendable {
                         ? min($0.end + Self.jitter, through(phrase)) : through(phrase)
                 } ?? from
         }
-        let to = max(window.kind == .last ? phrase.end ?? reached : reached, phrase.done)
+        let to = max(window.kind == .last ? windowEnd : reached, phrase.done)
         let segment = segment(Array(words.prefix(kept)), of: phrase, from: phrase.done, to: to)
         committed = max(committed, reached)
+        seam = Seam(
+            at: committed,
+            words: words.prefix(kept).suffix(Self.anchors)
+                + words.dropFirst(kept).prefix(Self.anchors),
+            kept: min(kept, Self.anchors), end: windowEnd)
         if window.kind == .last {
             phrases.removeFirst()
         } else {
@@ -332,6 +347,64 @@ public struct TrackTake: Sendable {
     private mutating func close(at end: Int) {
         guard let last = phrases.indices.last, phrases[last].end == nil else { return }
         phrases[last].end = max(end, phrases[last].start)
+    }
+
+    // ADR 0002 D188
+    private func firstNew(in placed: [Placed], from: Int, heardFrom first: Int) -> Int {
+        let byPlace = placed.firstIndex { $0.start >= from } ?? placed.count
+        guard let seam, seam.at == from, first < seam.end else { return byPlace }
+        let pairs = Self.align(seam, placed)
+        let paired =
+            pairs.last { $0.seam < seam.kept }.map { $0.placed + 1 }
+            ?? min(pairs.first?.placed ?? byPlace, byPlace)
+        let low = placed.firstIndex { $0.start > from - Self.jitter } ?? placed.count
+        let high = placed.firstIndex { $0.start >= from + Self.jitter } ?? placed.count
+        return min(max(paired, low), high)
+    }
+
+    // ADR 0002 D188
+    private static func align(_ seam: Seam, _ placed: [Placed]) -> [(seam: Int, placed: Int)] {
+        struct Score: Comparable {
+            var count = 0
+            var off = 0
+
+            static func < (lhs: Score, rhs: Score) -> Bool {
+                (lhs.count, -lhs.off) < (rhs.count, -rhs.off)
+            }
+        }
+        let paired = { (best: Score, old: Placed, new: Placed) -> Score? in
+            let off = abs(new.start - old.start)
+            let reach = old.start >= seam.end ? padding + jitter : jitter
+            guard new.start - old.start < reach, old.start - new.start < jitter else { return nil }
+            return Score(count: best.count + 1, off: best.off + off)
+        }
+        var best = Array(
+            repeating: Array(repeating: Score(), count: placed.count + 1),
+            count: seam.words.count + 1)
+        for old in seam.words.indices.reversed() {
+            for new in placed.indices.reversed() {
+                let skipped = max(best[old + 1][new], best[old][new + 1])
+                best[old][new] =
+                    paired(best[old + 1][new + 1], seam.words[old], placed[new]).map {
+                        max($0, skipped)
+                    } ?? skipped
+            }
+        }
+        var pairs: [(seam: Int, placed: Int)] = []
+        var old = 0
+        var new = 0
+        while old < seam.words.count, new < placed.count {
+            if paired(best[old + 1][new + 1], seam.words[old], placed[new]) == best[old][new] {
+                pairs.append((old, new))
+                old += 1
+                new += 1
+            } else if best[old + 1][new] == best[old][new] {
+                old += 1
+            } else {
+                new += 1
+            }
+        }
+        return pairs
     }
 
     private mutating func forget(_ phrase: Phrase, ending end: Int) -> Double {
