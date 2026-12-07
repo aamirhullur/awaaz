@@ -36,6 +36,7 @@ nonisolated struct Presence: Equatable {
     private(set) var personBack = false
     private(set) var stranger: Stranger?
     private var posted: TimeInterval?
+    private(set) var personLast: TimeInterval?
 
     func startsTap(mayListen: Bool) -> Bool { mayListen && !listening && !personBack }
 
@@ -46,7 +47,9 @@ nonisolated struct Presence: Equatable {
     mutating func check(_ senses: Senses) -> Refusal? {
         guard senses.mayListen, listening else { return .cannotListen }
         if checked == nil, !personBack, !blind, !senses.secureInput {
-            guard senses.idle >= Self.needed else { return .away(seconds: Int(senses.idle)) }
+            notes(input: senses.now - senses.idle)
+            let quiet = senses.now - (personLast ?? senses.now - senses.idle)
+            guard quiet >= Self.needed else { return .away(seconds: Int(quiet)) }
             checked = senses.now
         }
         return refusal(senses)
@@ -62,8 +65,15 @@ nonisolated struct Presence: Equatable {
         return personBack ? .personBack(stranger) : nil
     }
 
-    mutating func posts(at now: TimeInterval) {
+    // ADR 0013 D351
+    mutating func posts(at now: TimeInterval, idle: TimeInterval) {
+        notes(input: now - idle)
         posted = now
+    }
+
+    private mutating func notes(input: TimeInterval) {
+        guard input > (posted ?? -.infinity) + Self.postLands else { return }
+        personLast = max(personLast ?? input, input)
     }
 
     mutating func saw(userData: Int64, type: UInt32, pid: Int64) {
@@ -138,14 +148,19 @@ nonisolated enum Pointer {
 
     static func posts() {
         let now = ProcessInfo.processInfo.systemUptime
-        presence.withLock { $0.posts(at: now) }
+        let idle = idle()
+        presence.withLock { $0.posts(at: now, idle: idle) }
+    }
+
+    private static func idle() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(
+            .hidSystemState, eventType: CGEventType(rawValue: ~0)!)
     }
 
     private static func senses(mayListen: Bool) -> Presence.Senses {
         Presence.Senses(
             now: ProcessInfo.processInfo.systemUptime,
-            idle: CGEventSource.secondsSinceLastEventType(
-                .hidSystemState, eventType: CGEventType(rawValue: ~0)!),
+            idle: idle(),
             mayListen: mayListen, secureInput: IsSecureEventInputEnabled())
     }
 

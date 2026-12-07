@@ -2086,3 +2086,9 @@ Where: `script/e2e-paths.sh` (e2e_build_inputs), `script/e2e.sh` (reuse check)
 Where: `.github/workflows/e2e.yml` (concurrency), `.github/workflows/ci.yml` (concurrency)
 
 A new push to a pull request cancels its older run, which no one needs, so a pull request's runs share one group named for its ref. A push to main is never cancelled or dropped: each one saves the build cache the next PRs restore, and a run lost on main would leave a merge unchecked. Turning cancel-in-progress off would not be enough, as GitHub still cancels a run that waits in the group when a newer one queues, so of three quick pushes the middle one would never run. Each push to main runs in a group of its own, named for its run id.
+
+### D351. The harness's own key presses never count as the person
+
+Where: `Tests/AwaazE2ETests/Harness/Presence.swift` (Presence.posts(at:idle:), Presence.check, Pointer.posts), `Tests/AwaazE2ETests/HarnessTests.swift` (PresenceTests)
+
+The first pointer test of a run asks the system how long ago the last input came (D342), and that clock counts every HID event, the harness's own too. Keys a test posts to the app, such as the Escape that closes the saved card panel, reset it, so on the GitHub runner, where no person is at the Mac, the next pointer test 8 s later read "the person used the Mac 8 s ago" and skipped (run 47855896573, both saved card pointer tests; the old logic gives the same 8 s for keys posted at t=0 and a check at t=8). Each own post now records the system's last input as sampled just before it, and that sample counts as the person only when it came more than the 0.25 s a post needs to land after the harness's previous post. The first check measures the quiet from the person's last such input, so a person who typed between two test keys, just before the first one, or after the last one still keeps the pointer still, while keys the harness posted never do.

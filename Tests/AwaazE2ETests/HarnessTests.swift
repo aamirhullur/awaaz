@@ -306,20 +306,55 @@ import Testing
     @Test func theTestsOwnPostsNeverCountAsThePerson() {
         var presence = Self.ready()
         for _ in 0..<50 { presence.saw(userData: Presence.marker, type: 5, pid: 1) }
-        presence.posts(at: 1001.9)
+        presence.posts(at: 1001.9, idle: 302.9)
         let checked = presence.check(Self.at(1002, idle: 0))
         #expect(checked == nil)
     }
 
     @Test func inputTheTapNeverReportedStopsThePointer() {
         var presence = Self.ready()
-        presence.posts(at: 1005)
+        presence.posts(at: 1005, idle: 306)
         let ownPost = presence.refusal(Self.at(1005.1, idle: 0))
         #expect(ownPost == nil)
         let missed = presence.refusal(Self.at(1010, idle: 2))
         #expect(missed == .personBack(nil))
         let later = presence.refusal(Self.at(1500, idle: 400))
         #expect(later == .personBack(nil))
+    }
+
+    // ADR 0013 D351
+    @Test func keysAnEarlierTestPostedNeverCountAsThePerson() {
+        var presence = Presence()
+        presence.posts(at: 1000, idle: 3600)
+        presence.posts(at: 1004, idle: 4)
+        presence.listens()
+        let checked = presence.check(Self.at(1008, idle: 8))
+        #expect(checked == nil)
+    }
+
+    @Test func thePersonBetweenTheTestsOwnPostsKeepsThePointerStill() {
+        var presence = Presence()
+        presence.posts(at: 1000, idle: 3600)
+        presence.posts(at: 1004, idle: 1)
+        presence.listens()
+        let checked = presence.check(Self.at(1008, idle: 4))
+        #expect(checked == .away(seconds: 5))
+    }
+
+    @Test func thePersonJustBeforeTheFirstPostKeepsThePointerStill() {
+        var presence = Presence()
+        presence.posts(at: 1000, idle: 10)
+        presence.listens()
+        let checked = presence.check(Self.at(1008, idle: 8))
+        #expect(checked == .away(seconds: 18))
+    }
+
+    @Test func thePersonAfterTheLastPostKeepsThePointerStill() {
+        var presence = Presence()
+        presence.posts(at: 1000, idle: 3600)
+        presence.listens()
+        let checked = presence.check(Self.at(1008, idle: 3))
+        #expect(checked == .away(seconds: 3))
     }
 
     @Test func secureKeyboardEntryStopsThePointerForTheRest() {
