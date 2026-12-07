@@ -113,6 +113,22 @@ final class MeetingCoordinator {
         var dictionary: LineDictionary?
         var naming: Task<Void, Never>?
         var event: MeetingEventContext?
+
+        // ADR 0017 D2
+        var closing: Closing {
+            Closing(
+                call: call, you: you, wakes: wakes, hearing: hearing, cutting: cutting,
+                speaker: speaker)
+        }
+    }
+
+    private struct Closing {
+        let call: any TrackCapturing
+        let you: any TrackCapturing
+        let wakes: AsyncStream<Void>.Continuation
+        let hearing: Task<Void, Never>?
+        let cutting: [Task<Void, Never>]
+        let speaker: SpeakerWorker?
     }
 
     // ADR 0017 D2
@@ -369,39 +385,39 @@ final class MeetingCoordinator {
 
     // ADR 0017 D13
     func stop() async {
-        guard case .recording(let recording) = phase, let live else { return }
+        guard case .recording(let recording) = phase, let closing = live?.closing else { return }
         phase = .stopping(recording)
         let namingEnds = clock.deadline(after: Self.namingWait)
-        live.minutes?.cancel()
-        live.tag?.cancel()
+        live?.minutes?.cancel()
+        live?.tag?.cancel()
         markedMinute = nil
-        live.grace?.cancel()
-        live.watch?.cancel()
-        self.live?.ending = true
-        async let call: Void = live.call.stop()
-        async let you: Void = live.you.stop()
+        live?.grace?.cancel()
+        live?.watch?.cancel()
+        live?.ending = true
+        async let call: Void = closing.call.stop()
+        async let you: Void = closing.you.stop()
         _ = await (call, you)
-        live.wakes.yield()
-        await live.hearing?.value
-        for task in live.cutting {
+        closing.wakes.yield()
+        await closing.hearing?.value
+        for task in closing.cutting {
             await task.value
         }
-        await self.live?.windowRead?.value
-        if let naming = self.live?.naming { await wait(on: naming, until: namingEnds) }
-        guard self.live?.id == recording.id else { return }
+        await live?.windowRead?.value
+        if let naming = live?.naming { await wait(on: naming, until: namingEnds) }
+        guard live?.id == recording.id else { return }
         takes.dictating = nil
-        self.live = nil
+        live = nil
         var saved: SavedMeeting?
         if let store {
             do {
                 // ADR 0016 D16
-                if let speaker = live.speaker, speaker.canFinish {
+                if let speaker = closing.speaker, speaker.canFinish {
                     try await sort(recording, with: speaker, in: store)
                 } else {
                     try await Self.end(recording.id, at: AppClock.now, state: .ready, in: store)
                 }
             } catch {
-                live.speaker?.cancel()
+                closing.speaker?.cancel()
                 logger.error("meeting \(recording.id, privacy: .public) end not stored: \(error)")
             }
             saved = await Self.saved(recording.id, in: store)
@@ -438,30 +454,28 @@ final class MeetingCoordinator {
 
     // ADR 0017 D14
     func drainAtQuit() -> Task<Void, Never>? {
-        guard let live else { return nil }
-        let stopping = live.ending
+        guard let closing = live?.closing, let stopping = live?.ending else { return nil }
         if !stopping {
             guard case .recording = phase else { return nil }
-            self.live?.ending = true
-            live.watch?.cancel()
-            live.grace?.cancel()
+            live?.ending = true
+            live?.watch?.cancel()
+            live?.grace?.cancel()
         }
         return Task { [clock] in
-            if !stopping {
-                async let call: Void = live.call.stop()
-                async let you: Void = live.you.stop()
-                _ = await (call, you)
-                live.wakes.yield()
-            }
-            guard let hearing = live.hearing else { return }
-            let (heard, done) = AsyncStream<Void>.makeStream()
+            let (drained, done) = AsyncStream<Void>.makeStream()
             Task {
-                await hearing.value
+                if !stopping {
+                    async let call: Void = closing.call.stop()
+                    async let you: Void = closing.you.stop()
+                    _ = await (call, you)
+                    closing.wakes.yield()
+                }
+                await closing.hearing?.value
                 done.finish()
             }
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    for await _ in heard {}
+                    for await _ in drained {}
                 }
                 group.addTask { try? await clock.sleep(for: Self.quitDrain) }
                 await group.next()
@@ -729,7 +743,7 @@ final class MeetingCoordinator {
             await store(settled(), in: id)
             if !engineWaits, let (track, window) = nextWindow() {
                 let outcome =
-                    window.samples.isEmpty
+                    window.samples.isEmpty && window.kind == .last
                     ? .heard(HeardPiece(words: [])) : await takes.hear(piece: window.samples)
                 guard live?.id == id else { return }
                 switch outcome {

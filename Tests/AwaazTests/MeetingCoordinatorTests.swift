@@ -221,6 +221,10 @@ nonisolated final class BrokenEngine: PieceHearing {
     func piecesReady() async -> Bool { true }
 }
 
+private final class Finished {
+    var value = false
+}
+
 nonisolated final class HeardOrder: Sendable {
     private let texts = Mutex<[String]>([])
 
@@ -1123,6 +1127,33 @@ nonisolated final class HeardOrder: Sendable {
             call.meetings.endAtQuit()
             recognizer.releasePieces()
             #expect(call.lines.isEmpty)
+            #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    // ADR 0017 D14
+    @Test(.timeLimit(.minutes(3)))
+    func aQuitDrainEndsInTwoSecondsWhenACaptureNeverStops() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            try await call.start()
+            call.play(through: 3.5)
+            call.callTrack.holdStops()
+            let drain = try #require(call.meetings.drainAtQuit())
+            let drained = Finished()
+            Task {
+                await drain.value
+                drained.value = true
+            }
+            let ended = await call.rig.clock.run(budget: MeetingCoordinator.quitDrain) {
+                drained.value
+            }
+            call.meetings.endAtQuit()
+            call.callTrack.releaseStops()
+            #expect(ended, "Quit ends two seconds after it was asked while a track's stop hangs")
+            #expect(await eventually { !call.callTrack.isRunning })
             #expect(call.transcript?.meeting.state == .interrupted)
         }
     }
