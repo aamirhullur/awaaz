@@ -1,0 +1,26 @@
+name: Model pin
+
+on:
+  push:
+    branches: [main]
+    paths: ["Sources/AwaazParakeet/Download/PinnedModel.swift", "script/check-model-pin.sh", ".github/workflows/model-pin.yml"]
+  pull_request:
+    paths: ["Sources/AwaazParakeet/Download/PinnedModel.swift", "script/check-model-pin.sh", ".github/workflows/model-pin.yml"]
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # ADR 0014 D109
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Pinned archive is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: script/check-model-pin.sh

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ADR 0014 D71
 set -euo pipefail
+umask 022
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=script/model-layout.sh
@@ -8,7 +9,7 @@ source "$ROOT_DIR/script/model-layout.sh"
 MODELS_DIR="${AWAAZ_MODELS_DIR:-$HOME/Library/Application Support/awaaz/models}"
 OUT_DIR="${AWAAZ_MODEL_OUT:-$ROOT_DIR/dist/models}"
 PIN="$ROOT_DIR/Sources/AwaazParakeet/Download/PinnedModel.swift"
-REPO="${AWAAZ_MODEL_REPO:-$(git -C "$ROOT_DIR" remote get-url origin | sed -E 's#^(git@github.com:|https://github.com/)##; s#\.git$##')}"
+REPO="${AWAAZ_MODEL_REPO:-$(git -C "$ROOT_DIR" remote get-url origin | sed -E 's#^(ssh://)?(git@github\.com[:/]|https://github\.com/)##; s#/$##; s#\.git$##')}"
 
 "$ROOT_DIR/script/fetch-models.sh" unified
 "$ROOT_DIR/script/unified-shared.sh"
@@ -47,5 +48,6 @@ xcrun swift-format format --configuration "$ROOT_DIR/.swift-format" -i "$PIN"
 
 echo "==> $ARCHIVE: $SIZE bytes, SHA-256 $SHA"
 echo "==> pinned in ${PIN#"$ROOT_DIR/"}; to publish it:"
-echo "    gh release create $TAG --repo $REPO --title \"$UNIFIED ${SHA:0:12}\" --notes \"English model for builds without it in the bundle.\""
+echo "    gh release create $TAG --repo $REPO --latest=false --title \"$UNIFIED ${SHA:0:12}\" --notes \"English model for builds without it in the bundle.\""
 echo "    gh release upload $TAG \"$ARCHIVE\" --repo $REPO"
+echo "    script/check-model-pin.sh"

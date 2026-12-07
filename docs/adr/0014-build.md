@@ -432,7 +432,7 @@ A clone on APFS, so the copy costs no extra disk; a plain copy elsewhere.
 
 Where: `script/package-model.sh` (script/package-model.sh)
 
-Packs the English model, the same files script/build.sh bundles, into one Apple Archive for a build that downloads it (AWAAZ_BUNDLE_MODELS=0), and pins the archive's SHA-256, size and release URL in Sources/AwaazParakeet/Download/PinnedModel.swift, which the app compiles in. The archive keeps only paths, modes and data, so the same model packs to the same bytes. script/package-model.sh       writes dist/models/parakeet-unified-en-0.6b.aar and the pin AWAAZ_MODEL_OUT puts the archive in another folder, AWAAZ_MODEL_REPO names the GitHub repo whose release carries it (default: the origin remote's). Commit the pin, then upload the archive with the gh commands printed at the end; the app rejects any other bytes.
+Packs the English model, the same files script/build.sh bundles, into one Apple Archive for a build that downloads it (AWAAZ_BUNDLE_MODELS=0), and pins the archive's SHA-256, size and release URL in Sources/AwaazParakeet/Download/PinnedModel.swift, which the app compiles in. The archive keeps only paths, modes and data, and the script sets umask 022 so the modes do not follow the shell's, so the same model packs to the same bytes. script/package-model.sh       writes dist/models/parakeet-unified-en-0.6b.aar and the pin AWAAZ_MODEL_OUT puts the archive in another folder, AWAAZ_MODEL_REPO names the GitHub repo whose release carries it (default: the origin remote's). Commit the pin, then upload the archive with the gh commands printed at the end, as a release that is not marked latest; the app rejects any other bytes.
 
 ### D72. Provisioning profile without Xcode GUI
 
@@ -659,3 +659,9 @@ A piece is read into its digest 1 MB at a time, each read in its own autorelease
 Where: `Sources/AwaazParakeet/ModelHome.swift` (ModelHome.lock(beside:whileWaiting:locking:)), `Tests/AwaazParakeetTests/ModelHomeTests.swift` (aVolumeThatCannotLockStillSettles, anotherLockErrorLoadsInPlace)
 
 When `flock` answers ENOTSUP or EOPNOTSUPP, as a network volume holding the home folder can, the settle goes on without taking turns (D28), and the log says so once per process. Giving up instead loaded the bundled models in place on every launch, and CoreML compiled them again each time, about 60 s. Any other error, ENOLCK from a network volume whose lock service is down among them, still loads the bundled models in place for that launch. Without the lock, two processes settling the same models at once can still remove each other's staging folder, as before D28, and the later one can replace the copy the earlier one just published while it loads it; neither ever reads a half-written copy, since publishing is a rename, and the dictation models' load retry settles again. Two different builds settling into one cache at the same moment can also leave a record that names one build's bundle beside the other's copy, so the next launch keeps the wrong models until an update changes a bundled file; that needs a volume without locks, two builds at once and a gap of microseconds, and is accepted.
+
+### D109. CI checks the pinned model is published
+
+Where: `script/check-model-pin.sh` (script/check-model-pin.sh), `.github/workflows/model-pin.yml` (model-pin.yml check job)
+
+The release named in PinnedModel.swift must serve an asset of the pinned size and SHA-256, read from the GitHub API's asset digest. On 2026-10-29 a pin was committed whose archive was never uploaded, and every build that downloads its model got a 404 until 2026-12-07, with every test passing. CI runs the check when the pin or the check changes, and weekly in case the release is deleted.
