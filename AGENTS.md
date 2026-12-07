@@ -1,6 +1,6 @@
 # Awaaz
 
-Awaaz is a macOS dictation app. Hold a key, speak, let go: the words are heard on the Mac, cleaned up, and pasted into the field you were typing in. It lives in the menu bar, with one window for takes, the dictionary and settings.
+Awaaz is a macOS dictation app. Tap a key, speak, tap it again: the words are heard on the Mac, cleaned up, and pasted into the field you were typing in. It lives in the menu bar, with one window for takes, the dictionary and settings.
 
 This file is for anyone changing the code, people and agents alike.
 

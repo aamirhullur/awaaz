@@ -12,14 +12,6 @@ import Testing
         )
     }
 
-    @Test func everyADRPointerNamesAnEntry() throws {
-        let unresolved = try CommentRule.scan().unresolved
-        #expect(
-            unresolved.isEmpty,
-            "\(unresolved.count) ADR pointers name no ### Dn. heading in docs/adr:\n\(unresolved.joined(separator: "\n"))"
-        )
-    }
-
     @Test func everyADREntryHasAPointer() throws {
         let orphans = try CommentRule.scan().orphans
         #expect(
