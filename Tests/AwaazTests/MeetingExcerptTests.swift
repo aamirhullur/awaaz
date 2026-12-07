@@ -9,7 +9,7 @@ import Testing
         HeardLine(track: track, start: start, end: start + 2, words: [], text: text, level: 0.3)
     }
 
-    @Test func rowsStayInTimeOrderAndOnlyTheNewestAreKept() {
+    @Test func rowsStayInTimeOrderAndEveryRowIsKept() {
         var excerpt = MeetingExcerpt()
         excerpt.add([Self.line(.call, at: 10, "ten"), Self.line(.you, at: 2, "two")])
         excerpt.add(dictationAt: 6)
@@ -19,10 +19,10 @@ import Testing
                 .line(.you, "two"), .dictation, .line(.call, "ten"), .line(.you, "twelve"),
                 .line(.call, "fourteen"),
             ])
-        excerpt.add(
-            (1..<MeetingExcerpt.shown).map { Self.line(.you, at: 20 + Double($0), "later") })
-        #expect(excerpt.rows.count == MeetingExcerpt.shown)
-        #expect(excerpt.rows.first?.content == .line(.call, "fourteen"))
+        excerpt.add((1...600).map { Self.line(.you, at: 20 + Double($0), "later") })
+        #expect(excerpt.rows.count == 605)
+        #expect(excerpt.rows.first?.content == .line(.you, "two"))
+        #expect(excerpt.rows.map(\.start) == excerpt.rows.map(\.start).sorted())
     }
 
     @Test func dictationsInARowShowOneDivider() {
@@ -57,16 +57,17 @@ import Testing
         #expect(excerpt.flagged == [later.id])
     }
 
-    @Test func aMarkBeforeEveryShownLineFlagsNothing() {
+    @Test func aMarkBeforeEveryLineFlagsNothingAndAMarkStaysOnItsLine() throws {
         var excerpt = MeetingExcerpt()
         excerpt.mark(at: 0.5)
         excerpt.add([Self.line(.call, at: 1, "one")])
         #expect(excerpt.flagged.isEmpty)
         excerpt.add([Self.line(.call, at: 3, "three")])
         excerpt.mark(at: 3.5)
-        for start in stride(from: 5.0, through: 5 + 2 * Double(MeetingExcerpt.shown), by: 2) {
+        let three = try #require(excerpt.rows.last)
+        for start in stride(from: 5.0, through: 505, by: 2) {
             excerpt.add([Self.line(.call, at: start, "later")])
         }
-        #expect(excerpt.flagged.isEmpty, "its line is no longer shown")
+        #expect(excerpt.flagged == [three.id], "its line is still in the panel")
     }
 }

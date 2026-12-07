@@ -80,11 +80,20 @@ enum Offscreen {
         of view: V, size: Size, appearance: Appearance, change: () -> Void,
         every interval: Duration = .milliseconds(20), for span: Duration = .milliseconds(300)
     ) -> [Frame] {
+        frames(
+            of: view, size: size, appearance: appearance, change: { _ in change() },
+            every: interval, for: span)
+    }
+
+    static func frames<V: View>(
+        of view: V, size: Size, appearance: Appearance, change: (NSView) -> Void,
+        every interval: Duration = .milliseconds(20), for span: Duration = .milliseconds(300)
+    ) -> [Frame] {
         host(view, size: size, appearance: appearance) { host in
             var frames = [frame(of: host, at: .zero)]
             let clock = ContinuousClock()
             let start = clock.now
-            change()
+            change(host)
             while clock.now - start < span {
                 pump(interval / .seconds(1))
                 host.layoutSubtreeIfNeeded()
@@ -103,9 +112,6 @@ enum Offscreen {
     // ADR 0013 D268
     @discardableResult
     static func writeStrip(_ frames: [Frame], named name: String) throws -> URL {
-        let root = URL(filePath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appending(path: ".build/motion-strip/\(name).png")
         let labelled = frames.map { frame in
             let ms = Int((frame.elapsed / .milliseconds(1)).rounded())
             return (label: ms == 0 ? "before" : "\(ms) ms", image: frame.image)
@@ -113,6 +119,14 @@ enum Offscreen {
         guard let sheet = Sheet.strip(title: name, frames: labelled) else {
             throw CocoaError(.fileWriteUnknown)
         }
+        return try write(sheet, named: name)
+    }
+
+    @discardableResult
+    static func write(_ sheet: CGImage, named name: String) throws -> URL {
+        let root = URL(filePath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appending(path: ".build/motion-strip/\(name).png")
         try Sheet.write(sheet, to: url)
         return url
     }
@@ -142,12 +156,23 @@ enum Offscreen {
                     host.frame = frame
                 }
             }
+            pinOverlayScrollers(in: host)
             host.layoutSubtreeIfNeeded()
             pump(turn)
         }
         host.layoutSubtreeIfNeeded()
         standInForMaterials(in: host, appearance: window.effectiveAppearance)
         host.displayIfNeeded()
+    }
+
+    // ADR 0011 D384
+    private static func pinOverlayScrollers(in view: NSView) {
+        if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+            scroll.scrollerStyle = .overlay
+        }
+        for subview in view.subviews {
+            pinOverlayScrollers(in: subview)
+        }
     }
 
     // ADR 0013 D270
@@ -182,7 +207,7 @@ enum Offscreen {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    private static func draw(_ host: NSView) -> NSImage {
+    static func draw(_ host: NSView) -> NSImage {
         let bounds = host.bounds
         let width = Int(bounds.width.rounded())
         let height = Int(bounds.height.rounded())

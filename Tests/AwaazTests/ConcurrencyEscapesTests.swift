@@ -19,6 +19,9 @@ import Testing
         "Awaaz/Window/ListScrollWatch.swift": (
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
         ),
+        "Awaaz/MenuBar/OverlayScroller.swift": (
+            1, "a key-value observation of a scroll view's scroller style, set on the main thread"
+        ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"

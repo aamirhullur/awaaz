@@ -377,6 +377,8 @@ final class MeetingCoordinator {
         guard self.live?.id == recording.id else { return }
         takes.dictating = nil
         self.live = nil
+        // ADR 0017 D22
+        excerpt = MeetingExcerpt()
         var saved: SavedMeeting?
         if let store {
             do {
