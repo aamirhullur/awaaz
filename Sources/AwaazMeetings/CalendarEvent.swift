@@ -11,23 +11,31 @@ public struct CalendarEvent: Sendable, Equatable {
             case group
         }
 
+        /// What an invitee answered the invite with.
+        public enum Response: Sendable {
+            case accepted
+            case tentative
+            case unanswered
+            case declined
+        }
+
         public let name: String?
         public let email: String?
         public let kind: Kind
         /// The person whose calendar it is.
         public let isYou: Bool
-        public let declined: Bool
+        public let response: Response
 
         /// Creates an attendee.
         public init(
             name: String?, email: String?, kind: Kind = .person, isYou: Bool = false,
-            declined: Bool = false
+            response: Response = .accepted
         ) {
             self.name = name
             self.email = email
             self.kind = kind
             self.isYou = isYou
-            self.declined = declined
+            self.response = response
         }
     }
 
@@ -90,7 +98,10 @@ public struct CalendarEvent: Sendable, Equatable {
     }
 
     /// Whether the person said no to it.
-    public var youDeclined: Bool { attendees.contains { $0.isYou && $0.declined } }
+    public var youDeclined: Bool { attendees.contains { $0.isYou && $0.response == .declined } }
+
+    /// Whether the person said yes, or it lists them with nothing to answer, as their own block does.
+    public var youAccepted: Bool { !attendees.contains { $0.isYou && $0.response != .accepted } }
 
     // ADR 0017 D26
     /// Whether it is the person's own: on a calendar they can change, it lists them as an invitee or the organizer, or lists no one on their default calendar or one on this Mac.
@@ -99,6 +110,9 @@ public struct CalendarEvent: Sendable, Equatable {
         if attendees.contains(where: \.isYou) { return true }
         return attendees.isEmpty && (origin.isDefault || origin.isLocal)
     }
+
+    /// Whether it invites anyone besides the person; a room booked is no one.
+    public var invitesOthers: Bool { attendees.contains { !$0.isYou && $0.kind != .room } }
 
     /// The invited people, without rooms or groups.
     public var people: [Attendee] { attendees.filter { $0.kind == .person } }

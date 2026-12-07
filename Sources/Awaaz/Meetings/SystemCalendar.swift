@@ -60,7 +60,9 @@ extension CalendarEvent {
             isAllDay: event.isAllDay,
             isCanceled: event.status == .canceled, isFree: event.availability == .free,
             location: event.location, url: event.url, notes: event.notes,
-            attendees: (invited + [organizer].compactMap(\.self)).map(Attendee.init)
+            attendees: (invited + [organizer].compactMap(\.self)).map {
+                Attendee($0, organizes: $0.url == event.organizer?.url)
+            }
         )
     }
 }
@@ -81,7 +83,7 @@ extension CalendarEvent.Origin {
 }
 
 extension CalendarEvent.Attendee {
-    nonisolated init(_ participant: EKParticipant) {
+    nonisolated init(_ participant: EKParticipant, organizes: Bool) {
         let address = participant.url
         let email =
             address.scheme?.lowercased() == "mailto"
@@ -94,6 +96,21 @@ extension CalendarEvent.Attendee {
             }
         self.init(
             name: participant.name, email: email, kind: kind, isYou: participant.isCurrentUser,
-            declined: participant.participantStatus == .declined)
+            response: Response(participant.participantStatus, organizes: organizes))
+    }
+}
+
+extension CalendarEvent.Attendee.Response {
+    // ADR 0017 D26
+    nonisolated init(_ status: EKParticipantStatus, organizes: Bool) {
+        let answer: Self =
+            switch status {
+            case .accepted, .completed, .inProcess: .accepted
+            case .tentative: .tentative
+            case .declined, .delegated: .declined
+            case .pending, .unknown: .unanswered
+            @unknown default: .unanswered
+            }
+        self = organizes && answer != .declined ? .accepted : answer
     }
 }

@@ -16,56 +16,70 @@ public enum EventMatch {
     public static func event(
         recordingAt start: Date, in bundleID: String, among events: [CalendarEvent]
     ) -> CalendarEvent? {
-        let inside = events.contains { isUnderWay($0, at: start) }
-        let ranked = events.filter {
-            canBe($0, recordingAt: start) && !(inside && $0.start > start)
+        let running = events.filter { isUnderWay($0, at: start) }
+        let ranked = events.filter { event in
+            canBe(event, recordingAt: start, in: bundleID)
+                && !(event.start > start
+                    && running.contains { $0.youAccepted || !event.youAccepted })
         }
-        .map { (event: $0, rank: rank($0, recordingAt: start, in: bundleID)) }
+        .map { (event: $0, rank: rank($0, recordingAt: start)) }
         .sorted { $0.rank < $1.rank }
-        guard let best = ranked.first else { return nil }
-        if ranked.count > 1, !(best.rank < ranked[1].rank) { return nil }
+        var seen = Set<Occurrence>()
+        let distinct = ranked.filter { seen.insert(Occurrence($0.event)).inserted }
+        guard let best = distinct.first else { return nil }
+        if distinct.count > 1, !(best.rank < distinct[1].rank) { return nil }
         return best.event
     }
 
-    static func isMine(_ event: CalendarEvent) -> Bool {
+    static func isMeeting(_ event: CalendarEvent) -> Bool {
         !event.isAllDay && !event.isCanceled && !event.isFree && !event.youDeclined
             && event.end.timeIntervalSince(event.start) < longest && event.isYours
+            && (event.invitesOthers || !event.services.isEmpty)
     }
 
-    static func canBe(_ event: CalendarEvent, recordingAt start: Date) -> Bool {
-        guard isMine(event), start < event.end else { return false }
+    static func canBe(
+        _ event: CalendarEvent, recordingAt start: Date, in bundleID: String
+    ) -> Bool {
+        guard isMeeting(event), start < event.end else { return false }
+        let services = event.services
+        guard services.isEmpty || services.contains(where: { $0.runs(in: bundleID) }) else {
+            return false
+        }
         let offset = event.start.timeIntervalSince(start)
         return -lateJoin <= offset && offset <= lead
     }
 
     static func isUnderWay(_ event: CalendarEvent, at start: Date) -> Bool {
-        isMine(event) && event.start <= start && event.end.timeIntervalSince(start) > wrapUp
+        isMeeting(event) && event.start <= start && event.end.timeIntervalSince(start) > wrapUp
     }
 
-    private enum Fit: Int, Comparable {
-        case runsHere
-        case unlinked
-        case runsElsewhere
+    private struct Occurrence: Hashable {
+        let title: String
+        let start: Date
+        let end: Date
 
-        static func < (first: Fit, second: Fit) -> Bool { first.rawValue < second.rawValue }
-    }
-
-    private struct Rank: Comparable {
-        let fit: Fit
-        let distance: TimeInterval
-
-        static func < (first: Rank, second: Rank) -> Bool {
-            first.fit != second.fit ? first.fit < second.fit : first.distance < second.distance
+        init(_ event: CalendarEvent) {
+            title = event.title
+            start = event.start
+            end = event.end
         }
     }
 
-    private static func rank(
-        _ event: CalendarEvent, recordingAt start: Date, in bundleID: String
-    ) -> Rank {
-        let services = event.services
-        let fit: Fit =
-            services.contains { $0.runs(in: bundleID) }
-            ? .runsHere : services.isEmpty ? .unlinked : .runsElsewhere
-        return Rank(fit: fit, distance: abs(event.start.timeIntervalSince(start)))
+    private struct Rank: Comparable {
+        let isLinked: Bool
+        let isAccepted: Bool
+        let distance: TimeInterval
+
+        static func < (first: Rank, second: Rank) -> Bool {
+            if first.isLinked != second.isLinked { return first.isLinked }
+            if first.isAccepted != second.isAccepted { return first.isAccepted }
+            return first.distance < second.distance
+        }
+    }
+
+    private static func rank(_ event: CalendarEvent, recordingAt start: Date) -> Rank {
+        Rank(
+            isLinked: !event.services.isEmpty, isAccepted: event.youAccepted,
+            distance: abs(event.start.timeIntervalSince(start)))
     }
 }

@@ -18,9 +18,17 @@ import Testing
         (0..<count).map { CalendarEvent.Attendee(name: "Person \($0)", email: nil) }
     }
 
+    static func you(
+        _ response: CalendarEvent.Attendee.Response = .accepted
+    )
+        -> CalendarEvent.Attendee
+    {
+        CalendarEvent.Attendee(
+            name: "Mira Castellanos", email: nil, isYou: true, response: response)
+    }
+
     static func people(_ count: Int) -> [CalendarEvent.Attendee] {
-        [CalendarEvent.Attendee(name: "Mira Castellanos", email: nil, isYou: true)]
-            + others(count - 1)
+        [you()] + others(count - 1)
     }
 
     static func event(
@@ -124,13 +132,37 @@ import Testing
         #expect(Self.match([Self.event("Long review", from: -2, to: 237)]) == "Long review")
     }
 
+    @Test func aBlockWithNoInviteesAndNoCallLinkIsNeverTheCall() {
+        let room = CalendarEvent.Attendee(name: "Room 4B", email: nil, kind: .room)
+        let blocks = [
+            Self.event("Focus", from: -13, to: 62, attendees: []),
+            Self.event("Lunch", from: -8, to: 52, attendees: []),
+            Self.event(
+                "Deep work (Planwise)", from: -5, to: 85,
+                notes: "Scheduled by Planwise: https://planwise.example/t/4821",
+                attendees: [Self.you()]),
+            Self.event("Desk time", from: -10, to: 50, attendees: [Self.you(), room]),
+        ]
+        let oneOnOne = Self.event("Tamsin / Mira 1:1", from: 2, to: 32, location: Self.zoomLink)
+        for block in blocks {
+            #expect(
+                Self.match([block, oneOnOne], in: Self.zoomApp) == "Tamsin / Mira 1:1",
+                "\(block.title)")
+            #expect(Self.match([block], in: Self.zoomApp) == nil, "\(block.title)")
+        }
+        let hours = Self.event(
+            "Office hours", from: -2, to: 58, location: Self.zoomLink, attendees: [])
+        #expect(Self.match([hours], in: Self.zoomApp) == "Office hours")
+    }
+
     @Test func freeTimeAndOtherPeoplesEventsNeverMatch() {
         let events = [
             Self.event("Lunch", from: -5, to: 55, isFree: true),
             Self.event("Board prep", from: -2, to: 58, attendees: Self.others(12)),
         ]
         #expect(Self.match(events) == nil)
-        #expect(Self.match(events + [Self.event("Mine", from: 0, to: 30, attendees: [])]) == "Mine")
+        let mine = Self.event("Mine", from: 0, to: 30, notes: Self.meetLink, attendees: [])
+        #expect(Self.match(events + [mine]) == "Mine")
     }
 
     @Test(
@@ -146,7 +178,8 @@ import Testing
         _ calendar: String, origin: Origin, matches: Bool
     ) {
         let interview = Self.event(
-            "Interview with Jane Smith", from: 3, to: 48, origin: origin, attendees: [])
+            "Interview with Jane Smith", from: 3, to: 48, origin: origin, notes: Self.meetLink,
+            attendees: [])
         #expect((Self.match([interview]) != nil) == matches)
     }
 
@@ -167,7 +200,7 @@ import Testing
     @Test func allDayDeclinedAndCanceledEventsNeverMatch() {
         let declined =
             Self.others(3) + [
-                CalendarEvent.Attendee(name: "Me", email: nil, isYou: true, declined: true)
+                CalendarEvent.Attendee(name: "Me", email: nil, isYou: true, response: .declined)
             ]
         let events = [
             Self.event("Offsite", from: -600, to: 840, people: 20, isAllDay: true),
@@ -176,7 +209,7 @@ import Testing
             Self.event("Canceled sync", from: 2, to: 30, people: 9, isCanceled: true),
         ]
         #expect(Self.match(events) == nil)
-        #expect(Self.match(events + [Self.event("Kept", from: 0, to: 30, people: 1)]) == "Kept")
+        #expect(Self.match(events + [Self.event("Kept", from: 0, to: 30, people: 2)]) == "Kept")
     }
 
     @Test func anEventLinkedToTheCallsServiceBeatsOneWithMorePeople() {
@@ -194,15 +227,20 @@ import Testing
         ]
         #expect(Self.match(events, in: Self.zoomApp) == "Zoom intro")
         #expect(Self.match(events, in: Self.browser) == "Meet standup")
+        #expect(Self.match([events[0]], in: Self.zoomApp) == nil)
     }
 
-    @Test func aLinkToAnotherServiceCountsAgainstTheEvent() {
+    @Test func aLinkToAServiceThatCannotRunInTheAppRulesTheEventOut() {
         let events = [
             Self.event("Meet review", from: -5, to: 25, people: 8, notes: Self.meetLink),
             Self.event("Pricing chat", from: -2, to: 28, people: 3),
         ]
         #expect(Self.match(events, in: Self.zoomApp) == "Pricing chat")
         #expect(Self.match(events, in: Self.browser) == "Meet review")
+        #expect(Self.match([events[0]], in: Self.zoomApp) == nil)
+        let review = Self.event("Design review", from: -2, to: 28, people: 5, notes: Self.meetLink)
+        #expect(Self.match([review], in: Self.zoomApp) == nil, "an ad-hoc Zoom call at 14:02")
+        #expect(Self.match([review], in: Self.browser) == "Design review")
     }
 
     @Test func aHuddleInSlackIsNotAZoomOrMeetCall() {
@@ -212,6 +250,38 @@ import Testing
         ]
         #expect(Self.match(events, in: Self.slack) == "Design chat")
         #expect(Self.match(events, in: Self.browser) == "Zoom sync")
+        #expect(Self.match([events[0]], in: Self.slack) == nil)
+    }
+
+    @Test(arguments: [CalendarEvent.Attendee.Response.unanswered, .tentative])
+    func anAcceptedInviteBeatsOneNotYetAccepted(_ answer: CalendarEvent.Attendee.Response) {
+        let allHands = Self.event(
+            "Kestrel all hands", from: -1, to: 59, location: Self.zoomLink,
+            attendees: [Self.you(answer)] + Self.others(40))
+        let oneOnOne = Self.event("Tamsin / Mira 1:1", from: 4, to: 34, location: Self.zoomLink)
+        #expect(Self.match([allHands, oneOnOne], in: Self.zoomApp) == "Tamsin / Mira 1:1")
+        #expect(Self.match([allHands], in: Self.zoomApp) == "Kestrel all hands")
+        let invite = Self.event(
+            "Roadmap readout", from: 2, to: 32, location: Self.zoomLink,
+            attendees: [Self.you(answer)] + Self.others(12))
+        let sync = Self.event("Pricing sync", from: 6, to: 36, location: Self.zoomLink)
+        #expect(Self.match([invite, sync], in: Self.zoomApp) == "Pricing sync")
+        let running = Self.event("Platform sync", from: -10, to: 50, location: Self.zoomLink)
+        let laterInvite = Self.event(
+            "Roadmap readout", from: 4, to: 34, location: Self.zoomLink,
+            attendees: [Self.you(answer)] + Self.others(12))
+        #expect(Self.match([running, laterInvite], in: Self.zoomApp) == "Platform sync")
+        let unlinked = Self.event("Pricing chat", from: 1, to: 31)
+        #expect(Self.match([allHands, unlinked], in: Self.zoomApp) == "Kestrel all hands")
+    }
+
+    @Test func oneEventOnTwoCalendarsIsOneEvent() {
+        let mine = Self.event("Kestrel standup", from: -2, to: 13, people: 6, notes: Self.meetLink)
+        let shared = Self.event(
+            "Kestrel standup", from: -2, to: 13, people: 6, origin: Origin(), notes: Self.meetLink)
+        #expect(Self.match([mine, shared]) == "Kestrel standup")
+        let other = Self.event("Pricing chat", from: -2, to: 13, people: 6, notes: Self.meetLink)
+        #expect(Self.match([mine, shared, other]) == nil)
     }
 
     @Test func twoEventsThatFitEquallyNameNoCall() {
