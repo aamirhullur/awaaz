@@ -13,6 +13,7 @@ final class ScriptedSource: CaptureSource {
         var ended: (@Sendable (DeviceInput.Ending) -> Void)?
         var starts = 0
         var stops = 0
+        var entered = 0
     }
 
     private let state = Mutex(State())
@@ -27,12 +28,20 @@ final class ScriptedSource: CaptureSource {
     var isRunning: Bool { state.withLock { $0.sink != nil } }
     var stops: Int { state.withLock { $0.stops } }
     var starts: Int { state.withLock { $0.starts } }
+    var entered: Int { state.withLock { $0.entered } }
 
     func start(
         into sink: @escaping @Sendable (CapturedBuffer) -> Void,
         ended: @escaping @Sendable (DeviceInput.Ending) -> Void
     ) throws(CaptureError) {
-        gate?.wait()
+        state.withLock { $0.entered += 1 }
+        if let gate {
+            if onSwiftPool {
+                Issue.record("a held start would hold a thread of the Swift pool")
+            } else {
+                gate.wait()
+            }
+        }
         if fails { throw .engineFailed("scripted failure") }
         state.withLock {
             $0.sink = sink
@@ -351,6 +360,22 @@ final class ThreadedSource: CaptureSource, @unchecked Sendable {
         #expect(summary.device == Self.headset)
         let bridged = try #require(summary.bridged)
         #expect(bridged >= .seconds(1) && bridged < .milliseconds(1200))
+    }
+
+    // ADR 0012 D65
+    @Test func aHeldMicrophoneStartHoldsNoPoolThreadAndAStopWaitsForIt() async throws {
+        let microphone = ScriptedSource(holdsStart: true)
+        let capture = capture([Self.builtIn.id: microphone])
+        let starting = Task { try await capture.start(device: Self.builtIn) }
+        try #require(await eventually { microphone.entered == 1 })
+        let stopping = Task { await capture.stop() }
+        microphone.releaseStart()
+        let stream = try await starting.value
+        let summary = await stopping.value
+        #expect(summary?.device == Self.builtIn, "the stop ended the take the start began")
+        #expect(microphone.stops == 1)
+        #expect(!microphone.isRunning)
+        #expect(await drain(stream) == 0)
     }
 
     @Test func aTakeOverBeforeTheHeadsetStartedStopsTheHeadsetOnceItHas() async throws {

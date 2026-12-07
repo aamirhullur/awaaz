@@ -37,6 +37,7 @@ nonisolated struct FoundComment: Sendable {
     let language: SourceLanguage
     var lines = 1
     var target = Target.nothing
+    var pinsAction = false
 
     var inLibrary: Bool {
         let parts = path.split(separator: "/")
@@ -139,6 +140,13 @@ nonisolated enum CommentRule {
                     && $0.text.wholeMatch(of: #/# (noqa(: .+)?|type: ignore(\[.*\])?|pragma: .+)/#)
                         != nil
             }),
+        // ADR 0014 D110
+        AllowedComment(
+            kind: "pinned action version", place: "after a pinned uses: line in a workflow",
+            admits: {
+                $0.path.hasPrefix(".github/workflows/") && $0.pinsAction && $0.trailing
+                    && $0.text.wholeMatch(of: #/# v\d+(\.\d+)*/#) != nil
+            }),
         AllowedComment(
             kind: "shebang", place: "line 1 of a script", admits: { $0.style == .shebang }),
     ]
@@ -164,7 +172,14 @@ nonisolated enum CommentRule {
         switch language {
         case .python: return CommentLexer.python(text).map(plain)
         case .shell: return CommentLexer.shell(text).map(plain)
-        case .yaml: return CommentLexer.yaml(text).map(plain)
+        case .yaml:
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            return CommentLexer.yaml(text).map { comment in
+                var found = plain(comment)
+                let code = comment.line <= lines.count ? lines[comment.line - 1] : ""
+                found.pinsAction = code.contains(/^\s*(-\s+)?uses:\s+\S+@\S+/)
+                return found
+            }
         case .javascript: return pointerLines(text, path: path)
         case .swift: break
         }

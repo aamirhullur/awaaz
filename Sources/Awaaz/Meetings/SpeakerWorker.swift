@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazMeetings
 import AwaazSpeakers
 import Dispatch
@@ -33,7 +34,7 @@ final class SpeakerWorker {
     var isRunning: Bool { task != nil }
     var canFinish: Bool { isRunning && !discard.isSet }
 
-    init(voices: @escaping @Sendable () -> (any VoiceSorting)?) {
+    init(voices: @escaping @Sendable () -> sending (any VoiceSorting)?) {
         let (pieces, input) = AsyncStream.makeStream(
             of: PieceQueue.Piece.self, bufferingPolicy: .bufferingOldest(Self.pendingPieces))
         let (results, output) = AsyncStream.makeStream(
@@ -95,9 +96,12 @@ final class SpeakerWorker {
     @concurrent
     private nonisolated static func sort(
         _ pieces: AsyncStream<PieceQueue.Piece>,
-        voices: @Sendable () -> (any VoiceSorting)?, discard: Discard
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, discard: Discard
     ) async -> SpeakerSorting? {
-        guard !discard.isSet, !Task.isCancelled, let voices = voices() else { return nil }
+        // ADR 0012 D65
+        guard !discard.isSet, !Task.isCancelled,
+            let voices = await Blocking.run(qos: .utility, voices)
+        else { return nil }
         do {
             for await piece in pieces {
                 guard !discard.isSet else { return nil }

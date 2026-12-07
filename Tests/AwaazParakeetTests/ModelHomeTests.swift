@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Dispatch
 import Foundation
 import Synchronization
@@ -123,6 +124,30 @@ import Testing
         try #require(flock(other, LOCK_UN) == 0)
         #expect(await heard.next() == "settled")
         #expect(try identity(of: home.appending(path: "vocab.json")) == published)
+    }
+
+    // ADR 0012 D65
+    @Test func aSettleWaitingForAnotherProcessHoldsNoPoolThread() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home").appending(path: "model")
+        let bundled = try bundle(["vocab.json": "{}"])
+        try FileManager.default.createDirectory(
+            at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let other = open(
+            home.appendingPathExtension("lock").path(percentEncoded: false),
+            O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        try #require(other >= 0)
+        defer { close(other) }
+        try #require(flock(other, LOCK_EX) == 0)
+        let waitedOnPool = Mutex<Bool?>(nil)
+        let settling = Task.detached {
+            await ModelHome.settled(
+                bundled, into: home, whileWaiting: { waitedOnPool.withLock { $0 = onSwiftPool } })
+        }
+        #expect(await eventually { waitedOnPool.withLock { $0 } != nil })
+        try #require(flock(other, LOCK_UN) == 0)
+        #expect(await settling.value == home)
+        #expect(waitedOnPool.withLock { $0 } == false, "the lock wait held a Swift pool thread")
     }
 
     // ADR 0014 D108
