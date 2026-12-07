@@ -246,20 +246,22 @@ nonisolated enum Pointer {
 
     private enum Listener {
         static func start() -> Bool {
-            guard
-                let made = CGEvent.tapCreate(
-                    tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
-                    eventsOfInterest: Pointer.listensTo, callback: heard, userInfo: nil)
-            else { return false }
-            tap.withLock { $0 = made }
-            let source = CFMachPortCreateRunLoopSource(nil, made, 0)
-            let thread = Thread {
-                CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
-                CFRunLoopRun()
+            tap.withLock { stored in
+                guard
+                    let made = CGEvent.tapCreate(
+                        tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                        eventsOfInterest: Pointer.listensTo, callback: heard, userInfo: nil)
+                else { return false }
+                let source = CFMachPortCreateRunLoopSource(nil, made, 0)
+                let thread = Thread {
+                    CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+                    CFRunLoopRun()
+                }
+                thread.name = "e2e presence"
+                thread.start()
+                stored = made
+                return true
             }
-            thread.name = "e2e presence"
-            thread.start()
-            return true
         }
 
         static let heard: CGEventTapCallBack = { _, type, event, _ in
