@@ -74,6 +74,17 @@ extension OffscreenUI {
                 size: .width(150), named: "tag")
         }
 
+        // ADR 0011 D386
+        @Test func savedCard() {
+            for (name, marks) in [("marks", 3), ("plain", 0)] {
+                Snapshots.assertScreens(
+                    SavedCard(saved: SavedMeeting(id: UUID(), duration: 46 * 60, marks: marks))
+                        .meetingSurface(radius: Brand.Meeting.radius)
+                        .padding(12),
+                    size: .width(Brand.Meeting.cardWidth + 24), named: "saved-\(name)")
+            }
+        }
+
         @Test func panelStates() {
             for isPaused in [false, true] {
                 Snapshots.assertScreens(

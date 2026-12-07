@@ -1,0 +1,100 @@
+import Foundation
+import ImageIO
+import ScreenCaptureKit
+import Testing
+import UniformTypeIdentifiers
+
+@testable import Awaaz
+
+extension E2E {
+    // ADR 0011 D383
+    @Suite @MainActor struct CalendarNames {
+        static func withMenuCall(
+            calendar: String, _ name: String = #function, _ body: (AppSession) async throws -> Void
+        ) async throws {
+            try await withApp(
+                name,
+                arguments: { root in
+                    [
+                        MeetingFixture.flag, MeetingFixture.calendarFlag, calendar,
+                        E2EMode.heardFlag, MeetingLive.heard, E2EMode.holdToTalkFlag,
+                        E2EMode.exportFlag,
+                        root.appending(path: "export").path(percentEncoded: false),
+                    ]
+                }, body)
+        }
+
+        static func openMenu(_ app: AppSession) async throws {
+            try #require(app.statusItem).press()
+            try await Wait.until("the Awaaz menu") {
+                app.statusMenuItems.contains { $0.title == "Settings..." }
+            }
+        }
+
+        static func offers(_ app: AppSession) -> Bool {
+            app.statusMenuItems.contains { $0.title == MeetingMenu.calendarTitle }
+        }
+
+        static func recordAndEnd(_ app: AppSession) async throws {
+            try await app.pressStatusMenuItem(MeetingMenu.recordTitle(MeetingLive.parley))
+            try await Wait.until("the recording item") {
+                MeetingLive.item(app).contains("recording a call")
+            }
+            let panel = try await MeetingLive.openPanel(app)
+            _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+            try await app.press(.button("End"), in: panel)
+            try await Wait.until("the ordinary item") { !MeetingLive.item(app).contains("call") }
+        }
+
+        static func title(_ call: [String: Any]) -> String? {
+            (call["meeting"] as? [String: Any])?["title"] as? String
+        }
+
+        static func openCall(_ app: AppSession, titled title: String) async throws {
+            try await Meetings.open(app, holding: MeetingFixture.appName, title: title)
+        }
+
+        @Test func theMenuAsksOnceAndTheNextCallIsNamedForItsEvent() async throws {
+            try await Self.withMenuCall(calendar: "undecided") { app in
+                try await Self.openMenu(app)
+                #expect(Self.offers(app), "the offer while undecided")
+                try await Self.shootMenu(app, "calendar-offer")
+                try await app.pressStatusMenuItem(MeetingMenu.calendarTitle)
+                try await Wait.until("the offer to go once chosen") { !Self.offers(app) }
+                try await Self.openMenu(app)
+                #expect(!Self.offers(app), "asked once, the offer is gone")
+                try await Self.shootMenu(app, "calendar-decided")
+                try await Self.recordAndEnd(app)
+                try await Self.openCall(app, titled: MeetingFixture.eventTitle)
+                try await app.screenshot(
+                    "calendar-named-meeting", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                let call = try await MeetingLive.exportedCall(app)
+                #expect(Self.title(call) == MeetingFixture.eventTitle)
+            }
+        }
+
+        @Test func deniedTheMenuAndTheCallAreAsBefore() async throws {
+            try await Self.withMenuCall(calendar: "denied") { app in
+                try await Self.openMenu(app)
+                #expect(!Self.offers(app))
+                try await Self.recordAndEnd(app)
+                try await Self.openCall(app, titled: "\(MeetingFixture.appName) call")
+                let call = try await MeetingLive.exportedCall(app)
+                #expect(Self.title(call) == nil)
+            }
+        }
+
+        static func shootMenu(_ app: AppSession, _ name: String) async throws {
+            let menu = try #require(app.statusItem?.children.first { $0.role == "AXMenu" })
+            let frame = try #require(menu.frame)
+            let image = try await SCScreenshotManager.captureImage(in: frame)
+            let url = app.artifacts.appending(path: "\(name)-\(app.appearance.rawValue).png")
+            let destination = try #require(
+                CGImageDestinationCreateWithURL(
+                    url as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            #expect(CGImageDestinationFinalize(destination))
+        }
+    }
+}

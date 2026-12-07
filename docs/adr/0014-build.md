@@ -38,9 +38,9 @@ Thread Sanitizer over main once a night, and by hand. It needs a build of its ow
 
 ### D6. Visibility gate asks GitHub on Linux
 
-Where: `.github/workflows/sanitizers.yml` (sanitizers.yml gate job)
+Where: `.github/workflows/sanitizers.yml` (sanitizers.yml gate job), `.github/workflows/models.yml` (models.yml gate job)
 
-A scheduled event may carry no repository in its payload, so the visibility is asked for, on Linux, where a minute costs a tenth of a macOS one. While the repo is private this is the one automatic run: about a Linux minute a night, inside the included minutes.
+A scheduled event may carry no repository in its payload, so the visibility is asked for, on Linux, where a minute costs a tenth of a macOS one. While the repo is private these gates are the only automatic runs: the sanitizers gate every night, and the models gate every Monday and Thursday and on each push or PR that touches the speaker build (ADR 0016 D20). Each is about a Linux minute, inside the included minutes.
 
 ### D7. Approachable concurrency features listed one by one
 
@@ -671,3 +671,15 @@ When a test bundle runs past its time limit, `verify.py` samples every thread of
 Where: `Tests/AwaazTests/CommentRule.swift` (CommentRule.allowed), `.github/workflows/`
 
 A workflow step that pins an action to a commit names its release in a trailing comment, as `uses: actions/checkout@<sha> # v4.4.0`. Dependabot reads that comment to know which release the commit is and rewrites it when it bumps the pin, so it is a tool directive, and the comment rule admits a trailing `# v` and a version on a workflow line. Without it, pinning the actions on 2026-12-07 failed the comment rule on every CI run.
+
+### D111. The quick check compiles the app, not the tests
+
+Where: `script/check.sh`
+
+Measured on 2026-12-07 on a 10-core Mac under `nice -n 10`: a cold `swift build --build-tests` took 253 to 350 s and 690 to 740 s of CPU, a cold build of the non-test targets took 36 s and 163 s of CPU, and once built an edit costs 2 to 10 s (a string in one view 4.5 s, a new member on `Brand` 9.7 s, on `Settings` in AwaazCore 10.5 s, against 31 s with the tests). The tests are most of the work: they compile a second, testable copy of the app module and the snapshot and inspection packages. So the check builds the app and its helpers, and `--tests` adds the test targets; a compile error in a test is left to `script/verify.py` and CI. It builds in the worktree's own folder, `AWAAZ_SCRATCH_PATH` resolved and checked as for E2E (0013 D337, D338), `.build` when unset, because a build folder does not carry to another checkout: the build records name every source and output by absolute path, so a clone of another worktree's folder recompiles everything (stopped at step 1092 of 1267), and restoring file times (D77) cannot help since the compile commands themselves differ. Swift Build's compilation cache (`EnableSwiftCachingByDefault`, `CompilationCachingCASPath`) did not help either: without prefix mapping, which `swift build` cannot turn on yet, a second checkout at another path rebuilt at full cost and still added 0.5 GB to the shared cache. `--experimental-prepare-for-indexing` produced the same object files as a normal build. The default is `.build`, not verify's `.build-verify` (D83): the check compiles without testable imports, so sharing verify's folder would not reuse its work, and a worktree that runs both builds twice, as it already does for `script/build.sh` and verify. Each check takes /private/tmp/awaaz-heavy.lock and says when it waits on it, so checks take turns with each other and with any other build wrapped in the same lock, instead of sharing the cores; `script/verify.py` and `script/e2e.sh` do not take it. It refuses to start under 6 GB free on the checkout's volume, and when the free space cannot be read.
+
+### D112. A failure prints every issue, up to 400 lines
+
+Where: `script/verify.py` (script/verify.py failure report)
+
+A failed run prints each compiler error with its source and caret lines, and every issue each failed test recorded with its detail lines, so the CI log alone says what broke (2026-12-07: run 47857572655 printed the last 4000 characters of the build, which a single 4000 character compile command filled, and never showed its one compiler error; run 47871761019 failed 4 tests and printed only the first line of the first). It shows at most 40 lines a failure and 400 in all, and names the cut and the full log: past that a log is too long to read in the console, and CI uploads the verify-logs folder, which now holds the build log too. The folder is emptied before each run that builds, so it never carries the logs of an earlier run.

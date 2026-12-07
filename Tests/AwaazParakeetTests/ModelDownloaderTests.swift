@@ -328,7 +328,7 @@ private final class Kept: Sendable {
                 app.appending(path: "Contents/Resources/Models/m"), bundle: app))
         #expect(
             !ModelHome.isInBundle(
-                URL(filePath: "/Users/someone/Library/Application Support/Awaaz/models/m"),
+                URL(filePath: "/Library/Application Support/Awaaz/models/m"),
                 bundle: app))
         #expect(!ModelHome.isInBundle(URL(filePath: "/Applications/Awaaz.app2/m"), bundle: app))
     }
