@@ -7,7 +7,6 @@ import os
 
 // ADR 0016 D14
 final class SpeakerWorker {
-    static let pendingPieces = 8
     static let finishBudget: Duration = .seconds(5)
 
     nonisolated struct Deadline: Sendable {
@@ -25,7 +24,50 @@ final class SpeakerWorker {
         }
     }
 
-    private let input: AsyncStream<PieceQueue.Piece>.Continuation
+    // ADR 0016 D21
+    private nonisolated final class Backlog: Sendable {
+        private struct State {
+            var queue = PieceQueue()
+            var open = true
+        }
+
+        private let state = Mutex(State())
+        private let wakes: AsyncStream<Void>
+        private let wake: AsyncStream<Void>.Continuation
+
+        init() {
+            (wakes, wake) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        }
+
+        func add(_ piece: PieceQueue.Piece) -> [PieceQueue.Piece] {
+            let dropped = state.withLock { $0.open ? $0.queue.add(piece) : [] }
+            wake.yield()
+            return dropped
+        }
+
+        func next() async -> PieceQueue.Piece? {
+            var wakes = wakes.makeAsyncIterator()
+            repeat {
+                if let piece = state.withLock({ $0.queue.next() }) { return piece }
+            } while await wakes.next() != nil
+            return state.withLock { $0.queue.next() }
+        }
+
+        func close() {
+            state.withLock { $0.open = false }
+            wake.finish()
+        }
+
+        func discard() {
+            state.withLock {
+                $0.open = false
+                _ = $0.queue.removeAll()
+            }
+            wake.finish()
+        }
+    }
+
+    private let backlog: Backlog
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
@@ -35,18 +77,18 @@ final class SpeakerWorker {
     var canFinish: Bool { isRunning && !discard.isSet }
 
     init(voices: @escaping @Sendable () -> sending (any VoiceSorting)?) {
-        let (pieces, input) = AsyncStream.makeStream(
-            of: PieceQueue.Piece.self, bufferingPolicy: .bufferingOldest(Self.pendingPieces))
+        let backlog = Backlog()
+        let pieces = AsyncStream { await backlog.next() }
         let (results, output) = AsyncStream.makeStream(
             of: SpeakerSorting.self, bufferingPolicy: .bufferingNewest(1))
-        self.input = input
+        self.backlog = backlog
         self.results = results
         self.output = output
         task = Task(priority: .utility) { [weak self, discard] in
             if let sorting = await Self.sort(pieces, voices: voices, discard: discard) {
                 output.yield(sorting)
             }
-            input.finish()
+            backlog.discard()
             output.finish()
             self?.task = nil
         }
@@ -54,11 +96,13 @@ final class SpeakerWorker {
 
     isolated deinit { cancel() }
 
+    // ADR 0016 D21
     func offer(_ piece: PieceQueue.Piece) {
-        if case .dropped = input.yield(piece) {
-            Logger.app.notice("speaker backlog full, the call lines stay unsorted")
-            cancel()
-        }
+        let dropped = backlog.add(piece).reduce(0) { $0 + $1.duration }
+        guard dropped > 0 else { return }
+        Logger.app.notice(
+            "speaker backlog over \(PieceQueue.limit, privacy: .public) s, dropped the oldest \(dropped, format: .fixed(precision: 1), privacy: .public) s; their lines stay unsorted"
+        )
     }
 
     // ADR 0016 D16
@@ -76,7 +120,7 @@ final class SpeakerWorker {
             } catch {}
         }
         defer { timeout.cancel() }
-        input.finish()
+        backlog.close()
         var iterator = results.makeAsyncIterator()
         if let sorting = await iterator.next(), !deadline.passed() { return sorting }
         cancel()
@@ -86,7 +130,7 @@ final class SpeakerWorker {
     // ADR 0016 D16
     func cancel() {
         guard discard.set() else { return }
-        input.finish()
+        backlog.discard()
         output.finish()
         if let task {
             DispatchQueue.global(qos: .utility).async { task.cancel() }
