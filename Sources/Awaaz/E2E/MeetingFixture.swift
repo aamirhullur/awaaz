@@ -43,7 +43,7 @@ nonisolated enum MeetingFixture {
         CalendarEvent.Attendee(name: nil, email: "jonah.abernathy@kestrel.example"),
         CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example"),
         CalendarEvent.Attendee(
-            name: "Studio 4B", email: "studio4b@resource.calendar.google.com", kind: .room),
+            name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
     ]
 
     static func calendar(arguments: [String] = CommandLine.arguments) -> Schedule {

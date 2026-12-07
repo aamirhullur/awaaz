@@ -20,7 +20,7 @@ import Testing
             [
                 Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
                 Attendee(name: "  Jonah\n Abernathy ", email: "jonah@kestrel.example"),
-                Attendee(name: "Studio 4B", email: "c_1@resource.calendar.google.com", kind: .room),
+                Attendee(name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
                 Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
                 Attendee(name: "mira castellanos", email: "mira@kestrel.example"),
             ])
@@ -30,7 +30,7 @@ import Testing
     @Test(
         arguments: [
             ("tobias.ferreira-lund@kestrel.example", "Tobias Ferreira Lund"),
-            ("ines_okafor@proton.me", "Ines Okafor"),
+            ("ines_okafor@mailbox.example", "Ines Okafor"),
             ("tobias@kestrel.example", nil),
             ("t.ferreira@kestrel.example", nil),
             ("ops.team2@kestrel.example", nil),
@@ -46,12 +46,32 @@ import Testing
             [
                 Attendee(name: "Mira Castellanos", email: "mira@kestrel.example"),
                 Attendee(name: "Dev Raman", email: "dev@eng.orbitlabs.example"),
-                Attendee(name: "Ines Okafor", email: "ines.okafor@outlook.com"),
-                Attendee(name: "Pell Hanley", email: "pell@pellhanley.co.uk"),
-                Attendee(name: "Studio 4B", email: "c_1@resource.calendar.google.com", kind: .room),
+                Attendee(name: "Ines Okafor", email: "ines.okafor@mailbox.example"),
+                Attendee(name: "Pell Hanley", email: "pell@pellhanley.example"),
+                Attendee(name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
             ])
         #expect(context.companies == ["Kestrel", "Orbit Labs"])
         #expect(context.title == "Orbit Labs <> Kestrel: weekly sync")
+    }
+
+    @Test(arguments: [
+        ("outlook.com", true), ("yahoo.com", true), ("icloud.com", true), ("proton.me", true),
+        ("yahoo.co.uk", true), ("resource.calendar.google.com", true),
+        ("group.calendar.google.com", true), ("calendar.google.com", true),
+        ("kestrel.example", false), ("pellhanley.co.uk", false), ("notcalendar.google.com", false),
+    ])
+    func freeMailAndCalendarDomainsNameNoCompany(domain: String, isPersonal: Bool) {
+        #expect(MeetingEventContext.MailDomains.isPersonal(domain) == isPersonal)
+    }
+
+    @Test(
+        arguments: [
+            ("pellhanley.co.uk", "pellhanley"), ("eng.orbitlabs.co.uk", "orbitlabs"),
+            ("eng.orbitlabs.example", "orbitlabs"), ("blue-heron.com.au", "blue-heron"),
+            ("co.uk", nil), ("localhost", nil),
+        ] as [(String, String?)])
+    func aDomainsOrganizationIsTheLabelBeforeItsSuffix(domain: String, organization: String?) {
+        #expect(MeetingEventContext.MailDomains.organization(of: domain) == organization)
     }
 
     @Test func aHyphenatedDomainMatchesTheTitlesWords() {
@@ -79,8 +99,8 @@ import Testing
         let context = Self.context(
             title,
             [
-                Attendee(name: "Mira Castellanos", email: "mira@yahoo.com"),
-                Attendee(name: "Jonah Abernathy", email: "jonah@icloud.com"),
+                Attendee(name: "Mira Castellanos", email: "mira@mailbox.example"),
+                Attendee(name: "Jonah Abernathy", email: "jonah@mailbox.example"),
             ])
         #expect(context.companies == names)
     }
