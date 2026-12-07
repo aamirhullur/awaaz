@@ -9,9 +9,9 @@ import sys
 
 USAGE = "usage: lint-repo.py [--self-test] [--pr]"
 
-TEXT_EXTENSIONS = {
-    ".swift", ".md", ".sh", ".py", ".yml", ".yaml", ".mjs", ".js", ".json", ".txt",
-    ".css", ".plist", ".entitlements", ".manifest", ".resolved", ".gitignore", ".swift-format",
+BINARY_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tiff", ".icns", ".mov", ".mp4", ".m4v",
+    ".wav", ".m4a", ".caf", ".aiff", ".flac", ".mp3", ".f64", ".aar",
 }
 
 ASCII_ALLOWED = {
@@ -50,7 +50,12 @@ ENV_ALLOWED = {
     "SNAPSHOT_TESTING_RECORD": "read by the swift-snapshot-testing package, not by this repo",
 }
 
-ADR_SCANNED = ("Sources/", "Tests/", "script/", ".github/", ".claude/", "Package.swift")
+ADR_SCANNED = ("Sources/", "Tests/", "script/", ".github/", ".claude/", "Extensions/", "Package.swift")
+
+GENERATED_PATHS = {
+    "Resources/embedded.provisionprofile": "written by script/profile-probe.sh, machine bound and ignored",
+    "Resources/Models/": "the model folder a build copies into the app bundle",
+}
 
 TITLE_TYPES = ("feat", "fix", "perf", "docs", "refactor", "chore", "test", "ci", "style")
 CHANGELOG_EXEMPT = {"test", "ci", "chore", "docs", "refactor", "style"}
@@ -62,7 +67,7 @@ class Repo:
         self.root = root
         self.paths = sorted(paths)
         self._texts = dict(texts or {})
-        self._words = None
+        self._undecodable = set()
 
     @classmethod
     def from_git(cls, root):
@@ -78,19 +83,21 @@ class Repo:
                 with open(os.path.join(self.root, path), "rb") as handle:
                     data = handle.read()
                 self._texts[path] = None if b"\0" in data else data.decode("utf-8")
-            except (OSError, UnicodeDecodeError):
+            except UnicodeDecodeError:
+                self._undecodable.add(path)
+                self._texts[path] = None
+            except OSError:
                 self._texts[path] = None
         return self._texts[path]
 
     def is_text(self, path):
-        _, ext = os.path.splitext(path)
-        name = os.path.basename(path)
-        if ext in TEXT_EXTENSIONS or name in TEXT_EXTENSIONS:
-            return True
-        if ext == "" and name not in ("LICENSE",):
-            text = self.text(path)
-            return text is not None and text.startswith("#!")
-        return False
+        if os.path.splitext(path)[1].lower() in BINARY_EXTENSIONS:
+            return False
+        return self.text(path) is not None
+
+    def undecodable(self, path):
+        self.text(path)
+        return path in self._undecodable
 
     def words(self, prefixes):
         found = set()
@@ -99,12 +106,6 @@ class Repo:
                 found.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", self.text(path) or ""))
         return found
 
-    def contains(self, needle, prefixes):
-        return any(
-            path.startswith(prefixes) and needle in (self.text(path) or "")
-            for path in self.paths
-            if self.is_text(path)
-        )
 
 
 def problem(path, line, rule, message):
@@ -119,10 +120,14 @@ def line_of(text, index):
 def check_adr(repo):
     problems = []
     decisions = {}
+    records = {}
     for path in repo.paths:
         match = re.fullmatch(r"docs/adr/(\d{4})-.+\.md", path)
         if not match:
             continue
+        if match.group(1) in records:
+            problems.append(problem(path, 1, "adr", f"record number {match.group(1)} is also {records[match.group(1)]}"))
+        records[match.group(1)] = path
         seen = {}
         for number, line in enumerate((repo.text(path) or "").split("\n"), 1):
             heading = re.match(r"### D(\d+)\.", line)
@@ -132,19 +137,67 @@ def check_adr(repo):
             if decision in seen:
                 problems.append(problem(path, number, "adr", f"D{decision} is also at line {seen[decision]}"))
             seen[decision] = number
-        decisions[match.group(1)] = set(seen)
+        decisions[match.group(1)] = decisions.get(match.group(1), set()) | set(seen)
     for path in repo.paths:
         if not path.startswith(ADR_SCANNED) or not repo.is_text(path):
             continue
         text = repo.text(path) or ""
+        quoted = None
         for pointer in re.finditer(r"\bADR (\d{4}) D(\d+)\b", text):
             record, decision = pointer.group(1), int(pointer.group(2))
-            if decision not in decisions.get(record, set()):
-                problems.append(problem(
-                    path, line_of(text, pointer.start()), "adr",
-                    f"ADR {record} D{decision} names no ### D{decision}. in docs/adr/{record}-*.md"))
+            if decision in decisions.get(record, set()):
+                continue
+            if path.startswith("Tests/") and path.endswith(".swift"):
+                quoted = swift_strings(text) if quoted is None else quoted
+                if any(start <= pointer.start() < end for start, end in quoted):
+                    continue
+            problems.append(problem(
+                path, line_of(text, pointer.start()), "adr",
+                f"ADR {record} D{decision} names no ### D{decision}. in docs/adr/{record}-*.md"))
     return problems
 
+
+
+def swift_strings(text):
+    ranges = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text.startswith("//", index):
+            end = text.find("\n", index)
+            index = length if end < 0 else end
+            continue
+        if text.startswith("/*", index):
+            depth, index = 1, index + 2
+            while index < length and depth:
+                if text.startswith("/*", index):
+                    depth, index = depth + 1, index + 2
+                elif text.startswith("*/", index):
+                    depth, index = depth - 1, index + 2
+                else:
+                    index += 1
+            continue
+        hashes = re.match(r"#*", text[index:]).group(0)
+        quote = index + len(hashes)
+        if not text.startswith('"', quote):
+            index = max(index + 1, quote)
+            continue
+        delimiter = '"""' if text.startswith('"""', quote) else '"'
+        closer = delimiter + hashes
+        cursor = quote + len(delimiter)
+        while cursor < length:
+            if not hashes and text[cursor] == "\\":
+                cursor += 2
+                continue
+            if text.startswith(closer, cursor):
+                cursor += len(closer)
+                break
+            if delimiter == '"' and text[cursor] == "\n":
+                break
+            cursor += 1
+        ranges.append((index, cursor))
+        index = cursor
+    return ranges
 
 
 def ascii_allowed(path):
@@ -154,6 +207,9 @@ def ascii_allowed(path):
 def check_ascii(repo):
     problems = []
     for path in repo.paths:
+        if repo.undecodable(path) and os.path.splitext(path)[1].lower() not in BINARY_EXTENSIONS:
+            problems.append(problem(path, 1, "ascii", "not UTF-8 text and not a known binary type"))
+            continue
         if not repo.is_text(path) or ascii_allowed(path):
             continue
         text = repo.text(path)
@@ -177,6 +233,30 @@ def is_plain(line):
     return True
 
 
+TABLE_DELIMITER = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*")
+
+
+def not_paragraph_lines(lines):
+    skipped = set()
+    for index, line in enumerate(lines):
+        if index and TABLE_DELIMITER.fullmatch(line) and "|" in lines[index - 1]:
+            row = index - 1
+            while row < len(lines) and "|" in lines[row] and lines[row].strip():
+                skipped.add(row)
+                row += 1
+    block = False
+    for index, line in enumerate(lines):
+        indented = re.match(r"( {4,}|\t)\S", line) is not None
+        if not line.strip():
+            continue
+        if indented and (block or index == 0 or not lines[index - 1].strip()):
+            block = True
+            skipped.add(index)
+        else:
+            block = False
+    return skipped
+
+
 def check_paragraphs(repo):
     problems = []
     for path in repo.paths:
@@ -189,9 +269,13 @@ def check_paragraphs(repo):
         if lines and lines[0] == "---":
             end = next((i for i in range(1, len(lines)) if lines[i] == "---"), 0)
             start = end + 1
+        skipped = not_paragraph_lines(lines)
         for number in range(start, len(lines)):
             line = lines[number]
             opener = re.match(r"\s*(```+|~~~+)", line)
+            if number in skipped and not fence and not opener:
+                previous_plain = False
+                continue
             if fence:
                 if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence):
                     fence = None
@@ -224,6 +308,8 @@ def check_personal(repo):
             continue
         for match in HOME_PATH.finditer(text):
             if match.group(0).startswith("/home/") and match.group(1) == "runner":
+                continue
+            if re.search(r"https?://[A-Za-z0-9.-]+$", text[: match.start()]):
                 continue
             problems.append(problem(path, line_of(text, match.start()), "personal", "absolute home path; use ~ or a variable"))
         for match in EMAIL.finditer(text):
@@ -287,6 +373,8 @@ def path_exists(repo, token):
     token = token.rstrip("/.,:;)")
     if not token:
         return True
+    if any(token == g.rstrip("/") or token.startswith(g) for g in GENERATED_PATHS if g.endswith("/")) or token in GENERATED_PATHS:
+        return True
     if any(c in token for c in "*?[<{$"):
         pattern = re.sub(r"<[^>]*>", "*", token)
         if "$" in pattern or "{" in pattern:
@@ -322,6 +410,36 @@ def check_doc_refs(repo):
                 for message in span_problems(repo, span, test_words, code_words, env_cache, in_fence):
                     problems.append(problem(path, number, "doc-refs", message))
     problems += check_e2e_suite_list(repo)
+    problems += check_links(repo)
+    return problems
+
+
+LINK = re.compile(r"\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|\b(?:src|srcset|href)=\"([^\"]+)\"")
+
+
+def check_links(repo):
+    problems = []
+    for path in repo.paths:
+        if not path.endswith(".md"):
+            continue
+        in_fence = False
+        for number, line in enumerate((repo.text(path) or "").split("\n"), 1):
+            if re.match(r"\s*(```|~~~)", line):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for match in LINK.finditer(re.sub(r"`[^`]*`", "", line)):
+                target = (match.group(1) or match.group(2)).split("#", 1)[0].split("?", 1)[0]
+                if not target or re.match(r"[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
+                    continue
+                if target.startswith("/"):
+                    resolved = target.lstrip("/")
+                else:
+                    resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+                if resolved == "." or path_exists(repo, resolved):
+                    continue
+                problems.append(problem(path, number, "doc-refs", f"link to `{target}` resolves to no tracked path"))
     return problems
 
 
@@ -443,16 +561,38 @@ def check_commits(messages):
 
 
 def check_body(body):
-    lines = {line.rstrip() for line in (body or "").replace("\r\n", "\n").split("\n")}
+    text = (body or "").replace("\r\n", "\n")
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", text, flags=re.DOTALL | re.MULTILINE)
+    lines = {line.rstrip() for line in text.split("\n")}
     return [f"the description has no `{h}` heading" for h in BODY_HEADINGS if h not in lines]
 
 
-def check_changelog(title, changed):
+def unreleased_additions(new_text, diff):
+    lines = new_text.split("\n")
+    added = []
+    for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
+        start, count = int(hunk.group(1)), int(hunk.group(2) or "1")
+        added += range(start, start + count)
+    found = []
+    for number in added:
+        if not 1 <= number <= len(lines):
+            continue
+        line = lines[number - 1]
+        if not line.strip() or line.startswith("#"):
+            continue
+        section = next((lines[i] for i in range(number - 2, -1, -1) if lines[i].startswith("## ")), "")
+        if re.match(r"## \[?Unreleased\]?\s*$", section, re.IGNORECASE):
+            found.append(line)
+    return found
+
+
+def check_changelog(title, changed, additions):
     kind = title.split("(", 1)[0]
     if kind in CHANGELOG_EXEMPT:
         return []
-    if any(p.startswith(("Sources/", "Resources/")) for p in changed) and "CHANGELOG.md" not in changed:
-        return [f"a {kind} change to Sources/ or Resources/ adds no line to CHANGELOG.md"]
+    if any(p.startswith(("Sources/", "Resources/")) for p in changed) and not additions:
+        return [f"a {kind} change to Sources/ or Resources/ adds no line under Unreleased in CHANGELOG.md"]
     return []
 
 
@@ -471,11 +611,17 @@ def check_pull_request(root):
     log = git(root, "log", "--format=%H%x00%B%x01", f"{fork}..{head}")
     messages = [tuple(entry.strip("\n").split("\0", 1)) for entry in log.split("\x01") if entry.strip()]
     changed = [p for p in git(root, "diff", "--name-only", fork, head).split("\n") if p]
+    diff = git(root, "diff", "-U0", fork, head, "--", "CHANGELOG.md")
+    try:
+        new_text = git(root, "show", f"{head}:CHANGELOG.md")
+    except subprocess.CalledProcessError:
+        new_text = ""
+    additions = unreleased_additions(new_text, diff)
     problems = []
     problems += [problem("pull-request", 1, "pr-title", m) for m in check_title(title)]
     problems += [problem("pull-request", 1, "pr-commits", m) for m in check_commits(messages)]
     problems += [problem("pull-request", 1, "pr-body", m) for m in check_body(body)]
-    problems += [problem("pull-request", 1, "pr-changelog", m) for m in check_changelog(title, changed)]
+    problems += [problem("pull-request", 1, "pr-changelog", m) for m in check_changelog(title, changed, additions)]
     return problems
 
 
@@ -531,6 +677,17 @@ def self_test():
         ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
         ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
         ("personal", {"script/a.sh": "#!/bin/sh\ngit" + at + "github.com:owner/repo\n"}, {"script/a.sh": "#!/bin/sh\necho " + "/ho" + "me/someone/x\n"}),
+        ("adr", {}, {"docs/adr/0001-other.md": "### D9. Nine\n"}),
+        ("adr", {"Tests/AwaazTests/CommentRuleTests.swift": "let text = \"" + pointer + "9\"\nlet raw = #\"\"\"\n" + pointer + "8\n\"\"\"#\n"}, {"Tests/AwaazTests/CommentRuleTests.swift": "let a = 1 " + pointer + "9\n"}),
+        ("adr", {}, {"Sources/A.swift": "let text = \"" + pointer + "9\"\n"}),
+        ("adr", {}, {"Extensions/chrome/a.js": pointer + "9\n"}),
+        ("adr", {}, {"script/a.bash": "#!/bin/bash\n# ADR" + " 0001 D9\n"}),
+        ("ascii", {"Tests/Fixtures/a.rttm": "SPEAKER a 1 0.0 1.0\n"}, {"Tests/Fixtures/a.rttm": "SPEAKER \u00e9 1 0.0 1.0\n"}),
+        ("paragraph", {"docs/a.md": "Text.\n\n    code\n    more code\n\nA | B\n--- | ---\n1 | 2\n3 | 4\n"}, {"docs/a.md": "Text.\n\nA | B\nwrapped\n"}),
+        ("personal", {"docs/a.md": "see https://github.com" + home + "someone/x\n"}, {"docs/a.md": "see file://" + home + "someone/x\n"}),
+        ("doc-refs", {"docs/a.md": "Built into `Resources/Models/speaker-diarization` and `Resources/embedded.provisionprofile`.\n"}, {"docs/a.md": "See `Resources/Other/thing`.\n"}),
+        ("doc-refs", {"docs/a.md": "See [b](b.md), [run](../script/run.sh#L1), [web](https://example.com) and [top](#top).\n", "docs/b.md": "# B\n"}, {"docs/a.md": "See [gone](gone.md).\n"}),
+        ("doc-refs", {}, {"README.md": "<img src=\"assets/gone.png\">\n"}),
         ("python-isolated", {"script/a.sh": "#!/bin/sh\npython3 -I x.py\ncommand -v python3\n"}, {"script/a.sh": "#!/bin/sh\npython3 x.py\n"}),
     ]
     failures = []
@@ -541,14 +698,18 @@ def self_test():
             found = TREE_RULES[rule](repo)
             if bool(found) != wanted:
                 failures.append(f"self-test: {rule}: the {label} sample {'passed' if wanted else 'failed'}: {found}")
+    changelog_new = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Was.\n- New.\n\n## [0.1.0] - 2026-10-28\n\n- Old.\n"
     pr_cases = [
         ("pr-title", lambda: check_title("ci(lint): repo text checks job"), lambda: check_title("ci(lint): add a job \u2014 fast")),
         ("pr-title", lambda: check_title("fix(app): locked takes stop on tap"), lambda: check_title("fix(app): a locked take always stops on the next tap")),
         ("pr-title", lambda: check_title("docs(readme): real clone url, security policy"), lambda: check_title("Fix the thing quickly now")),
         ("pr-commits", lambda: check_commits([("a" * 40, "ci(lint): one line\n")]), lambda: check_commits([("b" * 40, "ci(lint): one line\n\nCo-Authored-By: X\n")])),
         ("pr-body", lambda: check_body("## Why\n\nx\n\n## Scope\n\ny\n\n## Verification\n\nz\n"), lambda: check_body("## Why\n\nx\n")),
-        ("pr-changelog", lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"]), lambda: check_changelog("fix(app): a b c", ["Sources/A.swift"])),
-        ("pr-changelog", lambda: check_changelog("test(app): a b c", ["Sources/A.swift"]), lambda: check_changelog("feat(app): a b c", ["Resources/Info.plist"])),
+        ("pr-body", lambda: check_body("## Why\n## Scope\n## Verification\n"), lambda: check_body("```\n## Why\n## Scope\n## Verification\n```\n")),
+        ("pr-changelog", lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions(changelog_new, "@@ -7,0 +8 @@\n+- New.\n")), lambda: check_changelog("fix(app): a b c", ["Sources/A.swift"], [])),
+        ("pr-changelog", lambda: check_changelog("test(app): a b c", ["Sources/A.swift"], []), lambda: check_changelog("feat(app): a b c", ["Resources/Info.plist"], [])),
+        ("pr-changelog", lambda: [], lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions("", "@@ -1,12 +0,0 @@\n"))),
+        ("pr-changelog", lambda: [], lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions(changelog_new, "@@ -11,0 +12 @@\n+- Old.\n"))),
     ]
     for rule, good, bad in pr_cases:
         if good():
