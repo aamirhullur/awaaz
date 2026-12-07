@@ -1,4 +1,5 @@
 import AwaazContext
+import AwaazCore
 import AwaazStore
 import AwaazWriting
 import Foundation
@@ -19,13 +20,18 @@ nonisolated enum ScreenCheck {
             }
             text = read
         } else {
-            let reader = SystemAccessibility()
-            guard let app = reader.frontmostApp() else {
+            // ADR 0012 D65
+            let found = await Blocking.run { () -> (app: FrontmostApp, text: String)? in
+                let reader = SystemAccessibility()
+                guard let app = reader.frontmostApp() else { return nil }
+                return (app, reader.windowText(pid: app.pid))
+            }
+            guard let found else {
                 FileHandle.standardError.write(Data("no app in front\n".utf8))
                 return 1
             }
-            print("app: \(app.name ?? "?") (\(app.bundleID ?? "?"))")
-            text = reader.windowText(pid: app.pid)
+            print("app: \(found.app.name ?? "?") (\(found.app.bundleID ?? "?"))")
+            text = found.text
         }
         if let saveTo { try? text.write(to: saveTo, atomically: true, encoding: .utf8) }
         let screen = ScreenWords(text: text)

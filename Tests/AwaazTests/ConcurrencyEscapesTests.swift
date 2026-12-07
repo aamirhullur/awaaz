@@ -51,7 +51,22 @@ import Testing
     static let detachedInApp: Reviewed = [
         "Awaaz/Pages/Apps/AppChooserSheet.swift": (1, "reads the Applications folders"),
         "Awaaz/Pages/Settings/NeverMuteList.swift": (1, "asks Core Audio which apps play"),
-        "Awaaz/Take/TakeCoordinator.swift": (2, "the capture's stop and the microphone's open"),
+        "Awaaz/Take/TakeCoordinator.swift": (
+            8,
+            "capture.keepReady and capture.start, which hop to the capture's device queue; and "
+                + "Accessibility in the app in front, which is never awaaz (FrontApp.now), or at "
+                + "a point after ownWindowCovers, on a Dispatch thread"
+        ),
+        "Awaaz/Take/CarryOutline.swift": (
+            1, "the ring's hit test after OwnWindows.cover, on a Dispatch thread"
+        ),
+        "Awaaz/Meetings/SpeakerWorker.swift": (1, "making the speaker pass, on a Dispatch thread"),
+        "Awaaz/App/StoreOpener.swift": (
+            1, "opening the store and its keychain retries, on a Dispatch thread"
+        ),
+        "Awaaz/Tools/ScreenCheck.swift": (
+            1, "the --screen-check read of the app in front, on a Dispatch thread"
+        ),
     ]
 
     // ADR 0012 D48
@@ -98,8 +113,8 @@ import Testing
 
     @Test func everyDetachedTaskInTheAppIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"Task\.detached"#), in: "Awaaz"),
-            against: Self.detachedInApp, what: "detached tasks")
+            try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz"),
+            against: Self.detachedInApp, what: "detached tasks and Blocking.run calls")
     }
 
     @Test func everyHitTestAsksOwnWindowsFirst() throws {
