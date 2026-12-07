@@ -457,6 +457,7 @@ final class AppState {
         permissions.hotkey = settings.hotkey
         permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
             permissions.locale, unified: unified != nil)
+        if !settings.namesFromMeet { meetings.meet.end() }
         remoteDoor?.isOpen = RemoteDoor.opens(for: settings)
     }
 

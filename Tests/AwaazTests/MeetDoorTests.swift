@@ -47,6 +47,24 @@ import Testing
         #expect(meetFiles.allSatisfy(present.contains))
     }
 
+    @Test func noLogOnTheMeetPathNamesWhatItCarries() throws {
+        let relay = [
+            "AwaazRemote/RemoteServer.swift", "AwaazRemote/Wire.swift",
+            "AwaazRemote/LineSocket.swift", "AwaazRemote/RemoteClient.swift",
+            "AwaazRemote/MeetSignal.swift", "Awaaz/App/AppHearing.swift",
+            "Awaaz/App/RemoteDoor.swift", "Awaaz/Meetings/MeetCalls.swift",
+            "AwaazMeetings/MeetSignals.swift", "AwaazCommand/MeetHost.swift",
+            "AwaazCommand/NativeFrames.swift", "AwaazCommand/main.swift",
+        ]
+        let carried = try Regex(
+            #"\\\([^)]*(?i:name|roster|signal|code|turn|speak|meet|line|bytes|message|request|event|fields)"#
+        )
+        let logging = try SourceScan.count(
+            Regex(#"Log\.|Logger\.|standardError|print\("#), keeping: { $0.contains(carried) })
+        #expect(logging.filter { relay.contains($0.key) } == [:])
+        #expect(relay.allSatisfy(SourceScan.files().contains))
+    }
+
     @Test func withBothSettingsOffNothingOpens() async throws {
         defer { clean() }
         let app = try app()
@@ -108,7 +126,7 @@ import Testing
         #expect(live.turns.last?.end == nil)
         try writer.write(contentsOf: Self.frame(#"{"type":"left"}"#))
         #expect(await eventually { calls.live == nil })
-        let ended = try #require(calls.calls.values.first)
+        let ended = try #require(calls.meetings.values.first)
         #expect(ended.leftAt != nil)
         #expect(ended.turns.allSatisfy { $0.end != nil })
         #expect(await eventually { !helper.isRunning })

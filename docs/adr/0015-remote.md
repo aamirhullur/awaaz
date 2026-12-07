@@ -116,9 +116,9 @@ A browser starts a native messaging host with the calling extension's origin as 
 
 ### D19. A Meet message is checked whole before it is relayed
 
-Where: `Sources/AwaazRemote/MeetSignal.swift` (MeetSignal), `Sources/AwaazCommand/NativeFrames.swift` (NativeFrames.limit)
+Where: `Sources/AwaazRemote/MeetSignal.swift` (MeetSignal), `Sources/AwaazCommand/NativeFrames.swift` (NativeFrames.limit), `Sources/AwaazRemote/Wire.swift` (Wire.decode)
 
-The helper reads what a web page fed to an extension, so every message is held to the shape the extension's README promises, and one that is not is dropped without an answer: a frame over 64 KB (the server's request line limit, D8) is skipped without being held, and so is anything that is not a JSON object of a known `type` with its fields of the right kind. A name is 1 to 200 characters with no space at either end and no control, format or separator characters, so no name can carry a newline into a line or reorder text (D12); a roster has at most 1000 names, the most Meet admits to one call; a code is up to 64 letters, digits, hyphens and underscores; a time is a whole number of milliseconds from 1970 to 2100. Keys the extension may add later are ignored, so a newer extension still sends names. The server checks a `meet` line by the same code, since any program the user runs can send one, and answers a line that fails it `unreadableLine`. The names are never logged, by the helper or the app.
+The helper reads what a web page fed to an extension, so every message is held to the shape the extension's README promises, and one that is not is dropped without an answer: a frame over 64 KB (the server's request line limit, D8) is skipped without being held, and so is a frame or line that is not valid UTF-8 or holds a zero byte (JSONDecoder would otherwise guess UTF-16 or UTF-32 from the first bytes and read a roster sent in either, found by review on 2026-12-07; ASCII sent as UTF-16 without a byte order mark is valid UTF-8 apart from its zero bytes, which JSON never carries raw), and so is anything that is not a JSON object of a known `type` with its fields of the right kind. A name is 1 to 200 characters with no space at either end and no control, format or separator characters, so no name can carry a newline into a line or reorder text (D12); a roster has at most 1000 names, the most Meet admits to one call; a code is up to 64 letters, digits, hyphens and underscores; a time is a whole number of milliseconds from 1970 to 2100. Keys the extension may add later are ignored, so a newer extension still sends names. The server checks a `meet` line by the same code, since any program the user runs can send one, and answers a line that fails it `unreadableLine`. The names are never logged, by the helper or the app.
 
 ### D20. A connection that sent Meet signals ends its call when it goes
 
@@ -128,12 +128,24 @@ Each connection that sends Meet signals is one call, and the app holds what it s
 
 ### D21. Meet signals reach the app in the order sent, and a flood closes the connection
 
-Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.meetBacklog)
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.meetBacklog, RemoteServer.meetBudget, RemoteServer.meet)
 
-A speaking mark means something only beside the marks around it, so the signals of one connection go through one stream that a single task hands to the app in order, never a task per line, which could run them out of order. The stream holds at most 1024 signals the app has not taken; a client that gets that far ahead is not the extension, which sends a few a second, and its connection is closed. One place in the stream is always kept free, so the `left` that closing hands the app (D20) still fits.
+A speaking mark means something only beside the marks around it, so the signals of one connection go through one stream that a single task hands to the app in order, never a task per line, which could run them out of order. At most 1024 signals of one connection, and 4096 across all connections, may wait for the app; a client that gets that far ahead is not the extension, which sends a few a second, and its connection is closed. A signal is counted when it is queued and uncounted when the task takes it to hand to the app, both under the server's lock, so the count is always the live queue: an earlier version kept the room the stream reported at the last queueing, which went stale once a burst drained, so the next ordinary signal closed the connection and the reconnect split the call (found by review on 2026-12-07). One place in the stream is always kept free, so the `left` that closing hands the app (D20) still fits.
 
 ### D22. The helper keeps the roster and mute and sends them again on a new connection
 
 Where: `Sources/AwaazCommand/MeetHost.swift` (MeetHost.run)
 
 The extension sends the roster on joining and then only when it changes, and the mute only when it toggles. If Awaaz was not running, or Names from Meet was off, when the call began, those first messages found no socket and were dropped, and the app would know no names until someone joined or left. So the helper keeps the last roster and mute, connects again on the next message once the socket answers, and sends them first on the new connection. Connecting happens only when a message comes, never on a timer. Speaking marks are not kept: a mark from before the app listened has no meeting to belong to.
+
+### D23. Any program the person runs may speak for a Meet call
+
+Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.acceptAll), `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls)
+
+Two connections can name the same meeting code, and the app takes the roster from whichever spoke last (ADR 0017 D28), so a second program could supply a call's names. Decided 2026-12-07: the trust boundary for Meet signals is the one this record already draws for every request, the person's own user (the socket is 0600 in a folder only they can open, D2, and the server checks the peer's user id, D3). A program running as the person can already read the meetings, transcribe their audio and drive their browser, so checking which program sent a roster would add no protection, and there is no per-connection authentication. What the server does bound is how much any one sender, or all of them together, can make the app hold (D21).
+
+### D24. The helper drops what the socket cannot take and gives the app two seconds after left
+
+Where: `Sources/AwaazCommand/MeetHost.swift` (MeetHost.relay, MeetHost.drain), `Sources/AwaazRemote/RemoteClient.swift` (RemoteClient.offer)
+
+The helper relays with `offer`, which drops a message when the connection already holds 8 MiB unsent rather than closing it: an app that stops reading for a while should lose some speaking marks, not split the call into two connections. After `left` it waits for what it sent to leave, but at most two seconds, then closes and exits, so an app that stopped reading cannot keep a helper process alive for the browser's lifetime. The two-second wait is the only timed step, runs once per call at its end, and is injected in tests. Connecting stays a blocking call, as D6 measured that a Unix connect on macOS never waits.

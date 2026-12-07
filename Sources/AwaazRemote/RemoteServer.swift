@@ -28,7 +28,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         var running: Running?
         var meet: AsyncStream<MeetSignal>.Continuation?
         var left = false
-        var room = 0
+        var pending = 0
 
         // ADR 0015 D20
         func end() {
@@ -48,6 +48,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         var holder: Int?
         var nextID = 0
         var nextToken = 0
+        var meetPending = 0
 
         // ADR 0015 D16
         mutating func claim(_ id: Int, for kind: Running.Kind) -> Int? {
@@ -77,7 +78,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private let state = Mutex(State())
     private let handing: @Sendable () async -> Void
     // ADR 0015 D21
-    static var meetBacklog: Int { 1024 }
+    private let meetBacklog: Int
+    private let meetBudget: Int
 
     /// Makes a server for the socket at path that admits only the given user.
     public convenience init(path: String, hearing: Hearing, user: uid_t = geteuid()) {
@@ -86,9 +88,12 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
     init(
         path: String, hearing: Hearing, user: uid_t, outboxLimit: Int,
+        meetBacklog: Int = 1024, meetBudget: Int = 4096,
         handing: @escaping @Sendable () async -> Void = {}
     ) {
         self.path = path
+        self.meetBacklog = meetBacklog
+        self.meetBudget = meetBudget
         self.hearing = hearing
         self.user = user
         self.outboxLimit = outboxLimit
@@ -125,6 +130,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             defer {
                 state.listening = nil
                 state.peers = [:]
+                state.meetPending = 0
             }
             return (state.listening, state.peers.values)
         }
@@ -234,11 +240,15 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             guard var peer = state.peers[id], !peer.left else { return .taken }
             if peer.meet == nil {
                 let (signals, sink) = AsyncStream.makeStream(
-                    of: MeetSignal.self, bufferingPolicy: .bufferingOldest(Self.meetBacklog + 1))
+                    of: MeetSignal.self, bufferingPolicy: .bufferingOldest(meetBacklog + 1))
                 peer.meet = sink
-                peer.room = Self.meetBacklog + 1
                 Task { [self] in
                     for await signal in signals {
+                        self.state.withLock { state in
+                            guard state.peers[id] != nil else { return }
+                            state.peers[id]?.pending -= 1
+                            state.meetPending -= 1
+                        }
                         // ADR 0010 D104
                         if await hearing.allows(.meetNames) {
                             await hearing.meet(signal, call: id)
@@ -248,10 +258,12 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                     }
                 }
             }
-            guard signal == .left || peer.room > 1,
-                case .enqueued(let room) = peer.meet?.yield(signal)
-            else { return .overflowed }
-            peer.room = room
+            let fits = peer.pending < meetBacklog && state.meetPending < meetBudget
+            guard signal == .left || fits, case .enqueued = peer.meet?.yield(signal) else {
+                return .overflowed
+            }
+            peer.pending += 1
+            state.meetPending += 1
             peer.left = signal == .left
             if peer.left { peer.meet?.finish() }
             state.peers[id] = peer
@@ -375,7 +387,11 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     }
 
     private func drop(_ id: Int) {
-        let peer = state.withLock { $0.peers.removeValue(forKey: id) }
+        let peer = state.withLock { state in
+            let peer = state.peers.removeValue(forKey: id)
+            state.meetPending -= peer?.pending ?? 0
+            return peer
+        }
         peer?.running?.task?.cancel()
         peer?.end()
     }

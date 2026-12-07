@@ -96,7 +96,9 @@ final class LineSocket: Sendable {
         reader?.activate()
     }
 
-    func write(_ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event) {
+    func write(
+        _ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event, dropsWhenFull: Bool = false
+    ) {
         let copy = file.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }
         queue.async { [self] in
             let queued = io.withLock { io -> Queued in
@@ -127,6 +129,7 @@ final class LineSocket: Sendable {
                 if let copy { Darwin.close(copy) }
             case .full:
                 if let copy { Darwin.close(copy) }
+                guard !dropsWhenFull else { return }
                 Log.remote.error("closed a connection that stopped reading")
                 shut()
             }

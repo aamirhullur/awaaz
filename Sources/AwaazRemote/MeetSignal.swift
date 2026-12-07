@@ -34,6 +34,7 @@ public enum MeetSignal: Sendable, Equatable {
 
     /// Reads one message as the extension sends it, such as `{"type":"left"}`; nil for anything malformed or of a type this version does not know.
     public init?(message: some Collection<UInt8>) {
+        guard Wire.isText(message) else { return nil }
         let data = Data(message)
         let decoder = JSONDecoder()
         guard let kind = try? decoder.decode(Message.self, from: data).type,

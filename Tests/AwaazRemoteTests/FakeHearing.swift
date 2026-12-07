@@ -1,6 +1,7 @@
 import AwaazRemote
 import Darwin
 import Foundation
+import Synchronization
 
 final class FakeHearing: RemoteHearing {
     enum Step: Sendable {
@@ -22,6 +23,31 @@ final class FakeHearing: RemoteHearing {
         let ending: AsyncStream<Ending>
     }
 
+    /// Holds every Meet signal at the door until opened.
+    final class Gate: Sendable {
+        private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>(
+            (false, []))
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let open = state.withLock { state in
+                    if !state.open { state.waiting.append(continuation) }
+                    return state.open
+                }
+                if open { continuation.resume() }
+            }
+        }
+
+        func open() {
+            let waiting = state.withLock { state in
+                state.open = true
+                defer { state.waiting = [] }
+                return state.waiting
+            }
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+
     struct Signal: Sendable, Equatable {
         let signal: MeetSignal
         let call: Int
@@ -36,11 +62,12 @@ final class FakeHearing: RemoteHearing {
     let report: RemoteStatus
     let readsAllowed: Bool
     let refused: Set<Access>
+    let gate: Gate?
     let answer: @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply
 
     init(
         report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false),
-        readsAllowed: Bool = true, refused: Set<Access> = [],
+        readsAllowed: Bool = true, refused: Set<Access> = [], gate: Gate? = nil,
         answer: @escaping @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply = { _ in
             Reply()
         }
@@ -48,6 +75,7 @@ final class FakeHearing: RemoteHearing {
         (calls, sink) = AsyncStream.makeStream(of: Call.self)
         (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
         self.refused = refused
+        self.gate = gate
         (statusAsked, statusSink) = AsyncStream.makeStream(of: Void.self)
         self.report = report
         self.readsAllowed = readsAllowed
@@ -66,6 +94,7 @@ final class FakeHearing: RemoteHearing {
     func finishSignals() { signalSink.finish() }
 
     func meet(_ signal: MeetSignal, call: Int) async {
+        await gate?.wait()
         signalSink.yield(Signal(signal: signal, call: call))
     }
 

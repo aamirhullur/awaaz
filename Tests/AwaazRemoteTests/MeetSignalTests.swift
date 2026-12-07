@@ -74,6 +74,21 @@ import Testing
         }
     }
 
+    @Test func onlyUTF8IsRead() {
+        let roster = #"{"type":"roster","names":["Ada Ode"]}"#
+        let line = #"{"v":1,"type":"meet","signal":"roster","names":["Ada Ode"]}"#
+        for encoding in [String.Encoding.utf16, .utf16LittleEndian, .utf16BigEndian, .utf32] {
+            #expect(MeetSignal(message: Array(roster.data(using: encoding)!)) == nil)
+            #expect(
+                Wire.request(from: Array(line.data(using: encoding)!)) == .failure(.unreadableLine))
+        }
+        #expect(
+            MeetSignal(
+                message: Array(#"{"type":"roster","names":["Ada "#.utf8) + [0xFF]
+                    + Array(#""]}"#.utf8)) == nil)
+        #expect(Self.message(roster) == .roster(names: ["Ada Ode"], code: nil))
+    }
+
     struct Bytes: AsyncIteratorProtocol {
         var bytes: [UInt8]
         mutating func next() async throws -> UInt8? { bytes.isEmpty ? nil : bytes.removeFirst() }

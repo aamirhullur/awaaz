@@ -29,11 +29,12 @@ public struct MeetSignals: Sendable, Equatable {
     public private(set) var code: String?
     /// Whether the person's microphone is muted, or nil before Meet said.
     public private(set) var muted: Bool?
-    /// Every speaking turn in the order Meet reported it began; marks from different people may arrive out of time order.
+    /// Every speaking turn, in the order the turns began.
     public private(set) var turns: [Turn] = []
     /// When the person left the call, or nil while they are on it.
     public private(set) var leftAt: Date?
     private var open: [String: Int] = [:]
+    private var latest: [String: Int] = [:]
 
     /// Makes an empty record for a call just joined.
     public init() {}
@@ -45,18 +46,31 @@ public struct MeetSignals: Sendable, Equatable {
         if let code { self.code = code }
     }
 
-    /// Notes that someone began speaking; ignored while their last turn is still open.
+    /// Notes that someone began speaking; ignored while their last turn is still open or already covers that time.
     public mutating func speaking(_ name: String, at start: Date) {
-        guard leftAt == nil, openTurn(of: name) == nil, turns.count < Self.turnLimit else {
-            return
+        guard leftAt == nil, open[name] == nil, turns.count < Self.turnLimit else { return }
+        // ADR 0017 D28
+        if let last = latest[name], let end = turns[last].end, start <= end { return }
+        let index = turns.partitioningIndex { $0.start > start }
+        for (other, place) in open where place >= index { open[other] = place + 1 }
+        for (other, place) in latest where place >= index { latest[other] = place + 1 }
+        turns.insert(Turn(name: name, start: start), at: index)
+        open[name] = index
+        if latest[name].map({ turns[$0].start <= start }) ?? true { latest[name] = index }
+    }
+
+    /// Takes in what another connection to the same call recorded before it was known to be the same call.
+    public mutating func merge(_ other: MeetSignals) {
+        for turn in other.turns {
+            speaking(turn.name, at: turn.start)
+            if let end = turn.end { stopped(turn.name, at: end) }
         }
-        open[name] = turns.count
-        turns.append(Turn(name: name, start: start))
+        if let muted = other.muted { mute(muted) }
     }
 
     /// Ends that person's open turn; ignored without one, or with an end before its start.
     public mutating func stopped(_ name: String, at end: Date) {
-        guard leftAt == nil, let index = openTurn(of: name), end >= turns[index].start else {
+        guard leftAt == nil, let index = open[name], end >= turns[index].start else {
             return
         }
         turns[index].end = end
@@ -78,8 +92,16 @@ public struct MeetSignals: Sendable, Equatable {
         }
         open = [:]
     }
+}
 
-    private func openTurn(of name: String) -> Int? {
-        open[name]
+extension Array {
+    fileprivate func partitioningIndex(where belongs: (Element) -> Bool) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if belongs(self[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 }

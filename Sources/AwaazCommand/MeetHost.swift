@@ -50,6 +50,7 @@ struct MeetHost {
 
     let socket: String
     let output: FileHandle
+    var drainLimit: Duration = .seconds(2)
 
     static func frame(_ message: some Collection<UInt8>) -> [UInt8] {
         let length = UInt32(message.count)
@@ -107,23 +108,35 @@ struct MeetHost {
             }
             link = relay(signal, on: link, then: [roster, muted].compactMap(\.self))
         }
-        if !left, let open = link, open.isOpen { open.client.send(.meet(.left)) }
+        if !left, let open = link, open.isOpen { open.client.offer(.meet(.left)) }
         if let link {
-            await link.client.finish()
+            await Self.drain(link.client, within: drainLimit)
             await link.replies.value
         }
         return .done
     }
 
+    // ADR 0015 D24
+    private static func drain(_ client: RemoteClient, within limit: Duration) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await client.finish() }
+            group.addTask { try? await Task.sleep(for: limit) }
+            await group.next()
+            group.cancelAll()
+            client.close()
+        }
+    }
+
     private func relay(_ signal: MeetSignal, on link: Link?, then kept: [MeetSignal]) -> Link? {
+        // ADR 0015 D24
         if let link, link.isOpen {
-            link.client.send(.meet(signal))
+            link.client.offer(.meet(signal))
             return link
         }
         guard let client = try? RemoteClient(path: socket) else { return nil }
         let made = Link(client, output: output)
         for signal in kept.contains(signal) ? kept : kept + [signal] {
-            client.send(.meet(signal))
+            client.offer(.meet(signal))
         }
         return made
     }
