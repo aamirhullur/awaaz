@@ -1,3 +1,4 @@
+import Carbon
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -8,44 +9,72 @@ nonisolated struct Presence: Equatable {
         case neverAway
         case away(seconds: Int)
         case cannotListen
-        case personBack
+        case secureInput
+        case personBack(Stranger?)
+        case cannotPost
+    }
+
+    struct Stranger: Equatable {
+        let type: UInt32
+        let pid: Int64
+    }
+
+    struct Senses: Equatable {
+        var now: TimeInterval
+        var idle: TimeInterval
+        var mayListen = true
+        var secureInput = false
     }
 
     static let needed: TimeInterval = 300
     static let marker: Int64 = 0x4157_415A_5445_5354
+    static let postLands: TimeInterval = 0.25
 
     private(set) var listening = false
-    private(set) var checked = false
+    private(set) var checked: TimeInterval?
+    private(set) var blind = false
     private(set) var personBack = false
+    private(set) var stranger: Stranger?
+    private var posted: TimeInterval?
 
-    var startsTap: Bool { !listening && !personBack }
+    func startsTap(mayListen: Bool) -> Bool { mayListen && !listening && !personBack }
 
     mutating func listens() {
         listening = true
     }
 
-    mutating func check(idle: TimeInterval, mayListen: Bool) -> Refusal? {
-        guard mayListen, listening else { return .cannotListen }
-        guard !personBack else { return .personBack }
-        if checked { return nil }
-        guard idle >= Self.needed else { return .away(seconds: Int(idle)) }
-        checked = true
-        return nil
+    mutating func check(_ senses: Senses) -> Refusal? {
+        guard senses.mayListen, listening else { return .cannotListen }
+        if checked == nil, !personBack, !blind, !senses.secureInput {
+            guard senses.idle >= Self.needed else { return .away(seconds: Int(senses.idle)) }
+            checked = senses.now
+        }
+        return refusal(senses)
     }
 
-    mutating func saw(userData: Int64) {
-        if userData != Self.marker { personBack = true }
+    mutating func refusal(_ senses: Senses) -> Refusal? {
+        guard listening else { return .cannotListen }
+        if senses.secureInput { blind = true }
+        if blind { return .secureInput }
+        guard let checked else { return .neverAway }
+        let input = senses.now - senses.idle
+        if input > checked, input > (posted ?? checked) + Self.postLands { personBack = true }
+        return personBack ? .personBack(stranger) : nil
+    }
+
+    mutating func posts(at now: TimeInterval) {
+        posted = now
+    }
+
+    mutating func saw(userData: Int64, type: UInt32, pid: Int64) {
+        guard userData != Self.marker else { return }
+        if !personBack { stranger = Stranger(type: type, pid: pid) }
+        personBack = true
     }
 
     mutating func stopsListening() {
         listening = false
         personBack = true
-    }
-
-    func refusal() -> Refusal? {
-        guard listening else { return .cannotListen }
-        guard checked else { return .neverAway }
-        return personBack ? .personBack : nil
     }
 }
 
@@ -57,17 +86,21 @@ nonisolated enum Pointer {
     static var location: CGPoint? { CGEvent(source: nil)?.location }
 
     static func check() -> Presence.Refusal? {
-        if presence.withLock(\.startsTap), Listener.start() {
+        let mayListen = CGPreflightListenEventAccess()
+        if presence.withLock({ $0.startsTap(mayListen: mayListen) }), Listener.start() {
             presence.withLock { $0.listens() }
         }
-        let idle = CGEventSource.secondsSinceLastEventType(
-            .hidSystemState, eventType: CGEventType(rawValue: ~0)!)
-        let mayListen = CGPreflightListenEventAccess()
-        return presence.withLock { $0.check(idle: idle, mayListen: mayListen) }
+        let senses = senses(mayListen: mayListen)
+        return presence.withLock { $0.check(senses) }
     }
 
     static func refusal() -> Presence.Refusal? {
-        presence.withLock { $0.refusal() }
+        let senses = senses(mayListen: true)
+        return presence.withLock { $0.refusal(senses) }
+    }
+
+    static func stillAllowed() throws {
+        if let refusal = refusal() { try Skip.becausePointerRefused(refusal) }
     }
 
     static func move(to point: CGPoint) throws {
@@ -84,32 +117,50 @@ nonisolated enum Pointer {
         _ = send([.mouseMoved], at: point)
     }
 
-    static func sequence(
-        _ types: [CGEventType], refusal: () -> Presence.Refusal?, post: (CGEventType) -> Void
+    static func sequence<Event>(
+        _ types: [CGEventType], make: (CGEventType) -> Event?, refusal: () -> Presence.Refusal?,
+        post: (Event) -> Void
     ) -> Presence.Refusal? {
+        let events = types.compactMap(make)
+        guard events.count == types.count else { return .cannotPost }
         if let refusal = refusal() { return refusal }
-        for type in types { post(type) }
+        for event in events { post(event) }
         return nil
     }
 
-    static func saw(userData: Int64) {
-        presence.withLock { $0.saw(userData: userData) }
+    static func saw(userData: Int64, type: UInt32, pid: Int64) {
+        presence.withLock { $0.saw(userData: userData, type: type, pid: pid) }
     }
 
     static func stopsListening() {
         presence.withLock { $0.stopsListening() }
     }
 
+    static func posts() {
+        let now = ProcessInfo.processInfo.systemUptime
+        presence.withLock { $0.posts(at: now) }
+    }
+
+    private static func senses(mayListen: Bool) -> Presence.Senses {
+        Presence.Senses(
+            now: ProcessInfo.processInfo.systemUptime,
+            idle: CGEventSource.secondsSinceLastEventType(
+                .hidSystemState, eventType: CGEventType(rawValue: ~0)!),
+            mayListen: mayListen, secureInput: IsSecureEventInputEnabled())
+    }
+
     private static func send(_ types: [CGEventType], at point: CGPoint) -> Presence.Refusal? {
-        sequence(types, refusal: refusal) { type in
-            guard
-                let event = CGEvent(
-                    mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
-                    mouseButton: .left)
-            else { return }
-            event.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
+        sequence(types, make: { event($0, at: point) }, refusal: refusal) { event in
+            posts()
             event.post(tap: .cghidEventTap)
         }
+    }
+
+    private static func event(_ type: CGEventType, at point: CGPoint) -> CGEvent? {
+        let event = CGEvent(
+            mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        event?.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
+        return event
     }
 
     private enum Listener {
@@ -135,7 +186,9 @@ nonisolated enum Pointer {
             case .tapDisabledByTimeout, .tapDisabledByUserInput:
                 Pointer.stopsListening()
             default:
-                Pointer.saw(userData: event.getIntegerValueField(.eventSourceUserData))
+                Pointer.saw(
+                    userData: event.getIntegerValueField(.eventSourceUserData), type: type.rawValue,
+                    pid: event.getIntegerValueField(.eventSourceUnixProcessID))
             }
             return Unmanaged.passUnretained(event)
         }
@@ -151,6 +204,7 @@ extension Keyboard {
             event.flags = flags
             // ADR 0013 D342
             event.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
+            Pointer.posts()
             event.postToPid(pid)
         }
     }

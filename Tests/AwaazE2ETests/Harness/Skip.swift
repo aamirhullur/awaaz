@@ -38,9 +38,18 @@ nonisolated enum Skip {
         case .away(let seconds):
             "the person used the Mac \(seconds) s ago; tests that move the pointer or click wait"
                 + " until nobody has touched it for \(Int(Presence.needed / 60)) min"
-        case .personBack:
-            "the person touched the keyboard or mouse during the run, so the test stops moving"
-                + " the pointer"
+        case .secureInput:
+            "an app turned on secure keyboard entry during the run, which hides the person's keys"
+                + " from the test, so the test stops moving the pointer"
+        case .personBack(let stranger?):
+            "the person touched the keyboard or mouse during the run (first unmarked event: type"
+                + " \(stranger.type) from process \(stranger.pid)), so the test stops moving the"
+                + " pointer"
+        case .personBack(nil):
+            "the system saw input during the run that the test did not post, so the test stops"
+                + " moving the pointer"
+        case .cannotPost:
+            "the system did not make the pointer event, so the test posts none of its events"
         }
     }
 

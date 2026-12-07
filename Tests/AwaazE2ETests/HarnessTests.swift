@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -239,86 +240,142 @@ import Testing
 // ADR 0013 D342
 @Suite struct PresenceTests {
     static let person: Int64 = 0
+    static let moved = Presence.Stranger(type: CGEventType.mouseMoved.rawValue, pid: 77)
+
+    static func at(
+        _ now: TimeInterval, idle: TimeInterval, mayListen: Bool = true, secureInput: Bool = false
+    ) -> Presence.Senses {
+        Presence.Senses(now: now, idle: idle, mayListen: mayListen, secureInput: secureInput)
+    }
 
     static func ready() -> Presence {
         var presence = Presence()
         presence.listens()
-        let checked301 = presence.check(idle: 301, mayListen: true)
-        #expect(checked301 == nil)
+        let checked = presence.check(at(1000, idle: 301))
+        #expect(checked == nil)
         return presence
     }
 
+    static func seePerson(_ presence: inout Presence, _ stranger: Presence.Stranger = moved) {
+        presence.saw(userData: person, type: stranger.type, pid: stranger.pid)
+    }
+
     @Test func thePersonAwayForFiveMinutesLetsThePointerMove() {
-        #expect(Self.ready().refusal() == nil)
+        var presence = Self.ready()
+        let refusal = presence.refusal(Self.at(1001, idle: 302))
+        #expect(refusal == nil)
     }
 
     @Test func thePersonAtTheMacKeepsThePointerStill() {
         var presence = Presence()
         presence.listens()
-        let checked299 = presence.check(idle: 299, mayListen: true)
-        #expect(checked299 == .away(seconds: 299))
-        #expect(presence.refusal() == .neverAway)
+        let checked = presence.check(Self.at(1000, idle: 299))
+        #expect(checked == .away(seconds: 299))
+        let refusal = presence.refusal(Self.at(1001, idle: 300))
+        #expect(refusal == .neverAway)
     }
 
     @Test func withoutAnEventTapNothingMoves() {
         var presence = Presence()
-        let checked3600 = presence.check(idle: 3600, mayListen: true)
-        #expect(checked3600 == .cannotListen)
-        #expect(presence.refusal() == .cannotListen)
+        let checked = presence.check(Self.at(1000, idle: 3600))
+        #expect(checked == .cannotListen)
+        let refusal = presence.refusal(Self.at(1001, idle: 3601))
+        #expect(refusal == .cannotListen)
     }
 
     @Test func anUnmarkedEventBetweenTwoPostsRefusesTheSecond() {
         var presence = Self.ready()
-        #expect(presence.refusal() == nil)
-        presence.saw(userData: Presence.marker)
-        presence.saw(userData: Self.person)
-        #expect(presence.refusal() == .personBack)
+        presence.saw(userData: Presence.marker, type: 5, pid: 1)
+        let first = presence.refusal(Self.at(1001, idle: 302))
+        #expect(first == nil)
+        Self.seePerson(&presence)
+        let second = presence.refusal(Self.at(1002, idle: 303))
+        #expect(second == .personBack(Self.moved))
     }
 
-    @Test func theTestsOwnMarkedEventsNeverCountAsThePerson() {
+    @Test func theFirstUnmarkedEventIsTheOneReported() {
         var presence = Self.ready()
-        for _ in 0..<50 { presence.saw(userData: Presence.marker) }
-        #expect(presence.refusal() == nil)
-        let checked0 = presence.check(idle: 0, mayListen: true)
-        #expect(checked0 == nil)
+        let derived = Presence.Stranger(type: 14, pid: 0)
+        Self.seePerson(&presence, derived)
+        Self.seePerson(&presence)
+        let refusal = presence.refusal(Self.at(1001, idle: 302))
+        #expect(refusal == .personBack(derived))
+        #expect(Skip.reason(.personBack(derived)).contains("type 14 from process 0"))
+    }
+
+    @Test func theTestsOwnPostsNeverCountAsThePerson() {
+        var presence = Self.ready()
+        for _ in 0..<50 { presence.saw(userData: Presence.marker, type: 5, pid: 1) }
+        presence.posts(at: 1001.9)
+        let checked = presence.check(Self.at(1002, idle: 0))
+        #expect(checked == nil)
+    }
+
+    @Test func inputTheTapNeverReportedStopsThePointer() {
+        var presence = Self.ready()
+        presence.posts(at: 1005)
+        let ownPost = presence.refusal(Self.at(1005.1, idle: 0))
+        #expect(ownPost == nil)
+        let missed = presence.refusal(Self.at(1010, idle: 2))
+        #expect(missed == .personBack(nil))
+        let later = presence.refusal(Self.at(1500, idle: 400))
+        #expect(later == .personBack(nil))
+    }
+
+    @Test func secureKeyboardEntryStopsThePointerForTheRest() {
+        var presence = Self.ready()
+        let hidden = presence.refusal(Self.at(1001, idle: 302, secureInput: true))
+        #expect(hidden == .secureInput)
+        let after = presence.refusal(Self.at(1002, idle: 303))
+        #expect(after == .secureInput)
+        var first = Presence()
+        first.listens()
+        let checked = first.check(Self.at(1000, idle: 3600, secureInput: true))
+        #expect(checked == .secureInput)
+        #expect(first.checked == nil)
     }
 
     @Test func thePersonsEventJustBeforeAPostIsNeverTakenForTheTests() {
         var presence = Self.ready()
-        presence.saw(userData: Self.person)
-        #expect(presence.refusal() == .personBack)
-        let checked3600 = presence.check(idle: 3600, mayListen: true)
-        #expect(checked3600 == .personBack)
+        Self.seePerson(&presence)
+        let refusal = presence.refusal(Self.at(1001, idle: 302))
+        #expect(refusal == .personBack(Self.moved))
+        let checked = presence.check(Self.at(2000, idle: 3600))
+        #expect(checked == .personBack(Self.moved))
     }
 
     @Test func aTapTheSystemTurnsOffStopsThePointer() {
         var presence = Self.ready()
         presence.stopsListening()
-        #expect(presence.refusal() != nil)
+        let refusal = presence.refusal(Self.at(1001, idle: 302))
+        #expect(refusal != nil)
     }
 
     @Test func withoutTheListenPermissionNothingMoves() {
         var presence = Presence()
         presence.listens()
-        let checked = presence.check(idle: 3600, mayListen: false)
+        let checked = presence.check(Self.at(1000, idle: 3600, mayListen: false))
         #expect(checked == .cannotListen)
-        #expect(presence.refusal() == .neverAway)
+        let refusal = presence.refusal(Self.at(1001, idle: 3601))
+        #expect(refusal == .neverAway)
     }
 
-    @Test func aTapIsMadeOnceAndNeverAgainAfterThePersonIsBack() {
+    @Test func aTapIsMadeOnlyWithTheGrantAndNeverAgainAfterThePersonIsBack() {
         var presence = Presence()
-        #expect(presence.startsTap)
+        #expect(!presence.startsTap(mayListen: false))
+        #expect(presence.startsTap(mayListen: true))
         presence.listens()
-        #expect(!presence.startsTap)
+        #expect(!presence.startsTap(mayListen: true))
         presence.stopsListening()
-        #expect(!presence.startsTap)
+        #expect(!presence.startsTap(mayListen: true))
         var back = Self.ready()
-        back.saw(userData: Self.person)
-        #expect(!back.startsTap)
+        Self.seePerson(&back)
+        #expect(!back.startsTap(mayListen: true))
     }
 
     @Test func theTapHearsEveryKindOfEvent() {
-        let kinds: [UInt32] = [10, 11, 12, 14, 18, 22, 25, 27, 29, 30, 31, 32]
+        #expect(Pointer.listensTo == .max)
+        let kinds: [UInt32] = [10, 11, 12, 14, 22, 23, 24, 25, 27, 29, 30, 31, 32]
         for kind in kinds {
             #expect(Pointer.listensTo & (1 << CGEventMask(kind)) != 0, "event type \(kind)")
         }
@@ -327,16 +384,30 @@ import Testing
     @Test func aClickThatStartedAlwaysLetsGoAndNothingPostsAfterThePersonIsBack() {
         var back = false
         var posted: [CGEventType] = []
-        let refusal: () -> Presence.Refusal? = { back ? .personBack : nil }
-        let clicked = Pointer.sequence([.leftMouseDown, .leftMouseUp], refusal: refusal) {
+        let refusal: () -> Presence.Refusal? = { back ? .personBack(nil) : nil }
+        let clicked = Pointer.sequence(
+            [.leftMouseDown, .leftMouseUp], make: { $0 }, refusal: refusal
+        ) {
             posted.append($0)
             back = true
         }
         #expect(clicked == nil)
         #expect(posted == [.leftMouseDown, .leftMouseUp])
-        let moved = Pointer.sequence([.mouseMoved], refusal: refusal) { posted.append($0) }
-        #expect(moved == .personBack)
+        let moved = Pointer.sequence([.mouseMoved], make: { $0 }, refusal: refusal) {
+            posted.append($0)
+        }
+        #expect(moved == .personBack(nil))
         #expect(posted == [.leftMouseDown, .leftMouseUp])
+    }
+
+    @Test func aClickWhoseUpCannotBeMadePostsNothing() {
+        var posted: [CGEventType] = []
+        let clicked = Pointer.sequence(
+            [.leftMouseDown, .leftMouseUp], make: { $0 == .leftMouseUp ? nil : $0 },
+            refusal: { nil }
+        ) { posted.append($0) }
+        #expect(clicked == .cannotPost)
+        #expect(posted.isEmpty)
     }
 }
 
@@ -350,7 +421,7 @@ import Testing
         ("mouse type", "mouse" + "Type: .leftMouseDown"),
         ("C post", "CGEvent" + "Post(.cghidEventTap, e)"),
         ("pid post", "event." + "post" + "ToPid(1)"),
-        ("tap post", "event.\n    ." + "post(tap: .cghidEventTap)"),
+        ("tap post", "event.\n    ." + "post" + "(tap: .cghidEventTap)"),
         ("unapplied post", "let send = event." + "post"),
         ("AX keys", "AXUIElement" + "PostKeyboardEvent(app, 0, 9, true)"),
         ("tap proxy post", "CGEvent.tap" + "PostEvent(proxy, event)"),
@@ -360,12 +431,41 @@ import Testing
         ("AppleScript key code", "key" + " code 36"),
         ("AppleScript click", "click" + " at {10, 20}"),
         ("a click tool", "cli" + "click c:10,20"),
+        ("a Python GUI tool", "import pyauto" + "gui"),
+        ("a Python input tool", "from pyn" + "put.mouse import Controller"),
+        ("a Lua key tap", "hs.event" + "tap.keyStroke({}, \"v\")"),
+        ("a Lua pointer", "hs.mou" + "se.absolutePosition({x = 1, y = 2})"),
+        ("C tap post", "CGEventTap" + "PostEvent(proxy, e)"),
+        ("implicit self post", "post" + "(tap: .cghidEventTap)"),
+        ("key source", "CGEvent(keyboard" + "EventSource: nil, virtualKey: 9, keyDown: true)"),
     ]
 
     @Test func everyKindOfPointerOrKeyPostIsFlagged() throws {
         for (name, sample) in Self.samples {
             #expect(try !PointerScan.stray(in: sample).isEmpty, "\(name) is not flagged")
         }
+    }
+
+    @Test func compiledScriptsAreFlaggedAndOnlyKnownBinariesSkipped() {
+        #expect(PointerScan.flaggedByName("script/press.scpt"))
+        #expect(PointerScan.flaggedByName("script/press.scptd/Contents/Resources/main.scpt"))
+        #expect(PointerScan.flaggedByName("script/Press.SCPTD/Contents/Info.plist"))
+        #expect(!PointerScan.flaggedByName("script/crashes.sh"))
+        #expect(PointerScan.isKnownBinary("Tests/AwaazUITests/__Snapshots__/a.png"))
+        #expect(PointerScan.isKnownBinary("Tests/Fixtures/voice.flac"))
+        #expect(!PointerScan.isKnownBinary("script/press"))
+        #expect(!PointerScan.isKnownBinary("script/press.py"))
+    }
+
+    @Test func eachFileIsJudgedByItsKindNameAndText() throws {
+        let strange = Data([0xFF, 0xFE, 0x00])
+        let post = Data(("event." + "post" + "ToPid(1)").utf8)
+        #expect(try !PointerScan.findings(at: "script/tool", isLink: true) { Data() }.isEmpty)
+        #expect(try !PointerScan.findings(at: "script/a.scpt", isLink: false) { Data() }.isEmpty)
+        #expect(try !PointerScan.findings(at: "script/tool", isLink: false) { strange }.isEmpty)
+        #expect(try PointerScan.findings(at: "Tests/a.png", isLink: false) { strange }.isEmpty)
+        #expect(try !PointerScan.findings(at: "script/tool", isLink: false) { post }.isEmpty)
+        #expect(try PointerScan.findings(at: PointerScan.exempt, isLink: false) { post }.isEmpty)
     }
 
     @Test func notificationsAndNoticesAreNotFlagged() throws {
@@ -377,30 +477,49 @@ import Testing
 
     @Test func everyPointerOrKeyPostOutsidePresenceIsFlagged() throws {
         let root = E2EEnvironment.packageRoot
-        var stray: [String] = []
         for folder in PointerScan.folders {
             let url = root.appending(path: folder, directoryHint: .isDirectory)
             try #require(
                 FileManager.default.fileExists(atPath: url.path(percentEncoded: false)),
                 "\(folder) moved")
-            let files = try #require(
-                FileManager.default.enumerator(
-                    at: url, includingPropertiesForKeys: [.isRegularFileKey]))
-            for case let file as URL in files {
-                guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-                else { continue }
-                let path = String(
-                    file.path(percentEncoded: false).dropFirst(
-                        root.path(percentEncoded: false).count)
-                )
-                .trimmingPrefix("/")
-                guard path != PointerScan.exempt else { continue }
-                let data = try #require(try? Data(contentsOf: file), "\(path) does not read")
-                guard let text = String(data: data, encoding: .utf8) else { continue }
-                stray += try PointerScan.stray(in: text).map { "\(path): \($0)" }
-            }
         }
-        #expect(stray.isEmpty)
+        let found = try PointerScan.walk(PointerScan.folders, in: root)
+        #expect(found.isEmpty)
+    }
+
+    @Test func aLinkAStrangeFileOrAFolderThatWillNotOpenFailsTheScan() throws {
+        let root = FileManager.default.temporaryDirectory.appending(
+            path: "pointer-scan-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let tools = root.appending(path: "script/tools", directoryHint: .isDirectory)
+        let shut = root.appending(path: "script/shut", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shut, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: shut.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try Data([0xFF, 0xFE, 0x00]).write(to: tools.appending(path: "press"))
+        try Data([0xFF, 0xFE, 0x00]).write(to: tools.appending(path: "still.png"))
+        try Data("echo plain".utf8).write(to: tools.appending(path: "plain.sh"))
+        try FileManager.default.createSymbolicLink(
+            at: tools.appending(path: "elsewhere"), withDestinationURL: URL(filePath: "/tmp"))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: shut.path)
+        let found = try PointerScan.walk(["script"], in: root).sorted()
+        #expect(
+            found.map { $0.split(separator: ":").first.map(String.init) ?? "" } == [
+                "script/shut", "script/tools/elsewhere", "script/tools/press",
+            ], "\(found)")
+    }
+}
+
+nonisolated final class Unread: Sendable {
+    private let list = Mutex<[String]>([])
+
+    var all: [String] { list.withLock { $0 } }
+
+    func add(_ failure: String) {
+        list.withLock { $0.append(failure) }
     }
 }
 
@@ -412,10 +531,78 @@ nonisolated enum PointerScan {
         "CGWarp" + "MouseCursorPosition", "CGDisplay" + "MoveCursorToPoint",
         "mouseCursor" + "Position", "mouseEvent" + "Source", "mouse" + "Type:", "CGEvent" + "Post",
         "post" + "ToPid\\(", "\\." + "\\s*post\\s*\\(\\s*tap\\b", "\\." + "\\s*post\\b(?!\\s*\\()",
-        "AXUIElement" + "PostKeyboardEvent", "tap" + "PostEvent\\(", "CGEventCreate" + "MouseEvent",
+        "AXUIElement" + "PostKeyboardEvent", "(?i)tap" + "PostEvent\\(",
+        "CGEventCreate" + "MouseEvent",
         "(?i)System" + " Events", "(?i)\\bkey" + "stroke\\s+\"", "(?i)\\bkey" + " code\\s+\\d",
-        "(?i)\\bclick" + " at\\s*\\{", "\\bcli" + "click\\b",
+        "(?i)\\bclick" + " at\\s*\\{", "\\bcli" + "click\\b", "\\bpyauto" + "gui\\b",
+        "\\bpyn" + "put", "\\bhs\\.event" + "tap", "\\bhs\\.mou" + "se",
+        "\\bpost" + "\\s*\\(\\s*tap\\b", "keyboard" + "EventSource",
     ]
+    static let binaries: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "heic", "tiff", "pdf", "flac", "wav", "caf", "m4a", "mp3",
+        "f64",
+    ]
+
+    static func walk(_ folders: [String], in root: URL) throws -> [String] {
+        let unread = Unread()
+        var found: [String] = []
+        let rootPath = root.resolvingSymlinksInPath().path(percentEncoded: false)
+        func relative(_ url: URL) -> String {
+            let real = url.deletingLastPathComponent().resolvingSymlinksInPath()
+                .appending(path: url.lastPathComponent)
+            return String(
+                String(real.path(percentEncoded: false).dropFirst(rootPath.count)).trimmingPrefix(
+                    "/"))
+        }
+        for folder in folders {
+            let url = root.appending(path: folder, directoryHint: .isDirectory)
+            guard
+                let files = FileManager.default.enumerator(
+                    at: url, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                    errorHandler: { url, _ in
+                        unread.add(relative(url))
+                        return true
+                    })
+            else {
+                found.append("\(folder): does not open")
+                continue
+            }
+            for case let file as URL in files {
+                let path = relative(file)
+                let kind = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                let isLink = kind.isSymbolicLink == true
+                guard isLink || kind.isRegularFile == true || flaggedByName(path) else { continue }
+                found += try findings(at: path, isLink: isLink) { try Data(contentsOf: file) }
+                    .map { "\(path): \($0)" }
+            }
+        }
+        return found + unread.all.map { "\($0): does not open" }
+    }
+
+    static func findings(
+        at path: String, isLink: Bool, contents: () throws -> Data
+    ) throws
+        -> [String]
+    {
+        if isLink { return ["a link the scan does not follow"] }
+        if flaggedByName(path) { return ["a compiled AppleScript"] }
+        guard path != exempt, !isKnownBinary(path) else { return [] }
+        guard let text = String(data: try contents(), encoding: .utf8) else {
+            return ["not UTF-8 and not a known binary type"]
+        }
+        return try stray(in: text)
+    }
+
+    static func flaggedByName(_ path: String) -> Bool {
+        path.split(separator: "/").contains { part in
+            let name = part.lowercased()
+            return name.hasSuffix(".scpt") || name.hasSuffix(".scptd")
+        }
+    }
+
+    static func isKnownBinary(_ path: String) -> Bool {
+        binaries.contains(URL(filePath: path).pathExtension.lowercased())
+    }
 
     static func stray(in text: String) throws -> [String] {
         try patterns.filter { text.contains(try Regex($0)) }

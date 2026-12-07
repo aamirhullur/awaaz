@@ -284,6 +284,7 @@ extension E2E {
                 let body = try #require(card.frame)
                 try Pointer.click(at: CGPoint(x: body.minX + 60, y: body.midY))
                 try await Task.sleep(for: .milliseconds(500))
+                try Pointer.stillAllowed()
                 #expect(SystemFocus.frontPID == front, "a click on the card keeps the app in front")
                 #expect(
                     Self.same(Self.focusedElement, focused), "and its focused field")
@@ -312,6 +313,7 @@ extension E2E {
                     Self.window(app, holding: "meeting.saved") == nil
                 }
                 let held = ContinuousClock.now - shown
+                try Pointer.stillAllowed()
                 #expect(held > .seconds(7) && held < .seconds(10), "held \(held)")
 
                 try await Self.recordAgain(app)
@@ -320,7 +322,7 @@ extension E2E {
                 let on = CGPoint(x: frame.midX, y: frame.midY)
                 try Pointer.move(to: on)
                 try await Task.sleep(for: .seconds(11))
-                if let refusal = Pointer.refusal() { try Skip.becausePointerRefused(refusal) }
+                try Pointer.stillAllowed()
                 let still = try #require(Pointer.location)
                 try #require(
                     hypot(still.x - on.x, still.y - on.y) < 1,
