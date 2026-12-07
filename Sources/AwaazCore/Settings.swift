@@ -71,6 +71,9 @@ public struct Settings: Sendable, Equatable, Codable {
     // ADR 0007 D109
     /// How long a meeting's transcript stays before the app deletes it.
     public var keepMeetings: TakeRetention
+    // ADR 0017 D35
+    /// What Awaaz does when a call starts, by call app bundle id or, for a call in a browser, by service; a call missing here is asked about.
+    public var callRules: [String: CallRule]
     /// Whether each take's audio is kept in history alongside its text.
     public var saveAudio: Bool
     /// Whether Awaaz watches the text it pastes and learns from the person's fixes to it. Off, nothing reads a field after a paste.
@@ -106,6 +109,7 @@ public struct Settings: Sendable, Equatable, Codable {
         launchAtLogin: Bool = false,
         keepTakes: TakeRetention = .forever,
         keepMeetings: TakeRetention = .forever,
+        callRules: [String: CallRule] = [:],
         saveAudio: Bool = true,
         learnFromFixes: Bool = true,
         landsWherePointed: Bool = true,
@@ -127,6 +131,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.launchAtLogin = launchAtLogin
         self.keepTakes = keepTakes
         self.keepMeetings = keepMeetings
+        self.callRules = callRules
         self.saveAudio = saveAudio
         self.learnFromFixes = learnFromFixes
         self.landsWherePointed = landsWherePointed
@@ -179,6 +184,9 @@ public struct Settings: Sendable, Equatable, Codable {
         keepMeetings =
             (try? container.decodeIfPresent(TakeRetention.self, forKey: .keepMeetings))
             ?? defaults.keepMeetings
+        callRules =
+            (try? container.decodeIfPresent([String: CallRule].self, forKey: .callRules))
+            ?? defaults.callRules
         saveAudio =
             try container.decodeIfPresent(Bool.self, forKey: .saveAudio) ?? defaults.saveAudio
         learnFromFixes =
