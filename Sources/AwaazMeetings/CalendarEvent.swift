@@ -77,12 +77,14 @@ public struct CalendarEvent: Sendable, Equatable {
     /// The description, where calendars put the call's link.
     public let notes: String?
     public let attendees: [Attendee]
+    /// The calendar server's identifier for the event: the same in each calendar that shows it, and in every occurrence of a repeating one.
+    public let externalID: String?
 
     /// Creates an event.
     public init(
         title: String, start: Date, end: Date, origin: Origin, isAllDay: Bool = false,
         isCanceled: Bool = false, isFree: Bool = false, location: String? = nil, url: URL? = nil,
-        notes: String? = nil, attendees: [Attendee] = []
+        notes: String? = nil, attendees: [Attendee] = [], externalID: String? = nil
     ) {
         self.title = title
         self.start = start
@@ -95,6 +97,7 @@ public struct CalendarEvent: Sendable, Equatable {
         self.url = url
         self.notes = notes
         self.attendees = attendees
+        self.externalID = externalID
     }
 
     /// Whether the person said no to it.

@@ -49,9 +49,10 @@ public enum CallService: String, Sendable, CaseIterable {
     }
 
     static func linked(in text: String) -> Set<CallService> {
-        let hosts = text.lowercased().matches(of: /[a-z0-9-]+(?:\.[a-z0-9-]+)+/).map {
-            String($0.output)
-        }
+        let text = text.lowercased()
+        let hosts = text.matches(of: /[a-z0-9-]+(?:\.[a-z0-9-]+)+/)
+            .filter { text[..<$0.range.lowerBound].last != "@" }
+            .map { String($0.output) }
         return Set(
             allCases.filter { service in
                 hosts.contains { host in

@@ -34,8 +34,22 @@ import Testing
         #expect(Response(status, organizes: organizes) == answer)
     }
 
+    // ADR 0017 D29
+    @Test(
+        arguments: [
+            (EKAuthorizationStatus.fullAccess, CalendarAccess.granted),
+            (.notDetermined, .undecided),
+            (.writeOnly, .denied),
+            (.denied, .denied),
+            (.restricted, .denied),
+        ] as [(EKAuthorizationStatus, CalendarAccess)])
+    func onlyFullAccessReadsTheCalendar(status: EKAuthorizationStatus, access: CalendarAccess) {
+        #expect(SystemCalendar.access(status) == access)
+    }
+
     // ADR 0012 D65
-    @MainActor @Test func aHeldCalendarReadHoldsNoPoolThread() async throws {
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func aHeldCalendarReadHoldsNoPoolThread() async throws {
         let service = HeldCalendar(events: MeetingCalendarTests.around)
         try await MeetingCoordinatorTests().withCall(calendar: service.calendar) { call in
             try await call.start()

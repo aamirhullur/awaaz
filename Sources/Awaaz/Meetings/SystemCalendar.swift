@@ -30,11 +30,11 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         await Blocking.run { read(start, end) }
     }
 
-    private static func access(_ status: EKAuthorizationStatus) -> CalendarAccess {
+    static func access(_ status: EKAuthorizationStatus) -> CalendarAccess {
         switch status {
         case .fullAccess: .granted
-        case .notDetermined, .writeOnly: .undecided
-        case .denied, .restricted: .denied
+        case .notDetermined: .undecided
+        case .writeOnly, .denied, .restricted: .denied
         @unknown default: .denied
         }
     }
@@ -72,7 +72,8 @@ extension CalendarEvent {
             location: event.location, url: event.url, notes: event.notes,
             attendees: (invited + [organizer].compactMap(\.self)).map {
                 Attendee($0, organizes: $0.url == event.organizer?.url)
-            }
+            },
+            externalID: event.calendarItemExternalIdentifier
         )
     }
 }

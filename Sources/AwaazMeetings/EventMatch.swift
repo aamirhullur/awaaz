@@ -11,23 +11,34 @@ public enum EventMatch {
     public static let wrapUp: TimeInterval = 300
     /// How long a meeting may run and still be a call rather than a block of time.
     public static let longest: TimeInterval = 4 * 3600
+    /// How far apart two starts may be and still count as equally near the recording.
+    public static let sameStart: TimeInterval = 120
 
-    /// The event recorded from `start` in the call app `bundleID`, or nil when none can be, or when two fit equally.
+    /// The event recorded from `start` in the call app `bundleID`, or nil when none can be or it is not clear which one is.
     public static func event(
         recordingAt start: Date, in bundleID: String, among events: [CalendarEvent]
     ) -> CalendarEvent? {
-        let running = events.filter { isUnderWay($0, at: start) }
-        let ranked = events.filter { event in
-            canBe(event, recordingAt: start, in: bundleID)
-                && !(event.start > start
-                    && running.contains { $0.youAccepted || !event.youAccepted })
+        let copies = events.enumerated().map { (key: Occurrence($1, at: $0), event: $1) }
+        let ruledOut = Set(
+            copies.filter { $0.event.isCanceled || $0.event.youDeclined }.map(\.key))
+        let kept = copies.filter { !ruledOut.contains($0.key) }
+        let running = kept.map(\.event).filter { isUnderWay($0, at: start) }
+        var ranked: [(key: Occurrence, event: CalendarEvent, rank: Rank)] = []
+        for (key, event) in kept where canBe(event, recordingAt: start, in: bundleID) {
+            let rank = rank(event, recordingAt: start)
+            let hiding = running.filter {
+                event.start > start && ($0.youAccepted || !event.youAccepted)
+            }
+            if hiding.contains(where: { rank.distance < start.timeIntervalSince($0.start) }) {
+                return nil
+            }
+            if hiding.isEmpty { ranked.append((key, event, rank)) }
         }
-        .map { (event: $0, rank: rank($0, recordingAt: start)) }
-        .sorted { $0.rank < $1.rank }
+        ranked.sort { $0.rank < $1.rank }
         var seen = Set<Occurrence>()
-        let distinct = ranked.filter { seen.insert(Occurrence($0.event)).inserted }
+        let distinct = ranked.filter { seen.insert($0.key).inserted }
         guard let best = distinct.first else { return nil }
-        if distinct.count > 1, !(best.rank < distinct[1].rank) { return nil }
+        if distinct.count > 1, best.rank.ties(distinct[1].rank) { return nil }
         return best.event
     }
 
@@ -53,15 +64,12 @@ public enum EventMatch {
         isMeeting(event) && event.start <= start && event.end.timeIntervalSince(start) > wrapUp
     }
 
-    private struct Occurrence: Hashable {
-        let title: String
-        let start: Date
-        let end: Date
+    private enum Occurrence: Hashable {
+        case shared(String, Date)
+        case alone(Int)
 
-        init(_ event: CalendarEvent) {
-            title = event.title
-            start = event.start
-            end = event.end
+        init(_ event: CalendarEvent, at index: Int) {
+            self = event.externalID.map { .shared($0, event.start) } ?? .alone(index)
         }
     }
 
@@ -74,6 +82,11 @@ public enum EventMatch {
             if first.isLinked != second.isLinked { return first.isLinked }
             if first.isAccepted != second.isAccepted { return first.isAccepted }
             return first.distance < second.distance
+        }
+
+        func ties(_ other: Rank) -> Bool {
+            isLinked == other.isLinked && isAccepted == other.isAccepted
+                && abs(distance - other.distance) <= EventMatch.sameStart
         }
     }
 
