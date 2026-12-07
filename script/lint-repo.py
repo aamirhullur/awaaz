@@ -352,7 +352,7 @@ def check_markdown_placement(repo):
             continue
         if path.startswith(("docs/", ".claude/skills/", ".github/")):
             continue
-        if re.fullmatch(r"(Tests|Sources)/.+/README\.md", path):
+        if re.fullmatch(r"(Tests|Sources|Extensions)/.+/README\.md", path):
             continue
         problems.append(problem(path, 1, "md-placement", "Markdown lives in docs/, a skill, .github/ or a module README; plans and notes stay out of the repo"))
     return problems
@@ -672,7 +672,7 @@ def self_test():
         ("personal", {"docs/a.md": "1+someone" + at + "users.noreply.github.com\n"}, {"script/a.sh": "#!/bin/sh\n# someone" + at + "mail.co\n"}),
         ("media", {"Tests/AwaazSpeakersTests/Fixtures/synth.flac": None, "Tests/AwaazUITests/__Snapshots__/A/a.png": None}, {"Tests/Fixtures/take.wav": None}),
         ("media", {"assets/icon.png": None}, {"docs/shot.png": None}),
-        ("md-placement", {"Tests/Emulators/meet/README.md": "# Meet\n", "docs/a.md": "# A\n"}, {"notes/plan.md": "# Plan\n"}),
+        ("md-placement", {"Tests/Emulators/meet/README.md": "# Meet\n", "Extensions/meet/README.md": "# Meet\n", "docs/a.md": "# A\n"}, {"notes/plan.md": "# Plan\n", "Extensions/meet/plan.md": "# Plan\n"}),
         ("doc-refs", {"AGENTS.md": "Run `script/run.sh --fast` with `AWAAZ_FLAVOR=e2e`; see `FooTests`.\n"}, {"AGENTS.md": "Run `script/gone.sh`.\n"}),
         ("doc-refs", {"docs/a.md": "Run `run.sh --fast`.\n"}, {"docs/a.md": "Run `script/run.sh --slow`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
