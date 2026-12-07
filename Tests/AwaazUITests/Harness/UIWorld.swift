@@ -35,7 +35,8 @@ final class UIWorld {
 
     init(
         seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
-        englishDownload: EnglishDownload.Phase = .notNeeded
+        englishDownload: EnglishDownload.Phase = .notNeeded,
+        calendar: any MeetingCalendar = NoCalendar()
     ) throws {
         directory = FileManager.default.temporaryDirectory
             .appending(path: "awaaz-ui-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -58,6 +59,7 @@ final class UIWorld {
         meetingParts.inputUse = FakeInputUse([Self.callApp.bundleID])
         meetingParts.route = { .headphones }
         meetingParts.process = { _ in nil }
+        meetingParts.calendar = calendar
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
             storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,
@@ -73,11 +75,13 @@ final class UIWorld {
     static func run<Result>(
         seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
         englishDownload: EnglishDownload.Phase = .notNeeded,
+        calendar: any MeetingCalendar = NoCalendar(),
         _ body: (UIWorld) async throws -> Result
     ) async throws -> Result {
         try await AppClock.freeze(at: now) {
             let world = try UIWorld(
-                seeded: seeded, settings: settings, englishDownload: englishDownload)
+                seeded: seeded, settings: settings, englishDownload: englishDownload,
+                calendar: calendar)
             defer { world.close() }
             return try await body(world)
         }

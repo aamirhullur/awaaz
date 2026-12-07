@@ -219,6 +219,26 @@ import Testing
         }
     }
 
+    // ADR 0007 D113
+    @Test func aTitleFillsOnlyAnUntitledMeeting() throws {
+        try withStore { store in
+            let untitled = Self.meeting(title: nil)
+            let typed = Self.meeting(title: "Pricing, my notes")
+            try store.createMeeting(untitled)
+            try store.createMeeting(typed)
+            #expect(try store.titleUntitledMeeting(id: untitled.id, "Kestrel standup"))
+            #expect(try store.meeting(id: untitled.id)?.meeting.title == "Kestrel standup")
+            #expect(try !store.titleUntitledMeeting(id: untitled.id, "Later event"))
+            #expect(try store.meeting(id: untitled.id)?.meeting.title == "Kestrel standup")
+            #expect(try !store.titleUntitledMeeting(id: typed.id, "Kestrel standup"))
+            #expect(try store.meeting(id: typed.id)?.meeting.title == "Pricing, my notes")
+            let missing = UUID()
+            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
+                try store.titleUntitledMeeting(id: missing, "Kestrel standup")
+            }
+        }
+    }
+
     @Test func aMeetingMovesThroughItsStatesAndEnds() throws {
         try withStore { store in
             let meeting = Self.meeting()
@@ -232,7 +252,9 @@ import Testing
             read = try #require(try store.meeting(id: meeting.id)?.meeting)
             #expect(read.state == .ready)
             #expect(read.endedAt == end)
+            #expect(try store.meetingRecord(id: meeting.id) == read)
             let missing = UUID()
+            #expect(try store.meetingRecord(id: missing) == nil)
             #expect(throws: TakeStoreError.meetingNotFound(missing)) {
                 try store.setMeetingState(id: missing, to: .ready)
             }

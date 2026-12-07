@@ -910,6 +910,39 @@ import Testing
         }
     }
 
+    @Test func aLearnedRuleOutOfReachStillHoldsItsLetters() async throws {
+        try await withRig(
+            takes: ["the MDA for iron"],
+            setUp: { store in
+                try store.addWord("Emdia")
+                try store.learnReplacement(
+                    Replacement(spoken: "mda", written: "minimum daily amount"), appName: "Notes")
+                try store.recordRevert(spoken: "mda")
+            }
+        ) { rig in
+            #expect(
+                await eventually {
+                    rig.vocabulary.vocabulary.learnedReplacements.map(\.spoken) == ["mda"]
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "the MINIMUM DAILY AMOUNT for iron ")
+        }
+    }
+
+    @Test func aSnippetTriggerHoldsItsLetters() async throws {
+        try await withRig(
+            takes: ["open MDA now"],
+            setUp: { store in
+                try store.addWord("Emdia")
+                try store.setSnippet(Snippet(trigger: "MDA", text: "Monthly Data Audit"))
+            }
+        ) { rig in
+            #expect(await eventually { rig.vocabulary.vocabulary.snippets.count == 1 })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "open Monthly Data Audit now ")
+        }
+    }
+
     // ADR 0008 D95
     @Test func provenanceLeavesThePastedTextAlone() async throws {
         let heard = "so the tail scale thing new line Done um ok"

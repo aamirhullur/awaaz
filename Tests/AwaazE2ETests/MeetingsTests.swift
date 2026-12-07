@@ -89,6 +89,52 @@ extension E2E {
             }
         }
 
+        // ADR 0011 D361
+        @Test func aLongStretchFromThemReadsAsParagraphsEachWithItsTime() async throws {
+            let clipboard = ClipboardGuard()
+            var copied = ""
+            defer { clipboard.restore(ifHolding: copied) }
+            try await withApp { app in
+                try await Self.open(app, holding: Self.unsorted, title: "FaceTime call")
+                try await Wait.until("the call's eight turns") { Self.turns(app).count == 8 }
+                let turns = Self.turns(app)
+                #expect(
+                    turns.map { $0.components(separatedBy: ", ").prefix(2).joined(separator: " ") }
+                        == [
+                            "Them 0:03", "You 0:06", "Them 0:11", "You 0:15", "Them 0:18",
+                            "Them 1:03", "You 1:23", "Them 7:50",
+                        ])
+                #expect(turns[3].contains("Saturday works. Seven o'clock?"))
+                #expect(
+                    turns[4].contains("Seven is perfect")
+                        && turns[4].contains(
+                            "for the market, so park by the library instead, it is a short walk from there."
+                        ))
+                #expect(turns[5].contains("bring a coat") && turns[5].contains("lemon tart"))
+                _ = try await app.element(
+                    AXQuery.id("meetings.turn").with(text: .contains("bring a coat")))
+                try await app.screenshot(
+                    "meeting-paragraphs", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+
+                try await app.press(.id("meetings.copy"))
+                copied = try await Wait.value("the meeting on the clipboard") {
+                    ClipboardGuard.string.flatMap { $0.hasPrefix("# FaceTime call") ? $0 : nil }
+                }
+                let paragraphs = copied.components(separatedBy: "\n\n")
+                #expect(
+                    paragraphs.filter { $0.hasPrefix("**Them** (") }.map { $0.prefix(16) } == [
+                        "**Them** (0:03):", "**Them** (0:11):", "**Them** (0:18):",
+                        "**Them** (1:03):", "**Them** (7:50):",
+                    ])
+                #expect(copied.contains("**You** (0:15): Saturday works. Seven o'clock?"))
+                #expect(
+                    copied.contains(
+                        "**Them** (1:03): Oh, and bring a coat, it gets cold in the garden. Last time everyone was shivering by nine. Now, what was I going to ask you? Oh yes, dessert. Could you make the lemon tart again?"
+                    ))
+            }
+        }
+
         // ADR 0011 D365
         @Test func deleteRemovesAMeetingAndUndoPutsItBack() async throws {
             try await withApp { app in
@@ -106,7 +152,7 @@ extension E2E {
                     app.mainWindowNow?.first(
                         AXQuery.id("meetings.title").with(text: .exact("FaceTime call"))) != nil
                 }
-                try await Wait.until("its five turns back") { Self.turns(app).count == 5 }
+                try await Wait.until("its eight turns back") { Self.turns(app).count == 8 }
             }
         }
 
@@ -168,7 +214,7 @@ extension E2E {
                 try mine.perform(named: "Rename You")
                 try await Self.rename(app, to: "Robin")
                 try await Wait.until("my turns say Robin") {
-                    Self.turns(app).filter { $0.contains("Robin") }.count == 2
+                    Self.turns(app).filter { $0.contains("Robin") }.count == 3
                 }
                 #expect(try await app.text(.id("meetings.people")) == "With Robin and Them")
 

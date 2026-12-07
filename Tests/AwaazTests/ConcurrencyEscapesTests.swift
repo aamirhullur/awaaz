@@ -50,6 +50,9 @@ import Testing
     // ADR 0012 D47
     static let detachedInApp: Reviewed = [
         "Awaaz/Pages/Apps/AppChooserSheet.swift": (1, "reads the Applications folders"),
+        "Awaaz/App/Browsers+Running.swift": (
+            1, "reads a running app's bundle to tell a Chromium browser, on a Dispatch thread"
+        ),
         "Awaaz/Pages/Settings/NeverMuteList.swift": (1, "asks Core Audio which apps play"),
         "Awaaz/Take/TakeCoordinator.swift": (
             8,
@@ -61,6 +64,11 @@ import Testing
             1, "the ring's hit test after OwnWindows.cover, on a Dispatch thread"
         ),
         "Awaaz/Meetings/SpeakerWorker.swift": (1, "making the speaker pass, on a Dispatch thread"),
+        "Awaaz/Meetings/SystemCalendar.swift": (
+            3,
+            "EventKit's access check, making a store to ask with, and reading events, each a "
+                + "wait on the calendar service, on a Dispatch thread"
+        ),
         "Awaaz/App/StoreOpener.swift": (
             1, "opening the store and its keychain retries, on a Dispatch thread"
         ),
