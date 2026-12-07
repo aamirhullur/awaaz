@@ -40,6 +40,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "script"))
+import bounded  # noqa: E402
 CACHE = Path.home() / "Library/Caches/awaaz-verify"
 CHECKS = {
     # ADR 0014 D83
@@ -493,8 +495,14 @@ def verify(check, args, root_tree, targets, toolchain):
     shutil.rmtree(logs, ignore_errors=True)
     logs.mkdir(parents=True, exist_ok=True)
     budget = [SHOWN_IN_ALL]
-    build = run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
-                 *config["flags"]])
+    # ADR 0014 D114
+    build = bounded.run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
+                         *config["flags"]], bounded.limit(), cwd=ROOT, text=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if build.returncode == bounded.TIMED_OUT:
+        say(f"error: the {check} build ran past {bounded.limit()} s and was stopped"
+            " (AWAAZ_HEAVY_TIMEOUT)")
+        return False
     if build.returncode != 0:
         build_log = logs / "build.log"
         build_log.write_text(build.stdout + build.stderr)
