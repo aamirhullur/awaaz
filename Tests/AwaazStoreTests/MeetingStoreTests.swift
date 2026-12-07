@@ -232,7 +232,9 @@ import Testing
             read = try #require(try store.meeting(id: meeting.id)?.meeting)
             #expect(read.state == .ready)
             #expect(read.endedAt == end)
+            #expect(try store.meetingRecord(id: meeting.id) == read)
             let missing = UUID()
+            #expect(try store.meetingRecord(id: missing) == nil)
             #expect(throws: TakeStoreError.meetingNotFound(missing)) {
                 try store.setMeetingState(id: missing, to: .ready)
             }
