@@ -33,6 +33,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Letting go of the key right after pressing it, while the microphone was still opening, now keeps the end of what you said. The stop used to miss the take that was still starting and skip the short wait for your last words.
 - A call's voices are still sorted after a long dictation mid-call or when the call starts while the speech engine loads. A couple of minutes of call heard at once used to leave the whole call unsorted, every line reading Them.
 - The English model is ready about 2 s after launch instead of 30 s to 2 minutes. Every launch, and the prewarm before it, copied the model again and the Neural Engine compiled it from scratch, so a take or a call started soon after launch waited for it, and each launch left about 35 MB more in the app's caches.
 - The Takes day stays where you set it when you click Previous day or Next day. The list could jump back to Today as it scrolled into place.
