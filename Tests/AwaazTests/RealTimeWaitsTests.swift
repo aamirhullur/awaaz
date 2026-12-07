@@ -37,8 +37,9 @@ import Testing
             ["try await Task.sleep(for: .milliseconds(5))"],
             "lets the wall clock tick so a restarted ring has a later start; nothing waits on it"),
         "AwaazParakeetTests/FakeServer.swift": .init(
-            ["if offset < reply.body.count { Thread.sleep(forTimeInterval: 0.005) }"],
-            "drips a reply in pieces on the loader's thread, as a slow network does"),
+            ["_ = taken.wait(timeout: DispatchTime.now() + giveUp)"],
+            "a paced reply waits on the loader's thread for the client to take each piece, up to the real-work limit, which only a failing test reaches"
+        ),
         "AwaazWritingTests/DictionaryMatcherTests.swift": .init(
             [
                 "let started = ContinuousClock.now",
