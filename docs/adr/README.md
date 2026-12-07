@@ -21,5 +21,5 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0013](0013-testing.md) | Testing | 337 |
 | [0014](0014-build.md) | Build and release | 108 |
 | [0015](0015-remote.md) | Outside API | 17 |
-| [0016](0016-speakers.md) | Speakers | 20 |
+| [0016](0016-speakers.md) | Speakers | 21 |
 | [0017](0017-meetings.md) | Meetings | 25 |
