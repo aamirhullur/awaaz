@@ -1,6 +1,8 @@
+import AwaazCore
 import AwaazRemote
 import Darwin
 import Foundation
+import Synchronization
 
 final class FakeHearing: RemoteHearing {
     enum Step: Sendable {
@@ -27,12 +29,13 @@ final class FakeHearing: RemoteHearing {
     let statusAsked: AsyncStream<Void>
     private let statusSink: AsyncStream<Void>.Continuation
     let report: RemoteStatus
-    let readsAllowed: Bool
+    let allowed: Set<Access>
+    private let asked = Mutex<[Ask]>([])
     let answer: @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply
 
     init(
         report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false),
-        readsAllowed: Bool = true,
+        allowed: Set<Access> = Set(Access.allCases),
         answer: @escaping @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply = { _ in
             Reply()
         }
@@ -40,7 +43,7 @@ final class FakeHearing: RemoteHearing {
         (calls, sink) = AsyncStream.makeStream(of: Call.self)
         (statusAsked, statusSink) = AsyncStream.makeStream(of: Void.self)
         self.report = report
-        self.readsAllowed = readsAllowed
+        self.allowed = allowed
         self.answer = answer
     }
 
@@ -49,7 +52,12 @@ final class FakeHearing: RemoteHearing {
         return report
     }
 
-    func allows(_ access: Access) async -> Bool { readsAllowed }
+    var asks: [Ask] { asked.withLock { $0 } }
+
+    func allows(_ ask: Ask) async -> Bool {
+        asked.withLock { $0.append(ask) }
+        return allowed.contains(ask.access)
+    }
 
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
         try answer(request)

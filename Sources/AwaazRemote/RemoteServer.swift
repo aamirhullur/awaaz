@@ -25,6 +25,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
     private struct Peer {
         let socket: LineSocket
+        let caller: String?
         var running: Running?
     }
 
@@ -162,15 +163,17 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 close(fd)
                 continue
             }
-            admit(LineSocket(fd: fd, queue: queue, outboxLimit: outboxLimit))
+            admit(
+                LineSocket(fd: fd, queue: queue, outboxLimit: outboxLimit),
+                caller: Posix.caller(of: fd))
         }
     }
 
-    private func admit(_ socket: LineSocket) {
+    private func admit(_ socket: LineSocket, caller: String?) {
         let id: Int? = state.withLock { state in
             guard state.listening != nil else { return nil }
             state.nextID += 1
-            state.peers[state.nextID] = Peer(socket: socket)
+            state.peers[state.nextID] = Peer(socket: socket, caller: caller)
             return state.nextID
         }
         guard let id else { return socket.close() }
@@ -241,7 +244,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
         let task = Task { [self] in
             let answer: [Event]
-            if await hearing.allows(.readMeetings) {
+            if await hearing.allows(Ask(request.what, caller: caller(of: id))) {
                 do throws(TranscribeFailure) {
                     answer = try await hearing.meetings(request).events + [.done]
                 } catch {
@@ -288,7 +291,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             return reply(.failed(.busy), to: id, on: socket)
         }
         let task = Task { [self] in
-            let ending = await self.transcribe(transcribe, audio: audio, on: socket)
+            let ending = await self.transcribe(transcribe, audio: audio, from: id, on: socket)
             close(audio)
             queue.async { [self] in
                 state.withLock { state in
@@ -302,8 +305,12 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     }
 
     private func transcribe(
-        _ request: TranscribeRequest, audio: Int32, on socket: LineSocket
+        _ request: TranscribeRequest, audio: Int32, from id: Int, on socket: LineSocket
     ) async -> Event {
+        // ADR 0015 D18
+        guard await hearing.allows(Ask(.hearFile, caller: caller(of: id))) else {
+            return .failed(.off)
+        }
         do {
             let transcript = try await hearing.transcribe(request, audio: audio) { update in
                 if request.live { socket.write(Wire.line(.update(update)), as: .update) }
@@ -316,6 +323,10 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
     private static func closeAll(_ files: [Int32]) {
         for file in files { Darwin.close(file) }
+    }
+
+    private func caller(of id: Int) -> String? {
+        state.withLock { $0.peers[id]?.caller }
     }
 
     private func drop(_ id: Int) {

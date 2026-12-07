@@ -130,6 +130,7 @@ final class AppState {
     // ADR 0002 D2
     @ObservationIgnored private var router: RoutedRecognizer?
     @ObservationIgnored private(set) var remoteDoor: RemoteDoor?
+    let recentRequests = RecentRequests()
 
     private func watchEnglishModel(_ unified: UnifiedRecognizer) {
         Task { [weak self] in
@@ -195,7 +196,7 @@ final class AppState {
         if runLaunchDemo() || runReplay() { return }
         openStore()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
-        remoteDoor?.isOpen = settings.answersOtherApps
+        remoteDoor?.isOpen = !settings.otherAppsMay.isEmpty
         englishDownload.installed = { [weak self] directory in
             self?.loadDownloadedModel(from: directory)
         }
@@ -231,7 +232,8 @@ final class AppState {
         offscreen store: TakeStore?, settings: Settings = Settings(), defaults: UserDefaults,
         storeDirectory: URL, custody: StoreOpener.Custody? = .enclave,
         englishDownload: EnglishDownload.Phase = .notNeeded,
-        meetingParts: MeetingCoordinator.Parts = MeetingCoordinator.Parts()
+        meetingParts: MeetingCoordinator.Parts = MeetingCoordinator.Parts(),
+        remoteFolder: URL? = nil
     ) {
         self.settings = settings
         self.defaults = defaults
@@ -250,6 +252,9 @@ final class AppState {
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
+        if let remoteFolder {
+            remoteDoor = RemoteDoor(folder: remoteFolder, hearing: AppHearing(app: self))
+        }
         apply(settings)
         coordinator.store = store
         vocabulary.store = store
@@ -457,7 +462,7 @@ final class AppState {
         permissions.hotkey = settings.hotkey
         permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
             permissions.locale, unified: unified != nil)
-        remoteDoor?.isOpen = settings.answersOtherApps
+        remoteDoor?.isOpen = !settings.otherAppsMay.isEmpty
     }
 
     // ADR 0007 D4

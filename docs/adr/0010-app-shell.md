@@ -596,9 +596,9 @@ The menu bar menu sends an item's action after it ends tracking, and the menu ne
 
 ### D99. Other apps are kept out until the person lets them in
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.answersOtherApps)
+Where: `Sources/AwaazCore/Settings.swift` (Settings.otherAppsMay), `Sources/AwaazCore/Access.swift` (Access), `Sources/Awaaz/App/AppState.swift` (AppState.apply)
 
-Letting other programs ask Awaaz to hear files is off by default, and settings stored before it existed decode as off. With it off there is no socket at all, so a program finds nothing to connect to and `awaaz` says the app is not reachable. Any program the person runs can then use the loaded models; that is the person's choice to make, in General.
+Each kind of request other programs can make (hear audio files, read takes and meetings, and later change the dictionary and control recording) has its own switch, and every one is off by default; settings stored before a switch existed decode it as off. The socket exists only while at least one switch is on, so with all of them off a program finds nothing to connect to and `awaaz` says the app is not reachable. Any program the person runs can then do what the switches that are on allow; that is the person's choice to make, in General, one kind at a time. Only a kind the app can serve gets a row in Settings, so no switch does nothing; the dictionary and recording kinds get theirs when their requests do. No switch ever lets a program read the snippets back (a transcribe never expands them), take audio out of the app, delete anything, or turn a switch on: the switches change only in Settings.
 
 ### D100. The door to other apps opens off the main actor, one change at a time
 
@@ -623,3 +623,15 @@ The menu offers to record an app that is using a microphone, so it needs to know
 Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.body defaultLaunchBehavior)
 
 With no MenuBarExtra the window scene is the app's first scene, which SwiftUI would open at every launch. Awaaz starts in the menu bar, so the scene's launch behavior is suppressed and the window opens only when asked (D57).
+
+### D104. The one old switch becomes Hear audio files, and nothing else
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+
+Before each kind had its own switch, one switch, Let other apps use awaaz, let programs hear files and, once `awaaz meetings` came, read every meeting too. Settings that stored it on decode as Hear audio files on and Read takes and meetings off: the person turned it on to have files heard, before reading meetings existed or while the two could not be told apart, and letting a program read every transcript needs its own yes. Once the new switches are stored the old key is ignored and no longer written. A kind stored by a newer build that this one does not know is dropped, not fatal, so the rest of the settings still load.
+
+### D105. Recent requests stay in memory, at most 20, without their content
+
+Where: `Sources/Awaaz/App/RecentRequests.swift` (RecentRequests), `Sources/Awaaz/App/AppHearing.swift` (AppHearing.allows)
+
+The person can see what other apps asked for, so turning a switch on is not a blind grant. Each request that needs a switch is noted where its switch is checked, served or refused, so the list and the decision cannot disagree. A note holds the program's name, what was asked in a few words, the time and whether it was refused because its switch was off; never what was read or heard and never a meeting's id, which would reveal its title to anyone who can open the window. The list is newest first, keeps the last 20, lives only as long as the app runs and is never written to disk or logged, so it adds nothing a later reader of the Mac could find. A status or cancel needs no switch and is not noted, and a request answered busy before its switch is checked is not either.

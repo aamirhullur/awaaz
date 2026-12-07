@@ -10,7 +10,7 @@ struct Session {
     let terminal = isatty(STDOUT_FILENO) == 1
 
     static let notReachable =
-        "Awaaz is not running, or Let other apps use awaaz is off in its Settings, General."
+        "Awaaz is not running, or every switch in its Settings, General, Other apps is off."
 
     func run() async -> Outcome {
         var audio: Int32?

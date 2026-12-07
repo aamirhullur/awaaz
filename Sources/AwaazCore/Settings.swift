@@ -90,8 +90,8 @@ public struct Settings: Sendable, Equatable, Codable {
     /// Whether a take reads the names and uncommon words in the front window as it starts, and a meeting those in its call app's window, and may write them over sound-alike words it heard.
     public var usesScreenWords: Bool
     // ADR 0010 D99
-    /// Whether programs on this Mac can ask Awaaz to hear audio files through the awaaz command and the socket in its data folder.
-    public var answersOtherApps: Bool
+    /// The kinds of request programs on this Mac may make through the awaaz command and the socket in its data folder; with none, there is no socket.
+    public var otherAppsMay: Set<Access>
 
     /// Creates settings; every argument defaults to the shipped value.
     public init(
@@ -114,7 +114,7 @@ public struct Settings: Sendable, Equatable, Codable {
         tapsToToggle: Bool = true,
         hearsLongTakesAsYouGo: Bool = true,
         usesScreenWords: Bool = true,
-        answersOtherApps: Bool = false
+        otherAppsMay: Set<Access> = []
     ) {
         self.hotkey = hotkey
         self.microphonePriority = microphonePriority
@@ -135,7 +135,7 @@ public struct Settings: Sendable, Equatable, Codable {
         self.tapsToToggle = tapsToToggle
         self.hearsLongTakesAsYouGo = hearsLongTakesAsYouGo
         self.usesScreenWords = usesScreenWords
-        self.answersOtherApps = answersOtherApps
+        self.otherAppsMay = otherAppsMay
     }
 
     /// Decodes leniently: a key missing from older stored settings takes its default.
@@ -202,15 +202,19 @@ public struct Settings: Sendable, Equatable, Codable {
         usesScreenWords =
             (try? container.decodeIfPresent(Bool.self, forKey: .usesScreenWords))
             ?? defaults.usesScreenWords
-        answersOtherApps =
-            (try? container.decodeIfPresent(Bool.self, forKey: .answersOtherApps))
-            ?? defaults.answersOtherApps
+        // ADR 0010 D104
+        let legacyAnswers = try? legacy.decodeIfPresent(Bool.self, forKey: .answersOtherApps)
+        otherAppsMay =
+            (try? container.decodeIfPresent([String].self, forKey: .otherAppsMay))
+            .map { Set($0.compactMap(Access.init(rawValue:))) }
+            ?? (legacyAnswers == true ? [.hearFiles] : defaults.otherAppsMay)
     }
 
     // ADR 0007 D38
     private enum LegacyKeys: String, CodingKey {
         case retentionDays
         case otherAudio
+        case answersOtherApps
     }
 
     /// The stored settings, or `fallback` when nothing valid is stored.

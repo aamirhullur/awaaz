@@ -90,6 +90,35 @@ enum Posix {
         return fd
     }
 
+    // ADR 0015 D19
+    static func caller(of fd: Int32) -> String? {
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0,
+            let peer = process(pid)
+        else { return nil }
+        guard peer.name == commandName, let parent = process(peer.parent) else { return peer.name }
+        return parent.name
+    }
+
+    static let commandName = "awaaz"
+
+    private static func process(_ pid: pid_t) -> (name: String, parent: pid_t)? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else {
+            return nil
+        }
+        let name = withUnsafeBytes(of: info.pbi_name) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let short = withUnsafeBytes(of: info.pbi_comm) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let chosen = name.isEmpty ? short : name
+        return chosen.isEmpty ? nil : (chosen, pid_t(info.pbi_ppid))
+    }
+
     static func nonBlocking(_ fd: Int32) {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
     }
