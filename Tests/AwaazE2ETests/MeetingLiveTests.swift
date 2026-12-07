@@ -384,8 +384,8 @@ extension E2E {
         }
 
         // ADR 0011 D384
-        @Test(.disabled("needs the away check from #17"))
-        func theLinesScrollBackAndLatestFollowsAgain() async throws {
+        @Test func theLinesScrollBackAndLatestFollowsAgain() async throws {
+            try Skip.unlessThePersonIsAway()
             try await Self.withCall(opensWindow: false) { app in
                 let panel = try await Self.openPanel(app)
                 let lines = try #require(panel.first(.id("meeting.lines")))

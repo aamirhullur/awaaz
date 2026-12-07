@@ -331,7 +331,8 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func latestFromTheTopOfALongMixedCallRestsAtTheBottomAndFollows() throws {
+        @Test(.timeLimit(.minutes(1)))
+        func latestFromTheTopOfALongMixedCallRestsAtTheBottomAndFollows() throws {
             let model = LinesModel(Self.mixedExcerpt)
             try Offscreen.host(
                 PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
@@ -343,6 +344,16 @@ extension OffscreenUI {
                 _ = PanelScroll.still(host)
                 let frames = PanelScroll.frames(host) { model.presses += 1 }
                 try Offscreen.writeStrip(frames, named: "meeting-latest-from-top-light")
+                let disc = scroll.latestDisc(in: host)
+                let shown = try #require(frames.first?.image.cropping(to: disc))
+                let gone = Duration.seconds(Brand.Meeting.fadeOutSeconds) + .milliseconds(90)
+                for frame in frames where frame.elapsed >= gone {
+                    let spot = try #require(frame.image.cropping(to: disc))
+                    let changed = Sheet.difference(Sheet.Pixels(shown), Sheet.Pixels(spot)).changed
+                    #expect(
+                        changed > Int(disc.width * disc.height) / 2,
+                        "Latest shows again at \(frame.elapsed), \(changed) px off its own look")
+                }
                 #expect(
                     PanelScroll.pump(host) { scroll.isAtBottom }, "Latest reaches the newest line")
                 _ = PanelScroll.still(host)
@@ -364,6 +375,35 @@ extension OffscreenUI {
                 #expect(
                     PanelScroll.pump(host) { scroll.isAtBottom },
                     "a second Latest with no new line since the last follow still scrolls")
+            }
+        }
+
+        // ADR 0011 D384
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        func latestAndANewLineInOneTurnRestAtTheBottomAndFollow(reduceMotion: Bool) throws {
+            let model = LinesModel(Self.mixedExcerpt)
+            try Offscreen.host(
+                PanelMotion(model: model, reduceMotion: reduceMotion),
+                size: .width(Brand.Meeting.width + 24), appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                scroll.wheel(by: 1_000_000)
+                try #require(PanelScroll.pump(host) { scroll.offset < 1 }, "at the first line")
+                _ = PanelScroll.still(host)
+                model.presses += 1
+                model.excerpt.add([Self.line(.call, at: 9100, "Then we ship it on Friday.")])
+                #expect(
+                    PanelScroll.pump(host) { scroll.isAtBottom }, "Latest reaches the newest line")
+                _ = PanelScroll.still(host)
+                #expect(
+                    scroll.isAtBottom,
+                    "it rests within 1 pt of the bottom, \(scroll.document - scroll.view.contentView.bounds.maxY) pt off"
+                )
+                let grown = scroll.document
+                model.excerpt.add([Self.line(.you, at: 9103, "Friday works.")])
+                #expect(
+                    PanelScroll.pump(host) { scroll.document != grown && scroll.isAtBottom },
+                    "the next line is followed")
             }
         }
 
@@ -595,6 +635,15 @@ private struct PanelScroll {
             .integral
     }
 
+    func latestDisc(in host: NSView) -> CGRect {
+        let lines = host.convert(view.bounds, from: view)
+        let bottom = host.isFlipped ? lines.maxY : host.bounds.height - lines.minY
+        let middle = bottom - Brand.Meeting.latestInset - Brand.Meeting.latestSize / 2
+        let side = Brand.Meeting.latestSize / 2
+        return CGRect(x: lines.midX - side / 2, y: middle - side / 2, width: side, height: side)
+            .integral
+    }
+
     @discardableResult
     static func pump(_ host: NSView, until done: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(20)
@@ -661,6 +710,7 @@ private final class LinesModel {
 
 private struct PanelMotion: View {
     let model: LinesModel
+    var reduceMotion = false
 
     var body: some View {
         MeetingPanelContent(
@@ -669,6 +719,7 @@ private struct PanelMotion: View {
         .meetingSurface(radius: Brand.Meeting.radius)
         .padding(12)
         .environment(\.latestPresses, model.presses)
+        .environment(\._accessibilityReduceMotion, reduceMotion)
     }
 }
 

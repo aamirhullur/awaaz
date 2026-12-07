@@ -7,6 +7,7 @@ struct MeetingPanelLines: View {
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
     @State private var position = ScrollPosition()
+    @State private var place = LinesFollow.Place()
     @State private var above: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.latestPresses) private var latestPresses
@@ -33,16 +34,15 @@ struct MeetingPanelLines: View {
         .scrollIndicatorsFlash(onAppear: true)
         .onScrollPhaseChange { _, phase, context in
             mover = LinesFollow.Mover(phase)
-            let here = LinesFollow.Place(context.geometry)
-            if phase == .idle, follow.settled(at: here) {
-                scroll(to: here.bottom, Brand.Meeting.rowMove)
+            if phase == .idle {
+                let here = LinesFollow.Place(context.geometry)
+                scroll(follow.settled(at: here), at: here)
             }
         }
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
             old, new in
-            if follow.moved(from: old, to: new, by: mover) {
-                scroll(to: new.bottom, Brand.Meeting.rowMove)
-            }
+            place = new
+            scroll(follow.moved(from: old, to: new, by: mover), at: new)
         }
         .onScrollGeometryChange(for: CGFloat.self) {
             min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
@@ -152,17 +152,23 @@ struct MeetingPanelLines: View {
     }
 
     private func jumpToLatest() {
-        follow.jump()
-        withAnimation(reduceMotion ? nil : Brand.Meeting.jumpMove) {
-            position.scrollTo(id: Self.end, anchor: .bottom)
-        }
+        scroll(follow.jump(at: place), at: place)
     }
 
     private static let end = "meeting.lines.end"
 
-    private func scroll(to bottom: CGFloat, _ animation: Animation) {
-        withAnimation(reduceMotion ? nil : animation) {
-            position.scrollTo(y: bottom)
+    private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
+        switch request {
+        case .stay:
+            break
+        case .bottom:
+            withAnimation(reduceMotion ? nil : Brand.Meeting.rowMove) {
+                position.scrollTo(y: here.bottom)
+            }
+        case .end:
+            withAnimation(reduceMotion ? nil : Brand.Meeting.jumpMove) {
+                position.scrollTo(id: Self.end, anchor: .bottom)
+            }
         }
     }
 

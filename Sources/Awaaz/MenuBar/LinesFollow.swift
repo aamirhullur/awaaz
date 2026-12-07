@@ -45,60 +45,71 @@ nonisolated struct LinesFollow: Equatable {
         }
     }
 
-    private enum Asked {
-        case nothing
-        case catchUp
-        case jump
+    enum Scroll {
+        case stay
+        case bottom
+        case end
     }
 
     private(set) var isFollowing = true
-    private var asked = Asked.nothing
+    private var asked = Scroll.stay
+    private var jumpedFrom: CGFloat = 0
 
-    mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Bool {
+    mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
         if new.rose(from: old), !new.isAtBottom {
             isFollowing = false
-            asked = .nothing
-            return false
+            asked = .stay
+            return .stay
         }
         switch mover {
         case .person:
-            asked = .nothing
+            asked = .stay
             isFollowing = new.isAtBottom || isFollowing && new.offset >= old.offset
-            return false
+            return .stay
         case .list:
-            return false
+            return .stay
         case .nobody:
-            if asked == .jump {
-                if new.isAtBottom { asked = .nothing }
-                return false
+            if asked == .end {
+                if new.isAtBottom {
+                    asked = .stay
+                    return .stay
+                }
+                let stopped = new.offset == old.offset && new.offset != jumpedFrom
+                return new.grew(from: old) && stopped ? .end : .stay
             }
-            if new.grew(from: old), old.isAtBottom || asked == .catchUp {
+            if new.grew(from: old), old.isAtBottom || asked == .bottom {
+                return catchUp(at: new)
+            }
+            if asked == .bottom, !new.isAtBottom {
                 return catchUp(at: new)
             }
             if new.isAtBottom {
-                asked = .nothing
+                asked = .stay
                 isFollowing = true
-            } else if asked == .nothing {
+            } else if asked == .stay {
                 isFollowing = false
             }
-            return false
+            return .stay
         }
     }
 
-    mutating func settled(at place: Place) -> Bool {
-        asked = .nothing
+    mutating func settled(at place: Place) -> Scroll {
+        asked = .stay
+        if place.isAtBottom { isFollowing = true }
         return catchUp(at: place)
     }
 
-    mutating func jump() {
+    mutating func jump(at place: Place) -> Scroll {
         isFollowing = true
-        asked = .jump
+        jumpedFrom = place.offset
+        asked = place.isFlush ? .stay : .end
+        return asked
     }
 
-    private mutating func catchUp(at place: Place) -> Bool {
-        guard isFollowing, !place.isFlush else { return false }
-        asked = .catchUp
-        return true
+    private mutating func catchUp(at place: Place) -> Scroll {
+        guard isFollowing, !place.isFlush else { return .stay }
+        asked = .bottom
+        return .bottom
     }
 }
 
