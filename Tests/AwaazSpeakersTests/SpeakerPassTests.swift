@@ -67,20 +67,30 @@ struct SpeakerPassTests {
         #expect(pass.windows == 12)
         let sorting = try await pass.finish()
         let whole = try await wholeTrack(audio)
-        let script = Scoring.der(
-            reference: try Fixture.synthTurns(), hypothesis: Scoring.turns(sorting))
-        print(
-            "speakers: DER \(der(whole, sorting)) against the whole track, \(script) against the script"
-        )
+        print("speakers: DER \(der(whole, sorting)) against the whole track")
         #expect(der(whole, sorting) < 0.005)
         #expect(sorting.speakers == whole.speakers)
-        #expect(sorting.speakers == 4)
-        #expect(script < 0.1)
         #expect(sorting.centroids.allSatisfy { $0.count == 256 })
         #expect(pass.mostHeldSeconds <= 20)
         #expect(pass.skippedWindows == 0)
         #expect(!pass.holdsModels)
         #expect(pass.windows == 0)
+    }
+
+    // ADR 0016 D20
+    @Test(
+        .enabled(
+            if: Fixture.hasNeuralEngine,
+            "its thresholds hold for Neural Engine output, and this Mac has no Neural Engine"))
+    func theFourVoicesOfTheScriptAreHeard() async throws {
+        let pass = SpeakerPass(models: try folder())
+        try await feed(pass, try Fixture.synth()[...], at: 0)
+        let sorting = try await pass.finish()
+        let script = Scoring.der(
+            reference: try Fixture.synthTurns(), hypothesis: Scoring.turns(sorting))
+        print("speakers: \(sorting.speakers) voices, DER \(script) against the script")
+        #expect(sorting.speakers == 4)
+        #expect(script < 0.1)
     }
 
     // ADR 0016 D6
