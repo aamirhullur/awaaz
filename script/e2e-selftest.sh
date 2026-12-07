@@ -18,7 +18,7 @@ REPO="$WORK/repo"
 SCRIPTS=".claude/skills/verify-awaaz/scripts"
 mkdir -p "$REPO/script" "$REPO/$SCRIPTS" "$WORK/bin"
 cp "$TREE/script/e2e.sh" "$REPO/script/"
-for optional in script/e2e-verdict.py script/e2e-paths.sh; do
+for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh; do
   if [ -f "$TREE/$optional" ]; then cp "$TREE/$optional" "$REPO/$optional"; fi
 done
 cp "$TREE/$SCRIPTS/drive.sh" "$TREE/$SCRIPTS/cleanup.sh" "$REPO/$SCRIPTS/"
@@ -54,6 +54,9 @@ one_test() { event testStarted "$ID"; event testEnded "$ID"; }
 passed() { echo "$MARK Test run with 1 test in 1 suite passed after 0.001 seconds."; }
 case "$STUB_MODE" in
   pass) declared; event runStarted; one_test; event runEnded; passed ;;
+  pass-uncompared)
+    printf 'page-a-light\tthe runner draws at 1x\t\npage-b-dark\tthe runner draws at 1x\t\n' > "$AWAAZ_E2E_ARTIFACTS/uncompared.tsv"
+    declared; event runStarted; one_test; event runEnded; passed ;;
   real-shape)
     event runStarted; event runEnded; declared; event runStarted; one_test; event runEnded
     event runStarted; event runEnded; passed ;;
@@ -151,6 +154,33 @@ check "runEnded first: exit 4" 4 "$(e2e ended-first --i-am-away)"
 check "a test that started and never ended: exit 4" 4 "$(e2e unfinished-test --i-am-away)"
 check "--allow-skips does not pass a broken stream: exit 4" 4 "$(e2e broken-middle --i-am-away --allow-skips)"
 check "runner killed by a signal: exit 1" 1 "$(e2e killed --i-am-away)"
+check "screenshots not compared: exit 0" 0 "$(e2e pass-uncompared --i-am-away)"
+check "the verdict counts the screenshots not compared" 1 "$(count 'NOT COMPARED: 2 screenshot(s) captured but not compared with the references (the runner draws at 1x)' "$WORK/out")"
+LISTED="$WORK/expected-skips.tsv"
+OTHER="$WORK/expected-other.tsv"
+EMPTY="$WORK/expected-empty.tsv"
+printf 'AwaazE2ETests.E2E/Visual/everyScreen(appearance:)\ttests did not run: skipped: Probe is full screen\n' > "$LISTED"
+printf 'AwaazE2ETests.E2E/Visual/everyScreen(appearance:)\ttests did not run: some other reason\n' > "$OTHER"
+: > "$EMPTY"
+check "a skip on the expected list: exit 0" 0 "$(e2e case-cancelled --i-am-away --expected-skips "$LISTED")"
+check "a skip not on the expected list: exit 4" 4 "$(e2e case-cancelled --i-am-away --expected-skips "$EMPTY")"
+check "the verdict names the unlisted skip" 1 "$(count 'not on the expected list' "$WORK/out")"
+check "a listed test skipped for another reason: exit 4" 4 "$(e2e case-cancelled --i-am-away --expected-skips "$OTHER")"
+check "a listed test that ran: exit 4" 4 "$(e2e pass --i-am-away --expected-skips "$LISTED")"
+check "the verdict names the listed test that ran" 1 "$(count 'ran, so take it off the expected list' "$WORK/out")"
+check "a failure beside listed skips: exit 1" 1 "$(e2e failed-log-zero --i-am-away --expected-skips "$LISTED")"
+check "--expected-skips does not pass a broken stream: exit 4" 4 "$(e2e broken-middle --i-am-away --expected-skips "$LISTED")"
+check "--expected-skips with no file: exit 2" 2 "$(e2e pass --i-am-away --expected-skips "$WORK/missing.tsv")"
+check "--expected-skips with --allow-skips: exit 2" 2 "$(e2e pass --i-am-away --expected-skips "$LISTED" --allow-skips)"
+check "build.sh: ad hoc signing outside the e2e flavor: exit 1" 1 "$(cd "$REPO" && AWAAZ_SIGN_IDENTITY=- AWAAZ_FLAVOR=dev script/build.sh > "$WORK/out" 2>&1; echo $?)"
+check "build.sh: names the refusal" 1 "$(count 'ad hoc signing is only for the e2e flavor' "$WORK/out")"
+check "build.sh: ad hoc signing of prod: exit 1" 1 "$(cd "$REPO" && AWAAZ_SIGN_IDENTITY=- AWAAZ_FLAVOR=prod script/build.sh > "$WORK/out" 2>&1; echo $?)"
+e2e pass --i-am-away > /dev/null
+check "an app newer than its inputs is reused" 1 "$(count '^==> reusing' "$WORK/out")"
+touch "$REPO/script/build.sh"
+e2e pass --i-am-away > /dev/null
+check "a build script newer than the app rebuilds it" 0 "$(count '^==> reusing' "$WORK/out")"
+touch "$REPO/.build-selftest/dist/Awaaz E2E.app/Contents/Info.plist"
 check "unknown option: exit 2" 2 "$(e2e pass --i-am-away --bogus)"
 check "--filter with no value: exit 2" 2 "$(e2e pass --i-am-away --filter)"
 check "--filter with an empty value: exit 2" 2 "$(e2e pass --i-am-away --filter '')"
