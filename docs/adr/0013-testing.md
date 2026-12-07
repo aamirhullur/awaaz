@@ -1254,11 +1254,11 @@ Where: `Tests/AwaazParakeetTests/FakeServer.swift` (FakeServer)
 
 A web server inside the test process: a URLProtocol that answers every request of a session configured with it, from the replies a test registers for a host of its own, so tests run side by side without network.
 
-### D209. FakeServer sends body in spaced pieces
+### D209. FakeServer sends a body in eight pieces, paced by the client when a test needs it
 
-Where: `Tests/AwaazParakeetTests/FakeServer.swift` (FakeServer.startLoading)
+Where: `Tests/AwaazParakeetTests/FakeServer.swift` (FakeServer.startLoading, FakeServer.Pace), `Tests/AwaazParakeetTests/ModelDownloaderTests.swift` (pacing)
 
-In pieces a little apart, as a network delivers them, so progress has steps to show: pieces sent at once reach the session as one. This is the loading thread the protocol was started on, not the main thread or a test's.
+The body goes out in eight pieces on the loading thread the protocol was started on, not the main thread or a test's. A test that needs the pieces apart (progress between 0 and 1, a part file holding bytes when the connection drops) gives the reply a `Pace`: after each piece the loading thread waits until the test has seen the downloader report progress from it, so the next piece or the failure comes only after the one before was written. The pieces used to be 5 ms apart on the wall clock instead, and under Thread Sanitizer, and once without it on a loaded runner (#18), URLSession handed several to the client as one or dropped the last ones before the failure, so no fraction between 0 and 1 showed and the resume asked from byte 0 (2026-12-07). Every piece is at least an eighth of the body, so each one moves the reported percentage and its wait always ends.
 
 ### D210. Fixture packed like package-model.sh
 
