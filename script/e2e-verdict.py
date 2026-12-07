@@ -116,12 +116,18 @@ def without_place(test):
 
 def read_expected(path):
     expected, problems = {}, []
-    for number, line in enumerate(path.read_text().splitlines(), 1):
-        if not line.strip():
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        return expected, [f"{path} is not UTF-8 (byte {error.start})"]
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip(" "):
             continue
         test, tab, group = line.partition("\t")
         if not tab:
             problems.append(f"line {number} of {path}: no tab between the test and its reason")
+        elif "\t" in group:
+            problems.append(f"line {number} of {path}: more than one tab, so more than two columns")
         elif not test.strip() or not group.strip():
             problems.append(f"line {number} of {path}: the test or its reason is empty")
         elif test != test.strip() or group != group.strip():
