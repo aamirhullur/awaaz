@@ -1282,7 +1282,7 @@ every query with the focus reader's 0.2 s messaging timeout. Each call looks the
 
 Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader)
 
-Every query carries a 0.2 s messaging timeout so a stalled app cannot block the take. The first time a process is seen its AXManualAccessibility attribute is set, which switches on the tree in Electron and Chromium apps; other apps ignore the attribute.
+Every query carries a 0.2 s messaging timeout so a stalled app cannot block the take. `AXTimeoutTests` fails on an application or system-wide element in AwaazInsert or AwaazContext whose first use is not setting it. The first time a process is seen its AXManualAccessibility attribute is set, which switches on the tree in Electron and Chromium apps; other apps ignore the attribute.
 
 ### D214. Caret surroundings read just before paste
 

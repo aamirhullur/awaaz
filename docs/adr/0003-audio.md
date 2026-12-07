@@ -1102,7 +1102,7 @@ while the headset switched to its call profile.
 
 Where: `Sources/AwaazAudio/TrackCapturing.swift` (TrackCapturing)
 
-A call is recorded as two tracks, the call app's audio and the person's microphone, each a stream of `CaptureStream.format` buffers stamped on the host clock (D48), so the two line up without a shared device and either can be faked in tests. Meeting audio lives only in these streams and the pieces cut from them: nothing writes it to disk.
+A call is recorded as two tracks, the call app's audio and the person's microphone, each a stream of `CaptureStream.format` buffers stamped on the host clock (D48), so the two line up without a shared device and either can be faked in tests. Meeting audio lives only in these streams and the pieces cut from them: nothing writes it to disk. `CallAudioTests` fails on a way to write audio in AwaazAudio, AwaazMeetings or the app's Meetings folder other than the dictation take's recorder, and on any other code that reaches that recorder.
 
 ### D184. A new source is spliced in on the host clock
 
@@ -1126,7 +1126,7 @@ A `CATapDescription` mono mixdown of the app's process objects, private to Awaaz
 
 Where: `Sources/AwaazAudio/ProcessTap.swift` (ProcessTap.init(processes:))
 
-`muteBehavior` stays `.unmuted`. A `.muted` or `.mutedWhenTapped` tap registers as a muter of every process it covers, so the person would stop hearing the call for the whole recording (the tap spike, 2026-12-02, read the HAL's muter list in coreaudiod's log).
+`muteBehavior` stays `.unmuted`. A `.muted` or `.mutedWhenTapped` tap registers as a muter of every process it covers, so the person would stop hearing the call for the whole recording (the tap spike, 2026-12-02, read the HAL's muter list in coreaudiod's log). `CallAudioTests` fails on a muting tap anywhere but the dictation muter, `OtherAudioMuter`, whose purpose it is.
 
 ### D188. Every process of the call app is tapped, beside the muter
 
