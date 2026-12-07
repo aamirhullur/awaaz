@@ -2070,4 +2070,4 @@ Six tests skip on the runner as they can on any Mac, because the app is driven i
 
 Where: `.github/workflows/e2e.yml` (Pack artifacts step)
 
-The test folders are named after Swift Testing ids such as `everyScreenInBothAppearances(appearance:)-light`, and upload-artifact refuses any path with a colon, so the artifacts folder is uploaded as one tar.gz.
+The test folders are named after Swift Testing ids such as `everyScreenInBothAppearances(appearance:)-light`, and upload-artifact refuses any path with a colon, so the run folders are uploaded as one tar.gz. Only the run folders, named for their date: SwiftPM keeps its package checkouts in the same artifacts folder (D2), which nearly quadrupled the upload.

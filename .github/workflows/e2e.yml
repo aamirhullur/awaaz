@@ -76,7 +76,9 @@ jobs:
       # ADR 0013 D345
       - name: Pack artifacts
         if: ${{ !cancelled() }}
-        run: tar -czf "$RUNNER_TEMP/e2e-artifacts.tgz" -C .build-e2e artifacts
+        run: |
+          cd .build-e2e/artifacts
+          tar -czf "$RUNNER_TEMP/e2e-artifacts.tgz" 2*
       - name: Artifacts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
