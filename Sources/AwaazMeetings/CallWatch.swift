@@ -44,6 +44,10 @@ public struct CallWatch: Sendable {
             return bundleID
         }
 
+        // ADR 0017 D34
+        /// The call's identity: its app and its service, so a browser tab that moves from one service to another is a new call.
+        public var id: String { "\(bundleID)#\(service?.rawValue ?? "")" }
+
         /// Whether it is a call Awaaz asks about on its own: a call app on the table or a call service in a browser tab; any other app on the microphone is only offered in the Record menu.
         public var isKnown: Bool { service != nil }
     }
@@ -54,13 +58,13 @@ public struct CallWatch: Sendable {
         case ask(Call)
         /// Record it without asking.
         case start(Call)
-        /// Take back the ask showing: a meeting started.
+        /// Take back the ask showing: a meeting started, its service changed or its rule became Never.
         case withdraw(Call)
         /// The call left the microphone: start the end grace, then tell `graceEnded(_:)`.
-        case wait(Call)
+        case grace(Call)
         /// The call took the microphone back inside its grace: cancel the grace.
         case resume(Call)
-        /// The call is over: its grace ran out off the microphone; an ask about it goes.
+        /// The call is over: its grace ran out off the microphone or its app quit; an ask about it goes, and so does its grace.
         case ended(Call)
     }
 
@@ -72,7 +76,7 @@ public struct CallWatch: Sendable {
     private let recorders: Set<String>
     private var known: [String: Call] = [:]
     private var ending: Set<String> = []
-    private var recording: String?
+    private var meetingRuns = false
 
     /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case.
     public init(ownBundleID: String, recorders: Set<String> = []) {
@@ -86,26 +90,33 @@ public struct CallWatch: Sendable {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         let onMicrophone = Dictionary(
-            calls.filter(\.isKnown).map { ($0.bundleID, $0) },
-            uniquingKeysWith: { first, _ in first })
+            calls.filter(\.isKnown).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var decisions: [Decision] = []
         // ADR 0017 D34
+        if let asking {
+            let moved =
+                onMicrophone[asking.id] == nil && calls.contains { $0.bundleID == asking.bundleID }
+            if moved || rules[asking.ruleKey] == .never {
+                self.asking = nil
+                decisions.append(.withdraw(asking))
+            }
+        }
         for (id, call) in known.sorted(by: { $0.key < $1.key }) {
             if onMicrophone[id] == nil, ending.insert(id).inserted {
-                decisions.append(.wait(call))
+                decisions.append(.grace(call))
             } else if onMicrophone[id] != nil, ending.remove(id) != nil {
                 decisions.append(.resume(call))
             }
         }
-        for call in calls where call.isKnown && known[call.bundleID] == nil {
-            known[call.bundleID] = call
-            guard recording == nil, asking == nil else { continue }
+        for call in calls where call.isKnown && known[call.id] == nil {
+            known[call.id] = call
+            guard !meetingRuns, asking == nil else { continue }
             switch rules[call.ruleKey] ?? .ask {
             case .ask:
                 asking = call
                 decisions.append(.ask(call))
             case .always:
-                recording = call.bundleID
+                meetingRuns = true
                 decisions.append(.start(call))
             case .never:
                 break
@@ -115,18 +126,31 @@ public struct CallWatch: Sendable {
     }
 
     /// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
-    public mutating func graceEnded(_ bundleID: String) -> [Decision] {
-        guard ending.remove(bundleID) != nil, let call = known.removeValue(forKey: bundleID) else {
+    public mutating func graceEnded(_ call: Call) -> [Decision] {
+        guard ending.remove(call.id) != nil, known.removeValue(forKey: call.id) != nil else {
             return []
         }
-        if asking?.bundleID == bundleID { asking = nil }
+        if asking?.id == call.id { asking = nil }
         return [.ended(call)]
     }
 
-    /// Takes which app a meeting is recording, nil once none is, and returns the ask it takes back.
-    public mutating func recording(_ bundleID: String?) -> [Decision] {
-        recording = bundleID
-        guard bundleID != nil, let asking else { return [] }
+    // ADR 0017 D34
+    /// Takes an app quitting: its calls are over at once, with no grace, so a relaunch is a new call.
+    public mutating func quit(_ bundleID: String) -> [Decision] {
+        let over = known.values.filter { $0.bundleID == bundleID }.sorted { $0.id < $1.id }
+        for call in over {
+            known[call.id] = nil
+            ending.remove(call.id)
+            if asking?.id == call.id { asking = nil }
+        }
+        calls.removeAll { $0.bundleID == bundleID }
+        return over.map(Decision.ended)
+    }
+
+    /// Takes whether a meeting is starting or recording, and returns the ask it takes back.
+    public mutating func meeting(isRunning: Bool) -> [Decision] {
+        meetingRuns = isRunning
+        guard isRunning, let asking else { return [] }
         self.asking = nil
         return [.withdraw(asking)]
     }

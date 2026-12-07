@@ -87,7 +87,7 @@ import Testing
         let rules: [String: CallRule] = [zoom.bundleID: .always, slack.bundleID: .always]
         #expect(watch.micUsers([zoom], rules: rules) == [.start(call(zoom, .zoom))])
         #expect(watch.micUsers([zoom, slack], rules: rules) == [])
-        #expect(watch.recording(zoom.bundleID) == [])
+        #expect(watch.meeting(isRunning: true) == [])
         #expect(watch.micUsers([zoom, slack, chromeOnMeet], rules: [:]) == [])
     }
 
@@ -100,12 +100,12 @@ import Testing
         var watch = CallWatch(ownBundleID: own)
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
-        #expect(watch.micUsers([], rules: [:]) == [.wait(zoomCall)])
+        #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
         #expect(watch.micUsers([], rules: [:]) == [])
         #expect(watch.asking == zoomCall)
-        #expect(watch.graceEnded(zoom.bundleID) == [.ended(zoomCall)])
+        #expect(watch.graceEnded(zoomCall) == [.ended(zoomCall)])
         #expect(watch.asking == nil)
-        #expect(watch.graceEnded(zoom.bundleID) == [])
+        #expect(watch.graceEnded(zoomCall) == [])
         #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
     }
 
@@ -114,16 +114,23 @@ import Testing
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
         watch.answered(zoomCall)
-        #expect(watch.micUsers([], rules: [:]) == [.wait(zoomCall)])
+        #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
         #expect(watch.micUsers([zoom], rules: [:]) == [.resume(zoomCall)])
-        #expect(watch.graceEnded(zoom.bundleID) == [])
+        #expect(watch.graceEnded(zoomCall) == [])
         #expect(watch.micUsers([zoom], rules: [:]) == [])
     }
 
     @Test func anAskIsTakenBackWhenARecordingStarts() {
         var watch = CallWatch(ownBundleID: own)
         _ = watch.micUsers([zoom], rules: [:])
-        #expect(watch.recording(zoom.bundleID) == [.withdraw(call(zoom, .zoom))])
+        #expect(watch.meeting(isRunning: true) == [.withdraw(call(zoom, .zoom))])
+    }
+
+    @Test func aMeetingStillStartingHoldsAsksBack() {
+        var watch = CallWatch(ownBundleID: own)
+        _ = watch.meeting(isRunning: true)
+        #expect(watch.micUsers([zoom], rules: [zoom.bundleID: .always]) == [])
+        #expect(watch.asking == nil)
     }
 
     @Test func aCallStillOnTheMicrophoneAfterItsMeetingStopsIsNotAskedAgain() {
@@ -131,11 +138,44 @@ import Testing
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
         watch.answered(zoomCall)
-        _ = watch.recording(zoom.bundleID)
-        _ = watch.recording(nil)
+        _ = watch.meeting(isRunning: true)
+        _ = watch.meeting(isRunning: false)
         #expect(watch.micUsers([zoom], rules: [:]) == [])
-        #expect(watch.micUsers([], rules: [:]) == [.wait(zoomCall)])
-        #expect(watch.graceEnded(zoom.bundleID) == [.ended(zoomCall)])
+        #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
+        #expect(watch.graceEnded(zoomCall) == [.ended(zoomCall)])
+        #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
+    }
+
+    @Test func aTabMovingToAnotherServiceIsANewCallUnderItsRule() {
+        var watch = CallWatch(ownBundleID: own)
+        let chromeOnZoom = User(
+            bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true, tab: .zoom)
+        let meet = call(chromeOnMeet, .meet)
+        let zoomTab = call(chromeOnZoom, .zoom)
+        #expect(watch.micUsers([chromeOnMeet], rules: [:]) == [.ask(meet)])
+        #expect(
+            watch.micUsers([chromeOnZoom], rules: ["zoom": .always])
+                == [.withdraw(meet), .grace(meet), .start(zoomTab)])
+        #expect(watch.asking == nil)
+    }
+
+    @Test func anAskIsTakenBackWhenItsRuleBecomesNever() {
+        var watch = CallWatch(ownBundleID: own)
+        _ = watch.micUsers([zoom], rules: [:])
+        #expect(
+            watch.micUsers([zoom], rules: [zoom.bundleID: .never]) == [.withdraw(call(zoom, .zoom))]
+        )
+        #expect(watch.micUsers([zoom], rules: [:]) == [])
+    }
+
+    @Test func anAppThatQuitsEndsItsCallAtOnceAndARelaunchIsANewCall() {
+        var watch = CallWatch(ownBundleID: own)
+        let zoomCall = call(zoom, .zoom)
+        _ = watch.micUsers([zoom], rules: [:])
+        watch.answered(zoomCall)
+        #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
+        #expect(watch.quit(zoom.bundleID) == [.ended(zoomCall)])
+        #expect(watch.graceEnded(zoomCall) == [])
         #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
     }
 
