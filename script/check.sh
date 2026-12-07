@@ -40,6 +40,6 @@ fi
 
 LOCK=/private/tmp/awaaz-heavy.lock
 cd "$ROOT_DIR"
-# ADR 0014 D113
+# ADR 0014 D114
 exec nice -n 10 python3 -I "$ROOT_DIR/script/bounded.py" --lock "$LOCK" heavy \
   swift build --scratch-path "$SCRATCH" "${FLAGS[@]+"${FLAGS[@]}"}"
