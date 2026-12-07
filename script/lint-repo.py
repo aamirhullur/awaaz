@@ -125,6 +125,7 @@ def check_adr(repo):
     problems = []
     decisions = {}
     records = {}
+    headings = {}
     for path in repo.paths:
         match = re.fullmatch(r"docs/adr/(\d{4})-.+\.md", path)
         if not match:
@@ -141,7 +142,9 @@ def check_adr(repo):
             if decision in seen:
                 problems.append(problem(path, number, "adr", f"D{decision} is also at line {seen[decision]}"))
             seen[decision] = number
+            headings[(match.group(1), decision)] = (path, number)
         decisions[match.group(1)] = decisions.get(match.group(1), set()) | set(seen)
+    named = set()
     for path in repo.paths:
         if not path.startswith(ADR_SCANNED) or not repo.is_text(path):
             continue
@@ -149,15 +152,20 @@ def check_adr(repo):
         quoted = None
         for pointer in re.finditer(r"\bADR (\d{4}) D(\d+)\b", text):
             record, decision = pointer.group(1), int(pointer.group(2))
-            if decision in decisions.get(record, set()):
-                continue
             if path.startswith("Tests/") and path.endswith(".swift"):
                 quoted = swift_strings(text) if quoted is None else quoted
                 if any(start <= pointer.start() < end for start, end in quoted):
                     continue
+            named.add((record, decision))
+            if decision in decisions.get(record, set()):
+                continue
             problems.append(problem(
                 path, line_of(text, pointer.start()), "adr",
                 f"ADR {record} D{decision} names no ### D{decision}. in docs/adr/{record}-*.md"))
+    for (record, decision), (path, number) in sorted(headings.items()):
+        if (record, decision) not in named:
+            problems.append(problem(
+                path, number, "adr", f"D{decision} has no ADR {record} D{decision} pointer beside the code it governs"))
     return problems
 
 
@@ -650,6 +658,7 @@ def sample_repo(files, binaries=()):
         ".claude/skills/verify-awaaz/SKILL.md": "# Skill\n\nThe suites are `Page`.\n",
         "script/run.sh": "#!/bin/bash\necho \"usage: run.sh [--fast]\"\n",
         "Sources/AwaazCore/Settings.swift": "let name = env[\"AWAAZ_FLAVOR\"]\n",
+        "Sources/AwaazCore/Rules.swift": "// ADR" + " 0001 D1\nlet one = 1\n// ADR" + " 0001 D2\nlet two = 2\n",
     }
     base.update(files)
     texts = dict(base)
@@ -665,6 +674,8 @@ def self_test():
     cases = [
         ("adr", {"Sources/A.swift": pointer + "2\n"}, {"Sources/A.swift": pointer + "3\n"}),
         ("adr", {}, {"docs/adr/0001-area.md": "### D1. One\n\n### D1. Again\n"}),
+        ("adr", {"Extensions/chrome/a.js": pointer + "3\n", "docs/adr/0001-area.md": "### D1. One\n\n### D2. Two\n\n### D3. Three\n"}, {"docs/adr/0001-area.md": "### D1. One\n\n### D2. Two\n\n### D3. Three\n"}),
+        ("adr", {"docs/adr/0002-next.md": "### D1. One\n", ".github/workflows/a.yml": "# ADR" + " 0002 D1\n"}, {"docs/adr/0002-next.md": "### D1. One\n", "Tests/AwaazTests/A.swift": "let quoted = \"" + pointer[3:].replace("0001", "0002") + "1\"\n"}),
         ("ascii", {"docs/a.md": "plain - text\n"}, {"docs/a.md": "an em dash \u2014 here\n"}),
         ("ascii", {"THIRD_PARTY_LICENSES.md": "\u00a9 upstream\n"}, {"script/x": "#!/bin/sh\necho \u2192\n"}),
         ("paragraph", {"docs/a.md": "One line.\n\n- item\n  more\n\n```\ncode\ncode\n```\n"}, {"docs/a.md": "One line\nwrapped.\n"}),
