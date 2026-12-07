@@ -5,23 +5,19 @@ import Foundation
 enum FrontStandIn {
     static func inFront<T>(_ body: () async throws -> T) async throws -> T {
         let before = NSWorkspace.shared.frontmostApplication
-        let app = NSApplication.shared
-        let policy = app.activationPolicy()
-        app.setActivationPolicy(.regular)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled],
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.title = "E2E stand-in"
-        window.setFrameOrigin(NSPoint(x: 80, y: 80))
-        window.makeKeyAndOrderFront(nil)
-        app.activate()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.createsNewApplicationInstance = true
+        configuration.arguments = ["-ApplePersistenceIgnoreState", "YES"]
+        let front = try await NSWorkspace.shared.openApplication(
+            at: E2EEnvironment.frontApp, configuration: configuration)
         defer {
-            window.close()
-            app.setActivationPolicy(policy)
+            front.forceTerminate()
             before?.activate()
         }
-        try await Wait.until("the stand-in window in front") { SystemFocus.frontPID == getpid() }
+        try await Wait.until("the stand-in window in front") {
+            SystemFocus.frontPID == front.processIdentifier
+        }
         return try await body()
     }
 }

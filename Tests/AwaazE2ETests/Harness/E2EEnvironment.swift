@@ -21,6 +21,12 @@ nonisolated enum E2EEnvironment {
         return packageRoot.appending(path: ".build-e2e/dist/Awaaz E2E.app")
     }
 
+    // ADR 0013 D352
+    static var frontApp: URL {
+        if let path = environment["AWAAZ_E2E_FRONT_APP"] { return URL(filePath: path) }
+        return packageRoot.appending(path: ".build-e2e/dist/Awaaz E2E Front.app")
+    }
+
     static let artifacts: URL = {
         if let path = ProcessInfo.processInfo.environment["AWAAZ_E2E_ARTIFACTS"] {
             return URL(filePath: path, directoryHint: .isDirectory)

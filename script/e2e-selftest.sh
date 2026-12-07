@@ -18,7 +18,7 @@ REPO="$WORK/repo"
 SCRIPTS=".claude/skills/verify-awaaz/scripts"
 mkdir -p "$REPO/script" "$REPO/$SCRIPTS" "$WORK/bin"
 cp "$TREE/script/e2e.sh" "$REPO/script/"
-for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh; do
+for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh script/e2e-front-app.swift; do
   if [ -f "$TREE/$optional" ]; then cp "$TREE/$optional" "$REPO/$optional"; fi
 done
 cp "$TREE/$SCRIPTS/drive.sh" "$TREE/$SCRIPTS/cleanup.sh" "$REPO/$SCRIPTS/"

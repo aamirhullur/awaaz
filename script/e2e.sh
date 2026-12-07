@@ -8,6 +8,7 @@ source "$ROOT_DIR/script/e2e-paths.sh"
 SCRATCH="$(e2e_scratch "$ROOT_DIR")" || exit 2
 DIST="$SCRATCH/dist"
 APP="$DIST/Awaaz E2E.app"
+FRONT="$DIST/Awaaz E2E Front.app"
 BUNDLE_ID="com.razah.awaaz.e2e.dev"
 AWAY=0
 REBUILD=0
@@ -88,6 +89,29 @@ else
   echo "==> built $APP"
 fi
 
+# ADR 0013 D352
+FRONT_SOURCE="$ROOT_DIR/script/e2e-front-app.swift"
+if [ ! -x "$FRONT/Contents/MacOS/front" ] || [ "$FRONT_SOURCE" -nt "$FRONT/Contents/MacOS/front" ]; then
+  mkdir -p "$FRONT/Contents/MacOS"
+  xcrun swiftc -O -o "$FRONT/Contents/MacOS/front" "$FRONT_SOURCE" >> "$ARTIFACTS/build.log" 2>&1 ||
+    { tail -20 "$ARTIFACTS/build.log"; exit 1; }
+  cat > "$FRONT/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>front</string>
+  <key>CFBundleIdentifier</key><string>com.razah.awaaz.e2e.front</string>
+  <key>CFBundleName</key><string>Awaaz E2E Front</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+</dict>
+</plist>
+PLIST
+  codesign --force --sign - "$FRONT" >> "$ARTIFACTS/build.log" 2>&1 ||
+    { tail -20 "$ARTIFACTS/build.log"; exit 1; }
+  echo "==> built $FRONT"
+fi
+
 # ADR 0013 D303
 snapshot() {
   local support="$HOME/Library/Application Support"
@@ -111,6 +135,7 @@ snapshot > "$ARTIFACTS/isolation-before.txt"
 echo "==> swift test (E2E), artifacts in $ARTIFACTS"
 STATUS=0
 AWAAZ_E2E=1 AWAAZ_E2E_RECORD="$RECORD" AWAAZ_E2E_ARTIFACTS="$ARTIFACTS" AWAAZ_E2E_APP="$APP" \
+  AWAAZ_E2E_FRONT_APP="$FRONT" \
   swift test --scratch-path "$SCRATCH" --no-parallel \
   --event-stream-output-path "$ARTIFACTS/events.jsonl" --event-stream-version 0 \
   --filter "AwaazE2ETests${FILTER:+.*$FILTER}" 2>&1 | tee "$ARTIFACTS/test.log" || STATUS=$?
@@ -130,9 +155,10 @@ else
 fi
 
 # ADR 0013 D305
-STRAYS="$(e2e_pids "$APP")"
-[ -z "$STRAYS" ] || kill $STRAYS >/dev/null 2>&1 || true
+STRAYS="$(e2e_pids "$APP") $(e2e_pids "$FRONT")"
+[ -z "${STRAYS// /}" ] || kill $STRAYS >/dev/null 2>&1 || true
 defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
+defaults delete com.razah.awaaz.e2e.front >/dev/null 2>&1 || true
 rm -rf "$HOME/Library/Saved Application State/$BUNDLE_ID.savedState"
 if [ "$KEEP" = "0" ]; then
   rm -rf "$ARTIFACTS/roots"
