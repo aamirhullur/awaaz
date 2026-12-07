@@ -331,6 +331,69 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
+        @Test func latestFromTheTopOfALongMixedCallRestsAtTheBottomAndFollows() throws {
+            let model = LinesModel(Self.mixedExcerpt)
+            try Offscreen.host(
+                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                scroll.wheel(by: 1_000_000)
+                try #require(PanelScroll.pump(host) { scroll.offset < 1 }, "at the first line")
+                _ = PanelScroll.still(host)
+                let frames = PanelScroll.frames(host) { model.presses += 1 }
+                try Offscreen.writeStrip(frames, named: "meeting-latest-from-top-light")
+                #expect(
+                    PanelScroll.pump(host) { scroll.isAtBottom }, "Latest reaches the newest line")
+                _ = PanelScroll.still(host)
+                #expect(
+                    scroll.isAtBottom,
+                    "it rests within 1 pt of the bottom, \(scroll.document - scroll.view.contentView.bounds.maxY) pt off"
+                )
+                let grown = scroll.document
+                model.excerpt.add([Self.line(.call, at: 9100, "Then we ship it on Friday.")])
+                #expect(
+                    PanelScroll.pump(host) { scroll.document != grown && scroll.isAtBottom },
+                    "the next line is followed")
+
+                _ = PanelScroll.still(host)
+                scroll.wheel(by: 400)
+                try #require(PanelScroll.pump(host) { !scroll.isAtBottom }, "scrolled up again")
+                _ = PanelScroll.still(host)
+                model.presses += 1
+                #expect(
+                    PanelScroll.pump(host) { scroll.isAtBottom },
+                    "a second Latest with no new line since the last follow still scrolls")
+            }
+        }
+
+        // ADR 0011 D384
+        @Test func aScrollThatRestsThreePointsShortGoesTheRestOfTheWay() throws {
+            let model = LinesModel(Self.manyExcerpt(40))
+            try Offscreen.host(
+                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                try #require(scroll.isAtBottom)
+                let bottom = scroll.offset
+                scroll.wheel(by: 0, phase: .began)
+                PanelScroll.turn(host)
+                scroll.wheel(by: 3, phase: .changed)
+                PanelScroll.turn(host)
+                #expect(abs(bottom - scroll.offset - 3) < 0.5, "the scroll stopped 3 pt short")
+                let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
+                    scroll.wheel(by: 0, phase: .ended)
+                }
+                try Offscreen.writeStrip(frames, named: "meeting-last-points-light")
+                _ = PanelScroll.still(host)
+                #expect(
+                    abs(scroll.offset - bottom) < 0.5,
+                    "once at rest, the list goes the rest of the way")
+            }
+        }
+
+        // ADR 0011 D384
         @Test func theLinesKeepTheirWrapWhateverScrollerTheMacShows() throws {
             for appearance in Offscreen.Appearance.allCases {
                 let model = LinesModel(Self.longExcerpt)
@@ -563,6 +626,23 @@ private struct PanelScroll {
         Offscreen.draw(host).cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
+    static func frames(
+        _ host: NSView, for span: Duration = .milliseconds(700), change: () -> Void
+    ) -> [Offscreen.Frame] {
+        var frames = image(of: host).map { [Offscreen.Frame(elapsed: .zero, image: $0)] } ?? []
+        let clock = ContinuousClock()
+        let start = clock.now
+        change()
+        while clock.now - start < span {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            host.layoutSubtreeIfNeeded()
+            if let next = image(of: host) {
+                frames.append(Offscreen.Frame(elapsed: clock.now - start, image: next))
+            }
+        }
+        return frames
+    }
+
     private static func find(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView { return scroll }
         return view.subviews.lazy.compactMap(find(in:)).first
@@ -572,6 +652,7 @@ private struct PanelScroll {
 @Observable
 private final class LinesModel {
     var excerpt: MeetingExcerpt
+    var presses = 0
 
     init(_ excerpt: MeetingExcerpt) {
         self.excerpt = excerpt
@@ -587,6 +668,7 @@ private struct PanelMotion: View {
         )
         .meetingSurface(radius: Brand.Meeting.radius)
         .padding(12)
+        .environment(\.latestPresses, model.presses)
     }
 }
 

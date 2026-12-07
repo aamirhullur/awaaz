@@ -25,6 +25,10 @@ nonisolated struct LinesFollow: Equatable {
         func grew(from old: Place) -> Bool {
             (content != old.content || visible != old.visible) && offset >= old.offset
         }
+
+        func rose(from old: Place) -> Bool {
+            offset < old.offset && bottom - offset > old.bottom - old.offset
+        }
     }
 
     enum Mover {
@@ -41,25 +45,40 @@ nonisolated struct LinesFollow: Equatable {
         }
     }
 
+    private enum Asked {
+        case nothing
+        case catchUp
+        case jump
+    }
+
     private(set) var isFollowing = true
-    private var isCatchingUp = false
+    private var asked = Asked.nothing
 
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Bool {
+        if new.rose(from: old), !new.isAtBottom {
+            isFollowing = false
+            asked = .nothing
+            return false
+        }
         switch mover {
         case .person:
-            isCatchingUp = false
+            asked = .nothing
             isFollowing = new.isAtBottom || isFollowing && new.offset >= old.offset
             return false
         case .list:
             return false
         case .nobody:
-            if new.grew(from: old), old.isAtBottom || isCatchingUp {
+            if asked == .jump {
+                if new.isAtBottom { asked = .nothing }
+                return false
+            }
+            if new.grew(from: old), old.isAtBottom || asked == .catchUp {
                 return catchUp(at: new)
             }
             if new.isAtBottom {
-                isCatchingUp = false
+                asked = .nothing
                 isFollowing = true
-            } else if !isCatchingUp {
+            } else if asked == .nothing {
                 isFollowing = false
             }
             return false
@@ -67,18 +86,18 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     mutating func settled(at place: Place) -> Bool {
-        if place.isAtBottom { isCatchingUp = false }
+        asked = .nothing
         return catchUp(at: place)
     }
 
     mutating func jump() {
         isFollowing = true
-        isCatchingUp = true
+        asked = .jump
     }
 
     private mutating func catchUp(at place: Place) -> Bool {
         guard isFollowing, !place.isFlush else { return false }
-        isCatchingUp = true
+        asked = .catchUp
         return true
     }
 }
@@ -86,7 +105,8 @@ nonisolated struct LinesFollow: Equatable {
 nonisolated extension LinesFollow.Place {
     init(_ geometry: ScrollGeometry) {
         self.init(
-            offset: geometry.contentOffset.y, content: geometry.contentSize.height,
+            offset: geometry.contentOffset.y,
+            content: geometry.contentSize.height + geometry.contentInsets.bottom,
             visible: geometry.containerSize.height)
     }
 }

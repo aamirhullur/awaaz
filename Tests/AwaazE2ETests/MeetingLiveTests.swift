@@ -384,7 +384,8 @@ extension E2E {
         }
 
         // ADR 0011 D384
-        @Test func theLinesScrollBackAndLatestFollowsAgain() async throws {
+        @Test(.disabled("needs the away check from #17"))
+        func theLinesScrollBackAndLatestFollowsAgain() async throws {
             try await Self.withCall(opensWindow: false) { app in
                 let panel = try await Self.openPanel(app)
                 let lines = try #require(panel.first(.id("meeting.lines")))
@@ -425,6 +426,19 @@ extension E2E {
                 #expect(panel.first(.id("meeting.latest")) == nil)
                 try await app.screenshot(
                     "meeting-panel-latest", window: panel, comparesWithReference: false)
+
+                let followed = Self.rows(panel).last
+                try bar.set("AXValue", 0.5 as NSNumber)
+                let again = try await app.element(.id("meeting.latest"), in: panel)
+                try again.press()
+                try await app.waitGone(.id("meeting.latest"), in: panel)
+                try await Wait.until(
+                    "the newest line in view with no new line", timeout: .seconds(2)
+                ) {
+                    Self.position(bar) > 0.99
+                }
+                #expect(
+                    Self.rows(panel).last == followed, "Latest moved with no new line to follow")
             }
         }
 

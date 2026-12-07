@@ -151,7 +151,69 @@ import Testing
         #expect(rested, "the list scrolls the last points to the newest line")
     }
 
+    @Test func aScrollThatNeverCameThenAWheelNotchUpStopsFollowing() {
+        var follow = LinesFollow()
+        let asked = follow.moved(
+            from: Self.bottom, to: Self.place(867, content: 1040), by: .nobody)
+        #expect(asked, "the list asks to scroll to the new line")
+        let notch = follow.moved(
+            from: Self.place(867, content: 1040), to: Self.place(827, content: 1040), by: .nobody)
+        #expect(!notch && !follow.isFollowing, "the scroll never came, and the notch up wins")
+    }
+
+    @Test func aWheelNotchUpDuringTheListsOwnScrollStopsFollowing() {
+        var follow = LinesFollow()
+        _ = follow.moved(from: Self.bottom, to: Self.place(100), by: .person)
+        follow.jump()
+        _ = follow.moved(from: Self.place(100), to: Self.place(500), by: .list)
+        let notch = follow.moved(from: Self.place(500), to: Self.place(460), by: .list)
+        #expect(!notch && !follow.isFollowing, "the reader wins over the list's own scroll")
+        let rested = follow.settled(at: Self.place(460))
+        #expect(!rested, "nothing pulls the reader back down")
+    }
+
+    @Test func aJumpAsksForNothingUntilItLands() {
+        var follow = LinesFollow()
+        let top = Self.place(0, content: 120_000)
+        _ = follow.moved(from: Self.place(119_867, content: 120_000), to: top, by: .person)
+        follow.jump()
+        let measured = follow.moved(from: top, to: Self.place(0, content: 128_000), by: .nobody)
+        #expect(!measured, "rows built mid-jump leave the jump's own target alone")
+        let short = Self.place(120_000, content: 128_000)
+        let step = follow.moved(from: Self.place(0, content: 128_000), to: short, by: .nobody)
+        #expect(!step && follow.isFollowing, "a step of the jump short of the end asks nothing")
+        let landed = Self.place(127_867, content: 128_000)
+        let end = follow.moved(from: short, to: landed, by: .nobody)
+        #expect(!end && follow.isFollowing)
+        let line = follow.moved(
+            from: landed, to: Self.place(127_867, content: 128_040), by: .nobody)
+        #expect(line, "once landed, the next line is followed")
+    }
+
+    @Test func aJumpThatStopsShortGoesTheRestOfTheWayAtRest() {
+        var follow = LinesFollow()
+        _ = follow.moved(from: Self.bottom, to: Self.place(0), by: .person)
+        follow.jump()
+        _ = follow.moved(from: Self.place(0), to: Self.place(690), by: .nobody)
+        let rested = follow.settled(at: Self.place(690))
+        #expect(rested, "at rest, the list scrolls the last 177 pt")
+    }
+
+    @Test func rowsMeasuredShorterAboveDuringTheListsScrollKeepFollowing() {
+        for mover in [LinesFollow.Mover.list, .nobody] {
+            var follow = LinesFollow()
+            follow.jump()
+            let shifted = follow.moved(
+                from: Self.place(500), to: Self.place(480, content: 980), by: mover)
+            #expect(
+                !shifted && follow.isFollowing, "the offset moved with the rows, not the reader")
+        }
+    }
+
     @Test func latestShowsOnlyWhereItsScrollWouldMove() {
+        #expect(
+            LinesFollow.slack >= LinesFollow.least,
+            "Latest shows only beyond the slack, so its scroll is at least the least one asked for")
         let near = stride(from: 850, through: 880, by: 0.5)
         let ends = near.map { Self.place($0) } + near.map { Self.place($0, content: 1020) }
         for start in [Self.place(500), Self.bottom] {

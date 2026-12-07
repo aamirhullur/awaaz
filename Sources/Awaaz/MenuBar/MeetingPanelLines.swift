@@ -6,10 +6,10 @@ struct MeetingPanelLines: View {
     let isPaused: Bool
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
-    @State private var bottom: CGFloat = 0
     @State private var position = ScrollPosition()
     @State private var above: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.latestPresses) private var latestPresses
 
     var body: some View {
         let flagged = excerpt.flagged
@@ -22,7 +22,7 @@ struct MeetingPanelLines: View {
                     .transition(arrival)
                 }
                 // ADR 0011 D384
-                Color.clear.frame(height: 0)
+                Color.clear.frame(height: 0).id(Self.end)
             }
             .padding(.top, Brand.Meeting.sectionGap)
             .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
@@ -44,16 +44,13 @@ struct MeetingPanelLines: View {
                 scroll(to: new.bottom, Brand.Meeting.rowMove)
             }
         }
-        // ADR 0011 D384
-        .onScrollGeometryChange(for: CGFloat.self, of: { LinesFollow.Place($0).bottom }) {
-            _, new in
-            bottom = new
-        }
         .onScrollGeometryChange(for: CGFloat.self) {
             min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
         } action: { _, depth in
             above = depth
         }
+        // ADR 0011 D384
+        .onChange(of: latestPresses) { jumpToLatest() }
         .accessibilityIdentifier("meeting.lines")
         .frame(
             height: Brand.Meeting.linesHeight + Brand.Meeting.sectionGap
@@ -122,10 +119,7 @@ struct MeetingPanelLines: View {
     }
 
     private var latest: some View {
-        Button {
-            follow.jump()
-            scroll(to: bottom, Brand.Meeting.jumpMove)
-        } label: {
+        Button(action: jumpToLatest) {
             Image(systemName: Brand.Symbol.meetingLatest)
                 .font(Brand.Meeting.latestGlyph)
                 .foregroundStyle(Brand.Color.textPrimary)
@@ -157,6 +151,15 @@ struct MeetingPanelLines: View {
             removal: .opacity.animation(.easeOut(duration: Brand.Meeting.fadeOutSeconds)))
     }
 
+    private func jumpToLatest() {
+        follow.jump()
+        withAnimation(reduceMotion ? nil : Brand.Meeting.jumpMove) {
+            position.scrollTo(id: Self.end, anchor: .bottom)
+        }
+    }
+
+    private static let end = "meeting.lines.end"
+
     private func scroll(to bottom: CGFloat, _ animation: Animation) {
         withAnimation(reduceMotion ? nil : animation) {
             position.scrollTo(y: bottom)
@@ -174,4 +177,9 @@ struct MeetingPanelLines: View {
                 .animation(reduceMotion ? nil : Brand.Control.press, value: configuration.isPressed)
         }
     }
+}
+
+extension EnvironmentValues {
+    // ADR 0011 D384
+    @Entry var latestPresses = 0
 }
