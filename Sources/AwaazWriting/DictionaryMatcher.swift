@@ -32,6 +32,8 @@ public struct DictionaryMatcher: Sendable {
     private let written: Set<String>
     // ADR 0008 D27
     private let gluedTerms: [Int]
+    // ADR 0008 D129
+    private let heldLetters: Set<String>
 
     /// Creates a matcher for the dictionary `words`. A word without letters or digits is ignored.
     public init(words: [String]) {
@@ -40,6 +42,19 @@ public struct DictionaryMatcher: Sendable {
 
     /// Creates a matcher for the dictionary `words` and the words on screen; a screen word the dictionary has, in any case, is the dictionary's.
     public init(words: [String], screen: ScreenWords) {
+        self.init(words: words, spoken: [], screen: screen)
+    }
+
+    // ADR 0008 D111
+    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`.
+    public init(words: [String], replacements: [Replacement], screen: ScreenWords = ScreenWords()) {
+        var seen = Set<String>()
+        self.init(
+            words: (words + replacements.map(\.written)).filter { seen.insert($0).inserted },
+            spoken: replacements.map(\.spoken), screen: screen)
+    }
+
+    private init(words: [String], spoken: [String], screen: ScreenWords) {
         let dictionary = words.compactMap(Term.init)
         var known: [String: Int] = [:]
         for (index, term) in dictionary.enumerated() where term.wordCount == 1 {
@@ -85,15 +100,21 @@ public struct DictionaryMatcher: Sendable {
         self.byFoldedSound = byFoldedSound
         written = Set(terms.map(\.text))
         gluedTerms = dictionary.indices.filter { dictionary[$0].glued != nil }
+        heldLetters = Self.heldLetters(words + spoken)
     }
 
-    // ADR 0008 D111
-    /// Creates a matcher for a dictionary's `words` and the written side of its `replacements`.
-    public init(words: [String], replacements: [Replacement], screen: ScreenWords = ScreenWords()) {
-        var seen = Set<String>()
-        self.init(
-            words: (words + replacements.map(\.written)).filter { seen.insert($0).inserted },
-            screen: screen)
+    private static func heldLetters(_ entries: [String]) -> Set<String> {
+        var held = Set<String>()
+        for entry in entries {
+            let parts = TextToken.tokenize(entry[...]).filter(\.isWord).map {
+                letters(of: String($0.text))
+            }
+            for part in parts + [parts.joined()] where !part.isEmpty {
+                held.insert(part)
+                if part.count > 1, part.hasSuffix("s") { held.insert(String(part.dropLast())) }
+            }
+        }
+        return held
     }
 
     // ADR 0008 D110
@@ -145,6 +166,7 @@ public struct DictionaryMatcher: Sendable {
                 var found =
                     run.spellsLetters
                         && Self.standsAlone(range, compared, words: words, tokens: tokens)
+                        && !Self.beforeName(last, words: words, tokens: tokens)
                     ? lettersSaid(run, source: heard, range: range, startsSentence: startsSentence)
                     : []
                 if run.count <= Self.longestRun {
@@ -225,7 +247,8 @@ public struct DictionaryMatcher: Sendable {
         let after = words[range.upperBound] + 1
         let separator = after < tokens.count ? tokens[after].text : ""
         let next = tokens.dropFirst(after + 1).first
-        guard !Self.beforeName(separator, next: next) else { return [] }
+        let gap = separator.first == "." ? separator.dropFirst() : separator
+        guard !Self.beforeName(gap, next: next) else { return [] }
         var run = Run()
         for index in range { run.append(compared[index]) }
         let start = tokens[words[range.lowerBound]].text.startIndex
@@ -256,10 +279,15 @@ public struct DictionaryMatcher: Sendable {
     ]
 
     // ADR 0008 D131
-    private static func beforeName(_ separator: Substring, next: TextToken?) -> Bool {
-        let gap = separator.first == "." ? separator.dropFirst() : separator
-        return !gap.isEmpty && gap.allSatisfy { $0 == " " || $0 == "\t" }
+    private static func beforeName(_ gap: Substring, next: TextToken?) -> Bool {
+        !gap.isEmpty && gap.allSatisfy { $0 == " " || $0 == "\t" }
             && next?.text.first?.isUppercase == true
+    }
+
+    private static func beforeName(_ last: Int, words: [Int], tokens: [TextToken]) -> Bool {
+        let after = words[last] + 1
+        guard after < tokens.count else { return false }
+        return beforeName(tokens[after].text, next: tokens.dropFirst(after + 1).first)
     }
 
     // ADR 0008 D130
@@ -289,12 +317,12 @@ public struct DictionaryMatcher: Sendable {
         _ run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool
     ) -> [Match] {
         guard run.spellsLetters, !CommonWords.contains(run.joined),
-            !Self.wellKnownAcronyms.contains(run.joined),
-            !(byForm[run.joined] ?? []).contains(where: { $0 < dictionaryCount })
+            !Self.wellKnownAcronyms.contains(run.joined), !heldLetters.contains(run.joined)
         else { return [] }
         let said = run.joined.compactMap { Self.letterSpellings[$0] }.joined()
         return (byForm[said] ?? []).filter { index in
             index < dictionaryCount && terms[index].wordCount == 1 && !terms[index].isCommon
+                && terms[index].forms[0] == said
         }
         .map { index in
             let written = terms[index].text(
@@ -306,14 +334,14 @@ public struct DictionaryMatcher: Sendable {
     // ADR 0008 D129
     private static let wellKnownAcronyms: Set<String> = [
         "acv", "adr", "adt", "agi", "arpu", "asr", "bau", "bdr", "cac", "cagr", "ccpa", "cdn",
-        "cicd", "ciso", "cli", "clv", "cmo", "cogs", "cpm", "cpo", "crud", "csat", "csv", "cta",
-        "cto", "dag", "dau", "dpa", "eda", "eks", "elt", "eod", "eow", "etl", "evp", "gcp", "gdpr",
-        "gmv", "gpt", "grpc", "gtm", "hipaa", "hra", "iam", "icp", "irr", "json", "jwt", "kpi",
-        "kyc", "ldap", "llm", "loi", "lsp", "ltv", "mcp", "mrr", "msa", "mttr", "nlp", "npm",
-        "npx", "nrr", "ocr", "oidc", "okr", "orm", "ota", "otp", "pii", "plg", "pnpm", "prd",
-        "pto", "pwa", "qbr", "qoq", "rds", "rfc", "rfp", "rfq", "roas", "rpc", "saml", "sdk",
-        "sdr", "sla", "sli", "slo", "smb", "sop", "sre", "ssl", "sso", "svg", "svp", "tba", "tbd",
-        "tcv", "tls", "tts", "uat", "udp", "uuid", "vpc", "wau", "yaml", "yoy",
+        "cicd", "ciso", "cli", "clv", "cmo", "cna", "cogs", "cpm", "cpo", "crud", "csat", "csv",
+        "cta", "cto", "dag", "dau", "dpa", "eda", "eks", "elt", "eod", "eow", "etl", "evp", "gcp",
+        "gdpr", "gmv", "gpt", "grpc", "gtm", "hipaa", "hra", "iam", "icp", "irr", "json", "jwt",
+        "kpi", "kyc", "ldap", "llm", "loi", "lsp", "ltv", "mcp", "mrr", "msa", "mttr", "nlp", "npm",
+        "npx", "nrr", "ocr", "oidc", "okr", "orm", "ota", "otp", "pii", "plg", "pnpm", "prd", "pto",
+        "pwa", "qbr", "qoq", "rds", "rfc", "rfp", "rfq", "roas", "rpc", "saml", "sdk", "sdr", "sla",
+        "sli", "slo", "smb", "sop", "sre", "ssl", "sso", "svg", "svp", "tba", "tbd", "tcv", "tls",
+        "tts", "uat", "udp", "uuid", "vpc", "wau", "yaml", "yoy", "zk",
     ]
 
     // ADR 0008 D126

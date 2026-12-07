@@ -179,6 +179,24 @@ import Testing
         #expect(line.spans.map(\.origin).contains(.matcher(term: "Emdia")))
     }
 
+    @Test(
+        "letters a replacement listens for go to the replacement, not to a name they spell",
+        arguments: [
+            ("the MDA for iron", "the MINIMUM DAILY AMOUNT for iron"),
+            ("the M D A for iron", "the M D A for iron"),
+            ("the M.D.A. for iron", "the M.D.A. for iron"),
+        ])
+    func replacementHoldsItsLetters(text: String, expected: String) {
+        let replacement = Replacement(spoken: "MDA", written: "minimum daily amount")
+        let matcher = DictionaryMatcher(words: ["Emdia"], replacements: [replacement])
+        let shaper = Shaper(replacements: [replacement], snippets: [])
+        #expect(matcher.correct(text) == text)
+        #expect(
+            shaper.shapedWithProvenance(text, mode: .dictate, dictionary: matcher).text
+                == expected)
+        #expect(shaper.shapedLine(text, dictionary: matcher).text == expected)
+    }
+
     @Test("a longer snippet never takes a meeting line from a replacement")
     func meetingLineSkipsLongerSnippets() {
         let shaper = Shaper(
