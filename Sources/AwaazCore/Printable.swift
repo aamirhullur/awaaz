@@ -1,12 +1,15 @@
-/// Text from another program, made safe to show: no control character or direction override survives.
+/// Text from another program, made safe to show: no control, format or line breaking character survives but the joiners.
 public enum Printable {
-    /// The direction marks and overrides that could reorder what is shown.
-    public static let hidden = Set<UInt32>([0x061C, 0x200E, 0x200F]).union(0x202A...0x202E)
-        .union(0x2066...0x2069)
+    /// The joiners that shape emoji and scripts, the only format characters shown as they are.
+    public static let joiners = Set<UInt32>([0x200C, 0x200D])
 
-    /// Whether a scalar is a control character or a direction mark that is never shown as is.
+    /// Whether a scalar is a control, format or line breaking character that is never shown as is.
     public static func hides(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.generalCategory == .control || hidden.contains(scalar.value)
+        switch scalar.properties.generalCategory {
+        case .control, .lineSeparator, .paragraphSeparator: true
+        case .format: !joiners.contains(scalar.value)
+        default: false
+        }
     }
 
     // ADR 0015 D17

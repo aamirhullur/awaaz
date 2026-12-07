@@ -117,7 +117,8 @@ extension SocketTests.AccessKindsTests {
     typealias Lines = SocketTests.OneRequestTests
 
     // ADR 0015 D20
-    @Test func revokingReadsEndsAReadNotYetHandedOverWithOff() async throws {
+    @Test(.timeLimit(.minutes(1))) func revokingReadsEndsAReadNotYetHandedOverWithOff() async throws
+    {
         let (reached, reachedSink) = AsyncStream.makeStream(of: Void.self)
         let (release, releaseSink) = AsyncStream.makeStream(of: Void.self)
         let rig = try Rig(
@@ -139,7 +140,9 @@ extension SocketTests.AccessKindsTests {
     }
 
     // ADR 0015 D20
-    @Test func revokingReadsStopsAnAnswerAlreadyHandedToASlowReader() async throws {
+    @Test(.timeLimit(.minutes(1))) func revokingReadsStopsAnAnswerAlreadyHandedToASlowReader()
+        async throws
+    {
         let lines = Lines.lines(20_000)
         let rig = try Rig(hearing: Lines.hearing(lines))
         let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 8))
@@ -159,7 +162,9 @@ extension SocketTests.AccessKindsTests {
     }
 
     // ADR 0015 D20
-    @Test func revokingHearingEndsARunningTranscribeWithOffAndLeavesReads() async throws {
+    @Test(.timeLimit(.minutes(1))) func revokingHearingEndsARunningTranscribeWithOffAndLeavesReads()
+        async throws
+    {
         let rig = try rig(allowed: [.hearFiles, .readTakes])
         let hearer = try rig.connect()
         hearer.transcribe()
@@ -175,6 +180,41 @@ extension SocketTests.AccessKindsTests {
             if event == .done { break }
         }
         #expect(end == .done)
+    }
+
+    // ADR 0015 D20
+    @Test(.timeLimit(.minutes(1)))
+    func anUpdateTheRecognizerSendsAfterTheRevokeNeverReachesTheCaller() async throws {
+        let rig = try rig(allowed: [.hearFiles])
+        let hearer = try rig.connect()
+        hearer.transcribe(TranscribeRequest(locale: "en-US", shaped: false, live: true))
+        let call = try #require(await rig.nextCall())
+        rig.server.revoke([.hearFiles])
+        #expect(await call.ending.first() == .failed(.cancelled))
+        call.updates(TranscriptUpdate(text: "Hello wor"))
+        #expect(try await hearer.next() == .failed(.off))
+        guard case .status = try await hearer.ask(.status) else {
+            Issue.record("no update of the revoked transcribe may follow its off")
+            return
+        }
+    }
+
+    // ADR 0015 D21
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingRightAfterTheRevokeStillEndsASlowReadWithOff() async throws {
+        let lines = Lines.lines(20_000)
+        let rig = try Rig(hearing: Lines.hearing(lines))
+        let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 8))
+        connection.client.send(Lines.read)
+        guard case .meetingLine = try await connection.next() else {
+            Issue.record("expected the read's first line")
+            return
+        }
+        rig.server.revoke([.readTakes])
+        rig.server.stop()
+        let (received, end) = try await Lines.readAll(connection)
+        #expect(received.count < lines.count - 1)
+        #expect(end == .failed(.off))
     }
 }
 

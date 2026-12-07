@@ -22,6 +22,7 @@ final class FakeHearing: RemoteHearing {
         let content: [UInt8]
         let steps: AsyncStream<Step>.Continuation
         let ending: AsyncStream<Ending>
+        let updates: @Sendable (TranscriptUpdate) -> Void
     }
 
     let calls: AsyncStream<Call>
@@ -75,7 +76,8 @@ final class FakeHearing: RemoteHearing {
         defer { endingSink.finish() }
         sink.yield(
             Call(
-                request: request, audio: audio, content: content, steps: stepSink, ending: ending))
+                request: request, audio: audio, content: content, steps: stepSink, ending: ending,
+                updates: updates))
         for await step in steps {
             switch step {
             case .update(let update):

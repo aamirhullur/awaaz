@@ -127,20 +127,30 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 return ended
             }
             for (socket, running) in ended {
-                running.task?.cancel()
-                guard running.kind == .read else { continue }
-                let ending = Wire.line(.failed(.off))
-                guard !running.handed else {
-                    socket.cancelAnswer(with: ending)
+                guard running.kind == .read else {
+                    running.task?.cancel()
                     continue
                 }
-                socket.write(ending)
-                for line in running.waiting { socket.write(line) }
+                Self.end(running, on: socket)
             }
         }
     }
 
-    /// Stops listening, ends every connection and removes the socket; safe to call again.
+    private static func end(_ running: Running, on socket: LineSocket) {
+        running.task?.cancel()
+        let ending = Wire.line(.failed(.off))
+        switch running.kind {
+        case .transcribe:
+            socket.put(ending, as: .end)
+        case .read where running.handed:
+            socket.cancelAnswer(with: ending)
+        case .read:
+            socket.put(ending)
+            for line in running.waiting { socket.put(line) }
+        }
+    }
+
+    /// Stops listening, ends every running request with failed off, then every connection, and removes the socket; safe to call again.
     public func stop() {
         let (listening, peers) = state.withLock { state in
             defer {
@@ -153,9 +163,14 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         listening.accepter.cancel()
         unlink(path)
         close(listening.lock)
-        for peer in peers {
-            peer.running?.task?.cancel()
-            peer.socket.close()
+        // ADR 0015 D21
+        queue.async {
+            for peer in peers {
+                if let running = peer.running, !(running.kind == .read && running.revoked) {
+                    Self.end(running, on: peer.socket)
+                }
+                peer.socket.finish()
+            }
         }
     }
 
@@ -328,7 +343,8 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             return reply(.failed(.busy), to: id, on: socket)
         }
         let task = Task { [self] in
-            let ending = await self.transcribe(transcribe, audio: audio, from: id, on: socket)
+            let ending = await self.transcribe(
+                transcribe, audio: audio, from: id, token: token, on: socket)
             close(audio)
             queue.async { [self] in
                 let revoked = state.withLock { state in
@@ -337,22 +353,30 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                     state.release(id, token: token)
                     return running?.token == token && running?.revoked == true
                 }
-                socket.write(Wire.line(revoked ? .failed(.off) : ending), as: .end)
+                socket.put(Wire.line(revoked ? .failed(.off) : ending), as: .end)
             }
         }
         state.withLock { $0.keep(task, for: id, token: token) }
     }
 
     private func transcribe(
-        _ request: TranscribeRequest, audio: Int32, from id: Int, on socket: LineSocket
+        _ request: TranscribeRequest, audio: Int32, from id: Int, token: Int, on socket: LineSocket
     ) async -> Event {
         // ADR 0015 D18
         guard await hearing.allows(Ask(.hearFile, caller: caller(of: id))) else {
             return .failed(.off)
         }
         do {
-            let transcript = try await hearing.transcribe(request, audio: audio) { update in
-                if request.live { socket.write(Wire.line(.update(update)), as: .update) }
+            let transcript = try await hearing.transcribe(request, audio: audio) { [self] update in
+                guard request.live else { return }
+                let line = Wire.line(.update(update))
+                // ADR 0015 D20
+                queue.async { [self] in
+                    let current = state.withLock { state in
+                        state.peers[id]?.running.map { $0.token == token && !$0.revoked } ?? false
+                    }
+                    if current { socket.put(line, as: .update) }
+                }
             }
             return .finished(transcript)
         } catch {
