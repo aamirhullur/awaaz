@@ -214,23 +214,37 @@ class Bundles:
             try:
                 status = process.wait(timeout=limit)
             except subprocess.TimeoutExpired:
-                stacks(process.pid, Path(log).with_suffix(".stacks.txt"))
-                process.kill()
-                process.wait()
+                pids = tree_of(process.pid)
+                try:
+                    stacks(pids, Path(log).with_suffix(".stacks.txt"))
+                except (OSError, subprocess.SubprocessError) as error:
+                    say(f"    could not sample the hung process: {error}")
+                finally:
+                    for each in reversed(pids):
+                        try:
+                            os.kill(each, 9)
+                        except ProcessLookupError:
+                            pass
+                    process.wait()
                 return None, time.monotonic() - started
         return status, time.monotonic() - started
 
 
-def stacks(pid, path):
-    """Every thread's stack in the hung test process `pid` and the processes it started, written
-    to `path` beside its log, so a hang names the waits it is stuck in, not only its tests."""
-    # ADR 0014 D109
+def tree_of(pid):
+    """`pid` and every process it started, parents before their children."""
     pids, pending = [], [pid]
     while pending:
         parent = pending.pop()
         pids.append(parent)
         children = subprocess.run(["pgrep", "-P", str(parent)], text=True, capture_output=True)
         pending += [int(child) for child in children.stdout.split()]
+    return pids
+
+
+def stacks(pids, path):
+    """Every thread's stack in the hung test processes `pids`, written to `path` beside its
+    log, so a hang names the waits it is stuck in, not only its tests."""
+    # ADR 0014 D109
     with open(path, "w") as output:
         for each in pids:
             output.write(f"==> sample {each}\n")
