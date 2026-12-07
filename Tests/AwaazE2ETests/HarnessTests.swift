@@ -243,9 +243,11 @@ import Testing
     static let moved = Presence.Stranger(type: CGEventType.mouseMoved.rawValue, pid: 77)
 
     static func at(
-        _ now: TimeInterval, idle: TimeInterval, mayListen: Bool = true, secureInput: Bool = false
+        _ now: TimeInterval, idle: TimeInterval, mayListen: Bool = true, secureInput: Bool = false,
+        tapOn: Bool = true
     ) -> Presence.Senses {
-        Presence.Senses(now: now, idle: idle, mayListen: mayListen, secureInput: secureInput)
+        Presence.Senses(
+            now: now, idle: idle, mayListen: mayListen, secureInput: secureInput, tapOn: tapOn)
     }
 
     static func listening(_ senses: Presence.Senses) -> Presence {
@@ -349,7 +351,8 @@ import Testing
             Self.seePerson(&presence, at: 1000 + after)
             Self.post(&presence, Self.at(1000 + after + 0.08, idle: 0.08))
             let checked = presence.check(Self.at(1000 + after + 60.5, idle: 60.4))
-            #expect(checked == .away(seconds: 60), "the person \(after) s after a post")
+            #expect(
+                checked == .away(seconds: 60, by: Self.moved), "the person \(after) s after a post")
         }
     }
 
@@ -358,8 +361,8 @@ import Testing
         Self.post(&presence, Self.at(1000, idle: 3600))
         Self.seePerson(&presence, at: 1001)
         let early = presence.check(Self.at(1200, idle: 199))
-        #expect(early == .away(seconds: 199))
-        let later = presence.check(Self.at(1302, idle: 1))
+        #expect(early == .away(seconds: 199, by: Self.moved))
+        let later = presence.check(Self.at(1302, idle: 301))
         #expect(later == nil)
     }
 
@@ -393,8 +396,66 @@ import Testing
         let checked = presence.check(mayListen: true, startTap: { true }) {
             Self.at(1400, idle: 400)
         }
-        #expect(presence.listening)
+        #expect(!presence.listening)
         #expect(checked == .cannotListen)
+        _ = presence.listens(mayListen: true, startTap: { true }) { Self.at(1500, idle: 500) }
+        Self.seePerson(&presence, at: 1501)
+        let later = presence.check(Self.at(1900, idle: 900))
+        #expect(later == .cannotListen)
+    }
+
+    @Test func eventsFromTheHarnessAndItsAppNeverCountAsThePerson() {
+        var presence = Presence(driving: 4242)
+        presence.drives(5151)
+        Self.post(&presence, Self.at(1000, idle: 3600))
+        presence.saw(userData: Self.person, type: 12, pid: 4242, at: 1000.01)
+        presence.saw(userData: Self.person, type: 10, pid: 5151, at: 1004)
+        let checked = presence.check(Self.at(1008, idle: 4))
+        #expect(checked == nil)
+    }
+
+    @Test func theWaitNamesTheEventThatWasThePersonsLast() {
+        var presence = Presence(driving: 4242)
+        Self.post(&presence, Self.at(1000, idle: 3600))
+        Self.seePerson(&presence, at: 1001)
+        let checked = presence.check(Self.at(1009, idle: 8))
+        #expect(checked == .away(seconds: 8, by: Self.moved))
+        #expect(Skip.reason(.away(seconds: 8, by: Self.moved)).contains("type 5 from process 77"))
+    }
+
+    @Test func inputTheTapMissedBeforeTheCheckKeepsThePointerStill() {
+        var presence = Presence()
+        Self.post(&presence, Self.at(1000, idle: 3600))
+        let checked = presence.check(Self.at(1100, idle: 80))
+        #expect(checked == .away(seconds: 80))
+    }
+
+    @Test func inputTheTapMissedIsReadBeforeTheNextPost() {
+        var presence = Self.ready()
+        Self.post(&presence, Self.at(1050, idle: 0.5))
+        let refusal = presence.refusal(Self.at(1050.1, idle: 0.09))
+        #expect(refusal == .personBack(nil))
+    }
+
+    @Test func aTapTheSystemTurnedOffIsCaughtWithoutItsCallback() {
+        var presence = Self.ready()
+        let off = presence.refusal(Self.at(1001, idle: 302, tapOn: false))
+        #expect(off == .cannotListen)
+        let after = presence.refusal(Self.at(1002, idle: 303))
+        #expect(after == .cannotListen)
+        #expect(!presence.startsTap(mayListen: true))
+    }
+
+    @Test func aClickThatStartedAlwaysLetsGoAndNothingPostsAfterThePersonIsBack() {
+        var presence = Self.ready()
+        var posted: [Int] = []
+        var readings = [Self.at(1001, idle: 302), Self.at(1001.01, idle: 0.009)]
+        let clicked = presence.sends(2, sense: { readings.removeFirst() }) { posted.append($0) }
+        #expect(clicked == nil)
+        #expect(posted == [0, 1])
+        let moved = presence.sends(1, sense: { Self.at(1002, idle: 0.5) }) { posted.append($0) }
+        #expect(moved == .personBack(nil))
+        #expect(posted == [0, 1])
     }
 
     @Test func secureKeyboardEntryAtAPostStopsThePointer() {
@@ -461,31 +522,14 @@ import Testing
         }
     }
 
-    @Test func aClickThatStartedAlwaysLetsGoAndNothingPostsAfterThePersonIsBack() {
-        var back = false
-        var posted: [CGEventType] = []
-        let refusal: () -> Presence.Refusal? = { back ? .personBack(nil) : nil }
-        let clicked = Pointer.sequence(
-            [.leftMouseDown, .leftMouseUp], make: { $0 }, refusal: refusal
-        ) {
-            posted.append($0)
-            back = true
-        }
-        #expect(clicked == nil)
-        #expect(posted == [.leftMouseDown, .leftMouseUp])
-        let moved = Pointer.sequence([.mouseMoved], make: { $0 }, refusal: refusal) {
-            posted.append($0)
-        }
-        #expect(moved == .personBack(nil))
-        #expect(posted == [.leftMouseDown, .leftMouseUp])
-    }
-
     @Test func aClickWhoseUpCannotBeMadePostsNothing() {
         var posted: [CGEventType] = []
         let clicked = Pointer.sequence(
-            [.leftMouseDown, .leftMouseUp], make: { $0 == .leftMouseUp ? nil : $0 },
-            refusal: { nil }
-        ) { posted.append($0) }
+            [.leftMouseDown, .leftMouseUp], make: { $0 == .leftMouseUp ? nil : $0 }
+        ) {
+            posted += $0
+            return nil
+        }
         #expect(clicked == .cannotPost)
         #expect(posted.isEmpty)
     }

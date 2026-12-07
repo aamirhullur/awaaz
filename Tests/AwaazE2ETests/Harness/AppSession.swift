@@ -108,6 +108,8 @@ final class AppSession {
         let launched = try await NSWorkspace.shared.openApplication(
             at: bundle, configuration: configuration)
         pid = launched.processIdentifier
+        // ADR 0013 D351
+        Pointer.drives(pid)
         try await Wait.until("the app to finish launching", timeout: .seconds(20)) {
             launched.isFinishedLaunching
         }

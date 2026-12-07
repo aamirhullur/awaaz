@@ -35,9 +35,11 @@ nonisolated enum Skip {
         case .neverAway:
             "no check found the person away for \(Int(Presence.needed / 60)) min, so the test"
                 + " does not move the pointer"
-        case .away(let seconds):
-            "the person used the Mac \(seconds) s ago; tests that move the pointer or click wait"
-                + " until nobody has touched it for \(Int(Presence.needed / 60)) min"
+        case .away(let seconds, let by):
+            "the person used the Mac \(seconds) s ago"
+                + (by.map { " (event type \($0.type) from process \($0.pid))" } ?? "")
+                + "; tests that move the pointer or click wait until nobody has touched it for"
+                + " \(Int(Presence.needed / 60)) min"
         case .secureInput:
             "an app turned on secure keyboard entry during the run, which hides the person's keys"
                 + " from the test, so the test stops moving the pointer"
