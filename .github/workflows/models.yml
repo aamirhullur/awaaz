@@ -1,0 +1,85 @@
+name: Models
+
+# ADR 0016 D20
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/AwaazSpeakers/**"
+      - "Sources/AwaazParakeet/**"
+      - "Tests/AwaazSpeakersTests/**"
+      - "script/fetch-models.sh"
+      - "script/speakers.manifest"
+      - "Package.swift"
+      - "Package.resolved"
+      - ".github/workflows/models.yml"
+  pull_request:
+    paths:
+      - "Sources/AwaazSpeakers/**"
+      - "Sources/AwaazParakeet/**"
+      - "Tests/AwaazSpeakersTests/**"
+      - "script/fetch-models.sh"
+      - "script/speakers.manifest"
+      - "Package.swift"
+      - "Package.resolved"
+      - ".github/workflows/models.yml"
+  schedule:
+    - cron: "0 10 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: models-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  speakers:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Toolchain
+        id: toolchain
+        run: |
+          echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "AWAAZ_MODELS_DIR=$HOME/awaaz-models" >> "$GITHUB_ENV"
+      # ADR 0016 D20
+      - name: Restore models
+        id: models
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/awaaz-models
+          key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
+      - name: Fetch models
+        run: script/fetch-models.sh speakers
+      - name: Save models
+        if: ${{ steps.models.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/awaaz-models
+          key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
+      # ADR 0016 D20
+      - name: Restore build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .build-verify
+            ~/Library/Caches/awaaz-verify
+          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        run: script/restore-mtimes.py .build-verify/file-times.json
+      - name: Build
+        run: swift build --build-tests --scratch-path .build-verify
+      - name: Speaker tests
+        run: |
+          set -o pipefail
+          export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
+          swift test --skip-build --scratch-path .build-verify --filter AwaazSpeakersTests \
+            2>&1 | tee speaker-tests.log
+          # ADR 0016 D20
+          grep -E "Suite SpeakerPassTests passed" speaker-tests.log
