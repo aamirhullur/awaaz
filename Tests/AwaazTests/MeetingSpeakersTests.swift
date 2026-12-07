@@ -425,7 +425,9 @@ import Testing
             let transcript = try #require(call.transcript)
             #expect(transcript.meeting.state == .ready)
             #expect(transcript.lines.count == count)
-            #expect(voices.added.count == count, "every heard piece fed once")
+            #expect(
+                voices.added.map(\.start) == transcript.lines.map(\.start),
+                "every heard piece fed once, in order")
             #expect(voices.cancellations == 0)
             #expect(transcript.speakers.map(\.label) == [1])
             #expect(transcript.lines.allSatisfy { $0.speakerID != nil })
