@@ -422,7 +422,8 @@ final class AppSession {
             at: collected.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: collected)
         try FileManager.default.copyItem(at: url, to: collected)
-        guard comparesWithReference, let small else { return url }
+        // ADR 0013 D341
+        guard comparesWithReference, !E2EEnvironment.onHostedRunner, let small else { return url }
         let reference = E2EEnvironment.references.appending(path: "\(file).png")
         if E2EEnvironment.records {
             try FileManager.default.createDirectory(

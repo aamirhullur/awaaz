@@ -9,6 +9,9 @@ nonisolated enum E2EEnvironment {
 
     static var records: Bool { environment["AWAAZ_E2E_RECORD"] == "1" }
 
+    // ADR 0013 D340
+    static var onHostedRunner: Bool { environment["GITHUB_ACTIONS"] == "true" }
+
     static let packageRoot = URL(filePath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()

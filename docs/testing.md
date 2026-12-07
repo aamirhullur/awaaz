@@ -56,6 +56,7 @@ AGENTS.md asks for a design review of these sheets before a PR that changes how 
 - The script snapshots the data and settings of Awaaz and Awaaz Dev before and after, and reports any change.
 - Screenshots of the real window are compared with `Tests/AwaazE2ETests/References`.
 - `Leaks` shows every page twice and runs `leaks` on the app, which only the E2E build is signed to allow.
+- On GitHub: `.github/workflows/e2e.yml` runs the whole suite on GitHub's free xcode-27 runner for every pull request and push to main that touches the app, its tests, the package or the build and E2E scripts, and by hand from the Actions tab. It builds the app signed ad hoc (`AWAAZ_SIGN_IDENTITY=-`) and runs `script/e2e.sh --i-am-away --allow-skips`. The runner draws at 1x, so screenshots are captured but not compared with the references, and `Leaks` skips there (ADR 0013 D340 to D345). Download `e2e-artifacts` from the run and unpack it to see screens/, test.log and verdict.txt.
 
 ## Crashes
 

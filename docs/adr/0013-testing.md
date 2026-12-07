@@ -2035,3 +2035,39 @@ Meet extensions treat Meet's pre-join screen, "Ready to join?", as a screen outs
 Every move of `self`, from the timeline or posted by the page, goes through one table, `SELF_MOVES`, of (screen, move) to the next screen and who may make it: on pre-join, mute and unmute from either, ask and join from the page only; on the waiting screen, mute and unmute from either, join from the timeline only (someone letting the person in) and leave from the page only (its Leave call button), to a left screen of someone never let in; in the call, mute, unmute and leave from either; on the left screen, join from either (Rejoin), into the call; on the left screen of someone never let in, which draws the same "You left the meeting" and reads `left`, join from the page only, to the waiting screen. A move not in the table is skipped when the timeline has it and refused with 409, sending no state, when it is posted; at load (D332) the timeline is read without the pre-join screen, so a scripted move the table refuses there, such as a leave of `self` before joining, fails naming its entry and saying that only the page's Leave call leaves the waiting screen. Before the table, each rule was its own check, and a review on 2026-12-04 found two shapes Meet never shows: a person who asked at 3 s was sent to "You left the meeting" at 8 s by a scripted leave that belonged to a join at 2 s skipped on the pre-join screen, never having been in the call, and a join posted on the waiting screen let the person in ahead of the host. Only the page posts moves of `self`, and the waiting screen draws no join button, so a posted join there is refused. Round 2 of that review found a third: with one left screen for both, a person who left the waiting screen without being let in was pulled into the call by the next scripted join, which main also did without the pre-join screen; on Meet the host cannot let in someone who has left, and they must ask again, hence the second left screen.
 
 A scripted join of `self` is someone letting them in, so it also decides the pre-join button: when the timeline's next join or leave of `self` is a join, it reads "Ask to join" and moves to the waiting screen until that join; otherwise it reads "Join now" and joins at once, as Meet shows one or the other depending on whether the person needs letting in. A leave coming first means the scenario meant the person in the call until then: reading every later join as being let in made a click at 1 s wait until a rejoin at 6 s, skip the leave at 4 s and drop the person's own speech between, which the load check had accepted. A scripted join at the very moment of the click comes first and is skipped, so the click reads "Join now"; the same holds for Rejoin from the left screen of someone never let in, so a Rejoin at the moment of the only scripted join waits on the waiting screen with no one left to let them in, which Meet also shows. The click is recorded as the move it made, so a rewind replays it the same, and a reset forgets it and returns to the pre-join screen. Scenarios without the flag never reach the new phase; the table changed them only where they had moves Meet does not offer, and neither example scenario had one.
+
+### D340. E2E runs on GitHub's free hosted Mac
+
+Where: `.github/workflows/e2e.yml` (e2e job), `Tests/AwaazE2ETests/Harness/E2EEnvironment.swift` (E2EEnvironment.onHostedRunner)
+
+The E2E suite runs on the xcode-27 runner, which is free on the public repo, instead of on the owner's Mac, where it competed for the machine, waited for 5 idle minutes and skipped every window test behind a full-screen app. The runner has a logged-in GUI session (user runner, a 1024x768 display at 1x), SIP off, and its image pre-grants Accessibility, Screen Recording and Microphone to `/opt/hca/hosted-compute-agent`, the responsible process of every job step, so the harness can read the app and capture its windows with no grant of its own. Writing extra TCC rows for the E2E bundle changed nothing (2026-12-07: 121 passed, 6 skipped and the same 2 failed with and without them). The default input is Apple Virtual Sound Device, 2 channels at 48 kHz, which delivers silent buffers; the E2E takes and stand-in calls never read it (D327), so no virtual audio driver is installed. `GITHUB_ACTIONS=true` tells the harness it is on the runner.
+
+### D341. Screenshots are taken but not compared on the runner
+
+Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.screenshot)
+
+The references come from the owner's 2x display. The runner captures at 1x on a 1024x768 display, so every compared screenshot came out a pixel shorter or taller than its reference once scaled (28 issues in Visual on 2026-12-07). A second set recorded on the runner would not be stable either: across two runner machines running the same commit, 17 of 48 screenshots differed in height by 1 px and 3 meeting panels exceeded the tolerance because the stand-in call's lines arrived in a different order. The runner still captures every screenshot into screens/, uploaded with the run, and Visual still runs its layout checks; only the comparison waits for the owner's Mac, as for the UI snapshots (D8).
+
+### D342. Leaks skips on the runner
+
+Where: `Tests/AwaazE2ETests/LeaksTests.swift` (Leaks.everyPageTwiceLeaksNothing)
+
+On the runner `leaks` reports about 415 leaks, every one inside three retain cycles of the system's own NSXPCConnection to `com.apple.linkd.autoShortcut` (App Intents), none in Awaaz code. It is the same with the app signed ad hoc or with a certificate, and linkd is running there (2026-12-07). Until that is understood the test skips on the runner with that reason, which the verdict lists, and still runs on the owner's Mac.
+
+### D343. E2E runs on PRs and pushes that touch the app
+
+Where: `.github/workflows/e2e.yml` (on)
+
+The whole suite runs on every pull request and every push to main that changes the app, its resources, the E2E tests, the package or the scripts that build and run it. It is free on the public repo and runs beside the CI test job. A smoke subset would save less than it seems: the suite itself took 208 to 344 s of a 10 to 14 minute job (2026-12-07), and building the app and the test target take the rest whatever runs. Pushes to main also save the build the PRs restore. Docs-only and other script changes skip it.
+
+### D344. The runner run allows skips
+
+Where: `.github/workflows/e2e.yml` (E2E step)
+
+Six tests skip on the runner as they can on any Mac, because the app is driven in the background and never takes the focus: Undo and Delete act on the key window, and arrow keys posted to the app's process alone may be dropped (D302). With Leaks (D342) that makes seven skips on every run, so the job passes `--allow-skips`: a failure still fails it, and verdict.txt in the uploaded artifacts names every test that did not run and why.
+
+### D345. E2E artifacts upload as one archive
+
+Where: `.github/workflows/e2e.yml` (Pack artifacts step)
+
+The test folders are named after Swift Testing ids such as `everyScreenInBothAppearances(appearance:)-light`, and upload-artifact refuses any path with a colon, so the artifacts folder is uploaded as one tar.gz.

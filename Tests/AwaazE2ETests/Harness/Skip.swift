@@ -25,6 +25,12 @@ nonisolated enum Skip {
             comment: "skipped: no \(what) within \(timeout); \(reason)")
     }
 
+    static func becauseHostedRunner(_ reason: String) throws -> Never {
+        try skip(
+            group: "tests did not run on the GitHub runner (\(reason))",
+            comment: "skipped on the GitHub runner: \(reason)")
+    }
+
     static func line(group: String, test: String, comment: String) -> String {
         [group, test, comment].map { field in
             field.replacing("\t", with: " ").replacing("\n", with: " ")
