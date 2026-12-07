@@ -420,6 +420,13 @@ final class AppState {
                 callWatcher.meeting(isRunning: isRunning)
             }
         }
+        let rules = Observations { [weak self] in self?.settings.callRules ?? [:] }
+        Task { [weak callWatcher] in
+            for await _ in rules {
+                guard let callWatcher else { return }
+                callWatcher.rulesChanged()
+            }
+        }
         callWatcher.follow()
     }
 

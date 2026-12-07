@@ -71,6 +71,7 @@ final class CallWatcher {
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var graces: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var held: CallWatch.Call?
+    @ObservationIgnored private var quitting: Set<String> = []
     @ObservationIgnored private var starting: CallWatch.Call?
     @ObservationIgnored private let logger = Logger.app
 
@@ -136,8 +137,8 @@ final class CallWatcher {
     func startsAllowed() {
         guard let call = held else { return }
         held = nil
-        guard apps.contains(call.bundleID), watch.calls.contains(where: { $0.id == call.id }) else {
-            logger.notice("call watch: a held start's call is over")
+        guard rules()[call.ruleKey] == .always else {
+            logger.notice("call watch: a held start's rule is no longer Always")
             act(on: watch.meeting(isRunning: meetingRuns()))
             return
         }
@@ -145,7 +146,14 @@ final class CallWatcher {
     }
 
     // ADR 0017 D36
+    func rulesChanged() {
+        guard following != nil else { return }
+        evaluate()
+    }
+
+    // ADR 0017 D36
     private func saw(_ apps: Set<String>) {
+        quitting.formIntersection(apps)
         for gone in self.apps.subtracting(apps) {
             guard var tab = tabs[gone] else { continue }
             tab.changes?.cancel()
@@ -173,13 +181,15 @@ final class CallWatcher {
 
     // ADR 0017 D34
     func quit(_ bundleID: String) {
+        if apps.contains(bundleID) { quitting.insert(bundleID) }
         tabs.removeValue(forKey: bundleID)?.changes?.cancel()
         act(on: watch.quit(bundleID))
         calls = watch.calls
     }
 
     private func evaluate() {
-        let users = CallApp.users(of: apps, open: parts.open(), name: parts.name)
+        let users = CallApp.users(
+            of: apps.subtracting(quitting), open: parts.open(), name: parts.name)
         for user in users {
             let id = user.app.bundleID
             switch browsers[id] {
@@ -269,7 +279,10 @@ final class CallWatcher {
                 if asking == call { asking = nil }
             case .ended(let call):
                 if asking == call { asking = nil }
-                if held == call { held = nil }
+                if held == call {
+                    held = nil
+                    act(on: watch.meeting(isRunning: meetingRuns()))
+                }
                 graces.removeValue(forKey: call.id)?.cancel()
                 if !apps.contains(call.bundleID) { tabs[call.bundleID] = nil }
             case .start(let call):

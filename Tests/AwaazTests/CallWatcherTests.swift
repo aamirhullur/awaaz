@@ -1,7 +1,10 @@
 import AppKit
+import AwaazAudio
 import AwaazCore
 import AwaazMeetings
+import AwaazStore
 import AwaazTestSupport
+import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -63,7 +66,7 @@ import Testing
                 return changes
             }
             watcher = CallWatcher(ownBundleID: "com.example.awaaz", parts: parts)
-            watcher.rules = { [unowned self] in rules }
+            watcher.rules = { [unowned self] in self.rules }
             watcher.canStart = { [unowned self] in ready }
             watcher.starts = { [unowned self] call in
                 started.append(call)
@@ -138,6 +141,7 @@ import Testing
         #expect(await eventually { rig.watcher.asking == Self.meet })
         rig.activate()
         rig.tabs.changed?.yield()
+        for _ in 0..<20 { await Task.yield() }
         #expect(rig.tabs.reads == 2)
     }
 
@@ -229,7 +233,25 @@ import Testing
         #expect(await eventually { rig.started == [Self.meet] })
     }
 
-    @Test func aHeldStartWhoseCallIsOverNeverStarts() async {
+    @Test func aHeldStartWhoseCallEndedNeverStartsAndTheNextCallIsAsked() async {
+        let rig = Rig(rules: ["meet": .always])
+        rig.ready = false
+        rig.site = "meet.google.com"
+        rig.microphone.post([Self.ember])
+        #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        rig.microphone.post([])
+        #expect(await eventually { rig.clock.sleeping == 1 })
+        await rig.clock.advance(by: MeetingCoordinator.endGrace)
+        #expect(await eventually { rig.clock.sleeping == 0 })
+        rig.ready = true
+        rig.watcher.startsAllowed()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.started.isEmpty)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+    }
+
+    @Test func aHeldStartInItsGraceStartsWhenTheStoreOpens() async {
         let rig = Rig(rules: ["meet": .always])
         rig.ready = false
         rig.site = "meet.google.com"
@@ -239,8 +261,44 @@ import Testing
         #expect(await eventually { rig.clock.sleeping == 1 })
         rig.ready = true
         rig.watcher.startsAllowed()
+        #expect(await eventually { rig.started == [Self.meet] })
+    }
+
+    @Test func aHeldStartWhoseRuleIsNoLongerAlwaysNeverStarts() async {
+        let rig = Rig(rules: ["meet": .always])
+        rig.ready = false
+        rig.site = "meet.google.com"
+        rig.microphone.post([Self.ember])
+        #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        rig.rules = ["meet": .never]
+        rig.ready = true
+        rig.watcher.startsAllowed()
         for _ in 0..<20 { await Task.yield() }
         #expect(rig.started.isEmpty)
+    }
+
+    @Test func aRuleSetToNeverTakesTheAskBackAtOnce() async {
+        let rig = Rig()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        rig.rules = ["us.zoom.xos": .never]
+        rig.watcher.rulesChanged()
+        #expect(rig.watcher.asking == nil)
+    }
+
+    @Test func anAppThatQuitsIsNotAskedAboutAgainWhileTheMicrophoneLags() async {
+        let rig = Rig()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        rig.watcher.quit("us.zoom.xos")
+        rig.microphone.post(["us.zoom.xos", Self.ember])
+        #expect(await eventually { rig.tabs.reads == 1 })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.watcher.asking == nil)
+        #expect(rig.watcher.calls.map(\.bundleID) == [Self.ember])
+        rig.microphone.post([])
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom }, "a relaunch is a new call")
     }
 
     @Test func droppingTheWatcherRemovesItsMicrophoneListener() async {
@@ -270,5 +328,92 @@ import Testing
         #expect(app != nil)
         app = nil
         #expect(await eventually { microphone.watchers == 0 })
+    }
+
+    final class Gate: TrackCapturing {
+        let track = FakeTrack()
+        private let opened = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        private let waiting = Mutex(false)
+
+        var isWaiting: Bool { waiting.withLock { $0 } }
+
+        func start() async throws -> AsyncStream<CapturedBuffer> {
+            await withCheckedContinuation { continuation in
+                opened.withLock { $0 = continuation }
+                waiting.withLock { $0 = true }
+            }
+            return try await track.start()
+        }
+
+        func stop() async { await track.stop() }
+
+        func open() { opened.withLock { $0 }?.resume() }
+    }
+
+    final class App {
+        let microphone = FakeInputUse()
+        let folder = URL(filePath: NSTemporaryDirectory()).appending(
+            path: "cw-\(UUID().uuidString.prefix(8))")
+        let suite = "awaaz-call-watcher-\(UUID().uuidString)"
+        let call = Gate()
+        let store: TakeStore
+        let state: AppState
+
+        init() throws {
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            store = try TakeStore(
+                directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
+            var callParts = CallWatcher.Parts.quiet
+            callParts.inputUse = microphone
+            callParts.open = {
+                [
+                    CallApp.OpenApp(pid: 10, bundleID: "us.zoom.xos", policy: .regular),
+                    CallApp.OpenApp(pid: 11, bundleID: "com.example.parley", policy: .regular),
+                ]
+            }
+            callParts.name = { $0.pid == 10 ? "zoom.us" : "Parley" }
+            callParts.isBrowser = { _, _ in false }
+            var meetingParts = MeetingCoordinator.Parts()
+            meetingParts.callTrack = { [call] _ in call }
+            meetingParts.youTrack = { _ in FakeTrack() }
+            meetingParts.inputUse = FakeInputUse()
+            meetingParts.route = { .headphones }
+            meetingParts.process = { _ in nil }
+            state = AppState(
+                offscreen: store, defaults: UserDefaults(suiteName: suite)!,
+                storeDirectory: folder.appending(path: "store"), meetingParts: meetingParts,
+                callParts: callParts)
+        }
+
+        isolated deinit {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    @Test func aMeetingStillStartingHoldsTheAskBack() async throws {
+        let app = try App()
+        await app.state.meetings.open(app.store)
+        let starting = Task {
+            await app.state.record(CallApp(bundleID: "com.example.parley", name: "Parley"))
+        }
+        #expect(await eventually { app.call.isWaiting })
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.calls == [Self.zoom] })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(app.state.callWatcher.asking == nil)
+        app.call.open()
+        await starting.value
+        await app.state.stopRecording()
+    }
+
+    @Test func aRuleSetToNeverInSettingsTakesTheAskBack() async throws {
+        let app = try App()
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        app.state.settings.callRules["us.zoom.xos"] = .never
+        #expect(await eventually { app.state.callWatcher.asking == nil })
     }
 }
