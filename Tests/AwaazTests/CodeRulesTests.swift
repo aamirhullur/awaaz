@@ -1,13 +1,13 @@
 import Foundation
 import Testing
 
-// ADR 0013 D343
+// ADR 0013 D352
 @Suite nonisolated struct CodeRulesTests {
     static func isCopied(_ file: String) -> Bool { file.contains("/FluidAudio/") }
     static func isLibrary(_ file: String) -> Bool { !file.hasPrefix("Awaaz/") }
 
     static var print: Regex<AnyRegexOutput> {
-        SourceScan.regex(#"(^|[^\w.])(print|debugPrint|dump)\s*\("#)
+        SourceScan.regex(SourceScan.name("print|debugPrint|dump") + #"\s*\("#)
     }
     static var vagueType: Regex<AnyRegexOutput> {
         SourceScan.regex(#"\b(class|struct|enum|actor|protocol|typealias)\s+\w*(Manager|Helper)\b"#)
@@ -21,9 +21,11 @@ import Testing
     }
     static let sharedSubsystem = #"Bundle.main.bundleIdentifier ?? "com.razah.awaaz""#
     static let subsystems: Set<String> = ["subsystem", "Log.subsystem", "Logger.subsystem"]
-    static let reviewedSubsystems: [String: String] = [
-        "AwaazRelaunch/RelaunchWatch.swift":
+    static let reviewedSubsystems: [String: SourceScan.Review] = [
+        "AwaazRelaunch/RelaunchWatch.swift": .init(
+            ["id"],
             "the relaunch helper logs under the bundle id of the app it watches, Awaaz's or Awaaz Dev's"
+        )
     ]
 
     static func count(_ pattern: Regex<AnyRegexOutput>, in text: String) -> Int {
@@ -31,9 +33,7 @@ import Testing
     }
 
     static func foreignSubsystems(in text: String) -> [String] {
-        let raw = text.components(separatedBy: "\n").filter {
-            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
-        }.joined(separator: "\n")
+        let raw = SourceScan.statements(of: text).map(\.text).joined(separator: "\n")
         let handles = raw.matches(of: logHandle).compactMap {
             $0.output["subsystem"]?.substring.map { $0.trimmingCharacters(in: .whitespaces) }
         }.filter { !subsystems.contains($0) }
@@ -67,7 +67,7 @@ import Testing
             func getPartialTranscript() -> String { "" }
             func gather() {}
             """
-        #expect(Self.count(Self.print, in: code) == 1)
+        #expect(Self.count(Self.print, in: code) == 2)
         #expect(Self.count(Self.vagueType, in: code) == 2)
         #expect(Self.count(Self.getter, in: code) == 1)
     }
@@ -77,7 +77,7 @@ import Testing
             let count = Self.count(Self.print, in: try SourceScan.text(of: file))
             #expect(
                 count == 0,
-                "\(file) prints \(count) times; library code logs through Logger, never print (AGENTS.md, ADR 0013 D343)"
+                "\(file) prints \(count) times; library code logs through Logger, never print (AGENTS.md, ADR 0013 D352)"
             )
         }
     }
@@ -88,24 +88,25 @@ import Testing
             let count = Self.count(Self.vagueType, in: text) + Self.count(Self.getter, in: text)
             #expect(
                 count == 0,
-                "\(file) names \(count) types Manager or Helper or functions get...; use plain names (AGENTS.md, ADR 0013 D343)"
+                "\(file) names \(count) types Manager or Helper or functions get...; use plain names (AGENTS.md, ADR 0013 D352)"
             )
         }
     }
 
     // ADR 0012 D29
     @Test func everyLoggerAndSignposterUsesTheSharedSubsystem() throws {
-        for file in SourceScan.files() where Self.reviewedSubsystems[file] == nil {
-            for subsystem in Self.foreignSubsystems(in: try SourceScan.text(of: file)) {
-                Issue.record(
-                    "\(file) logs under \(subsystem), not the shared subsystem, the bundle id (ADR 0012 D29)"
-                )
-            }
+        var found: [String: [String]] = [:]
+        for file in SourceScan.files() {
+            let subsystems = Self.foreignSubsystems(in: try SourceScan.text(of: file))
+            if !subsystems.isEmpty { found[file] = subsystems }
         }
-        for (file, _) in Self.reviewedSubsystems {
-            #expect(
-                !Self.foreignSubsystems(in: try SourceScan.text(of: file)).isEmpty,
-                "\(file) now logs under the shared subsystem; remove it from CodeRulesTests")
+        for difference in SourceScan.differences(
+            found, Self.reviewedSubsystems,
+            rule:
+                "it logs under a subsystem other than the shared one, the bundle id (ADR 0012 D29)",
+            list: "CodeRulesTests.reviewedSubsystems")
+        {
+            Issue.record(Comment(rawValue: difference))
         }
     }
 }
