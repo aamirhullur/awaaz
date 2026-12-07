@@ -31,7 +31,8 @@ import Testing
             #expect(
                 tables == [
                     "app_profiles", "fix_outcomes", "landing_boxes", "learn_health", "learn_undos",
-                    "meeting_bookmarks", "meeting_lines", "meeting_marks", "meeting_names", "meeting_speakers",
+                    "meeting_bookmarks", "meeting_lines", "meeting_marks", "meeting_names",
+                    "meeting_speakers",
                     "meetings", "never_learn", "pending_fixes", "replacements", "snippets",
                     "takes", "vocabulary_words",
                 ])
