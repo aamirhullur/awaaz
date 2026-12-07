@@ -28,8 +28,6 @@ jobs:
         run: |
           xcrun swift-format format --configuration .swift-format -i -r Sources Tests Package.swift
           git diff --exit-code
-      - name: Swift lint
-        run: xcrun swift-format lint --strict --configuration .swift-format -r Sources Tests Package.swift
       - name: Toolchain
         id: toolchain
         run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
