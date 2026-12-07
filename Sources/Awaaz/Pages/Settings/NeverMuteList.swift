@@ -8,13 +8,6 @@ struct NeverMuteList: View {
     // ADR 0003 D2
     @State private var playing: [PlayingApp] = []
 
-    // ADR 0003 D3
-    static let browsers = [
-        "com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser",
-        "org.mozilla.firefox", "com.brave.Browser", "com.microsoft.edgemac", "net.imput.helium",
-        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "app.zen-browser.zen",
-    ]
-
     var body: some View {
         VStack(spacing: 0) {
             SettingRow(
@@ -91,7 +84,8 @@ struct NeverMuteList: View {
 
     static func note(for bundleID: String, installed: Bool) -> String? {
         if !installed { return "Not on this Mac" }
-        if browsers.contains(where: { bundleID.hasPrefix($0) }) {
+        // ADR 0003 D3
+        if Browsers.contains(bundleID) {
             return "Every tab keeps playing, videos too"
         }
         return nil

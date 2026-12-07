@@ -35,6 +35,7 @@ AGENTS.md asks for a design review of these sheets before a PR that changes how 
 - The test bundles run straight from the build, in parallel, and the UI suite is split across 4 processes. The sanitized checks leave out the UI and end to end suites.
 - A bundle that runs past 5 minutes, or 15 under a sanitizer, is stopped and fails the check, naming the tests that started and never ended.
 - Under a sanitizer, a failed test fails the check as it does in a plain run, and so do the sanitizer's reports and a process that a signal ended, even when its tests passed. The FAIL line names each failed test.
+- A failure prints, under its FAIL line, each compiler error with its source and caret lines, or every issue each failed test recorded with its detail lines, at most 40 lines a failure and 400 in all; the full logs, the build's included, are in `.build-verify/verify-logs`, which CI uploads when it fails. `--self-test` checks that report against trimmed CI logs in `script/tests/fixtures`.
 - `--dry-run` says what would run, `--force` runs everything, `--skip <target>` leaves a test target out, `--background` runs at background priority for the post-commit hook, which runs `tests` alone.
 
 ## CI
