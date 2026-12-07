@@ -44,7 +44,7 @@ Dictation for the Mac that never leaves the Mac. Hold a key in any app, say what
 Awaaz is built from source for now. You need Xcode 27 and an Apple Development signing identity in your keychain.
 
 ```sh
-git clone <this repo> awaaz && cd awaaz
+git clone https://github.com/aamirhullur/awaaz.git && cd awaaz
 script/release.sh
 ```
 
