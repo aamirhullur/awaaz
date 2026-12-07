@@ -51,6 +51,7 @@ nonisolated enum Replay {
                 DictionaryMatcher.applies(to: locale)
                 ? DictionaryMatcher(
                     words: vocabulary.words, replacements: vocabulary.replacements,
+                    holding: vocabulary.snippets.map(\.trigger),
                     screen: screenFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                         .map(ScreenWords.init(text:)) ?? ScreenWords()
                 ).correct(raw) : raw

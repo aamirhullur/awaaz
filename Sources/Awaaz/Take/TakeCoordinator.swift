@@ -419,7 +419,7 @@ final class TakeCoordinator {
         remote = nil
         guard shaped, case .success(let raw) = heard else { return heard }
         let text = shaper(expandsSnippets: false).shapedWithProvenance(
-            raw.text, mode: .dictate, dictionary: dictionary(for: locale)
+            raw.text, mode: .dictate, dictionary: dictionary(for: locale, expandsSnippets: false)
         ).text
         return .success(FileFeed.Heard(text: text, duration: raw.duration))
     }
@@ -511,6 +511,8 @@ final class TakeCoordinator {
     ) -> LineDictionary {
         let words = vocabulary.vocabulary
         let replacements = learning.matcherReplacements(words)
+        // ADR 0008 D132
+        let holding = words.replacements.map(\.spoken)
         if let built, built.locale == locale, built.screen == screen, built.vocabulary == words,
             built.replacements == replacements
         {
@@ -521,19 +523,27 @@ final class TakeCoordinator {
             locale: locale, screen: screen, vocabulary: words, replacements: replacements,
             given: Set(screen.known.map { $0.lowercased() }),
             plain: applies
-                ? DictionaryMatcher(words: words.words, replacements: replacements) : nil,
+                ? DictionaryMatcher(
+                    words: words.words, replacements: replacements, holding: holding) : nil,
             withScreen: applies && !screen.isEmpty
-                ? DictionaryMatcher(words: words.words, replacements: replacements, screen: screen)
+                ? DictionaryMatcher(
+                    words: words.words, replacements: replacements, holding: holding,
+                    screen: screen)
                 : nil)
     }
 
     private func dictionary(
-        for locale: Locale, screen: ScreenWords = ScreenWords()
+        for locale: Locale, screen: ScreenWords = ScreenWords(), expandsSnippets: Bool
     ) -> DictionaryMatcher? {
         guard DictionaryMatcher.applies(to: locale) else { return nil }
         let words = vocabulary.vocabulary
+        // ADR 0008 D132
+        let holding =
+            words.replacements.map(\.spoken)
+            + (expandsSnippets ? words.snippets.map(\.trigger) : [])
         return DictionaryMatcher(
-            words: words.words, replacements: learning.matcherReplacements(words), screen: screen)
+            words: words.words, replacements: learning.matcherReplacements(words),
+            holding: holding, screen: screen)
     }
 
     // ADR 0008 D123
@@ -917,7 +927,8 @@ final class TakeCoordinator {
             capture: Self.join(&captureLine), recognizer: Self.join(&recognizerLine),
             insert: Self.join(&insertLine))
         var session = Session(
-            id: id, mode: mode, locale: locale, dictionary: dictionary(for: locale),
+            id: id, mode: mode, locale: locale,
+            dictionary: dictionary(for: locale, expandsSnippets: true),
             isLocked: locked,
             audioURL: store.map {
                 StoreOpener.scratchDirectory(in: $0.directory).appending(
@@ -1440,7 +1451,8 @@ final class TakeCoordinator {
         await sessions[id]?.screenRead?.value
         var dictionary = sessions[id]?.dictionary
         if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
-            let withScreen = self.dictionary(for: session.locale, screen: session.screen)
+            let withScreen = self.dictionary(
+                for: session.locale, screen: session.screen, expandsSnippets: true)
         {
             logScreenWords(
                 before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)

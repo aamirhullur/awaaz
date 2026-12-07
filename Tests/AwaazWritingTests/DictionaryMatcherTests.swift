@@ -146,6 +146,184 @@ import Testing
         #expect(DictionaryMatcher(words: ["flayt.md", "cvix"]).correct(text) == expected)
     }
 
+    // ADR 0008 D128
+    @Test(
+        "capital letters said by name become the dictionary word they sound like",
+        arguments: [
+            ("RVA", "Arvia"),
+            ("I met with RVA yesterday", "I met with Arvia yesterday"),
+            ("RVA, can you share the deck?", "Arvia, can you share the deck?"),
+            ("Thanks, RVA.", "Thanks, Arvia."),
+            ("Thanks, RVA. See you", "Thanks, Arvia. See you"),
+            ("(RVA) joined late", "(Arvia) joined late"),
+            ("RVA's notes", "Arvia's notes"),
+            ("ask R V A first", "ask Arvia first"),
+            ("ask R-V-A first", "ask Arvia first"),
+            ("send it to G R V A", "send it to Giarvia"),
+            ("\1RVA", "Elenarvia"),
+        ])
+    func lettersSaidByName(text: String, expected: String) {
+        let matcher = DictionaryMatcher(words: ["Arvia", "Giarvia", "Elenarvia", "Aetme", "qorvix"])
+        #expect(matcher.correct(text) == expected)
+    }
+
+    @Test(
+        "letters written with dots lose the last dot unless it ends the sentence",
+        arguments: [
+            ("I met R.V.A. yesterday", "I met Arvia yesterday"),
+            ("I met R.V.A.", "I met Arvia."),
+            ("Was it R.V.A.? Yes", "Was it Arvia? Yes"),
+            ("R.V.A., can you", "Arvia, can you"),
+            ("ping R.V.A\nthanks", "ping Arvia\nthanks"),
+            ("ping R.V.A.\nthanks", "ping Arvia.\nthanks"),
+            ("\"R.V.A.\" said hi", "\"Arvia\" said hi"),
+            ("She said, \"I met R.V.A.\"", "She said, \"I met Arvia.\""),
+            ("(I met R.V.A.) Then lunch", "(I met Arvia.) Then lunch"),
+            ("I met R.V.A... and then", "I met Arvia... and then"),
+        ])
+    func dottedLetters(text: String, expected: String) {
+        #expect(DictionaryMatcher(words: ["Arvia"]).correct(text) == expected)
+    }
+
+    @Test(
+        "initials right before a capitalized word are a person's and stay",
+        arguments: [
+            "J.R.R. Tavelmoor wrote it.", "Ask R.V.A. Smith first.", "by R.V.A Smith",
+            "I met R.V.A. Then lunch", "J R R Tavelmoor wrote it", "JRR Tavelmoor",
+            "Ask RVA Smith first.",
+        ])
+    func initialsStay(text: String) {
+        #expect(DictionaryMatcher(words: ["Jaarar", "Arvia"]).correct(text) == text)
+    }
+
+    @Test(
+        "letters match only as a whole run, never beside more single letters or joined to a digit",
+        arguments: [
+            "Set the value to RVA-2.", "Set it to 2-RVA.", "X Y Z R V A", "R V A B",
+            "the RVA I met", String(repeating: "R V A ", count: 3200), "An RVA-based plan.",
+            "Is it RVA-compliant?", "a non-RVA plan",
+        ])
+    func wholeRunsOnly(text: String) {
+        #expect(DictionaryMatcher(words: ["Arvia"]).correct(text) == text)
+    }
+
+    @Test(
+        "a well-known acronym stays, though the dictionary has the word its letters said by name spell",
+        arguments: [
+            ("Our KPI rose again.", "KPI"), ("Ask the AGI question.", "AGI"),
+            ("Ping the CTO today.", "CTO"), ("Start with EDA first.", "EDA"),
+            ("Dates are TBA for now.", "TBA"), ("The SLA is tight.", "SLA"),
+            ("Page the SRE now.", "SRE"), ("DAU went up.", "DAU"),
+            ("We use ADT for alarms.", "ADT"), ("Sign the DPA today.", "DPA"),
+            ("The SMB plan is cheaper.", "SMB"), ("Follow the SOP.", "SOP"),
+            ("It is BAU for now.", "BAU"), ("Book the HRA.", "HRA"),
+            ("Ship it OTA tonight.", "OTA"), ("UAT starts Monday.", "UAT"),
+            ("The DAG failed.", "DAG"), ("What is the IRR?", "IRR"),
+            ("Is it a ZK proof?", "ZK"), ("Ask the CNA today.", "CNA"),
+        ])
+    func knownAcronymsStay(text: String, acronym: String) {
+        let word = DictionaryMatcher.reading(of: acronym.lowercased()).capitalized
+        #expect(word.count > acronym.count)
+        #expect(DictionaryMatcher(words: [word]).correct(text) == text)
+    }
+
+    @Test(
+        "letters reach a dictionary word only when their names spell it, never by a near miss",
+        arguments: [
+            "Our AML checks passed.", "The RTI fix is in.", "RTE is down again.",
+            "Send the EDI file.", "Open the EHR now.", "Ask the DBA first.",
+        ])
+    func lettersNeedAnExactSpelling(text: String) {
+        let matcher = DictionaryMatcher(words: ["Emel", "Arti", "Edie", "Achar", "Tibia"])
+        #expect(matcher.correct(text) == text)
+    }
+
+    @Test(
+        "letters reach only the dictionary, so a screen word never takes them and keeping leaves them"
+    )
+    func lettersNeverReachScreenWords() {
+        let onScreen = "I asked Arvia about it, then Arvia answered"
+        let screenOnly = DictionaryMatcher(
+            words: ["Vantor"], replacements: [], screen: ScreenWords(text: onScreen))
+        #expect(screenOnly.correct("ask RVA now") == "ask RVA now")
+        let both = DictionaryMatcher(
+            words: ["Arvia"], replacements: [],
+            screen: ScreenWords(text: "I asked Clowd about it, then Clowd answered"))
+        #expect(both.correct("ask RVA and cloud") == "ask Arvia and Clowd")
+        #expect(both.correct("ask RVA and cloud") { _, _ in true } == "ask Arvia and cloud")
+    }
+
+    @Test(
+        "letters reach a dictionary word only as it is written, never by a spelling of its sounds",
+        arguments: ["Ask RVA first.", "ask R V A first", "I met R.V.A. yesterday"])
+    func lettersNeedTheWrittenWord(text: String) {
+        #expect(DictionaryMatcher(words: ["Mdia"]).correct(text) == text)
+    }
+
+    @Test("a lowercase dictionary word reached by letters takes a capital only to start a sentence")
+    func lettersFollowTheSentence() {
+        let matcher = DictionaryMatcher(words: ["arvia"])
+        #expect(matcher.correct("met RVA today") == "met arvia today")
+        #expect(matcher.correct("RVA is here") == "Arvia is here")
+    }
+
+    @Test(
+        "letters are said by name only as two to five capitals, in one word or one letter a word",
+        arguments: ["rva", "Rva", "RVa", "R VA", "RV A", "RVA5", "KLNRVA"])
+    func lettersNeedTheirShape(text: String) {
+        let matcher = DictionaryMatcher(words: ["Arvia", "Kaelenarvia"])
+        #expect(matcher.correct(text) == text)
+    }
+
+    @Test(
+        "an acronym stays unless its letters said by name sound like a dictionary word",
+        arguments: [
+            "API", "AWS", "CEO", "PR", "iOS", "URL", "SQL", "MCP", "SDK", "CLI", "LLM", "GPT",
+            "CSV", "JSON", "KPI", "NPM", "SVG", "HTML", "UI", "UX", "AI", "ML", "VM", "DM", "ID",
+            "CTO", "GCP", "PRD", "RDS", "CPU", "CI", "CRM", "VPN", "SFTP", "AGI", "TBD", "TBA",
+            "EOD", "ETA", "FYI", "OKR", "QA", "SRE", "SLA", "KT", "KC", "IV", "EV", "CC", "DJ",
+            "LNA", "MLE", "LX", "RT", "LN", "NV", "RD", "M L", "K T", "C.T.O.", "P.R.",
+        ])
+    func acronymsStay(acronym: String) {
+        let matcher = DictionaryMatcher(words: [
+            "Q7 Desk", "Aetme", "qorvix", "Corvane", "ChatQRX", "CORVANE.md", "Wirelume", "Herrow",
+            "Buildora", "Zabcorp", "Scribex", "Wrenlet", "Beamdock", "Qorra", "Arvia", "Pierre",
+            "Saad",
+            "Josip", "Debi", "Pierette", "Emil", "Emel", "Kati", "Katie", "Casey", "Cici", "Evi",
+            "Ivy", "Esme", "Evie", "Cece", "Deejay", "Dija", "Elsa", "Alex", "Elena", "Emily",
+            "Ellie", "Artie", "Ellen",
+        ])
+        for text in [acronym, "Ask the \(acronym) about it.", "\(acronym), then lunch"] {
+            #expect(matcher.correct(text) == text)
+        }
+    }
+
+    @Test("a dictionary word that is itself an acronym matches as it did")
+    func dictionaryAcronyms() {
+        let matcher = DictionaryMatcher(words: ["MCP", "RDS", "Arvia"])
+        #expect(matcher.correct("the M C P server") == "the MCP server")
+        #expect(matcher.correct("the mcp server") == "the MCP server")
+        #expect(matcher.correct("an RDS database") == "an RDS database")
+        let both = DictionaryMatcher(words: ["RVA", "Arvia"])
+        #expect(both.correct("the RVA for iron") == "the RVA for iron")
+        #expect(both.correct("the R V A for iron") == "the RVA for iron")
+        #expect(both.correct("the R.V.A. for iron") == "the R.V.A. for iron")
+    }
+
+    @Test(
+        "letters stay when they are a word of a dictionary entry or replacement, with or without a plural s",
+        arguments: [
+            (["Arvia", "RVAs"], []), (["Arvia", "RVA guidelines"], []),
+            (["Arvia"], [Replacement(spoken: "RVAs", written: "amounts")]),
+            (["Arvia"], [Replacement(spoken: "RVA guidelines", written: "daily guidelines")]),
+        ] as [([String], [Replacement])])
+    func entryWordsHoldLetters(words: [String], replacements: [Replacement]) {
+        let matcher = DictionaryMatcher(words: words, replacements: replacements)
+        for text in ["the RVA for iron", "the R V A for iron", "the R.V.A. for iron"] {
+            #expect(matcher.correct(text) == text)
+        }
+    }
+
     @Test(
         "a file name needs one part spelled the same, and the rest to sound the same from the same letter, with as many beats",
         arguments: [

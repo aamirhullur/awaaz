@@ -171,6 +171,50 @@ import Testing
             ])
     }
 
+    @Test("a meeting line turns a name heard as letters into the dictionary word")
+    func meetingLineLetters() {
+        let line = shaper.shapedLine(
+            "RVA said the build is green", dictionary: DictionaryMatcher(words: ["Arvia"]))
+        #expect(line.text == "Arvia said the build is green")
+        #expect(line.spans.map(\.origin).contains(.matcher(term: "Arvia")))
+    }
+
+    @Test(
+        "letters a snippet's trigger uses go to the snippet, not to a name they spell",
+        arguments: [
+            ("open RVA now", "open Regional Vendor Audit now"),
+            ("open R V A now", "open R V A now"),
+            ("open R.V.A. now", "open R.V.A. now"),
+        ])
+    func snippetHoldsItsLetters(text: String, expected: String) {
+        let snippet = Snippet(trigger: "RVA", text: "Regional Vendor Audit")
+        let matcher = DictionaryMatcher(
+            words: ["Arvia"], replacements: [], holding: [snippet.trigger])
+        let shaper = Shaper(replacements: [], snippets: [snippet])
+        #expect(matcher.correct(text) == text)
+        #expect(
+            shaper.shapedWithProvenance(text, mode: .dictate, dictionary: matcher).text
+                == expected)
+    }
+
+    @Test(
+        "letters a replacement listens for go to the replacement, not to a name they spell",
+        arguments: [
+            ("the RVA for iron", "the RECOMMENDED VITAMIN AMOUNT for iron"),
+            ("the R V A for iron", "the R V A for iron"),
+            ("the R.V.A. for iron", "the R.V.A. for iron"),
+        ])
+    func replacementHoldsItsLetters(text: String, expected: String) {
+        let replacement = Replacement(spoken: "RVA", written: "recommended vitamin amount")
+        let matcher = DictionaryMatcher(words: ["Arvia"], replacements: [replacement])
+        let shaper = Shaper(replacements: [replacement], snippets: [])
+        #expect(matcher.correct(text) == text)
+        #expect(
+            shaper.shapedWithProvenance(text, mode: .dictate, dictionary: matcher).text
+                == expected)
+        #expect(shaper.shapedLine(text, dictionary: matcher).text == expected)
+    }
+
     @Test("a longer snippet never takes a meeting line from a replacement")
     func meetingLineSkipsLongerSnippets() {
         let shaper = Shaper(

@@ -910,6 +910,39 @@ import Testing
         }
     }
 
+    @Test func aLearnedRuleOutOfReachStillHoldsItsLetters() async throws {
+        try await withRig(
+            takes: ["the RVA for iron"],
+            setUp: { store in
+                try store.addWord("Arvia")
+                try store.learnReplacement(
+                    Replacement(spoken: "rva", written: "recommended vitamin amount"), appName: "Notes")
+                try store.recordRevert(spoken: "rva")
+            }
+        ) { rig in
+            #expect(
+                await eventually {
+                    rig.vocabulary.vocabulary.learnedReplacements.map(\.spoken) == ["rva"]
+                })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "the RECOMMENDED VITAMIN AMOUNT for iron ")
+        }
+    }
+
+    @Test func aSnippetTriggerHoldsItsLetters() async throws {
+        try await withRig(
+            takes: ["open RVA now"],
+            setUp: { store in
+                try store.addWord("Arvia")
+                try store.setSnippet(Snippet(trigger: "RVA", text: "Regional Vendor Audit"))
+            }
+        ) { rig in
+            #expect(await eventually { rig.vocabulary.vocabulary.snippets.count == 1 })
+            try await speak(rig)
+            #expect(rig.pastes.texts.last == "open Regional Vendor Audit now ")
+        }
+    }
+
     // ADR 0008 D95
     @Test func provenanceLeavesThePastedTextAlone() async throws {
         let heard = "so the tide field thing new line Done um ok"
