@@ -89,7 +89,44 @@ import Testing
             model.open(E2EFixture.unsortedMeetingID)
             let conversation = try #require(model.conversation)
             #expect(conversation.people.map(\.name) == ["You", "Them"])
-            #expect(conversation.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
+            #expect(
+                conversation.turns.map(\.speaker) == [
+                    "Them", "You", "Them", "You", "Them", "Them", "You", "Them",
+                ])
+        }
+    }
+
+    // ADR 0011 D361
+    @Test func aLongStretchFromThemReadsAsParagraphsEachWithItsTime() async throws {
+        try await withMeetings { model, _, _ in
+            model.open(E2EFixture.unsortedMeetingID)
+            let conversation = try #require(model.conversation)
+            #expect(
+                conversation.turns.map { "\($0.speaker) \(MeetingConversation.clock($0.start))" }
+                    == [
+                        "Them 0:03", "You 0:06", "Them 0:11", "You 0:15", "Them 0:18", "Them 1:03",
+                        "You 1:23", "Them 7:50",
+                    ])
+            #expect(conversation.turns.map(\.lines.count) == [1, 1, 1, 1, 11, 5, 1, 1])
+            #expect(conversation.turns.flatMap(\.lines) == conversation.transcript.lines)
+            let markdown = try #require(model.markdown)
+            let paragraphs = markdown.components(separatedBy: "\n\n")
+            #expect(
+                paragraphs.filter { $0.hasPrefix("**Them** (") }.map { $0.prefix(16) } == [
+                    "**Them** (0:03):", "**Them** (0:11):", "**Them** (0:18):", "**Them** (1:03):",
+                    "**Them** (7:50):",
+                ])
+            let page = conversation.turns.map {
+                "**\($0.speaker)** (\(MeetingConversation.clock($0.start))): \($0.text)"
+            }
+            #expect(
+                (paragraphs.suffix(page.count).joined(separator: "\n\n"))
+                    == page.joined(separator: "\n\n") + "\n",
+                "Copy as Markdown has the page's paragraphs, times and words")
+            #expect(
+                paragraphs.contains(
+                    "**Them** (1:03): Oh, and bring a coat, it gets cold in the garden. Last time everyone was shivering by nine. Now, what was I going to ask you? Oh yes, dessert. Could you make the lemon tart again?"
+                ))
         }
     }
 
@@ -242,7 +279,7 @@ import Testing
         for (index, line) in lines.enumerated() {
             try store.appendLine(
                 to: meeting.id, track: line.0, speakerID: line.1?.id, start: Double(index * 10),
-                end: Double(index * 10 + 5), heard: line.2.lowercased(), text: line.2)
+                end: Double(index * 10 + 9), heard: line.2.lowercased(), text: line.2)
         }
         return (meeting.id, two)
     }
@@ -343,7 +380,10 @@ import Testing
 
             #expect(model.error == nil)
             let conversation = try #require(model.conversation)
-            #expect(conversation.turns.map(\.speaker) == ["Mum", "Robin", "Mum", "Robin", "Mum"])
+            #expect(
+                conversation.turns.map(\.speaker) == [
+                    "Mum", "Robin", "Mum", "Robin", "Mum", "Mum", "Robin", "Mum",
+                ])
             #expect(conversation.turns[1].voice == .you)
             #expect(conversation.people.map(\.name) == ["Robin", "Mum"])
             #expect(model.rows.first { $0.id == E2EFixture.unsortedMeetingID }?.people == ["Mum"])
@@ -354,7 +394,9 @@ import Testing
             undo.undo()
             undo.undo()
             #expect(
-                model.conversation?.turns.map(\.speaker) == ["Them", "You", "Them", "You", "Them"])
+                model.conversation?.turns.map(\.speaker) == [
+                    "Them", "You", "Them", "You", "Them", "Them", "You", "Them",
+                ])
             #expect(try store.meeting(id: E2EFixture.unsortedMeetingID)?.speakers == [])
         }
     }
@@ -429,6 +471,58 @@ import Testing
                 .map { String(read[$0.range].characters) }
             #expect(bold == [name, "You", "Speaker 1", name])
             #expect(String(read.characters).contains("With You, Speaker 1, and \(name)."))
+        }
+    }
+
+    // ADR 0011 D361
+    @Test func aLateLineNeverMovesAParagraphTheOpenMeetingAlreadyShows() async throws {
+        try await withMeetings { model, store, _ in
+            let live = MeetingRecord(startedAt: Self.now, appName: "FaceTime", locale: "en_US")
+            try store.createMeeting(live)
+            for index in 0..<7 {
+                let start = Double(index) * 5.5
+                try store.appendLine(
+                    to: live.id, track: .call, start: start, end: start + 5,
+                    heard: "line \(index + 1)", text: "Line \(index + 1) of the update.")
+            }
+            try store.appendLine(
+                to: live.id, track: .call, start: 39, end: 40.5, heard: "that is all",
+                text: "That is all for the build.")
+            try store.appendLine(
+                to: live.id, track: .call, start: 41, end: 45, heard: "now the notes",
+                text: "Now the release notes.")
+            model.reload()
+            model.open(live.id)
+            @MainActor func read(_ model: MeetingsModel) -> [String] {
+                model.conversation?.turns.map {
+                    "\($0.speaker) \(MeetingConversation.clock($0.start)) \($0.lines.first?.text ?? "")"
+                } ?? []
+            }
+            #expect(
+                read(model) == [
+                    "Them 0:00 Line 1 of the update.", "Them 0:41 Now the release notes.",
+                ])
+
+            try store.appendLine(
+                to: live.id, track: .you, start: 38, end: 38.6, heard: "right", text: "Right.")
+            model.reload()
+            #expect(
+                read(model) == [
+                    "Them 0:00 Line 1 of the update.", "You 0:38 Right.",
+                    "Them 0:39 That is all for the build.", "Them 0:41 Now the release notes.",
+                ],
+                "the late line splits the paragraph it lands in, and 0:41 still starts one")
+            #expect(model.markdown?.contains("**Them** (0:41): Now the release notes.") == true)
+
+            let reopened = MeetingsModel(center: NotificationCenter())
+            reopened.store = store
+            reopened.open(live.id)
+            #expect(
+                read(reopened) == [
+                    "Them 0:00 Line 1 of the update.", "You 0:38 Right.",
+                    "Them 0:39 That is all for the build.",
+                ],
+                "opened afresh, the meeting reads by time")
         }
     }
 

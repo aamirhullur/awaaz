@@ -19,7 +19,7 @@ public struct MeetSignals: Sendable, Equatable {
         }
     }
 
-    // ADR 0017 D26
+    // ADR 0017 D32
     /// The most turns one call keeps; past it, new turns are dropped.
     public static let turnLimit = 20_000
 
@@ -49,7 +49,7 @@ public struct MeetSignals: Sendable, Equatable {
     /// Notes that someone began speaking; ignored while their last turn is still open or already covers that time.
     public mutating func speaking(_ name: String, at start: Date) {
         guard leftAt == nil, open[name] == nil, turns.count < Self.turnLimit else { return }
-        // ADR 0017 D28
+        // ADR 0017 D34
         if let last = latest[name], let end = turns[last].end, start <= end { return }
         let index = turns.partitioningIndex { $0.start > start }
         for (other, place) in open where place >= index { open[other] = place + 1 }
