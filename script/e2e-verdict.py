@@ -171,6 +171,9 @@ def main():
         ran = {without_place(test) for test in stream.ran}
         for test in sorted(set(expected) & ran):
             off_list.append(f"    {test} ran, so take it off the expected list")
+        seen = ran | {without_place(test) for test in stream.not_run}
+        for test in sorted(set(expected) - seen):
+            off_list.append(f"    {test} is in no test of this run, so take it off the expected list")
     if off_list:
         lines.append("==> EXPECTED SKIPS DO NOT MATCH: the list of tests expected not to run is out of date or a test stopped running")
         lines.extend(off_list)

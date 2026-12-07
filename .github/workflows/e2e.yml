@@ -11,6 +11,8 @@ on:
       - "Package.swift"
       - "Package.resolved"
       - "script/build.sh"
+      - "script/signing.sh"
+      - "script/model-layout.sh"
       - "script/e2e.sh"
       - "script/e2e-paths.sh"
       - "script/e2e-verdict.py"
@@ -24,6 +26,8 @@ on:
       - "Package.swift"
       - "Package.resolved"
       - "script/build.sh"
+      - "script/signing.sh"
+      - "script/model-layout.sh"
       - "script/e2e.sh"
       - "script/e2e-paths.sh"
       - "script/e2e-verdict.py"
@@ -32,9 +36,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: e2e-${{ github.ref }}
+  group: e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   # ADR 0013 D350
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

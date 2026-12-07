@@ -47,6 +47,9 @@ done
 if [ "$ALLOW_SKIPS" = "1" ] && [ -n "$EXPECTED_SKIPS" ]; then
   usage_error "--allow-skips and --expected-skips do not go together"
 fi
+if [ -n "$FILTER" ] && [ -n "$EXPECTED_SKIPS" ]; then
+  usage_error "--expected-skips checks a whole run, so it does not go with --filter"
+fi
 if [ "$AWAY" = "0" ]; then
   cat >&2 <<'WARNING'
 warning: script/e2e.sh builds and drives the real Awaaz E2E app in the background. Its windows
