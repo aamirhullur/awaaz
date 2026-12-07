@@ -214,7 +214,7 @@ Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.carryFlag)
 
 Where: `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.staysInBackground)
 
-Whether the app must never take the focus or order a window in front of another app's: every E2E run, which the harness drives in the background while the person works.
+Whether the app must never take the focus or order a window in front of another app's: every E2E run, which the harness drives in the background while the person works. `StaysInBackgroundTests` fails on a call in the app that activates it, raises a window or takes the Dock icon outside a function that reads this flag, unless it is listed there with why, as a non-activating panel is.
 
 ### D36. Stored takes file signals E2E readiness
 
@@ -646,7 +646,7 @@ T3 Code shows a suggested next prompt as the placeholder, and the thread's title
 
 Where: `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.suite); `Tests/AwaazRelaunchTests/RelaunchWatchTests.swift` (RelaunchWatchTests.suite); `Tests/AwaazTests/DictionarySortTests.swift` (DictionarySortTests); `Tests/AwaazTests/E2EModeTests.swift` (E2EModeTests); `Tests/AwaazTests/PageTests.swift` (PageTests.suite); `Tests/AwaazTests/PresencePolicyTests.swift` (PresencePolicyTests.suite); `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.withRig); `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.init)
 
-A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not.
+A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not (515 of them by 2026-12-07). `TestSettingsTests` fails on a suite in any test target whose name is not built from the temporary folder.
 
 ### D108. Raw take driven by hand past shaping
 
@@ -952,7 +952,7 @@ The E2E bundle's id, which only this harness launches.
 
 Where: `Tests/AwaazE2ETests/Harness/E2EEnvironment.swift` (Tag.keysToProcess)
 
-A test of behaviour that exists only as keys (arrow keys in a list, Return on a row, Escape and Tab in a sheet), posted to the app's process with `CGEvent.postToPid`. It may be flaky: an app in the background can drop such keys, and the test then skips.
+A test of behaviour that exists only as keys (arrow keys in a list, Return on a row, Escape and Tab in a sheet), posted to the app's process with `CGEvent.postToPid`. It may be flaky: an app in the background can drop such keys, and the test then skips. `KeysToProcessTagTests` fails on an E2E test whose body calls `keysToProcess` without the tag.
 
 ### D159. PixelImage pixel format
 
@@ -1054,7 +1054,7 @@ Whether `pid` has a window the window server knows but is not showing, as it doe
 
 Where: `Tests/AwaazE2ETests/Harness/Wait.swift` (Wait)
 
-Waits on a condition by polling it, never on a fixed sleep: the app answers through Accessibility and the window server, which give no event to wait for from outside.
+Waits on a condition by polling it, never on a fixed sleep: the app answers through Accessibility and the window server, which give no event to wait for from outside. `RealTimeWaitsTests` fails on a sleep or read of the real clock anywhere else in the E2E tests, unless it is listed there with why.
 
 ### D176. 50 ms poll interval
 

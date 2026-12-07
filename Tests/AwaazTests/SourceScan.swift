@@ -45,4 +45,47 @@ nonisolated enum SourceScan {
     static func text(of file: String) throws -> String {
         try String(contentsOf: sources.appending(path: file), encoding: .utf8)
     }
+
+    static func regex(_ pattern: String) -> Regex<AnyRegexOutput> {
+        try! Regex(pattern).wordBoundaryKind(.simple)
+    }
+
+    static func testFiles(under folder: String = "") -> [String] {
+        let root = tests.path(percentEncoded: false)
+        guard let files = FileManager.default.enumerator(at: tests, includingPropertiesForKeys: nil)
+        else { return [] }
+        return files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map {
+            String(String($0.path(percentEncoded: false).dropFirst(root.count)).trimmingPrefix("/"))
+        }.filter { folder.isEmpty || $0.hasPrefix(folder + "/") }
+    }
+
+    static func testText(of file: String) throws -> String {
+        try String(contentsOf: tests.appending(path: file), encoding: .utf8)
+    }
+
+    static func code(_ text: String) -> String {
+        CommentLexer.swift(text).code.joined(separator: "\n")
+    }
+
+    static func headers(around offset: Int, in code: String) -> [String] {
+        let bytes = Array(code.utf8)
+        var open: [Int] = []
+        for position in 0..<min(offset, bytes.count) {
+            if bytes[position] == UInt8(ascii: "{") { open.append(position) }
+            if bytes[position] == UInt8(ascii: "}") { _ = open.popLast() }
+        }
+        let stops: Set<UInt8> = [UInt8(ascii: "{"), UInt8(ascii: "}"), UInt8(ascii: ";")]
+        return open.reversed().map { brace in
+            var start = brace
+            while start > 0, !stops.contains(bytes[start - 1]) { start -= 1 }
+            return String(decoding: bytes[start..<brace], as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    static func offsets(of pattern: Regex<AnyRegexOutput>, in code: String) -> [Int] {
+        code.matches(of: pattern).map {
+            code.utf8.distance(from: code.startIndex, to: $0.range.lowerBound)
+        }
+    }
 }

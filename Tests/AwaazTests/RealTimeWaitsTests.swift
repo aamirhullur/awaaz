@@ -99,22 +99,56 @@ import Testing
         #expect(Self.waits(in: code) == 0, "counted: \(code)")
     }
 
-    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
+    // ADR 0013 D175
+    static let e2eHelper = "AwaazE2ETests/Harness/Wait.swift"
+
+    static let e2eReviewed: [String: (count: Int, why: String)] = [
+        "AwaazE2ETests/MeetingLiveTests.swift": (
+            4,
+            "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, and no panel opens mid-take; nothing in Accessibility marks the end of a wait for nothing"
+        ),
+        "AwaazE2ETests/Harness/AppSession.swift": (
+            1,
+            "a screenshot is taken again 150 ms later, 6 times at most, until two frames match, so a window still animating is not compared"
+        ),
+    ]
+
+    static func found(in files: [String]) throws -> [String: Int] {
         var found: [String: Int] = [:]
-        for file in Self.sanitizedTestFiles() {
-            let text = try String(
-                contentsOf: SourceScan.tests.appending(path: file), encoding: .utf8)
-            let count = Self.waits(in: text)
+        for file in files {
+            let count = Self.waits(in: try SourceScan.testText(of: file))
             if count > 0 { found[file] = count }
         }
+        return found
+    }
+
+    static func check(
+        _ found: [String: Int], against reviewed: [String: (count: Int, why: String)], fix: String
+    ) {
         for (file, count) in found.sorted(by: { $0.key < $1.key }) {
             #expect(
-                Self.reviewed[file]?.count == count,
-                "\(file) waits on real time \(count) times; move each wait to a TestClock or to the event it waits for (docs/testing.md), or review it in RealTimeWaitsTests"
+                reviewed[file]?.count == count,
+                "\(file) waits on real time \(count) times; \(fix), or review it in RealTimeWaitsTests"
             )
         }
-        for file in Self.reviewed.keys where found[file] == nil {
+        for file in reviewed.keys where found[file] == nil {
             Issue.record("\(file) no longer waits on real time; remove it from RealTimeWaitsTests")
         }
+    }
+
+    // ADR 0013 D318
+    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
+        Self.check(
+            try Self.found(in: Self.sanitizedTestFiles()), against: Self.reviewed,
+            fix:
+                "move each wait to a TestClock or to the event it waits for (docs/testing.md, ADR 0013 D318)"
+        )
+    }
+
+    @Test func everyRealTimeWaitInEndToEndTestsIsInTheWaitHelperOrReviewed() throws {
+        let files = SourceScan.testFiles(under: "AwaazE2ETests").filter { $0 != Self.e2eHelper }
+        Self.check(
+            try Self.found(in: files), against: Self.e2eReviewed,
+            fix: "wait on a condition through Wait.until or Wait.value (ADR 0013 D175)")
     }
 }

@@ -184,7 +184,7 @@ extension E2E {
         }
 
         // ADR 0011 D378
-        @Test func aSecondClickAndEscapeCloseThePanel() async throws {
+        @Test(.tags(.keysToProcess)) func aSecondClickAndEscapeCloseThePanel() async throws {
             try await Self.withCall { app in
                 _ = try await Self.openPanel(app)
                 try #require(app.statusItem).press()

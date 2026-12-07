@@ -29,7 +29,10 @@ enum ExportPanel {
         panel.canCreateDirectories = true
         panel.prompt = "Export"
         panel.message = message
-        NSApplication.shared.activate()
+        // ADR 0013 D35
+        if !E2EMode.staysInBackground {
+            NSApplication.shared.activate()
+        }
         guard panel.runModal() == .OK else { return nil }
         return panel.url
     }
