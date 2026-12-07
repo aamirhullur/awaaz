@@ -1738,7 +1738,7 @@ final class TakeCoordinator {
     private func memoryKey(for front: FrontApp) async -> (key: String, name: String)? {
         guard let bundleID = front.bundleID else { return nil }
         let appName = front.name ?? "the app"
-        guard BoxesModel.isBrowser(bundleID) else { return (bundleID, appName) }
+        guard await Browsers.contains(bundleID, at: front.url) else { return (bundleID, appName) }
         let landing = landing
         let pid = front.pid
         guard let host = await Blocking.run({ landing.site(in: pid) }) else {

@@ -1,3 +1,4 @@
+import AwaazCore
 import Foundation
 import Testing
 
@@ -45,7 +46,8 @@ import Testing
     }
 
     static func match(_ events: [CalendarEvent], in app: String = browser) -> String? {
-        EventMatch.event(recordingAt: start, in: app, among: events)?.title
+        EventMatch.event(
+            recordingAt: start, in: app, isBrowser: Browsers.contains(app), among: events)?.title
     }
 
     @Test func anEventInProgressAtTheStartIsTheMeeting() {
@@ -400,19 +402,35 @@ import Testing
         #expect(event.services == Set(services))
     }
 
+    static func runs(_ service: CallService, in app: String) -> Bool {
+        service.runs(in: app, isBrowser: Browsers.contains(app))
+    }
+
     // ADR 0017 D27
     @Test func aServiceRunsInItsOwnAppOrAKnownBrowser() {
-        #expect(CallService.meet.runs(in: Self.browser))
-        #expect(CallService.meet.runs(in: "com.apple.Safari"))
-        #expect(!CallService.meet.runs(in: Self.zoomApp))
-        #expect(CallService.zoom.runs(in: Self.zoomApp))
-        #expect(CallService.zoom.runs(in: "com.google.Chrome.canary"))
-        #expect(CallService.teams.runs(in: "com.microsoft.teams2"))
-        #expect(!CallService.teams.runs(in: "com.apple.FaceTime"))
-        #expect(!CallService.facetime.runs(in: Self.browser))
+        #expect(Self.runs(.meet, in: Self.browser))
+        #expect(Self.runs(.meet, in: "com.apple.Safari"))
+        #expect(!Self.runs(.meet, in: Self.zoomApp))
+        #expect(Self.runs(.zoom, in: Self.zoomApp))
+        #expect(Self.runs(.zoom, in: "com.google.Chrome.canary"))
+        #expect(Self.runs(.teams, in: "com.microsoft.teams2"))
+        #expect(!Self.runs(.teams, in: "com.apple.FaceTime"))
+        #expect(!Self.runs(.facetime, in: Self.browser))
         for app in [Self.slack, "com.hnc.Discord", "com.example.unknown"] {
-            #expect(!CallService.meet.runs(in: app), "\(app) runs no browser call")
-            #expect(!CallService.zoom.runs(in: app), "\(app) runs no browser call")
+            #expect(!Self.runs(.meet, in: app), "\(app) runs no browser call")
+            #expect(!Self.runs(.zoom, in: app), "\(app) runs no browser call")
         }
+    }
+
+    // ADR 0005 D13
+    @Test func aCallInABrowserOffTheListMatchesItsEvent() {
+        let event = Self.event("Kestrel standup", from: -5, to: 25, notes: Self.meetLink)
+        let ember = "com.example.ember"
+        #expect(
+            EventMatch.event(recordingAt: Self.start, in: ember, isBrowser: true, among: [event])?
+                .title == "Kestrel standup")
+        #expect(
+            EventMatch.event(recordingAt: Self.start, in: ember, isBrowser: false, among: [event])
+                == nil)
     }
 }
