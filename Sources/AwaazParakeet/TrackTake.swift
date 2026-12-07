@@ -14,8 +14,10 @@ public struct TrackTake: Sendable {
     static let margin = sample(at: RollingPass.forcedCutMargin)
     static let cutAfter = sample(at: RollingPass.cutAfter)
     static let cutRetry = sample(at: RollingPass.cutRetry)
-    static let leastGap = sample(at: 0.08)
-    static let clearGap = sample(at: RollingPass.clearGap)
+    // ADR 0002 D188
+    static let jitter = sample(at: RollingPass.jitter)
+    static let commitGap = 2 * jitter
+    static let reach = sample(at: 0.6)
     // ADR 0003 D196
     static let longestFill = sample(at: 0.1)
     // ADR 0002 D187
@@ -165,6 +167,15 @@ public struct TrackTake: Sendable {
         close(at: Self.sample(at: end))
     }
 
+    // ADR 0002 D185
+    /// Ends the track: the open phrase ends at the last sample added, and an ended phrase whose end is past it is heard with the audio there is.
+    public mutating func finish() {
+        if let end = runs.last?.end {
+            close(at: end)
+        }
+        broken = true
+    }
+
     // ADR 0002 D187
     /// Drops the audio from `time` seconds on, as a skip does when it reaches back: a phrase that started there is forgotten, one open across it ends there, and the next phrase is heard with no context before it.
     public mutating func cut(at time: Double) {
@@ -198,12 +209,13 @@ public struct TrackTake: Sendable {
         let first = start(of: phrase, in: run)
         if let end = phrase.end {
             let last = min(end, first + Self.endWindow)
+            guard last <= run.end || isClosed(run) else { return nil }
             return window(
                 phrase, kind: last >= end ? .last : .part, in: run, from: first, to: last,
                 held: runs.last?.end ?? last)
         }
         let newest = run.end
-        guard newest - keptFrom(phrase) >= Self.cutAfter,
+        guard newest - notFinal(phrase) >= Self.cutAfter,
             phrase.triedAt.map({ newest - $0 >= Self.cutRetry }) ?? true
         else { return nil }
         let last = min(newest, first + RollingPass.windowSamples)
@@ -226,35 +238,54 @@ public struct TrackTake: Sendable {
             return Placed(
                 text: text, start: start, end: max(window.first + Self.sample(at: word.end), start))
         }
-        let limit = window.first + window.samples.count - Self.margin
-        let kept: Int
+        let windowEnd = window.first + window.samples.count
+        let limit = windowEnd - Self.margin
+        let ready = words.prefix { $0.end <= limit }.count
+        var kept: Int
         let reached: Int
         switch window.kind {
         case .rolling:
             phrases[0].triedAt = window.held
-            guard let gap = Self.widestGap(in: words, endingBy: limit) else { return nil }
+            guard let gap = Self.gapToCommit(in: words, upTo: ready, latest: false) else {
+                return nil
+            }
             kept = gap
             reached = Self.between(words[gap - 1], words[gap])
         case .part:
-            let ready = words.prefix { $0.end <= limit }.count
-            kept =
-                Self.latestClearGap(in: words, upTo: ready).flatMap {
-                    Self.between(words[$0 - 1], words[$0]) - Self.lookback > window.first
-                        ? $0 : nil
-                } ?? ready
-            if kept < words.count {
-                reached =
-                    kept > 0
-                    ? Self.between(words[kept - 1], words[kept])
-                    : max(min(limit, words[kept].start), from + 1)
+            let movesOn = { (gap: Int) in
+                Self.between(words[gap - 1], words[gap]) - Self.lookback > window.first
+            }
+            if let gap = Self.gapToCommit(in: words, upTo: ready, latest: true, where: movesOn) {
+                kept = gap
+            } else if ready == words.count {
+                kept = ready
             } else {
-                reached = max(limit, (words.last?.start ?? limit) + 1)
+                kept = Self.unsplit(
+                    words,
+                    keeping: Self.spreadGap(in: words, upTo: ready, where: movesOn) ?? ready)
+            }
+            if kept == 0, let first = words.first, first.start < from + Self.jitter {
+                kept = 1
+                while kept < words.count, words[kept].start <= words[kept - 1].start {
+                    kept += 1
+                }
+            }
+            if kept == words.count {
+                reached = words.last.map { max(limit, $0.start + Self.jitter + 1) } ?? limit
+            } else if kept > 0 {
+                reached = Self.between(words[kept - 1], words[kept])
+            } else {
+                reached = max(min(limit, words[0].start - Self.jitter), from + 1)
             }
         case .last:
             kept = words.count
-            reached = through(phrase)
+            reached =
+                words.last.map {
+                    $0.end < windowEnd
+                        ? min($0.end + Self.jitter, through(phrase)) : through(phrase)
+                } ?? from
         }
-        let to = window.kind == .last ? max(phrase.end ?? reached, phrase.done) : reached
+        let to = max(window.kind == .last ? phrase.end ?? reached : reached, phrase.done)
         let segment = segment(Array(words.prefix(kept)), of: phrase, from: phrase.done, to: to)
         committed = max(committed, reached)
         if window.kind == .last {
@@ -285,7 +316,7 @@ public struct TrackTake: Sendable {
             return forget(phrase, ending: end)
         }
         guard let newest = runs.last?.end else { return nil }
-        let from = keptFrom(phrase)
+        let from = notFinal(phrase)
         let kept = newest - RollingPass.windowSamples
         guard kept > from else { return nil }
         phrases[0].done = kept
@@ -301,13 +332,18 @@ public struct TrackTake: Sendable {
 
     private mutating func forget(_ phrase: Phrase, ending end: Int) -> Double {
         phrases.removeFirst()
-        let lost = end - keptFrom(phrase)
+        let lost = end - notFinal(phrase)
         committed = max(committed, through(phrase))
         trim()
         return Self.time(of: max(lost, 0))
     }
 
+    // ADR 0002 D188
     private func keptFrom(_ phrase: Phrase) -> Int {
+        max(committed, phrase.start - Self.reach, audio(of: phrase)?.start ?? phrase.start)
+    }
+
+    private func notFinal(_ phrase: Phrase) -> Int {
         max(committed, phrase.start)
     }
 
@@ -323,8 +359,13 @@ public struct TrackTake: Sendable {
         runs.last { $0.start <= phrase.start } ?? runs.first
     }
 
+    // ADR 0002 D185
     private func start(of phrase: Phrase, in run: Run) -> Int {
-        min(max(run.start, keptFrom(phrase) - Self.lookback), run.end)
+        min(max(run.start, notFinal(phrase) - Self.lookback), run.end)
+    }
+
+    private func isClosed(_ run: Run) -> Bool {
+        broken || runs.last?.start != run.start
     }
 
     private func window(
@@ -338,25 +379,50 @@ public struct TrackTake: Sendable {
     }
 
     // ADR 0002 D185
-    private static func widestGap(in words: [Placed], endingBy limit: Int) -> Int? {
-        var best: (index: Int, gap: Int)?
-        for index in words.indices.dropFirst() where words[index - 1].end <= limit {
-            let gap = words[index].start - words[index - 1].end
-            if gap > best?.gap ?? leastGap {
-                best = (index, gap)
-            }
+    private static func gapToCommit(
+        in words: [Placed], upTo ready: Int, latest: Bool,
+        where allowed: (Int) -> Bool = { _ in true }
+    ) -> Int? {
+        let gaps = gaps(in: words, upTo: ready).filter {
+            words[$0].start - words[$0 - 1].end >= commitGap && allowed($0)
         }
-        return best?.index
+        let ended = gaps.last { words[$0 - 1].text.last.map { ".?!".contains($0) } ?? false }
+        return ended ?? (latest ? gaps.last : widest(of: gaps, in: words))
     }
 
-    private static func latestClearGap(in words: [Placed], upTo ready: Int) -> Int? {
-        (1..<max(min(ready + 1, words.count), 1)).last {
-            words[$0].start - words[$0 - 1].end >= clearGap
+    private static func spreadGap(
+        in words: [Placed], upTo ready: Int, where allowed: (Int) -> Bool
+    ) -> Int? {
+        let spread = { (gap: Int) in words[gap].start - words[gap - 1].start }
+        let gaps = gaps(in: words, upTo: ready).filter { spread($0) > 0 && allowed($0) }
+        return gaps.last { spread($0) > commitGap }
+            ?? gaps.reversed().max { spread($0) < spread($1) }
+    }
+
+    private static func gaps(in words: [Placed], upTo ready: Int) -> Range<Int> {
+        1..<max(min(ready + 1, words.count), 1)
+    }
+
+    private static func widest(of gaps: [Int], in words: [Placed]) -> Int? {
+        gaps.max {
+            words[$0].start - words[$0 - 1].end < words[$1].start - words[$1 - 1].end
         }
     }
 
+    private static func unsplit(_ words: [Placed], keeping count: Int) -> Int {
+        var count = count
+        while count > 0, count < words.count, words[count].start <= words[count - 1].start {
+            count -= 1
+        }
+        return count
+    }
+
+    // ADR 0002 D188
     private static func between(_ kept: Placed, _ next: Placed) -> Int {
-        max(kept.start + 1, min((kept.end + next.start + 1) / 2, next.start))
+        let low = kept.start + jitter + 1
+        let high = next.start - jitter
+        guard low <= high else { return max(kept.start + 1, (kept.start + next.start + 1) / 2) }
+        return min(max((kept.end + next.start + 1) / 2, low), high)
     }
 
     // ADR 0002 D187

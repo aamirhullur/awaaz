@@ -54,6 +54,7 @@ private enum Script {
 private struct Engine {
     var said: [Said]
     var lags: [Double] = [0.04]
+    var context = 0.0
     private(set) var runs: [TrackTake.Window] = []
 
     init(_ said: [Said], lags: [Double] = [0.04]) {
@@ -71,7 +72,8 @@ private struct Engine {
         return HeardPiece(
             words: words.map {
                 HeardPiece.Word(
-                    text: $0.text, start: min($0.start + lag - window.start, length),
+                    text: $0.start - window.start >= context ? $0.text : $0.text + "?",
+                    start: min($0.start + lag - window.start, length),
                     end: min($0.end + lag - window.start, length), confidence: 0.9)
             })
     }
@@ -452,8 +454,8 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         let first = take.heard(
             heard(
                 [
-                    ("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 10.0), ("go", 10.2, 10.4),
-                    ("now", 10.6, 10.9),
+                    ("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 10.0), ("go", 10.3, 10.5),
+                    ("now", 10.7, 11.0),
                 ], in: rolling), in: rolling)
         #expect(first?.words.map(\.text) == ["Get", "ready", "go"])
         take.add(silence(1), at: 12)
@@ -463,7 +465,7 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         let second = take.heard(
             heard(
                 [
-                    ("got", 9.0, 9.3), ("red", 9.35, 9.7), ("go", 10.2, 10.4), ("now", 10.6, 10.9),
+                    ("got", 9.0, 9.3), ("red", 9.35, 9.7), ("go", 10.3, 10.5), ("now", 10.7, 11.0),
                     ("then.", 11.2, 11.5),
                 ], in: last), in: last)
         #expect(second?.words.map(\.text) == ["go", "now", "then."])
@@ -568,8 +570,8 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         let first = take.heard(
             heard(
                 [
-                    ("ready", 9.2, 9.55), ("go", 9.6, 9.8), ("go", 9.84, 10.0),
-                    ("go", 10.16, 10.36), ("now", 10.6, 10.9),
+                    ("ready", 9.0, 9.35), ("go", 9.4, 9.6), ("go", 9.64, 9.8),
+                    ("go", 10.1, 10.3), ("now", 10.5, 10.8),
                 ], in: rolling), in: rolling)
         #expect(first?.words.map(\.text) == ["ready", "go", "go"])
         take.add(silence(1), at: 12)
@@ -577,9 +579,12 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         let last = try #require(take.next)
         #expect(last.kind == .last)
         let second = take.heard(
-            heard([("go", 9.84, 10.0), ("go", 10.16, 10.36), ("now", 10.6, 10.9)], in: last),
+            heard([("go", 9.7, 9.86), ("go", 10.0, 10.2), ("now", 10.5, 10.8)], in: last),
             in: last)
-        #expect(second?.words.map(\.text) == ["go", "now"])
+        #expect(
+            second?.words.map(\.text) == ["go", "now"],
+            "a word placed up to half the gap earlier in the next window is still kept, and the one before it is not kept again"
+        )
     }
 
     // ADR 0002 D185
@@ -637,5 +642,154 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         #expect(abs(second.start - 2.15) < 1 / TrackTake.sampleRate)
         let made = take.heard(heard([("there", 2.2, 2.6)], in: second), in: second)
         #expect(made?.words.map(\.text) == ["there"])
+    }
+
+    // ADR 0002 D188
+    @Test func aSoftWordAtAPhrasesEndItsLastWindowMissedIsKeptOnceByTheNext() throws {
+        var take = TrackTake()
+        take.add(silence(3.4), at: 0)
+        take.open(at: 1)
+        take.end(at: 3)
+        let first = try #require(take.next)
+        #expect(first.kind == .last && first.end == 3)
+        let made = take.heard(heard([("Yes", 1.2, 1.6), ("sure", 2.2, 2.6)], in: first), in: first)
+        #expect(made?.words.map(\.text) == ["Yes", "sure"])
+        take.add(silence(2), at: 3.4)
+        take.open(at: 3.2)
+        take.end(at: 4.6)
+        let second = try #require(take.next)
+        let next = take.heard(
+            heard(
+                [("Yes", 1.2, 1.6), ("sure", 2.28, 2.6), ("too", 2.9, 3.1), ("then", 3.4, 3.8)],
+                in: second), in: second)
+        #expect(next?.words.map(\.text) == ["too", "then"])
+    }
+
+    // ADR 0002 D188
+    @Test func aSoftWordJustBeforeAPhrasesFirstVoiceIsKept() throws {
+        var take = TrackTake()
+        take.add(silence(6), at: 0)
+        take.open(at: 1)
+        take.end(at: 3)
+        let first = try #require(take.next)
+        _ = take.heard(heard([("Yes", 1.2, 1.6), ("sure", 2.2, 2.6)], in: first), in: first)
+        take.open(at: 3.8)
+        take.end(at: 5.2)
+        let second = try #require(take.next)
+        let made = take.heard(
+            heard([("sure", 2.2, 2.6), ("so", 3.7, 3.9), ("then", 4.0, 4.5)], in: second),
+            in: second)
+        #expect(made?.words.map(\.text) == ["so", "then"])
+    }
+
+    // ADR 0002 D185
+    @Test func aLongTurnsLineEndsAfterASentenceRatherThanAtAWiderGap() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        #expect(rolling.kind == .rolling)
+        let made = take.heard(
+            heard(
+                [
+                    ("We", 6.0, 6.3), ("ship", 6.4, 6.7), ("today.", 6.8, 7.2), ("Then", 7.5, 7.8),
+                    ("we", 7.9, 8.1), ("wait", 8.7, 9.0), ("for", 9.1, 9.3), ("it", 10.6, 10.8),
+                ], in: rolling), in: rolling)
+        #expect(made?.words.map(\.text) == ["We", "ship", "today."])
+    }
+
+    // ADR 0002 D188
+    @Test func aRollingCommitNeedsAGapTwiceTheJitter() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        let narrow = take.heard(
+            heard([("Hold", 8.0, 8.4), ("the", 8.6, 8.8), ("line", 8.9, 9.3)], in: rolling),
+            in: rolling)
+        #expect(narrow == nil, "no gap is wide enough to commit at")
+        take.add(silence(2), at: 12)
+        let again = try #require(take.next)
+        let wide = take.heard(
+            heard([("Hold", 8.0, 8.4), ("the", 8.64, 8.8), ("line", 8.9, 9.3)], in: again),
+            in: again)
+        #expect(wide?.words.map(\.text) == ["Hold"])
+    }
+
+    // ADR 0002 D188
+    @Test func twoWordsPlacedAtOneStartAreNeverSplitByAPartsCommit() throws {
+        var take = TrackTake()
+        take.open(at: 0)
+        take.add(silence(17), at: 0)
+        take.end(at: 16)
+        let said = [("a", 12.5, 12.6), ("lot", 12.5, 12.9), ("more.", 13.0, 13.4)]
+        var kept: [String] = []
+        var given = 0
+        while let window = take.next, given < 10 {
+            given += 1
+            let inside = said.filter { $0.1 >= window.start && $0.2 <= window.end }
+            kept += take.heard(heard(inside, in: window), in: window)?.words.map(\.text) ?? []
+        }
+        #expect(given == 2, "a part, then the phrase's last window")
+        #expect(kept == ["a", "lot", "more."])
+    }
+
+    // ADR 0002 D185
+    @Test func aPartsFirstWordThatRunsPastItsMarginIsKept() throws {
+        var take = TrackTake()
+        take.open(at: 0)
+        take.add(silence(17), at: 0)
+        take.end(at: 16)
+        var kept: [String] = []
+        var given = 0
+        while let window = take.next, given < 10 {
+            given += 1
+            let said = [("Mmm", 0.0, 13.0), ("right.", 13.2, 13.6)].filter {
+                $0.1 >= window.start && $0.2 <= window.end
+            }
+            kept += take.heard(heard(said, in: window), in: window)?.words.map(\.text) ?? []
+        }
+        #expect(kept == ["Mmm", "right."])
+    }
+
+    // ADR 0002 D185
+    @Test func aPhraseEndedAheadOfItsAudioWaitsForTheAudio() throws {
+        var take = TrackTake()
+        take.add(silence(2), at: 0)
+        take.open(at: 0.5)
+        take.end(at: 2.6)
+        #expect(take.next == nil, "the audio up to the phrase's end has not come")
+        take.add(silence(1), at: 2)
+        let window = try #require(take.next)
+        #expect(window.kind == .last && abs(window.end - 2.6) < 1 / TrackTake.sampleRate)
+        let made = take.heard(
+            heard([("Wait", 0.6, 1.0), ("here", 2.1, 2.5)], in: window), in: window)
+        #expect(made?.words.map(\.text) == ["Wait", "here"])
+    }
+
+    // ADR 0002 D185
+    @Test func aTrackThatEndedHearsItsLastPhraseWithTheAudioItHas() throws {
+        var take = TrackTake()
+        take.add(silence(2), at: 0)
+        take.open(at: 0.5)
+        take.end(at: 2.6)
+        take.finish()
+        let window = try #require(take.next)
+        #expect(window.kind == .last && window.end == 2)
+        var open = TrackTake()
+        open.add(silence(2), at: 0)
+        open.open(at: 0.5)
+        open.finish()
+        #expect(open.next?.end == 2, "the open phrase ends where the track did")
+    }
+
+    // ADR 0002 D185
+    @Test func aWordJustAfterACommitIsHeardWithTheTwoSecondsBeforeIt() {
+        let said = Script.phrase(from: 3, to: 40)
+        var call = Call([said])
+        call.engine.context = 1.5
+        call.play(to: 43)
+        #expect(call.engine.runs.filter { $0.kind == .rolling }.count >= 2)
+        #expect(call.words == said.words.map(\.text))
     }
 }

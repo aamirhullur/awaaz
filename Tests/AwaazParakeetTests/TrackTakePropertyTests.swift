@@ -23,6 +23,7 @@ private struct Spoken {
     let end: Int
     var placed: Int
     var placedEnd: Int
+    var soft = false
 }
 
 private struct Span {
@@ -52,6 +53,7 @@ private struct Script {
     static let rate = 16_000
     static let pad = 3_200
     static let padding = 4_800
+    static let frame = 1_280
     static let vocabulary = ["go", "now", "the", "yes", "so", "and"]
 
     var said: [Spoken] = []
@@ -60,7 +62,7 @@ private struct Script {
     var skips: [Skip] = []
     var length = 0
     let seed: UInt64
-    private var byPlace: [Int: Int] = [:]
+    let shift: Int
 
     var unsent: [Span] { (breaks + skips.map(\.unsent)).sorted { $0.start < $1.start } }
 
@@ -70,12 +72,16 @@ private struct Script {
             .map(\.index)
     }
 
-    init(seed: UInt64, placing: TrackTakePropertyTests.Placing) {
+    init(seed: UInt64, placing: TrackTakePropertyTests.Placing, shift: Int = frame / 2) {
         self.seed = seed
+        self.shift = shift
         var rng = Seeded(state: seed)
         var at = Int.random(in: 4_000...40_000, using: &rng)
         var spans: [Span] = []
-        for _ in 0..<Int.random(in: 1...5, using: &rng) {
+        var softAfter: Set<Int> = []
+        var tied: Set<Int> = []
+        let count = Int.random(in: 1...5, using: &rng)
+        for index in 0..<count {
             let seconds =
                 [0.4, 2.0, 8.0, 14.0, 20.0, 45.0, 80.0].randomElement(using: &rng)!
                 * Double.random(in: 0.5...1, using: &rng)
@@ -83,10 +89,17 @@ private struct Script {
             let first = said.count
             let begun = at
             while said.count == first || at - begun < Int(seconds * Double(Self.rate)) {
-                let length = Int.random(in: 1_280...9_600, using: &rng)
+                let length =
+                    Int.random(in: 0..<6, using: &rng) == 0
+                    ? Self.frame : Int.random(in: 1_280...9_600, using: &rng)
                 let text =
                     said.count > first && Int.random(in: 0..<4, using: &rng) == 0
                     ? said[said.count - 1].text : Self.vocabulary.randomElement(using: &rng)!
+                if let last = said.last, said.count > first, last.end == at,
+                    last.end - last.start == Self.frame, Bool.random(using: &rng)
+                {
+                    tied.insert(said.count)
+                }
                 said.append(
                     Spoken(
                         index: said.count, text: text, start: at, end: at + length, placed: at,
@@ -101,15 +114,32 @@ private struct Script {
                 default: at += Int.random(in: 16_000...208_000, using: &rng)
                 }
             }
-            at = said[said.count - 1].end
-            spans.append(Span(start: said[first].start - Self.pad, end: at + Self.pad))
-            at +=
-                Bool.random(using: &rng)
-                ? Int.random(in: 9_600...12_800, using: &rng)
-                : Int.random(in: 9_600...48_000, using: &rng)
+            let voiced = said[said.count - 1].end
+            if index < count - 1, Int.random(in: 0..<3, using: &rng) == 0 {
+                let end = voiced + Int.random(in: 1_600...6_400, using: &rng) + Self.pad
+                spans.append(Span(start: said[first].start - Self.pad, end: end))
+                let start = Int.random(
+                    in: max(end - Self.pad, voiced + Self.pad)...(end - 1), using: &rng)
+                said.append(
+                    Spoken(
+                        index: said.count, text: Self.vocabulary.randomElement(using: &rng)!,
+                        start: start, end: end + Int.random(in: 160...1_600, using: &rng),
+                        placed: start, placedEnd: 0, soft: true))
+                said[said.count - 1].placedEnd = said[said.count - 1].end
+                softAfter.insert(spans.count - 1)
+                at = Int.random(in: (end + 6_400)...(start + 12_160), using: &rng)
+            } else {
+                spans.append(Span(start: said[first].start - Self.pad, end: voiced + Self.pad))
+                at =
+                    voiced
+                    + (Bool.random(using: &rng)
+                        ? Int.random(in: 9_600...12_800, using: &rng)
+                        : Int.random(in: 9_600...48_000, using: &rng))
+            }
         }
         length = at + Self.rate
-        for (index, span) in spans.enumerated() where Int.random(in: 0..<3, using: &rng) == 0 {
+        for (index, span) in spans.enumerated()
+        where Int.random(in: 0..<3, using: &rng) == 0 && !softAfter.contains(index) {
             let at = Int.random(in: span.start...(span.end + 4_000), using: &rng)
             let next = index + 1 < spans.count ? spans[index + 1].start : length
             let length = Int.random(in: 4_800...48_000, using: &rng)
@@ -117,8 +147,8 @@ private struct Script {
                 at: at, reach: Int.random(in: 0...min(9_600, length), using: &rng), length: length)
             if skip.removed.end < next - Self.pad { skips.append(skip) }
         }
-        for (span, next) in zip(spans, spans.dropFirst())
-        where Int.random(in: 0..<3, using: &rng) == 0 {
+        for (index, (span, next)) in zip(spans, spans.dropFirst()).enumerated()
+        where Int.random(in: 0..<3, using: &rng) == 0 && !softAfter.contains(index) {
             let from = span.end + 800
             let to = next.start - 800
             guard to - from >= 2_400,
@@ -148,12 +178,13 @@ private struct Script {
             }
         }
         if placing == .late {
-            for index in said.indices {
+            for index in said.indices where !said[index].soft {
                 let word = said[index]
                 let next = index + 1 < said.count ? said[index + 1].start : length
                 let last = !spans.contains { $0.start <= word.start && next < $0.end }
                 let latest = min(
-                    next - 1, last ? word.end + Self.pad + Self.padding - 1 : word.end - 1)
+                    next - 1,
+                    last ? word.end + Self.pad + Self.padding - 1 - shift : word.end - 1)
                 switch Int.random(in: 0..<3, using: &rng) {
                 case 0: break
                 case 1:
@@ -166,36 +197,37 @@ private struct Script {
                 said[index].placedEnd = max(word.end, said[index].placed)
             }
         }
-        byPlace = Dictionary(uniqueKeysWithValues: said.map { ($0.placed, $0.index) })
+        for index in tied.sorted() {
+            said[index].placed = said[index - 1].placed
+            said[index].placedEnd = max(said[index].end, said[index].placed)
+        }
     }
 
-    func hear(_ window: TrackTake.Window) -> HeardPiece {
+    func hear(_ window: TrackTake.Window) -> (piece: HeardPiece, said: [Int]) {
         let first = Int((window.start * Double(Self.rate)).rounded())
         let end = first + window.samples.count
         let seconds = Double(window.samples.count) / Double(Self.rate)
         var rng = Seeded(state: seed ^ UInt64(first) &* 0x2545_F491_4F6C_DD1D)
-        return HeardPiece(
-            words: said.filter { $0.start >= first && $0.end <= end }.map { word in
-                let misheard = word.start < first + 32_000 && Bool.random(using: &rng)
-                return HeardPiece.Word(
+        var words: [HeardPiece.Word] = []
+        var indices: [Int] = []
+        var earliest = first
+        for word in said where word.start >= first && word.end <= end {
+            var moved = Seeded(state: seed ^ UInt64(first) &* 0x9E37 ^ UInt64(word.placed))
+            let by = shift > 0 ? Int.random(in: -shift...shift, using: &moved) : 0
+            let start = max(word.placed + by, earliest)
+            earliest = start
+            let misheard = word.start < first + 32_000 && Bool.random(using: &rng)
+            words.append(
+                HeardPiece.Word(
                     text: misheard ? word.text + "s" : word.text,
-                    start: min(Double(word.placed - first) / Double(Self.rate), seconds),
-                    end: min(Double(word.placedEnd - first) / Double(Self.rate), seconds),
-                    confidence: 0.9)
-            })
-    }
-
-    func spoken(at seconds: Double) -> Int? {
-        let at = Int((seconds * Double(Self.rate)).rounded())
-        if let exact = byPlace[at] { return exact }
-        var low = 0
-        var high = said.count
-        while low < high {
-            let middle = (low + high) / 2
-            if said[middle].start <= at { low = middle + 1 } else { high = middle }
+                    start: min(Double(start - first) / Double(Self.rate), seconds),
+                    end: min(
+                        Double(max(word.placedEnd + by, start) - first) / Double(Self.rate),
+                        seconds),
+                    confidence: 0.9))
+            indices.append(word.index)
         }
-        guard low > 0, said[low - 1].placed > at, said[low - 1].end <= at else { return nil }
-        return low - 1
+        return (HeardPiece(words: words), indices)
     }
 }
 
@@ -207,9 +239,10 @@ private struct Run {
 
     var take = TrackTake()
     var rng: Seeded
-    var kept: [TrackTake.Word] = []
+    var kept: [Int] = []
+    var phantoms = 0
     var given: [Given] = []
-    var inFlight: (TrackTake.Window, HeardPiece)?
+    var inFlight: (window: TrackTake.Window, heard: HeardPiece, said: [Int])?
     var runaway = false
     let patience: Int
     let script: Script
@@ -221,11 +254,38 @@ private struct Run {
     }
 
     mutating func deliver() {
-        guard let (window, heard) = inFlight else { return }
+        guard let (window, heard, said) = inFlight else { return }
         inFlight = nil
         let segment = take.heard(heard, in: window)
         given.append(Given(window: window, kept: segment?.words))
-        kept += segment?.words ?? []
+        guard let segment, !segment.words.isEmpty else { return }
+        let first = Self.sample(window.start)
+        let from = Self.sample(segment.start)
+        let to = Self.sample(segment.end)
+        let count = segment.words.count
+        let distance = { (offset: Int) in
+            segment.words.indices.reduce(0) { total, index in
+                total
+                    + abs(
+                        first + Self.sample(heard.words[offset + index].start)
+                            - Self.sample(segment.words[index].start))
+            }
+        }
+        let offsets = (0..<max(heard.words.count - count + 1, 0)).filter { offset in
+            segment.words.indices.allSatisfy { index in
+                let word = heard.words[offset + index]
+                let placed = first + Self.sample(word.start)
+                return word.text.lowercased() == segment.words[index].text.lowercased()
+                    && placed <= to
+                    && Self.sample(segment.words[index].start) == max(placed, from)
+            }
+        }
+        let offset = offsets.min { distance($0) < distance($1) }
+        if let offset {
+            kept += said[offset..<(offset + count)]
+        } else {
+            phantoms += count
+        }
     }
 
     mutating func hear(finishing: Bool = false) {
@@ -240,12 +300,12 @@ private struct Run {
                 runaway = true
                 return
             }
-            inFlight = (window, script.hear(window))
+            let heard = script.hear(window)
+            inFlight = (window, heard.piece, heard.said)
             guard finishing || Int.random(in: 0..<10, using: &rng) < patience else { return }
             deliver()
         }
     }
-
     mutating func play() {
         let rate = Double(Script.rate)
         var added = 0
@@ -322,6 +382,7 @@ private struct Run {
         .joined(separator: " | ")
     }
 
+    static func sample(_ seconds: Double) -> Int { Int((seconds * Double(Script.rate)).rounded()) }
     static func time(_ samples: Int) -> String { time(Double(samples) / Double(Script.rate)) }
     static func time(_ seconds: Double) -> String { String(format: "%.4f", seconds) }
 }
@@ -344,19 +405,17 @@ private struct Run {
             let script = Script(seed: seed, placing: placing)
             var run = Run(script, seed: seed)
             run.play()
-            let heard = run.kept.map { script.spoken(at: $0.start) }
-            let found = heard.compactMap { $0 }
+            let found = run.kept
             let expected = script.expected
             var counts: [Int: Int] = [:]
             for index in found { counts[index, default: 0] += 1 }
             let lost = expected.filter { counts[$0] == nil }
             let doubled = counts.filter { $0.value > 1 }.keys.sorted()
             let extra = Set(found).subtracting(expected).sorted()
-            let phantoms = heard.count - found.count
             let ordered = zip(found, found.dropFirst()).allSatisfy { $0 < $1 }
             guard
-                !lost.isEmpty || !doubled.isEmpty || !extra.isEmpty || phantoms > 0 || !ordered
-                    || run.runaway
+                !lost.isEmpty || !doubled.isEmpty || !extra.isEmpty || run.phantoms > 0
+                    || !ordered || run.runaway
             else { continue }
             var parts = ["seed \(seed):"]
             if !lost.isEmpty { parts.append("lost \(lost.count) [\(run.report(lost))]") }
@@ -364,7 +423,7 @@ private struct Run {
                 parts.append("doubled \(doubled.count) [\(run.report(doubled))]")
             }
             if !extra.isEmpty { parts.append("extra \(extra.count) [\(run.report(extra))]") }
-            if phantoms > 0 { parts.append("\(phantoms) kept at no word's place") }
+            if run.phantoms > 0 { parts.append("\(run.phantoms) kept at no word's place") }
             if !ordered { parts.append("out of order") }
             if run.runaway { parts.append("next never ran dry") }
             failures.append(parts.joined(separator: " "))
