@@ -1,4 +1,5 @@
 import AVFAudio
+import CoreML
 import Foundation
 import Testing
 
@@ -12,6 +13,11 @@ enum Fixture {
     // ADR 0016 D13
     static let models = ProcessInfo.processInfo.environment["AWAAZ_SPEAKER_MODELS"].map {
         URL(filePath: $0)
+    }
+
+    // ADR 0016 D20
+    static let hasNeuralEngine = MLComputeDevice.allComputeDevices.contains {
+        if case .neuralEngine = $0 { true } else { false }
     }
 
     static func url(_ name: String) throws -> URL {
