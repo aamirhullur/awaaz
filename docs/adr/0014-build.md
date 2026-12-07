@@ -665,3 +665,9 @@ When `flock` answers ENOTSUP or EOPNOTSUPP, as a network volume holding the home
 Where: `script/verify.py` (Bundles.run, stacks)
 
 When a test bundle runs past its time limit, `verify.py` samples every thread of it and of the processes it started for 3 s, into `<bundle>.stacks.txt` beside its log, and only then stops it. CI uploads the logs folder on a failure, so a hang there names the waits it was stuck in, not only the tests that had not ended. On 2026-12-07 the first CI run of the public repo hung in AwaazTests with over a thousand tests open at once, and the log alone could not say what they waited on. The test helper `swift test` uses is signed to allow being sampled, so this needs no extra rights.
+
+### D110. A pinned action keeps its version as a trailing comment
+
+Where: `Tests/AwaazTests/CommentRule.swift` (CommentRule.allowed), `.github/workflows/`
+
+A workflow step that pins an action to a commit names its release in a trailing comment, as `uses: actions/checkout@<sha> # v4.4.0`. Dependabot reads that comment to know which release the commit is and rewrites it when it bumps the pin, so it is a tool directive, and the comment rule admits a trailing `# v` and a version on a workflow line. Without it, pinning the actions on 2026-12-07 failed the comment rule on every CI run.

@@ -139,6 +139,13 @@ nonisolated enum CommentRule {
                     && $0.text.wholeMatch(of: #/# (noqa(: .+)?|type: ignore(\[.*\])?|pragma: .+)/#)
                         != nil
             }),
+        // ADR 0014 D110
+        AllowedComment(
+            kind: "pinned action version", place: "after a uses: line in a workflow",
+            admits: {
+                $0.language == .yaml && $0.trailing
+                    && $0.text.wholeMatch(of: #/# v\d+(\.\d+)*/#) != nil
+            }),
         AllowedComment(
             kind: "shebang", place: "line 1 of a script", admits: { $0.style == .shebang }),
     ]

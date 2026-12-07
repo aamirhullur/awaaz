@@ -172,4 +172,13 @@ import Testing
             )
             .map(\.line) == [4])
     }
+
+    @Test func aPinnedActionKeepsItsVersion() {
+        let yaml = "steps:\n  - uses: actions/checkout@0123abcd # v4.4.0\n  - run: make # note\n"
+        #expect(
+            CommentRule.violations(
+                CommentRule.found(in: yaml, path: ".github/workflows/a.yml", language: .yaml)
+            )
+            .map(\.line) == [3])
+    }
 }
