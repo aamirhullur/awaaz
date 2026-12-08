@@ -1180,7 +1180,7 @@ The apps in /Applications, /System/Applications, their Utilities and ~/Applicati
 
 Where: `Sources/Awaaz/Components/AwaazSheet.swift` (View.awaazConfirmation(item:confirmation:confirm:))
 
-A confirmation about one thing (the profile to delete, the Keep takes question) is presented from that optional value with `sheet(item:)`, which keeps the last value's content while the sheet leaves, so its title does not change on the way out and no stand-in value is needed while nothing is asked.
+A confirmation about one thing or a count (the profile to delete, the Keep takes question, the selected takes to delete, the learned words to remove) is presented from that optional value, fixed when it is asked, with `sheet(item:)`, which keeps the last value's content while the sheet leaves. Its text does not change on the way out or when the selection behind it changes, so it never reads "Delete 0 takes?", and the takes it names are the ones deleted.
 
 ### D197. Sample text is one ignored accessibility element
 
