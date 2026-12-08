@@ -75,7 +75,8 @@ struct MenuContent: View {
     @ViewBuilder private var meeting: some View {
         let menu = MeetingMenu(
             phase: appState.meetings.phase, callApps: appState.callApps,
-            failure: appState.meetings.failure, now: appState.menuOpenedAt)
+            failure: appState.meetings.failure, calendar: appState.calendarAccess,
+            hasMeetings: appState.transcripts.hasMeetings, now: appState.menuOpenedAt)
         if !menu.items.isEmpty {
             Divider()
             ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in
@@ -89,6 +90,10 @@ struct MenuContent: View {
                 case .stop:
                     Button(MeetingMenu.stopTitle) {
                         Task.immediate { await appState.stopRecording() }
+                    }
+                case .useCalendar:
+                    Button(MeetingMenu.calendarTitle) {
+                        Task.immediate { await appState.askForCalendar() }
                     }
                 }
             }
@@ -133,6 +138,10 @@ struct MenuContent: View {
     private var statusLine: String {
         if appState.permissionsMissing {
             return "Permissions needed"
+        }
+        // ADR 0001 D76
+        if appState.coordinator.recognizerStuck {
+            return "Speech engine stuck. Quit and reopen Awaaz."
         }
         if let error = appState.errorMessage {
             return error

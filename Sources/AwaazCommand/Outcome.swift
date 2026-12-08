@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Foundation
 
@@ -17,7 +18,7 @@ enum Outcome: Int32 {
         case .off: self = .off
         case .modelsPreparing: self = .notReady
         case .cancelled: self = .cancelled
-        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .tooLong, .notFound,
+        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .tooLong, .notFound, .stuck,
             .internal:
             self = .failed
         }
@@ -25,10 +26,12 @@ enum Outcome: Int32 {
 
     static func message(_ failure: TranscribeFailure, locale: String? = nil) -> String {
         switch failure {
-        case .busy: "Awaaz is busy with another take or request; try again when it ends."
-        case .off: offline
+        case .busy:
+            "Awaaz is busy with a take, another request or the end of a meeting; try again when it ends."
+        case .off: off(.hearFiles)
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
+        case .stuck: "The speech engine in Awaaz is stuck; quit and reopen Awaaz, then try again."
         case .fileUnreadable: "Awaaz could not read the file it was sent."
         case .unsupportedAudio: "Awaaz cannot hear this kind of audio file."
         case .unsupportedLocale: "Awaaz cannot hear \(locale ?? "its own language") on this Mac."
@@ -37,19 +40,23 @@ enum Outcome: Int32 {
         }
     }
 
-    static let offline = "Let other apps use awaaz is off in Awaaz Settings, General."
+    // ADR 0015 D18
+    static func off(_ access: Access) -> String {
+        "\(access.name) is off in Awaaz Settings, General, Other apps."
+    }
 
     static func message(_ failure: TranscribeFailure, reading request: MeetingsRequest) -> String {
         switch (failure, request) {
         case (.notFound, .show(.id(let id), _)): "Awaaz has no meeting \(id.uuidString)."
         case (.notFound, _): "Awaaz has no meetings yet."
         case (.internal, _): "Awaaz could not read its meetings."
+        case (.off, _): off(.readTakes)
         default: message(failure)
         }
     }
 
     static let takenBack =
-        "A take in Awaaz needed the recognizer, so the request stopped; try again when it ends."
+        "A take or the end of a meeting in Awaaz needed the recognizer, so the request stopped; try again when it ends."
 
     static func message(_ rejection: Rejection) -> String {
         switch rejection {

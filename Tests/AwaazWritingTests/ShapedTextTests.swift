@@ -6,7 +6,7 @@ import Testing
 
 @Suite struct ShapedTextTests {
     private let matcher = DictionaryMatcher(
-        words: ["Aedne", "cmux", "T3 Code", "Claude Code", "CLAUDE.md"],
+        words: ["Aedne", "cmux", "T3 Code", "Claude Code", "CLAUDE.md", "Emdia"],
         replacements: [Replacement(spoken: "post grass", written: "Postgres")])
     private static let replacements = [
         Replacement(spoken: "post grass", written: "Postgres"),
@@ -28,6 +28,7 @@ import Testing
         "scratch that",
         "ping karan, i dont know what see mux is",
         "So T3 code and claude code, then the Claude MD file",
+        "ask M.D.A. about it, then MDA's notes um",
         "caf\u{E9} \u{1F600} um emoji \u{1F1EE}\u{1F1F3} flags new line done",
         "",
         "   ",

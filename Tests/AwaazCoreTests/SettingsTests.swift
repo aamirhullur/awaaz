@@ -1,15 +1,11 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
 @testable import AwaazCore
 
 @Suite struct SettingsTests {
-    // ADR 0013 D107
-    private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-
-    private func defaults() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: suite))
-    }
+    private let defaults = TestDefaults()
 
     @Test("the defaults are the shipped values")
     func shippedDefaults() {
@@ -22,34 +18,29 @@ import Testing
         #expect(!settings.launchAtLogin)
         #expect(settings.keepTakes == .forever)
         #expect(settings.keepMeetings == .forever)
+        #expect(settings.callRules.isEmpty)
         #expect(settings.saveAudio)
         #expect(settings.learnFromFixes)
         #expect(settings.mutesOtherAudio)
         #expect(settings.neverMute.isEmpty)
         #expect(settings.tapsToToggle)
         #expect(settings.hearsLongTakesAsYouGo)
-        #expect(!settings.answersOtherApps)
+        #expect(settings.otherAppsMay.isEmpty)
     }
 
     @Test("loading from an empty suite gives the defaults")
     func loadEmpty() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         #expect(Settings.load(from: defaults) == Settings())
     }
 
     @Test("loading from an empty suite gives the fallback when one is passed")
     func loadEmptyWithFallback() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         let fallback = Settings(hotkey: .rightOption)
         #expect(Settings.load(from: defaults, fallback: fallback) == fallback)
     }
 
     @Test("save then load round trips every field under one key")
     func roundTrip() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(
             hotkey: .rightOption,
             microphonePriority: ["AppleUSBAudioEngine:Shure", "BuiltInMicrophoneDevice"],
@@ -61,11 +52,12 @@ import Testing
             launchAtLogin: true,
             keepTakes: .thirtyDays,
             keepMeetings: .sevenDays,
+            callRules: ["us.zoom.xos": .always, "meet": .never],
             saveAudio: false,
             learnFromFixes: false,
             tapsToToggle: false,
             hearsLongTakesAsYouGo: false,
-            answersOtherApps: true
+            otherAppsMay: [.hearFiles, .readTakes]
         )
         settings.save(to: defaults)
         #expect(Settings.load(from: defaults) == settings)
@@ -75,29 +67,67 @@ import Testing
         #expect(stored?["launchAtLogin"] as? Bool == true)
         #expect(stored?["keepTakes"] as? String == "thirtyDays")
         #expect(stored?["keepMeetings"] as? String == "sevenDays")
+        #expect(
+            stored?["callRules"] as? [String: String] == ["us.zoom.xos": "always", "meet": "never"])
         #expect(stored?["learnFromFixes"] as? Bool == false)
         #expect(stored?["mutesOtherAudio"] as? Bool == false)
         #expect(stored?["tapsToToggle"] as? Bool == false)
-        #expect(stored?["answersOtherApps"] as? Bool == true)
+        #expect(
+            (stored?["otherAppsMay"] as? [String]).map(Set.init) == ["hearFiles", "readTakes"])
+        #expect(stored?["answersOtherApps"] == nil)
+    }
+
+    // ADR 0017 D35
+    @Test func callRulesRoundTrip() throws {
+        Settings(callRules: ["com.tinyspeck.slackmacgap": .always]).save(to: defaults)
+        #expect(Settings.load(from: defaults).callRules == ["com.tinyspeck.slackmacgap": .always])
+        var stored = defaults.dictionary(forKey: Settings.defaultsKey) ?? [:]
+        stored["callRules"] = ["us.zoom.xos": "sometimes"]
+        defaults.set(stored, forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).callRules.isEmpty)
     }
 
     @Test("settings stored before other apps could ask keep other apps out")
     func otherAppsAreOutForOlderSettings() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["hotkey": "fnGlobe", "saveAudio": true], forKey: Settings.defaultsKey)
-        #expect(!Settings.load(from: defaults).answersOtherApps)
+        #expect(Settings.load(from: defaults).otherAppsMay.isEmpty)
         defaults.set(
             ["hotkey": "fnGlobe", "answersOtherApps": "yes"], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
-        #expect(!loaded.answersOtherApps)
+        #expect(loaded.otherAppsMay.isEmpty)
         #expect(loaded.hotkey == .fnGlobe)
+    }
+
+    // ADR 0010 D104
+    @Test("the one old switch on lets other apps hear files and nothing else")
+    func theOldSwitchBecomesHearOnly() throws {
+        defaults.set(["hotkey": "fnGlobe", "answersOtherApps": true], forKey: Settings.defaultsKey)
+        let loaded = Settings.load(from: defaults)
+        #expect(loaded.otherAppsMay == [.hearFiles])
+        #expect(loaded.hotkey == .fnGlobe)
+        loaded.save(to: defaults)
+        let stored = defaults.dictionary(forKey: Settings.defaultsKey)
+        #expect(stored?["answersOtherApps"] == nil)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.hearFiles])
+        defaults.set(
+            ["answersOtherApps": true, "otherAppsMay": ["readTakes"]],
+            forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.readTakes])
+        defaults.set(
+            ["answersOtherApps": false, "otherAppsMay": ["readTakes", "flyToTheMoon"]],
+            forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.readTakes])
+    }
+
+    @Test("Names from Meet is off by default and kept once on")
+    func namesFromMeetIsKept() throws {
+        #expect(!Settings.load(from: defaults).otherAppsMay.contains(.meetNames))
+        Settings(otherAppsMay: [.meetNames]).save(to: defaults)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.meetNames])
     }
 
     @Test("unreadable stored settings fall back to the defaults")
     func unreadableStored() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("not a dictionary", forKey: Settings.defaultsKey)
         #expect(Settings.load(from: defaults) == Settings())
         defaults.set(["hotkey": 42], forKey: Settings.defaultsKey)
@@ -106,8 +136,6 @@ import Testing
 
     @Test("keys missing from older stored settings take their defaults")
     func missingKeysTakeDefaults() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["hotkey": "rightOption", "saveAudio": false], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
         #expect(loaded == Settings(hotkey: .rightOption, saveAudio: false))
@@ -115,8 +143,6 @@ import Testing
 
     @Test("settings stored before tap to toggle existed tap, and hear long takes as they go")
     func tapAndRollingAreOnForOlderSettings() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["hotkey": "fnGlobe", "saveAudio": true], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
         #expect(loaded.tapsToToggle)
@@ -125,8 +151,6 @@ import Testing
 
     @Test("settings stored before learning from fixes existed learn from fixes")
     func learningIsOnForOlderSettings() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(
             ["hotkey": "fnGlobe", "retentionDays": 7, "saveAudio": true],
             forKey: Settings.defaultsKey)
@@ -135,8 +159,6 @@ import Testing
 
     @Test("settings stored before muting existed mute other audio, with no exceptions")
     func mutingIsOnForOlderSettings() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["hotkey": "fnGlobe", "saveAudio": true], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
         #expect(loaded.mutesOtherAudio)
@@ -153,8 +175,6 @@ import Testing
     func otherAudioChoiceMigrates(
         choice: String, mutes: Bool, neverMute: [Settings.MuteException]
     ) throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(
             ["hotkey": "rightOption", "otherAudio": choice], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
@@ -165,8 +185,6 @@ import Testing
 
     @Test("an unreadable exception list keeps every other setting")
     func badExceptionsKeepTheRest() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(
             ["hotkey": "rightOption", "neverMute": "zoom", "mutesOtherAudio": false],
             forKey: Settings.defaultsKey)
@@ -183,8 +201,6 @@ import Testing
             (1, .oneDay), (14, .thirtyDays),
         ])
     func legacyRetentionDays(days: Int, expected: TakeRetention) throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["retentionDays": days], forKey: Settings.defaultsKey)
         #expect(Settings.load(from: defaults).keepTakes == expected)
         Settings.load(from: defaults).save(to: defaults)
@@ -195,8 +211,6 @@ import Testing
 
     @Test("a stored choice wins over the days an older build left")
     func keepTakesWinsOverLegacyDays() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(
             ["retentionDays": 30, "keepTakes": "dontKeep"], forKey: Settings.defaultsKey)
         #expect(Settings.load(from: defaults).keepTakes == .dontKeep)
@@ -205,8 +219,6 @@ import Testing
     // ADR 0007 D109
     @Test("settings stored before meetings keep meetings for ever")
     func keepMeetingsDefaultsForOlderSettings() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["keepTakes": "sevenDays"], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
         #expect(loaded.keepTakes == .sevenDays)
@@ -228,8 +240,6 @@ import Testing
 
     @Test("saving again replaces the stored settings")
     func saveReplaces() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         Settings(launchAtLogin: true).save(to: defaults)
         Settings().save(to: defaults)
         #expect(Settings.load(from: defaults) == Settings())

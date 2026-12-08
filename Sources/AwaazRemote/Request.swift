@@ -1,9 +1,11 @@
-/// A request a client sends, one JSON line each.
+/// A request a client sends, one JSON line each; replies carry no request id and can come in either order, so read a request's last event before sending another that is answered (a cancel may go while a request runs, and a Meet signal is answered only when refused).
 public enum Request: Sendable, Equatable {
     case status
     case transcribe(TranscribeRequest)
     case cancel
     case meetings(MeetingsRequest)
+    /// Something the Meet extension saw on a call; answered only when the app refuses it.
+    case meet(MeetSignal)
 }
 
 /// Asks the app to hear the audio file sent with the request as an open file descriptor.

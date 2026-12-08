@@ -7,13 +7,8 @@ struct NeverMuteList: View {
     @Environment(AppState.self) private var appState
     // ADR 0003 D2
     @State private var playing: [PlayingApp] = []
-
     // ADR 0003 D3
-    static let browsers = [
-        "com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser",
-        "org.mozilla.firefox", "com.brave.Browser", "com.microsoft.edgemac", "net.imput.helium",
-        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "app.zen-browser.zen",
-    ]
+    @State private var browsers: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,6 +26,20 @@ struct NeverMuteList: View {
             }
         }
         .task { await refresh() }
+        .task(id: appState.settings.neverMute.map(\.bundleID)) {
+            browsers = await Self.browsers(among: appState.settings.neverMute.map(\.bundleID)) {
+                NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
+            }
+        }
+    }
+
+    // ADR 0003 D3
+    static func browsers(among ids: [String], at url: (String) -> URL?) async -> Set<String> {
+        var found: Set<String> = []
+        for id in ids where await Browsers.contains(id, at: url(id)) {
+            found.insert(id)
+        }
+        return found
     }
 
     private var addMenu: some View {
@@ -48,7 +57,7 @@ struct NeverMuteList: View {
                 Divider()
             }
             Button("Choose Other App...") {
-                if let picked = AppPicker.pick() { add(picked.bundleID, name: picked.name) }
+                AppPicker.pick { add($0, name: $1) }
             }
         }
         .fixedSize()
@@ -70,7 +79,10 @@ struct NeverMuteList: View {
                 Text(app.name)
                     .font(Brand.Card.rowTitle)
                     .foregroundStyle(Brand.Color.textPrimary)
-                if let note = Self.note(for: app.bundleID, installed: installed != nil) {
+                if let note = Self.note(
+                    for: app.bundleID, installed: installed != nil,
+                    isBrowser: browsers.contains(app.bundleID))
+                {
                     Text(note)
                         .font(Brand.Card.rowDetail)
                         .foregroundStyle(Brand.Color.textTertiary)
@@ -89,9 +101,10 @@ struct NeverMuteList: View {
         .accessibilityElement(children: .contain)
     }
 
-    static func note(for bundleID: String, installed: Bool) -> String? {
+    static func note(for bundleID: String, installed: Bool, isBrowser: Bool) -> String? {
         if !installed { return "Not on this Mac" }
-        if browsers.contains(where: { bundleID.hasPrefix($0) }) {
+        // ADR 0003 D3
+        if isBrowser || Browsers.contains(bundleID) {
             return "Every tab keeps playing, videos too"
         }
         return nil

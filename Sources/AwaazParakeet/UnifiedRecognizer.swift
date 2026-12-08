@@ -106,6 +106,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     private var wholeLoading: Task<any WholeTakeHearing, any Error>?
     // ADR 0002 D56
     private var whole: (any WholeTakeHearing)?
+    // ADR 0002 D191
+    private var wholeBusy = false
+    // ADR 0002 D191
+    private var wholeWaiting: [CheckedContinuation<Void, Never>] = []
+    var wholeRunsWaiting: Int { wholeWaiting.count }
     // ADR 0002 D57
     private var usesWholeTake = true
     // ADR 0002 D58
@@ -225,7 +230,10 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         rolling.chain = Task {
             await previous?.value
             let started = ContinuousClock.now
-            let heard = try? await whole.transcribeWithTimings(slice)
+            let heard = try? await self.onWhole {
+                try self.stillOwn(take)
+                return try await whole.transcribeWithTimings(slice)
+            }
             self.absorb(
                 heard, into: take, windowStart: startSeconds, end: endSeconds, began: started)
         }
@@ -381,6 +389,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 Self.isQuiet(current.samples[$0.heard...], after: current.samples[..<$0.heard])
                     ? $0 : nil
             }
+            // ADR 0002 D191
+            if early == nil { current.headStart?.pass.cancel() }
             try await current.work?.value
             try stillOwn(current.id)
             // ADR 0002 D75
@@ -546,7 +556,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let directory = modelsDirectory
         let streaming = loading
         let load = loadWhole
-        let task = Task {
+        // ADR 0002 D4
+        let task = Task(priority: .userInitiated) {
             _ = try? await streaming?.value
             return try await load(directory)
         }
@@ -576,7 +587,10 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 let hear: (Range<Int>) async throws -> [RollingPass.Token] = { range in
                     try Task.checkCancellation()
                     let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
-                    let heard = try await whole.transcribeWithTimings(Array(samples[range]))
+                    let heard = try await self.onWhole {
+                        try Task.checkCancellation()
+                        return try await whole.transcribeWithTimings(Array(samples[range]))
+                    }
                     let tokens = heard.tokenTimings.map {
                         RollingPass.Token(
                             text: $0.token, start: $0.startTime + offset, end: $0.endTime + offset)
@@ -628,7 +642,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D181
-    /// Hears one piece of audio, 16 kHz mono and at most `RollingPass.windowSamples` long, on the loaded whole-take engine, with each word's emission time; refuses at once while a take runs or before that engine is loaded, and throws `CancellationError` once its task is cancelled.
+    /// Hears one piece of audio, 16 kHz mono and at most `RollingPass.windowSamples` long, on the loaded whole-take engine, with each word's emission time, after waiting for its turn on that engine; refuses while a take runs (at once, or when its turn comes) or before that engine is loaded, and throws `CancellationError` once its task is cancelled.
     public func hear(piece samples: [Float]) async throws -> HeardPiece {
         try Task.checkCancellation()
         guard session == nil else { throw RecognitionError.alreadyRunning }
@@ -641,16 +655,39 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let padding = min(
             Int(Self.wholeTakeSilence * SpeechAudio.sampleRate),
             RollingPass.windowSamples - samples.count)
+        let padded = samples + [Float](repeating: 0, count: padding)
         let heard: WholeUnifiedEngine.TranscriptionWithTimings
         do {
-            heard = try await whole.transcribeWithTimings(
-                samples + [Float](repeating: 0, count: padding))
+            heard = try await onWhole {
+                try Task.checkCancellation()
+                guard session == nil else { throw RecognitionError.alreadyRunning }
+                return try await whole.transcribeWithTimings(padded)
+            }
         } catch {
             try Task.checkCancellation()
             throw error
         }
         try Task.checkCancellation()
         return Self.piece(of: heard.tokenTimings, lasting: seconds)
+    }
+
+    // ADR 0002 D191
+    private func onWhole(
+        _ run: () async throws -> WholeUnifiedEngine.TranscriptionWithTimings
+    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        if wholeBusy {
+            await withCheckedContinuation { wholeWaiting.append($0) }
+        } else {
+            wholeBusy = true
+        }
+        defer {
+            if wholeWaiting.isEmpty {
+                wholeBusy = false
+            } else {
+                wholeWaiting.removeFirst().resume()
+            }
+        }
+        return try await run()
     }
 
     // ADR 0002 D182
@@ -869,7 +906,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             }
         ) {
             let manager = WholeUnifiedEngine()
-            try await manager.loadModels(from: ModelHome.settle(bundled))
+            try await manager.loadModels(from: await ModelHome.settled(bundled))
             return manager
         }
         // ADR 0002 D98
@@ -904,7 +941,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 }
             ) {
                 let manager = LiveUnifiedEngine(config: latency.config)
-                try await manager.loadModels(from: ModelHome.settle(bundled))
+                try await manager.loadModels(from: await ModelHome.settled(bundled))
                 return manager
             }
             Log.parakeet.notice(

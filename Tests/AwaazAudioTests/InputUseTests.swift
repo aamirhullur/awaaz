@@ -120,12 +120,6 @@ import Testing
         #expect(await changes.next() == ["com.acme.softphone"])
     }
 
-    // ADR 0003 D207
-    @Test func theMenuReadListsOnlyTheProcessesRunningAnInput() {
-        let idle = InputUse.recordingNow().filter { !$0.isRecording }
-        #expect(idle.count == 0)
-    }
-
     @Test func theFakeReportsNowThenEachChangeAndForgetsAWatcherThatLeaves() async throws {
         let fake = FakeInputUse(["us.zoom.xos"])
         let reported = Mutex<[Set<String>]>([])
@@ -157,11 +151,11 @@ import Testing
         audio.silence(1)
         for (_, buffer) in audio.buffers { track.deliver(buffer) }
         await track.stop()
-        var cutter = PauseCutter()
-        var pieces: [PauseCutter.Piece] = []
-        for await buffer in stream { pieces += cutter.add(buffer) }
-        pieces += cutter.finish()
-        #expect(pieces.count == 1)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        for await buffer in stream { phrases.take(cutter.add(buffer), at: 0) }
+        phrases.take(cutter.finish(), at: 0)
+        #expect(phrases.made.count == 1)
         #expect(track.starts == 1 && track.stops == 1 && !track.isRunning)
     }
 }

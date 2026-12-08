@@ -13,7 +13,7 @@ thread rendering, is split across processes, and is left out of the sanitized ru
 cost minutes and can find no race.
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
-                        [--skip TARGET]
+                        [--skip TARGET] [--self-test]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
@@ -21,6 +21,10 @@ Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--
   --dry-run     says which targets would run, and runs nothing.
   --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
                 only the Mac that recorded them.
+  --self-test   checks the failure report against the logs in script/tests/fixtures, and
+                runs nothing else.
+  AWAAZ_SCRATCH_PATH  the build folder for tests, .build-verify when unset; in a worktree,
+                set it to .build so swift test, this script and script/e2e.sh share one build.
 """
 
 import argparse
@@ -38,6 +42,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "script"))
+import bounded  # noqa: E402
 CACHE = Path.home() / "Library/Caches/awaaz-verify"
 CHECKS = {
     # ADR 0014 D83
@@ -54,9 +60,21 @@ EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude"
 EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
 UI_SHARDS = 4
 # ADR 0014 D86
-TIME_LIMITS = {"tests": 5 * 60, "thread": 15 * 60, "address": 15 * 60}
+# ADR 0013 D392
+TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
+               "address": 15 * 60}
 # ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
+# ADR 0014 D112
+SHOWN_PER_FAILURE = 40
+SHOWN_IN_ALL = 400
+SHOWN_WIDTH = 300
+FIXTURES = Path(__file__).resolve().parent / "tests/fixtures"
+DIAGNOSTIC = re.compile(r"\S.*?:\d+(?::\d+)?: (error|warning|note): ")
+PROGRESS = re.compile(r"\[\d+\s*/\s*\d+\]|\[[A-Z][^\]]*\]$|(?:error|warning): ")
+GUTTER = re.compile(r"\s*\d*\s*\|")
+ISSUE = re.compile(r"\S+ Test (.+?) recorded an issue\b")
+XCTEST_ISSUE = re.compile(r"\S.*?:\d+: error: -\[(\S+) (\S+)\] : ")
 
 
 def run(args, check=False, **kwargs):
@@ -209,13 +227,50 @@ class Bundles:
         seconds and was stopped."""
         started = time.monotonic()
         with open(log, "w") as output:
+            process = subprocess.Popen(self.command(name, filters), env=self.environment(name),
+                                       cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
-                result = subprocess.run(self.command(name, filters), env=self.environment(name),
-                                        cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
-                                        timeout=limit)
+                status = process.wait(timeout=limit)
             except subprocess.TimeoutExpired:
+                pids = [process.pid]
+                try:
+                    pids = tree_of(process.pid)
+                    stacks(pids, Path(log).with_suffix(".stacks.txt"))
+                except (OSError, subprocess.SubprocessError) as error:
+                    say(f"    could not sample the hung process: {error}")
+                finally:
+                    for each in reversed(pids):
+                        try:
+                            os.kill(each, 9)
+                        except ProcessLookupError:
+                            pass
+                    process.wait()
                 return None, time.monotonic() - started
-        return result.returncode, time.monotonic() - started
+        return status, time.monotonic() - started
+
+
+def tree_of(pid):
+    """`pid` and every process it started, parents before their children."""
+    pids, pending = [], [pid]
+    while pending:
+        parent = pending.pop()
+        pids.append(parent)
+        children = subprocess.run(["pgrep", "-P", str(parent)], text=True, capture_output=True)
+        pending += [int(child) for child in children.stdout.split()]
+    return pids
+
+
+def stacks(pids, path):
+    """Every thread's stack in the hung test processes `pids`, written to `path` beside its
+    log, so a hang names the waits it is stuck in, not only its tests."""
+    # ADR 0014 D109
+    with open(path, "w") as output:
+        for each in pids:
+            output.write(f"==> sample {each}\n")
+            output.flush()
+            subprocess.run(["sample", str(each), "3", "-mayDie"], stdout=output,
+                           stderr=subprocess.STDOUT, timeout=120, check=False)
+    say(f"    stacks of the hung process: {path}")
 
 
 def unfinished(text):
@@ -249,6 +304,166 @@ def failures(text):
     return names
 
 
+def compiler_errors(text):
+    """Each compiler error in a build log, once, with the lines that show where it is: the
+    source and caret lines under it, and its notes."""
+    errors = {}
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        found = DIAGNOSTIC.match(line)
+        if not found or found.group(1) != "error" or line in errors:
+            continue
+        block = [line]
+        for following in lines[index + 1:]:
+            diagnostic = DIAGNOSTIC.match(following)
+            if (not following.strip() or PROGRESS.match(following)
+                    or (diagnostic and diagnostic.group(1) != "note")
+                    or len(following) > 4 * SHOWN_WIDTH):
+                break
+            if not (diagnostic or GUTTER.match(following) or following[0].isspace()
+                    or len(block) == 1):
+                break
+            block.append(following)
+        errors[line] = block
+    return list(errors.items())
+
+
+def test_issues(text):
+    """Every issue a test log records, with its detail lines, by test, in the order each test
+    first recorded one: Swift Testing's `recorded an issue` with the lines under it, and
+    XCTest's `file:line: error:`."""
+    issues = {}
+    current = None
+    for line in text.splitlines():
+        swift_testing = ISSUE.match(line)
+        xctest = XCTEST_ISSUE.match(line)
+        if swift_testing or xctest:
+            name = (swift_testing.group(1) if swift_testing
+                    else f"{xctest.group(1)}.{xctest.group(2)}")
+            current = issues.setdefault(name, [])
+            current.append(line)
+        elif current is not None and line[:1] in ("\u21b3", " ", "\t") and line.strip():
+            current.append(line)
+        else:
+            current = None
+    return list(issues.items())
+
+
+def excerpt(groups, logs, budget):
+    """The lines of `groups`, (name, lines) pairs, to print under a FAIL line: at most
+    SHOWN_PER_FAILURE of each group and `budget[0]` in all, which it spends, each cut said
+    with where the full log is."""
+    shown, cut, groups_cut = [], 0, 0
+    where = ", ".join(str(log) for log in logs)
+    for name, lines in groups:
+        room = min(SHOWN_PER_FAILURE, max(budget[0], 0))
+        shown += ["        " + line[:SHOWN_WIDTH] for line in lines[:room]]
+        budget[0] -= min(room, len(lines))
+        if len(lines) > room and room == SHOWN_PER_FAILURE:
+            shown.append(f"        ... {len(lines) - room} more lines of {name}; full log: {where}")
+        elif len(lines) > room:
+            cut += len(lines) - room
+            groups_cut += 1
+    if cut:
+        shown.append(f"        ... {cut} more lines of {groups_cut} more failures cut, past "
+                     f"{SHOWN_IN_ALL} lines in all; full log: {where}")
+    return shown
+
+
+def build_report(stdout, stderr, log, budget):
+    """What a failed build prints: each compiler error with its source lines, or the end of
+    its output when it names none."""
+    errors = compiler_errors(stdout + stderr)
+    if not errors:
+        return (stdout[-4000:] + stderr[-4000:]).splitlines()
+    return excerpt(errors, [log], budget)
+
+
+def test_report(text, marker, logs, budget):
+    """What a failed test bundle prints under its FAIL line: the sanitizer's first report when
+    `marker` is set, every issue each test recorded, or else the log's first line."""
+    lines = text.splitlines()
+    shown = []
+    if marker:
+        shown.append("        " + next(line for line in lines if marker in line)[:SHOWN_WIDTH])
+    issues = test_issues(text)
+    if issues:
+        shown += excerpt(issues, logs, budget)
+    elif not marker:
+        shown.append("        " + (lines[0][:SHOWN_WIDTH] if lines else "no output"))
+    return shown
+
+
+def fixture(name):
+    """A log under script/tests/fixtures, its non-ASCII characters kept there as \\uXXXX."""
+    text = (FIXTURES / name).read_text()
+    return re.sub(r"\\u([0-9a-f]{4})", lambda found: chr(int(found.group(1), 16)), text)
+
+
+def self_test():
+    """The failure report checked against real CI logs, trimmed; the problems found."""
+    problems = []
+
+    def expect(label, wanted, shown):
+        missing = [line for line in wanted if not any(line in each for each in shown)]
+        if missing:
+            problems.append(f"self-test: {label}: the report leaves out {missing}; it shows:\n"
+                            + "\n".join(shown[:30]))
+
+    build = fixture("build-compiler-error.log")
+    error = "cannot convert value of type 'String' to expected argument type 'Character'"
+    shown = build_report("", build, Path("build.log"), [SHOWN_IN_ALL])
+    expect("compiler error", [
+        "CaretSurroundingsTests.swift:29:94: error: " + error,
+        '29 |         #expect(CaretSurroundings.read(from: field) == CaretSurroundings(',
+        "`- error: " + error], shown)
+    if any("-load-resolved-plugin" in line for line in shown):
+        problems.append("self-test: compiler error: the report shows the compile command")
+
+    llvm = ("Compiling A.swift\n/w/A.swift:3:18: error: cannot assign\nlet a: Int = \"s\"\n"
+            "                 ^~~\n/w/A.swift:1:1: note: declared here\n/w/B.swift:2:1: warning: x\n")
+    shown = build_report(llvm, "", Path("build.log"), [SHOWN_IN_ALL])
+    expect("compiler error, one line form", ["A.swift:3:18: error: cannot assign",
+                                             'let a: Int = "s"', "^~~", "note: declared here"],
+           shown)
+    if any("warning" in line for line in shown):
+        problems.append("self-test: compiler error, one line form: the report shows a warning")
+
+    tests = fixture("swift-testing-failures.log")
+    shown = test_report(tests, None, [Path("AwaazTests.log")], [SHOWN_IN_ALL])
+    expect("test issues", [
+        "Test everyADREntryHasAPointer() recorded an issue at CommentRuleTests.swift:17:9",
+        "docs/adr/0003-audio.md:1245 ADR entry 0003/D207 that no pointer names",
+        "orphans \u2192 [",
+        "Test everySleepInALoopIsReviewed() recorded an issue at IdleFreeTests.swift:189:13",
+        "reviewed[file]?.count \u2192 nil",
+        "Test noWriteAwaitsInTheMiddle() recorded an issue at AwaitInWriteTests.swift:28:9",
+        "found \u2192 [\"CallWatcher.swift:85\"]",
+        "Test everyBlockingCallIsReviewed() recorded an issue at BlockingCallsTests.swift:38:13",
+        "Awaaz/Meetings/CallWatcher.swift has 1 blocking calls",
+        "AwaazMeetings/CallWatch.swift has 1 blocking calls"], shown)
+    if len(shown) != 6 + 5 + 5 + 10 or any("\u25c7" in line for line in shown):
+        problems.append("self-test: test issues: the report shows other lines:\n"
+                        + "\n".join(shown))
+
+    xctest = ("Test Case '-[AwaazTests.ATests testB]' started.\n"
+              "/w/ATests.swift:9: error: -[AwaazTests.ATests testB] : XCTAssertEqual failed: "
+              "(\"1\") is not equal to (\"2\")\nTest Case '-[AwaazTests.ATests testB]' failed\n")
+    expect("XCTest issue", ["ATests.swift:9: error: -[AwaazTests.ATests testB]"],
+           test_report(xctest, None, [Path("a.log")], [SHOWN_IN_ALL]))
+
+    many = "".join(f"\u2718 Test t{n}() recorded an issue at A.swift:1:1: Expectation failed\n"
+                   + "\u21b3 detail\n" * 49 for n in range(12))
+    shown = test_report(many, None, [Path("a.log")], [SHOWN_IN_ALL])
+    expect("cap", ["... 10 more lines of t0(); full log: a.log",
+                   f"... 100 more lines of 2 more failures cut, past {SHOWN_IN_ALL} lines in all; "
+                   "full log: a.log"],
+           shown)
+    if len([line for line in shown if "..." not in line]) != SHOWN_IN_ALL:
+        problems.append(f"self-test: cap: the report shows {len(shown)} lines")
+    return problems
+
+
 def shards(tests, count):
     """The UI suite's tests dealt into `count` filters, one regex per test, by suite so a
     suite's setup is shared, the largest suites first onto the emptiest shard."""
@@ -280,16 +495,27 @@ def verify(check, args, root_tree, targets, toolchain):
     if args.dry_run:
         return True
     started = time.monotonic()
-    build = run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
-                 *config["flags"]])
+    logs = ROOT / config["scratch"] / "verify-logs"
+    shutil.rmtree(logs, ignore_errors=True)
+    logs.mkdir(parents=True, exist_ok=True)
+    budget = [SHOWN_IN_ALL]
+    # ADR 0014 D114
+    build = bounded.run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
+                         *config["flags"]], bounded.limit(), cwd=ROOT, text=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if build.returncode == bounded.TIMED_OUT:
+        say(f"error: the {check} build ran past {bounded.limit()} s and was stopped"
+            " (AWAAZ_HEAVY_TIMEOUT)")
+        return False
     if build.returncode != 0:
-        say(build.stdout[-4000:] + build.stderr[-4000:])
-        say(f"error: the {check} build failed")
+        build_log = logs / "build.log"
+        build_log.write_text(build.stdout + build.stderr)
+        for line in build_report(build.stdout, build.stderr, build_log, budget):
+            say(line)
+        say(f"error: the {check} build failed; full log: {build_log}")
         return False
     say(f"    built in {time.monotonic() - started:.0f} s")
     bundles = Bundles(config["scratch"], config["flags"])
-    logs = ROOT / config["scratch"] / "verify-logs"
-    logs.mkdir(parents=True, exist_ok=True)
     jobs = []
     for name in pending:
         if name == "AwaazUITests":
@@ -333,14 +559,9 @@ def verify(check, args, root_tree, targets, toolchain):
                     else f"tests failed: {', '.join(failures(text)) or 'none named'}" if ran
                     else "the tests did not run")
             say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log in runs)}")
-            first = MARKERS.get(check) if reports else None
-            lines = text.splitlines()
-            for line in lines:
-                if (first and first in line) or (not first and "recorded an issue" in line):
-                    say("        " + line[:300])
-                    break
-            else:
-                say("        " + (lines[0][:300] if lines else "no output"))
+            marker = MARKERS.get(check) if reports else None
+            for line in test_report(text, marker, [log for _, _, log in runs], budget):
+                say(line)
     say(f"==> {check}: {'passed' if ok else 'FAILED'} in {time.monotonic() - started:.0f} s")
     return ok
 
@@ -354,7 +575,14 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
+    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    if args.self_test:
+        problems = self_test()
+        for problem in problems:
+            say(problem)
+        say(f"self-test: {'FAILED' if problems else 'passed'}")
+        return 1 if problems else 0
     checks = args.checks or list(CHECKS)
     unknown = [check for check in checks if check not in CHECKS]
     if unknown:

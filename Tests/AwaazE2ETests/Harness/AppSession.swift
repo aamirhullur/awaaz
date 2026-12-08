@@ -108,6 +108,8 @@ final class AppSession {
         let launched = try await NSWorkspace.shared.openApplication(
             at: bundle, configuration: configuration)
         pid = launched.processIdentifier
+        // ADR 0013 D351
+        Pointer.drives(pid)
         try await Wait.until("the app to finish launching", timeout: .seconds(20)) {
             launched.isFinishedLaunching
         }
@@ -423,6 +425,12 @@ final class AppSession {
         try? FileManager.default.removeItem(at: collected)
         try FileManager.default.copyItem(at: url, to: collected)
         guard comparesWithReference, let small else { return url }
+        // ADR 0013 D344
+        if E2EEnvironment.isGitHubActions {
+            try Skip.notCompared(
+                file, because: "the GitHub runner draws at 1x, the references at 2x")
+            return url
+        }
         let reference = E2EEnvironment.references.appending(path: "\(file).png")
         if E2EEnvironment.records {
             try FileManager.default.createDirectory(

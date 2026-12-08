@@ -47,9 +47,7 @@ import Testing
             path: "awaaz-landing-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         let pastes = PasteLog()
         let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
@@ -557,6 +555,25 @@ import Testing
         }
     }
 
+    // ADR 0005 D13
+    @Test func inAChromiumBrowserOffTheListABoxIsLearnedForTheSite() async throws {
+        let bundles = try AppBundles()
+        defer { bundles.remove() }
+        let ember = try bundles.installChromium("Ember", id: "com.example.ember")
+        let front = FrontApp(pid: 42, bundleID: "com.example.ember", name: "Ember", url: ember)
+        try await withRig(front: front) { rig in
+            rig.focus.now = FakeFocus.field
+            rig.landing.focused = Self.composer
+            rig.landing.page = "app.slack.com"
+            await take(rig)
+            #expect(
+                await eventually {
+                    rig.coordinator.boxes.memory.boxes["com.example.ember#app.slack.com"] != nil
+                })
+            #expect(rig.coordinator.boxes.memory.boxes["com.example.ember"] == nil)
+        }
+    }
+
     @Test func aBoxLearnedOnOneSiteIsNotUsedOnAnother() async throws {
         var settings = AwaazCore.Settings(locale: Locale(identifier: "en_US"), saveAudio: false)
         settings.carriesToClick = false
@@ -610,8 +627,34 @@ import Testing
     @Test func aSitesKeyKeepsItsBrowser() {
         let key = BoxesModel.key(bundleID: "company.thebrowser.Browser", site: "app.slack.com")
         #expect(BoxesModel.bundleID(ofKey: key) == "company.thebrowser.Browser")
-        #expect(BoxesModel.isBrowser("company.thebrowser.Browser"))
-        #expect(!BoxesModel.isBrowser("com.t3tools.t3code"))
+        #expect(Browsers.contains("company.thebrowser.Browser"))
+        #expect(!Browsers.contains("com.t3tools.t3code"))
+    }
+
+    // ADR 0005 D13
+    @Test(arguments: [
+        "company.thebrowser.dia", "org.chromium.Chromium", "com.google.Chrome", "com.apple.Safari",
+    ])
+    func everyListedBrowserKeepsEveryTabPlaying(bundleID: String) {
+        #expect(Browsers.contains(bundleID + ".helper"))
+        #expect(NeverMuteList.note(for: bundleID, installed: true, isBrowser: false) != nil)
+    }
+
+    // ADR 0003 D3
+    @Test func aChromiumBrowserOffTheListGetsTheNeverMuteNote() async throws {
+        let bundles = try AppBundles()
+        defer { bundles.remove() }
+        let ember = try bundles.installChromium("Ember", id: "com.example.ember")
+        try bundles.install("Chatterbox", id: "com.example.chatterbox")
+        let urls = ["com.example.ember": ember]
+        let found = await NeverMuteList.browsers(
+            among: ["com.example.ember", "com.example.chatterbox"]) { urls[$0] }
+        #expect(found == ["com.example.ember"])
+        #expect(
+            NeverMuteList.note(for: "com.example.ember", installed: true, isBrowser: true) != nil)
+        #expect(
+            NeverMuteList.note(for: "com.example.chatterbox", installed: true, isBrowser: false)
+                == nil)
     }
 
     @Test func aTerminalNeverLearnsEvenUnderAKey() {
@@ -629,9 +672,7 @@ import Testing
             path: "awaaz-box-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
 
         var legacy = BoxMemory()
         legacy.record(

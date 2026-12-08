@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Darwin
 import Dispatch
@@ -10,7 +11,7 @@ struct Session {
     let terminal = isatty(STDOUT_FILENO) == 1
 
     static let notReachable =
-        "Awaaz is not running, or Let other apps use awaaz is off in its Settings, General."
+        "Awaaz is not running, or every switch in its Settings, General, Other apps is off."
 
     func run() async -> Outcome {
         var audio: Int32?
@@ -41,6 +42,8 @@ struct Session {
         switch invocation.action {
         case .status:
             client.send(.status)
+        case .meetManifest:
+            return complain(Invocation.usage, .usage)
         case .transcribe(_, let request):
             interrupt = Self.cancelOnInterrupt(client, interrupted: interrupted)
             client.send(.transcribe(request), file: audio)
@@ -59,7 +62,7 @@ struct Session {
                 case .update(let update):
                     guard !invocation.json, terminal else { continue }
                     let line = LiveLine.fitting(
-                        Answer.printable(update.text, keepingLines: false), columns: columns)
+                        Printable.cleaned(update.text, keepingLines: false), columns: columns)
                     write(Array("\r\u{1B}[2K\(line)".utf8), to: .standardOutput)
                     redrawn = true
                 case .finished(let transcript):
@@ -67,7 +70,7 @@ struct Session {
                     if !invocation.json {
                         say(
                             terminal
-                                ? Answer.printable(transcript.text, keepingLines: true)
+                                ? Printable.cleaned(transcript.text, keepingLines: true)
                                 : transcript.text)
                     }
                     return .done
@@ -87,7 +90,7 @@ struct Session {
                 case .rejected(let rejection):
                     return complain(Outcome.message(rejection), .failed)
                 case .text(let piece):
-                    let shown = terminal ? Answer.printable(piece, keepingLines: true) : piece
+                    let shown = terminal ? Printable.cleaned(piece, keepingLines: true) : piece
                     write(Array(shown.utf8), to: .standardOutput)
                 case .meeting, .meetingLine:
                     answer.append(event)
@@ -140,7 +143,8 @@ struct Session {
             case .preparing: "English models preparing"
             case .missing: "English models missing"
             }
-        let take = status.takeRunning ? "busy with a take or a request" : "idle"
+        let take =
+            status.takeRunning ? "busy with a take, a request or the end of a meeting" : "idle"
         return "Awaaz \(status.appVersion), protocol \(remoteProtocolVersion): \(english), \(take)"
     }
 

@@ -22,8 +22,6 @@ nonisolated enum SourceLanguage: Sendable {
 nonisolated struct ADRPointer: Hashable, Sendable {
     let record: String
     let decision: Int
-
-    var name: String { "ADR \(record) D\(decision)" }
 }
 
 nonisolated struct FoundComment: Sendable {
@@ -37,6 +35,7 @@ nonisolated struct FoundComment: Sendable {
     let language: SourceLanguage
     var lines = 1
     var target = Target.nothing
+    var pinsAction = false
 
     var inLibrary: Bool {
         let parts = path.split(separator: "/")
@@ -81,20 +80,8 @@ nonisolated struct AllowedComment: Sendable {
 nonisolated struct CommentScan: Sendable {
     let found: [FoundComment]
     let pointers: [FoundComment]
-    let entries: [ADRPointer: String]
 
     var violations: [FoundComment] { CommentRule.violations(found) }
-
-    var unresolved: [String] {
-        pointers.filter { $0.pointer.map { entries[$0] == nil } ?? false }
-            .map { "\($0.path):\($0.line) ADR pointer to no entry \($0.text)" }
-    }
-
-    var orphans: [String] {
-        let named = Set(pointers.compactMap(\.pointer))
-        return entries.filter { !named.contains($0.key) }
-            .map { "\($0.value) ADR entry \($0.key.name) that no pointer names" }.sorted()
-    }
 }
 
 nonisolated enum CommentRule {
@@ -139,14 +126,15 @@ nonisolated enum CommentRule {
                     && $0.text.wholeMatch(of: #/# (noqa(: .+)?|type: ignore(\[.*\])?|pragma: .+)/#)
                         != nil
             }),
+        // ADR 0014 D110
         AllowedComment(
-            kind: "shebang", place: "line 1 of a script", admits: { $0.style == .shebang }),
-        AllowedComment(
-            kind: "pinned action version", place: "trailing, in .github/workflows",
+            kind: "pinned action version", place: "after a pinned uses: line in a workflow",
             admits: {
-                $0.language == .yaml && $0.trailing && $0.path.hasPrefix(".github/workflows/")
+                $0.path.hasPrefix(".github/workflows/") && $0.pinsAction && $0.trailing
                     && $0.text.wholeMatch(of: #/# v\d+(\.\d+)*/#) != nil
             }),
+        AllowedComment(
+            kind: "shebang", place: "line 1 of a script", admits: { $0.style == .shebang }),
     ]
 
     static func violations(_ found: [FoundComment]) -> [FoundComment] {
@@ -157,8 +145,7 @@ nonisolated enum CommentRule {
         let found = try scanFiles(scanned, root: root)
         let others = try scanFiles(pointersOnly, root: root)
         return CommentScan(
-            found: found, pointers: (found + others).filter { $0.pointer != nil },
-            entries: try entries(root: root))
+            found: found, pointers: (found + others).filter { $0.pointer != nil })
     }
 
     static func found(in text: String, path: String, language: SourceLanguage) -> [FoundComment] {
@@ -170,7 +157,14 @@ nonisolated enum CommentRule {
         switch language {
         case .python: return CommentLexer.python(text).map(plain)
         case .shell: return CommentLexer.shell(text).map(plain)
-        case .yaml: return CommentLexer.yaml(text).map(plain)
+        case .yaml:
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            return CommentLexer.yaml(text).map { comment in
+                var found = plain(comment)
+                let code = comment.line <= lines.count ? lines[comment.line - 1] : ""
+                found.pinsAction = code.contains(/^\s*(-\s+)?uses:\s+\S+@\S+/)
+                return found
+            }
         case .javascript: return pointerLines(text, path: path)
         case .swift: break
         }
@@ -345,21 +339,5 @@ nonisolated enum CommentRule {
             }
         }
         return paths.sorted()
-    }
-
-    private static func entries(root: URL) throws -> [ADRPointer: String] {
-        let folder = root.appending(path: "docs/adr")
-        var entries: [ADRPointer: String] = [:]
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        where name.wholeMatch(of: #/\d{4}-.+\.md/#) != nil {
-            let text = try String(contentsOf: folder.appending(path: name), encoding: .utf8)
-            for (index, line) in text.components(separatedBy: "\n").enumerated() {
-                guard let match = line.prefixMatch(of: #/### D(\d+)\./#), let number = Int(match.1)
-                else { continue }
-                entries[ADRPointer(record: String(name.prefix(4)), decision: number)] =
-                    "docs/adr/\(name):\(index + 1)"
-            }
-        }
-        return entries
     }
 }

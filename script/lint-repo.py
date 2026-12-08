@@ -1,0 +1,831 @@
+#!/usr/bin/env python3
+"""Checks the repo's text and metadata: python3 -I script/lint-repo.py [--self-test] [--pr]."""
+
+import fnmatch
+import io
+import os
+import re
+import subprocess
+import sys
+import tokenize
+
+USAGE = "usage: lint-repo.py [--self-test] [--pr]"
+
+BINARY_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tiff", ".icns", ".mov", ".mp4", ".m4v",
+    ".wav", ".m4a", ".caf", ".aiff", ".flac", ".mp3", ".f64", ".aar",
+}
+
+ASCII_ALLOWED = {
+    "THIRD_PARTY_LICENSES.md": "copied license texts keep their own characters",
+}
+ASCII_ALLOWED_PREFIXES = {
+    "Sources/AwaazParakeet/FluidAudio/": "copied third-party code keeps its upstream text",
+    "Sources/AwaazSpeakers/FluidAudio/": "copied third-party code keeps its upstream text",
+}
+
+AUDIO_EXTENSIONS = {".wav", ".m4a", ".caf", ".aiff", ".flac", ".mp3"}
+AUDIO_ALLOWED = {
+    "Tests/AwaazSpeakersTests/Fixtures/synth.flac": "synthetic voices made for the speaker tests",
+}
+PICTURE_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tiff", ".icns",
+    ".mov", ".mp4", ".m4v",
+}
+PICTURE_FOLDERS = ("/__Snapshots__/", "Tests/AwaazE2ETests/References/")
+PICTURE_ALLOWED = {
+    "assets/*.png": "README screenshots of the fixture's made-up takes, and the icon",
+    "Sources/Awaaz/Resources/menubar*.png": "menu bar icons the app ships",
+    "Resources/Icons/*.icns": "app icons the app ships",
+}
+
+MARKDOWN_ROOT_ALLOWED = {
+    "AGENTS.md", "CLAUDE.md", "README.md", "CHANGELOG.md", "SECURITY.md",
+    "THIRD_PARTY_LICENSES.md",
+}
+
+PERSONAL_ALLOWED = {
+    "THIRD_PARTY_LICENSES.md": "copyright lines of copied code name their upstream authors",
+}
+EMAIL_DOMAINS_ALLOWED = {
+    "zoom.us": "a call service's own host: the meeting tests show an address there is no call link",
+    "meet.google.com": "a call service's own host: the meeting tests show an address there is no call link",
+}
+
+ENV_ALLOWED = {
+    "SNAPSHOT_TESTING_RECORD": "read by the swift-snapshot-testing package, not by this repo",
+}
+
+ADR_SCANNED = ("Sources/", "Tests/", "script/", ".github/", ".claude/", "Extensions/", "Package.swift")
+
+GENERATED_PATHS = {
+    "Resources/embedded.provisionprofile": "written by script/profile-probe.sh, machine bound and ignored",
+    "Resources/Models/": "the model folder a build copies into the app bundle",
+}
+
+TITLE_TYPES = ("feat", "fix", "perf", "docs", "refactor", "chore", "test", "ci", "style")
+CHANGELOG_EXEMPT = {"test", "ci", "chore", "docs", "refactor", "style"}
+BODY_HEADINGS = ("## Why", "## Scope", "## Verification")
+
+
+class Repo:
+    def __init__(self, root, paths, texts=None):
+        self.root = root
+        self.paths = sorted(paths)
+        self._texts = dict(texts or {})
+        self._undecodable = set()
+
+    @classmethod
+    def from_git(cls, root):
+        out = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True
+        ).stdout
+        paths = [p for p in out.decode("utf-8").split("\0") if p]
+        return cls(root, [p for p in paths if os.path.isfile(os.path.join(root, p))])
+
+    def text(self, path):
+        if path not in self._texts:
+            try:
+                with open(os.path.join(self.root, path), "rb") as handle:
+                    data = handle.read()
+                self._texts[path] = None if b"\0" in data else data.decode("utf-8")
+            except UnicodeDecodeError:
+                self._undecodable.add(path)
+                self._texts[path] = None
+            except OSError:
+                self._texts[path] = None
+        return self._texts[path]
+
+    def is_text(self, path):
+        if os.path.splitext(path)[1].lower() in BINARY_EXTENSIONS:
+            return False
+        return self.text(path) is not None
+
+    def undecodable(self, path):
+        self.text(path)
+        return path in self._undecodable
+
+    def words(self, prefixes):
+        found = set()
+        for path in self.paths:
+            if path.startswith(prefixes) and path.endswith((".swift", ".sh", ".py", ".mjs", ".js", ".yml")):
+                found.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", self.text(path) or ""))
+        return found
+
+
+
+def problem(path, line, rule, message):
+    return f"{path}:{line}: {rule}: {message}"
+
+
+def line_of(text, index):
+    return text.count("\n", 0, index) + 1
+
+
+
+POINTER = re.compile(r"(?://|#) ADR (\d{4}) D(\d+)")
+
+
+def comment_language(path, text):
+    extension = os.path.splitext(path)[1]
+    languages = {".swift": "swift", ".py": "python", ".sh": "shell", ".bash": "shell", ".zsh": "shell",
+                 ".yml": "yaml", ".yaml": "yaml", ".js": "javascript", ".mjs": "javascript"}
+    if extension:
+        return languages.get(extension)
+    first = text.split("\n", 1)[0]
+    if not first.startswith("#!"):
+        return None
+    if "python" in first:
+        return "python"
+    return "shell" if re.search(r"\b(ba|z)?sh\b", first) else None
+
+
+def hash_comment(line):
+    quote, escaped = None, False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char == "#" and (index == 0 or line[index - 1] in " \t"):
+            return index
+        elif char in "'\"" and (index == 0 or line[index - 1] in " \t:,-[{=("):
+            quote = char
+    return None
+
+
+def comments(path, text):
+    language = comment_language(path, text)
+    lines = text.split("\n")
+    if language == "python":
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+        except (tokenize.TokenError, SyntaxError):
+            return []
+        return [(token.start[0], token.string.strip()) for token in tokens if token.type == tokenize.COMMENT]
+    if language == "javascript":
+        return [(number, line.strip()) for number, line in enumerate(lines, 1) if line.strip().startswith("//")]
+    found = []
+    if language == "swift":
+        blocks = []
+        quoted = swift_strings(text, blocks) + blocks
+        offset = 0
+        for number, line in enumerate(lines, 1):
+            index = line.find("//")
+            while index >= 0 and any(start <= offset + index < end for start, end in quoted):
+                index = line.find("//", index + 1)
+            if index >= 0:
+                found.append((number, line[index:].strip()))
+            offset += len(line) + 1
+    elif language == "shell":
+        for number, line in enumerate(lines, 1):
+            index = hash_comment(line)
+            if index is not None:
+                found.append((number, line[index:].strip()))
+    elif language == "yaml":
+        block = None
+        for number, line in enumerate(lines, 1):
+            indent = len(line) - len(line.lstrip(" "))
+            if not line[indent:].strip():
+                continue
+            if block is not None:
+                if indent > block:
+                    continue
+                block = None
+            index = hash_comment(line)
+            if index is not None:
+                found.append((number, line[index:].strip()))
+            content = (line if index is None else line[:index]).strip(" ")
+            if re.search(r"(^|[:\-\s])[|>][+\-]?[0-9]?[+\-]?$", content):
+                block = len(re.match(r"(?: |- )*", line).group(0))
+    return found
+
+
+def check_adr(repo):
+    problems = []
+    decisions = {}
+    records = {}
+    headings = {}
+    for path in repo.paths:
+        match = re.fullmatch(r"docs/adr/(\d{4})-.+\.md", path)
+        if not match:
+            continue
+        if match.group(1) in records:
+            problems.append(problem(path, 1, "adr", f"record number {match.group(1)} is also {records[match.group(1)]}"))
+        records[match.group(1)] = path
+        seen = {}
+        for number, line in enumerate((repo.text(path) or "").split("\n"), 1):
+            heading = re.match(r"### D(\d+)\.", line)
+            if not heading:
+                continue
+            decision = int(heading.group(1))
+            if decision in seen:
+                problems.append(problem(path, number, "adr", f"D{decision} is also at line {seen[decision]}"))
+            seen[decision] = number
+            headings[(match.group(1), decision)] = (path, number)
+        decisions[match.group(1)] = decisions.get(match.group(1), set()) | set(seen)
+    named = set()
+    for path in repo.paths:
+        if not path.startswith(ADR_SCANNED) or not repo.is_text(path):
+            continue
+        text = repo.text(path) or ""
+        for _, comment in comments(path, text):
+            match = POINTER.fullmatch(comment)
+            if match:
+                named.add((match.group(1), int(match.group(2))))
+        quoted = None
+        for pointer in re.finditer(r"\bADR (\d{4}) D(\d+)\b", text):
+            record, decision = pointer.group(1), int(pointer.group(2))
+            if path.startswith("Tests/") and path.endswith(".swift"):
+                quoted = swift_strings(text) if quoted is None else quoted
+                if any(start <= pointer.start() < end for start, end in quoted):
+                    continue
+            if decision in decisions.get(record, set()):
+                continue
+            problems.append(problem(
+                path, line_of(text, pointer.start()), "adr",
+                f"ADR {record} D{decision} names no ### D{decision}. in docs/adr/{record}-*.md"))
+    for (record, decision), (path, number) in sorted(headings.items()):
+        if (record, decision) not in named:
+            problems.append(problem(
+                path, number, "adr", f"D{decision} has no ADR {record} D{decision} pointer beside the code it governs"))
+    return problems
+
+
+
+def swift_strings(text, blocks=None):
+    ranges = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text.startswith("//", index):
+            end = text.find("\n", index)
+            index = length if end < 0 else end
+            continue
+        if text.startswith("/*", index):
+            start, depth, index = index, 1, index + 2
+            while index < length and depth:
+                if text.startswith("/*", index):
+                    depth, index = depth + 1, index + 2
+                elif text.startswith("*/", index):
+                    depth, index = depth - 1, index + 2
+                else:
+                    index += 1
+            if blocks is not None:
+                blocks.append((start, index))
+            continue
+        hashes = re.match(r"#*", text[index:]).group(0)
+        quote = index + len(hashes)
+        if not text.startswith('"', quote):
+            index = max(index + 1, quote)
+            continue
+        delimiter = '"""' if text.startswith('"""', quote) else '"'
+        closer = delimiter + hashes
+        cursor = quote + len(delimiter)
+        while cursor < length:
+            if not hashes and text[cursor] == "\\":
+                cursor += 2
+                continue
+            if text.startswith(closer, cursor):
+                cursor += len(closer)
+                break
+            if delimiter == '"' and text[cursor] == "\n":
+                break
+            cursor += 1
+        ranges.append((index, cursor))
+        index = cursor
+    return ranges
+
+
+def ascii_allowed(path):
+    return path in ASCII_ALLOWED or path.startswith(tuple(ASCII_ALLOWED_PREFIXES))
+
+
+def check_ascii(repo):
+    problems = []
+    for path in repo.paths:
+        if repo.undecodable(path) and os.path.splitext(path)[1].lower() not in BINARY_EXTENSIONS:
+            problems.append(problem(path, 1, "ascii", "not UTF-8 text and not a known binary type"))
+            continue
+        if not repo.is_text(path) or ascii_allowed(path):
+            continue
+        text = repo.text(path)
+        if text is None:
+            continue
+        for number, line in enumerate(text.split("\n"), 1):
+            bad = sorted({c for c in line if ord(c) > 127})
+            if bad:
+                names = ", ".join(f"U+{ord(c):04X}" for c in bad)
+                problems.append(problem(path, number, "ascii", f"non-ASCII {names}"))
+    return problems
+
+
+
+def is_plain(line):
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if re.match(r"(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|<|---|\*\*\*|___|\[[^\]]+\]:)", stripped):
+        return False
+    return True
+
+
+TABLE_DELIMITER = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*")
+
+
+def not_paragraph_lines(lines):
+    skipped = set()
+    for index, line in enumerate(lines):
+        if index and TABLE_DELIMITER.fullmatch(line) and "|" in lines[index - 1]:
+            row = index - 1
+            while row < len(lines) and "|" in lines[row] and lines[row].strip():
+                skipped.add(row)
+                row += 1
+    block = False
+    for index, line in enumerate(lines):
+        indented = re.match(r"( {4,}|\t)\S", line) is not None
+        if not line.strip():
+            continue
+        if indented and (block or index == 0 or not lines[index - 1].strip()):
+            block = True
+            skipped.add(index)
+        else:
+            block = False
+    return skipped
+
+
+def check_paragraphs(repo):
+    problems = []
+    for path in repo.paths:
+        if not path.endswith(".md"):
+            continue
+        lines = (repo.text(path) or "").split("\n")
+        fence = None
+        previous_plain = False
+        start = 0
+        if lines and lines[0] == "---":
+            end = next((i for i in range(1, len(lines)) if lines[i] == "---"), 0)
+            start = end + 1
+        skipped = not_paragraph_lines(lines)
+        for number in range(start, len(lines)):
+            line = lines[number]
+            opener = re.match(r"\s*(```+|~~~+)", line)
+            if number in skipped and not fence and not opener:
+                previous_plain = False
+                continue
+            if fence:
+                if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence):
+                    fence = None
+                previous_plain = False
+                continue
+            if opener:
+                fence = opener.group(1)
+                previous_plain = False
+                continue
+            plain = is_plain(line)
+            if plain and previous_plain:
+                problems.append(problem(path, number + 1, "paragraph", "a paragraph continues on a second line; join it to the line above"))
+            previous_plain = plain
+    return problems
+
+
+
+HOME_PATH = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+EXAMPLE_DOMAIN = re.compile(r"(^|\.)(example\.(com|org|net)|[a-z0-9-]+\.example|example|invalid|test|localhost)$")
+
+
+def check_personal(repo):
+    problems = []
+    for path in repo.paths:
+        if not repo.is_text(path) or path in PERSONAL_ALLOWED:
+            continue
+        text = repo.text(path)
+        if text is None:
+            continue
+        for match in HOME_PATH.finditer(text):
+            if match.group(0).startswith("/home/") and match.group(1) == "runner":
+                continue
+            if re.search(r"https?://[A-Za-z0-9.-]+$", text[: match.start()]):
+                continue
+            problems.append(problem(path, line_of(text, match.start()), "personal", "absolute home path; use ~ or a variable"))
+        for match in EMAIL.finditer(text):
+            domain = match.group(1).lower()
+            if match.group(0).startswith("git@"):
+                continue
+            if domain == "users.noreply.github.com" or domain in EMAIL_DOMAINS_ALLOWED or EXAMPLE_DOMAIN.search(domain):
+                continue
+            problems.append(problem(path, line_of(text, match.start()), "personal", "email address; use an example domain"))
+    return problems
+
+
+
+def check_media(repo):
+    problems = []
+    for path in repo.paths:
+        ext = os.path.splitext(path)[1].lower()
+        if ext in AUDIO_EXTENSIONS and path not in AUDIO_ALLOWED:
+            problems.append(problem(path, 1, "media", "tracked audio; only reviewed synthetic fixtures may be committed"))
+        if ext in PICTURE_EXTENSIONS:
+            if any(folder in "/" + path for folder in PICTURE_FOLDERS):
+                continue
+            if any(fnmatch.fnmatchcase(path, pattern) for pattern in PICTURE_ALLOWED):
+                continue
+            problems.append(problem(path, 1, "media", "image or movie outside snapshot and reference folders; upload screenshots to the PR instead"))
+    return problems
+
+
+
+def check_markdown_placement(repo):
+    problems = []
+    for path in repo.paths:
+        if not path.endswith(".md"):
+            continue
+        if path in MARKDOWN_ROOT_ALLOWED:
+            continue
+        if re.fullmatch(r"docs/adr/[^/]+\.md", path):
+            continue
+        problems.append(problem(path, 1, "md-placement", "Markdown is only the root files and docs/adr/; put a fact in code where it is needed (a usage line, an error message, a check), and keep plans and notes out of the repo"))
+    return problems
+
+
+
+def doc_ref_files(repo):
+    for path in repo.paths:
+        if path in ("AGENTS.md", "CLAUDE.md", "README.md"):
+            yield path
+        elif re.fullmatch(r"docs/[^/]+\.md", path):
+            yield path
+
+
+TOP_LEVEL = ("Sources/", "Tests/", "script/", "docs/", ".github/", ".claude/", "Resources/", "assets/")
+CODE_PREFIXES = ("Sources/", "Tests/", "script/", ".github/", ".claude/", "Package.swift")
+
+
+def path_exists(repo, token):
+    token = token.rstrip("/.,:;)")
+    if not token:
+        return True
+    if any(token == g.rstrip("/") or token.startswith(g) for g in GENERATED_PATHS if g.endswith("/")) or token in GENERATED_PATHS:
+        return True
+    if any(c in token for c in "*?[<{$"):
+        pattern = re.sub(r"<[^>]*>", "*", token)
+        if "$" in pattern or "{" in pattern:
+            return True
+        return any(fnmatch.fnmatchcase(p, pattern) or fnmatch.fnmatchcase(p, pattern + "/*") for p in repo.paths)
+    return token in repo.paths or any(p.startswith(token + "/") for p in repo.paths)
+
+
+def script_paths(repo, name):
+    return [p for p in repo.paths if p == name or p.endswith("/" + name)]
+
+
+def prints_usage(text):
+    return bool(re.search(r"usage:", text, re.IGNORECASE))
+
+
+def check_doc_refs(repo):
+    problems = []
+    test_words = repo.words(("Tests/",)) | {
+        os.path.splitext(os.path.basename(p))[0] for p in repo.paths if p.startswith("Tests/")
+    } | {p.split("/")[1] for p in repo.paths if p.startswith("Tests/") and p.count("/") > 1}
+    code_words = repo.words(CODE_PREFIXES)
+    env_cache = {}
+    for path in doc_ref_files(repo):
+        text = repo.text(path) or ""
+        in_fence = False
+        for number, line in enumerate(text.split("\n"), 1):
+            if re.match(r"\s*```", line):
+                in_fence = not in_fence
+                continue
+            spans = [line.strip()] if in_fence else re.findall(r"`([^`\n]+)`", line)
+            for span in spans:
+                for message in span_problems(repo, span, test_words, code_words, env_cache, in_fence):
+                    problems.append(problem(path, number, "doc-refs", message))
+    problems += check_links(repo)
+    return problems
+
+
+LINK = re.compile(r"\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)|\b(?:src|srcset|href)=\"([^\"]+)\"")
+
+
+def check_links(repo):
+    problems = []
+    for path in repo.paths:
+        if not path.endswith(".md"):
+            continue
+        in_fence = False
+        for number, line in enumerate((repo.text(path) or "").split("\n"), 1):
+            if re.match(r"\s*(```|~~~)", line):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for match in LINK.finditer(re.sub(r"`[^`]*`", "", line)):
+                target = (match.group(1) or match.group(2)).split("#", 1)[0].split("?", 1)[0]
+                if not target or re.match(r"[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
+                    continue
+                if target.startswith("/"):
+                    resolved = target.lstrip("/")
+                else:
+                    resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+                if resolved == "." or path_exists(repo, resolved):
+                    continue
+                problems.append(problem(path, number, "doc-refs", f"link to `{target}` resolves to no tracked path"))
+    return problems
+
+
+def span_problems(repo, span, test_words, code_words, env_cache, in_fence):
+    tokens = re.split(r"\s+|&&|\|\||;|\(|\)", span.strip())
+    tokens = [t.strip("'\"") for t in tokens if t]
+    script = None
+    for token in tokens:
+        if token.startswith(TOP_LEVEL) or token.startswith(("./script/",)):
+            clean = token[2:] if token.startswith("./") else token
+            if not path_exists(repo, clean):
+                yield f"`{clean}` is not a tracked path"
+            elif clean.rstrip("/") in repo.paths and re.search(r"\.(sh|py)$", clean):
+                script = clean
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_-]+\.(sh|py)", token):
+            found = script_paths(repo, token)
+            if not found:
+                yield f"`{token}` names no tracked script"
+            else:
+                script = found[0]
+            continue
+        env = re.fullmatch(r"\$?\{?([A-Z][A-Z0-9]*_[A-Z0-9_]+)\}?(=.*)?", token)
+        if env:
+            name = env.group(1)
+            if name not in env_cache:
+                env_cache[name] = name in code_words or name in ENV_ALLOWED
+            if not env_cache[name]:
+                yield f"`{name}` is not used anywhere in the code"
+            continue
+        flag = re.fullmatch(r"(--[a-z0-9][a-z0-9-]*)(=.*)?", token)
+        if flag and script:
+            body = repo.text(script) or ""
+            if prints_usage(body) and flag.group(1) not in body:
+                yield f"`{script}` has no {flag.group(1)} flag"
+            continue
+        test = re.fullmatch(r"([A-Z][A-Za-z0-9]*)/([a-z][A-Za-z0-9]*)?", token)
+        if test:
+            for name in test.groups():
+                if name and name not in test_words:
+                    yield f"test or suite `{name}` is not in Tests/"
+    if in_fence:
+        return
+    whole = span.strip()
+    if re.fullmatch(r"[A-Z][A-Za-z0-9]*(Tests|Test|Snapshots)", whole):
+        if whole not in test_words:
+            yield f"test suite `{whole}` is not in Tests/"
+    elif re.fullmatch(r"[a-z]+[A-Z][A-Za-z0-9]*", whole) and len(whole) >= 12:
+        if whole not in code_words:
+            yield f"`{whole}` names nothing in the code"
+
+
+def check_python_isolated(repo):
+    problems = []
+    for path in repo.paths:
+        if not (re.fullmatch(r"script/[^/]+\.sh", path) or re.fullmatch(r"\.claude/skills/.+/scripts/[^/]+\.sh", path)):
+            continue
+        for number, line in enumerate((repo.text(path) or "").split("\n"), 1):
+            code = line.split(" #", 1)[0]
+            if code.lstrip().startswith("#"):
+                continue
+            for call in re.finditer(r"(?<![\w/.-])python3(?![\w.-])(\s+\S+)?", code):
+                before = code[: call.start()]
+                if re.search(r"(command\s+-v|which|type)\s+$", before):
+                    continue
+                argument = (call.group(1) or "").strip()
+                if argument != "-I" and not argument.startswith("-I"):
+                    problems.append(problem(path, number, "python-isolated", "python3 without -I"))
+    return problems
+
+
+
+def check_title(title):
+    problems = []
+    if any(ord(c) > 127 for c in title):
+        problems.append("the title is not ASCII")
+    match = re.fullmatch(r"(%s)\([a-z0-9-]+\): (.+)" % "|".join(TITLE_TYPES), title)
+    if not match:
+        problems.append("the title is not `type(scope): summary` with a known type")
+        return problems
+    words = match.group(2).split(" ")
+    if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9'.-]*[A-Za-z0-9],?|[A-Za-z0-9],?", w) for w in words):
+        problems.append("the summary has something other than plain words")
+    elif not 3 <= len(words) <= 6:
+        problems.append(f"the summary has {len(words)} words, not 3 to 6")
+    return problems
+
+
+def check_commits(messages):
+    problems = []
+    for sha, message in messages:
+        lines = message.rstrip("\n").split("\n")
+        if len(lines) > 1:
+            problems.append(f"commit {sha[:12]} has more than one line (no body, no trailers)")
+    return problems
+
+
+def check_body(body):
+    text = (body or "").replace("\r\n", "\n")
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", text, flags=re.DOTALL | re.MULTILINE)
+    lines = {line.rstrip() for line in text.split("\n")}
+    return [f"the description has no `{h}` heading" for h in BODY_HEADINGS if h not in lines]
+
+
+def unreleased_additions(new_text, diff):
+    lines = new_text.split("\n")
+    added = []
+    for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
+        start, count = int(hunk.group(1)), int(hunk.group(2) or "1")
+        added += range(start, start + count)
+    found = []
+    for number in added:
+        if not 1 <= number <= len(lines):
+            continue
+        line = lines[number - 1]
+        if not line.strip() or line.startswith("#"):
+            continue
+        section = next((lines[i] for i in range(number - 2, -1, -1) if lines[i].startswith("## ")), "")
+        if re.match(r"## \[?Unreleased\]?\s*$", section, re.IGNORECASE):
+            found.append(line)
+    return found
+
+
+def check_changelog(title, changed, additions):
+    kind = title.split("(", 1)[0]
+    if kind in CHANGELOG_EXEMPT:
+        return []
+    if any(p.startswith(("Sources/", "Resources/")) for p in changed) and not additions:
+        return [f"a {kind} change to Sources/ or Resources/ adds no line under Unreleased in CHANGELOG.md"]
+    return []
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=True).stdout
+
+
+def check_pull_request(root):
+    title = os.environ.get("PR_TITLE", "")
+    body = os.environ.get("PR_BODY", "")
+    base = os.environ.get("PR_BASE_SHA", "")
+    head = os.environ.get("PR_HEAD_SHA", "")
+    if not (title and base and head):
+        return [problem("pull-request", 1, "pr", "PR_TITLE, PR_BASE_SHA and PR_HEAD_SHA must be set")]
+    fork = git(root, "merge-base", base, head).strip()
+    log = git(root, "log", "--format=%H%x00%B%x01", f"{fork}..{head}")
+    messages = [tuple(entry.strip("\n").split("\0", 1)) for entry in log.split("\x01") if entry.strip()]
+    changed = [p for p in git(root, "diff", "--name-only", fork, head).split("\n") if p]
+    diff = git(root, "diff", "-U0", fork, head, "--", "CHANGELOG.md")
+    try:
+        new_text = git(root, "show", f"{head}:CHANGELOG.md")
+    except subprocess.CalledProcessError:
+        new_text = ""
+    additions = unreleased_additions(new_text, diff)
+    problems = []
+    problems += [problem("pull-request", 1, "pr-title", m) for m in check_title(title)]
+    problems += [problem("pull-request", 1, "pr-commits", m) for m in check_commits(messages)]
+    problems += [problem("pull-request", 1, "pr-body", m) for m in check_body(body)]
+    problems += [problem("pull-request", 1, "pr-changelog", m) for m in check_changelog(title, changed, additions)]
+    return problems
+
+
+TREE_RULES = {
+    "adr": check_adr,
+    "ascii": check_ascii,
+    "paragraph": check_paragraphs,
+    "personal": check_personal,
+    "media": check_media,
+    "md-placement": check_markdown_placement,
+    "doc-refs": check_doc_refs,
+    "python-isolated": check_python_isolated,
+}
+
+
+
+def sample_repo(files, binaries=()):
+    base = {
+        "docs/adr/0001-area.md": "# Area\n\n### D1. One\n\nWhy.\n\n### D2. Two\n\nWhy.\n",
+        "Tests/AwaazTests/FooTests.swift": "@Suite struct FooTests {}\n",
+        "Tests/AwaazE2ETests/PageTests.swift": "extension E2E {\n    @Suite @MainActor struct Page {}\n}\n",
+        "script/run.sh": "#!/bin/bash\necho \"usage: run.sh [--fast]\"\n",
+        "Sources/AwaazCore/Settings.swift": "let name = env[\"AWAAZ_FLAVOR\"]\n",
+        "Sources/AwaazCore/Rules.swift": "// ADR" + " 0001 D1\nlet one = 1\n// ADR" + " 0001 D2\nlet two = 2\n",
+    }
+    base.update(files)
+    texts = dict(base)
+    for path in binaries:
+        texts[path] = None
+    return Repo("/nonexistent", list(texts), texts)
+
+
+def self_test():
+    pointer = "// ADR" + " 0001 D"
+    home = "/Us" + "ers/"
+    at = "@"
+    cases = [
+        ("adr", {"Sources/A.swift": pointer + "2\n"}, {"Sources/A.swift": pointer + "3\n"}),
+        ("adr", {}, {"docs/adr/0001-area.md": "### D1. One\n\n### D1. Again\n"}),
+        ("adr", {"Extensions/chrome/a.js": pointer + "3\n", "docs/adr/0001-area.md": "### D1. One\n\n### D2. Two\n\n### D3. Three\n"}, {"docs/adr/0001-area.md": "### D1. One\n\n### D2. Two\n\n### D3. Three\n"}),
+        ("adr", {"docs/adr/0002-next.md": "### D1. One\n", ".github/workflows/a.yml": "# ADR" + " 0002 D1\n"}, {"docs/adr/0002-next.md": "### D1. One\n", "Tests/AwaazTests/A.swift": "let quoted = \"" + pointer[3:].replace("0001", "0002") + "1\"\n"}),
+        ("ascii", {"docs/a.md": "plain - text\n"}, {"docs/a.md": "an em dash \u2014 here\n"}),
+        ("ascii", {"THIRD_PARTY_LICENSES.md": "\u00a9 upstream\n"}, {"script/x": "#!/bin/sh\necho \u2192\n"}),
+        ("paragraph", {"docs/a.md": "One line.\n\n- item\n  more\n\n```\ncode\ncode\n```\n"}, {"docs/a.md": "One line\nwrapped.\n"}),
+        ("personal", {"docs/a.md": "~/Library and /home/runner/work and a" + at + "example.com\n"}, {"docs/a.md": "see " + home + "someone/x\n"}),
+        ("personal", {"docs/a.md": "1+someone" + at + "users.noreply.github.com\n"}, {"script/a.sh": "#!/bin/sh\n# someone" + at + "mail.co\n"}),
+        ("media", {"Tests/AwaazSpeakersTests/Fixtures/synth.flac": None, "Tests/AwaazUITests/__Snapshots__/A/a.png": None}, {"Tests/Fixtures/take.wav": None}),
+        ("media", {"assets/icon.png": None}, {"docs/shot.png": None}),
+        ("md-placement", {"docs/adr/0001-area.md": "# Area\n", "README.md": "# Readme\n"}, {"notes/plan.md": "# Plan\n"}),
+        ("md-placement", {}, {"docs/testing.md": "# Testing\n"}),
+        ("md-placement", {}, {"Sources/AwaazSpeech/README.md": "# Speech\n"}),
+        ("md-placement", {}, {".claude/skills/verify/SKILL.md": "# Skill\n"}),
+        ("doc-refs", {"AGENTS.md": "Run `script/run.sh --fast` with `AWAAZ_FLAVOR=e2e`; see `FooTests`.\n"}, {"AGENTS.md": "Run `script/gone.sh`.\n"}),
+        ("doc-refs", {"docs/a.md": "Run `run.sh --fast`.\n"}, {"docs/a.md": "Run `script/run.sh --slow`.\n"}),
+        ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
+        ("doc-refs", {}, {"docs/a.md": "See `MissingTests`.\n"}),
+        ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
+        ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
+        ("personal", {"Tests/A.swift": "let notes = \"help" + at + "zoom.us, someone" + at + "meet.google.com\"\n"}, {"Tests/A.swift": "let notes = \"help" + at + "notzoom.us\"\n"}),
+        ("personal", {"script/a.sh": "#!/bin/sh\ngit" + at + "github.com:owner/repo\n"}, {"script/a.sh": "#!/bin/sh\necho " + "/ho" + "me/someone/x\n"}),
+        ("adr", {}, {"docs/adr/0001-other.md": "### D9. Nine\n"}),
+        ("adr", {"Tests/AwaazTests/CommentRuleTests.swift": "let text = \"" + pointer + "9\"\nlet raw = #\"\"\"\n" + pointer + "8\n\"\"\"#\n"}, {"Tests/AwaazTests/CommentRuleTests.swift": "let a = 1 " + pointer + "9\n"}),
+        ("adr", {}, {"Sources/A.swift": "let text = \"" + pointer + "9\"\n"}),
+        ("adr", {}, {"Extensions/chrome/a.js": pointer + "9\n"}),
+        ("adr", {}, {"script/a.bash": "#!/bin/bash\n# ADR" + " 0001 D9\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1\n# ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1, ADR" + " 0003 D2\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "let a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "// see ADR" + " 0003 D1 for why\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let a = 1// ADR" + " 0003 D1\nlet b = 2 // ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let reason = \"ADR" + " 0003 D1\" // ADR" + " 0003 D2\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/* a note\n*/\nlet a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/*\n// ADR" + " 0003 D1\n*/\nlet a = 1\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", ".github/workflows/a.yml": "steps:\n  # ADR" + " 0003 D1\n  - run: |\n      echo one\n"}, {"docs/adr/0003-area.md": "### D1. One\n", ".github/workflows/a.yml": "steps:\n  - run: |\n      # ADR" + " 0003 D1\n      echo one\n"}),
+        ("ascii", {"Tests/Fixtures/a.rttm": "SPEAKER a 1 0.0 1.0\n"}, {"Tests/Fixtures/a.rttm": "SPEAKER \u00e9 1 0.0 1.0\n"}),
+        ("paragraph", {"docs/a.md": "Text.\n\n    code\n    more code\n\nA | B\n--- | ---\n1 | 2\n3 | 4\n"}, {"docs/a.md": "Text.\n\nA | B\nwrapped\n"}),
+        ("personal", {"docs/a.md": "see https://github.com" + home + "someone/x\n"}, {"docs/a.md": "see file://" + home + "someone/x\n"}),
+        ("doc-refs", {"docs/a.md": "Built into `Resources/Models/speaker-diarization` and `Resources/embedded.provisionprofile`.\n"}, {"docs/a.md": "See `Resources/Other/thing`.\n"}),
+        ("doc-refs", {"docs/a.md": "See [b](b.md), [run](../script/run.sh#L1), [web](https://example.com) and [top](#top).\n", "docs/b.md": "# B\n"}, {"docs/a.md": "See [gone](gone.md).\n"}),
+        ("doc-refs", {}, {"README.md": "<img src=\"assets/gone.png\">\n"}),
+        ("python-isolated", {"script/a.sh": "#!/bin/sh\npython3 -I x.py\ncommand -v python3\n"}, {"script/a.sh": "#!/bin/sh\npython3 x.py\n"}),
+    ]
+    failures = []
+    for rule, good, bad in cases:
+        for label, files, wanted in (("good", good, False), ("bad", bad, True)):
+            binaries = [p for p, t in files.items() if t is None]
+            repo = sample_repo({p: t for p, t in files.items() if t is not None}, binaries)
+            found = TREE_RULES[rule](repo)
+            if bool(found) != wanted:
+                failures.append(f"self-test: {rule}: the {label} sample {'passed' if wanted else 'failed'}: {found}")
+    changelog_new = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Was.\n- New.\n\n## [0.1.0] - 2026-10-28\n\n- Old.\n"
+    pr_cases = [
+        ("pr-title", lambda: check_title("ci(lint): repo text checks job"), lambda: check_title("ci(lint): add a job \u2014 fast")),
+        ("pr-title", lambda: check_title("fix(app): locked takes stop on tap"), lambda: check_title("fix(app): a locked take always stops on the next tap")),
+        ("pr-title", lambda: check_title("docs(readme): real clone url, security policy"), lambda: check_title("Fix the thing quickly now")),
+        ("pr-commits", lambda: check_commits([("a" * 40, "ci(lint): one line\n")]), lambda: check_commits([("b" * 40, "ci(lint): one line\n\nCo-Authored-By: X\n")])),
+        ("pr-body", lambda: check_body("## Why\n\nx\n\n## Scope\n\ny\n\n## Verification\n\nz\n"), lambda: check_body("## Why\n\nx\n")),
+        ("pr-body", lambda: check_body("## Why\n## Scope\n## Verification\n"), lambda: check_body("```\n## Why\n## Scope\n## Verification\n```\n")),
+        ("pr-changelog", lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions(changelog_new, "@@ -7,0 +8 @@\n+- New.\n")), lambda: check_changelog("fix(app): a b c", ["Sources/A.swift"], [])),
+        ("pr-changelog", lambda: check_changelog("test(app): a b c", ["Sources/A.swift"], []), lambda: check_changelog("feat(app): a b c", ["Resources/Info.plist"], [])),
+        ("pr-changelog", lambda: [], lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions("", "@@ -1,12 +0,0 @@\n"))),
+        ("pr-changelog", lambda: [], lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions(changelog_new, "@@ -11,0 +12 @@\n+- Old.\n"))),
+    ]
+    for rule, good, bad in pr_cases:
+        if good():
+            failures.append(f"self-test: {rule}: the good sample failed: {good()}")
+        if not bad():
+            failures.append(f"self-test: {rule}: the bad sample passed")
+    checked = {c[0] for c in cases} | {c[0] for c in pr_cases}
+    missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
+    failures += [f"self-test: {rule}: no samples" for rule in sorted(missing)]
+    return failures
+
+
+def main(argv):
+    args = argv[1:]
+    if any(a not in ("--self-test", "--pr") for a in args):
+        print(USAGE, file=sys.stderr)
+        return 2
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if "--self-test" in args:
+        failures = self_test()
+        for failure in failures:
+            print(failure)
+        return 1 if failures else 0
+    problems = []
+    if "--pr" in args:
+        problems += check_pull_request(root)
+    else:
+        repo = Repo.from_git(root)
+        for check in TREE_RULES.values():
+            problems += check(repo)
+    for line in problems:
+        print(line)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

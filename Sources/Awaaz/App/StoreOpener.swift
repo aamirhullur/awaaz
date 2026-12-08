@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazStore
 import Foundation
 import os
@@ -37,10 +38,16 @@ nonisolated enum StoreOpener {
     }
 
     // ADR 0007 D10
-    @concurrent
-    static func open(
+    nonisolated static func open(
         directory: URL = directory, sweepsScratch: Bool = true
     ) async throws -> Opened {
+        // ADR 0012 D65
+        try await Blocking.run(on: .global(qos: .userInitiated)) {
+            try openNow(directory: directory, sweepsScratch: sweepsScratch)
+        }
+    }
+
+    private nonisolated static func openNow(directory: URL, sweepsScratch: Bool) throws -> Opened {
         let swept = try prepare(directory, emptyingScratch: sweepsScratch)
         if swept > 0 {
             Logger.app.notice("removed \(swept) leftover recordings from the scratch folder")

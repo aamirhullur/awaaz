@@ -64,12 +64,15 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         let gate = DispatchSemaphore(value: 0)
         let held = state.withLock { state -> Bool in
             guard state.startupHeld else { return false }
+            guard !onSwiftPool else {
+                Issue.record("a held speaker startup would hold a thread of the Swift pool")
+                return false
+            }
             state.heldStartups.append(gate)
             return true
         }
         guard held else { return self }
-        let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
-        if gate.wait(timeout: DispatchTime.now() + giveUp) == .timedOut {
+        if !gate.waitForRealWork() {
             Issue.record("a held speaker startup was never released")
         }
         state.withLock { $0.heldStartups.removeAll { $0 === gate } }

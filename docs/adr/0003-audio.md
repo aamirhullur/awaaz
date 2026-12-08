@@ -20,9 +20,9 @@ The apps playing audio, read when the list appears and again as the pointer reac
 
 ### D3. Browser exceptions keep every tab playing
 
-Where: `Sources/Awaaz/Pages/Settings/NeverMuteList.swift` (NeverMuteList.browsers)
+Where: `Sources/Awaaz/Pages/Settings/NeverMuteList.swift` (NeverMuteList.note(for:installed:isBrowser:), NeverMuteList.browsers(among:at:)), `Sources/AwaazCore/Browsers.swift` (Browsers)
 
-Browsers play every tab as one app, so an exception for one keeps its videos playing too.
+Browsers play every tab as one app, so an exception for one keeps its videos playing too. A browser is what the one browser check says (ADR 0005 D13), listed or built on Chromium: the list answers as the row draws, and the installed bundles of the exceptions are read off the main actor when the list of exceptions changes, so an unlisted Chromium browser gets the note a moment later.
 
 ### D4. Microphone list reads devices before changes
 
@@ -1014,11 +1014,11 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.keepReady
 
 Keeps `device` open between takes, so the next take on it begins before its press; nil, a Bluetooth headset, or a missing grant closes the one kept open. A no-op while a take runs: the take's end calls it again.
 
-### D169. Stop waits for the tail, ignores racing starts
+### D169. Stop waits for the tail and for a queued start
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.stop())
 
-once everything they captured is in it. Returns what the take ran on. A no-op returning nil when nothing is running; a stop that races a start in progress is ignored.
+Stops the take's inputs once they have delivered the audio past the call that the device's tail asks for, and ends its stream once everything they captured is in it. Returns what the take ran on. Stop runs on the capture's serial queue, behind any start asked before it (ADR 0012 D65), so a stop that comes while a start is queued or opening waits for that start and then stops its take; until #41 such a stop found nothing running and was ignored. A no-op returning nil when nothing is running.
 
 ### D170. Ready microphone and Bluetooth bridge in capture
 
@@ -1102,7 +1102,7 @@ while the headset switched to its call profile.
 
 Where: `Sources/AwaazAudio/TrackCapturing.swift` (TrackCapturing)
 
-A call is recorded as two tracks, the call app's audio and the person's microphone, each a stream of `CaptureStream.format` buffers stamped on the host clock (D48), so the two line up without a shared device and either can be faked in tests. Meeting audio lives only in these streams and the pieces cut from them: nothing writes it to disk.
+A call is recorded as two tracks, the call app's audio and the person's microphone, each a stream of `CaptureStream.format` buffers stamped on the host clock (D48), so the two line up without a shared device and either can be faked in tests. Meeting audio lives only in these streams and the pieces cut from them: nothing writes it to disk. `CallAudioTests` fails on a way to write to disk in AwaazAudio, AwaazMeetings or the app's Meetings folder (an audio file, `Data.write(to:)`, `createFile`, a stream or `write`) other than the dictation take's recorder's two statements, and on any other code that reaches that recorder.
 
 ### D184. A new source is spliced in on the host clock
 
@@ -1126,7 +1126,7 @@ A `CATapDescription` mono mixdown of the app's process objects, private to Awaaz
 
 Where: `Sources/AwaazAudio/ProcessTap.swift` (ProcessTap.init(processes:))
 
-`muteBehavior` stays `.unmuted`. A `.muted` or `.mutedWhenTapped` tap registers as a muter of every process it covers, so the person would stop hearing the call for the whole recording (the tap spike, 2026-12-02, read the HAL's muter list in coreaudiod's log).
+`muteBehavior` stays `.unmuted`. A `.muted` or `.mutedWhenTapped` tap registers as a muter of every process it covers, so the person would stop hearing the call for the whole recording (the tap spike, 2026-12-02, read the HAL's muter list in coreaudiod's log). `CallAudioTests` fails on a muting tap, its value on the same line or the next, anywhere but the one statement in the dictation muter, `OtherAudioMuter`, whose purpose it is, listed there by its text: a second muting tap in that file fails too.
 
 ### D188. Every process of the call app is tapped, beside the muter
 
@@ -1158,47 +1158,41 @@ Where: `Sources/AwaazAudio/TrackMicrophone.swift` (TrackMicrophone.start())
 
 The track opens the microphone dictation would pick, `AudioDevices.pick(priority:from:lidClosed:)`, and moves when a device change picks another, so a Bluetooth headset gives way to the Mac's microphone while the lid is open as D160 has it for takes. It has no bridge (D139): the headset's slow start costs the first moments of a whole call, not the first word of a take. The lid closing sends no device event, so the track moves on the next device change.
 
-### D193. Pieces are cut at the speaker's pauses
+### D193. A cutter says where a track's phrases open and end
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter)
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter)
 
-Each track is cut into pieces that can be heard while the call goes on: a piece ends at a pause once it holds a second of speech, and never runs past 10 s. Voice is judged per bucket against the track's own noise floor (`NoiseFloor`, D110), so a noisy room and a quiet one cut alike. Stretches with no voice never become pieces.
+Each track's buffers pass through a cutter that passes every sample on as it comes and says, by host time, where each phrase opens and ends by the phrase rule (D209). The take downstream hears the audio in windows with the phrase before as context (ADR 0002 D185), so nothing is cut on a clock and a person who talks for a minute without a pause is one phrase. Voice is judged per bucket against the track's own noise floor (`NoiseFloor`, D110), so a noisy room and a quiet one end phrases alike. Until 2026-12-04 the cutter cut pieces of at most 10 s that were heard alone, and the standup soak showed 5.6 defects a minute where they joined.
 
-### D194. A piece's level is its voice's level
+### D194. A phrase's level is its voice's level
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.Piece.level)
+Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule.Event), `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.openLevel)
 
-A piece carries its loudest sample and the RMS of its voiced buckets only, so its pads and the pauses inside it do not lower it, and pieces from the two tracks can be compared by how loud the voice was.
+A phrase's end carries the RMS of its voiced buckets only, so its pads and the pauses inside it do not lower it, and the lines of the two tracks can be compared by how loud the voice was (ADR 0017 D4). While a phrase is open its level so far goes with each report, so a line a long phrase makes before its end carries it too. A skip that reaches back ends the phrase at its start but may count the voice in the buckets after it: the person's own voice, at the same microphone.
 
-### D195. Pause, speech, cap and pad lengths
+### D195. A break closes the phrase inside a bucket
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.bucket)
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.close(at:))
 
-Buckets of 20 ms, one `CaptureStream` buffer each, so `NoiseFloor`'s constants mean what they mean for the release tail (D114: measured after a fifth of a second). A pause is 0.6 s, longer than the gaps between words and the stops inside a sentence; a piece needs 1 s of voiced buckets before a pause ends it, so a lone "yes" waits for what follows; 10 s is the longest piece; 0.2 s of silence is kept at each end so a soft first or last sound is not clipped. A stop, a gap or a skip can close the piece inside a bucket. The samples already accepted in that partial bucket are measured and kept under the same voice and pad rules.
+Buckets are 20 ms, one `CaptureStream` buffer each, so `NoiseFloor`'s constants mean what they mean for the release tail (D114: measured after a fifth of a second). A stop, a gap or a skip can close the phrase inside a bucket. The samples already accepted in that partial bucket are measured and kept under the same voice and pad rules, so a soft last sound before a press is not lost.
 
-### D196. A gap in the track ends the piece
+### D196. A gap in the track ends the phrase
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.gap)
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.gap)
 
-A buffer that starts more than 0.1 s after the last one ended (a device that went away, a reopen) closes the open piece there. Shorter gaps can stay inside a piece, and the cutter keeps the host time of each buffered stretch so a late skip can still cut at the right sample.
+A buffer that starts more than 0.1 s after the last one ended (a device that went away, a reopen) ends the open phrase there, and the take hears the next one with no context across the gap (ADR 0002 D187). Shorter gaps stay inside a phrase and are heard as silence.
 
 ### D197. Dictation is cut out by host time, not by a flag
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.skip(from:))
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.skip(from:))
 
-What the person dictates mid-call is not part of the call. The cutter drops every sample from the key going down up to the take's end by host time, since buffers can reach the cutter after the key. A skip closes the piece even when the skipped span falls entirely inside a gap. Each sample's host time must be later than the last consumed sample's time, so a later buffer with an overlapping timestamp cannot replay a completed skip. A skip that reaches back drops what is still open from its start. The caller must deliver it before accepting any emitted piece that contains the dictated audio.
+What the person dictates mid-call is not part of the call. The cutter drops every sample from the key going down up to the take's end by host time, since buffers can reach the cutter after the key. A skip ends the open phrase even when the skipped span falls entirely inside a gap. Each sample's host time must be later than the last consumed sample's time, so a later buffer with an overlapping timestamp cannot replay a completed skip. Audio is passed on as it comes, so a skip that reaches back ends the open phrase at its start and says to cut what was passed on from there (`PhraseCutter.Event.cut`): the take drops that audio and forgets a phrase that opened after it (ADR 0002 D187).
 
-### D198. The 10 s cut falls on the longest pause
+### D199. A voice under the speech floor opens no phrase
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.cutAtLongestPause(after:))
+Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule.add(rms:voiced:))
 
-When a piece reaches 10 s with no pause long enough, it is cut at its longest quiet stretch after the first voice, the later one on a tie, keeping a pad on each side when the stretch is long enough; with no quiet at all it is cut at 10 s and the next piece starts at the same sample, so nothing is lost.
-
-### D199. A piece under the speech floor is dropped
-
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.emit(through:))
-
-A piece whose loudest 100 ms is under `AudioLevel.speechFloor` is dropped: in a very quiet room the voice threshold sits low enough that a murmur or a distant sound counts as voice, and a piece of it would only be heard as noise.
+A phrase opens only once 100 ms of it reach `AudioLevel.speechFloor` (D209): in a very quiet room the voice threshold sits low enough that a murmur or a distant sound counts as voice, and a phrase of it would only be heard as noise.
 
 ### D200. Microphone use is read from the HAL's process events
 
@@ -1226,9 +1220,9 @@ The live tap test plays its tones through afplay at a -90 dBFS peak, far under w
 
 ### D204. An unstamped buffer follows the one before it
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.add(_:))
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.add(_:))
 
-A buffer can arrive with only a sample time. The cutter places such a buffer right after the last one it heard, so those frames land in the open piece, or in an open skip when the call ends during a take. It drops unstamped buffers before the first stamped buffer, since those samples cannot be placed safely relative to a skip. The live tap run (2026-12-02) ended with an unstamped resampler tail. Meeting capture now stamps the tail on its input's host clock (D48).
+A buffer can arrive with only a sample time. The cutter places such a buffer right after the last one it heard, so those frames land in the open phrase, or in an open skip when the call ends during a take. It drops unstamped buffers before the first stamped buffer, since those samples cannot be placed safely relative to a skip. The live tap run (2026-12-02) ended with an unstamped resampler tail. Meeting capture now stamps the tail on its input's host clock (D48).
 
 ### D205. The next source is held for at most half a second
 
@@ -1236,20 +1230,38 @@ Where: `Sources/AwaazAudio/SourceSwitch.swift` (SourceSwitch.longestHold)
 
 An old source that stops delivering without ending, such as a stalled device, would never reach the new one's first buffer, and the new one's buffers would pile up. Once the new one holds half a second, the old one is stopped anyway: the stream loses what the old one never delivered, and memory stays bounded. While the old source stops, only the newest half second, rounded up to a whole buffer, is kept. Stopping the track or losing its targets drains both sources in host-time order. An incoming source with no valid host time cannot take over. If an incoming source ends before the splice, its final half second is held separately from the replacement and spliced after the still-live source drains.
 
-### D206. A cutter tells how far no piece can still start
+### D206. A cutter tells how far no phrase can still open
 
-Where: `Sources/AwaazAudio/PauseCutter.swift` (PauseCutter.settled), `Tests/AwaazAudioTests/PauseCutterTests.swift` (PauseCutterTests.noPieceToComeStartsBeforeTheSettledTime)
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.settled), `Tests/AwaazAudioTests/PhraseCutterTests.swift` (PhraseCutterTests.noPhraseOpensBeforeTheSettledTime)
 
-The meeting holds a You line on speakers until every call line that could be its source is known (ADR 0017 D4). A call line comes from a call piece, so the call cutter reports the earliest time a piece still to come can start: the start of a piece waiting to be returned or of the stretch it has not cut yet, read from the buffer spans, or the end of the last accepted buffer when neither is pending. A held line settles once that time is past its end plus the slack.
+The meeting holds a You line on speakers until every call line that could be its source is known (ADR 0017 D4). A call line comes from a call phrase, so the call cutter reports the earliest time a phrase not yet opened can start: the start of a stretch of voice not yet opened, else the pad before the newest bucket, never before a break (`PhraseRule.settled`). The take reports how far its opened phrases are final (`TrackTake.unsettled`, ADR 0002 D185), and a held line settles once the earlier of the two is past its end plus the slack.
 
-### D207. Microphone use can be read once, without a watch
+### D207. The menu reads microphone use from the call watch, not once per opening
 
-Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.recordingNow()), `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter.processes(runningInput:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.theMenuReadListsOnlyTheProcessesRunningAnInput)
+Where: `Sources/Awaaz/Meetings/CallWatcher.swift` (CallWatcher), `Sources/AwaazAudio/InputUse.swift` (InputUse)
 
-The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so it reads the process list once and applies the same rule as D200 to it, with the apps open at that moment (ADR 0017 D24), and nothing is left listening afterwards. The read asks each process whether it runs an input first and looks up the bundle id, executable and app only of those that do, because each property is a round trip to coreaudiod, the app lookup reads the bundle's Info.plist from disk, and most processes on the list only play or sit idle. On 2026-12-04, with 34 processes listed and none running an input, on a Mac busy with other builds, reading every process took 9 to 13 ms per opening and asking each whether it runs an input took 3.4 to 5 ms. The mute, the call tap and a meeting's watch of its call app, which listens on every process, still read every process (D173, D175, D201).
+The Record menu used to read the processes running an input once as it opened, asking each process whether it ran an input before reading its bundle id, executable and app (9 to 13 ms for reading every process against 3.4 to 5 ms for asking first, 34 processes, 2026-12-04). Now that the call watch follows InputUse's events all the time to notice calls (ADR 0017 D39), the menu offers the calls the watch already holds, so opening the menu reads nothing and that one-off read and its filter are gone. The watch's own reads are D201 and D202: one per change in the process list or in a process's input, off the main thread.
 
 ### D208. A process outside any app counts as the open app with its bundle id
 
 Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.apps(of:ownPID:isRunning:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.aProcessOutsideAnAppCountsAsTheOpenAppWithItsBundleID, InputUseTests.aToolWithNoOpenAppIsLeftOut, InputUseTests.theWatchReportsAProcessOutsideAnAppAsItsOpenApp)
 
 Some apps run the microphone from a helper installed outside their app bundle, such as `/Library/Application Support/<vendor>/`, where D200 finds no app around the executable (from the review of PR #107; no such app was seen here). Before PR #107 any such process counted as its own bundle id, which put daemons such as CoreSpeech in the Record menu. Now it counts as that bundle id only while an app with the same bundle id is open, as the caller's `isRunning` says, so a softphone's audio helper counts as the softphone while the softphone is open, and corespeechd or a command-line recorder, with no app of its id open, stays out. The library never imports AppKit, so the app passes the check in; it is asked only for a process that runs an input outside any app bundle and has a bundle id.
+
+### D209. A phrase opens on a voice that reaches the speech floor and ends at the speaker's pause
+
+Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule), `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter), `Tests/AwaazAudioTests/PhraseRuleTests.swift` (PhraseRuleTests)
+
+A meeting turns a track's words final when the speaker stops (ADR 0002 D185), so the rule only says when a phrase opens and ends, never cuts on a clock. Voice is judged per 20 ms bucket against the track's noise floor as D193 does. A stretch begins at its first voiced bucket with the pad before it, and opens as a phrase once one of its 100 ms groups, counted from that start with the pad, reaches `AudioLevel.speechFloor`, said once at the bucket that opens it even when the pad alone reached the floor, and said with its end in the same call when the track breaks while a stretch's last, partial group reaches the floor: the test D199 makes before hearing a piece, made as the audio comes, so a murmur that never reaches the floor opens nothing and is forgotten at its pause. A phrase ends a pause after its last voice once it holds a second of voice, and after the longer quiet whatever it holds, so a lone "Yeah." ends without waiting for more speech. It also ends where the track breaks, at a gap, a skip or its end, and the next one cannot reach back past the break. Its level is the RMS of its voiced buckets (D194). `settled` is the earliest bucket a phrase not yet opened can start at, a pad before the newest bucket or the start of a stretch that has not opened, so a held You line waits only for what can still come (D206).
+
+### D210. A phrase's pause, voice, quiet and pad lengths
+
+Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule.bucket)
+
+Buckets of 20 ms, as D195. A pause is 0.6 s, longer than the gaps between words and the stops inside a sentence, and the owner chose it over 1 s (2026-12-04) so a line turns final soon after the speaker stops; a meeting track keeps words from one pause before a phrase's start (ADR 0002 D188). A phrase needs 1 s of voiced buckets before a pause ends it, so a short answer that runs on is not split; one with less ends after 1.2 s of quiet, the length to tune on the standup. 0.2 s is kept before the first voice and after the last, so a soft first or last sound is not clipped, and the speech floor is judged over 100 ms, as D199.
+
+### D211. A skip ahead of the audio ends the phrase when the audio reaches it
+
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.skip(from:))
+
+A meeting's track buffers reach the cutter through a task that forwards them, while a take's skip (D197) and a pause are put on the same stream directly, so a skip can arrive before buffers recorded just ahead of the key are through. The cutter used to end the open phrase as soon as the skip arrived, at the last audio it had, and the speech still on its way then opened a phrase of its own: one sentence said before the press became two lines, the second holding its last words. A test in MeetingCoordinatorTests saw it on a loaded runner (2026-12-08, "yes I hear you" and then "you"). Nothing dictated was kept: audio after the skip's time is dropped whether it comes before or after the skip. Now a skip ahead of the audio only records where the skip starts; the open phrase stays open, and `add` ends it when the track's audio reaches that time, as it already did for a skip it meets in the audio. A skip behind the audio still ends the phrase and cuts what was passed on at once.

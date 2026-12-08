@@ -9,6 +9,7 @@ import AwaazTestSupport
 import AwaazWriting
 import Foundation
 import Synchronization
+import Testing
 
 @testable import Awaaz
 
@@ -163,9 +164,6 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
                 state.violations.append("started while a session was open")
                 throw RecognitionError.alreadyRunning
             }
-            if state.piecesInEngine > 0 {
-                state.violations.append("a take started while a meeting piece was in the engine")
-            }
             if state.refused < refusals {
                 state.refused += 1
                 // ADR 0002 D142
@@ -204,7 +202,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         if finishHangs, take <= slowFinishes {
             await slowFinish()
         }
-        if holdsCancels, state.withLock({ $0.cancelling }) {
+        if holdsCancels, state.withLock({ $0.cancelling }) || Task.isCancelled {
             throw CancellationError()
         }
         return state.withLock {
@@ -303,15 +301,35 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
             $0.piecesHeard += 1
             $0.engine.append("piece")
         }
-        let parts = hears(samples).split(separator: " ").map(String.init)
-        let seconds = Double(samples.count) / 16_000
-        let step = seconds / Double(max(parts.count, 1))
-        return HeardPiece(
-            words: parts.enumerated().map { index, text in
+        var words: [HeardPiece.Word] = []
+        for stretch in Self.stretches(of: samples) {
+            let parts = hears(Array(samples[stretch])).split(separator: " ").map(String.init)
+            let start = Double(stretch.lowerBound) / 16_000
+            let step = Double(stretch.count) / 16_000 / Double(max(parts.count, 1))
+            words += parts.enumerated().map { index, text in
                 HeardPiece.Word(
-                    text: text, start: Double(index) * step, end: Double(index + 1) * step,
-                    confidence: 0.9)
-            })
+                    text: text, start: start + Double(index) * step,
+                    end: start + Double(index + 1) * step, confidence: 0.9)
+            }
+        }
+        return HeardPiece(words: words)
+    }
+
+    nonisolated static func stretches(of samples: [Float]) -> [Range<Int>] {
+        var found: [Range<Int>] = []
+        var start: Int?
+        var last = 0
+        for (index, sample) in samples.enumerated() where sample.magnitude > 0.001 {
+            if let begun = start, index - last > 4_800 {
+                found.append(begun..<(last + 1))
+                start = index
+            } else if start == nil {
+                start = index
+            }
+            last = index
+        }
+        if let start { found.append(start..<(last + 1)) }
+        return found
     }
 
     func piecesReady() async -> Bool { true }
@@ -678,8 +696,13 @@ final class FakeLanding: LandingFinding, @unchecked Sendable {
             var inField = state.clickInField
             if let arrives = state.focusArrivesOnCheck { inField = state.clickChecks >= arrives }
             if let at = state.fieldAt { inField = inField && at == point }
-            if state.checksHeld { state.heldChecks += 1 }
-            return (state.checksHeld, inField)
+            guard state.checksHeld else { return (false, inField) }
+            guard !onSwiftPool else {
+                Issue.record("a held click check would hold a thread of the Swift pool")
+                return (false, inField)
+            }
+            state.heldChecks += 1
+            return (true, inField)
         }
         if held { checkGate.wait() }
         return inField

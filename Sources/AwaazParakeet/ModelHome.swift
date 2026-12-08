@@ -1,3 +1,4 @@
+import AwaazCore
 import CryptoKit
 import Darwin
 import Foundation
@@ -21,10 +22,17 @@ package enum ModelHome {
     }
 
     // ADR 0014 D28
-    package static func settle(_ bundled: URL) -> URL {
+    package static func settled(_ bundled: URL) async -> URL {
         // ADR 0014 D29
         guard isInBundle(bundled) else { return bundled }
-        return settle(bundled, into: home(for: bundled))
+        return await settled(bundled, into: home(for: bundled))
+    }
+
+    // ADR 0012 D65
+    static func settled(
+        _ bundled: URL, into home: URL?, whileWaiting: @escaping @Sendable () -> Void = {}
+    ) async -> URL {
+        await Blocking.run { settle(bundled, into: home, whileWaiting: whileWaiting) }
     }
 
     static func isInBundle(_ models: URL, bundle: URL = Bundle.main.bundleURL) -> Bool {

@@ -42,7 +42,7 @@ let package = Package(
         // ADR 0010 D1
         .executableTarget(name: "AwaazRelaunch", swiftSettings: library),
         .target(name: "AwaazCore", swiftSettings: library),
-        .target(name: "AwaazAudio", swiftSettings: library),
+        .target(name: "AwaazAudio", dependencies: ["AwaazCore"], swiftSettings: library),
         .target(
             name: "AwaazSpeech", dependencies: ["AwaazAudio"], exclude: ["README.md"],
             swiftSettings: library),
@@ -67,7 +67,7 @@ let package = Package(
             path: "script/dictionary-replay", swiftSettings: library),
         .target(
             name: "AwaazParakeet",
-            dependencies: ["AwaazSpeech"],
+            dependencies: ["AwaazCore", "AwaazSpeech"],
             swiftSettings: library
         ),
         // ADR 0016 D1
@@ -75,7 +75,8 @@ let package = Package(
         .target(name: "AwaazRemote", dependencies: ["AwaazCore"], swiftSettings: library),
         .target(name: "AwaazMeetings", dependencies: ["AwaazCore"], swiftSettings: library),
         .executableTarget(
-            name: "AwaazCommand", dependencies: ["AwaazRemote"], swiftSettings: library),
+            name: "AwaazCommand", dependencies: ["AwaazCore", "AwaazRemote"],
+            swiftSettings: library),
         .target(
             name: "AwaazTestSupport", dependencies: ["AwaazAudio"], path: "Tests/AwaazTestSupport",
             swiftSettings: library),
@@ -96,7 +97,9 @@ let package = Package(
         .testTarget(
             name: "AwaazE2ETests", dependencies: ["Awaaz"], exclude: ["References"],
             swiftSettings: app),
-        .testTarget(name: "AwaazCoreTests", dependencies: ["AwaazCore"], swiftSettings: library),
+        .testTarget(
+            name: "AwaazCoreTests", dependencies: ["AwaazCore", "AwaazTestSupport"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazAudioTests", dependencies: ["AwaazAudio", "AwaazTestSupport"],
             swiftSettings: library),
@@ -115,7 +118,8 @@ let package = Package(
         .testTarget(
             name: "AwaazWritingTests", dependencies: ["AwaazWriting"], swiftSettings: library),
         .testTarget(
-            name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch"], swiftSettings: library),
+            name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazRemoteTests", dependencies: ["AwaazRemote", "AwaazCommand"],
             swiftSettings: library),

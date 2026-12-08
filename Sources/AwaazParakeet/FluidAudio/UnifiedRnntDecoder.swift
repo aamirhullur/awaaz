@@ -59,10 +59,11 @@ final class UnifiedRnntDecoder {
 
     /// The decoder's state between passes. `decode` replaces the arrays rather than writing
     /// into them, so holding these keeps the state exactly as it was.
+    // Awaaz: internal, so a test decoder can make one.
     struct Snapshot {
-        fileprivate let token: Int32
-        fileprivate let h: MLMultiArray
-        fileprivate let c: MLMultiArray
+        let token: Int32
+        let h: MLMultiArray
+        let c: MLMultiArray
     }
 
     /// The state now, for `restore` after a decode that must leave no trace (Awaaz's peek).

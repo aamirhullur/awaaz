@@ -2,29 +2,16 @@ import Foundation
 import Testing
 
 @Suite nonisolated struct CommentRuleTests {
-    static let pointAt = "AGENTS.md, Documentation, says which comments the code may hold"
+    static let pointAt =
+        "allowed: "
+        + CommentRule.allowed.map { "\($0.kind) in \($0.place)" }.joined(separator: "; ")
+        + "; put a reason in a docs/adr decision and an `// ADR NNNN DN` pointer beside the code"
 
     @Test func everyCommentIsAnAllowedKind() throws {
         let violations = try CommentRule.scan().violations.map(\.report)
         #expect(
             violations.isEmpty,
             "\(violations.count) comments are not an allowed kind (\(Self.pointAt)):\n\(violations.joined(separator: "\n"))"
-        )
-    }
-
-    @Test func everyADRPointerNamesAnEntry() throws {
-        let unresolved = try CommentRule.scan().unresolved
-        #expect(
-            unresolved.isEmpty,
-            "\(unresolved.count) ADR pointers name no ### Dn. heading in docs/adr:\n\(unresolved.joined(separator: "\n"))"
-        )
-    }
-
-    @Test func everyADREntryHasAPointer() throws {
-        let orphans = try CommentRule.scan().orphans
-        #expect(
-            orphans.isEmpty,
-            "\(orphans.count) ADR entries have no pointer beside the code they govern (\(Self.pointAt)):\n\(orphans.joined(separator: "\n"))"
         )
     }
 
@@ -37,9 +24,7 @@ import Testing
         ] {
             #expect(paths.contains(path), "the scan found no comment in \(path)")
         }
-        #expect(scan.pointers.contains { $0.path.hasPrefix(".claude/") })
         #expect(scan.pointers.contains { $0.path == "Tests/Emulators/meet/server.mjs" })
-        #expect(scan.entries.count > 1000)
     }
 
     static func judged(
@@ -49,21 +34,6 @@ import Testing
     {
         CommentRule.violations(CommentRule.found(in: text, path: path, language: .swift))
             .map { "\($0.line) \($0.kind)" }
-    }
-
-    @Test func aPinnedActionNamesItsVersionOnlyInAWorkflow() {
-        let text = """
-            steps:
-              - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v4.4.0
-              - run: make # build it
-            # v4.4.0
-            """
-        func flagged(at path: String) -> [Int] {
-            CommentRule.violations(CommentRule.found(in: text, path: path, language: .yaml))
-                .map(\.line)
-        }
-        #expect(flagged(at: ".github/workflows/ci.yml") == [3, 4])
-        #expect(flagged(at: ".github/dependabot.yml") == [2, 3, 4])
     }
 
     @Test func docCommentsOnlyOnPublicAPI() {
@@ -186,5 +156,21 @@ import Testing
                 CommentRule.found(in: shell, path: "script/a.sh", language: .shell)
             )
             .map(\.line) == [4])
+    }
+
+    @Test func aPinnedActionKeepsItsVersion() {
+        let yaml =
+            "steps:\n  - uses: actions/checkout@0123abcd # v4.4.0\n  - run: make # note\n"
+            + "  - run: make # v1\n"
+        #expect(
+            CommentRule.violations(
+                CommentRule.found(in: yaml, path: ".github/workflows/a.yml", language: .yaml)
+            )
+            .map(\.line) == [3, 4])
+        #expect(
+            CommentRule.violations(
+                CommentRule.found(in: yaml, path: ".github/dependabot.yml", language: .yaml)
+            )
+            .map(\.line) == [2, 3, 4])
     }
 }

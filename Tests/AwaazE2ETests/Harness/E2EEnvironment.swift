@@ -9,6 +9,17 @@ nonisolated enum E2EEnvironment {
 
     static var records: Bool { environment["AWAAZ_E2E_RECORD"] == "1" }
 
+    // ADR 0013 D343
+    static var isGitHubActions: Bool { environment["GITHUB_ACTIONS"] == "true" }
+
+    // ADR 0013 D396
+    static var onHostedRunner: Bool { hosted(environment) }
+
+    static func hosted(_ environment: [String: String]) -> Bool {
+        environment["GITHUB_ACTIONS"] == "true"
+            && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+    }
+
     static let packageRoot = URL(filePath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -16,6 +27,12 @@ nonisolated enum E2EEnvironment {
     static var appBundle: URL {
         if let path = environment["AWAAZ_E2E_APP"] { return URL(filePath: path) }
         return packageRoot.appending(path: ".build-e2e/dist/Awaaz E2E.app")
+    }
+
+    // ADR 0013 D352
+    static var frontApp: URL {
+        if let path = environment["AWAAZ_E2E_FRONT_APP"] { return URL(filePath: path) }
+        return packageRoot.appending(path: ".build-e2e/dist/Awaaz E2E Front.app")
     }
 
     static let artifacts: URL = {

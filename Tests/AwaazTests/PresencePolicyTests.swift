@@ -1,4 +1,5 @@
 import AppKit
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -84,40 +85,27 @@ import Testing
 
 @MainActor
 @Suite struct PresenceTests {
-    // ADR 0013 D107
-    private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-
-    private func defaults() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: suite))
-    }
+    private let defaults = TestDefaults()
 
     @Test func bothAreOnWhenNothingIsStored() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         let presence = Presence(defaults: defaults)
         #expect(presence.showsInMenuBar)
         #expect(presence.showsInDock)
     }
 
     @Test func theMenuBarSettingIsSavedAndReadBack() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         Presence(defaults: defaults).showsInMenuBar = false
         #expect(!Presence(defaults: defaults).showsInMenuBar)
         #expect(Presence(defaults: defaults).showsInDock)
     }
 
     @Test func theDockSettingIsReadBack() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: SettingsKey.showsInDock)
         #expect(!Presence(defaults: defaults).showsInDock)
     }
 
     // ADR 0010 D94
     @Test func bothOffAtLaunchTurnsTheIconBackOn() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: SettingsKey.showsInMenuBar)
         defaults.set(false, forKey: SettingsKey.showsInDock)
         let presence = Presence(defaults: defaults, appliesPolicy: false)
@@ -127,8 +115,6 @@ import Testing
     }
 
     @Test func theIconOffWithTheDockOnIsKept() throws {
-        let defaults = try defaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: SettingsKey.showsInMenuBar)
         let presence = Presence(defaults: defaults, appliesPolicy: false)
         #expect(!presence.showsInMenuBar)

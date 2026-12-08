@@ -15,6 +15,46 @@ nonisolated enum Skip {
         )
     }
 
+    // ADR 0013 D342
+    static func unlessThePersonIsAway() throws {
+        if let refusal = Pointer.check() { try becausePointerRefused(refusal) }
+    }
+
+    // ADR 0013 D342
+    static func becausePointerRefused(_ refusal: Presence.Refusal) throws -> Never {
+        try skip(
+            group: "pointer tests did not run: the person may be at the Mac",
+            comment: "skipped: " + reason(refusal))
+    }
+
+    static func reason(_ refusal: Presence.Refusal) -> String {
+        switch refusal {
+        case .cannotListen:
+            "the test cannot listen for the person's input (no event tap), so it does not move"
+                + " the pointer"
+        case .neverAway:
+            "no check found the person away for \(Int(Presence.needed / 60)) min, so the test"
+                + " does not move the pointer"
+        case .away(let seconds, let by):
+            "the person used the Mac \(seconds) s ago"
+                + (by.map { " (event type \($0.type) from process \($0.pid))" } ?? "")
+                + "; tests that move the pointer or click wait until nobody has touched it for"
+                + " \(Int(Presence.needed / 60)) min"
+        case .secureInput:
+            "an app turned on secure keyboard entry during the run, which hides the person's keys"
+                + " from the test, so the test stops moving the pointer"
+        case .personBack(let stranger?):
+            "the person touched the keyboard or mouse during the run (first unmarked event: type"
+                + " \(stranger.type) from process \(stranger.pid)), so the test stops moving the"
+                + " pointer"
+        case .personBack(nil):
+            "the system saw input during the run that the test did not post, so the test stops"
+                + " moving the pointer"
+        case .cannotPost:
+            "the system did not make the pointer event, so the test posts none of its events"
+        }
+    }
+
     static func becauseNoEffect(
         _ what: String, within timeout: Duration, reason: String
     ) throws
@@ -23,6 +63,21 @@ nonisolated enum Skip {
         try skip(
             group: "tests stopped early: the app in the background did not answer (\(reason))",
             comment: "skipped: no \(what) within \(timeout); \(reason)")
+    }
+
+    static func becauseGitHubActions(_ reason: String) throws -> Never {
+        try skip(
+            group: "tests did not run on the GitHub runner (\(reason))",
+            comment: "skipped on the GitHub runner: \(reason)")
+    }
+
+    // ADR 0013 D344
+    static let uncomparedFileName = "uncompared.tsv"
+
+    static func notCompared(_ screenshot: String, because reason: String) throws {
+        try record(
+            line(group: screenshot, test: reason, comment: ""), in: E2EEnvironment.artifacts,
+            file: uncomparedFileName)
     }
 
     static func line(group: String, test: String, comment: String) -> String {
@@ -37,8 +92,8 @@ nonisolated enum Skip {
         try Test.cancel(Comment(rawValue: comment))
     }
 
-    static func record(_ line: String, in folder: URL) throws {
-        let file = folder.appending(path: fileName)
+    static func record(_ line: String, in folder: URL, file name: String = fileName) throws {
+        let file = folder.appending(path: name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {

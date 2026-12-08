@@ -4,6 +4,7 @@ import Foundation
 struct Invocation: Equatable {
     enum Action: Equatable {
         case status
+        case meetManifest
         case transcribe(file: String, TranscribeRequest)
         case meetings(MeetingsRequest)
     }
@@ -22,6 +23,7 @@ struct Invocation: Equatable {
                awaaz [--socket <path>] transcribe <file> [--raw] [--locale <id>] [--live] [--json]
                awaaz [--socket <path>] meetings list [--limit <n>] [--json]
                awaaz [--socket <path>] meetings show <id|last> [--json]
+               awaaz meet-manifest > <browser support folder>/NativeMessagingHosts/com.razah.awaaz.meet.json
         """
 
     static let listLimit = 20
@@ -65,6 +67,9 @@ struct Invocation: Equatable {
             default:
                 return nil
             }
+        case ("meet-manifest", 1)
+        where locale == nil && limit == nil && socket == nil && flags.isEmpty:
+            return Invocation(action: .meetManifest, json: false, socket: nil)
         case ("transcribe", 2) where limit == nil:
             let file = URL(filePath: loose[1], relativeTo: directory).standardizedFileURL
             let request = TranscribeRequest(

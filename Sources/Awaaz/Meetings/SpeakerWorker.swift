@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazMeetings
 import AwaazSpeakers
 import Dispatch
@@ -6,7 +7,6 @@ import os
 
 // ADR 0016 D14
 final class SpeakerWorker {
-    static let pendingPieces = 8
     static let finishBudget: Duration = .seconds(5)
 
     nonisolated struct Deadline: Sendable {
@@ -24,28 +24,76 @@ final class SpeakerWorker {
         }
     }
 
-    private let input: AsyncStream<PieceQueue.Piece>.Continuation
+    // ADR 0016 D21
+    private nonisolated final class Backlog: Sendable {
+        private struct State {
+            var queue = PieceQueue()
+            var open = true
+        }
+
+        private let state = Mutex(State())
+        private let wakes: AsyncStream<Void>
+        private let wake: AsyncStream<Void>.Continuation
+
+        init() {
+            (wakes, wake) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+        }
+
+        func add(_ piece: PieceQueue.Piece) -> [PieceQueue.Piece] {
+            let dropped = state.withLock { $0.open ? $0.queue.add(piece) : [] }
+            wake.yield()
+            return dropped
+        }
+
+        func next() async -> PieceQueue.Piece? {
+            var wakes = wakes.makeAsyncIterator()
+            repeat {
+                if let piece = state.withLock({ $0.queue.next() }) { return piece }
+            } while await wakes.next() != nil
+            return state.withLock { $0.queue.next() }
+        }
+
+        func close() -> Double {
+            let waiting = state.withLock { state in
+                state.open = false
+                return state.queue.seconds
+            }
+            wake.finish()
+            return waiting
+        }
+
+        func discard() {
+            state.withLock {
+                $0.open = false
+                _ = $0.queue.removeAll()
+            }
+            wake.finish()
+        }
+    }
+
+    private let backlog: Backlog
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
     private let discard = Discard()
+    private var dropped: (start: Double, end: Double, seconds: Double)?
 
     var isRunning: Bool { task != nil }
     var canFinish: Bool { isRunning && !discard.isSet }
 
-    init(voices: @escaping @Sendable () -> (any VoiceSorting)?) {
-        let (pieces, input) = AsyncStream.makeStream(
-            of: PieceQueue.Piece.self, bufferingPolicy: .bufferingOldest(Self.pendingPieces))
+    init(voices: @escaping @Sendable () -> sending (any VoiceSorting)?) {
+        let backlog = Backlog()
+        let pieces = AsyncStream { await backlog.next() }
         let (results, output) = AsyncStream.makeStream(
             of: SpeakerSorting.self, bufferingPolicy: .bufferingNewest(1))
-        self.input = input
+        self.backlog = backlog
         self.results = results
         self.output = output
         task = Task(priority: .utility) { [weak self, discard] in
             if let sorting = await Self.sort(pieces, voices: voices, discard: discard) {
                 output.yield(sorting)
             }
-            input.finish()
+            backlog.discard()
             output.finish()
             self?.task = nil
         }
@@ -53,11 +101,26 @@ final class SpeakerWorker {
 
     isolated deinit { cancel() }
 
+    // ADR 0016 D21
     func offer(_ piece: PieceQueue.Piece) {
-        if case .dropped = input.yield(piece) {
-            Logger.app.notice("speaker backlog full, the call lines stay unsorted")
-            cancel()
+        let lost = backlog.add(piece)
+        guard let first = lost.first, let last = lost.last else {
+            reportDropped()
+            return
         }
+        let seconds = lost.reduce(0) { $0 + $1.duration }
+        dropped = (
+            dropped?.start ?? first.start, last.end, (dropped?.seconds ?? 0) + seconds
+        )
+    }
+
+    // ADR 0016 D21
+    private func reportDropped() {
+        guard let dropped else { return }
+        self.dropped = nil
+        Logger.app.error(
+            "speaker backlog over \(PieceQueue.limit, privacy: .public) s, dropped \(dropped.seconds, format: .fixed(precision: 1), privacy: .public) s from \(dropped.start, format: .fixed(precision: 1), privacy: .public) s to \(dropped.end, format: .fixed(precision: 1), privacy: .public) s of the call; its lines there stay unsorted"
+        )
     }
 
     // ADR 0016 D16
@@ -75,7 +138,11 @@ final class SpeakerWorker {
             } catch {}
         }
         defer { timeout.cancel() }
-        input.finish()
+        reportDropped()
+        let waiting = backlog.close()
+        Logger.app.notice(
+            "speaker backlog closed with \(waiting, format: .fixed(precision: 1), privacy: .public) s waiting"
+        )
         var iterator = results.makeAsyncIterator()
         if let sorting = await iterator.next(), !deadline.passed() { return sorting }
         cancel()
@@ -85,7 +152,8 @@ final class SpeakerWorker {
     // ADR 0016 D16
     func cancel() {
         guard discard.set() else { return }
-        input.finish()
+        reportDropped()
+        backlog.discard()
         output.finish()
         if let task {
             DispatchQueue.global(qos: .utility).async { task.cancel() }
@@ -95,9 +163,12 @@ final class SpeakerWorker {
     @concurrent
     private nonisolated static func sort(
         _ pieces: AsyncStream<PieceQueue.Piece>,
-        voices: @Sendable () -> (any VoiceSorting)?, discard: Discard
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, discard: Discard
     ) async -> SpeakerSorting? {
-        guard !discard.isSet, !Task.isCancelled, let voices = voices() else { return nil }
+        // ADR 0012 D65
+        guard !discard.isSet, !Task.isCancelled,
+            let voices = await Blocking.run(qos: .utility, voices)
+        else { return nil }
         do {
             for await piece in pieces {
                 guard !discard.isSet else { return nil }
@@ -117,7 +188,7 @@ final class SpeakerWorker {
 }
 
 extension Clock where Duration == Swift.Duration {
-    nonisolated func speakerDeadline(after duration: Duration) -> SpeakerWorker.Deadline {
+    nonisolated func deadline(after duration: Duration) -> SpeakerWorker.Deadline {
         let deadline = now.advanced(by: duration)
         return SpeakerWorker.Deadline(
             passed: { self.now >= deadline },

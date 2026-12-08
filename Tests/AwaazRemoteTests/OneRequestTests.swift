@@ -162,8 +162,8 @@ extension SocketTests {
                 Issue.record("expected the read's first line")
                 return
             }
-            connection.client.send(.cancel)
-            connection.client.send(Self.read)
+            // ADR 0015 D16
+            connection.client.send(line: Wire.line(Request.cancel) + Wire.line(Self.read))
             let (received, end) = try await Self.readAll(connection)
             #expect(received.count < lines.count - 1)
             #expect(end == .failed(.cancelled))

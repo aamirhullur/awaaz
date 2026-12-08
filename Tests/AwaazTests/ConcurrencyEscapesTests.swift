@@ -15,9 +15,13 @@ import Testing
         "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
+        "Awaaz/Meetings/CallWatcher.swift": (3, "notification observers on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Window/ListScrollWatch.swift": (
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
+        ),
+        "Awaaz/MenuBar/OverlayScroller.swift": (
+            1, "a key-value observation of a scroll view's scroller style, set on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (
@@ -49,13 +53,34 @@ import Testing
 
     // ADR 0012 D47
     static let detachedInApp: Reviewed = [
-        "Awaaz/Take/CarryOutline.swift": (1, "the ring's hit test, after OwnWindows.cover"),
         "Awaaz/Pages/Apps/AppChooserSheet.swift": (1, "reads the Applications folders"),
+        "Awaaz/App/Browsers+Running.swift": (
+            1, "reads a running app's bundle to tell a Chromium browser, on a Dispatch thread"
+        ),
         "Awaaz/Pages/Settings/NeverMuteList.swift": (1, "asks Core Audio which apps play"),
         "Awaaz/Take/TakeCoordinator.swift": (
-            6,
-            "the capture's stop, the microphone's open, and Accessibility in the app in front, "
-                + "which is never awaaz (FrontApp.now), or at a point after ownWindowCovers"
+            8,
+            "capture.keepReady and capture.start, which hop to the capture's device queue; and "
+                + "Accessibility in the app in front, which is never awaaz (FrontApp.now), or at "
+                + "a point after ownWindowCovers, on a Dispatch thread"
+        ),
+        "Awaaz/Take/CarryOutline.swift": (
+            1, "the ring's hit test after OwnWindows.cover, on a Dispatch thread"
+        ),
+        "Awaaz/Meetings/SpeakerWorker.swift": (1, "making the speaker pass, on a Dispatch thread"),
+        "Awaaz/Meetings/CallWatcher.swift": (
+            1, "Accessibility in a browser on the microphone, never awaaz, on a Dispatch thread"
+        ),
+        "Awaaz/Meetings/SystemCalendar.swift": (
+            3,
+            "EventKit's access check, making a store to ask with, and reading events, each a "
+                + "wait on the calendar service, on a Dispatch thread"
+        ),
+        "Awaaz/App/StoreOpener.swift": (
+            1, "opening the store and its keychain retries, on a Dispatch thread"
+        ),
+        "Awaaz/Tools/ScreenCheck.swift": (
+            1, "the --screen-check read of the app in front, on a Dispatch thread"
         ),
     ]
 
@@ -103,8 +128,8 @@ import Testing
 
     @Test func everyDetachedTaskInTheAppIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"Task\.detached"#), in: "Awaaz"),
-            against: Self.detachedInApp, what: "detached tasks")
+            try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz"),
+            against: Self.detachedInApp, what: "detached tasks and Blocking.run calls")
     }
 
     @Test func everyHitTestAsksOwnWindowsFirst() throws {

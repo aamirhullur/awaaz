@@ -21,7 +21,7 @@ public struct RemoteStatus: Sendable, Equatable {
     public let appVersion: String
     /// Whether the English models can hear now.
     public let english: ModelState
-    /// True while a take or another request holds the recognizer.
+    /// True while a request sent now would be answered busy: a take or a request holds the recognizer, a cancelled request is still being put away, or a meeting is ending.
     public let takeRunning: Bool
 
     /// Makes a status.
@@ -87,6 +87,8 @@ public enum TranscribeFailure: String, Error, Sendable, Codable {
     /// The meeting asked for is not in the store.
     case notFound
     case cancelled
+    /// The speech engine is stuck on an earlier take or request, and only reopening Awaaz frees it.
+    case stuck
     case `internal`
 }
 

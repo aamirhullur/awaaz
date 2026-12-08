@@ -4,7 +4,7 @@
 
 # Awaaz
 
-**Hold a key. Speak. It's typed.**
+**Tap a key. Speak. It's typed.**
 
 <img src="https://img.shields.io/badge/macOS-27-1C1B18?style=flat-square" alt="macOS 27">
 <img src="https://img.shields.io/badge/Apple%20Silicon-only-1C1B18?style=flat-square" alt="Apple Silicon only">
@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/speech-on%20device-AC4E1A?style=flat-square" alt="Speech on device">
 <img src="https://img.shields.io/badge/license-MIT-1C1B18?style=flat-square" alt="MIT license">
 
-Dictation for the Mac that never leaves the Mac. Hold a key in any app, say what you mean, and let go: Awaaz hears you on device, cleans it up, and pastes it where you were typing.
+Dictation for the Mac that never leaves the Mac. Tap a key in any app, say what you mean, and tap it again: Awaaz hears you on device, cleans it up, and pastes it where you were typing.
 
 <br>
 
@@ -30,9 +30,9 @@ Dictation for the Mac that never leaves the Mac. Hold a key in any app, say what
   <img src="assets/pill-light.png" alt="The pill at the bottom of the screen, showing a take's words and that they were pasted where you pointed" width="420" align="right">
 </picture>
 
-1. **Hold** Fn in any app.
+1. **Tap** Fn in any app.
 2. **Speak.** Your words appear live in a small pill at the bottom of the screen.
-3. **Let go.** Awaaz hears the whole take once more, cleans it up, and pastes it where your cursor was.
+3. **Tap again.** Awaaz hears the whole take once more, cleans it up, and pastes it where your cursor was.
 4. **Fix a word** after it lands, and Awaaz can learn it for next time.
 
 <br clear="right">
@@ -53,20 +53,19 @@ script/release.sh
 ## Quick start
 
 1. Open Awaaz. The first launch asks for the Microphone and Accessibility, and shows you the key.
-2. Click into any text field, hold Fn, and say a sentence.
-3. Let go. The sentence is pasted where you clicked, and kept on the Takes page.
+2. Click into any text field, tap Fn, and say a sentence.
+3. Tap Fn again. The sentence is pasted where you clicked, and kept on the Takes page.
 
 ## Keys
 
 | Key | Does |
 |---|---|
-| Hold Fn | records while held, pastes on release |
-| Tap Fn | starts a hands-free take; tap again to paste |
+| Tap Fn | starts a take; tap again to paste |
 | Escape | cancels the take |
 | Control Option Z | undoes the last take |
 | Control Option C | copies the last take |
 
-These are the defaults. The dictation key, Undo, Copy and the raw-mode shortcut, which has no default, can all be changed in Settings, Keys.
+These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hold Fn while you speak and paste when you let go. The dictation key, Undo, Copy and the raw-mode shortcut, which has no default, can all be changed in Settings, Keys.
 
 ## Features
 
@@ -74,7 +73,7 @@ These are the defaults. The dictation key, Undo, Copy and the raw-mode shortcut,
 - **Works in any app.** It pastes into the focused field, follows a click into another field mid-take, and copies to the clipboard when nothing can take the text.
 - **Your words.** A dictionary of words to know, replacements, snippets you say to expand, and spoken commands such as "new line".
 - **Learns from fixes.** Correct a misheard word after a paste and Awaaz offers to remember it.
-- **Other apps can ask.** Turn it on in Settings and any script or agent on your Mac can have Awaaz transcribe an audio file with the `awaaz` command, over a socket only you can open. See [docs/remote.md](docs/remote.md).
+- **Other apps can ask.** Turn it on in Settings and any script or agent on your Mac can have Awaaz transcribe an audio file with the `awaaz` command, over a socket only you can open. Run `awaaz` with no arguments for its usage.
 - **A history you own.** Every take is kept in an encrypted database on your Mac and searchable by anything you said.
 
 <picture>
@@ -86,7 +85,7 @@ These are the defaults. The dictation key, Undo, Copy and the raw-mode shortcut,
 
 | Permission | Why |
 |---|---|
-| Microphone | to hear you while the key is held, and only then |
+| Microphone | to hear you during a take, and only then |
 | Accessibility | to paste into the field you were typing in and see where the cursor is |
 
 ## Privacy
@@ -109,7 +108,7 @@ These are the defaults. The dictation key, Undo, Copy and the raw-mode shortcut,
 | `script/e2e.sh --i-am-away` | drives the real app end to end, while you are away from the Mac |
 | `script/release.sh` | verifies, builds and installs Awaaz |
 
-See [docs](docs/) for development, testing and releases, and [AGENTS.md](AGENTS.md) for the rules every change follows.
+The reasons behind the code are in [docs/adr](docs/adr/).
 
 ## License
 

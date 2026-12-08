@@ -32,14 +32,22 @@ extension OffscreenUI {
             }
         }
 
-        @Test func theOtherAppsToggleTurnsTheSettingOn() async throws {
+        @Test func eachOtherAppsSwitchTurnsOnItsOwnKind() async throws {
             try await UIWorld.run { world in
-                #expect(!world.appState.settings.answersOtherApps)
+                #expect(world.appState.settings.otherAppsMay.isEmpty)
                 let section = world.environment(SettingsGeneralSection())
                 try section.inspect()
-                    .find(viewWithAccessibilityIdentifier: "settings.general.answersOtherApps")
+                    .find(viewWithAccessibilityIdentifier: "settings.general.otherApps.readTakes")
                     .find(ViewType.Toggle.self).tap()
-                #expect(world.appState.settings.answersOtherApps)
+                #expect(world.appState.settings.otherAppsMay == [.readTakes])
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.general.otherApps.hearFiles")
+                    .find(ViewType.Toggle.self).tap()
+                #expect(world.appState.settings.otherAppsMay == [.hearFiles, .readTakes])
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.general.otherApps.readTakes")
+                    .find(ViewType.Toggle.self).tap()
+                #expect(world.appState.settings.otherAppsMay == [.hearFiles])
             }
         }
 
@@ -735,24 +743,24 @@ extension OffscreenUI {
             try await UIWorld.run(seeded: false) { world in
                 let appState = world.appState
                 await appState.meetings.open(world.store)
-                appState.appsUsingMicrophone = { [UIWorld.callApp] }
                 #expect(
                     throws: (any Error).self,
                     performing: {
                         try world.environment(MenuContent()).inspect().find(
                             button: "Record Zoom Call")
                     })
-                appState.menuOpened()
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
                 let offered = try world.environment(MenuContent()).inspect()
                     .find(button: "Record Zoom Call")
                 #expect(throws: (any Error).self) { try offered.find(ViewType.Image.self) }
-                appState.appsUsingMicrophone = { [] }
-                appState.menuOpened()
+                world.microphone.post([])
+                #expect(await eventually { appState.callApps.isEmpty })
                 #expect(throws: (any Error).self) {
                     try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
                 }
-                appState.appsUsingMicrophone = { [UIWorld.callApp] }
-                appState.menuOpened()
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
                 try world.environment(MenuContent()).inspect().find(button: "Record Zoom Call")
                     .tap()
                 #expect(
@@ -785,64 +793,145 @@ extension OffscreenUI {
             }
         }
 
-        @MainActor final class Gate {
-            private var waiting: [CheckedContinuation<Void, Never>] = []
-            private var isOpen = false
-
-            func wait() async {
-                guard !isOpen else { return }
-                await withCheckedContinuation { waiting.append($0) }
-            }
-
-            func open() {
-                isOpen = true
-                for waiter in waiting { waiter.resume() }
-                waiting = []
-            }
-        }
-
-        // ADR 0010 D102
-        @Test func anOlderReadNeverReplacesANewerList() async throws {
-            try await UIWorld.run(seeded: false) { world in
-                let appState = world.appState
-                let gate = Gate()
-                let softphone = CallApp(bundleID: "com.example.softphone", name: "Softphone")
-                appState.appsUsingMicrophone = {
-                    await gate.wait()
-                    return [softphone]
-                }
-                appState.menuOpened()
-                let older = try #require(appState.readingCallApps)
-                appState.appsUsingMicrophone = { [UIWorld.callApp] }
-                appState.menuOpened()
-                #expect(appState.callApps == [UIWorld.callApp])
-                gate.open()
-                await older.value
-                #expect(appState.callApps == [UIWorld.callApp])
-            }
-        }
-
-        // ADR 0010 D102
-        @Test func aReadThatLandsOnceAMeetingRecordsIsDropped() async throws {
-            try await UIWorld.run(seeded: false) { world in
+        // ADR 0011 D383
+        @Test func theMenuOffersTheCalendarUntilChosenAndTheNextCallTakesItsEventName()
+            async throws
+        {
+            try await UIWorld.run(
+                seeded: false, calendar: MeetingFixture.Schedule(access: .undecided)
+            ) { world in
                 let appState = world.appState
                 await appState.meetings.open(world.store)
-                let gate = Gate()
-                appState.appsUsingMicrophone = {
-                    await gate.wait()
-                    return [UIWorld.callApp]
-                }
+                #expect(
+                    throws: (any Error).self,
+                    performing: {
+                        try world.environment(MenuContent()).inspect().find(
+                            button: MeetingMenu.calendarTitle)
+                    })
+                await appState.refreshCalendarAccess()
                 appState.menuOpened()
-                let read = try #require(appState.readingCallApps)
-                await appState.meetings.start(
-                    app: UIWorld.callApp.bundleID, name: UIWorld.callApp.name)
-                try #require(appState.meetings.recording != nil)
-                gate.open()
-                await read.value
-                #expect(appState.callApps.isEmpty)
+                #expect(throws: (any Error).self, "no call app and no meeting yet") {
+                    try world.environment(MenuContent()).inspect().find(
+                        button: MeetingMenu.calendarTitle)
+                }
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
+                appState.menuOpened()
+                try world.environment(MenuContent()).inspect()
+                    .find(button: MeetingMenu.calendarTitle).tap()
+                #expect(await eventually { appState.calendarAccess == .granted })
+                appState.menuOpened()
+                #expect(throws: (any Error).self) {
+                    try world.environment(MenuContent()).inspect().find(
+                        button: MeetingMenu.calendarTitle)
+                }
+                await appState.record(UIWorld.callApp)
                 await appState.stopRecording()
-                #expect(await eventually { appState.meetings.phase == .idle })
+                let saved = try world.store.meetings(limit: 5).first?.meeting
+                #expect(saved?.title == MeetingFixture.eventTitle)
             }
+        }
+
+        // ADR 0017 D29
+        @Test func theMenuShowsTheKeptCalendarAnswerAndAsksTheSystemNothing() async throws {
+            let calendar = CountingCalendar(access: .undecided)
+            try await UIWorld.run(seeded: false, calendar: calendar) { world in
+                let appState = world.appState
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
+                await appState.refreshCalendarAccess()
+                let checked = calendar.checked
+                for _ in 0..<3 { appState.menuOpened() }
+                for _ in 0..<100 { await Task.yield() }
+                #expect(calendar.checked == checked, "opening the menu reads no status")
+                #expect(throws: Never.self) {
+                    try world.environment(MenuContent()).inspect().find(
+                        button: MeetingMenu.calendarTitle)
+                }
+                calendar.answer(.granted)
+                appState.menuOpened()
+                for _ in 0..<100 { await Task.yield() }
+                #expect(throws: Never.self, "the kept answer until the next refresh") {
+                    try world.environment(MenuContent()).inspect().find(
+                        button: MeetingMenu.calendarTitle)
+                }
+                await appState.refreshCalendarAccess()
+                appState.menuOpened()
+                #expect(throws: (any Error).self) {
+                    try world.environment(MenuContent()).inspect().find(
+                        button: MeetingMenu.calendarTitle)
+                }
+            }
+        }
+
+        @Test func aRefusedCalendarIsNeverOfferedAndTheCallKeepsItsAppName() async throws {
+            try await UIWorld.run(
+                seeded: false, calendar: MeetingFixture.Schedule(access: .denied)
+            ) { world in
+                let appState = world.appState
+                await appState.meetings.open(world.store)
+                world.microphone.post([UIWorld.callApp.bundleID])
+                #expect(await eventually { appState.callApps == [UIWorld.callApp] })
+                appState.menuOpened()
+                let menu = try world.environment(MenuContent()).inspect()
+                #expect(throws: Never.self) { try menu.find(button: "Record Zoom Call") }
+                #expect(throws: (any Error).self) {
+                    try menu.find(button: MeetingMenu.calendarTitle)
+                }
+                await appState.record(UIWorld.callApp)
+                await appState.stopRecording()
+                let saved = try #require(try world.store.meetings(limit: 5).first?.meeting)
+                #expect(saved.title == nil)
+                #expect(MeetingListRow.title(of: saved) == "Zoom call")
+            }
+        }
+
+        // ADR 0011 D388
+        @Test func eachCallRuleCanBeSetBackToAskOrNever() async throws {
+            var settings = UIWorld.settings
+            settings.callRules = ["meet": .always, "us.zoom.xos": .always]
+            try await UIWorld.run(settings: settings) { world in
+                let section = world.environment(SettingsMeetingsSection())
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.meet")
+                    .find(button: "Never").tap()
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.us.zoom.xos")
+                    .find(button: "Ask").tap()
+                #expect(
+                    world.appState.settings.callRules == [
+                        "meet": .never, "us.zoom.xos": .ask,
+                    ])
+                #expect(try section.inspect().find(text: "Google Meet").string() == "Google Meet")
+            }
+        }
+
+        // ADR 0011 D388
+        @Test func addAppOffersOnlyCallAppsAndServices() async throws {
+            try await UIWorld.run { world in
+                let menu = try world.environment(SettingsMeetingsSection()).inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.add")
+                #expect(throws: (any Error).self) { try menu.find(button: "Choose Other App...") }
+                #expect(
+                    try menu.find(button: "Google Meet").labelView().text().string()
+                        == "Google Meet")
+            }
+        }
+
+        // ADR 0011 D387
+        @Test func theAskCardsButtonsGiveEachAnswer() throws {
+            let ask = AskCard.Ask(
+                bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley")
+            var kept: [Bool] = []
+            var notNow = 0
+            let card = AskCard(ask: ask, keep: { kept.append($0) }, notNow: { notNow += 1 })
+            try card.inspect().find(button: "Keep").tap()
+            try card.inspect().find(button: "Not now").tap()
+            #expect(kept == [false] && notNow == 1)
+            #expect(try card.inspect().find(text: "Keep this Parley call as text?").string() != "")
+            #expect(
+                try card.inspect().find(ViewType.Toggle.self).labelView().text().string()
+                    == "Always for Parley")
         }
 
         // ADR 0011 D375
@@ -911,6 +1000,19 @@ extension OffscreenUI {
             #expect(try pausedPanel.find(button: "Mark").isDisabled())
             try pausedPanel.find(button: "Resume").tap()
             #expect(paused == 2)
+        }
+
+        // ADR 0011 D386
+        @Test func theSavedCardSaysWhatWasKeptAndOpensTheMeeting() throws {
+            var opened = 0
+            let card = try SavedCard(
+                saved: SavedMeeting(id: UUID(), duration: 46 * 60, marks: 3),
+                open: { opened += 1 }
+            ).inspect()
+            #expect(throws: Never.self) { try card.find(text: "Saved") }
+            #expect(throws: Never.self) { try card.find(text: "46 min, 3 marked") }
+            try card.find(button: "Open").tap()
+            #expect(opened == 1)
         }
 
         // ADR 0011 D358
