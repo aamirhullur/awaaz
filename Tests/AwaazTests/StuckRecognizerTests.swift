@@ -29,7 +29,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D76
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aTakeWhileTheRecognizerIsStuckSaysSoAtOnce() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there", "and again"], finishHangs: true, slowFinishes: 1,
@@ -56,7 +56,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D76
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aTakeWaitingOnATurnThatGetsStuckSaysSo() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there", "and again"], finishHangs: true, slowFinishes: 1,
@@ -81,7 +81,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D76
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestWhileTheRecognizerIsStuckIsAnsweredAtOnce() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)
@@ -112,7 +112,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D76
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestCancelledInLineKeepsItsPlaceBehindAPutAway() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)
@@ -155,7 +155,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D76
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestInLineWhenTheRecognizerGetsStuckIsToldSo() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)

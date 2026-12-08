@@ -490,7 +490,7 @@ final class TakeCoordinator {
             await hearing.value
             remotesPuttingAway.remove(id)
             logger.notice(
-                "remote request \(id, privacy: .public) gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after it was cancelled"
+                "remote request \(id, privacy: .public) ended its turn \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after it was cancelled"
             )
         }
         _ = puttingAway(request.id, of: "remote request", until: given)
