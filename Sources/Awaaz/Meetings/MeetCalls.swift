@@ -39,6 +39,7 @@ final class MeetCalls {
             key = join(call, at: Self.key(for: signal, call: call))
         }
         switch signal {
+        // ADR 0015 D27
         case .roster(let names, let code):
             meetings[key]?.list(names, code: code)
         case .speaking(let name, let start):
