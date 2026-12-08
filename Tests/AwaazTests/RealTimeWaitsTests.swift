@@ -132,6 +132,15 @@ import Testing
             ],
             "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, no panel opens mid-take, a click on the saved card leaves the focus where it was, and the card holds under the pointer past its time, new lines leave a scrolled-up panel where it was, and nothing records a second after Not now; nothing in Accessibility marks the end of a wait for nothing. The saved card's timings measure how long it stayed and how fast it lifted, never wait on it"
         ),
+        "AwaazE2ETests/PanelMenuTests.swift": .init(
+            [
+                "let clock = ContinuousClock()",
+                "try? await Task.sleep(until: asked + .seconds(1), clock: clock)",
+                "let end = ContinuousClock.now + Self.held",
+                "try? await Task.sleep(until: end, clock: .continuous)",
+            ],
+            "holds the menu open past the 5 s stall limit on purpose and times the app's answers once a second meanwhile; the wait is the thing under test, with nothing in Accessibility to wait on"
+        ),
         "AwaazE2ETests/Harness/AppSession.swift": .init(
             ["try await Task.sleep(for: .milliseconds(150))"],
             "a screenshot is taken again 150 ms later, 6 times at most, until two frames match, so a window still animating is not compared"

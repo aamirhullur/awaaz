@@ -43,7 +43,7 @@ final class AwaazStatusItem: NSObject {
     private var menuDuringCall = false
     private var marks = false
     private var settlingEdge: CGFloat?
-    var pressMenu: (NSButton) -> Void = { $0.performClick(nil) }
+    var pressMenu: @MainActor (NSButton) -> Void = ModalLoop.press
 
     init(appState: AppState) {
         self.appState = appState
@@ -141,15 +141,20 @@ final class AwaazStatusItem: NSObject {
     }
 
     // ADR 0011 D375
+    // ADR 0012 D69
     private func showMenu() {
-        closePanel()
-        guard let button = item.button else { return }
-        menuDuringCall = true
-        item.menu = menu
-        pressMenu(button)
-        menuDuringCall = false
-        if case .recording = appState.meetings.phase {
-            item.menu = nil
+        ModalLoop.click(pressing: pressMenu) { [weak self] in
+            guard let self, let button = item.button else { return nil }
+            closePanel()
+            menuDuringCall = true
+            item.menu = menu
+            return button
+        } then: { [weak self] in
+            guard let self else { return }
+            menuDuringCall = false
+            if case .recording = appState.meetings.phase {
+                item.menu = nil
+            }
         }
     }
 
@@ -187,9 +192,7 @@ final class AwaazStatusItem: NSObject {
             mark: { [weak self] in self?.mark() },
             pause: { [weak self] in self?.togglePause() },
             end: { [weak self] in self?.end() },
-            menu: { [weak self] in
-                Task { @MainActor in self?.showMenu() }
-            })
+            menu: { [weak self] in self?.showMenu() })
     }
 
     private func closePanel(then done: @escaping @MainActor () -> Void = {}) {

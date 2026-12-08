@@ -45,7 +45,8 @@ struct HistoryFilterMenu: View {
             menu.addItem(item)
         }
         let below = view.isFlipped ? view.bounds.maxY + Brand.Spacing.xs : -Brand.Spacing.xs
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: view)
+        // ADR 0012 D69
+        ModalLoop.popUp(menu, at: NSPoint(x: 0, y: below), in: view)
     }
 }
 
