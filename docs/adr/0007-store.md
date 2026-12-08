@@ -316,7 +316,7 @@ The rest of the learned rule a later fix replaced, beside its written side, so u
 
 Where: `Sources/AwaazStore/Migrations.swift` (Migrations.migrator (v11))
 
-Where each dictionary word came from, as a replacement has: a word a fix added was indistinguishable from one the person typed ("abaz", "5TROX", 2026-11-16), so it sat in the dictionary unseen. Words saved before have none.
+Where each dictionary word came from, as a replacement has: a word a fix added was indistinguishable from one the person typed ("abaz" and a digit word, 2026-11-16), so it sat in the dictionary unseen. Words saved before have none.
 
 ### D53. Missing combined box is a programmer error
 

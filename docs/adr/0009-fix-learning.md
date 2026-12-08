@@ -82,7 +82,7 @@ Whether it has shown, and was put back in the queue when a take started over it.
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.parts)
 
-The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid ("5TROX", 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
+The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid (a digit word, 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
 
 ### D14. Dictionary words never hide a rule in question
 
@@ -178,7 +178,7 @@ Said in the pill with Undo, as a learned rule is: a word added unseen ("abaz", 2
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.act)
 
-The take's line keeps every added word, so one the notice never showed ("5TROX", 2026-11-16) can still be found and undone.
+The take's line keeps every added word, so one the notice never showed (a digit word, 2026-11-16) can still be found and undone.
 
 ### D30. Decision logs name words only in Dev
 
@@ -544,7 +544,7 @@ Fixes made again and again may be one sound apart: "march" for "merge".
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:in:knowing:))
 
-A heard word that is real English, if not a common one, may have been meant: "codec" is the word for an audio format as often as a mishearing of "Codex". Only a heard word the spell checker does not know ("Avas", "Versell") learns at once.
+A heard word that is real English, if not a common one, may have been meant: "codec" is the word for an audio format as often as a mishearing of "Codex". Only a heard word the spell checker does not know ("Avas", "Zersell") learns at once.
 
 ### D91. Common heard words learn only with a neighbour
 
@@ -706,7 +706,7 @@ A word and a replacement may share a heard side; editing either keeps it.
 
 Where: `Tests/AwaazTests/DictionaryRowsTests.swift` (DictionaryRowsTests.aWordAFixAddedSaysSoAndListsAsLearned)
 
-A word a fix added looked exactly like one the person typed, so "abaz" and "5TROX" sat in the dictionary unseen (2026-11-16).
+A word a fix added looked exactly like one the person typed, so "abaz" and a digit word sat in the dictionary unseen (2026-11-16).
 
 ### D118. Removing a learned word blocks relearning
 
@@ -814,7 +814,7 @@ A message that changes a learned rule back and adds a word still asks about the 
 
 Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aWordAddedBesideAMisfireStillAsksAboutTheRule)
 
-Then the word it added, which the question once hid ("5TROX", 2026-11-16).
+Then the word it added, which the question once hid (a digit word, 2026-11-16).
 
 ### D136. Digit fix traced to its take
 
@@ -964,7 +964,7 @@ The lines under a take's text: what its fixes did and what the dictionary change
 
 Where: `Tests/AwaazTests/TakeLineTests.swift` (TakeLineTests.aWordAddedForADigitSaysSoWithUndo)
 
-A word added for a digit kept no line, so when its notice never showed it was added without a trace ("5TROX", 2026-11-16).
+A word added for a digit kept no line, so when its notice never showed it was added without a trace (a digit word, 2026-11-16).
 
 ### D161. Learned count matches the Learned tab
 
@@ -1066,7 +1066,7 @@ if undone, removed and reverted climb toward learned, it is guessing.
 
 Where: `Sources/AwaazStore/ReplacementRecord.swift` (ReplacementRecord.feedsMatcher)
 
-and for a learned one until the person has changed its output back. A learned word reaching near misses at once is the point of learning it: Parakeet wrote Vercel as "vercell", "versell" and "versal" in three takes (2026-10-04), and a rule per spelling fixed none of the next. Common words like "Edna" stay out of its reach anyway.
+and for a learned one until the person has changed its output back. A learned word reaching near misses at once is the point of learning it: in three takes (2026-10-04) Parakeet wrote a dictionary word three ways, each a sound or two off, and a rule per spelling fixed none of the next. The tests use a made-up word of that kind, Zercel, heard as "zersell", "zersel" and "zersal". Common words like "Edna" stay out of its reach anyway.
 
 ### D178. Learned rule reverts feed the health line
 

@@ -166,7 +166,7 @@ The dictionary words as written, which the text keeps wherever it already has th
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (gluedTerms)
 
-The dictionary's words glued together by punctuation, as "claude.md" is.
+The dictionary's words glued together by punctuation, as "flayt.md" is.
 
 ### D28. Screen words match only via screenMatches
 
@@ -184,7 +184,7 @@ An ordinary English word's near misses are mostly ordinary English too, as "chro
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
 
-Words glued together by punctuation without a space, as in "claude.md", "executor.sh" or "a/b", are one word to the reader: no run starts or ends inside one.
+Words glued together by punctuation without a space, as in "flayt.md", "executor.sh" or "a/b", are one word to the reader: no run starts or ends inside one.
 
 ### D31. Never change part of a written dictionary word
 
@@ -196,7 +196,7 @@ A run may hold a dictionary word as written only whole, as "Claude" in "Claude c
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
 
-A glued word the dictionary has as written stays, even where another glued dictionary word sounds like it: "cloud.md" and "claude.md" never swap.
+A glued word the dictionary has as written stays, even where another glued dictionary word sounds like it: "float.md" and "flayt.md" never swap.
 
 ### D33. Line break counts as a sentence start
 
@@ -310,7 +310,7 @@ Whether the separator between two words lets them be read as one run: spaces, or
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (glues)
 
-Whether the separator between two words makes them one word to the reader, as the "." in "claude.md" does: punctuation other than a hyphen, with no space.
+Whether the separator between two words makes them one word to the reader, as the "." in "flayt.md" does: punctuation other than a hyphen, with no space.
 
 ### D52. Word worked out once
 
@@ -340,7 +340,7 @@ Ends in "'s", which the engine writes on the word it belongs to, and is no commo
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (forms)
 
-Lowercase, letters and digits only: the written form first, then how it sounds when its first letter is said by name, "seemux" for "cmux".
+Lowercase, letters and digits only: the written form first, then how it sounds when its first letter is said by name, "seevix" for "cvix".
 
 ### D57. Lowercase terms adapt case
 
@@ -352,13 +352,13 @@ An all-lowercase word, which follows the capital of a run at the start of a sent
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (glued)
 
-For a word glued together by punctuation without spaces, as "claude.md" is: its parts, lowercase letters and digits, and what is between them. Nil for any other word.
+For a word glued together by punctuation without spaces, as "flayt.md" is: its parts, lowercase letters and digits, and what is between them. Nil for any other word.
 
 ### D59. Lowercase terms capitalise only at sentence start
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Term.text(replacing:startsSentence:))
 
-The text for `source`, following its capitalization when the term adapts case: all caps stays all caps and a capital first letter capitalizes the term. The word as it replaces `source`. An all-lowercase word, as "awaaz" or "cmux", follows a run in capitals, and takes a capital first letter only at the start of a sentence: the engine capitalises a word it took for a name ("Avas"), which the person writes in lowercase.
+The text for `source`, following its capitalization when the term adapts case: all caps stays all caps and a capital first letter capitalizes the term. The word as it replaces `source`. An all-lowercase word, as "awaaz" or "cvix", follows a run in capitals, and takes a capital first letter only at the start of a sentence: the engine capitalises a word it took for a name ("Avas"), which the person writes in lowercase.
 
 ### D60. Digit-led run follows the sentence case
 
@@ -370,7 +370,7 @@ A run that opens with a digit has no capital to follow, so the sentence decides.
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Term.sounded(_:))
 
-The forms of a word whose first two letters cannot start an English syllable, as "cm" in "cmux" cannot: said with the first letter by name. Empty for any other word, and for one with no vowel after its first letter, an acronym like "MCP".
+The forms of a word whose first two letters cannot start an English syllable, as "cv" in "cvix" cannot: said with the first letter by name. Empty for any other word, and for one with no vowel after its first letter, an acronym like "MCP".
 
 ### D62. Letter names as recognizer writes
 
@@ -576,11 +576,11 @@ Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLea
 
 The provenance path pastes byte for byte what the dictionary and the shaper always did.
 
-### D96. Matcher fixture of made-up misheard forms
+### D96. Matcher fixture of made-up names
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.matcher)
 
-Dictionary words with made-up misheard forms of the kinds the live engine writes, such as a split word or a near spelling, plus a few that look like common words.
+Made-up names with misheard forms of the kinds the live engine writes, such as a split word, a first letter said by name or a near spelling, beside well-known names and everyday words that look like common words and must stay as heard.
 
 ### D97. Digits read as the word they say
 
@@ -604,7 +604,7 @@ Parakeet's spellings of "awaaz" in real takes, 2026-10-04: a "v" for the "w".
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests glued names test)
 
-Parakeet's spellings of "claude.md" in real takes, 2026-11-18: the name misheard, the ".md" kept.
+In real takes (2026-11-18) Parakeet wrote a dictionary file name with its name part as a common word that sounds the same, and the ".md" kept. The test uses a made-up name of that shape, flayt.md: "float.md", "flit.md" and "flat.md".
 
 ### D105. Replay decodes only what it reads
 
@@ -652,7 +652,7 @@ the Dictionary page keeps a word to know as a replacement, its two sides matchin
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher)
 
-Parakeet Unified hears English with no bias, so a dictionary word comes out as the sounds it is made of: "T3 code" for "T3 Code", "Edne" for "Aedne", "see mux" for "cmux". The matcher looks at every run of one to three words joined by spaces or hyphens and writes the dictionary word over it when the run spells the word apart from case, spaces and hyphens, or misses it by a letter or two while sounding the same. Everything outside a replaced run is kept byte for byte, punctuation and spacing included. A wrong change is worse than a missed one. A near miss never replaces a run made only of common English words or one with a number in it, never adds or drops a digit, never reaches a dictionary word that is itself a common word, and needs four letters on both sides. Capitals the engine wrote for a name it heard as letters, as "MDA" for Emdia, are also read as those letters' names (D125), in runs of up to five words. A single common word is never recased, and text that already is a dictionary word stays. A run's last word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's" becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen. A word glued together by punctuation, as "claude.md" is, is matched only whole and only against a dictionary word glued by the same punctuation. It becomes that word when at least one part is spelled the same and every other part sounds the same, with as many beats and the same first letter: "cloud.md", "clot.md" and "clod.md" become "claude.md", and "crowd.md", "see/mux" and "building.md" stay. The punctuation and the part spelled the same are the evidence a common word alone ("cloud") is not. Words found on screen when the take started (`ScreenWords`) count for that take only, and only as single words, apart from rejoining a split one ("open usage" for "openusage"). They, and the dictionary words on screen, may replace a single heard word that sounds the same, even a common one ("cloud" for "Claude" while the chat shows Claude), unless the screen shows the heard word about as often, which then was likely meant: at least half as often as the word that would replace it. Less is most likely the same mishearing pasted before, in the thread the take answers. Measured on 2,314 real takes against a real window (2026-11-03): looser rules turned "worked" into "workday" and "dots" into "TODOs", so a common word becomes only a dictionary word or a capitalised name with its first letter, and where a screen word and the dictionary both match, the dictionary wins.
+Parakeet Unified hears English with no bias, so a dictionary word comes out as the sounds it is made of, as the tests' made-up names show: "Q7 desk" for "Q7 Desk", "Edne" for "Aedne", "see vix" for "cvix". The matcher looks at every run of one to three words joined by spaces or hyphens and writes the dictionary word over it when the run spells the word apart from case, spaces and hyphens, or misses it by a letter or two while sounding the same. Everything outside a replaced run is kept byte for byte, punctuation and spacing included. A wrong change is worse than a missed one. A near miss never replaces a run made only of common English words or one with a number in it, never adds or drops a digit, never reaches a dictionary word that is itself a common word, and needs four letters on both sides. Capitals the engine wrote for a name it heard as letters, as "MDA" for Emdia, are also read as those letters' names (D125), in runs of up to five words. A single common word is never recased, and text that already is a dictionary word stays. A run's last word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's" becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen. A word glued together by punctuation, as "flayt.md" is, is matched only whole and only against a dictionary word glued by the same punctuation. It becomes that word when at least one part is spelled the same and every other part sounds the same, with as many beats and the same first letter: "float.md", "flit.md" and "flat.md" become "flayt.md", and "fright.md", "see/vix" and "building.md" stay. The punctuation and the part spelled the same are the evidence a common word alone ("float") is not. Words found on screen when the take started (`ScreenWords`) count for that take only, and only as single words, apart from rejoining a split one ("open usage" for "openusage"). They, and the dictionary words on screen, may replace a single heard word that sounds the same, even a common one ("cloud" for "Claude" while the chat shows Claude), unless the screen shows the heard word about as often, which then was likely meant: at least half as often as the word that would replace it. Less is most likely the same mishearing pasted before, in the thread the take answers. Measured on 2,314 real takes against a real window (2026-11-03): looser rules turned "worked" into "workday" and "dots" into "TODOs", so a common word becomes only a dictionary word or a capitalised name with its first letter, and where a screen word and the dictionary both match, the dictionary wins.
 
 ### D113. Prompt is the bake-off prompt per profile
 
