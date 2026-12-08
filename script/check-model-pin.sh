@@ -21,7 +21,7 @@ REPO="${BASH_REMATCH[1]}"
 TAG="${BASH_REMATCH[2]}"
 NAME="${BASH_REMATCH[3]}"
 
-ERR="$(mktemp -t awaaz-pin)"
+ERR="$(mktemp "${TMPDIR:-/tmp}/awaaz-pin.XXXXXX")"
 trap 'rm -f "$ERR"' EXIT
 if ! ASSET="$(gh api "repos/$REPO/releases/tags/$TAG" \
   --jq ".assets[] | select(.name == \"$NAME\") | \"\(.size) \(.digest)\"" 2>"$ERR")"; then
