@@ -40,9 +40,8 @@ final class TakeCoordinator {
         var undoer: (any OwnWriteObserving) -> Undoer = { Undoer(writes: $0) }
         var fieldEditor: any FieldEditing = AccessibilityFieldEditor()
         var watcher:
-            (@escaping @MainActor @Sendable (FieldWatchResult) -> Void) -> any FieldWatching = {
-                FieldWatcher(onResult: $0)
-            }
+            (PersonKeys, @escaping @MainActor @Sendable (FieldWatchResult) -> Void) ->
+                any FieldWatching = { FieldWatcher(keys: $0, onResult: $1) }
         var spellChecker: any SpellChecking = SystemSpellChecker()
         var defaults: UserDefaults = .standard
         var rawShortcutHeld: @MainActor () -> Bool = { TakeCoordinator.isRawShortcutHeld }
@@ -64,8 +63,8 @@ final class TakeCoordinator {
         var carryDuration: Duration = PreviewPhase.carryDuration
         // ADR 0013 D81
         var clock: any Clock<Duration> = ContinuousClock()
-        var hotkey: @MainActor (Hotkey) -> (any HotkeyWatching)? = {
-            AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0) : nil
+        var hotkey: @MainActor (Hotkey, PersonKeys) -> (any HotkeyWatching)? = {
+            AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0, keys: $1) : nil
         }
     }
 
@@ -342,7 +341,9 @@ final class TakeCoordinator {
         liveBudgets = parts.liveBudgets
         releaseDeadline = parts.releaseDeadline
         clock = parts.clock
-        makeHotkey = parts.hotkey
+        let keys = PersonKeys()
+        let monitor = parts.hotkey
+        makeHotkey = { monitor($0, keys) }
         rawShortcutHeld = parts.rawShortcutHeld
         let writes = OwnWriteRelay()
         let paster = parts.paster(writes)
@@ -360,7 +361,7 @@ final class TakeCoordinator {
         outline = parts.carryOutline()
         learning = FixLearning(
             preview: preview, vocabulary: vocabulary, writes: writes, paster: paster,
-            undoer: undoer, parts: parts)
+            undoer: undoer, keys: keys, parts: parts)
         let focus = parts.focus
         self.focus = focus
         let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)

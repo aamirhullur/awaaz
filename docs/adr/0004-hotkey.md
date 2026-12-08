@@ -238,7 +238,7 @@ A watch asked for before the run loop was here, as for a lock kept across a hotk
 
 Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor)
 
-The time the callback runs, on the uptime clock: the event's own timestamp is in host ticks, whose length differs between machines.
+The time the callback runs, on the uptime clock. The event's own timestamp has no one known unit: Apple documents nanoseconds since startup, and AppKit reads and writes it as nanoseconds (an NSEvent's CGEvent carries nanoseconds, and `NSEvent(cgEvent:)` divides by a billion), while this code once took it for host ticks, which on Apple silicon are 41.67 ns each. Which unit a hardware key event carries has not been seen here; the person's key times read it as nanoseconds (D87). An edge needs only the clock the lock windows measure, and the callback's time is on it whatever the timestamp holds.
 
 ### D40. Escape tap synced before delivering edge
 
@@ -246,11 +246,11 @@ Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (deliver)
 
 Streams `edge`, after the Escape tap follows the key.
 
-### D41. Escape tap is optional
+### D41. Key tap is optional
 
-Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (addEscapeTap)
+Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (addKeyTap)
 
-Starts watching keystrokes for Escape, on the tap thread's run loop, now that the key is down or the app watches them. Without it the take still runs; only Escape is lost.
+Starts watching keystrokes, on the tap thread's run loop: for Escape now that the key is down or the app watches them, and for the person's keys while a paste is watched. Without it the take still runs and only Escape is lost; a watched paste then sees none of the person's keys, so its edits count as other software's and teach nothing.
 
 ### D42. Watch keys while key up for lock
 
@@ -478,7 +478,7 @@ Finishes at once when the process is not trusted for Accessibility or the tap ca
 
 Where: `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor)
 
-Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, so the main thread never sees the tap, and streams what the key did as edges. Ordinary keystrokes reach the process only while the key is held or the app watches them: a second listen-only keyDown tap, for Escape, lives exactly that long. A key combo is registered as a system hotkey instead, whose press and release arrive on the main thread; the modifier tap still runs, for the Escape tap's run loop.
+Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, so the main thread never sees the tap, and streams what the key did as edges. Ordinary keystrokes reach the process only while the key is held, the app watches them, or a paste is watched: a second listen-only keyDown tap, for Escape and the person's keys, lives exactly that long. A key combo is registered as a system hotkey instead, whose press and release arrive on the main thread; the modifier tap still runs, for the Escape tap's run loop.
 
 ### D80. Key edge times on the uptime clock
 
@@ -521,3 +521,9 @@ Control Option Z by default; Control Option Shift Z in Awaaz Dev, so one press n
 Where: `Sources/AwaazHotkey/KeyboardShortcuts.Name+Awaaz.swift` (KeyboardShortcuts.Name.markMeeting), `Sources/Awaaz/MenuBar/AwaazStatusItem.swift` (AwaazStatusItem.allowMark(_:)), `Sources/Awaaz/MenuBar/MeetingPanelContent.swift` (MarkKeys)
 
 Control Option M by default; Control Option Shift M in Awaaz Dev (D85). The shortcut is registered only while a meeting records and is not paused, and released otherwise, so between calls the keys belong to every other app and nothing listens for them. The panel's Mark button shows the keys as set, and the shortcut recorders refuse them.
+
+### D87. Awaaz's keys carry a tag; the key tap records the person's
+
+Where: `Sources/AwaazCore/PersonKeys.swift` (PersonKeys), `Sources/AwaazHotkey/HotkeyMonitor.swift` (HotkeyMonitor.uptime(of:at:), HotkeyMonitor.syncKeyTap), `Sources/AwaazInsert/SystemKeyEvents.swift` (SystemKeyEvents.events), `Sources/AwaazInsert/FieldWatcher.swift` (Worker.reschedule)
+
+Every key event Awaaz posts carries `PersonKeys.awaazTag` as its event source user data, and the key tap records each key down without it, autorepeats included, as the person's: when it went down and a count, never which key. When it went down comes from the event's own timestamp, read as nanoseconds since startup on the uptime clock the watcher judges by: the documented unit, and the one AppKit reads and writes (D39). A stamp that is not at or up to ten seconds before the nanosecond uptime clock's now gets no time: the key still counts toward a stale read, but it is no input, which loses a lesson and never teaches a wrong one. No other unit is tried. A host tick stamp, if a key carried one, reads as nanoseconds earlier than the key went down or not at all, so it can only lose lessons, and the debug line for a stamp that is not recent nanoseconds shows it at once; reading ticks too let a stale nanosecond stamp pass as a fresh tick one. Ten seconds is far longer than a callback runs late on a working Mac. The tap is the one place that sees each event and who made it. The session's key counters and times cannot tell: they count Awaaz's posts, and their key down counter skips autorepeats, so every rule built on them misjudged a key held through a paste one way or the other. The key tap also runs while the field watcher watches a paste; the watcher asks through `PersonKeys.watch` from its own thread, and the monitor follows without the main actor. The tap runs on a thread of its own and its callback can run late. A key keeps its own time, so a late callback never moves a key from before Awaaz's write to after it. A key from after the write that the tap has yet to record when the field's change reaches the watcher counts as no key: that edit is other software's, which loses the lesson and never teaches a wrong one.

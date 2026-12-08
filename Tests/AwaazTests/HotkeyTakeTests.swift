@@ -81,7 +81,7 @@ import Testing
             }
         }
         parts.rawShortcutHeld = { false }
-        parts.hotkey = { _ in key }
+        parts.hotkey = { _, _ in key }
         parts.clock = clock
         let profiles = ProfilesModel()
         let preview = PreviewModel()
