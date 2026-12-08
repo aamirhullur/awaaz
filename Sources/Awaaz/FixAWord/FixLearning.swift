@@ -480,6 +480,11 @@ final class FixLearning {
 
     // ADR 0009 D31
     func showWhenFree() {
+        // ADR 0011 D389
+        Task { [weak self] in self?.showQueued() }
+    }
+
+    private func showQueued() {
         while let next = queued.first {
             guard Date.now.timeIntervalSince(next.endedAt) < Self.freshFor,
                 let bundleID = next.bundleID, frontmostBundleID() == bundleID
