@@ -34,7 +34,6 @@ final class UIWorld {
     // ADR 0017 D39
     let microphone = FakeInputUse()
     private let directory: URL
-    private let suiteName: String
 
     init(
         seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
@@ -51,9 +50,7 @@ final class UIWorld {
             try fixture.seed(into: store, scratch: directory.appending(path: "seed"))
         }
         self.store = store
-        // ADR 0013 D107
-        suiteName = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let defaults = TestDefaults()
         E2EFixture.seedDefaults(defaults)
         self.defaults = defaults
         var meetingParts = MeetingCoordinator.Parts()
@@ -139,8 +136,6 @@ final class UIWorld {
     }
 
     private func close() {
-        UserDefaults.standard.removePersistentDomain(forName: suiteName)
-        defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: directory)
     }
 }

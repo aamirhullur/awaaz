@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -142,9 +143,7 @@ import Testing
     }
 
     @Test func anEarlierBuildsMemoryIsReadFromDefaults() throws {
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         var memory = BoxMemory()
         for _ in 0..<3 { memory.record(composer, app: app, name: "T3 Code", at: now) }
         #expect(BoxMemory.legacy(in: defaults) == nil)
