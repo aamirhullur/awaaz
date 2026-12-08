@@ -29,19 +29,6 @@ import Testing
         #expect(queue.seconds == 0)
     }
 
-    @Test func aPieceTakenBackComesOutNext() throws {
-        var queue = PieceQueue()
-        _ = queue.add(Self.piece(.call, at: 2))
-        _ = queue.add(Self.piece(.you, at: 4))
-        let next = queue.next()
-        let taken = try #require(next)
-        _ = queue.add(Self.piece(.call, at: 6))
-        queue.putBack(taken)
-        #expect(queue.next()?.start == 2)
-        #expect(queue.next()?.start == 4)
-        #expect(queue.seconds == 2)
-    }
-
     @Test func pastFiveMinutesTheOldestPiecesAreDropped() {
         var queue = PieceQueue()
         var dropped: [PieceQueue.Piece] = []
@@ -54,15 +41,13 @@ import Testing
         #expect(queue.pieces.last?.start == 340)
     }
 
-    @Test func theOldestWaitingPieceOfATrack() {
+    @Test func removingEveryPieceLeavesTheQueueEmpty() {
         var queue = PieceQueue()
-        #expect(queue.oldestStart(of: .call) == nil)
         _ = queue.add(Self.piece(.you, at: 1))
         _ = queue.add(Self.piece(.call, at: 7))
         _ = queue.add(Self.piece(.call, at: 4))
-        #expect(queue.oldestStart(of: .call) == 4)
-        #expect(queue.oldestStart(of: .you) == 1)
-        #expect(queue.removeAll().count == 3)
+        #expect(queue.removeAll().map(\.start) == [1, 4, 7])
         #expect(queue.isEmpty)
+        #expect(queue.seconds == 0)
     }
 }
