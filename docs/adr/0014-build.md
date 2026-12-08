@@ -34,7 +34,7 @@ Only main and runs started by hand save, so PR builds never crowd main's out of 
 
 Where: `.github/workflows/sanitizers.yml` (sanitizers.yml)
 
-Thread Sanitizer over main once a night, and by hand. It needs a build of its own and runs the suite 5 to 15 times slower, so it stays off each PR; Swift 6 already refuses most data races at compile time. script/release.sh runs it, and Address Sanitizer, before anything ships. A night with nothing new costs little: verify.py runs only targets whose inputs changed.
+Thread and Address Sanitizer over main once a night, and by hand (D120). It needs a build of its own and runs the suite 5 to 15 times slower, so it stays off each PR; Swift 6 already refuses most data races at compile time. script/release.sh runs it, and Address Sanitizer, before anything ships. A night with nothing new costs little: verify.py runs only targets whose inputs changed.
 
 ### D6. Visibility gate asks GitHub on Linux
 
@@ -725,3 +725,9 @@ Before every Bash call a Claude agent makes, the hook denies the command when it
 Where: `script/person-only.sh` (person_only), `script/release.sh` (confirm step), `script/run.sh`, `script/dev-sync.sh`
 
 `script/release.sh` quits Awaaz and replaces /Applications/Awaaz.app. `script/run.sh` quits Awaaz Dev and opens the new build. `script/dev-sync.sh` copies the dictionary into Awaaz Dev and restarts it. Each checks first, before any action, that stdin is a terminal, and otherwise stops with a line naming what it would have done and that it is for a person at a terminal. An agent, Claude or Codex, has no terminal, so it is stopped with nothing done: an agent running dev-sync copies nothing. The person runs run.sh and dev-sync.sh as before. Release also asks the person to type yes, because replacing the installed app is rare and hard to undo. `script/agent-guard.py --self-test` runs copies of the three with every command they call faked and their paths in a temp folder. Without a terminal each must refuse with nothing run. With one (through `script`), run.sh and dev-sync.sh must run every step.
+
+### D120. Address Sanitizer runs in CI too, and both run on main before a release
+
+Where: `.github/workflows/sanitizers.yml` (sanitizers.yml address job)
+
+The nightly workflow ran Thread Sanitizer only, so Address Sanitizer first saw main in script/release.sh on the owner's Mac. On 2026-12-08 that local run was the first to fail on a test merged that morning (ADR 0013 D395), stopping a release mid-way. The address job is the thread job with its own build folder, cache key and logs. Both run on GitHub-hosted `xcode-27` runners (runner group "GitHub Actions"), which cost nothing while the repo is public. Before a release, the workflow is started by hand on main (`gh workflow run sanitizers.yml --ref main`) and must be green on main's head, so the release's own sanitized passes are a formality rather than the first look.
