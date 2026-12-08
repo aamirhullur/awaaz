@@ -1,11 +1,12 @@
 name: CI
 
+# ADR 0014 D115
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "assets/**", ".greptile/**", ".gitignore"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "assets/**", ".greptile/**", ".gitignore"]
   workflow_dispatch:
 
 concurrency:
