@@ -72,8 +72,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             return true
         }
         guard held else { return self }
-        let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
-        if gate.wait(timeout: DispatchTime.now() + giveUp) == .timedOut {
+        if !gate.waitForRealWork() {
             Issue.record("a held speaker startup was never released")
         }
         state.withLock { $0.heldStartups.removeAll { $0 === gate } }

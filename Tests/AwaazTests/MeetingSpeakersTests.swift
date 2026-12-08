@@ -631,7 +631,7 @@ private nonisolated final class MeetingGate: Sendable {
             state.withLock { $0.holding = false }
             return
         }
-        _ = resume.wait(timeout: .now() + 4)
+        if !resume.waitForRealWork() { Issue.record("a held sorting write was never released") }
         state.withLock { $0.holding = false }
     }
 

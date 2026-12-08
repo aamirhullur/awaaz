@@ -8,8 +8,12 @@ import Testing
             ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(2))"],
             "run waits on real time only while the awaited work is real, up to its timeout"),
         "AwaazTestSupport/Eventually.swift": .init(
-            ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(5))"],
-            "polls real work and gives up after 30 s, which only a failing test reaches"),
+            [
+                "let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(5))",
+                "return wait(timeout: .now() + giveUp) == .success",
+            ],
+            "polls real work, or waits on a held fake's release, and gives up at the real-work limit, which only a failing test reaches"
+        ),
         "AwaazTests/AppleSpeechRecognizerTests.swift": .init(
             [
                 "let deadline = Date.now.addingTimeInterval(seconds)",
@@ -33,17 +37,9 @@ import Testing
             ],
             "plays a recorded call at its own pace and times the real engine, the lines stored during Stop and a quit's drain, only when pointed at both; nothing waits on the times"
         ),
-        "AwaazTests/FakeVoices.swift": .init(
-            ["if gate.wait(timeout: DispatchTime.now() + giveUp) == .timedOut {"],
-            "a held speaker startup gives up at the real-work limit, which only a failing test reaches"
-        ),
         "AwaazTests/PreviewModelHoldTests.swift": .init(
             ["try await Task.sleep(for: .milliseconds(5))"],
             "lets the wall clock tick so a restarted ring has a later start; nothing waits on it"),
-        "AwaazParakeetTests/FakeServer.swift": .init(
-            ["_ = taken.wait(timeout: DispatchTime.now() + giveUp)"],
-            "a paced reply waits on the loader's thread for the client to take each piece, up to the real-work limit, which only a failing test reaches"
-        ),
         "AwaazWritingTests/DictionaryMatcherTests.swift": .init(
             [
                 "let started = ContinuousClock.now",
@@ -74,6 +70,7 @@ import Testing
             #"DispatchTime\s*\.\s*now\b"#,
             #"Date\s*(\(\)|\.\s*now\b)\s*\.\s*(addingTimeInterval|timeIntervalSince)\b"#,
             #"\bwhile\s+Date\s*(\(\)|\.\s*now\b)"#,
+            #"\bwait\s*\(\s*(timeout|until)\s*:"#,
         ].map { SourceScan.regex($0) }
     }
 
@@ -96,6 +93,7 @@ import Testing
         "try await Task\n    .sleep(for: .milliseconds(30))",
         "Thread.sleep(forTimeInterval: 0.01)",
         "let started = ContinuousClock.now",
+        "_ = gate.wait(timeout: .now() + 4)",
     ])
     func everyFormOfARealTimeWaitIsFound(code: String) {
         #expect(Self.waitStatements(in: code).count == 1, "missed: \(code)")

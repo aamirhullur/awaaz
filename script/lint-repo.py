@@ -407,7 +407,7 @@ def check_doc_refs(repo):
     problems = []
     test_words = repo.words(("Tests/",)) | {
         os.path.splitext(os.path.basename(p))[0] for p in repo.paths if p.startswith("Tests/")
-    }
+    } | {p.split("/")[1] for p in repo.paths if p.startswith("Tests/") and p.count("/") > 1}
     code_words = repo.words(CODE_PREFIXES)
     env_cache = {}
     for path in doc_ref_files(repo):

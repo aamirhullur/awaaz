@@ -1,3 +1,5 @@
+import Dispatch
+
 // ADR 0013 D319
 public let realWorkGiveUp: Duration = .seconds(120)
 
@@ -10,4 +12,12 @@ public func eventually(_ condition: () async -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(5))
     }
     return await condition()
+}
+
+// ADR 0013 D319
+extension DispatchSemaphore {
+    public func waitForRealWork() -> Bool {
+        let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
+        return wait(timeout: .now() + giveUp) == .success
+    }
 }
