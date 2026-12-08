@@ -202,6 +202,8 @@ final class TakeCoordinator {
     private var putAways: [UUID: PutAway] = [:]
     var recognizerStuck: Bool { putAways.values.contains(.stuck) }
     @ObservationIgnored private(set) var piecesAwaitingPutAway = 0
+    // ADR 0001 D76
+    @ObservationIgnored private(set) var turnsWaitingForRecognizer = 0
     var settings: Settings {
         didSet {
             if settings.hotkey != oldValue.hotkey, hotkey != nil {
@@ -535,7 +537,10 @@ final class TakeCoordinator {
 
     // ADR 0001 D76
     private func recognizerFree(after earlier: Task<Void, Never>?) async -> Bool {
-        if let earlier, !recognizerStuck {
+        turnsWaitingForRecognizer += 1
+        defer { turnsWaitingForRecognizer -= 1 }
+        guard let earlier, !recognizerStuck else { return !recognizerStuck }
+        let waited = Task {
             let (ends, end) = AsyncStream.makeStream(of: Void.self)
             Task {
                 await earlier.value
@@ -548,6 +553,7 @@ final class TakeCoordinator {
             for await _ in ends {}
             stuck.cancel()
         }
+        await waited.value
         return !recognizerStuck
     }
 
