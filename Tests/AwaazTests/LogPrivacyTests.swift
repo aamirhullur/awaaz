@@ -73,6 +73,10 @@ import Testing
             ], "the queue's limit, dropped times and waits"),
         "Awaaz/Meetings/MeetingsModel.swift": .init(
             ["what"], "the step that failed, a fixed phrase"),
+        "Awaaz/Meetings/CallWatcher.swift": .init(
+            ["apps.count", "self.calls.count", "self.calls.filter(\\.isKnown).count"],
+            "how many apps are on the microphone and how many calls are seen and known, counts only"
+        ),
         "Awaaz/History/HistoryModel.swift": .init(["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Take/AudioPump.swift": .init(
             ["takeID", "(ContinuousClock.now - pressedAt).milliseconds", "takeID", "takeID"],
