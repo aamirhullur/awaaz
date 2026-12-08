@@ -82,6 +82,7 @@ extension SocketTests {
             let connection = try rig.connect()
             connection.client.send(.meet(Self.roster))
             connection.client.send(.meet(.speaking(name: "Ada Ode", start: 10)))
+            #expect(try await connection.ask(.status) != nil)
             #expect(await entered.next(isolation: #isolation) == Self.roster)
             rig.hearing.allowed.remove(.meetNames)
             rig.server.revoke([.meetNames])
