@@ -2136,3 +2136,10 @@ No `print` in a library module (anything outside the app target), and no type na
 Where: `Tests/AwaazTests/SourceScan.swift` (regex, statements, code)
 
 Every check reads the source through `SourceScan`, and a check's patterns are computed properties, so a compiled pattern was made again at every use: once per statement of every file. `regex` keeps what it compiled for each thread, since `Regex<AnyRegexOutput>` is not Sendable and cannot be shared across threads, and `statements` and `code` keep each file's result by its text behind a lock, so each file is lexed once per run however many checks read it. Swift Testing runs the whole AwaazTests target at once on the Swift pool, which on a 3-core GitHub runner has 3 threads: on 2026-12-07 the product checks' scans kept those threads busy long enough that about 20 take tests gave up on their 120 s `eventually` with the coordinator still writing, twice in a row, while each scan suite passed alone. The caches cut the scan suites' CPU time from 139 s to 41 s on an M-series Mac, and under `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` the slowest take test went from 116 s to 33 s.
+
+### D391. A loaded sweep runs every test target ten times at once on GitHub
+
+Where: `.github/workflows/sweep.yml`, `script/verify.py` (TIME_LIMITS, AWAAZ_TESTS_LIMIT)
+
+Flaky tests were found one at a time, each when it happened to fail a pull request, and fixed one at a time (eight in one day, 2026-12-08). The sweep finds them all at once: ten jobs on GitHub's Mac runners each run every test target but the UI snapshots with `script/verify.py tests --force`, while one busy process per core runs for the whole run, so any test that assumes how fast the machine is fails now rather than at random. It runs on a push to a `sweep/` branch or by hand, and keeps each job's logs. Its per-bundle limit is 15 minutes instead of 5 (`AWAAZ_TESTS_LIMIT`), so a bundle slowed by the load still reports every failure in it instead of being stopped; a real hang still ends at that limit with the stacks of the stuck process.
+
