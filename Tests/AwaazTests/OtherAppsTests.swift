@@ -12,7 +12,7 @@ import Testing
         let folder: URL
         let app: AppState
         let defaults: UserDefaults
-        let suite = "awaaz-other-apps-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "awaaz-other-apps-\(UUID().uuidString)"
 
         init(may: Set<Access>) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
