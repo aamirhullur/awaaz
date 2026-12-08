@@ -427,6 +427,7 @@ final class TakeCoordinator {
         let (answers, answer) = AsyncStream.makeStream(
             of: Result<FileFeed.Heard, TranscribeFailure>.self)
         let (lengths, length) = AsyncStream.makeStream(of: Duration.self)
+        let id = UUID()
         let hearing = Task { [recognizer] in
             // ADR 0001 D76
             let free = await recognizerFree(after: turn.previous)
@@ -440,10 +441,12 @@ final class TakeCoordinator {
             length.finish()
             close(own)
             turn.done.finish()
+            // ADR 0001 D77
+            if remote?.id == id { remote = nil }
             answer.yield(heard)
             answer.finish()
         }
-        let request = RemoteRequest(id: UUID(), hearing: hearing, answer: answer)
+        let request = RemoteRequest(id: id, hearing: hearing, answer: answer)
         remote = request
         // ADR 0001 D77
         let deadline = Task { [clock, releaseDeadline, logger] in
@@ -462,9 +465,7 @@ final class TakeCoordinator {
             break
         }
         deadline.cancel()
-        if remote?.id == request.id {
-            if answered == nil { handOverRemote() } else { remote = nil }
-        }
+        if answered == nil, remote?.id == request.id { handOverRemote() }
         let heard = answered ?? .failure(.cancelled)
         guard shaped, case .success(let raw) = heard else { return heard }
         let text = shaper(expandsSnippets: false).shapedWithProvenance(
