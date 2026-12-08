@@ -60,13 +60,19 @@ extension OffscreenUI {
                 let boxes = frames.map { Self.surface(in: $0.image) }
                 let pill = try #require(boxes.first)
                 let card = try #require(boxes.last)
-                #expect(card.width > pill.width && card.height > pill.height)
-                var widthAhead = 0
-                for (frame, box) in zip(frames, boxes).dropFirst().dropLast() {
+                try #require(card.width > pill.width && card.height > pill.height)
+                let growing = zip(frames, boxes).dropFirst().dropLast().compactMap {
+                    (frame, box) -> (ms: Int, width: CGFloat, height: CGFloat)? in
                     let width = (box.width - pill.width) / (card.width - pill.width)
                     let height = (box.height - pill.height) / (card.height - pill.height)
-                    guard height > 0.1, height < 0.9 else { continue }
-                    let ms = Int(frame.elapsed / .milliseconds(1))
+                    guard height > 0.1, height < 0.9 else { return nil }
+                    return (Int(frame.elapsed / .milliseconds(1)), width, height)
+                }
+                try #require(
+                    growing.count >= 3,
+                    "only \(growing.count) frames landed while the card grew; the renderer stalled")
+                var widthAhead = 0
+                for (ms, width, height) in growing {
                     #expect(width >= height - 0.03, "at \(ms) ms width \(width), height \(height)")
                     if width > height + 0.04 { widthAhead += 1 }
                 }

@@ -80,8 +80,33 @@ extension Brand.Motion {
         width: .spring(response: 0.23, dampingFraction: 1.0), height: panelGrow,
         words: fade.delay(0.1))
     static let panelClose = Growth(
-        width: .spring(response: 0.20, dampingFraction: 1.0), height: panelHide,
-        words: .spring(contentOut))
+        width: .spring(CardClose.width).delay(CardClose.wait),
+        height: .spring(CardClose.height).delay(CardClose.wait), words: .spring(contentOut))
+
+    // ADR 0011 D395
+    enum CardClose {
+        static let width = Spring(response: 0.20, dampingRatio: 1.0)
+        static let height = Spring(response: 0.24, dampingRatio: 1.0)
+        static let wait = 0.06
+
+        struct Frame {
+            let width: Double
+            let height: Double
+            let words: Double
+        }
+
+        static func frame(at elapsed: Double) -> Frame {
+            let shape = max(0, elapsed - wait)
+            return Frame(
+                width: unit(width.value(target: 1.0, time: shape)),
+                height: unit(height.value(target: 1.0, time: shape)),
+                words: unit(1 - contentOut.value(target: 1.0, time: max(0, elapsed))))
+        }
+
+        private static func unit(_ value: Double) -> Double {
+            min(1, max(0, value))
+        }
+    }
 }
 
 extension Brand.Motion.Reduced {

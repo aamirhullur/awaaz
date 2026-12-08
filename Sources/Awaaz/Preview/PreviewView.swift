@@ -95,6 +95,7 @@ struct PreviewView: View {
                 }
             }
             // ADR 0011 D395
+            .transaction { $0.animation = $0.panelGrowth?.height ?? $0.animation }
             .transaction {
                 $0.animation = $0.panelGrowth?.words ?? $0.animation
             } body: {
