@@ -14,8 +14,8 @@ import Testing
             2, "the installed speech model's finish, raced against a 30 s hang deadline"
         ),
         "AwaazTests/MeetingSoakTests.swift": (
-            11,
-            "plays a recorded call at its own pace and times the real engine and a quit's drain, only when pointed at both"
+            13,
+            "plays a recorded call at its own pace and times the real engine, the lines stored during Stop and a quit's drain, only when pointed at both; nothing waits on the times"
         ),
         "AwaazTests/FakeVoices.swift": (
             1,
