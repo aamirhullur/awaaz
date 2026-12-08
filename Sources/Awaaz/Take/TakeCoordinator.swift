@@ -402,6 +402,8 @@ final class TakeCoordinator {
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<FileFeed.Heard, TranscribeFailure> {
         guard recognizerHolder == .nobody, meetingsEnding == 0 else { return .failure(.busy) }
+        let own = fcntl(audio, F_DUPFD_CLOEXEC, 0)
+        guard own >= 0 else { return .failure(.fileUnreadable) }
         let words = vocabulary.vocabulary.words
         let turn = Self.join(&recognizerLine)
         let (answers, answer) = AsyncStream.makeStream(
@@ -409,8 +411,9 @@ final class TakeCoordinator {
         let hearing = Task { [recognizer] in
             await turn.previous?.value
             let heard = await FileFeed.hear(
-                audio: audio, with: recognizer, locale: locale, vocabulary: words,
+                audio: own, with: recognizer, locale: locale, vocabulary: words,
                 updates: updates)
+            close(own)
             turn.done.finish()
             answer.yield(heard)
             answer.finish()
