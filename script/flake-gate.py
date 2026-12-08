@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """Runs the test suites a pull request adds or changes ten times under load, and fails on any
-failure (ADR 0013 D393). A suite is a type named `...Tests` declared in a Swift file under
+failure (ADR 0013 D393). A suite is a type named `...Tests` declared or extended in a Swift file under
 `Tests/` that the pull request adds or changes, leaving out the UI snapshots, whose references
 match only the Mac that recorded them, and the end-to-end tests, which need the built app. When the pull request changes a shared test file
 (anything in `Tests/AwaazTestSupport`, or a changed test file that declares no suite: a fake, a
@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-SUITE = re.compile(r"\b(?:struct|class|enum|actor)\s+(\w+Tests)\b")
+SUITE = re.compile(r"\b(?:struct|class|enum|actor|extension)\s+(\w+Tests)\b")
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
 LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
 SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
