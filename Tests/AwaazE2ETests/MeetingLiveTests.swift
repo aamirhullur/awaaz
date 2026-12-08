@@ -286,7 +286,9 @@ extension E2E {
                 try await Wait.until("the recording item") {
                     Self.item(app).contains("recording a call, 0 minutes")
                 }
-                #expect(Self.window(app, holding: "meeting.ask") == nil)
+                try await Wait.until("the ask card to lift after Keep") {
+                    Self.window(app, holding: "meeting.ask") == nil
+                }
             }
         }
 
