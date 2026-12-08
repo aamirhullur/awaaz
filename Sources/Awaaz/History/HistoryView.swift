@@ -270,8 +270,9 @@ struct HistoryView: View {
     }
 
     private func export(_ ids: Set<HistoryRow.ID>) {
-        guard let folder = ExportPanel.chooseFolder() else { return }
-        model.export(ids: model.filteredRows.map(\.id).filter { ids.contains($0) }, to: folder)
+        ExportPanel.chooseFolder { [model] folder in
+            model.export(ids: model.filteredRows.map(\.id).filter { ids.contains($0) }, to: folder)
+        }
     }
 
     static func deleteConfirmation(count: Int) -> AwaazConfirmation {
