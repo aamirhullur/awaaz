@@ -5,7 +5,8 @@ import Testing
 extension OffscreenUI {
     // ADR 0013 D399
     @Suite struct TextCheckWarmUp {
-        static let key = "AWAAZ_WARM_TEXT_READER"
+        nonisolated static let key = "AWAAZ_WARM_TEXT_READER"
+        nonisolated static let warmed = "TextCheckWarmUp: the text reader read a line"
 
         static func sample() -> NSImage {
             NSImage(size: NSSize(width: 640, height: 80), flipped: false) { rect in
@@ -18,10 +19,14 @@ extension OffscreenUI {
             }
         }
 
-        @Test func warmsTheTextReader() throws {
-            guard ProcessInfo.processInfo.environment[Self.key] != nil else { return }
+        @Test(
+            .enabled(
+                if: ProcessInfo.processInfo.environment[OffscreenUI.TextCheckWarmUp.key] != nil,
+                "only script/verify.py runs the warm-up, before the UI shards"))
+        func warmsTheTextReader() throws {
             let read = try TextCheck.lines(in: Self.sample()).joined(separator: " ")
-            #expect(read.contains("shows in full"), "read: \(read)")
+            try #require(read.contains("shows in full"), "read: \(read)")
+            FileHandle.standardError.write(Data((Self.warmed + "\n").utf8))
         }
     }
 }
