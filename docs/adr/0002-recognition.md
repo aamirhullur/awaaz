@@ -28,7 +28,7 @@ A build with Unified's models (both apps, unless built without models) hears Eng
 
 Where: `Sources/Awaaz/App/AppState.swift` (AppState.init)
 
-User-initiated: the Neural Engine compiles a new model at its client's priority, and a first compile at utility took minutes under load (2026-10-20).
+User-initiated: the Neural Engine compiles a new model at its client's priority, and a first compile at utility took minutes under load (2026-10-20). `ModelLoadPriorityTests` fails on a task in AppState, Prewarm or AwaazParakeet that loads or warms a model at any other priority; the whole-take load (D84) had none until it did.
 
 ### D5. Downloaded model loads behind Apple's recognizer
 
