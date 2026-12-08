@@ -1014,11 +1014,11 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.keepReady
 
 Keeps `device` open between takes, so the next take on it begins before its press; nil, a Bluetooth headset, or a missing grant closes the one kept open. A no-op while a take runs: the take's end calls it again.
 
-### D169. Stop waits for the tail, ignores racing starts
+### D169. Stop waits for the tail and for a queued start
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.stop())
 
-once everything they captured is in it. Returns what the take ran on. A no-op returning nil when nothing is running; a stop that races a start in progress is ignored.
+Stops the take's inputs once they have delivered the audio past the call that the device's tail asks for, and ends its stream once everything they captured is in it. Returns what the take ran on. Stop runs on the capture's serial queue, behind any start asked before it (ADR 0012 D65), so a stop that comes while a start is queued or opening waits for that start and then stops its take; until #41 such a stop found nothing running and was ignored. A no-op returning nil when nothing is running.
 
 ### D170. Ready microphone and Bluetooth bridge in capture
 

@@ -9,7 +9,7 @@ import os
 // ADR 0017 D39
 @Observable
 final class CallWatcher {
-    // ADR 0013 D80
+    // ADR 0017 D39
     struct Parts {
         var inputUse: any InputUseWatching = InputUse(isRunning: CallApp.isRunning)
         var open: () -> [CallApp.OpenApp] = {
