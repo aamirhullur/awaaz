@@ -20,6 +20,31 @@ public final class HotkeyMonitor: Sendable {
         var stopping = false
     }
 
+    // ADR 0004 D87
+    /// When a key went down, in seconds on the uptime clock, and the unit its timestamp held.
+    struct KeyTime: Equatable, Sendable {
+        /// A unit a key event's timestamp may hold.
+        enum Unit: String, Sendable {
+            case nanoseconds
+            case hostTicks = "host ticks"
+        }
+
+        let seconds: Double
+        let unit: Unit
+    }
+
+    /// Nanoseconds per host tick as a fraction: 125/3 on Apple silicon, 1/1 on Intel.
+    struct Timebase: Sendable {
+        let numer: UInt64
+        let denom: UInt64
+
+        static let host: Timebase = {
+            var info = mach_timebase_info_data_t()
+            mach_timebase_info(&info)
+            return Timebase(numer: UInt64(info.numer), denom: UInt64(info.denom))
+        }()
+    }
+
     // ADR 0004 D36
     static let hotkeyMask = mask(of: .flagsChanged)
     static let keyMask = mask(of: .keyDown)
@@ -132,16 +157,9 @@ public final class HotkeyMonitor: Sendable {
     }
 
     func handle(type: CGEventType, event: CGEvent) {
-        if type == .keyDown {
-            let wentDown = Self.uptime(
-                of: event.timestamp, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
-            if !keys.keyDown(
-                userData: event.getIntegerValueField(.eventSourceUserData), at: wentDown)
-            {
-                Log.hotkey.debug("a key Awaaz posted reached the key tap")
-            } else if wentDown == nil {
-                Log.hotkey.debug("a key's timestamp is not recent nanoseconds, it is no input")
-            }
+        // ADR 0004 D87
+        if type == .keyDown, !recordKeyDown(event) {
+            return
         }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
@@ -167,10 +185,56 @@ public final class HotkeyMonitor: Sendable {
         }
     }
 
+    /// Records a key down as the person's and returns true, or returns false for a key Awaaz posted, which is no keystroke of theirs.
+    private func recordKeyDown(_ event: CGEvent) -> Bool {
+        let time = Self.uptime(of: event.timestamp, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+        guard
+            keys.keyDown(
+                userData: event.getIntegerValueField(.eventSourceUserData), at: time?.seconds)
+        else {
+            Log.hotkey.debug("a key Awaaz posted reached the key tap")
+            return false
+        }
+        if let time {
+            Log.hotkey.debug(
+                "a person's key reached the key tap, stamped in \(time.unit.rawValue, privacy: .public)"
+            )
+        } else {
+            Log.hotkey.debug("a person's key is stamped in neither unit within 10 s, it is no input")
+        }
+        return true
+    }
+
     // ADR 0004 D87
-    static func uptime(of timestamp: UInt64, at now: UInt64) -> Double? {
-        guard timestamp <= now, now - timestamp <= keyTimeWindow else { return nil }
-        return Double(timestamp) / 1e9
+    /// When a key went down, from its timestamp read as nanoseconds and as host ticks: the reading at or up to `keyTimeWindow` before now, the earlier when both are, or nil when neither is.
+    static func uptime(
+        of timestamp: UInt64, at now: UInt64, timebase: Timebase = .host
+    ) -> KeyTime? {
+        var readings: [(nanoseconds: UInt64, unit: KeyTime.Unit)] = [(timestamp, .nanoseconds)]
+        let (ticks, overflow) = timestamp.multipliedReportingOverflow(by: timebase.numer)
+        if !overflow {
+            readings.append((ticks / timebase.denom, .hostTicks))
+        }
+        let recent = readings.filter {
+            $0.nanoseconds <= now && now - $0.nanoseconds <= keyTimeWindow
+        }
+        guard let reading = recent.min(by: { $0.nanoseconds < $1.nanoseconds }) else {
+            return nil
+        }
+        return KeyTime(seconds: Double(reading.nanoseconds) / 1e9, unit: reading.unit)
+    }
+
+    // ADR 0013 D398
+    /// Streams the edges `handle` makes with no tap installed, for tests that hand it events themselves.
+    func untappedEdges() -> AsyncStream<KeyEdge> {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: KeyEdge.self, bufferingPolicy: .unbounded)
+        stop()
+        state.withLock { state in
+            state.continuation = continuation
+            state.stopping = false
+        }
+        return stream
     }
 
     private func comboKey(isDown: Bool) {

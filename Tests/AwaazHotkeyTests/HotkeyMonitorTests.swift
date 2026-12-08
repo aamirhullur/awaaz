@@ -41,36 +41,63 @@ import Testing
         return event
     }
 
-    @Test func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt() throws {
+    @Test(arguments: EventStamp.allCases)
+    func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt(_ stamp: EventStamp) throws {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
         let wentDown = ProcessInfo.processInfo.systemUptime - 2
-        let stamp = EventStamp.nanoseconds.at(uptime: wentDown)
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, stamped: stamp))
+        let event = try keyDown(tagged: false, stamped: stamp.at(uptime: wentDown))
+        monitor.handle(type: .keyDown, event: event)
+        #expect(keys.downs == 1)
         #expect(abs(keys.lastDown - wentDown) < 0.001)
     }
 
+    static let appleSilicon = HotkeyMonitor.Timebase(numer: 125, denom: 3)
     static let now: UInt64 = 1000 * 1_000_000_000
-    static let offWindow: [UInt64] = [0, 989 * 1_000_000_000, now + 1, .max]
+    static let offWindow: [UInt64] = [
+        0, 989 * 1_000_000_000, now + 1, .max, 23_736_000_000, 24_000_000_001,
+    ]
+
+    static func time(
+        _ seconds: Double, _ unit: HotkeyMonitor.KeyTime.Unit
+    ) -> HotkeyMonitor.KeyTime {
+        HotkeyMonitor.KeyTime(seconds: seconds, unit: unit)
+    }
 
     @Test func aRecentNanosecondStampReadsOnTheUptimeClock() {
-        #expect(HotkeyMonitor.uptime(of: 998 * 1_000_000_000, at: Self.now) == 998)
-        #expect(HotkeyMonitor.uptime(of: Self.now, at: Self.now) == 1000)
+        #expect(
+            HotkeyMonitor.uptime(of: 998 * 1_000_000_000, at: Self.now, timebase: Self.appleSilicon)
+                == Self.time(998, .nanoseconds))
+        #expect(
+            HotkeyMonitor.uptime(of: Self.now, at: Self.now, timebase: Self.appleSilicon)
+                == Self.time(1000, .nanoseconds))
+    }
+
+    @Test func aRecentHostTickStampReadsOnTheUptimeClock() {
+        #expect(
+            HotkeyMonitor.uptime(of: 23_952_000_000, at: Self.now, timebase: Self.appleSilicon)
+                == Self.time(998, .hostTicks))
+        #expect(
+            HotkeyMonitor.uptime(of: 24_000_000_000, at: Self.now, timebase: Self.appleSilicon)
+                == Self.time(1000, .hostTicks))
+    }
+
+    @Test func onAMacWhoseTickIsANanosecondBothReadingsAgree() {
+        let intel = HotkeyMonitor.Timebase(numer: 1, denom: 1)
+        #expect(
+            HotkeyMonitor.uptime(of: 998 * 1_000_000_000, at: Self.now, timebase: intel)
+                == Self.time(998, .nanoseconds))
     }
 
     @Test(arguments: offWindow)
-    func aStampOutsideTheWindowGetsNoTime(_ stamp: UInt64) {
-        #expect(HotkeyMonitor.uptime(of: stamp, at: Self.now) == nil)
+    func aStampOutsideTheWindowEitherWayGetsNoTime(_ stamp: UInt64) {
+        #expect(HotkeyMonitor.uptime(of: stamp, at: Self.now, timebase: Self.appleSilicon) == nil)
     }
 
-    @Test(arguments: [(1000.0, UInt64(23_995_000_000)), (10.5, UInt64(251_000_000))])
-    func aStaleNanosecondStampThatFitsTheTickWindowGetsNoTime(uptime: Double, stamp: UInt64) {
-        #expect(HotkeyMonitor.uptime(of: stamp, at: UInt64(uptime * 1e9)) == nil)
-    }
-
-    @Test func aHostTickStampJustAfterBootReadsEarlierThanTheKeyWentDown() {
-        let reading = HotkeyMonitor.uptime(of: 4 * 24_000_000, at: 5 * 1_000_000_000)
-        #expect(reading.map { $0 < 4 } ?? true)
+    @Test func justAfterBootAStampInTheWindowBothWaysTakesTheEarlierReading() {
+        let reading = HotkeyMonitor.uptime(
+            of: 96_000_000, at: 5 * 1_000_000_000, timebase: Self.appleSilicon)
+        #expect(reading == Self.time(0.096, .nanoseconds))
     }
 
     @Test(arguments: [
@@ -84,13 +111,27 @@ import Testing
         #expect(keys.lastDown == -.infinity)
     }
 
-    @Test func aKeyStampedInHostTicksGetsNoTime() throws {
-        let keys = PersonKeys()
-        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
-        let stamp = EventStamp.hostTicks.at(uptime: ProcessInfo.processInfo.systemUptime)
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, stamped: stamp))
-        #expect(keys.downs == 1)
-        #expect(keys.lastDown == -.infinity)
+    @Test func awaazsOwnKeyWhileThePushToTalkKeyIsHeldIsNoOtherKey() async throws {
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: PersonKeys())
+        let edges = monitor.untappedEdges()
+        let fn = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: true))
+        fn.type = .flagsChanged
+        fn.flags = .maskSecondaryFn
+        monitor.handle(type: .flagsChanged, event: fn)
+        let paste = try keyDown(tagged: true)
+        paste.flags = .maskCommand
+        monitor.handle(type: .keyDown, event: paste)
+        monitor.handle(type: .keyDown, event: try keyDown(tagged: false))
+        monitor.stop()
+        var delivered: [KeyEdge] = []
+        for await edge in edges {
+            delivered.append(edge)
+        }
+        guard case .down = delivered.first else {
+            Issue.record("the key going down was not the first edge: \(delivered)")
+            return
+        }
+        #expect(Array(delivered.dropFirst()) == [.otherKey])
     }
 
     @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {
