@@ -471,6 +471,36 @@ import Testing
         }
     }
 
+    @Test func aWaitingNoticeShowsWhenThePillGoesIdle() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.preview.phase = .finalizing
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            await rig.clock.advance(by: .milliseconds(300))
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            rig.preview.phase = .idle
+            #expect(await eventually { rig.notice != nil })
+        }
+    }
+
+    @Test func aWaitingNoticeShowsWhenTheTakeEnds() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == fed + 10 })
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            await rig.clock.advance(by: .milliseconds(300))
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { rig.notice != nil })
+        }
+    }
+
     // ADR 0009 D140
     @Test func aTakeStartedOverTheNoticeShowsItAgainAfter() async throws {
         try await withRig { rig in
