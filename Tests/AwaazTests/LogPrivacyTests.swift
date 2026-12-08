@@ -50,14 +50,16 @@ import Testing
                 "marked", "meeting.id", "id", "words.names.count",
                 "(ContinuousClock.now - started).milliseconds", "recording.id", "recording.id",
                 "recording.id", "recording.id", "recording.id", "recording.id", "recording.id",
-                "unheard, format: .fixed(precision: 1)", "recording.id", "PieceQueue.limit",
-                "dropped, format: .fixed(precision: 1)", "live.id", "track.rawValue",
-                "recording.id", "recording.id", "recording.id", "id", "meeting", "unheard.count",
-                "seconds, format: .fixed(precision: 1)", "meeting", "meeting",
+                "recording.id", "dropped, format: .fixed(precision: 1)", "live.id",
+                "track.rawValue",
+                "recording.id", "recording.id", "recording.id", "id", "meeting", "meeting",
+                "meeting",
                 "context.people.count", "context.companies.count", "recording.id", "recording.id",
-                "recording.id", "recording.id",
+                "recording.id", "recording.id", "left, format: .fixed(precision: 1)",
+                "Self.heldLimit", "lost, format: .fixed(precision: 1)",
+                "left, format: .fixed(precision: 1)",
             ],
-            "\(ids), \(timings), the track's name, and how many people and companies a call's calendar context names"
+            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, seconds of call audio left unheard or lost, and the held-audio limit"
         ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
             ["meeting", "assignment.speakers.count", "meeting", "meeting"],
