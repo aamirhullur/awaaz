@@ -61,6 +61,8 @@ UI_SHARDS = 4
 # ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
                "address": 15 * 60}
+# ADR 0013 D395
+TEST_WIDTH = 16
 # ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
 # ADR 0014 D112
@@ -214,6 +216,8 @@ class Bundles:
         # ADR 0017 D18
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
+        # ADR 0013 D395
+        env["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"] = str(TEST_WIDTH)
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
