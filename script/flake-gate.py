@@ -13,6 +13,7 @@ Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -21,11 +22,12 @@ SUITE = re.compile(r"\b(?:struct|class|enum|actor)\s+(\w+Tests)\b")
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
 LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
 SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
+ROUND_LIMIT = 15 * 60
 
 
 def changed_suites(base):
     names = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD", "--", "Tests/"],
+        ["git", "diff", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "Tests/"],
         capture_output=True, text=True, check=True).stdout.split()
     suites = set()
     shared = []
@@ -47,6 +49,35 @@ HOGS_PER_CORE = 1
 def loaded():
     return [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL)
             for _ in range(HOGS_PER_CORE * (os.cpu_count() or 1))]
+
+
+def run_round(command):
+    """Runs one round with a time limit, so a test that hangs under load fails its round with
+    what it printed instead of being cut off silently by the job's own limit."""
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, start_new_session=True)
+    try:
+        output, _ = process.communicate(timeout=ROUND_LIMIT)
+        return process.returncode, output, False
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        return 1, output, True
+
+
+def issues(output):
+    """Each issue line with the indented lines under it, which hold the values and messages."""
+    found = []
+    taking = False
+    for line in output.splitlines():
+        if " recorded an issue" in line or ": error: -[" in line:
+            found.append(line)
+            taking = True
+        elif taking and line[:1].isspace():
+            found.append(line)
+        else:
+            taking = False
+    return found
 
 
 def whole(rounds, dry_run):
@@ -102,15 +133,13 @@ def main():
     try:
         pattern = r"\b(" + "|".join(suites) + r")\b"
         for round in range(1, args.rounds + 1):
-            result = subprocess.run(
-                ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern],
-                capture_output=True, text=True)
-            issues = [line for line in (result.stdout + result.stderr).splitlines()
-                      if " recorded an issue" in line or ": error: -[" in line]
-            print(f"round {round}: {'passed' if result.returncode == 0 else 'FAILED'}")
-            if result.returncode != 0:
+            code, output, hung = run_round(
+                ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern])
+            print(f"round {round}: {'passed' if code == 0 else 'FAILED'}"
+                  f"{f' (still running after {ROUND_LIMIT} s, stopped)' if hung else ''}")
+            if code != 0:
                 failed.append(round)
-                for line in issues[:40] or (result.stdout + result.stderr).splitlines()[-40:]:
+                for line in (issues(output) or output.splitlines()[-40:])[:120]:
                     print(f"    {line[:300]}")
     finally:
         for hog in hogs:
