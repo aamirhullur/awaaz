@@ -1,15 +1,17 @@
 name: CI
 
+# ADR 0014 D115
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "assets/**", ".greptile/**", ".gitignore"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "assets/**", ".greptile/**", ".gitignore"]
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # ADR 0013 D350
   cancel-in-progress: true
 
 permissions:

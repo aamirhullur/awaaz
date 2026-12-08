@@ -43,4 +43,171 @@ import Testing
             Issue.record("\(file) no longer blocks; remove it from BlockingCallsTests")
         }
     }
+
+    // ADR 0012 D65
+    static let processWaits: [String: SourceScan.Review] = [
+        "AwaazContext/SystemAccessibility.swift": .init(
+            [
+                "AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success, let values = values as? [AnyObject], values.count == 4",
+                "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
+            ],
+            "reads a window's text; the take's screen and window words run it through Blocking.run"),
+        "AwaazInsert/LandingFinder.swift": .init(
+            [
+                "AXUIElementCopyElementAtPosition(AccessibilityFocusReader.systemWide(), Float(point.x), Float(point.y), &hit)",
+                "AXUIElementCopyParameterizedAttributeValue(webArea, as CFString, predicate as CFDictionary, &result) == .success, let found = result as? [AXUIElement]",
+            ],
+            "finds and clicks the landing field; the take and the carry outline run it through Blocking.run"
+        ),
+        "AwaazInsert/AccessibilityFocusReader.swift": .init(
+            [
+                "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
+                "AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &value)",
+            ],
+            "the focus reader's reads, each bounded by its 0.2 s messaging timeout (ADR 0005 D213)"),
+        "AwaazInsert/AccessibilityWatchedField.swift": .init(
+            [
+                "let result = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &value)",
+                "let result = AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value)",
+                "let result = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)",
+            ], "reads the watched field, only on the field watcher's own thread"),
+        "AwaazStore/SystemKeychain.swift": .init(
+            [
+                "let status = SecItemCopyMatching(query as CFDictionary, &result)",
+                "SecItemAdd(attributes as CFDictionary, nil)",
+            ], "the keychain, read while the store opens through Blocking.run (StoreOpener)"),
+        "AwaazParakeet/ModelHome.swift": .init(
+            [
+                "static func settle(_ bundled: URL, into home: URL?, whileWaiting: () -> Void = {}, locking: (Int32, Int32) -> Int32 = { flock($0, $1) }) -> URL {"
+            ],
+            "the lock on the models' cache folder, taken in settle, which runs through Blocking.run"
+        ),
+        "AwaazRemote/RemoteServer.swift": .init(
+            ["guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {"],
+            "takes its socket's lock with LOCK_NB, which never waits"),
+        "AwaazAudio/DeviceInput.swift": .init(
+            [
+                "status = AudioDeviceStart(device, procID)",
+                "AudioDeviceStop(device, stopped.procID)",
+            ],
+            "starts and stops a device only on a Dispatch queue: the capture's device queue and each meeting track's queue (SourceSwitch)"
+        ),
+        "AwaazAudio/ProcessTap.swift": .init(
+            [
+                "var status = AudioHardwareCreateProcessTap(description, &tap)",
+                "status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)",
+                "AudioHardwareDestroyProcessTap(tap)",
+                "AudioHardwareDestroyAggregateDevice(device)",
+                "AudioHardwareDestroyProcessTap(tap)",
+                "AudioHardwareDestroyAggregateDevice(device)",
+                "AudioHardwareDestroyProcessTap(tap)",
+            ], "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch)"),
+        "AwaazAudio/OtherAudioMuter.swift": .init(
+            [
+                "var status = AudioHardwareCreateProcessTap(description, &active.tap)",
+                "status = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &active.device)",
+                "status = AudioDeviceStart(active.device, active.proc)",
+                "AudioDeviceStop(active.device, proc)",
+                "AudioHardwareDestroyAggregateDevice(active.device)",
+                "AudioHardwareDestroyProcessTap(active.tap)",
+            ], "starts and ends the muting tap on the muter's own serial Dispatch queue"),
+    ]
+
+    static var processWait: Regex<AnyRegexOutput> {
+        SourceScan.regex(
+            SourceScan.name(
+                #"AXUIElementCopy\w*|SecItem(?:CopyMatching|Add|Update|Delete)|AudioDevice(?:Start|Stop)|AudioHardware(?:Create|Destroy)\w*|flock"#
+            ) + #"\s*\("#)
+    }
+
+    static func lastLine(_ header: String) -> Substring {
+        header.split(separator: "\n").last ?? ""
+    }
+
+    static func holdsTheSwiftPool(_ headers: [String]) -> Bool {
+        for header in headers {
+            let last = lastLine(header)
+            if last.contains(
+                SourceScan.regex(
+                    #"Blocking\s*\.\s*run\b|\.(async|sync|asyncAfter)\s*(\(|$)|\bThread\s*(\(|\{)"#)
+            ) {
+                return false
+            }
+            if let function = header.ranges(
+                of: SourceScan.regex(#"\b(func\s+\w+|init[?!]?)\s*[<(]"#)
+            ).last {
+                let signature = header[function.lowerBound...]
+                let attributes = header[..<function.lowerBound].split(separator: "\n").last ?? ""
+                return signature.contains(SourceScan.regex(#"\basync\b"#))
+                    || attributes.contains("@concurrent")
+            }
+            if last.contains(SourceScan.regex(#"\bTask(\.detached)?\s*(\(.*\))?\s*$"#)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func onTheSwiftPool(in text: String) -> Int {
+        let code = SourceScan.code(text)
+        return SourceScan.offsets(of: processWait, in: code).filter {
+            holdsTheSwiftPool(SourceScan.headers(around: $0, in: code))
+        }.count
+    }
+
+    @Test func aWaitOnAnotherProcessInAnAsyncContextIsFound() {
+        let code = """
+            func read() -> String? {
+                AXUIElementCopyAttributeValue(element, name, &value)
+            }
+            func load() async {
+                SecItemCopyMatching(query, &result)
+                await Blocking.run { SecItemCopyMatching(query, &result) }
+                queue.async { AudioDeviceStart(device, proc) }
+            }
+            @concurrent
+            func start() async throws {
+                AudioDeviceStart(device, proc)
+            }
+            func later() {
+                Task { _ = flock(fd, LOCK_EX) }
+                Task.detached(priority: .utility) { AudioDeviceStop(device, proc) }
+                DispatchQueue.global().async { _ = flock(fd, LOCK_EX) }
+            }
+            func held() async {
+                _ = Darwin.flock(fd, LOCK_EX)
+                _ = Security.SecItemCopyMatching(query, &result)
+            }
+            // func x() async { AudioDeviceStart(device, proc) }
+            """
+        #expect(Self.onTheSwiftPool(in: code) == 6)
+    }
+
+    @Test func noWaitOnAnotherProcessHoldsAThreadOfTheSwiftPool() throws {
+        for file in SourceScan.files() {
+            let count = Self.onTheSwiftPool(in: try SourceScan.text(of: file))
+            #expect(
+                count == 0,
+                "\(file) waits on another process \(count) times in an async function or task; run each through Blocking.run or a Dispatch queue (ADR 0012 D65; a synchronous helper that waits and is called from a task is out of this scan's reach)"
+            )
+        }
+    }
+
+    @Test func everyWaitOnAnotherProcessIsReviewed() throws {
+        var found: [String: [String]] = [:]
+        for file in SourceScan.files() {
+            let waits = SourceScan.statements(of: try SourceScan.text(of: file)).filter {
+                $0.code.contains(Self.processWait)
+            }.map(\.code)
+            if !waits.isEmpty { found[file] = waits }
+        }
+        for difference in SourceScan.differences(
+            found, Self.processWaits,
+            rule:
+                "it waits on another process; say in BlockingCallsTests which Dispatch queue or Blocking.run reaches it (ADR 0012 D65)",
+            list: "BlockingCallsTests.processWaits")
+        {
+            Issue.record(Comment(rawValue: difference))
+        }
+    }
 }

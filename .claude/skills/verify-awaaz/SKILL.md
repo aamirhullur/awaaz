@@ -19,7 +19,7 @@ description: Use to verify, dogfood or screenshot Awaaz in the isolated E2E app,
 .claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter 'Dictionary/addAWordThroughTheSheet'
 ```
 
-The suites are `Apps`, `Dictionary`, `Hotkey`, `Isolation`, `Leaks`, `MeetingLive`, `Meetings`, `MenuBar`, `Navigation`, `Pill`, `Privacy`, `RemoteMeetings`, `Settings`, `Takes`, `Today`, `Visual` and `Window`.
+The suites are `Apps`, `CalendarNames`, `Dictionary`, `Hotkey`, `Isolation`, `Leaks`, `MeetingLive`, `Meetings`, `MenuBar`, `Navigation`, `Pill`, `Privacy`, `RemoteMeetings`, `Settings`, `Takes`, `Today`, `Visual` and `Window`.
 
 The `--filter` regex can match anywhere in a test ID. Use the [feature map](features/README.md) to find journeys and [AppSession](../../../Tests/AwaazE2ETests/Harness/AppSession.swift) to write one. Keep new journeys in the suite and remove one-off probes. Drive state through Accessibility or seed it through the E2E fixture. Prefer identifiers, then labels. Use a clipboard guard for journeys that change the clipboard.
 

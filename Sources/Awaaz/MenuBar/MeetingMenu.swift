@@ -6,29 +6,39 @@ struct MeetingMenu: Equatable {
         case line(String)
         case record(CallApp)
         case stop
+        case useCalendar
     }
 
     let items: [Item]
 
-    init(phase: MeetingCoordinator.Phase, callApps: [CallApp], failure: String?, now: Date) {
+    init(
+        phase: MeetingCoordinator.Phase, callApps: [CallApp], failure: String?,
+        calendar: CalendarAccess, hasMeetings: Bool, now: Date
+    ) {
+        let call: [Item]
         switch phase {
         case .idle:
-            items = (failure.map { [.line($0)] } ?? []) + callApps.map(Item.record)
+            call = (failure.map { [.line($0)] } ?? []) + callApps.map(Item.record)
         case .starting(let appName):
-            items = [.line("Starting to record \(appName)")]
+            call = [.line("Starting to record \(appName)")]
         case .recording(let recording):
             let elapsed = Self.elapsed(now.timeIntervalSince(recording.startedAt))
-            items = [.line("Recording \(recording.appName) call, \(elapsed)"), .stop]
+            call = [.line("Recording \(recording.appName) call, \(elapsed)"), .stop]
         case .stopping(let recording), .sorting(let recording):
-            items = [.line("Finishing \(recording.appName) call")]
+            call = [.line("Finishing \(recording.appName) call")]
         }
+        // ADR 0011 D383
+        let records = phase != .idle || !callApps.isEmpty || hasMeetings
+        items = call + (calendar == .undecided && records ? [.useCalendar] : [])
     }
 
     static func recordTitle(_ app: CallApp) -> String {
-        "Record \(app.name) Call"
+        "Record \(app.title)"
     }
 
     static let stopTitle = "Stop Recording"
+
+    static let calendarTitle = "Name Meetings from Calendar..."
 
     static func elapsed(_ seconds: TimeInterval) -> String {
         let whole = max(Int(seconds), 0)

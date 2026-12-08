@@ -137,7 +137,7 @@ extension E2E {
                 #expect(run.output.isEmpty)
                 #expect(
                     run.errors
-                        == "Awaaz is not running, or Let other apps use awaaz is off in its Settings, General.\n"
+                        == "Awaaz is not running, or every switch in its Settings, General, Other apps is off.\n"
                 )
             }
         }

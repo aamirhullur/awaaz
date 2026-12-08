@@ -1,3 +1,4 @@
+import AppKit
 import AwaazAudio
 import AwaazCore
 import AwaazSpeech
@@ -30,12 +31,15 @@ final class UIWorld {
     let appState: AppState
     let callTrack = FakeTrack()
     let youTrack = FakeTrack()
+    // ADR 0017 D39
+    let microphone = FakeInputUse()
     private let directory: URL
     private let suiteName: String
 
     init(
         seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
-        englishDownload: EnglishDownload.Phase = .notNeeded
+        englishDownload: EnglishDownload.Phase = .notNeeded,
+        calendar: any MeetingCalendar = NoCalendar()
     ) throws {
         directory = FileManager.default.temporaryDirectory
             .appending(path: "awaaz-ui-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -58,11 +62,18 @@ final class UIWorld {
         meetingParts.inputUse = FakeInputUse([Self.callApp.bundleID])
         meetingParts.route = { .headphones }
         meetingParts.process = { _ in nil }
+        var callParts = CallWatcher.Parts.quiet
+        callParts.inputUse = microphone
+        callParts.open = {
+            [CallApp.OpenApp(pid: 1, bundleID: Self.callApp.bundleID, policy: .regular)]
+        }
+        callParts.name = { _ in Self.callApp.name }
+        callParts.isBrowser = { _, _ in false }
+        meetingParts.calendar = calendar
         appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
             storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,
-            meetingParts: meetingParts)
-        appState.appsUsingMicrophone = { [] }
+            meetingParts: meetingParts, callParts: callParts)
         appState.permissions.show(
             microphone: .granted, accessibility: .granted, speech: .installed,
             supportedLocales: Self.locales, globeKey: .doNothing)
@@ -73,11 +84,13 @@ final class UIWorld {
     static func run<Result>(
         seeded: Bool = true, settings: AwaazCore.Settings = UIWorld.settings,
         englishDownload: EnglishDownload.Phase = .notNeeded,
+        calendar: any MeetingCalendar = NoCalendar(),
         _ body: (UIWorld) async throws -> Result
     ) async throws -> Result {
         try await AppClock.freeze(at: now) {
             let world = try UIWorld(
-                seeded: seeded, settings: settings, englishDownload: englishDownload)
+                seeded: seeded, settings: settings, englishDownload: englishDownload,
+                calendar: calendar)
             defer { world.close() }
             return try await body(world)
         }

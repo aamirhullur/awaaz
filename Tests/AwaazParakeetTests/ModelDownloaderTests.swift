@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import CryptoKit
 import Foundation
 import Synchronization
@@ -55,6 +56,22 @@ private final class Kept: Sendable {
             configuration: FakeServer.configuration, resumeDelay: .zero)
     }
 
+    // ADR 0013 D209
+    private func pacing(
+        _ downloader: ModelDownloader, with pace: FakeServer.Pace
+    ) async -> Task<Void, Never> {
+        let updates = await downloader.updates()
+        return Task {
+            for await state in updates {
+                switch state {
+                case .downloading(let fraction) where fraction > 0: pace.took()
+                case .ready, .failed: return
+                default: continue
+                }
+            }
+        }
+    }
+
     private func states(of downloader: ModelDownloader) async -> [ModelDownloader.State] {
         let updates = await downloader.updates()
         await downloader.start()
@@ -78,8 +95,16 @@ private final class Kept: Sendable {
     @Test func progressRisesToReadyAndTheModelUnpacks() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (archive, bytes) = try await packed()
-        let source = FakeServer.serve { request, _ in .serving(bytes, to: request) }
-        let seen = await states(of: downloader(archive, from: source))
+        let pace = FakeServer.Pace()
+        let source = FakeServer.serve { request, _ in
+            var reply = FakeServer.Reply.serving(bytes, to: request)
+            reply.pace = pace
+            return reply
+        }
+        let loading = downloader(archive, from: source)
+        let pacing = await pacing(loading, with: pace)
+        let seen = await states(of: loading)
+        pacing.cancel()
         let fractions = seen.compactMap { state -> Double? in
             if case .downloading(let fraction) = state { return fraction }
             return nil
@@ -104,6 +129,7 @@ private final class Kept: Sendable {
         let (archive, bytes) = try await packed()
         let part = folder.appending(path: archive.partName).path(percentEncoded: false)
         let kept = Kept()
+        let pace = FakeServer.Pace()
         let source = FakeServer.serve { request, index in
             guard index == 0 else {
                 kept.record(
@@ -111,9 +137,12 @@ private final class Kept: Sendable {
                 return .serving(bytes, to: request)
             }
             return FakeServer.Reply(
-                body: bytes.prefix(bytes.count / 2), failure: .networkConnectionLost)
+                body: bytes.prefix(bytes.count / 2), failure: .networkConnectionLost, pace: pace)
         }
-        let seen = await states(of: downloader(archive, from: source))
+        let loading = downloader(archive, from: source)
+        let pacing = await pacing(loading, with: pace)
+        let seen = await states(of: loading)
+        pacing.cancel()
         #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
         let requests = FakeServer.requests(to: source)
         #expect(requests.count == 2)
@@ -299,7 +328,7 @@ private final class Kept: Sendable {
                 app.appending(path: "Contents/Resources/Models/m"), bundle: app))
         #expect(
             !ModelHome.isInBundle(
-                URL(filePath: "/Users/someone/Library/Application Support/Awaaz/models/m"),
+                URL(filePath: "/Library/Application Support/Awaaz/models/m"),
                 bundle: app))
         #expect(!ModelHome.isInBundle(URL(filePath: "/Applications/Awaaz.app2/m"), bundle: app))
     }

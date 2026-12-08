@@ -5,11 +5,29 @@ import Testing
 
 // ADR 0017 D22
 @MainActor @Suite struct MeetingExcerptTests {
-    static func line(_ track: Track, at start: Double, _ text: String) -> HeardLine {
-        HeardLine(track: track, start: start, end: start + 2, words: [], text: text, level: 0.3)
+    static func line(
+        _ track: Track, at start: Double, _ text: String, phrase: Int? = nil
+    ) -> HeardLine {
+        HeardLine(
+            track: track, start: start, end: start + 2, words: [], text: text, level: 0.3,
+            phrase: phrase)
     }
 
-    @Test func rowsStayInTimeOrderAndOnlyTheNewestAreKept() {
+    @Test func theLinesOfOnePhraseShowAsOneRowOnItsTrack() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([Self.line(.call, at: 1, "so the plan", phrase: 4)])
+        excerpt.add([Self.line(.you, at: 3, "right", phrase: 4)])
+        excerpt.add([Self.line(.call, at: 13, "is to ship friday", phrase: 4)])
+        excerpt.add([Self.line(.call, at: 20, "any questions", phrase: 5)])
+        excerpt.add([Self.line(.call, at: 24, "no phrase"), Self.line(.call, at: 25, "given")])
+        #expect(
+            excerpt.rows.map(\.content) == [
+                .line(.call, "so the plan is to ship friday"), .line(.you, "right"),
+                .line(.call, "any questions"), .line(.call, "no phrase"), .line(.call, "given"),
+            ])
+    }
+
+    @Test func rowsStayInTimeOrderAndEveryRowIsKept() {
         var excerpt = MeetingExcerpt()
         excerpt.add([Self.line(.call, at: 10, "ten"), Self.line(.you, at: 2, "two")])
         excerpt.add(dictationAt: 6)
@@ -19,10 +37,10 @@ import Testing
                 .line(.you, "two"), .dictation, .line(.call, "ten"), .line(.you, "twelve"),
                 .line(.call, "fourteen"),
             ])
-        excerpt.add(
-            (1..<MeetingExcerpt.shown).map { Self.line(.you, at: 20 + Double($0), "later") })
-        #expect(excerpt.rows.count == MeetingExcerpt.shown)
-        #expect(excerpt.rows.first?.content == .line(.call, "fourteen"))
+        excerpt.add((1...600).map { Self.line(.you, at: 20 + Double($0), "later") })
+        #expect(excerpt.rows.count == 605)
+        #expect(excerpt.rows.first?.content == .line(.you, "two"))
+        #expect(excerpt.rows.map(\.start) == excerpt.rows.map(\.start).sorted())
     }
 
     @Test func dictationsInARowShowOneDivider() {
@@ -57,16 +75,17 @@ import Testing
         #expect(excerpt.flagged == [later.id])
     }
 
-    @Test func aMarkBeforeEveryShownLineFlagsNothing() {
+    @Test func aMarkBeforeEveryLineFlagsNothingAndAMarkStaysOnItsLine() throws {
         var excerpt = MeetingExcerpt()
         excerpt.mark(at: 0.5)
         excerpt.add([Self.line(.call, at: 1, "one")])
         #expect(excerpt.flagged.isEmpty)
         excerpt.add([Self.line(.call, at: 3, "three")])
         excerpt.mark(at: 3.5)
-        for start in stride(from: 5.0, through: 5 + 2 * Double(MeetingExcerpt.shown), by: 2) {
+        let three = try #require(excerpt.rows.last)
+        for start in stride(from: 5.0, through: 505, by: 2) {
             excerpt.add([Self.line(.call, at: start, "later")])
         }
-        #expect(excerpt.flagged.isEmpty, "its line is no longer shown")
+        #expect(excerpt.flagged == [three.id], "its line is still in the panel")
     }
 }

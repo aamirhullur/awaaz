@@ -206,6 +206,36 @@ nonisolated final class LoadingEngine: PieceHearing {
     }
 }
 
+nonisolated final class BrokenEngine: PieceHearing {
+    struct Broken: Error {}
+
+    private let count = Mutex(0)
+
+    var calls: Int { count.withLock { $0 } }
+
+    func hear(piece samples: [Float]) async throws -> HeardPiece {
+        count.withLock { $0 += 1 }
+        throw Broken()
+    }
+
+    func piecesReady() async -> Bool { true }
+}
+
+final class Finished {
+    var value = false
+}
+
+nonisolated final class HeardOrder: Sendable {
+    private let texts = Mutex<[String]>([])
+
+    var all: [String] { texts.withLock { $0 } }
+
+    func add(_ text: String) -> String {
+        texts.withLock { $0.append(text) }
+        return text
+    }
+}
+
 // ADR 0017 D9
 @MainActor @Suite struct MeetingCoordinatorTests {
     nonisolated static let said: [Int: String] = [
@@ -228,6 +258,7 @@ nonisolated final class LoadingEngine: PieceHearing {
         voices: @escaping @Sendable () -> sending (any VoiceSorting)? = { nil },
         releaseHolds: () -> Void = {},
         window: CallWindow? = nil,
+        calendar: any MeetingCalendar = NoCalendar(),
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -248,6 +279,7 @@ nonisolated final class LoadingEngine: PieceHearing {
             parts.hostTime = { _ in host.hostTime() }
             parts.voices = voices
             parts.process = { _ in window.map { _ in CallWindow.pid } }
+            parts.calendar = calendar
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
@@ -381,13 +413,15 @@ nonisolated final class LoadingEngine: PieceHearing {
             try #require(await eventually { call.rig.storedTakes() == 1 })
             call.play(through: 12)
             #expect(await eventually { call.lines.count == 2 })
+            let said = call.lines.map(\.text)
+            #expect(
+                await eventually {
+                    call.meetings.excerpt.rows.map(\.content) == [
+                        .line(.you, said.first ?? ""), .dictation, .line(.you, said.last ?? ""),
+                    ]
+                })
             await call.meetings.stop()
             #expect(call.heard == ["yes I hear you", "after the take"])
-            #expect(
-                call.meetings.excerpt.rows.map(\.content) == [
-                    .line(.you, call.lines.first?.text ?? ""), .dictation,
-                    .line(.you, call.lines.last?.text ?? ""),
-                ])
             let lines = call.lines
             #expect(abs((lines.first?.end ?? 0) - 4) < 0.1, "kept right up to the press")
             #expect(abs((lines.last?.start ?? 0) - 6) < 0.05, "kept again from the release")
@@ -753,9 +787,10 @@ nonisolated final class LoadingEngine: PieceHearing {
             call.meetings.resume()
             call.play(through: 14)
             try #require(await eventually { call.lines.count == 1 })
+            try #require(await eventually { !call.meetings.excerpt.rows.isEmpty })
+            #expect(!call.meetings.excerpt.rows.contains { $0.content == .dictation })
             await call.meetings.stop()
             #expect(call.heard == ["after the take"])
-            #expect(!call.meetings.excerpt.rows.contains { $0.content == .dictation })
         }
     }
 
@@ -791,11 +826,19 @@ nonisolated final class LoadingEngine: PieceHearing {
         delivering.finish()
         executor.runUntilIdle()
         await cutting.value
-        var heard: [String] = []
+        var passed: [Float] = []
+        var phrases = 0
         for await cut in cuts {
-            heard += cut.pieces.map { Self.heard($0.samples) }
+            for event in cut.events {
+                switch event {
+                case .audio(_, let samples): passed += samples
+                case .ended: phrases += 1
+                case .opened, .cut: break
+                }
+            }
         }
-        #expect(heard == ["after the take"])
+        #expect(phrases == 1)
+        #expect(Self.heard(passed) == "after the take")
     }
 
     // ADR 0017 D21
@@ -835,6 +878,24 @@ nonisolated final class LoadingEngine: PieceHearing {
         }
     }
 
+    // ADR 0017 D22
+    @Test func theCallsLinesAndMarksLeaveThePanelWhenItEnds() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3.5)
+            call.you.pause(6)
+            try await call.start()
+            call.play(through: 4)
+            try #require(await eventually { !call.meetings.excerpt.rows.isEmpty })
+            await call.meetings.mark()
+            #expect(!call.meetings.excerpt.flagged.isEmpty)
+            await call.meetings.stop()
+            #expect(
+                call.meetings.excerpt == MeetingExcerpt(), "nothing of the call stays in memory")
+        }
+    }
+
     // ADR 0017 D20
     @Test func theMinuteCountsOnlyWhileAMeetingRecords() async throws {
         try await withCall { call in
@@ -861,7 +922,7 @@ nonisolated final class LoadingEngine: PieceHearing {
     }
 
     // ADR 0017 D13
-    @Test func aStopWhileTheEngineLoadsWaitsForItAndHearsEveryPiece() async throws {
+    @Test func aStopWhileTheEngineLoadsWaitsForItAndHearsEveryPhrase() async throws {
         let recognizer = Self.recognizer()
         let engine = LoadingEngine(recognizer)
         try await withCall(recognizer: recognizer, pieces: engine) { call in
@@ -992,6 +1053,212 @@ nonisolated final class LoadingEngine: PieceHearing {
                 return
             }
             #expect(heard.text == "from the file")
+        }
+    }
+
+    // ADR 0003 D193
+    @Test func aPhraseLongerThanTenSecondsIsOneLineHeardInOneWindow() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(11, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(14.5)
+            try await call.start()
+            call.play(through: 14.5)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.rig.recognizer.piecesHeard == 1)
+            let line = try #require(call.lines.first)
+            #expect(abs(line.start - 0.3) < 0.05 && abs(line.end - 11.7) < 0.05)
+        }
+    }
+
+    nonisolated static func word(_ index: Int) -> Float { Float(10 + index % 40) / 100 }
+
+    nonisolated static func heardWord(_ samples: [Float]) -> String {
+        let peak = samples.map(abs).max() ?? 0
+        return "w\(Int((peak * 100).rounded()))"
+    }
+
+    // ADR 0002 D185
+    @Test func aLongTurnTurnsFinalAboutEveryTwelveSecondsAndShowsAsOneRow() async throws {
+        let recognizer = FakeRecognizer(takes: ["hello there"], hears: { Self.heardWord($0) })
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            var said: [String] = []
+            for index in 0..<53 {
+                call.them.say(0.4, loudness: Self.word(index))
+                call.them.pause(0.35)
+                said.append("w\(Int((Self.word(index) * 100).rounded()))")
+            }
+            call.them.pause(3)
+            call.you.pause(call.them.at)
+            try await call.start()
+            call.play(through: 20)
+            #expect(
+                await eventually { call.lines.count >= 1 },
+                "the first 12 s turn final while the person still talks")
+            call.play(through: call.them.at)
+            #expect(await eventually { call.lines.last.map { $0.end >= 40 } == true })
+            let lines = call.lines
+            #expect(lines.flatMap { $0.heard.split(separator: " ").map(String.init) } == said)
+            #expect(lines.count >= 3, "a 40 s turn turns final in steps, not all at its end")
+            for (line, next) in zip(lines, lines.dropFirst()) {
+                #expect(abs(next.start - line.end) < 1e-6, "the lines of one phrase tile it")
+            }
+            let rows = call.meetings.excerpt.rows.filter { $0.content.track == .call }
+            #expect(rows.count == 1, "the panel shows the turn as one row")
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func quitMidPhraseKeepsItsWords() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            try await call.start()
+            call.play(through: 3.5)
+            let drain = try #require(call.meetings.drainAtQuit())
+            await drain.value
+            call.meetings.endAtQuit()
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.transcript?.meeting.state == .interrupted)
+            #expect(call.meetings.phase == .idle)
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func aQuitDrainEndsInTwoSecondsWhenTheEngineIsStuck() async throws {
+        let recognizer = Self.recognizer()
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            try await call.start()
+            let resting = call.rig.clock.sleeping
+            recognizer.holdPieces()
+            call.play(through: 3.5)
+            let drain = try #require(call.meetings.drainAtQuit())
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            try #require(await eventually { call.rig.clock.sleeping > resting })
+            await call.rig.clock.advance(by: MeetingCoordinator.quitDrain)
+            await drain.value
+            call.meetings.endAtQuit()
+            recognizer.releasePieces()
+            #expect(call.lines.isEmpty)
+            #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    // ADR 0017 D14
+    @Test(.timeLimit(.minutes(3)))
+    func aQuitDrainEndsInTwoSecondsWhenACaptureNeverStops() async throws {
+        try await withCall { call in
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            try await call.start()
+            call.play(through: 3.5)
+            call.callTrack.holdStops()
+            let drain = try #require(call.meetings.drainAtQuit())
+            let drained = Finished()
+            Task {
+                await drain.value
+                drained.value = true
+            }
+            let ended = await call.rig.clock.run(budget: MeetingCoordinator.quitDrain) {
+                drained.value
+            }
+            call.meetings.endAtQuit()
+            call.callTrack.releaseStops()
+            #expect(ended, "Quit ends two seconds after it was asked while a track's stop hangs")
+            #expect(await eventually { !call.callTrack.isRunning })
+            #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    // ADR 0017 D14
+    @Test func aQuitWhileStopHearsTheLastPhraseStillKeepsItsWords() async throws {
+        try await withCall { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(0.5)
+            call.them.say(3, loudness: 0.3)
+            call.you.pause(3.5)
+            recognizer.holdPieces()
+            try await call.start()
+            call.play(through: 3.5)
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            let drain = call.meetings.drainAtQuit()
+            recognizer.releasePieces()
+            await drain?.value
+            call.meetings.endAtQuit()
+            await stopping.value
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(call.meetings.phase == .idle)
+        }
+    }
+
+    // ADR 0017 D1
+    @Test func aYouPhraseOlderThanAnOpenCallPhraseIsHeardFirst() async throws {
+        let order = HeardOrder()
+        let recognizer = FakeRecognizer(takes: ["hello there"]) { order.add(Self.heard($0)) }
+        let engine = LoadingEngine(recognizer)
+        try await withCall(recognizer: recognizer, pieces: engine) { call in
+            call.you.pause(0.5)
+            call.you.say(1.5, loudness: 0.2)
+            call.you.pause(14)
+            call.them.pause(1)
+            call.them.say(15, loudness: 0.3)
+            try await call.start()
+            call.play(through: 16)
+            try #require(
+                await eventually { engine.refusals > 0 && call.meetings.unheard > 16 },
+                "both tracks' phrases wait for the engine")
+            engine.load()
+            #expect(await eventually { order.all.count >= 2 })
+            #expect(order.all.first == "yes I hear you")
+        }
+    }
+
+    // ADR 0002 D187
+    @Test func aPhraseACutLeftNoAudioOfIsNeverSentToTheEngine() async throws {
+        try await withCall { call in
+            let recognizer = call.rig.recognizer
+            call.them.pause(17)
+            call.you.pause(0.5)
+            call.you.say(16, loudness: 0.2)
+            call.you.pause(0.5)
+            try await call.start()
+            call.play(through: 17)
+            try #require(await eventually { call.lines.count == 1 })
+            let before = recognizer.piecesHeard
+            call.host.now = 1
+            call.rig.key.press(at: 0)
+            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            call.rig.key.release(at: 1)
+            try #require(await eventually { call.rig.storedTakes() == 1 })
+            await call.meetings.stop()
+            #expect(recognizer.piecesHeard == before)
+            #expect(call.lines.count == 1)
+        }
+    }
+
+    // ADR 0003 D194
+    @Test func aPhraseTheEngineFailsOnLeavesNoLevelBehind() async throws {
+        let engine = BrokenEngine()
+        try await withCall(pieces: engine) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(2)
+            call.you.pause(4.5)
+            try await call.start()
+            call.play(through: 4.5)
+            try #require(await eventually { engine.calls == 1 && !call.meetings.hasWindowDue })
+            #expect(call.lines.isEmpty)
+            #expect(call.meetings.levelsHeld == 0)
         }
     }
 }

@@ -60,6 +60,21 @@ import Testing
         ),
     ]
 
+    static let tickingTimelines: [String: SourceScan.Review] = [
+        "Awaaz/Today/TodayPage.swift": .init(
+            ["TimelineView(.everyMinute) { timeline in"],
+            "Today's counts turn over at midnight and its times read relative to now; one wake a minute while the page shows (ADR 0011 D299)"
+        ),
+        "Awaaz/Onboarding/OnboardingMenuBarStrip.swift": .init(
+            ["TimelineView(.everyMinute) { context in"],
+            "the clock in the drawn menu bar, one wake a minute while onboarding shows it"
+        ),
+        "Awaaz/Preview/PreviewIndicatorView.swift": .init(
+            ["TimelineView(.periodic(from: start, by: reduceMotion ? 1 : 1.0 / 30)) { context in"],
+            "the carry countdown ring, drawn only while a carried take counts down (ADR 0011 D233)"
+        ),
+    ]
+
     static func pattern(_ text: String) -> Regex<AnyRegexOutput> {
         try! Regex<AnyRegexOutput>(text)
     }
@@ -67,6 +82,11 @@ import Testing
     static var timer: Regex<AnyRegexOutput> {
         pattern(
             #"\bTimer(\.init)?\(|scheduledTimer|CFRunLoopTimerCreate|makeTimerSource|Timer\.publish"#
+        )
+    }
+    static var ticking: Regex<AnyRegexOutput> {
+        SourceScan.regex(
+            #"\bTimelineView\s*\(\s*(\.\s*)?(everyMinute|periodic\b|animation\b(?!\s*\([^)]*paused:)|PeriodicTimelineSchedule|EveryMinuteTimelineSchedule|AnimationTimelineSchedule\s*\(\s*(minimumInterval:[^,)]*)?\))"#
         )
     }
     static var sleep: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])u?sleep\(|\.sleep\("#) }
@@ -153,7 +173,7 @@ import Testing
     static func selfReschedulingCalls(_ text: String) -> Int {
         let deferred = Self.deferred
         guard text.contains(deferred) else { return 0 }
-        let code = CommentLexer.swift(text).code.joined(separator: "\n")
+        let code = SourceScan.code(text)
         let bytes = Array(code.utf8)
         func offset(_ index: String.Index) -> Int {
             code.utf8.distance(from: code.startIndex, to: index)
@@ -188,7 +208,8 @@ import Testing
         for (file, count) in found {
             #expect(
                 reviewed[file]?.count == count,
-                "\(file) has \(count) \(what); make it event driven, or review it in IdleFreeTests")
+                "\(file) has \(count) \(what); Awaaz is idle-free (ADR 0012 D62): make it event driven, or review it in IdleFreeTests"
+            )
         }
         for file in reviewed.keys where found[file] == nil {
             Issue.record("\(file) has no \(what) now; remove it from IdleFreeTests")
@@ -199,6 +220,43 @@ import Testing
         check(
             try SourceScan.count(Self.timer), against: Self.repeatingTimers,
             what: "repeating timers")
+    }
+
+    static func tickingStatements(in text: String) -> [String] {
+        SourceScan.statements(of: text).map(\.code).filter { $0.contains(ticking) }
+    }
+
+    @Test func everyTimelineThatTicksOnItsOwnIsReviewed() throws {
+        var found: [String: [String]] = [:]
+        for file in SourceScan.files() {
+            let timelines = Self.tickingStatements(in: try SourceScan.text(of: file))
+            if !timelines.isEmpty { found[file] = timelines }
+        }
+        for difference in SourceScan.differences(
+            found, Self.tickingTimelines,
+            rule:
+                "a TimelineView with .everyMinute, .periodic or an unpaused .animation wakes on a schedule and Awaaz is idle-free (ADR 0012 D62): make it event driven",
+            list: "IdleFreeTests.tickingTimelines")
+        {
+            Issue.record(Comment(rawValue: difference))
+        }
+    }
+
+    @Test func aTimelineCountsOnlyWhenItTicksOnItsOwn() {
+        let text = """
+            TimelineView(.everyMinute) { timeline in Text("a") }
+            TimelineView(.periodic(from: start, by: 1)) { context in Text("b") }
+            TimelineView(
+                .periodic(
+                    from: start, by: 1)
+            ) { context in Text("c") }
+            TimelineView(.animation) { context in Text("d") }
+            TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { _ in Text("e") }
+            TimelineView(.animation(paused: !isPlaying)) { _ in Text("f") }
+            TimelineView(.explicit(dates)) { _ in Text("g") }
+            // TimelineView(.everyMinute) { _ in Text("h") }
+            """
+        #expect(Self.tickingStatements(in: text).count == 4)
     }
 
     @Test func everyCallThatSchedulesItsOwnFunctionIsReviewed() throws {

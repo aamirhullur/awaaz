@@ -26,7 +26,11 @@ import Testing
     }
 
     private func speakers(_ call: FakeCall) -> [String] {
-        call.transcript.map { MeetingConversation($0).turns.map(\.speaker) } ?? []
+        call.transcript.map { transcript in
+            MeetingConversation(transcript).turns.flatMap { turn in
+                turn.lines.map { _ in turn.speaker }
+            }
+        } ?? []
     }
 
     private func withSorting(
@@ -100,7 +104,7 @@ import Testing
             #expect(call.transcript?.meeting.state == .sorting)
             #expect(call.transcript?.meeting.endedAt != nil)
             #expect(call.meetings.phase != .idle)
-            #expect(speakers(call) == ["Them", "You", "Them"])
+            #expect(speakers(call) == ["Them", "You", "Them", "Them"])
             #expect(!(await call.meetings.start(app: FakeCall.app, name: "Call")))
             #expect(await eventually { page.openRow?.state == .sorting })
             #expect(!page.canRenameOpen, "no name can be given while the voices are sorted")
@@ -266,7 +270,7 @@ import Testing
             await stopping.value
             #expect(call.transcript?.meeting.state == .ready)
             #expect(call.lines.count == 4)
-            #expect(speakers(call) == ["Them", "You", "Them"])
+            #expect(speakers(call) == ["Them", "You", "Them", "Them"])
 
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
@@ -443,7 +447,7 @@ import Testing
             await call.meetings.stop()
             #expect(call.transcript?.meeting.state == .ready)
             #expect(call.transcript?.speakers.isEmpty == true)
-            #expect(speakers(call) == ["Them", "You", "Them"])
+            #expect(speakers(call) == ["Them", "You", "Them", "Them"])
         }
     }
 
@@ -462,7 +466,7 @@ import Testing
             #expect(call.transcript?.meeting.state == .ready)
             #expect(call.transcript?.speakers.isEmpty == true)
             #expect(call.lines.map(\.heard).count == 4, "no line lost")
-            #expect(speakers(call) == ["Them", "You", "Them"])
+            #expect(speakers(call) == ["Them", "You", "Them", "Them"])
             #expect(voices.log == log, "a failed pass is not fed again")
             #expect(voices.finishes == (addFails ? 0 : 1))
         }
@@ -627,7 +631,7 @@ private nonisolated final class MeetingGate: Sendable {
             state.withLock { $0.holding = false }
             return
         }
-        _ = resume.wait(timeout: .now() + 4)
+        if !resume.waitForRealWork() { Issue.record("a held sorting write was never released") }
         state.withLock { $0.holding = false }
     }
 

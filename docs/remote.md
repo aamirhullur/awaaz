@@ -1,6 +1,6 @@
 # Asking Awaaz from other apps
 
-In Awaaz, turn on **Let other apps use awaaz** in Settings, General. The bundled command talks to the running copy of Awaaz it ships with. It can reuse that copy's loaded models.
+In Awaaz, open Settings, General, Other apps and turn on the kinds of request to allow: **Hear audio files** for `awaaz transcribe`, **Read takes and meetings** for `awaaz meetings`. Each is off until turned on, and one never allows the other. The bundled command talks to the running copy of Awaaz it ships with. It can reuse that copy's loaded models.
 
 ## Command examples
 
@@ -24,6 +24,7 @@ if text=$(awaaz transcribe sample.aiff); then
   printf '%s\n' "$text"
 else
   case $? in
+    3|4) echo "Turn on Hear audio files in Awaaz Settings, General, Other apps." >&2 ;;
     5) echo "Awaaz is busy. Try again later." >&2 ;;
     6) echo "The models are still preparing." >&2 ;;
     *) echo "Could not transcribe the file." >&2 ;;
@@ -60,3 +61,12 @@ with open(sys.argv[1], "rb") as audio, socket.socket(socket.AF_UNIX) as conn:
 ```
 
 Replace the displayed partial transcript with each update. Treat a failure reason from a newer app that your client cannot recognize as a generic failure.
+
+## Names from Meet
+
+The Awaaz for Meet extension tells Awaaz who is on a Google Meet call through the bundled `awaaz` helper. Save the helper's host manifest in each browser's `NativeMessagingHosts` folder, then restart the browser. The manifest names one app's helper, Awaaz or Awaaz Dev, never both.
+
+```sh
+/Applications/Awaaz.app/Contents/Helpers/awaaz meet-manifest \
+  > ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/com.razah.awaaz.meet.json
+```

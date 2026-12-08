@@ -22,13 +22,14 @@ import Testing
         #expect(!settings.launchAtLogin)
         #expect(settings.keepTakes == .forever)
         #expect(settings.keepMeetings == .forever)
+        #expect(settings.callRules.isEmpty)
         #expect(settings.saveAudio)
         #expect(settings.learnFromFixes)
         #expect(settings.mutesOtherAudio)
         #expect(settings.neverMute.isEmpty)
         #expect(settings.tapsToToggle)
         #expect(settings.hearsLongTakesAsYouGo)
-        #expect(!settings.answersOtherApps)
+        #expect(settings.otherAppsMay.isEmpty)
     }
 
     @Test("loading from an empty suite gives the defaults")
@@ -61,11 +62,12 @@ import Testing
             launchAtLogin: true,
             keepTakes: .thirtyDays,
             keepMeetings: .sevenDays,
+            callRules: ["us.zoom.xos": .always, "meet": .never],
             saveAudio: false,
             learnFromFixes: false,
             tapsToToggle: false,
             hearsLongTakesAsYouGo: false,
-            answersOtherApps: true
+            otherAppsMay: [.hearFiles, .readTakes]
         )
         settings.save(to: defaults)
         #expect(Settings.load(from: defaults) == settings)
@@ -75,10 +77,26 @@ import Testing
         #expect(stored?["launchAtLogin"] as? Bool == true)
         #expect(stored?["keepTakes"] as? String == "thirtyDays")
         #expect(stored?["keepMeetings"] as? String == "sevenDays")
+        #expect(
+            stored?["callRules"] as? [String: String] == ["us.zoom.xos": "always", "meet": "never"])
         #expect(stored?["learnFromFixes"] as? Bool == false)
         #expect(stored?["mutesOtherAudio"] as? Bool == false)
         #expect(stored?["tapsToToggle"] as? Bool == false)
-        #expect(stored?["answersOtherApps"] as? Bool == true)
+        #expect(
+            (stored?["otherAppsMay"] as? [String]).map(Set.init) == ["hearFiles", "readTakes"])
+        #expect(stored?["answersOtherApps"] == nil)
+    }
+
+    // ADR 0017 D35
+    @Test func callRulesRoundTrip() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        Settings(callRules: ["com.tinyspeck.slackmacgap": .always]).save(to: defaults)
+        #expect(Settings.load(from: defaults).callRules == ["com.tinyspeck.slackmacgap": .always])
+        var stored = defaults.dictionary(forKey: Settings.defaultsKey) ?? [:]
+        stored["callRules"] = ["us.zoom.xos": "sometimes"]
+        defaults.set(stored, forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).callRules.isEmpty)
     }
 
     @Test("settings stored before other apps could ask keep other apps out")
@@ -86,12 +104,44 @@ import Testing
         let defaults = try defaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["hotkey": "fnGlobe", "saveAudio": true], forKey: Settings.defaultsKey)
-        #expect(!Settings.load(from: defaults).answersOtherApps)
+        #expect(Settings.load(from: defaults).otherAppsMay.isEmpty)
         defaults.set(
             ["hotkey": "fnGlobe", "answersOtherApps": "yes"], forKey: Settings.defaultsKey)
         let loaded = Settings.load(from: defaults)
-        #expect(!loaded.answersOtherApps)
+        #expect(loaded.otherAppsMay.isEmpty)
         #expect(loaded.hotkey == .fnGlobe)
+    }
+
+    // ADR 0010 D104
+    @Test("the one old switch on lets other apps hear files and nothing else")
+    func theOldSwitchBecomesHearOnly() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["hotkey": "fnGlobe", "answersOtherApps": true], forKey: Settings.defaultsKey)
+        let loaded = Settings.load(from: defaults)
+        #expect(loaded.otherAppsMay == [.hearFiles])
+        #expect(loaded.hotkey == .fnGlobe)
+        loaded.save(to: defaults)
+        let stored = defaults.dictionary(forKey: Settings.defaultsKey)
+        #expect(stored?["answersOtherApps"] == nil)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.hearFiles])
+        defaults.set(
+            ["answersOtherApps": true, "otherAppsMay": ["readTakes"]],
+            forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.readTakes])
+        defaults.set(
+            ["answersOtherApps": false, "otherAppsMay": ["readTakes", "flyToTheMoon"]],
+            forKey: Settings.defaultsKey)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.readTakes])
+    }
+
+    @Test("Names from Meet is off by default and kept once on")
+    func namesFromMeetIsKept() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(!Settings.load(from: defaults).otherAppsMay.contains(.meetNames))
+        Settings(otherAppsMay: [.meetNames]).save(to: defaults)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.meetNames])
     }
 
     @Test("unreadable stored settings fall back to the defaults")

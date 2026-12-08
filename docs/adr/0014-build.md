@@ -16,7 +16,7 @@ Free and unlimited once the repo is public. A private repo pays ten times the Li
 
 Where: `.github/workflows/ci.yml` (ci.yml runs-on)
 
-Xcode 27 on macOS 27: the package needs both to build and run.
+Xcode 27 on macOS 27: the package needs both to build and run. It stays on `xcode-27` when that pool is short: `macos-26` and `macos-latest` ship Xcode 26.6 at most and macOS 26, so there is no Xcode 27 to select, and the package does not compile against their SDK (2026-12-07: run 47943991497 on `macos-26` failed in the tests build with `cannot find type 'AVReadOnlyAudioPCMBuffer'`), while `xcode-27-xlarge` is a paid runner.
 
 ### D3. CI restores main's build and test record
 
@@ -677,3 +677,27 @@ A workflow step that pins an action to a commit names its release in a trailing 
 Where: `script/check.sh`
 
 Measured on 2026-12-07 on a 10-core Mac under `nice -n 10`: a cold `swift build --build-tests` took 253 to 350 s and 690 to 740 s of CPU, a cold build of the non-test targets took 36 s and 163 s of CPU, and once built an edit costs 2 to 10 s (a string in one view 4.5 s, a new member on `Brand` 9.7 s, on `Settings` in AwaazCore 10.5 s, against 31 s with the tests). The tests are most of the work: they compile a second, testable copy of the app module and the snapshot and inspection packages. So the check builds the app and its helpers, and `--tests` adds the test targets; a compile error in a test is left to `script/verify.py` and CI. It builds in the worktree's own folder, `AWAAZ_SCRATCH_PATH` resolved and checked as for E2E (0013 D337, D338), `.build` when unset, because a build folder does not carry to another checkout: the build records name every source and output by absolute path, so a clone of another worktree's folder recompiles everything (stopped at step 1092 of 1267), and restoring file times (D77) cannot help since the compile commands themselves differ. Swift Build's compilation cache (`EnableSwiftCachingByDefault`, `CompilationCachingCASPath`) did not help either: without prefix mapping, which `swift build` cannot turn on yet, a second checkout at another path rebuilt at full cost and still added 0.5 GB to the shared cache. `--experimental-prepare-for-indexing` produced the same object files as a normal build. The default is `.build`, not verify's `.build-verify` (D83): the check compiles without testable imports, so sharing verify's folder would not reuse its work, and a worktree that runs both builds twice, as it already does for `script/build.sh` and verify. Each check takes /private/tmp/awaaz-heavy.lock and says when it waits on it, so checks take turns with each other and with any other build wrapped in the same lock, instead of sharing the cores; `script/verify.py` and `script/e2e.sh` do not take it. It refuses to start under 6 GB free on the checkout's volume, and when the free space cannot be read.
+
+### D112. A failure prints every issue, up to 400 lines
+
+Where: `script/verify.py` (script/verify.py failure report)
+
+A failed run prints each compiler error with its source and caret lines, and every issue each failed test recorded with its detail lines, so the CI log alone says what broke (2026-12-07: run 47857572655 printed the last 4000 characters of the build, which a single 4000 character compile command filled, and never showed its one compiler error; run 47871761019 failed 4 tests and printed only the first line of the first). It shows at most 40 lines a failure and 400 in all, and names the cut and the full log: past that a log is too long to read in the console, and CI uploads the verify-logs folder, which now holds the build log too. The folder is emptied before each run that builds, so it never carries the logs of an earlier run.
+
+### D113. Ad hoc signing for builds without an identity
+
+Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDENTITY)
+
+`AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.
+
+### D114. Work under the heavy lock stops itself, and lets the lock go last
+
+Where: `script/bounded.py` (run, stop, drain, main), `script/check.sh`, `script/verify.py` (verify)
+
+The build `script/check.sh` runs under /private/tmp/awaaz-heavy.lock, and each `swift build --build-tests` of `script/verify.py`, runs through `script/bounded.py`, which stops the command and every process it started once it runs past `AWAAZ_HEAVY_TIMEOUT` seconds, 900 when unset, and exits 124. The lock is shared by every worktree: on 2026-12-07 one hung test held it for 11 minutes with five agents queued behind it, and a bound kept only by each caller's own `timeout` holds only while every caller remembers it. The command runs in a session of its own so it can be stopped whole, a hung compiler included, and an interrupt to the script is passed on to it. Stopping finds every process by parent as well as by group, since a process that called setsid has left the group, and sends a TERM, then a KILL after 5 s to any left. Reading what is left of the output after that waits 2 s at most and then closes the pipes: a review on 2026-12-07 saw a 1 s bound return after 4 s, held by a descendant in a new session that kept the pipe open. bounded.py takes the lock itself (`--lock`) and lets it go only by exiting, after the stop: lockf(1) let the lock go on a TERM while the build it started ran on. A KILL to bounded.py itself still lets the lock go at once, and a process that left the session and whose parent already ended is out of reach. verify.py's test bundles keep their own bounds (D86). `VerifyScriptTests` fails when a script takes the lock without `bounded.py --lock`, or with lockf, comments not counting.
+
+### D115. CI skips changes no Swift test reads
+
+Where: `.github/workflows/ci.yml` (paths-ignore)
+
+CI runs on every change except Markdown, `docs/`, `LICENSE`, `assets/`, `.greptile/` and `.gitignore`. The ignore list stays that short because `AwaazTests` reads far more than Swift: the comment rule scans `Sources`, `Tests` (the Meet emulator's JavaScript included), `script`, `.github` and `.claude`, so a change to a workflow, a script or the emulator can fail CI and must run it. Images, the review bot's settings and the ignore file are read by no test (2026-12-07: of the 38 pull requests opened since 2026-12-05, one, #43, changed only such paths; on that day 64 `xcode-27` jobs were cancelled unstarted after a median 15 minutes queued, as GitHub's hosted Mac pool ran short).
