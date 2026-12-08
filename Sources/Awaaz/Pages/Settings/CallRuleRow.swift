@@ -31,11 +31,16 @@ struct CallRuleRow: Equatable, Identifiable {
     }
 
     static func rows(_ rules: [String: CallRule], appName: (String) -> String?) -> [CallRuleRow] {
-        rules.keys
-            .map { CallRuleRow(key: $0, appName: appName) }
-            .sorted {
-                ($0.name.localizedLowercase, $0.key) < ($1.name.localizedLowercase, $1.key)
+        sorted(rules.keys.map { CallRuleRow(key: $0, appName: appName) })
+    }
+
+    private static func sorted(_ rows: [CallRuleRow]) -> [CallRuleRow] {
+        rows.sorted {
+            switch $0.name.localizedStandardCompare($1.name) {
+            case .orderedSame: $0.key < $1.key
+            case let order: order == .orderedAscending
             }
+        }
     }
 
     static func additions(
@@ -49,6 +54,6 @@ struct CallRuleRow: Equatable, Identifiable {
         let services = CallApps.Service.allCases
             .filter { rules[$0.rawValue] == nil }
             .map { CallRuleRow(key: $0.rawValue, appName: appName) }
-        return (apps.sorted { $0.name < $1.name }, services.sorted { $0.name < $1.name })
+        return (sorted(apps), sorted(services))
     }
 }

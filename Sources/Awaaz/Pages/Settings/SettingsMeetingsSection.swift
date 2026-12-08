@@ -53,10 +53,6 @@ struct SettingsMeetingsSection: View {
                     }
                 }
             }
-            Divider()
-            Button("Choose Other App...") {
-                if let picked = AppPicker.pick() { set(picked.bundleID, .ask) }
-            }
         }
         .fixedSize()
         .accessibilityIdentifier("settings.meetings.add")
