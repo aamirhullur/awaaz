@@ -2,6 +2,8 @@ import AppKit
 
 // ADR 0012 D69
 enum ModalLoop {
+    private static var busy = false
+
     static func press(_ button: NSButton) {
         button.performClick(nil)
     }
@@ -17,7 +19,7 @@ enum ModalLoop {
         }
     }
 
-    static func popUp(_ menu: NSMenu, at point: NSPoint, in view: NSView) {
+    static func show(_ menu: NSMenu, at point: NSPoint, in view: NSView) {
         run { _ = menu.popUp(positioning: nil, at: point, in: view) }
     }
 
@@ -25,9 +27,15 @@ enum ModalLoop {
         run { done(panel.runModal() == .OK ? panel.url : nil) }
     }
 
+    // ADR 0012 D71
     static func run(_ loop: @escaping () -> Void) {
+        guard !busy else { return }
+        busy = true
         let main = CFRunLoopGetMain()
-        CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue, loop)
+        CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+            defer { busy = false }
+            loop()
+        }
         CFRunLoopWakeUp(main)
     }
 }

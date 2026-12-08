@@ -43,7 +43,6 @@ final class AwaazStatusItem: NSObject {
     private var menuDuringCall = false
     private var marks = false
     private var settlingEdge: CGFloat?
-    var pressMenu: @MainActor (NSButton) -> Void = ModalLoop.press
 
     init(appState: AppState) {
         self.appState = appState
@@ -143,7 +142,7 @@ final class AwaazStatusItem: NSObject {
     // ADR 0011 D375
     // ADR 0012 D69
     private func showMenu() {
-        ModalLoop.click(pressing: pressMenu) { [weak self] in
+        ModalLoop.click { [weak self] in
             guard let self, let button = item.button else { return nil }
             closePanel()
             menuDuringCall = true
@@ -164,12 +163,17 @@ final class AwaazStatusItem: NSObject {
             !appState.coordinator.hasTakeInFlight
         else { return }
         let window = MeetingWindow(reach: .keys)
+        let actions = MeetingPanelContent.Actions(
+            mark: { [weak self] in self?.mark() },
+            pause: { [weak self] in self?.togglePause() },
+            end: { [weak self] in self?.end() },
+            menu: { [weak self] in self?.showMenu() })
         let content = LivePanel(
             meetings: appState.meetings, recording: recording,
             appIcon: NSRunningApplication.runningApplications(
                 withBundleIdentifier: recording.appBundleID
             ).first?.icon,
-            markKeys: Self.markKeys, actions: panelActions)
+            markKeys: Self.markKeys, actions: actions)
         let host = NSHostingView(rootView: content.meetingSurface(radius: Brand.Meeting.radius))
         // ADR 0011 D380
         host.sizingOptions = [.intrinsicContentSize]
@@ -185,14 +189,6 @@ final class AwaazStatusItem: NSObject {
         place(window, size: host.fittingSize)
         window.drop()
         window.makeKeyAndOrderFront(nil)
-    }
-
-    var panelActions: MeetingPanelContent.Actions {
-        MeetingPanelContent.Actions(
-            mark: { [weak self] in self?.mark() },
-            pause: { [weak self] in self?.togglePause() },
-            end: { [weak self] in self?.end() },
-            menu: { [weak self] in self?.showMenu() })
     }
 
     private func closePanel(then done: @escaping @MainActor () -> Void = {}) {

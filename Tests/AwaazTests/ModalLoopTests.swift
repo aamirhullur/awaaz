@@ -10,6 +10,7 @@ import Testing
 @Suite struct ModalLoopTests {
     @MainActor final class Seen {
         var answered = false
+        var answeredInLoop = false
         var runs = 0
     }
 
@@ -32,13 +33,13 @@ import Testing
             1, "the presence listener runs its own thread's run loop"
         ),
         "AwaazTests/ModalLoopTests.swift": (
-            15,
+            13,
             "the scan's own patterns and samples, and the loops each check runs in a child process of its own"
         ),
     ]
 
     static func loops(in text: String) -> Int {
-        CommentLexer.uncommented(text, language: "swift").matches(of: nestedLoop).count
+        text.matches(of: nestedLoop).count
     }
 
     @Test func aWrappedOrIndirectLoopIsFound() {
@@ -52,7 +53,6 @@ import Testing
             RunLoop.current
                 .run(mode: .default, before: .distantFuture)
             CFRunLoopRunInMode(.defaultMode, 1, false)
-            // menu.popUp(positioning: nil, at: point, in: view)
             override func accessibilityPerformPress() -> Bool { true }
             level = .popUpMenu
             """
@@ -134,6 +134,7 @@ import Testing
     static func probe(_ seen: Seen) {
         DispatchQueue.main.async { seen.answered = true }
         spin(until: { seen.answered }, giveUp: 2)
+        seen.answeredInLoop = seen.answered
         seen.runs += 1
     }
 
@@ -144,11 +145,11 @@ import Testing
         case "inside":
             Task { @MainActor in Self.probe(seen) }
             try #require(await eventually { seen.runs == 1 })
-            #expect(!seen.answered)
+            #expect(!seen.answeredInLoop)
         case "through":
             Task { @MainActor in ModalLoop.run { Self.probe(seen) } }
             try #require(await eventually { seen.runs == 1 })
-            #expect(seen.answered)
+            #expect(seen.answeredInLoop)
         case "click":
             Task { @MainActor in
                 ModalLoop.click(pressing: { _ in Self.probe(seen) }) {
@@ -157,14 +158,14 @@ import Testing
                 }
             }
             try #require(await eventually { seen.runs == 1 })
-            #expect(seen.answered)
+            #expect(seen.answeredInLoop)
         case "hijacked":
             Task { @MainActor in
                 ModalLoop.run { Self.probe(seen) }
                 Self.spin(until: { seen.runs == 1 }, giveUp: 3)
             }
             try #require(await eventually { seen.runs == 1 })
-            #expect(!seen.answered)
+            #expect(!seen.answeredInLoop)
         default:
             Issue.record("no check named \(check)")
         }
