@@ -48,7 +48,8 @@ import Testing
     }
 
     // ADR 0012 D65
-    @MainActor @Test(.timeLimit(.minutes(1)))
+    // ADR 0013 D354
+    @MainActor @Test
     func aHeldCalendarReadHoldsNoPoolThread() async throws {
         let service = HeldCalendar(events: MeetingCalendarTests.around)
         try await MeetingCoordinatorTests().withCall(calendar: service.calendar) { call in
@@ -112,7 +113,7 @@ private nonisolated final class HeldCalendar: Sendable {
             state.holding = true
             state.held += 1
         }
-        _ = gate.wait(timeout: .now() + 4)
+        if !gate.waitForRealWork() { Issue.record("a held calendar read was never released") }
         state.withLock { $0.holding = false }
     }
 }
