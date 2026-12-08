@@ -73,14 +73,16 @@ extension SocketTests {
             while try await connection.next() != nil {}
         }
 
+        // ADR 0013 D400
         @Test func aSignalHandedOverAfterAQuickOffAndOnNeverReachesTheApp() async throws {
             let gate = FakeHearing.Gate()
             let rig = try Rig(hearing: FakeHearing(gate: gate))
             var signals = rig.hearing.signals.makeAsyncIterator()
+            var entered = rig.hearing.entered.makeAsyncIterator()
             let connection = try rig.connect()
             connection.client.send(.meet(Self.roster))
             connection.client.send(.meet(.speaking(name: "Ada Ode", start: 10)))
-            #expect(try await connection.ask(.status) != nil)
+            #expect(await entered.next(isolation: #isolation) == Self.roster)
             rig.hearing.allowed.remove(.meetNames)
             rig.server.revoke([.meetNames])
             #expect(try await connection.ask(.status) == nil)
@@ -91,24 +93,13 @@ extension SocketTests {
             #expect(await signals.next(isolation: #isolation)?.signal == .left)
         }
 
-        @Test func forcedCheckAfterTheOff() async throws {
-            let gate = FakeHearing.Gate()
-            let held = FakeHearing.Gate()
-            let rig = try Rig(hearing: FakeHearing(gate: gate, askGate: held))
-            var signals = rig.hearing.signals.makeAsyncIterator()
-            let connection = try rig.connect()
-            connection.client.send(.meet(Self.roster))
-            connection.client.send(.meet(.speaking(name: "Ada Ode", start: 10)))
-            #expect(try await connection.ask(.status) != nil)
-            rig.hearing.allowed.remove(.meetNames)
-            rig.server.revoke([.meetNames])
-            #expect(try await connection.ask(.status) == nil)
-            rig.hearing.allowed.insert(.meetNames)
-            rig.server.grant([.meetNames])
-            held.open()
-            gate.open()
-            #expect(await signals.next(isolation: #isolation)?.signal == Self.roster)
-            #expect(await signals.next(isolation: #isolation)?.signal == .left)
+        // ADR 0013 D400
+        @Test func aCheckThatAnswersAllowedAfterTheSwitchWentOffKeepsTheCallRefused() {
+            let permit = RemoteServer<FakeHearing>.Permit()
+            permit.revoke()
+            #expect(!permit.answer(true))
+            #expect(!permit.allowed && !permit.everAllowed)
+            #expect(permit.grant())
         }
 
         @Test func turningItOnAgainBringsTheRosterAndMuteBackAtOnceAndLosesNoMark() async throws {
