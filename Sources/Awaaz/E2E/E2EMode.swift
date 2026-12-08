@@ -123,7 +123,7 @@ nonisolated enum E2EMode {
             if holds || answers {
                 var settings = Settings()
                 settings.tapsToToggle = !holds
-                settings.answersOtherApps = answers
+                settings.otherAppsMay = answers ? [.hearFiles, .readTakes] : []
                 settings.save(to: .standard)
             }
             seedsFixture = true

@@ -248,7 +248,25 @@ Where: `Sources/AwaazCore/CallRule.swift` (CallRule), `Sources/AwaazCore/Setting
 
 Each call has a rule, Ask, Always or Never, kept in `Settings.callRules`. A call app's rule is kept under its bundle id. A call in a browser is kept under its service (meet, slackHuddle, teams, zoom), so Always for Google Meet holds in any browser and does not make every site in that browser record. A call with no rule is asked about, the person's default from the design ("starting a recording asks each time with Always per app"). The settings decode leniently: a stored rule this build does not know drops the stored rules back to none, which means Ask, never Always.
 
-### D36. The app follows the microphone from launch, reads a browser's tab on events only, applies every result in order, and sleeps the grace
+### D36. A call's Meet record ignores what cannot happen and stops growing
+
+Where: `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals)
+
+The record keeps the extension's promises even if a message breaks them: a second `speaking` for a name whose turn is open or whose last turn covers that time (D38), a `stopped` with no open turn or an end before its start, and anything after `left` are ignored, and leaving ends every open turn at the time the app heard it. A call keeps at most 20,000 turns, about one every 0.36 s for two hours, so a sender gone wrong cannot grow it without bound; past that, new turns are dropped and the earlier ones kept, as the speaker naming that reads them needs the whole call.
+
+### D37. The app keeps one Meet record per meeting until the next meeting begins
+
+Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls)
+
+Each connection from the helper speaks for one call, and connections that name the same meeting code share one record; a connection whose roster has not yet named a code has a record of its own until it does. The record lives on the meeting coordinator, which later reads it for the meeting's names, its speaker naming and its end. A record that has left is kept until another meeting begins, so a meeting that ends a little after the person leaves can still read it. At most eight are kept, the oldest dropped first. Turning Names from Meet off ends every record at once, closing its open turns then. Only that a call began or ended is logged, never a name.
+
+### D38. Two tabs on one call make one record
+
+Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls.join, MeetCalls.settle), `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals.speaking, MeetSignals.merge)
+
+The same call can be open in two tabs or two browsers, and each opens its own connection. Keyed by connection, they made two records and the app read whichever was newer, losing the other's marks (found by review on 2026-12-07). Now the roster is the latest from any connection, the mute the latest said, and the record ends only when the last connection leaves or drops. Both tabs report the same speakers about 250 ms apart, so a `speaking` is ignored while that name's turn is open or when its last turn already covers that time, a `stopped` without an open turn is ignored, and turns are kept in order of their start. A connection that sent marks before its roster named the code brings them along when it joins. That any connection may set the roster is ADR 0015 D27.
+
+### D39. The app follows the microphone from launch, reads a browser's tab on events only, applies every result in order, and sleeps the grace
 
 Where: `Sources/Awaaz/Meetings/CallWatcher.swift` (CallWatcher, CallWatcher.Parts, CallWatcher.saw(_:), CallWatcher.landed(_:for:generation:), CallWatcher.startsAllowed(), CallWatcher.rulesChanged(), CallWatcher.quit(_:), CallWatcher.stop(), CallWatcher.startGrace(of:)), `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder.tabChanges(in:)), `Sources/Awaaz/App/AppState.swift` (AppState.watchCalls(), AppState.callApps, AppState.openStore()), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts), `Tests/AwaazTests/CallWatcherTests.swift` (CallWatcherTests), `Tests/AwaazTests/CallAppTests.swift` (CallAppTests.aCallAppWithManyHelpersOnTheMicrophoneIsAskedAboutOnce)
 

@@ -13,6 +13,7 @@ final class LineSocket: Sendable {
         var bytes: ArraySlice<UInt8>
         var file: Int32?
         let replaceable: Bool
+        var answer = false
         var started = false
     }
 
@@ -28,6 +29,7 @@ final class LineSocket: Sendable {
         var reader: (any DispatchSourceRead)?
         var writer: (any DispatchSourceWrite)?
         var closed = false
+        var finishing = false
         var held = false
         var onClose: (@Sendable () -> Void)?
     }
@@ -53,6 +55,8 @@ final class LineSocket: Sendable {
     static let feedLowWater = 64 * 1024
     static let turnLimit = 4 * feedLowWater
     static let filesPerRead = 4
+    // ADR 0015 D21
+    static let finishLimit = DispatchTimeInterval.seconds(1)
     private static let headerSize = 12
 
     let fd: Int32
@@ -95,40 +99,49 @@ final class LineSocket: Sendable {
         reader?.activate()
     }
 
-    func write(_ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event) {
+    func write(
+        _ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event, dropsWhenFull: Bool = false
+    ) {
         let copy = file.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }
-        queue.async { [self] in
-            let queued = io.withLock { io -> Queued in
-                guard !io.closed else { return .closed }
-                // ADR 0015 D9
-                if kind != .event, let last = io.outbox.last, last.replaceable, !last.started {
-                    io.outboxBytes -= last.bytes.count
-                    io.outbox.removeLast()
-                }
-                guard io.outboxBytes + io.feedBytes + bytes.count <= outboxLimit else {
-                    return .full
-                }
-                // ADR 0015 D15
-                if !io.feed.isEmpty, copy == nil {
-                    io.feed.append(bytes)
-                    io.feedBytes += bytes.count
-                    return .queued
-                }
-                let replaceable = kind == .update && copy == nil
-                io.outbox.append(Outgoing(bytes: bytes[...], file: copy, replaceable: replaceable))
-                io.outboxBytes += bytes.count
+        queue.async { [self] in put(bytes, file: copy, as: kind, dropsWhenFull: dropsWhenFull) }
+    }
+
+    func put(
+        _ bytes: [UInt8], file copy: Int32? = nil, as kind: Kind = .event,
+        dropsWhenFull: Bool = false
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let queued = io.withLock { io -> Queued in
+            guard !io.closed, !io.finishing else { return .closed }
+            // ADR 0015 D9
+            if kind != .event, let last = io.outbox.last, last.replaceable, !last.started {
+                io.outboxBytes -= last.bytes.count
+                io.outbox.removeLast()
+            }
+            guard io.outboxBytes + io.feedBytes + bytes.count <= outboxLimit else {
+                return .full
+            }
+            // ADR 0015 D15
+            if !io.feed.isEmpty, copy == nil {
+                io.feed.append(bytes)
+                io.feedBytes += bytes.count
                 return .queued
             }
-            switch queued {
-            case .queued:
-                flush()
-            case .closed:
-                if let copy { Darwin.close(copy) }
-            case .full:
-                if let copy { Darwin.close(copy) }
-                Log.remote.error("closed a connection that stopped reading")
-                shut()
-            }
+            let replaceable = kind == .update && copy == nil
+            io.outbox.append(Outgoing(bytes: bytes[...], file: copy, replaceable: replaceable))
+            io.outboxBytes += bytes.count
+            return .queued
+        }
+        switch queued {
+        case .queued:
+            flush()
+        case .closed:
+            if let copy { Darwin.close(copy) }
+        case .full:
+            if let copy { Darwin.close(copy) }
+            guard !dropsWhenFull else { return }
+            Log.remote.error("closed a connection that stopped reading")
+            shut()
         }
     }
 
@@ -141,7 +154,7 @@ final class LineSocket: Sendable {
             guard let behind = accepted() else { return }
             let size = (lines + behind).reduce(0) { $0 + $1.count }
             let queued = io.withLock { io -> Queued in
-                guard !io.closed else { return .closed }
+                guard !io.closed, !io.finishing else { return .closed }
                 guard io.outboxBytes + io.feedBytes + size <= outboxLimit else { return .full }
                 assert(io.feed.isEmpty && io.answerLines == 0, "an earlier answer is still queued")
                 io.feed += lines + behind
@@ -166,12 +179,38 @@ final class LineSocket: Sendable {
     func cancelAnswer(with ending: [UInt8]) {
         dispatchPrecondition(condition: .onQueue(queue))
         io.withLock { io in
-            guard io.answerLines > 0 else { return }
-            let dropped = io.feed.prefix(io.answerLines)
-            io.feedBytes -= dropped.reduce(0) { $0 + $1.count }
-            io.feed = [ending] + io.feed.dropFirst(io.answerLines)
-            io.feedBytes += ending.count
+            let unsent = { (line: Outgoing) in line.answer && !line.started }
+            let place = io.outbox.firstIndex(where: unsent) ?? io.outbox.endIndex
+            guard place < io.outbox.endIndex || io.answerLines > 0 else { return }
+            let behind = io.outbox[place...].filter { !unsent($0) }
+            guard behind.allSatisfy({ $0.file == nil }) else {
+                return assertionFailure("a file queued behind an answer")
+            }
+            io.outboxBytes -= io.outbox[place...].reduce(0) { $0 + $1.bytes.count }
+            io.outbox.removeSubrange(place...)
+            io.feedBytes -= io.feed.prefix(io.answerLines).reduce(0) { $0 + $1.count }
+            let rest = io.feed.dropFirst(io.answerLines)
             io.answerLines = 0
+            io.feed = [ending] + behind.map { Array($0.bytes) } + rest
+            io.feedBytes += ending.count + behind.reduce(0) { $0 + $1.bytes.count }
+        }
+    }
+
+    // ADR 0015 D21
+    func finish(within limit: DispatchTimeInterval = LineSocket.finishLimit) {
+        queue.async { [self] in
+            let finishing = io.withLock { io -> Bool in
+                guard !io.closed else { return false }
+                io.finishing = true
+                if io.held { io.reader?.resume() }
+                io.held = false
+                io.reader?.cancel()
+                io.reader = nil
+                return true
+            }
+            guard finishing else { return }
+            flush()
+            queue.asyncAfter(deadline: .now() + limit) { [self] in shut() }
         }
     }
 
@@ -187,6 +226,8 @@ final class LineSocket: Sendable {
     func close() {
         queue.async { [self] in shut() }
     }
+
+    var isClosed: Bool { io.withLock { $0.closed || $0.finishing } }
 
     static func send(_ bytes: ArraySlice<UInt8>, file: Int32, on fd: Int32) -> Int {
         var control = [UInt8](repeating: 0, count: headerSize + MemoryLayout<Int32>.size)
@@ -334,15 +375,18 @@ final class LineSocket: Sendable {
             return io.drained
         }
         drained?()
-        if failed { shut() }
+        let finished = io.withLock { $0.finishing && $0.outbox.isEmpty && $0.feed.isEmpty }
+        if failed || finished { shut() }
         if more { queue.async { [self] in flush() } }
     }
 
     private static func refill(_ io: inout IO) {
         while io.outboxBytes < feedLowWater, let line = io.feed.popFirst() {
             io.feedBytes -= line.count
+            let answer = io.answerLines > 0
             io.answerLines = max(io.answerLines - 1, 0)
-            io.outbox.append(Outgoing(bytes: line[...], file: nil, replaceable: false))
+            io.outbox.append(
+                Outgoing(bytes: line[...], file: nil, replaceable: false, answer: answer))
             io.outboxBytes += line.count
         }
     }

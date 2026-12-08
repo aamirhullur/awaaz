@@ -1246,7 +1246,7 @@ The meeting holds a You line on speakers until every call line that could be its
 
 Where: `Sources/Awaaz/Meetings/CallWatcher.swift` (CallWatcher), `Sources/AwaazAudio/InputUse.swift` (InputUse)
 
-The Record menu used to read the processes running an input once as it opened, asking each process whether it ran an input before reading its bundle id, executable and app (9 to 13 ms for reading every process against 3.4 to 5 ms for asking first, 34 processes, 2026-12-04). Now that the call watch follows InputUse's events all the time to notice calls (ADR 0017 D36), the menu offers the calls the watch already holds, so opening the menu reads nothing and that one-off read and its filter are gone. The watch's own reads are D201 and D202: one per change in the process list or in a process's input, off the main thread.
+The Record menu used to read the processes running an input once as it opened, asking each process whether it ran an input before reading its bundle id, executable and app (9 to 13 ms for reading every process against 3.4 to 5 ms for asking first, 34 processes, 2026-12-04). Now that the call watch follows InputUse's events all the time to notice calls (ADR 0017 D39), the menu offers the calls the watch already holds, so opening the menu reads nothing and that one-off read and its filter are gone. The watch's own reads are D201 and D202: one per change in the process list or in a process's input, off the main thread.
 
 ### D208. A process outside any app counts as the open app with its bundle id
 
