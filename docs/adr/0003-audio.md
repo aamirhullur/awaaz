@@ -1259,3 +1259,9 @@ A meeting turns a track's words final when the speaker stops (ADR 0002 D185), so
 Where: `Sources/AwaazAudio/PhraseRule.swift` (PhraseRule.bucket)
 
 Buckets of 20 ms, as D195. A pause is 0.6 s, longer than the gaps between words and the stops inside a sentence, and the owner chose it over 1 s (2026-12-04) so a line turns final soon after the speaker stops; a meeting track keeps words from one pause before a phrase's start (ADR 0002 D188). A phrase needs 1 s of voiced buckets before a pause ends it, so a short answer that runs on is not split; one with less ends after 1.2 s of quiet, the length to tune on the standup. 0.2 s is kept before the first voice and after the last, so a soft first or last sound is not clipped, and the speech floor is judged over 100 ms, as D199.
+
+### D211. A skip ahead of the audio ends the phrase when the audio reaches it
+
+Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.skip(from:))
+
+A meeting's track buffers reach the cutter through a task that forwards them, while a take's skip (D197) and a pause are put on the same stream directly, so a skip can arrive before buffers recorded just ahead of the key are through. The cutter used to end the open phrase as soon as the skip arrived, at the last audio it had, and the speech still on its way then opened a phrase of its own: one sentence said before the press became two lines, the second holding its last words. A test in MeetingCoordinatorTests saw it on a loaded runner (2026-12-08, "yes I hear you" and then "you"). Nothing dictated was kept: audio after the skip's time is dropped whether it comes before or after the skip. Now a skip ahead of the audio only records where the skip starts; the open phrase stays open, and `add` ends it when the track's audio reaches that time, as it already did for a skip it meets in the audio. A skip behind the audio still ends the phrase and cuts what was passed on at once.

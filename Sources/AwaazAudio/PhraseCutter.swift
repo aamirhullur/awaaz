@@ -97,16 +97,16 @@ public struct PhraseCutter: Sendable {
     }
 
     // ADR 0003 D197
-    /// Drops the track's audio from host time `start` until `keep(from:)`, as while the person dictates mid-call, and returns what that did: the open phrase ends there, at the latest.
+    /// Drops the track's audio from host time `start` until `keep(from:)`, as while the person dictates mid-call, and returns what that did: the open phrase ends there, at the latest, once the track's audio has reached it.
     public mutating func skip(from start: UInt64) -> [Event] {
         guard !skips.contains(where: { $0.end == nil }) else { return [] }
         skips.append(Skip(start: start, end: nil))
         defer { events = [] }
+        // ADR 0003 D211
+        guard let lastEnd, lastEnd > start else { return events }
         close(at: start)
-        if let lastEnd, lastEnd > start {
-            events.append(.cut(start))
-            self.lastEnd = start
-        }
+        events.append(.cut(start))
+        self.lastEnd = start
         return events
     }
 
