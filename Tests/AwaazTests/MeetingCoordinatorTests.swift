@@ -225,6 +225,10 @@ final class Finished {
     var value = false
 }
 
+final class Answered {
+    var value: Result<FileFeed.Heard, TranscribeFailure>?
+}
+
 nonisolated final class HeardOrder: Sendable {
     private let texts = Mutex<[String]>([])
 
@@ -1079,6 +1083,116 @@ nonisolated final class HeardOrder: Sendable {
             #expect(recognizer.piecesHeard == 0)
             recognizer.endCancels()
             #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    // ADR 0001 D75
+    @Test(.timeLimit(.minutes(3)))
+    func aStopTakesTheRecognizerBackFromALongRemoteRequest() async throws {
+        let tone = try HotkeyTakeTests.toneFile(seconds: 1)
+        let file = try HotkeyTakeTests.opened(tone)
+        let other = open("/dev/null", O_RDONLY | O_CLOEXEC)
+        defer {
+            close(file)
+            close(other)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the file"], finishHangs: true, hears: { Self.heard($0) })
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            let answer = Answered()
+            Task {
+                answer.value = await call.rig.coordinator.hear(
+                    audio: file, locale: HotkeyTakeTests.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    call.rig.coordinator.recognizerHolder == .remote && recognizer.fed >= 50
+                }, "the request holds the recognizer and its finish runs long")
+            call.play(through: 5.5)
+            try #require(await eventually { call.meetings.hasWindowDue })
+            recognizer.holdPieces()
+            let stopped = Finished()
+            Task {
+                await call.meetings.stop()
+                stopped.value = true
+            }
+            let tookBack = await eventually { recognizer.piecesInEngine == 1 }
+            #expect(tookBack, "Stop takes the recognizer back for the meeting's last phrase")
+            if tookBack {
+                let during = await call.rig.coordinator.hear(
+                    audio: other, locale: HotkeyTakeTests.english, shaped: false
+                ) { _ in }
+                #expect(during == .failure(.busy), "a request while the meeting ends is busy")
+            } else {
+                recognizer.endSlowFinishes()
+            }
+            recognizer.releasePieces()
+            #expect(await call.rig.clock.run { stopped.value })
+            #expect(answer.value == .failure(.cancelled), "the request hears it was stopped")
+            #expect(call.heard == ["welcome to awaz"])
+        }
+    }
+
+    // ADR 0001 D75
+    @Test(.timeLimit(.minutes(3)))
+    func aStopEndsWhenTheRemoteRequestItStopsIsNeverPutAway() async throws {
+        let tone = try HotkeyTakeTests.toneFile(seconds: 1)
+        let file = try HotkeyTakeTests.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the file"], finishHangs: true, holdsCancels: true,
+            hears: { Self.heard($0) })
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            let answer = Answered()
+            Task {
+                answer.value = await call.rig.coordinator.hear(
+                    audio: file, locale: HotkeyTakeTests.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    call.rig.coordinator.recognizerHolder == .remote && recognizer.fed >= 50
+                }, "the request holds the recognizer and its finish never ends")
+            call.play(through: 5.5)
+            try #require(await eventually { call.meetings.hasWindowDue })
+            let stopped = Finished()
+            Task {
+                await call.meetings.stop()
+                stopped.value = true
+            }
+            let tookBack = await eventually { call.rig.coordinator.piecesAwaitingPutAway == 1 }
+            #expect(tookBack, "the phrase waits for the stopped request to be put away")
+            if tookBack {
+                #expect(
+                    await eventually { answer.value == .failure(.cancelled) },
+                    "the request hears it was stopped while its recognizer is stuck")
+            } else {
+                recognizer.endSlowFinishes()
+            }
+            let ended = await call.rig.clock.run(budget: TakeCoordinator.stuckAfter) {
+                stopped.value
+            }
+            recognizer.endSlowFinishes()
+            #expect(ended, "Stop ends once the stopped request's put-away is found stuck")
+            #expect(await eventually { stopped.value })
+            #expect(call.lines.isEmpty, "the phrase the stuck recognizer could not hear is lost")
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(await eventually { !call.rig.coordinator.recognizerStuck })
         }
     }
 

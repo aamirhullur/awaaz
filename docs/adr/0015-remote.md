@@ -78,11 +78,11 @@ Where: `Sources/AwaazCommand/LiveLine.swift` (LiveLine.fitting)
 
 `--live` redraws the text in place with a carriage return and a clear of the line, which reaches only the row the cursor is on; once the text wrapped past one row, every redraw left the rows above it, and the screen filled with copies. The live line so shows only the end of the text that fits in one row less a column, behind `...` when the row has room for more than it, with newlines, control and format characters as spaces (a format character such as U+202E would reorder the rest of the row). Any character outside ASCII counts as two columns, so a wide one can never push the line onto a second row; the finished text prints whole.
 
-### D13. A request a take cut off exits as busy, not as Control-C
+### D13. A request the app cut off exits as busy, not as Control-C
 
 Where: `Sources/AwaazCommand/Session.swift` (Session.run)
 
-The wire ends both a client's own cancel and a press that took the recognizer back (D67 of ADR 0001) as `failed` with reason `cancelled`, but the command knows whether it sent a cancel. A cancel it did not send can only be the app's, so it exits 5, busy, and says to try again when the take ends; a script retries it as it retries a busy answer, and only Control-C exits 130.
+The wire ends a client's own cancel, a press that took the recognizer back (D67 of ADR 0001) and a meeting's end that took it back (D75 of ADR 0001) all as `failed` with reason `cancelled`, but the command knows whether it sent a cancel. A cancel it did not send can only be the app's, so it exits 5, busy, and says to try again when the take or the meeting's end is done; a script retries it as it retries a busy answer, and only Control-C exits 130.
 
 ### D14. Meetings are read only behind Read takes and meetings, through one access check
 
