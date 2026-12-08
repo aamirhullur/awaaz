@@ -31,7 +31,7 @@ import Testing
         let grew = follow.moved(
             from: Self.place(600), to: Self.place(600, content: 1040), by: .nobody)
         let rested = follow.settled(at: Self.place(600, content: 1040))
-        #expect(grew == .stay && rested == .stay, "nothing scrolls the person away")
+        #expect(grew == .stay && rested == .hold, "nothing scrolls the person away")
         #expect(!follow.isFollowing)
     }
 
@@ -43,6 +43,17 @@ import Testing
         #expect(again == .hold && !follow.isFollowing, "each move of the reader's holds")
         let down = follow.moved(from: Self.place(300), to: Self.bottom, by: .nobody)
         #expect(down == .stay && follow.isFollowing, "back at the bottom the list follows")
+    }
+
+    @Test func aScrollerMoveDuringACatchUpIsHeldWhereTheListRests() {
+        var follow = LinesFollow()
+        let grew = follow.moved(from: Self.bottom, to: Self.place(867, content: 1040), by: .nobody)
+        #expect(grew == .bottom)
+        let up = follow.moved(
+            from: Self.place(880, content: 1040), to: Self.place(270, content: 1040), by: .nobody)
+        #expect(up == .stay && !follow.isFollowing, "the catch-up is still under way")
+        let rested = follow.settled(at: Self.place(270, content: 1040))
+        #expect(rested == .hold, "at rest away from the bottom, the list is held where it is")
     }
 
     @Test func aMoveWithNoPhaseDuringTheListsOwnScrollIsNotHeldUntilItRests() {
@@ -109,7 +120,7 @@ import Testing
         _ = follow.moved(from: Self.place(300), to: Self.place(200), by: .person)
         #expect(!follow.isFollowing)
         let rested = follow.settled(at: Self.place(200))
-        #expect(rested == .stay)
+        #expect(rested == .hold)
     }
 
     @Test func eachScrollPhaseSaysWhoMovedTheList() {
@@ -128,7 +139,7 @@ import Testing
         let up = follow.moved(from: Self.bottom, to: measured, by: .nobody)
         #expect(up == .hold && !follow.isFollowing, "the step up is the reader's, not a new line")
         let rested = follow.settled(at: measured)
-        #expect(rested == .stay, "nothing pulls the reader back down")
+        #expect(rested == .hold, "nothing pulls the reader back down")
     }
 
     @Test func aRowMeasuredWhileCatchingUpIsCaughtUpToo() {
@@ -240,7 +251,7 @@ import Testing
         let notch = follow.moved(from: Self.place(500), to: Self.place(460), by: .list)
         #expect(notch == .stay && !follow.isFollowing, "the reader wins over the list's own scroll")
         let rested = follow.settled(at: Self.place(460))
-        #expect(rested == .stay, "nothing pulls the reader back down")
+        #expect(rested == .hold, "nothing pulls the reader back down")
     }
 
     @Test func aJumpAsksForNothingUntilItLands() {

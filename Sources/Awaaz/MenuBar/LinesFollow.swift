@@ -61,7 +61,9 @@ nonisolated struct LinesFollow: Equatable {
         if mover == .nobody, let from, new.offset == from, old.offset != from {
             return .stay
         }
-        let held = mover == .nobody && !scrolling && new.offset != old.offset && !new.isAtBottom
+        let held =
+            mover == .nobody && !scrolling && new.offset != old.offset && !new.isAtBottom
+            && !new.grew(from: old)
         if new.rose(from: old), !new.isAtBottom {
             isFollowing = false
             asked = .stay
@@ -108,7 +110,7 @@ nonisolated struct LinesFollow: Equatable {
         from = nil
         scrolling = false
         if place.isAtBottom { isFollowing = true }
-        return catchUp(at: place)
+        return isFollowing ? catchUp(at: place) : .hold
     }
 
     mutating func jump(at place: Place) -> Scroll {

@@ -379,12 +379,12 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test(.timeLimit(.minutes(1)))
-        func theScrollerScrollsTheLinesBackAndLatestReturns() throws {
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        func theScrollerScrollsTheLinesBackAndLatestReturns(reduceMotion: Bool) throws {
             let model = LinesModel(Self.manyExcerpt(6))
             try Offscreen.host(
-                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                appearance: .light
+                PanelMotion(model: model, reduceMotion: reduceMotion),
+                size: .width(Brand.Meeting.width + 24), appearance: .light
             ) { host in
                 let scroll = try #require(PanelScroll(host))
                 let grown = scroll.document
