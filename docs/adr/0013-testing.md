@@ -2157,7 +2157,13 @@ Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.unheardFlag, Mee
 
 With `--e2e-meeting-unheard` the stand-in call track says nothing, only exact zeros, and the grant check answers denied, as a Mac with System Audio Recording off for awaaz does. An E2E launch never opens a URL: each one it would open is appended to `opened.txt` in its throwaway folder, so a test can choose the line and read where it would go without System Settings coming up on the screen.
 
-### D402. The E2E build can report what macOS shows of its audio grant
+### D402. Delete question arguments for UI tests
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.init), `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.init)
+
+As D69 and D70: `deletingSelection`, for the offscreen UI tests, starts History asking whether to delete the selected takes, and `removingAllLearned` starts the Dictionary asking whether to remove that many learned words. Each builds the same question value the page's own button builds, so the sheet the tests open reads the count it was asked with.
+
+### D403. The E2E build can report what macOS shows of its audio grant
 
 Where: `Sources/Awaaz/E2E/ProbeLaunch.swift` (ProbeLaunch), `script/probe-system-audio.sh`
 

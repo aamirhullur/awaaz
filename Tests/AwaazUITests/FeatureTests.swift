@@ -379,6 +379,47 @@ extension OffscreenUI {
             }
         }
 
+        @Test func theRemoveAllLearnedSheetKeepsTheCountAskedAbout() async throws {
+            try await UIWorld.run { world in
+                let vocabulary = world.appState.vocabulary
+                let learned = vocabulary.learnedCount
+                try #require(learned > 0)
+                let page = try world.environment(DictionaryPage(removingAllLearned: learned))
+                    .inspect()
+                try page.find(
+                    viewWithAccessibilityIdentifier: "dictionary.removeAllLearned.sheet.confirm"
+                )
+                .button().tap()
+                #expect(vocabulary.learnedCount == 0)
+                let sheet = try page.find(AwaazConfirmSheet.self).actualView()
+                #expect(
+                    sheet.confirmation
+                        == DictionaryPage.removeAllLearnedConfirmation(learnedCount: learned))
+            }
+        }
+
+        @Test func theDeleteTakesSheetKeepsTheTakesAskedAbout() async throws {
+            try await UIWorld.run { world in
+                let history = world.appState.history
+                let asked = Set(history.rows.prefix(3).map(\.id))
+                history.selection = asked
+                let takes = try world.environment(
+                    HistoryView(model: history, deletingSelection: true)
+                ).inspect()
+                history.selection = []
+                #expect(
+                    try takes.find(AwaazConfirmSheet.self).actualView().confirmation.title
+                        == "Delete 3 takes?")
+                try takes.find(viewWithAccessibilityIdentifier: "takes.delete.sheet.confirm")
+                    .button().tap()
+                #expect(!history.rows.contains { asked.contains($0.id) })
+                #expect(history.rows.count == world.fixture.takes.count - 3)
+                #expect(
+                    try takes.find(AwaazConfirmSheet.self).actualView().confirmation.title
+                        == "Delete 3 takes?")
+            }
+        }
+
         @Test(arguments: AppProfile.RewriteLevel.allCases)
         func aLevelStopSavesTheProfile(level: AppProfile.RewriteLevel) async throws {
             try await UIWorld.run { world in
