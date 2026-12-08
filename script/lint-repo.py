@@ -170,7 +170,8 @@ def comments(path, text):
         return [(number, line.strip()) for number, line in enumerate(lines, 1) if line.strip().startswith("//")]
     found = []
     if language == "swift":
-        quoted = swift_strings(text)
+        blocks = []
+        quoted = swift_strings(text, blocks) + blocks
         offset = 0
         for number, line in enumerate(lines, 1):
             index = line.find("//")
@@ -239,7 +240,7 @@ def check_adr(repo):
 
 
 
-def swift_strings(text):
+def swift_strings(text, blocks=None):
     ranges = []
     index = 0
     length = len(text)
@@ -249,7 +250,7 @@ def swift_strings(text):
             index = length if end < 0 else end
             continue
         if text.startswith("/*", index):
-            depth, index = 1, index + 2
+            start, depth, index = index, 1, index + 2
             while index < length and depth:
                 if text.startswith("/*", index):
                     depth, index = depth + 1, index + 2
@@ -257,6 +258,8 @@ def swift_strings(text):
                     depth, index = depth - 1, index + 2
                 else:
                     index += 1
+            if blocks is not None:
+                blocks.append((start, index))
             continue
         hashes = re.match(r"#*", text[index:]).group(0)
         quote = index + len(hashes)
@@ -770,6 +773,7 @@ def self_test():
         ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1\n# ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1, ADR" + " 0003 D2\n"}),
         ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "let a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "// see ADR" + " 0003 D1 for why\n"}),
         ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let a = 1// ADR" + " 0003 D1\nlet b = 2 // ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let reason = \"ADR" + " 0003 D1\" // ADR" + " 0003 D2\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/* a note\n*/\nlet a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/*\n// ADR" + " 0003 D1\n*/\nlet a = 1\n"}),
         ("ascii", {"Tests/Fixtures/a.rttm": "SPEAKER a 1 0.0 1.0\n"}, {"Tests/Fixtures/a.rttm": "SPEAKER \u00e9 1 0.0 1.0\n"}),
         ("paragraph", {"docs/a.md": "Text.\n\n    code\n    more code\n\nA | B\n--- | ---\n1 | 2\n3 | 4\n"}, {"docs/a.md": "Text.\n\nA | B\nwrapped\n"}),
         ("personal", {"docs/a.md": "see https://github.com" + home + "someone/x\n"}, {"docs/a.md": "see file://" + home + "someone/x\n"}),
