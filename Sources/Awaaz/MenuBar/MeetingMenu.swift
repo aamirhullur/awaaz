@@ -33,7 +33,7 @@ struct MeetingMenu: Equatable {
     }
 
     static func recordTitle(_ app: CallApp) -> String {
-        "Record \(app.name) Call"
+        "Record \(app.title)"
     }
 
     static let stopTitle = "Stop Recording"

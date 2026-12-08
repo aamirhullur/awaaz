@@ -41,12 +41,6 @@ public struct InputUse: InputUseWatching {
         }
     }
 
-    // ADR 0003 D207
-    /// The processes running an input now, read once from the HAL, as for a menu that is opening; it starts no watch.
-    public static func recordingNow() -> [AudioProcess] {
-        OtherAudioMuter.processes(runningInput: true)
-    }
-
     /// The apps among `processes` running an input now, by bundle id, without `ownPID`: a helper as the app it runs from, WebKit as Safari, a process outside any app as the open app with its bundle id, and any other left out.
     public static func apps(
         of processes: [AudioProcess], ownPID: pid_t, isRunning: (String) -> Bool

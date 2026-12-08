@@ -1,8 +1,9 @@
 import AppKit
 import AwaazAudio
+import AwaazCore
+import AwaazMeetings
 import AwaazTestSupport
 import CoreAudio
-import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -41,12 +42,26 @@ import Testing
             onMicrophone(bundleID, at: bundles.path(app, executable))
         }
 
-        func offered() -> [String] {
-            CallApp.offered(processes: processes, ownPID: 1, open: openApps) { app in
+        func micUsers() -> [CallWatch.MicUser] {
+            let apps = InputUse.apps(of: processes, ownPID: 1) { id in
+                self.openApps.contains { $0.bundleID == id }
+            }
+            return CallApp.users(of: apps, open: openApps) { app in
                 self.named.append(app.bundleID)
                 return self.names[app.pid]
             }
-            .map(MeetingMenu.recordTitle)
+            .map {
+                CallWatch.MicUser(
+                    bundleID: $0.app.bundleID, name: $0.name,
+                    isBrowser: Browsers.contains($0.app.bundleID))
+            }
+        }
+
+        func offered() -> [String] {
+            var watch = CallWatch(
+                ownBundleID: AppFlavor.prodBundleID, recorders: CallApp.neverCallIDs)
+            _ = watch.micUsers(micUsers(), rules: [:])
+            return watch.calls.map(CallApp.init).map(MeetingMenu.recordTitle)
         }
     }
 
@@ -121,7 +136,7 @@ import Testing
                 "com.tinyspeck.slackmacgap.helper", inside: "Slack",
                 at: "Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper")
             mac.onMicrophone("ai.krisp.krispMac", inside: "Krisp", at: "Contents/MacOS/krisp")
-            expected = ["Record Slack Call"]
+            expected = ["Record Slack Huddle"]
         case .recorderWhoseIdHasOtherCapitals:
             try mac.open("MacWhisper", id: "com.goodsnooze.macwhisper")
             mac.onMicrophone(
@@ -146,15 +161,18 @@ import Testing
         #expect(mac.named == ["com.google.Chrome"])
     }
 
-    // ADR 0010 D102
-    @Test @MainActor func theMicrophoneIsReadOffTheMainThread() async {
-        let onMain = Mutex<Bool?>(nil)
-        let offered = await CallApp.offeredNow(
-            reading: {
-                onMain.withLock { $0 = Thread.isMainThread }
-                return []
-            }, open: { [] }, name: { _ in nil })
-        #expect(offered.isEmpty)
-        #expect(onMain.withLock { $0 } == false)
+    // ADR 0017 D34
+    @Test func aCallAppWithManyHelpersOnTheMicrophoneIsAskedAboutOnce() throws {
+        let mac = try Mac()
+        defer { mac.bundles.remove() }
+        try mac.open("zoom.us", id: "us.zoom.xos")
+        for helper in ["caphost", "aomhost", "ZoomAudioDevice"] {
+            mac.onMicrophone(
+                "us.zoom.\(helper)", inside: "zoom.us",
+                at: "Contents/Frameworks/\(helper).app/Contents/MacOS/\(helper)")
+        }
+        var watch = CallWatch(ownBundleID: AppFlavor.prodBundleID, recorders: CallApp.neverCallIDs)
+        let call = CallWatch.Call(bundleID: "us.zoom.xos", appName: "zoom.us", service: .zoom)
+        #expect(watch.micUsers(mac.micUsers(), rules: [:]) == [.ask(call)])
     }
 }
