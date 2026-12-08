@@ -280,6 +280,43 @@ import Testing
         #expect(refusal == nil)
     }
 
+    // ADR 0013 D396
+    @Test func onTheRunnerTheIdleClockNeverKeepsThePointerStill() {
+        let reset = Presence.idle(onRunner: true) { 3 }
+        var presence = Self.listening(Self.at(1000, idle: reset))
+        #expect(presence.check(Self.at(1000, idle: reset)) == nil)
+        #expect(presence.refusal(Self.at(1001, idle: Presence.idle(onRunner: true) { 0 })) == nil)
+        Self.seePerson(&presence)
+        #expect(presence.refusal(Self.at(1002, idle: reset)) == .personBack(Self.moved))
+    }
+
+    // ADR 0013 D396
+    @Test(arguments: [
+        ["GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"],
+        ["GITHUB_ACTIONS": "true"],
+        ["RUNNER_ENVIRONMENT": "github-hosted"],
+        [:],
+    ])
+    func onlyAGitHubHostedRunnerSetsTheIdleClockAside(environment: [String: String]) {
+        #expect(!E2EEnvironment.hosted(environment))
+        let reset = Presence.idle(onRunner: E2EEnvironment.hosted(environment)) { 3 }
+        var presence = Self.listening(Self.at(1000, idle: reset))
+        #expect(presence.check(Self.at(1000, idle: reset)) == .away(seconds: 3))
+    }
+
+    @Test func aGitHubHostedRunnerIsTheRunner() {
+        #expect(
+            E2EEnvironment.hosted([
+                "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+            ]))
+    }
+
+    @Test func offTheRunnerTheIdleClockStillKeepsThePointerStill() {
+        let reset = Presence.idle(onRunner: false) { 3 }
+        var presence = Self.listening(Self.at(1000, idle: reset))
+        #expect(presence.check(Self.at(1000, idle: reset)) == .away(seconds: 3))
+    }
+
     @Test func thePersonAtTheMacKeepsThePointerStill() {
         var presence = Self.listening(Self.at(1000, idle: 299))
         let checked = presence.check(Self.at(1000, idle: 299))
