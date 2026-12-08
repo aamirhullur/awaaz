@@ -151,7 +151,7 @@ struct MeetingPanelContent: View {
 }
 
 // ADR 0011 D389
-/// Who is on the call, as Meet lists them: as many first names as fit on one line, then how many more.
+/// Who is on the call, in name order: as many first names as fit on one line, then how many more; when not even one name fits beside the count, the name is cut and the count kept.
 struct MeetingPanelPeople: View {
     let people: [String]
     let names: ShortNames
@@ -164,9 +164,16 @@ struct MeetingPanelPeople: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            Text(Self.line(shown, showing: 1))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            HStack(spacing: 0) {
+                Text("With \(shown.first ?? "")")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let others = Self.others(shown.count - 1) {
+                    Text(" and \(others)")
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
         }
         .font(Brand.Meeting.people)
         .foregroundStyle(Brand.Color.textSecondary)
@@ -182,10 +189,16 @@ struct MeetingPanelPeople: View {
     }
 
     static func line(_ names: [String], showing count: Int) -> String {
-        let more = names.count - count
-        guard more > 0 else { return "With \(names.formatted(.list(type: .and)))" }
-        let others = more == 1 ? "1 other" : "\(more) others"
+        guard let others = Self.others(names.count - count) else {
+            return "With \(names.formatted(.list(type: .and)))"
+        }
         return "With \((names.prefix(count) + [others]).formatted(.list(type: .and)))"
+    }
+
+    /// The people past the names shown, as the line counts them; nil when there are none.
+    static func others(_ more: Int) -> String? {
+        guard more > 0 else { return nil }
+        return more == 1 ? "1 other" : "\(more) others"
     }
 }
 

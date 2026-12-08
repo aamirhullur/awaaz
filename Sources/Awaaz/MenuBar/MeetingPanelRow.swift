@@ -35,7 +35,7 @@ struct MeetingPanelRow: View {
                         : row.speaker == nil ? Brand.Color.textTertiary : Brand.Color.textSecondary
                 )
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(speaker.shown.contains(" ") ? .middle : .tail)
                 .padding(.trailing, Brand.Meeting.speakerGap)
                 .frame(width: Brand.Meeting.speakerWidth, alignment: .leading)
             Text(text)

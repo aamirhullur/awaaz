@@ -76,6 +76,7 @@ final class MeetCalls {
         for key in meetings.keys { meetings[key]?.leave(at: time) }
         keys = [:]
         members = [:]
+        changed?()
     }
 
     private static func key(for signal: MeetSignal, call: Int) -> Key {
