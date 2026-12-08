@@ -81,7 +81,9 @@ import Testing
                     self.tap = (heard, stamp)
                     for _ in 0..<SystemAudioGrantTests.reads(self.startUp) {
                         heard.yield(
-                            .read(sounds: false, seconds: SystemAudioGrantTests.step, rendered: stamp()))
+                            .read(
+                                sounds: false, seconds: SystemAudioGrantTests.step,
+                                rendered: stamp()))
                     }
                     self.hearTone()
                     return {}
