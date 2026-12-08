@@ -35,7 +35,8 @@ import Testing
         let task = Self.ringSoon(on: clock)
         #expect(await eventually { clock.sleeping == 1 })
         #expect(
-            clock.pending.first?.hasSuffix("set by AwaazTests.TestClockPendingTests.ringSoon") == true,
+            clock.pending.first?.hasSuffix("set by AwaazTests.TestClockPendingTests.ringSoon")
+                == true,
             "\(clock.pending)")
         clock.stop()
         await task.value
@@ -48,7 +49,8 @@ import Testing
         let pending = clock.pending
         #expect(pending.count == 1)
         #expect(pending.first?.hasPrefix("due in 7.0 seconds, set by ") == true, "\(pending)")
-        #expect(pending.first?.contains("TestClockPendingTests.waitForTheBell") == true, "\(pending)")
+        #expect(
+            pending.first?.contains("TestClockPendingTests.waitForTheBell") == true, "\(pending)")
         clock.stop()
         await task.value
     }

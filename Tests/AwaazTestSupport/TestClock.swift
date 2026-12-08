@@ -75,9 +75,11 @@ public nonisolated final class TestClock: Clock, Sendable {
         return "unknown"
     }
 
-    typealias Demangle = @convention(c) (
-        UnsafePointer<CChar>?, Int, UnsafeMutablePointer<CChar>?, UnsafeMutablePointer<Int>?, UInt32
-    ) -> UnsafeMutablePointer<CChar>?
+    typealias Demangle =
+        @convention(c) (
+            UnsafePointer<CChar>?, Int, UnsafeMutablePointer<CChar>?, UnsafeMutablePointer<Int>?,
+            UInt32
+        ) -> UnsafeMutablePointer<CChar>?
 
     static func demangled(_ mangled: UnsafePointer<CChar>) -> String {
         guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "swift_demangle"),
