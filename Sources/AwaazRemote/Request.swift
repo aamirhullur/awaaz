@@ -1,4 +1,4 @@
-/// A request a client sends, one JSON line each.
+/// A request a client sends, one JSON line each; read each reply before sending the next request, since replies carry no request id and can come in either order.
 public enum Request: Sendable, Equatable {
     case status
     case transcribe(TranscribeRequest)
