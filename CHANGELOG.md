@@ -41,6 +41,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 ### Fixed
 
 - A fix notice such as "Added to your dictionary" that waits for a take to end now shows the moment the pill is free; before, Awaaz checked ten times a second while it waited and showed it up to a tenth of a second later.
+- Deleting several takes, or removing every learned word, no longer shows "Delete 0 takes?" or "The 0 rules" as its sheet closes, and the takes deleted are always the ones the sheet named.
 - Opening the menu from a recording call's panel no longer stops the call. While the menu stayed open, Awaaz looked frozen to its own freeze check, which restarted the app after 5 seconds and marked the meeting as stopped early. The history filter, the dictionary's menus and the Choose Folder and Choose App windows are started the same safe way.
 - The live meeting panel no longer stops short of the newest line after a small scroll up near the bottom: it goes back to the bottom and keeps following, instead of resting a few lines up with Latest showing.
 - A speech engine that gets stuck now says so. If it never gave back a dictation or a file it was hearing, every later dictation used to wait 20 seconds and fail with "Recognition failed. Try again", and an `awaaz transcribe` request waited with no answer; now, once the engine has been stuck for 50 seconds, a dictation fails at once saying the speech engine is stuck and to quit and reopen Awaaz, a request is answered the same way, and the menu says so until the engine comes back.
