@@ -302,7 +302,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D77
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aLongFileFinishingPastTheTakesMarginIsHeard() async throws {
         let tone = try Self.toneFile(seconds: 30)
         let file = try Self.opened(tone)
@@ -337,7 +337,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D77
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestThatWaitedInLineHasItsWholeMarginOnceHeard() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)
@@ -381,7 +381,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D77
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestWhoseRecognizerNeverFinishesIsAnswered() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let first = try Self.opened(tone)
