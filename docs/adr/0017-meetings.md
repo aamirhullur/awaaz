@@ -58,7 +58,7 @@ A line goes through `Shaper.shapedLine` with the person's dictionary and replace
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.nothingRunsBeforeOrAfterAMeeting)
 
-A meeting is started for one call app and runs both tracks, the mic-use watch, the hearing loop and the cutters only while it records. When none records, no track is open, nothing watches the call app and no sleep or task is pending, so the app stays idle between calls (ADR 0012 D62). The call watch's listener on the HAL (D36) is the one thing that waits between calls, and it wakes only on the HAL's own events. All of a meeting's live state is one value, set at start and cleared at stop, so no part can outlive it.
+A meeting is started for one call app and runs both tracks, the mic-use watch, the hearing loop and the cutters only while it records. When none records, no track is open, nothing watches the call app and no sleep or task is pending, so the app stays idle between calls (ADR 0012 D62). The call watch's listener on the HAL (D39) is the one thing that waits between calls, and it wakes only on the HAL's own events. All of a meeting's live state is one value, set at start and cleared at stop, so no part can outlive it.
 
 ### D10. The meeting ends once the call app has left the microphone and the call has been quiet for 15 s
 
@@ -232,7 +232,7 @@ Which apps carry calls is data, not conditionals: `CallApps.calls` maps each cal
 
 Where: `Sources/AwaazMeetings/CallWatch.swift` (CallWatch, CallWatch.Call.id, CallWatch.micUsers(_:rules:), CallWatch.graceEnded(_:), CallWatch.quit(_:), CallWatch.meeting(isRunning:), CallWatch.answered(_:)), `Tests/AwaazMeetingsTests/CallWatchTests.swift` (CallWatchTests)
 
-The watch is a value: it takes the apps using a microphone, as the app reads them from InputUse (ADR 0003 D200, which already folds a browser's helpers into the browser and leaves Awaaz's own process out), and the person's rules, and returns what to do: ask, start, take back an ask, wait out a call's end, resume it, or end it. Nothing in it reads hardware, a clock or the screen, so every rule is tested with plain values; the app sleeps the grace and tells the watch when it ran out (D36).
+The watch is a value: it takes the apps using a microphone, as the app reads them from InputUse (ADR 0003 D200, which already folds a browser's helpers into the browser and leaves Awaaz's own process out), and the person's rules, and returns what to do: ask, start, take back an ask, wait out a call's end, resume it, or end it. Nothing in it reads hardware, a clock or the screen, so every rule is tested with plain values; the app sleeps the grace and tells the watch when it ran out (D39).
 
 A known call is a call app on the table (D33) or a browser whose tab shows a call service; it is asked about by default. A browser with no call service in front is offered in the Record menu, as before, but never asked about: a browser on the microphone is as often a dictation site, a voice note or a video recorder as a call, and asking about each would teach the person to dismiss the card. An app off the table that holds a microphone, such as a softphone, is offered but not asked about, for the same reason. Awaaz and its other builds (Awaaz Dev, the E2E build), matched by bundle id, are never calls, so a take in one build while the other runs is not a call either; recorders (D24) never are.
 
