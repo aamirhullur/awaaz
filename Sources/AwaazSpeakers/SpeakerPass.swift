@@ -8,6 +8,7 @@ public final class SpeakerPass: VoiceSorting {
     private let config = OfflineDiarizerConfig.default
     private var feed: WindowFeed
     private var findings = Findings()
+    private var live = LiveVoices()
     private var models: OfflineDiarizerModels?
     private var warmed = false
     private var busy = false
@@ -26,6 +27,13 @@ public final class SpeakerPass: VoiceSorting {
     }
 
     var holdsModels: Bool { models != nil }
+
+    // ADR 0016 D22
+    /// The voices heard so far, before the call ends; nil once it has finished.
+    public func voicesSoFar() async -> LiveVoices? {
+        done ? nil : live
+    }
+
     var skippedWindows: Int { feed.skipped }
     var windows: Int { findings.windows }
 
@@ -65,6 +73,7 @@ public final class SpeakerPass: VoiceSorting {
         // ADR 0016 D9
         models = nil
         findings = Findings()
+        live = LiveVoices()
         done = true
         return sorting
     }
@@ -87,6 +96,8 @@ public final class SpeakerPass: VoiceSorting {
             try Task.checkCancellation()
             warmed = true
             findings.keep(analysis)
+            // ADR 0016 D22
+            live.take(analysis)
         }
         feed.advance(past: ready)
     }

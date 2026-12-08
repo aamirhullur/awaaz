@@ -6,4 +6,12 @@ public protocol VoiceSorting: AnyObject {
     func add(_ samples: [Float], at start: TimeInterval) async throws
     /// Sorts the call's voices from everything added, and lets go of what sorting them needed.
     func finish() async throws -> SpeakerSorting
+    // ADR 0016 D22
+    /// The voices heard so far, before the call ends; nil when the sorter tells none.
+    func voicesSoFar() async -> LiveVoices?
+}
+
+extension VoiceSorting {
+    /// No voices are told before the call ends.
+    public func voicesSoFar() async -> LiveVoices? { nil }
 }
