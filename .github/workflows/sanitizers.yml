@@ -96,8 +96,110 @@ jobs:
             address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
       - name: Restore file times
         run: script/restore-mtimes.py .build-asan/file-times.json
+      - name: Hang watcher (temporary)
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag"
+          sysctl -n hw.ncpu hw.activecpu > "$RUNNER_TEMP/diag/cpus.txt"
+          nohup bash -c '
+            log=.build-asan/verify-logs/AwaazTests.log
+            for _ in $(seq 1800); do
+              if [ -f "$log" ] && grep -q "Expectation failed: isStored" "$log"; then
+                pid=$(pgrep -f "AwaazTests.xctest/Contents/MacOS/AwaazTests" | head -1)
+                echo "sampling $pid at $(date)"
+                [ -n "$pid" ] && sample "$pid" 5 -file "$RUNNER_TEMP/diag/hang-sample.txt"
+                exit 0
+              fi
+              sleep 2
+            done' > "$RUNNER_TEMP/diag/watcher.txt" 2>&1 &
       - name: Address Sanitizer
         run: script/verify.py address
+      - name: Suite loop (temporary)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          diag="$RUNNER_TEMP/diag"
+          helper="$(dirname "$(dirname "$(xcrun --find swift)")")/libexec/swift/pm/swiftpm-testing-helper"
+          platform=$(xcrun --sdk macosx --show-sdk-platform-path)
+          bin=$(swift build --scratch-path .build-asan --sanitize=address --show-bin-path)
+          exe="$bin/AwaazTests.xctest/Contents/MacOS/AwaazTests"
+          rt=$(ls "$bin"/AwaazTests.xctest/Contents/Frameworks/libclang_rt.asan_osx_dynamic.dylib)
+          for n in $(seq 10); do
+            log="$diag/loop-$n.log"
+            env DYLD_FRAMEWORK_PATH="$platform/Developer/Library/Frameworks" \
+              DYLD_LIBRARY_PATH="$platform/Developer/usr/lib" DYLD_INSERT_LIBRARIES="$rt" \
+              "$helper" --test-bundle-path "$exe" "$exe" --testing-library swift-testing \
+              --filter TakeCoordinatorLearningTests > "$log" 2>&1 &
+            pid=$!
+            for s in $(seq 200); do
+              kill -0 "$pid" 2>/dev/null || break
+              [ "$s" -eq 130 ] && sample "$pid" 5 -file "$diag/loop-$n-sample.txt"
+              sleep 1
+            done
+            kill -9 "$pid" 2>/dev/null || true
+            wait "$pid"; status=$?
+            echo "iteration $n status $status issues $(grep -c 'recorded an issue' "$log")" | tee -a "$diag/loop.txt"
+          done
+      - name: Sample ASan report (temporary)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          diag="$RUNNER_TEMP/diag"
+          dir="$RUNNER_TEMP/uaf"
+          mkdir -p "$dir/Sources/Demo" "$dir/Tests/DemoTests"
+          printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' '' \
+            'let package = Package(' '    name: "Demo",' '    platforms: [.macOS(.v14)],' \
+            '    targets: [' '        .target(name: "Demo"),' \
+            '        .testTarget(name: "DemoTests", dependencies: ["Demo"]),' '    ]' ')' \
+            > "$dir/Package.swift"
+          printf '%s\n' 'public func readAfterFree() -> Int {' \
+            '    let buffer = UnsafeMutablePointer<Int>.allocate(capacity: 4)' \
+            '    buffer.initialize(repeating: 7, count: 4)' '    buffer.deallocate()' \
+            '    return buffer[1]' '}' > "$dir/Sources/Demo/Buffer.swift"
+          printf '%s\n' 'import Demo' 'import Testing' '' \
+            '@Suite(.serialized) struct BufferTests {' '    @Test func aWrittenBufferReadsBack() {' \
+            '        #expect(1 + 1 == 2)' '    }' '' '    @Test func aFreedBufferIsReadBack() {' \
+            '        #expect(readAfterFree() == 7)' '    }' '}' '' \
+            '@MainActor @Suite struct MainBufferTests {' \
+            '    @Test func aFreedBufferIsReadOnTheMainActor() {' \
+            '        #expect(readAfterFree() == 7)' '    }' '}' > "$dir/Tests/DemoTests/BufferTests.swift"
+          (cd "$dir" && swift build --build-tests --sanitize=address)
+          bin=$(cd "$dir" && swift build --sanitize=address --show-bin-path)
+          helper="$(dirname "$(dirname "$(xcrun --find swift)")")/libexec/swift/pm/swiftpm-testing-helper"
+          platform=$(xcrun --sdk macosx --show-sdk-platform-path)
+          exe="$bin/DemoTests.xctest/Contents/MacOS/DemoTests"
+          rt=$(ls "$bin"/DemoTests.xctest/Contents/Frameworks/libclang_rt.asan_osx_dynamic.dylib)
+          for filter in BufferTests MainBufferTests; do
+            (cd "$dir" && env DYLD_FRAMEWORK_PATH="$platform/Developer/Library/Frameworks" \
+              DYLD_LIBRARY_PATH="$platform/Developer/usr/lib" DYLD_INSERT_LIBRARIES="$rt" \
+              exec "$helper" --test-bundle-path "$exe" "$exe" --testing-library swift-testing \
+              --filter "$filter" > "$diag/sample-$filter.log" 2>&1) &
+            pid=$!
+            wait "$pid"; status=$?
+            echo "$filter pid $pid status $status ended $(date +%s)" | tee -a "$diag/sample.txt"
+          done
+          for s in $(seq 60); do
+            found=$(ls ~/Library/Logs/DiagnosticReports/swiftpm-testing-helper-*.ips 2>/dev/null | wc -l)
+            echo "after $s s: $found crash reports" >> "$diag/sample.txt"
+            [ "$found" -ge 2 ] && break
+            sleep 1
+          done
+          ls -la ~/Library/Logs/DiagnosticReports >> "$diag/sample.txt" 2>&1 || true
+          cp ~/Library/Logs/DiagnosticReports/swiftpm-testing-helper-*.ips "$diag/" 2>/dev/null || true
+      - name: Unified log (temporary)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          log show --last 70m --style syslog \
+            --predicate 'process == "swiftpm-testing-helper" AND (category == "app" OR category == "insert")' \
+            > "$RUNNER_TEMP/diag/unified.log" 2>&1 || true
+          gzip -9 "$RUNNER_TEMP/diag/unified.log"
+      - name: Diagnostics (temporary)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: address-diagnostics
+          path: ${{ runner.temp }}/diag
       # ADR 0014 D4
       - name: Save build
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
