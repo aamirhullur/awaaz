@@ -56,15 +56,70 @@ import Testing
     ]
 
     static var mainActorDeclaration: Regex<AnyRegexOutput> {
-        try! Regex(
-            #"@MainActor\s+((public|private|fileprivate|internal|package|final|static|nonisolated|override|convenience)\s+)*(class|struct|enum|actor|protocol|extension|func|init|var|let)\b"#
-        )
+        SourceScan.regex(mainActorDeclarationPattern)
     }
 
-    static var accessibilityHelper: Regex<AnyRegexOutput> {
-        try! Regex(
-            #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)\.(?!owner\()[a-z]\w*\("#
-        )
+    // ADR 0012 D72
+    static let accessibilityHelper =
+        #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)(\(\))?\.(?!owner\()[a-z]\w*\("#
+        + #"|\.(snapshot\(\)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
+        + #"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"#
+        + #"|focusChanges\(in:|tabChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"#
+        + #"|focusedText\(\)|windowText\(pid:)"#
+
+    // ADR 0012 D72
+    static let reviewedHelperCalls: [String: (count: Int, why: String)] = [
+        "Awaaz/FixAWord/FixLearning.swift": (
+            1,
+            "the put back's focus read, a closure called only inside its AccessibilityRequests.ask"
+        ),
+        "Awaaz/Meetings/CallWatcher.swift": (
+            1, "the meeting tab watch adds its observer from the main actor, left for later (#4)"
+        ),
+        "Awaaz/Take/TakeCoordinator.swift": (
+            5,
+            "the take's context at hotkey down, read before the take arms (#4); the landing's two "
+                + "lookups, closures land runs through Blocking.run; and a read whose app cannot be "
+                + "named, which stays on the main actor (readTarget, ADR 0005 D254)"
+        ),
+        "AwaazInsert/Undoer.swift": (
+            3,
+            "the select, watch and deletion, asked through Undoer.ask, which is "
+                + "AccessibilityRequests.ask on the field's owner"
+        ),
+    ]
+
+    static let offTheMainActor =
+        #"AccessibilityRequests\s*\.\s*ask\b|Blocking\s*\.\s*run\b|Task\s*\.\s*detached\b"#
+
+    static let onTheMainActor = #"MainActor\s*\.\s*(run|assumeIsolated)\b"#
+
+    static let mainActorDeclarationPattern =
+        #"@MainActor\s+((public|private|fileprivate|internal|package|final|static|nonisolated|override|convenience)\s+)*(class|struct|enum|actor|protocol|extension|func|init|var|let)\b"#
+
+    static let nonisolatedDeclaration =
+        #"\bnonisolated\s+((public|private|fileprivate|internal|package|final|static|override|convenience)\s+)*(class|struct|enum|actor|protocol|extension|func|init|var|let)\b|@concurrent\b"#
+
+    // ADR 0012 D72
+    static func runsOnTheMainActor(_ headers: [String], in file: String) -> Bool {
+        for header in headers {
+            let last = lastLine(header)
+            if last.contains(SourceScan.regex(offTheMainActor)) { return false }
+            if last.contains(SourceScan.regex(onTheMainActor))
+                || header.contains(SourceScan.regex(mainActorDeclarationPattern))
+            {
+                return true
+            }
+            if header.contains(SourceScan.regex(nonisolatedDeclaration)) { return false }
+        }
+        return file.hasPrefix("Awaaz/")
+    }
+
+    static func helperCallsOnTheMainActor(in text: String, file: String) -> Int {
+        let code = SourceScan.code(text)
+        return SourceScan.offsets(of: SourceScan.regex(accessibilityHelper), in: code).filter {
+            runsOnTheMainActor(SourceScan.headers(around: $0, in: code), in: file)
+        }.count
     }
 
     static var accessibilityRequest: Regex<AnyRegexOutput> {
@@ -277,12 +332,55 @@ import Testing
         }
     }
 
+    @Test func aHelperCallInMainActorCodeIsFound() {
+        let app = """
+            func paste() async {
+                let now = focus.snapshot()
+                let around = await AccessibilityRequests.ask(pid) { focus.surroundings() }
+                let field = await Blocking.run { fieldEditor.focusedField() }
+                let tabs = AccessibilityLandingFinder().tabChanges(in: pid)
+                let element = AccessibilityFocusReader.focusedUIElement()
+                let owner = AccessibilityLandingFinder.owner(of: element)
+                guard await AccessibilityRequests.ask(pid, { landing.focus(field) }) else { return }
+                history.select(id, scroll: true)
+                let value = await MainActor.run { fieldEditor.focusedField() }
+            }
+            nonisolated struct Reader {
+                func read() -> FocusSnapshot? { focus.snapshot() }
+            }
+            // let x = focus.snapshot()
+            """
+        #expect(Self.helperCallsOnTheMainActor(in: app, file: "Awaaz/Sample.swift") == 4)
+        let library = """
+            struct Undo {
+                @MainActor func undo() async {
+                    _ = field.select(range, in: target)
+                }
+                func check() -> Bool { field.focusedField() != nil }
+                func later() {
+                    Task.detached { _ = field.focusedField() }
+                }
+            }
+            """
+        #expect(Self.helperCallsOnTheMainActor(in: library, file: "AwaazInsert/Sample.swift") == 1)
+    }
+
     @Test func noMainActorCodeReachesTheAccessibilityHelpers() throws {
-        for file in try SourceScan.count(Self.accessibilityHelper).keys {
-            let text = try SourceScan.text(of: file)
+        var found: [String: Int] = [:]
+        for file in SourceScan.files() {
+            let count = Self.helperCallsOnTheMainActor(
+                in: try SourceScan.text(of: file), file: file)
+            if count > 0 { found[file] = count }
+        }
+        for (file, count) in found {
             #expect(
-                !file.hasPrefix("Awaaz/") && !text.contains(Self.mainActorDeclaration),
-                "\(file) reaches a synchronous Accessibility helper from main actor code; ask it through AccessibilityRequests"
+                Self.reviewedHelperCalls[file]?.count == count,
+                "\(file) calls a synchronous Accessibility helper or reader \(count) times from main actor code; ask it through AccessibilityRequests, or review it in BlockingCallsTests.reviewedHelperCalls"
+            )
+        }
+        for file in Self.reviewedHelperCalls.keys where found[file] == nil {
+            Issue.record(
+                "\(file) no longer calls an Accessibility helper from main actor code; remove it from BlockingCallsTests"
             )
         }
     }
