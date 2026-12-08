@@ -18,6 +18,35 @@ final class DropCard {
         let rest: NSRect
         let underItem: Bool
         var display: CGDirectDisplayID?
+
+        // ADR 0011 D380
+        static func hanging(
+            _ size: NSSize, under item: NSRect?, in visible: NSRect,
+            display: CGDirectDisplayID? = nil
+        ) -> Place {
+            let margin = Brand.Meeting.screenMargin
+            let center = item?.midX ?? visible.maxX - margin - size.width / 2
+            let x = min(
+                max(center - size.width / 2, visible.minX + margin),
+                visible.maxX - size.width - margin)
+            let top = min(item?.minY ?? visible.maxY, visible.maxY)
+            return Place(
+                rest: NSRect(
+                    x: x.rounded(), y: (top - Brand.Meeting.hangGap - size.height).rounded(),
+                    width: size.width, height: size.height),
+                underItem: item != nil, display: display)
+        }
+    }
+
+    // ADR 0011 D386
+    struct ItemSpot: Equatable {
+        let button: NSRect
+        let window: NSRect
+
+        func settled(keepingRightEdge edge: CGFloat?) -> NSRect {
+            guard let edge else { return button }
+            return button.offsetBy(dx: edge - window.maxX, dy: 0)
+        }
     }
 
     var place: (NSSize) -> Place? = { _ in nil }

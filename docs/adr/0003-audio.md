@@ -1236,11 +1236,11 @@ Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.settled), `Tests/Aw
 
 The meeting holds a You line on speakers until every call line that could be its source is known (ADR 0017 D4). A call line comes from a call phrase, so the call cutter reports the earliest time a phrase not yet opened can start: the start of a stretch of voice not yet opened, else the pad before the newest bucket, never before a break (`PhraseRule.settled`). The take reports how far its opened phrases are final (`TrackTake.unsettled`, ADR 0002 D185), and a held line settles once the earlier of the two is past its end plus the slack.
 
-### D207. Microphone use can be read once, without a watch
+### D207. The menu reads microphone use from the call watch, not once per opening
 
-Where: `Sources/AwaazAudio/InputUse.swift` (InputUse.recordingNow()), `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter.processes(runningInput:)), `Tests/AwaazAudioTests/InputUseTests.swift` (InputUseTests.theMenuReadListsOnlyTheProcessesRunningAnInput)
+Where: `Sources/Awaaz/Meetings/CallWatcher.swift` (CallWatcher), `Sources/AwaazAudio/InputUse.swift` (InputUse)
 
-The menu needs to know which apps use a microphone only when it opens (ADR 0010 D102), so it reads the process list once and applies the same rule as D200 to it, with the apps open at that moment (ADR 0017 D24), and nothing is left listening afterwards. The read asks each process whether it runs an input first and looks up the bundle id, executable and app only of those that do, because each property is a round trip to coreaudiod, the app lookup reads the bundle's Info.plist from disk, and most processes on the list only play or sit idle. On 2026-12-04, with 34 processes listed and none running an input, on a Mac busy with other builds, reading every process took 9 to 13 ms per opening and asking each whether it runs an input took 3.4 to 5 ms. The mute, the call tap and a meeting's watch of its call app, which listens on every process, still read every process (D173, D175, D201).
+The Record menu used to read the processes running an input once as it opened, asking each process whether it ran an input before reading its bundle id, executable and app (9 to 13 ms for reading every process against 3.4 to 5 ms for asking first, 34 processes, 2026-12-04). Now that the call watch follows InputUse's events all the time to notice calls (ADR 0017 D39), the menu offers the calls the watch already holds, so opening the menu reads nothing and that one-off read and its filter are gone. The watch's own reads are D201 and D202: one per change in the process list or in a process's input, off the main thread.
 
 ### D208. A process outside any app counts as the open app with its bundle id
 

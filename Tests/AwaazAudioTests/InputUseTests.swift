@@ -120,12 +120,6 @@ import Testing
         #expect(await changes.next() == ["com.acme.softphone"])
     }
 
-    // ADR 0003 D207
-    @Test func theMenuReadListsOnlyTheProcessesRunningAnInput() {
-        let idle = InputUse.recordingNow().filter { !$0.isRecording }
-        #expect(idle.count == 0)
-    }
-
     @Test func theFakeReportsNowThenEachChangeAndForgetsAWatcherThatLeaves() async throws {
         let fake = FakeInputUse(["us.zoom.xos"])
         let reported = Mutex<[Set<String>]>([])
