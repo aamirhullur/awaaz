@@ -298,7 +298,7 @@ Pastes the take's text once every take started before it has inserted, so takes 
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.insert)
 
-A take said while another was carried joins it: both go where this one lands, the carried words first.
+A take said while another was carried joins it: both go where this one lands, the carried words first. It joins only once its field has been read and it still runs, so a take Escape ends during that read leaves the carry running, as Escape at any earlier point does (ADR 0005 D254).
 
 ### D51. Paste by hand ends the carry card
 

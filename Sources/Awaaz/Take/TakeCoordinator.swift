@@ -1632,14 +1632,6 @@ final class TakeCoordinator {
         await turn.previous?.value
         guard sessions[id] != nil else { return }
         defer { turn.done.finish() }
-        // ADR 0001 D50
-        var text = text
-        var joined: [UUID] = []
-        if carrier.isCarrying, let carried {
-            text = carried.text + " " + text
-            joined = carried.takes
-            endCarry()
-        }
         guard pastes else {
             logger.notice("take \(id, privacy: .public) not inserted: pasting is off")
             sessions[id]?.delivery = .held
@@ -1677,6 +1669,14 @@ final class TakeCoordinator {
             logger.notice(
                 "take \(id, privacy: .public) not inserted: it ended while the field was read")
             return
+        }
+        // ADR 0001 D50
+        var text = text
+        var joined: [UUID] = []
+        if carrier.isCarrying, let carried {
+            text = carried.text + " " + text
+            joined = carried.takes
+            endCarry()
         }
         switch decision {
         case .paste:
