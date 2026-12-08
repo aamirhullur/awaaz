@@ -97,20 +97,65 @@ extension HotkeyTakeTests {
 
     // ADR 0001 D75
     @Test(.timeLimit(.minutes(3)))
-    func aRequestCancelledInLineNeverTouchesItsFileOnceAnswered() async throws {
+    func aRequestCancelledInLineNeverTouchesItsFile() async throws {
         let tone = try Self.toneFile(seconds: 1)
-        let text = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-remote-take-\(UUID().uuidString).txt")
-        try Data("not audio".utf8).write(to: text)
         let first = try Self.opened(tone)
         let second = try Self.opened(tone)
-        let other = try Self.opened(text)
         defer {
             close(first)
             close(second)
-            close(other)
             try? FileManager.default.removeItem(at: tone)
-            try? FileManager.default.removeItem(at: text)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "from the file"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            rig.key.release(at: 1)
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    recognizer.cancelsWaiting == 1 && rig.coordinator.recognizerHolder == .nobody
+                }, "the take ended and the recognizer has not put it away")
+            let waiting = Task {
+                await rig.coordinator.hear(audio: second, locale: Self.english, shaped: false) {
+                    _ in
+                }
+            }
+            try #require(await eventually { rig.coordinator.recognizerHolder == .remote })
+            waiting.cancel()
+            #expect(await waiting.value == .failure(.cancelled))
+            var start = [UInt8](repeating: 0, count: 4)
+            try #require(read(second, &start, 4) == 4)
+            recognizer.endCancels()
+            let next = Answered()
+            #expect(
+                await eventually {
+                    next.value = await rig.coordinator.hear(
+                        audio: first, locale: Self.english, shaped: false
+                    ) { _ in }
+                    return next.value != .failure(.busy)
+                }, "a request after the line moved on is heard")
+            #expect(
+                next.value == .success(FileFeed.Heard(text: "from the file", duration: .seconds(1)))
+            )
+            #expect(
+                lseek(second, 0, SEEK_CUR) == 4,
+                "the request cancelled in line moved its client's file after it was answered")
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D75
+    @Test(.timeLimit(.minutes(3)))
+    func aRequestWhileACancelledOneIsPutAwayIsBusy() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let first = try Self.opened(tone)
+        let second = try Self.opened(tone)
+        defer {
+            close(first)
+            close(second)
+            try? FileManager.default.removeItem(at: tone)
         }
         let recognizer = FakeRecognizer(
             takes: ["from the file", "from the next file"], finishHangs: true, slowFinishes: 1,
@@ -127,28 +172,29 @@ extension HotkeyTakeTests {
                 })
             held.cancel()
             #expect(await held.value == .failure(.cancelled))
-            try #require(await eventually { rig.recognizer.cancelsWaiting == 1 })
-            let waiting = Task {
-                await rig.coordinator.hear(audio: second, locale: Self.english, shaped: false) {
-                    _ in
-                }
+            try #require(await eventually { recognizer.cancelsWaiting == 1 })
+            let during = Answered()
+            Task {
+                during.value = await rig.coordinator.hear(
+                    audio: second, locale: Self.english, shaped: false
+                ) { _ in }
             }
-            try #require(await eventually { rig.coordinator.recognizerHolder == .remote })
-            waiting.cancel()
-            #expect(await waiting.value == .failure(.cancelled))
-            try #require(
-                dup2(other, second) == second, "the client's descriptor now names another file")
-            var start = [UInt8](repeating: 0, count: 4)
-            try #require(read(second, &start, 4) == 4)
-            rig.recognizer.endCancels()
-            let next = await rig.coordinator.hear(audio: first, locale: Self.english, shaped: false)
-            { _ in }
+            let answered = await eventually { during.value != nil }
+            recognizer.endCancels()
+            #expect(answered, "a request behind a cancelled one still being put away hears at once")
+            #expect(during.value == .failure(.busy))
+            let next = Answered()
             #expect(
-                next == .success(FileFeed.Heard(text: "from the next file", duration: .seconds(1))))
+                await eventually {
+                    next.value = await rig.coordinator.hear(
+                        audio: second, locale: Self.english, shaped: false
+                    ) { _ in }
+                    return next.value != .failure(.busy)
+                }, "a request after the put-away ended is heard")
             #expect(
-                lseek(second, 0, SEEK_CUR) == 4,
-                "the cancelled request read through a descriptor its client had closed")
-            #expect(rig.recognizer.violations.isEmpty)
+                next.value
+                    == .success(FileFeed.Heard(text: "from the next file", duration: .seconds(1))))
+            #expect(recognizer.violations.isEmpty)
         }
     }
 
