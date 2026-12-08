@@ -25,7 +25,6 @@ final class FakeHearing: RemoteHearing {
         let updates: @Sendable (TranscriptUpdate) -> Void
     }
 
-    /// Holds every Meet signal at the door until opened.
     final class Gate: Sendable {
         private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>(
             (false, []))

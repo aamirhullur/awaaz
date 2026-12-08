@@ -7,7 +7,6 @@ import os
 // ADR 0017 D37
 @Observable
 final class MeetCalls {
-    /// What ties connections to one meeting: its code, or the connection until its roster names one.
     enum Key: Hashable {
         case code(String)
         case call(Int)
@@ -22,7 +21,6 @@ final class MeetCalls {
     @ObservationIgnored private var order: [Key: Int] = [:]
     @ObservationIgnored private var begun = 0
 
-    /// The newest call the person is still on, if any.
     var live: MeetSignals? {
         meetings.filter { $0.value.leftAt == nil }.max {
             order[$0.key, default: 0] < order[$1.key, default: 0]
@@ -53,7 +51,6 @@ final class MeetCalls {
         }
     }
 
-    /// Ends every call at once, as when Names from Meet is turned off.
     func end() {
         let time = now()
         for key in meetings.keys { meetings[key]?.leave(at: time) }

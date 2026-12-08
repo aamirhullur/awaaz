@@ -13,7 +13,7 @@ import Testing
 
     let folder = URL(filePath: NSTemporaryDirectory()).appending(
         path: "md-\(UUID().uuidString.prefix(8))")
-    let suite = "awaaz-meet-door-\(UUID().uuidString)"
+    let suite = NSTemporaryDirectory() + "awaaz-meet-door-\(UUID().uuidString)"
 
     var socket: String { folder.appending(path: SocketPlace.fileName).path(percentEncoded: false) }
 
