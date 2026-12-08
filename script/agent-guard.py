@@ -25,8 +25,71 @@ SCRIPTS = {
 }
 QUIT = f"this quits the person's Awaaz or Awaaz Dev; {ASK}"
 PREFIXES = {"sudo", "exec", "time", "command", "env", "nice", "nohup", "timeout", "caffeinate",
-            "bash", "sh", "zsh", "lockf"}
+            "lockf", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{",
+            "}"}
 TAKES_ARGUMENT = {"lockf"}
+SHELLS = {"bash", "sh", "zsh"}
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+
+
+def without_heredocs(command):
+    kept, ends = [], []
+    for line in command.split("\n"):
+        if ends:
+            if line.strip() == ends[0]:
+                ends.pop(0)
+            continue
+        kept.append(line)
+        ends += [match.group(2) for match in HEREDOC.finditer(line)]
+    return "\n".join(kept)
+
+
+def substitution(command, index):
+    depth, cursor = 0, index
+    while cursor < len(command):
+        depth += {"(": 1, ")": -1}.get(command[cursor], 0)
+        if depth == 0:
+            return command[index + 1:cursor], cursor
+        cursor += 1
+    return command[index + 1:], cursor
+
+
+def segments(command):
+    found, current, quote, index = [], [], None, 0
+    while index < len(command):
+        char = command[index]
+        if quote == "'":
+            quote = None if char == "'" else quote
+        elif char == "\\":
+            current.append(command[index:index + 2])
+            index += 2
+            continue
+        elif quote == '"' and command.startswith("$(", index):
+            inner, index = substitution(command, index + 1)
+            found.append(inner)
+            current.append("x")
+            index += 1
+            continue
+        elif quote == '"' and char == "`":
+            close = command.find("`", index + 1)
+            close = len(command) if close == -1 else close
+            found.append(command[index + 1:close])
+            current.append("x")
+            index = close + 1
+            continue
+        elif quote == '"':
+            quote = None if char == '"' else quote
+        elif char in "'\"":
+            quote = char
+        elif char in ";&|()\n`":
+            found.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    found.append("".join(current))
+    return found
 
 
 def program(segment):
@@ -36,11 +99,19 @@ def program(segment):
         words = segment.split()
     index, skip = 0, 0
     while index < len(words):
-        word = words[index]
-        if word.startswith("-") or re.fullmatch(r"\w+=.*|[\d.]+[smhd]?", word):
+        word = os.path.basename(words[index])
+        if word in SHELLS or word == "eval":
+            rest = words[index + 1:]
+            flags = [flag for flag in rest if flag.startswith("-")]
+            if word == "eval":
+                return ["eval", " ".join(rest)]
+            if any("c" in flag for flag in flags if not flag.startswith("--")):
+                return ["eval", next((part for part in rest if not part.startswith("-")), "")]
             index += 1
-        elif os.path.basename(word) in PREFIXES:
-            skip += os.path.basename(word) in TAKES_ARGUMENT
+        elif words[index].startswith("-") or re.fullmatch(r"\w+=.*|[\d.]+[smhd]?", words[index]):
+            index += 1
+        elif word in PREFIXES:
+            skip += word in TAKES_ARGUMENT
             index += 1
         elif skip:
             skip -= 1
@@ -51,12 +122,16 @@ def program(segment):
 
 
 # ADR 0014 D118
-def reason(command):
-    for segment in re.split(r"&&|\|\||\$\(|[;|&\n()`]", command):
+def reason(command, depth=0):
+    for segment in segments(without_heredocs(command)):
         words = program(segment)
         if not words:
             continue
         name = os.path.basename(words[0])
+        if name == "eval" and depth < 5:
+            found = reason(words[1], depth + 1)
+            if found:
+                return found
         if name in SCRIPTS:
             return SCRIPTS[name]
         if name in ("pkill", "killall") and any("awaaz" in word.lower() for word in words[1:]):
@@ -77,13 +152,19 @@ DENIED = [
     "bash script/release.sh", "cd /repo && script/run.sh", "script/build.sh; script/run.sh",
     "/opt/awaaz/script/release.sh", "timeout 60 lockf -k /tmp/x.lock script/run.sh",
     "nice -n 10 script/release.sh", "echo $(script/run.sh)", "pkill -x Awaaz",
-    "killall 'Awaaz Dev'", "script/dev-sync.sh", 'pkill -f "Awaaz Dev"', "sudo killall Awaaz",
+    "killall 'Awaaz Dev'", "script/dev-sync.sh",
+    "if true; then script/run.sh; fi", "for x in 1; do pkill -x Awaaz; done",
+    "bash -c 'pkill -x Awaaz'", "sh -lc \"script/release.sh\"", "eval 'script/run.sh'",
+    'echo "$(script/run.sh)"', "{ script/run.sh; }", 'pkill -f "Awaaz Dev"', "sudo killall Awaaz",
 ]
 ALLOWED = [
     "sed -n 1,10p script/run.sh", "git grep run.sh", "cat script/release.sh",
     "echo 'script/release.sh'", "git commit -m 'fix(release): ask before release.sh'",
     "pkill -x Finder", "pgrep -x Awaaz", "script/build.sh", "script/e2e.sh --i-am-away",
     "grep -n pkill script/release.sh", "cat script/dev-sync.sh", "",
+    "git commit -F - <<'EOF'\nfix(release): ask first\n\nscript/run.sh now asks first\nEOF",
+    "git commit -m 'one\nscript/run.sh; pkill -x Awaaz\ntwo'", "echo 'a; script/run.sh'",
+    "cat <<EOF > notes.txt\npkill -x Awaaz\nEOF",
 ]
 
 
