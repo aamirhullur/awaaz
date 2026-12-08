@@ -539,8 +539,32 @@ test("outside a call it watches only what shows a screen or a tile arriving, not
   meet.advance(250);
   assert.equal(meet.messages.at(-1).type, "left");
   assert.deepEqual(meet.watching, SCREENS);
-  const reads = meet.reads.length;
+  const checks = meet.phaseChecks.length;
   meet.document.querySelector("[data-audio-level]")?.setAttribute("data-audio-level", "4");
+  meet.mutate("data-audio-level");
+  meet.mutate("class");
+  meet.mutate("style");
   meet.advance(5000);
-  assert.equal(meet.reads.length, reads);
+  assert.equal(meet.phaseChecks.length, checks);
+  meet.mutate();
+  assert.equal(meet.phaseChecks.length, checks + 1);
+});
+
+test("after Ask to join, a moment with the preview tile drawn and no screen sends nothing when the waiting screen follows within a read", () => {
+  const meet = meetPage("lobby-preview.html");
+  const doc = meet.document;
+  doc.querySelector("h1").remove();
+  doc.querySelector("button:not([aria-label])").remove();
+  meet.mutate();
+  meet.advance(200);
+  const heading = doc.createElement("h1");
+  heading.textContent = "Asking to be let in...";
+  doc.body.appendChild(heading);
+  meet.mutate();
+  meet.advance(5000);
+  assert.deepEqual([meet.ports.length, meet.messages.length, meet.reads.length], [0, 0, 0]);
+  meet.show("call.html");
+  meet.advance(250);
+  assert.equal(meet.ports.length, 1);
+  assert.deepEqual(meet.messages[0].names, ALL);
 });

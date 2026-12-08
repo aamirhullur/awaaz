@@ -97,6 +97,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
   const routeListeners = [];
   const reads = [];
   const doorChecks = [];
+  const phaseChecks = [];
   let nextTimer = 1;
   let now = 1_000_000;
   let perf = 0;
@@ -164,6 +165,11 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
       return admitted(...args);
     };
   }
+  const pagePhase = context.pagePhase;
+  context.pagePhase = (...args) => {
+    phaseChecks.push(now);
+    return pagePhase(...args);
+  };
   if (recorder) {
     vm.runInContext(readFileSync(new URL("../recorder/markup.js", import.meta.url), "utf8"), context, { filename: "recorder/markup.js" });
     vm.runInContext(readFileSync(new URL("../recorder/page.js", import.meta.url), "utf8"), context, { filename: "recorder/page.js" });
@@ -174,6 +180,7 @@ export function meetPage(documentName, { path = "/abc-defg-hij", edit = () => {}
     ports,
     reads,
     doorChecks,
+    phaseChecks,
     console: quiet.calls,
     get observer() {
       return observers.at(-1);
