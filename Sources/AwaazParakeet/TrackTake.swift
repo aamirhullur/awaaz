@@ -395,8 +395,10 @@ public struct TrackTake: Sendable {
         guard let seam, seam.at == from, first < seam.end else { return byPlace }
         let pairs = Self.align(seam, placed)
         let paired =
-            pairs.last { $0.seam < seam.kept }.map { $0.placed + 1 }
-            ?? min(pairs.first?.placed ?? byPlace, byPlace)
+            pairs.last { $0.seam < seam.kept }.map { pair in
+                placed[(pair.placed + 1)...].firstIndex { $0.start != placed[pair.placed].start }
+                    ?? placed.count
+            } ?? min(pairs.first?.placed ?? byPlace, byPlace)
         let low = placed.firstIndex { $0.start > from - Self.jitter } ?? placed.count
         let high = placed.firstIndex { $0.start >= from + Self.jitter } ?? placed.count
         return min(max(paired, low), high)

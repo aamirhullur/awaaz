@@ -504,6 +504,32 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         #expect(second?.words.map(\.text) == ["now"])
     }
 
+    // ADR 0002 D188
+    @Test func aKeptWordTheNextWindowHearsAsTwoPiecesAtOneStartIsNotKeptAgain() throws {
+        var take = TrackTake()
+        take.add(silence(12), at: 0)
+        take.open(at: 0)
+        let rolling = try #require(take.next)
+        let first = take.heard(
+            heard(
+                [("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 9.82), ("now", 10.1, 10.4)],
+                in: rolling),
+            in: rolling)
+        #expect(first?.words.map(\.text) == ["Get", "ready", "go"])
+        take.add(silence(1), at: 12)
+        take.end(at: 12.9)
+        let last = try #require(take.next)
+        let second = take.heard(
+            heard(
+                [
+                    ("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("g", 9.88, 9.9), ("o", 9.88, 9.95),
+                    ("now", 10.1, 10.4),
+                ], in: last),
+            in: last)
+        #expect(
+            second?.words.map(\.text) == ["now"], "the second piece of the kept word is not kept")
+    }
+
     // ADR 0003 D196
     @Test func audioThatResumesExactlyTheLongestFillLaterIsHeardAsSilence() {
         var take = TrackTake()
