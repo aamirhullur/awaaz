@@ -30,7 +30,7 @@ final class AwaazStatusItem: NSObject {
 
     private let appState: AppState
     private let item: NSStatusItem
-    private let menu: NSMenu
+    let menu: NSMenu
     private let label = LabelHost(rootView: MeetingStatusLabel(state: .recording(minute: 0)))
     private var shown: Look?
     private var panel: MeetingWindow?
@@ -43,6 +43,7 @@ final class AwaazStatusItem: NSObject {
     private var menuDuringCall = false
     private var marks = false
     private var settlingEdge: CGFloat?
+    var pressMenu: (NSButton) -> Void = { $0.performClick(nil) }
 
     init(appState: AppState) {
         self.appState = appState
@@ -145,7 +146,7 @@ final class AwaazStatusItem: NSObject {
         guard let button = item.button else { return }
         menuDuringCall = true
         item.menu = menu
-        button.performClick(nil)
+        pressMenu(button)
         menuDuringCall = false
         if case .recording = appState.meetings.phase {
             item.menu = nil
@@ -158,19 +159,12 @@ final class AwaazStatusItem: NSObject {
             !appState.coordinator.hasTakeInFlight
         else { return }
         let window = MeetingWindow(reach: .keys)
-        let actions = MeetingPanelContent.Actions(
-            mark: { [weak self] in self?.mark() },
-            pause: { [weak self] in self?.togglePause() },
-            end: { [weak self] in self?.end() },
-            menu: { [weak self] in
-                Task { @MainActor in self?.showMenu() }
-            })
         let content = LivePanel(
             meetings: appState.meetings, recording: recording,
             appIcon: NSRunningApplication.runningApplications(
                 withBundleIdentifier: recording.appBundleID
             ).first?.icon,
-            markKeys: Self.markKeys, actions: actions)
+            markKeys: Self.markKeys, actions: panelActions)
         let host = NSHostingView(rootView: content.meetingSurface(radius: Brand.Meeting.radius))
         // ADR 0011 D380
         host.sizingOptions = [.intrinsicContentSize]
@@ -186,6 +180,16 @@ final class AwaazStatusItem: NSObject {
         place(window, size: host.fittingSize)
         window.drop()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    var panelActions: MeetingPanelContent.Actions {
+        MeetingPanelContent.Actions(
+            mark: { [weak self] in self?.mark() },
+            pause: { [weak self] in self?.togglePause() },
+            end: { [weak self] in self?.end() },
+            menu: { [weak self] in
+                Task { @MainActor in self?.showMenu() }
+            })
     }
 
     private func closePanel(then done: @escaping @MainActor () -> Void = {}) {
