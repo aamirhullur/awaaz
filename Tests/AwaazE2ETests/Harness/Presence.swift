@@ -31,6 +31,11 @@ nonisolated struct Presence: Equatable {
     static let marker: Int64 = 0x4157_415A_5445_5354
     static let postLands: TimeInterval = 0.25
 
+    // ADR 0013 D396
+    static func idle(onRunner: Bool, clock: () -> TimeInterval) -> TimeInterval {
+        onRunner ? .infinity : clock()
+    }
+
     private(set) var listening = false
     private(set) var checked: TimeInterval?
     private(set) var blind = false
@@ -222,8 +227,10 @@ nonisolated enum Pointer {
     private static func senses(mayListen: Bool) -> Presence.Senses {
         Presence.Senses(
             now: ProcessInfo.processInfo.systemUptime,
-            idle: CGEventSource.secondsSinceLastEventType(
-                .combinedSessionState, eventType: CGEventType(rawValue: ~0)!),
+            idle: Presence.idle(onRunner: E2EEnvironment.isGitHubActions) {
+                CGEventSource.secondsSinceLastEventType(
+                    .combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            },
             mayListen: mayListen, secureInput: IsSecureEventInputEnabled(),
             tapOn: tap.withLock { $0.map { CGEvent.tapIsEnabled(tap: $0) } ?? false })
     }
