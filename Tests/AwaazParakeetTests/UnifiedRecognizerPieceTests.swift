@@ -1,3 +1,5 @@
+import AVFAudio
+import AwaazAudio
 import AwaazSpeech
 import AwaazTestSupport
 import Foundation
@@ -75,6 +77,40 @@ private final class WholeLoads: Sendable {
         let recognizer = recognizer(in: folder, loadWhole: { @concurrent _ in whole })
         await recognizer.warmUp()
         return recognizer
+    }
+
+    private func streaming(
+        _ whole: ScriptedWhole, in folder: URL
+    ) async throws -> UnifiedRecognizer {
+        let vocab = folder.appending(path: "vocab.json")
+        try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
+        let encoder = Gate()
+        await encoder.release()
+        let recognizer = UnifiedRecognizer(
+            modelsDirectory: folder,
+            loadLive: { @concurrent _, latency in
+                try LiveUnifiedEngine(
+                    config: latency.config, encoder: HeldEncoder(gate: encoder), vocab: vocab)
+            },
+            loadWhole: { @concurrent _ in whole })
+        await recognizer.warmUp()
+        return recognizer
+    }
+
+    private func spoken(seconds: Double) -> CapturedBuffer {
+        let frames = AVAudioFrameCount(seconds * SpeechAudio.sampleRate)
+        let format = AVAudioFormat(
+            standardFormatWithSampleRate: SpeechAudio.sampleRate, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        let channel = buffer.floatChannelData![0]
+        for frame in 0..<Int(frames) {
+            channel[frame] =
+                0.3 * Float(sin(2 * Double.pi * 200 * Double(frame) / SpeechAudio.sampleRate))
+        }
+        return CapturedBuffer(
+            buffer: buffer, time: AVAudioTime(sampleTime: 0, atRate: SpeechAudio.sampleRate),
+            level: AudioLevel(measuring: buffer))
     }
 
     private func finishWhileBlocked(
@@ -258,6 +294,29 @@ private final class WholeLoads: Sendable {
         let result = await heard.result
         await recognizer.cancel()
         #expect(try result.get().text == "hi")
+    }
+
+    @Test func aTakesWholeTakePassNeverRunsBesideAPieceInTheEngine() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = try await streaming(whole, in: folder)
+
+        let heard = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let entered = await eventually { await whole.gate.windows > 0 }
+        do {
+            try #require(entered, "piece entered the engine")
+            _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+            await recognizer.feed(spoken(seconds: 1))
+            _ = try await recognizer.finish()
+        } catch {
+            await whole.gate.release()
+            _ = await heard.result
+            throw error
+        }
+        #expect(await whole.heard.count == 1, "the take's pass ran beside the piece")
+        await whole.gate.release()
+        #expect(try await heard.value.text == "hi")
     }
 
     @Test func cancellationTakesPrecedenceOverAnEngineFailure() async throws {
