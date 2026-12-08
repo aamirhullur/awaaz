@@ -319,7 +319,7 @@ import Testing
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let suite = "awaaz-call-watcher-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "awaaz-call-watcher-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var app: AppState? = AppState(
@@ -354,7 +354,7 @@ import Testing
         let microphone = FakeInputUse()
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
-        let suite = "awaaz-call-watcher-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "awaaz-call-watcher-\(UUID().uuidString)"
         let call = Gate()
         let store: TakeStore
         let state: AppState
