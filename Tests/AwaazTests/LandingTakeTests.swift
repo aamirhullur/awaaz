@@ -34,15 +34,9 @@ import Testing
 
     final class FrontCover {
         var app: FrontApp?
-        private(set) var reads = 0
 
         init(_ app: FrontApp?) {
             self.app = app
-        }
-
-        func read() -> FrontApp? {
-            reads += 1
-            return app
         }
     }
 
@@ -94,7 +88,7 @@ import Testing
         parts.defaults = defaults
         parts.landing = landing
         let frontCover = FrontCover(front)
-        parts.frontApp = { frontCover.read() }
+        parts.frontApp = { frontCover.app }
         parts.carryEvents = { events }
         let outline = FakeOutline()
         parts.carryOutline = { outline }
@@ -177,13 +171,32 @@ import Testing
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { gate.isHolding })
             rig.coordinator.hotkeyEvent(.escape)
-            let reads = rig.front.reads
             gate.release()
             // ADR 0005 D254
-            #expect(await eventually { rig.front.reads > reads })
-            #expect(rig.pastes.strokes == 0)
-            #expect(rig.pastes.texts.isEmpty)
-            #expect(!rig.coordinator.canUndo)
+            await take(rig)
+            #expect(rig.pastes.strokes == 1)
+            #expect(rig.pastes.texts.count == 1)
+            #expect(rig.pastes.texts.allSatisfy { !$0.contains("hello there") })
+        }
+    }
+
+    @Test func anEscapeWhileTheFieldIsReadLandsNothing() async throws {
+        try await withRig { rig in
+            rig.landing.pointed = Self.field
+            let gate = Gate()
+            rig.focus.gate = gate
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { gate.isHolding })
+            rig.coordinator.hotkeyEvent(.escape)
+            gate.release()
+            rig.focus.now = FakeFocus.field
+            // ADR 0005 D254
+            await take(rig)
+            #expect(rig.pastes.strokes == 1)
+            #expect(rig.landing.focusRequests == 0)
         }
     }
 

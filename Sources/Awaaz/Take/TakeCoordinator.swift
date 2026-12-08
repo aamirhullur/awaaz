@@ -1642,6 +1642,11 @@ final class TakeCoordinator {
         let focus = focus
         // ADR 0005 D254
         var now = await AccessibilityRequests.ask(front?.pid) { focus.snapshot() }
+        guard sessions[id] != nil else {
+            logger.notice(
+                "take \(id, privacy: .public) not inserted: it ended while the field was read")
+            return
+        }
         var decision = InsertionPolicy.decide(now: now)
         var landed: Landing?
         // ADR 0005 D27
