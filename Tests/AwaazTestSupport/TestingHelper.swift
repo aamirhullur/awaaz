@@ -10,39 +10,22 @@ public enum TestingHelper {
         }
     }
 
-    public struct Outcome: Sendable {
-        public let exited: Bool
-        public let status: Int32
-        public let errors: String
-
-        public var succeeded: Bool { exited && status == 0 }
-        public var report: String {
-            "the child \(exited ? "exited" : "died on signal") \(status): \(errors)"
-        }
-    }
-
-    public static func run(filter: String, adding added: [String: String]) throws -> Outcome {
+    public static func run(
+        filter: String, adding added: [String: String]
+    ) async throws
+        -> ChildProcess.Finished
+    {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--test-bundle-path"),
             index + 1 < arguments.count
         else { throw NotTheTestingHelper(arguments: arguments) }
-        let errors = NSTemporaryDirectory() + "awaaz-helper-\(UUID().uuidString).stderr"
-        FileManager.default.createFile(atPath: errors, contents: nil)
-        defer { try? FileManager.default.removeItem(atPath: errors) }
-        let child = Process()
-        child.executableURL = URL(filePath: arguments[0])
-        child.arguments = [
-            "--test-bundle-path", arguments[index + 1], "--testing-library", "swift-testing",
-            "--filter", filter,
-        ]
-        child.environment = environment(adding: added)
-        child.standardOutput = FileHandle.nullDevice
-        child.standardError = try FileHandle(forWritingTo: URL(filePath: errors))
-        try child.run()
-        child.waitUntilExit()
-        return Outcome(
-            exited: child.terminationReason == .exit, status: child.terminationStatus,
-            errors: (try? String(contentsOfFile: errors, encoding: .utf8)) ?? "")
+        return try await ChildProcess.run(
+            URL(filePath: arguments[0]),
+            [
+                "--test-bundle-path", arguments[index + 1], "--testing-library", "swift-testing",
+                "--filter", filter,
+            ],
+            environment: environment(adding: added))
     }
 
     static func environment(adding added: [String: String]) -> [String: String] {

@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazRemote
+import AwaazTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -17,49 +18,27 @@ extension SocketTests {
         }
 
         final class Host: Sendable {
-            let process = Process()
-            let exited: AsyncStream<(status: Int32, output: [UInt8], errors: String)>
-            private let input = Pipe()
+            let child: ChildProcess
 
             init(_ arguments: [String]) throws {
-                let output = Pipe()
-                let errors = Pipe()
-                let (exited, sink) = AsyncStream.makeStream(
-                    of: (status: Int32, output: [UInt8], errors: String).self)
-                self.exited = exited
-                process.executableURL = MeetHostTests.executable
-                process.arguments = arguments
-                process.standardInput = input
-                process.standardOutput = output
-                process.standardError = errors
-                process.terminationHandler = { process in
-                    sink.yield(
-                        (
-                            process.terminationStatus,
-                            Array(output.fileHandleForReading.readDataToEndOfFile()),
-                            String(
-                                decoding: errors.fileHandleForReading.readDataToEndOfFile(),
-                                as: UTF8.self)
-                        ))
-                    sink.finish()
-                }
-                try process.run()
+                child = try ChildProcess(MeetHostTests.executable, arguments, input: true)
             }
 
             func send(_ json: String) throws { try send(bytes: Array(json.utf8)) }
 
             func send(bytes: [UInt8]) throws {
-                try input.fileHandleForWriting.write(contentsOf: MeetHost.frame(bytes))
+                try child.input?.write(contentsOf: MeetHost.frame(bytes))
             }
 
             func send(raw: [UInt8]) throws {
-                try input.fileHandleForWriting.write(contentsOf: raw)
+                try child.input?.write(contentsOf: raw)
             }
 
-            func endInput() throws { try input.fileHandleForWriting.close() }
+            func endInput() throws { try child.input?.close() }
 
             func exit() async -> (status: Int32, output: [UInt8], errors: String)? {
-                await exited.first()
+                let finished = await child.finished()
+                return (finished.status, Array(finished.output), finished.errors)
             }
         }
 

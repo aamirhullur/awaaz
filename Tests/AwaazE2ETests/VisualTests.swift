@@ -1,6 +1,7 @@
 import AppKit
 import AwaazCore
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -153,7 +154,7 @@ extension E2E {
                 #expect(
                     FileManager.default.fileExists(
                         atPath: app.root.appending(path: "e2e.key").path(percentEncoded: false)))
-                let files = Self.openFiles(of: app.pid)
+                let files = try await Self.openFiles(of: app.pid)
                 let real = files.filter {
                     $0.contains("/Application Support/Awaaz")
                         || $0.contains("com.razah.awaaz.dev.plist")
@@ -166,55 +167,50 @@ extension E2E {
                         "Awaaz E2E.app/Contents/Helpers") == true
                 }
                 #expect(helpers.isEmpty, "no crash helper in an E2E run")
-                #expect(!Self.childProcesses(of: app.pid).contains { $0.contains("AwaazRelaunch") })
+                let children = try await Self.childProcesses(of: app.pid)
+                #expect(!children.contains { $0.contains("AwaazRelaunch") })
             }
         }
 
         @Test func theE2EBundleRefusesToRunWithoutAFolder() async throws {
             let home = E2EEnvironment.artifacts.appending(path: "roots/refusal-home")
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-            let process = Process()
-            process.executableURL = E2EEnvironment.appBundle.appending(
-                path: "Contents/MacOS/Awaaz E2E")
-            // ADR 0013 D198
-            process.environment = ["CFFIXED_USER_HOME": home.path(percentEncoded: false)]
-            try process.run()
+            let process = try ChildProcess(
+                E2EEnvironment.appBundle.appending(path: "Contents/MacOS/Awaaz E2E"),
+                // ADR 0013 D198
+                environment: ["CFFIXED_USER_HOME": home.path(percentEncoded: false)])
             try await Wait.until("the bundle to refuse", timeout: .seconds(10)) {
                 !process.isRunning
             }
-            #expect(process.terminationStatus == 64)
+            let refused = await process.stop()
+            #expect(refused.exited && refused.status == 64, "\(refused.report)")
             let made = try FileManager.default.contentsOfDirectory(
                 atPath: home.path(percentEncoded: false))
             #expect(made.isEmpty, "the refused launch wrote \(made)")
         }
 
-        static func openFiles(of pid: pid_t) -> [String] {
-            run("/usr/sbin/lsof", ["-p", "\(pid)", "-Fn"]).split(separator: "\n").compactMap {
-                $0.hasPrefix("n") ? String($0.dropFirst()) : nil
-            }
+        static func openFiles(of pid: pid_t) async throws -> [String] {
+            try await run("/usr/sbin/lsof", ["-p", "\(pid)", "-Fn"]).split(separator: "\n")
+                .compactMap {
+                    $0.hasPrefix("n") ? String($0.dropFirst()) : nil
+                }
         }
 
-        static func childProcesses(of pid: pid_t) -> [String] {
-            run("/bin/ps", ["-A", "-o", "ppid=,command="]).split(separator: "\n").compactMap {
-                line in
-                let parts = line.trimmingCharacters(in: .whitespaces).split(
-                    separator: " ", maxSplits: 1)
-                guard parts.count == 2, Int32(parts[0]) == pid else { return nil }
-                return String(parts[1])
-            }
+        static func childProcesses(of pid: pid_t) async throws -> [String] {
+            try await run("/bin/ps", ["-A", "-o", "ppid=,command="]).split(separator: "\n")
+                .compactMap {
+                    line in
+                    let parts = line.trimmingCharacters(in: .whitespaces).split(
+                        separator: " ", maxSplits: 1)
+                    guard parts.count == 2, Int32(parts[0]) == pid else { return nil }
+                    return String(parts[1])
+                }
         }
 
-        static func run(_ tool: String, _ arguments: [String]) -> String {
-            let process = Process()
-            process.executableURL = URL(filePath: tool)
-            process.arguments = arguments
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = Pipe()
-            try? process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return String(decoding: data, as: UTF8.self)
+        static func run(_ tool: String, _ arguments: [String]) async throws -> String {
+            let ran = try await ChildProcess.run(URL(filePath: tool), arguments)
+            guard ran.succeeded else { throw ChildProcess.Failed(ran) }
+            return ran.text
         }
     }
 }

@@ -282,24 +282,22 @@ final class Heard: Sendable {
 
 final class Players: Sendable {
     private let pids = Mutex<Set<pid_t>>([])
-    private let running = Mutex<[Process]>([])
+    private let running = Mutex<[ChildProcess]>([])
 
     func contains(_ pid: pid_t) -> Bool { pids.withLock { $0.contains(pid) } }
 
     func play(_ file: URL) throws -> pid_t {
-        let player = Process()
-        player.executableURL = URL(filePath: "/usr/bin/afplay")
-        player.arguments = [file.path(percentEncoded: false)]
-        try player.run()
+        let player = try ChildProcess(
+            URL(filePath: "/usr/bin/afplay"), [file.path(percentEncoded: false)])
         running.withLock { $0.append(player) }
-        pids.withLock { _ = $0.insert(player.processIdentifier) }
-        return player.processIdentifier
+        pids.withLock { _ = $0.insert(player.process.processIdentifier) }
+        return player.process.processIdentifier
     }
 
     func stopAll() {
         for player in running.withLock({ $0 }) where player.isRunning {
-            player.terminate()
-            player.waitUntilExit()
+            player.process.terminate()
+            player.process.waitUntilExit()
         }
     }
 

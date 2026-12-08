@@ -109,16 +109,12 @@ import Testing
         #expect(try await events.next(isolation: #isolation) == .failed(.off))
         #expect(await !AppHearing(app: app).allows(Ask(.listMeetings, caller: nil)))
 
-        let helper = Process()
-        let input = Pipe()
-        helper.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
-            .appending(path: "AwaazCommand")
-        helper.arguments = [
-            "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/", "--socket", socket,
-        ]
-        helper.standardInput = input
-        try helper.run()
-        let writer = input.fileHandleForWriting
+        let helper = try ChildProcess(
+            Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
+                .appending(path: "AwaazCommand"),
+            ["chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/", "--socket", socket],
+            input: true)
+        let writer = try #require(helper.input)
         try writer.write(
             contentsOf: Self.frame(
                 #"{"type":"roster","code":"abc-defg-hij","names":["Rin Kato","Ada Ode"]}"#)
@@ -144,7 +140,8 @@ import Testing
         #expect(ended.leftAt != nil)
         #expect(ended.turns.allSatisfy { $0.end != nil })
         #expect(await eventually { !helper.isRunning })
-        #expect(helper.terminationStatus == 0)
+        let exit = await helper.stop()
+        #expect(exit.succeeded, "\(exit.report)")
         door.allowed = []
         await door.settled?.value
     }
