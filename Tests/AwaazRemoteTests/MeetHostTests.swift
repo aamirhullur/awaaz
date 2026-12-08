@@ -176,8 +176,10 @@ extension SocketTests {
             let (hungry, asks) = AsyncStream.makeStream(of: Void.self)
             var waits = hungry.makeAsyncIterator()
             let output = try #require(FileHandle(forWritingAtPath: "/dev/null"))
+            let (handled, step) = AsyncStream.makeStream(of: Void.self)
+            var steps = handled.makeAsyncIterator()
             let host = Task { [path = rig.path] in
-                await MeetHost(socket: path, output: output).run(
+                await MeetHost(socket: path, output: output, handled: { step.yield() }).run(
                     Feed(chunks: chunks.makeAsyncIterator(), hungry: asks))
             }
             try #require(await waits.next(isolation: #isolation) != nil)
@@ -186,7 +188,8 @@ extension SocketTests {
                     Self.roster, #"{"type":"muted","value":false}"#,
                     #"{"type":"speaking","name":"Rin Kato","start":10}"#,
                     #"{"type":"stopped","name":"Rin Kato","end":20}"#))
-            try #require(await waits.next(isolation: #isolation) != nil)
+            // ADR 0015 D30
+            for _ in 0..<4 { try #require(await steps.next(isolation: #isolation) != nil) }
             try rig.server.start()
             input.yield(Self.frames(#"{"type":"speaking","name":"Ada Ode","start":30}"#))
             #expect(

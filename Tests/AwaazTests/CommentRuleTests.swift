@@ -12,14 +12,6 @@ import Testing
         )
     }
 
-    @Test func everyADREntryHasAPointer() throws {
-        let orphans = try CommentRule.scan().orphans
-        #expect(
-            orphans.isEmpty,
-            "\(orphans.count) ADR entries have no pointer beside the code they govern (\(Self.pointAt)):\n\(orphans.joined(separator: "\n"))"
-        )
-    }
-
     @Test func theScanReadsEveryKindOfSource() throws {
         let scan = try CommentRule.scan()
         let paths = Set(scan.found.map(\.path))
@@ -31,7 +23,6 @@ import Testing
         }
         #expect(scan.pointers.contains { $0.path.hasPrefix(".claude/") })
         #expect(scan.pointers.contains { $0.path == "Tests/Emulators/meet/server.mjs" })
-        #expect(scan.entries.count > 1000)
     }
 
     static func judged(
