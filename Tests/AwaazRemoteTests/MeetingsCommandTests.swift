@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazRemote
 import Foundation
 import Testing
@@ -41,8 +42,8 @@ extension SocketTests {
             return reply
         }
 
-        func rig(readsAllowed: Bool = true) throws -> Rig {
-            try Rig(hearing: FakeHearing(readsAllowed: readsAllowed, answer: Self.answer))
+        func rig(allowed: Set<Access> = Set(Access.allCases)) throws -> Rig {
+            try Rig(hearing: FakeHearing(allowed: allowed, answer: Self.answer))
         }
 
         @Test(arguments: [
@@ -113,21 +114,26 @@ extension SocketTests {
         }
 
         @Test func withTheSwitchOffTheReadIsRefusedNamingIt() async throws {
-            let rig = try rig(readsAllowed: false)
+            let rig = try rig(allowed: [.hearFiles])
             let run = try #require(
                 await Command(["--socket", rig.path, "meetings", "show", "last"]).run())
             #expect(run.status == Outcome.off.rawValue)
             #expect(run.output.isEmpty)
-            #expect(run.errors == "Let other apps use awaaz is off in Awaaz Settings, General.\n")
+            #expect(
+                run.errors
+                    == "Read takes and meetings is off in Awaaz Settings, General, Other apps.\n")
         }
 
-        @Test func withNoSocketTheCommandNamesTheSwitch() async throws {
+        @Test func withNoSocketTheCommandNamesTheSwitches() async throws {
             let folder = try Rig.makeFolder()
             defer { try? FileManager.default.removeItem(atPath: folder) }
             let run = try #require(
                 await Command(["--socket", folder + "/remote.sock", "meetings", "list"]).run())
             #expect(run.status == Outcome.notRunning.rawValue)
-            #expect(run.errors.contains("Let other apps use awaaz is off"))
+            #expect(
+                run.errors
+                    == "Awaaz is not running, or every switch in its Settings, General, Other apps is off.\n"
+            )
         }
     }
 }
