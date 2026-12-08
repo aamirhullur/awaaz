@@ -156,7 +156,7 @@ import Testing
         for difference in SourceScan.differences(
             found, Self.reviewed,
             rule:
-                "move each wait to a TestClock or to the event it waits for (docs/testing.md, ADR 0013 D318)",
+                "move each wait to a TestClock or to the event it waits for (ADR 0013 D318)",
             list: "RealTimeWaitsTests.reviewed")
         {
             Issue.record(Comment(rawValue: difference))

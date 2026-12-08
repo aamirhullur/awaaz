@@ -5,6 +5,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROD="/Applications/Awaaz.app/Contents/MacOS/Awaaz"
 DEV="$ROOT_DIR/dist/Awaaz Dev.app/Contents/MacOS/Awaaz Dev"
+# shellcheck source=script/person-only.sh
+source "$ROOT_DIR/script/person-only.sh"
+person_only "copies the dictionary from Awaaz into Awaaz Dev and restarts Awaaz Dev"
 
 for binary in "$PROD" "$DEV"; do
   if [ ! -x "$binary" ]; then

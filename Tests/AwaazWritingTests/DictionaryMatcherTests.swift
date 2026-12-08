@@ -348,6 +348,59 @@ import Testing
         #expect(matcher.correct("Cloud.md first") == "CLAUDE.md first")
     }
 
+    struct HeardName: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let matcher: DictionaryMatcher
+        let heard: String
+        let written: String
+        let adaptsCase: Bool
+
+        func capitalized(_ text: String) -> String {
+            text.prefix(1).uppercased() + text.dropFirst()
+        }
+    }
+
+    static let heardNames = [
+        HeardName(
+            testDescription: "a glued file name", matcher: DictionaryMatcher(words: ["kestrel.md"]),
+            heard: "kestral.md", written: "kestrel.md", adaptsCase: true),
+        HeardName(
+            testDescription: "a cased word heard in two parts",
+            matcher: DictionaryMatcher(words: ["Zentrel"]), heard: "zen trel", written: "Zentrel",
+            adaptsCase: false),
+        HeardName(
+            testDescription: "a replacement",
+            matcher: DictionaryMatcher(
+                words: [], replacements: [Replacement(spoken: "zen trel", written: "zentrel")]),
+            heard: "zen trel", written: "zentrel", adaptsCase: true),
+    ]
+
+    @Test(
+        "every replacement path survives each form a name takes in a sentence",
+        arguments: heardNames)
+    func everyFormOfAHeardName(name: HeardName) {
+        let (heard, written) = (name.heard, name.written)
+        let capital = name.adaptsCase ? name.capitalized(written) : written
+        let capitals = name.adaptsCase ? written.uppercased() : written
+        #expect(name.matcher.correct("open \(heard) now") == "open \(written) now")
+        #expect(name.matcher.correct("\(name.capitalized(heard)) first") == "\(capital) first")
+        #expect(name.matcher.correct("is \(heard)'s rule") == "is \(written)'s rule")
+        // ADR 0008 D60
+        #expect(name.matcher.correct("see \(heard.uppercased()) now") == "see \(capitals) now")
+        #expect(
+            name.matcher.correct("fix \(heard) and \(heard)") == "fix \(written) and \(written)")
+        #expect(
+            name.matcher.correct("fix \(written) and \(heard)") == "fix \(written) and \(written)")
+        #expect(name.matcher.correct("see \(written) now") == "see \(written) now")
+    }
+
+    @Test("two misheard forms of one glued name on a line both take the name")
+    func twoMisheardGluedForms() {
+        #expect(
+            DictionaryMatcher(words: ["kestrel.md"]).correct("fix kestral.md and kestrol.md")
+                == "fix kestrel.md and kestrel.md")
+    }
+
     @Test(
         "a word that starts a line starts a sentence",
         arguments: [

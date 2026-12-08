@@ -6,6 +6,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILT="$ROOT_DIR/dist/Awaaz.app"
 TARGET="/Applications/Awaaz.app"
 
+# shellcheck source=script/person-only.sh
+source "$ROOT_DIR/script/person-only.sh"
+person_only "quits Awaaz and replaces $TARGET with a new build"
+# ADR 0014 D119
+read -r -p "This quits Awaaz and replaces $TARGET with a new build. Type yes to go on: " answer
+if [ "$answer" != "yes" ]; then
+  echo "stopped, nothing changed" >&2
+  exit 1
+fi
+
 # ADR 0014 D74
 if [ "${AWAAZ_SKIP_SANITIZERS:-0}" = "1" ]; then
   echo "warning: AWAAZ_SKIP_SANITIZERS=1, shipping without the sanitized checks" >&2
