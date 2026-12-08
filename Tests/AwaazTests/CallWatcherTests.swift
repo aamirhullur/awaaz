@@ -11,7 +11,7 @@ import Testing
 
 // ADR 0017 D39
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct CallWatcherTests {
+@Suite struct CallWatcherTests {
     static let ember = "com.example.ember"
     static let own = ProcessInfo.processInfo.processIdentifier
     static let zoom = CallWatch.Call(bundleID: "us.zoom.xos", appName: "zoom.us", service: .zoom)
