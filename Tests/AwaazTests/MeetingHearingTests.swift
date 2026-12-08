@@ -255,6 +255,91 @@ nonisolated final class FakeGrant: Sendable {
         }
     }
 
+    @Test func silenceThatArrivesAsTheRecordingStopsStartsNoCheck() async throws {
+        let grant = FakeGrant(false)
+        try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
+            call.them.pause(9)
+            call.you.pause(9)
+            try await call.start()
+            call.play(through: 2)
+            call.callTrack.holdStops()
+            call.youTrack.holdStops()
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { !call.isRecording })
+            call.play(through: 4)
+            call.callTrack.releaseStops()
+            call.youTrack.releaseStops()
+            await stopping.value
+            try await call.start()
+            call.play(through: 8)
+            try #require(await eventually { call.meetings.callUnheard })
+            #expect(
+                grant.checks == 1,
+                "the zeros that reached three seconds after Stop played no tone; only the next recording's silence was checked"
+            )
+        }
+    }
+
+    @Test func theOtherSideSpeakingDuringTheCheckStopsItsTone() async throws {
+        let grant = FakeGrant(false, hangs: .untilCancelled)
+        try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
+            call.them.pause(3.5)
+            call.them.say(1, loudness: 0.3)
+            call.you.pause(4.5)
+            try await call.start()
+            call.play(through: 3.5)
+            try #require(await eventually { grant.checks == 1 })
+            call.play(through: 4.5)
+            #expect(
+                await eventually { grant.cancelled == 1 },
+                "the tone and the tap stop once the call sounds")
+            #expect(!call.meetings.callUnheard)
+        }
+    }
+
+    @Test func aNoThatLandsAfterTheCallSoundsNeverShowsTheLine() async throws {
+        let grant = FakeGrant(false, hangs: .evenWhenCancelled)
+        defer { grant.release() }
+        try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
+            call.them.pause(3.5)
+            call.them.say(1, loudness: 0.3)
+            call.you.pause(4.5)
+            let idle = call.rig.clock.sleeping
+            try await call.start()
+            let resting = idle + 1
+            try #require(await eventually { call.rig.clock.sleeping == resting })
+            call.play(through: 3.5)
+            try #require(
+                await eventually { grant.checks == 1 && call.rig.clock.sleeping == resting + 1 })
+            call.play(through: 4.5)
+            try #require(await eventually { call.meetings.callHearing != .checking })
+            grant.release()
+            try #require(await eventually { grant.answered == 1 })
+            try #require(
+                await eventually { call.rig.clock.sleeping == resting },
+                "the check has ended and its answer, if any, has been taken")
+            #expect(call.meetings.callHearing == .heard)
+            #expect(!call.meetings.callUnheard)
+        }
+    }
+
+    @Test func quittingCancelsTheCheck() async throws {
+        let grant = FakeGrant(false, hangs: .untilCancelled)
+        try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
+            call.them.pause(4)
+            call.you.pause(4)
+            try await call.start()
+            call.play(through: 4)
+            try #require(await eventually { grant.checks == 1 })
+            let drain = try #require(call.meetings.drainAtQuit())
+            #expect(
+                await eventually { grant.cancelled == 1 },
+                "the tone and the tap end as Quit begins, not two seconds later")
+            await drain.value
+            call.meetings.endAtQuit()
+        }
+    }
+
     @Test func theLineGoesWithTheRecording() async throws {
         let grant = FakeGrant(false)
         try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in

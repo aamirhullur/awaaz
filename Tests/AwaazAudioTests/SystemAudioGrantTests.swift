@@ -45,15 +45,54 @@ import Testing
     ) -> SystemAudioGrant.Parts {
         SystemAudioGrant.Parts(
             output: { output },
-            play: { _ in
+            play: { _, _ in
                 played.times += 1
                 return SystemAudioGrant.Playing(
-                    stop: { played.stopped = true }, running: { running }, rendered: { 0 })
+                    stop: { played.stopped = true }, running: { running })
             },
             tap: { heard, _ in
                 for event in script { heard.yield(event) }
                 return {}
             })
+    }
+
+    /// One output that the tone and the tap share: making the tap takes `setup` seconds, in which a tone already playing renders; the tap's first `startUp` seconds of reads are exact zeros whatever plays; once both run, the tap hears the tone.
+    final class SlowTap {
+        let setup: Double
+        let startUp: Double
+        var tone: SystemAudioGrant.Rendered?
+        var tap: (heard: AsyncStream<Heard>.Continuation, stamp: @Sendable () -> Double)?
+
+        init(setup: Double, startUp: Double) {
+            self.setup = setup
+            self.startUp = startUp
+        }
+
+        var parts: SystemAudioGrant.Parts {
+            SystemAudioGrant.Parts(
+                output: { SystemAudioGrantTests.format(bits: 32, float: true) },
+                play: { _, rendered in
+                    self.tone = rendered
+                    self.hearTone()
+                    return SystemAudioGrant.Playing(stop: {}, running: { true })
+                },
+                tap: { heard, stamp in
+                    self.tone?.add(UInt32(self.setup * SystemAudioGrant.rate))
+                    self.tap = (heard, stamp)
+                    for _ in 0..<SystemAudioGrantTests.reads(self.startUp) {
+                        heard.yield(
+                            .read(sounds: false, seconds: SystemAudioGrantTests.step, rendered: stamp()))
+                    }
+                    self.hearTone()
+                    return {}
+                })
+        }
+
+        func hearTone() {
+            guard let tap, tone != nil else { return }
+            tap.heard.yield(
+                .read(sounds: true, seconds: SystemAudioGrantTests.step, rendered: tap.stamp()))
+        }
     }
 
     @Test func zerosOnceTheToneHasRenderedMeanDenied() async {
@@ -62,7 +101,24 @@ import Testing
             with: Self.parts(
                 Self.quiet(1) + Self.tone(SystemAudioGrant.listen), played: played))
         #expect(answer == false)
+        #expect(played.times == 1)
         #expect(played.stopped)
+    }
+
+    @Test func aSlowTapsStartUpZerosAreNeverReadAsDenied() async {
+        let output = SlowTap(setup: SystemAudioGrant.listen, startUp: SystemAudioGrant.listen)
+        let answer = await SystemAudioGrant.check(with: output.parts)
+        #expect(
+            answer == true,
+            "a tone played before the tap would render half a second while the tap starts, and its start-up zeros would read as denied"
+        )
+    }
+
+    @Test func noToneIsPlayedUntilTheTapReads() async {
+        let played = Played()
+        let answer = await SystemAudioGrant.check(with: Self.parts([.ended], played: played))
+        #expect(answer == nil)
+        #expect(played.times == 0, "a tap that ends before it reads leaves no tone playing")
     }
 
     @Test func anySoundMeansAllowed() async {

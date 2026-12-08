@@ -32,6 +32,16 @@ import Testing
         #expect(Self.feed(&run, zeros: 30).isEmpty, "said once, however long it lasts")
     }
 
+    @Test func onceSilentItCountsNoMoreZerosHoweverLongTheyLast() {
+        var run = ZeroRun()
+        #expect(Self.feed(&run, zeros: ZeroRun.window) == [.silent])
+        let counted = run.zeros
+        #expect(Self.feed(&run, zeros: 30).isEmpty)
+        #expect(run.zeros == counted, "a call track of zeros all day never overflows the count")
+        #expect(run.add(Self.buffer(seconds: 0.02, value: 0.01)) == .sounding)
+        #expect(run.zeros == 0)
+    }
+
     @Test func oneSampleOfSoundIsSoundEvenFarBelowHearing() {
         var run = ZeroRun()
         #expect(run.add(Self.buffer(seconds: 0.02, value: 1e-9)) == .sounding)
