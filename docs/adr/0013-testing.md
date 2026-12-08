@@ -2157,7 +2157,7 @@ Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.init), `Sources/Aw
 
 As D69 and D70: `deletingSelection`, for the offscreen UI tests, starts History asking whether to delete the selected takes, and `removingAllLearned` starts the Dictionary asking whether to remove that many learned words. Each builds the same question value the page's own button builds, so the sheet the tests open reads the count it was asked with.
 
-### D404. Every child process a test starts goes through ChildProcess, which keeps its stderr for the failure message
+### D405. Every child process a test starts goes through ChildProcess, which keeps its stderr for the failure message
 
 Where: `Tests/AwaazTestSupport/ChildProcess.swift` (ChildProcess, ChildProcess.reportSoFar, ChildProcess.write(_:), ChildProcess.finished(), ChildProcess.finished(within:grace:)), `Tests/AwaazTests/ChildProcessTests.swift` (ChildProcessTests.onlyChildProcessStartsAProcess, ChildProcessTests.aWriteToAChildThatIsGoneFailsWithItsReport)
 

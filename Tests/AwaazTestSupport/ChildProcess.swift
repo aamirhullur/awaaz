@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-// ADR 0013 D404
+// ADR 0013 D405
 public final class ChildProcess: Sendable {
     public struct Finished: Sendable {
         public let exited: Bool
@@ -128,7 +128,7 @@ public final class ChildProcess: Sendable {
             ?? "the child is still running, its stderr so far: \(errorsSoFar)"
     }
 
-    // ADR 0013 D404
+    // ADR 0013 D405
     public func write(_ bytes: some DataProtocol) throws {
         try onInput { try $0.write(contentsOf: bytes) }
     }

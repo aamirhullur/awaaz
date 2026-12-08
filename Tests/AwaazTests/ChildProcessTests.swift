@@ -2,7 +2,7 @@ import AwaazTestSupport
 import Foundation
 import Testing
 
-// ADR 0013 D404
+// ADR 0013 D405
 @Suite nonisolated struct ChildProcessTests {
     static let owner = "AwaazTestSupport/ChildProcess.swift"
 
@@ -54,7 +54,7 @@ import Testing
             let found = Self.starts(in: try SourceScan.testText(of: file))
             if found > 0 {
                 Issue.record(
-                    "\(file) starts a Process by hand \(found) times; use ChildProcess, which keeps the child's stderr for the failure message (ADR 0013 D404)"
+                    "\(file) starts a Process by hand \(found) times; use ChildProcess, which keeps the child's stderr for the failure message (ADR 0013 D405)"
                 )
             }
         }
