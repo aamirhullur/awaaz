@@ -39,6 +39,7 @@ jobs:
       - name: Tests under load
         env:
           AWAAZ_TESTS_LIMIT: "900"
+          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "16"
         run: |
           cores=$(sysctl -n hw.ncpu)
           hogs=$((cores * 2))
