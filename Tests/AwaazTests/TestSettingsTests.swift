@@ -63,4 +63,44 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: file))
     }
+
+    static let holdKey = "AWAAZ_TEST_DEFAULTS_HOLD"
+
+    @Test func aSuiteHeldUntilExitIsRemovedThen() throws {
+        guard ProcessInfo.processInfo.environment[Self.holdKey] == nil else { return }
+        let arguments = CommandLine.arguments
+        let bundle = try #require(
+            arguments.firstIndex(of: "--test-bundle-path").map { arguments[$0 + 1] },
+            "run by \(arguments), not the testing helper this re-runs")
+        let out = NSTemporaryDirectory() + "awaaz-hold-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: out) }
+        let child = Process()
+        child.executableURL = URL(filePath: arguments[0])
+        child.arguments = [
+            "--test-bundle-path", bundle, "--testing-library", "swift-testing",
+            "--filter", "holdsASuiteUntilExit",
+        ]
+        child.environment = ProcessInfo.processInfo.environment.merging([Self.holdKey: out]) {
+            $1
+        }
+        child.standardOutput = FileHandle.nullDevice
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        child.waitUntilExit()
+        #expect(child.terminationStatus == 0)
+        let file = try String(contentsOfFile: out, encoding: .utf8)
+        #expect(file.hasPrefix(NSTemporaryDirectory()))
+        #expect(!FileManager.default.fileExists(atPath: file))
+    }
+
+    @Test func holdsASuiteUntilExit() async throws {
+        guard let out = ProcessInfo.processInfo.environment[Self.holdKey] else { return }
+        let defaults = TestDefaults()
+        defaults.set(1, forKey: "held")
+        defaults.synchronize()
+        let file = defaults.file
+        try #require(await eventually { FileManager.default.fileExists(atPath: file) })
+        try file.write(toFile: out, atomically: true, encoding: .utf8)
+        _ = Unmanaged.passRetained(defaults)
+    }
 }
