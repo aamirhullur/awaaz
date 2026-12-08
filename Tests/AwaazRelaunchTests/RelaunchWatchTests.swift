@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -7,20 +8,15 @@ import os
 
 // ADR 0013 D214
 @Suite struct RelaunchWatchTests {
-    // ADR 0013 D107
-    private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
+    private let defaults = TestDefaults()
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
     private func history() throws -> RelaunchHistory {
-        RelaunchHistory(defaults: try #require(UserDefaults(suiteName: suite)))
-    }
-
-    private func removeSuite() {
-        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        RelaunchHistory(defaults: defaults)
     }
 
     private func crashes() throws -> CrashRecord {
-        CrashRecord(defaults: try #require(UserDefaults(suiteName: suite)))
+        CrashRecord(defaults: defaults)
     }
 
     private func watch(
@@ -54,7 +50,6 @@ import os
 
     // ADR 0010 D84
     @Test func aCleanExitStaysClosed() throws {
-        defer { removeSuite() }
         let history = try history()
         let result = try watch(.exited(0), history: history)
         #expect(result == (.leave, false))
@@ -64,7 +59,6 @@ import os
     // ADR 0010 D85
     @Test(arguments: [SIGTERM, SIGINT, SIGHUP])
     func aStopSignalStaysClosed(signal: Int32) throws {
-        defer { removeSuite() }
         let history = try history()
         #expect(try watch(.signaled(signal), history: history) == (.leave, false))
         #expect(history.load().isEmpty)
@@ -73,27 +67,23 @@ import os
     // ADR 0010 D86
     @Test(arguments: [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGKILL])
     func aCrashRelaunches(signal: Int32) throws {
-        defer { removeSuite() }
         let history = try history()
         #expect(try watch(.signaled(signal), after: 5, history: history) == (.relaunch, true))
         #expect(history.load() == [start.addingTimeInterval(5)])
     }
 
     @Test func aFailedExitRelaunches() throws {
-        defer { removeSuite() }
         #expect(try watch(.exited(1), history: try history()) == (.relaunch, true))
     }
 
     // ADR 0010 D87
     @Test func anUnreadableEndingStaysClosed() throws {
-        defer { removeSuite() }
         let history = try history()
         #expect(try watch(nil, history: history) == (.leave, false))
         #expect(history.load().isEmpty)
     }
 
     @Test func theFourthCrashInTwoMinutesStaysClosed() throws {
-        defer { removeSuite() }
         let history = try history()
         for seconds in [0.0, 10, 20] {
             let result = try watch(.signaled(SIGSEGV), after: seconds, history: history)
@@ -104,7 +94,6 @@ import os
     }
 
     @Test func relaunchesOlderThanTwoMinutesNoLongerCount() throws {
-        defer { removeSuite() }
         let history = try history()
         for seconds in [0.0, 10, 20] {
             _ = try watch(.signaled(SIGABRT), after: seconds, history: history)
@@ -115,7 +104,6 @@ import os
 
     // ADR 0010 D88
     @Test func aCleanExitLeavesTheGuardAsItWas() throws {
-        defer { removeSuite() }
         let history = try history()
         _ = try watch(.signaled(SIGSEGV), history: history)
         _ = try watch(.exited(0), after: 5, history: history)
@@ -124,7 +112,6 @@ import os
 
     // ADR 0010 D89
     @Test func everyCrashIsRecordedAndNothingElse() throws {
-        defer { removeSuite() }
         let history = try history()
         _ = try watch(.exited(0), history: history)
         _ = try watch(.signaled(SIGTERM), after: 1, history: history)
@@ -137,7 +124,6 @@ import os
     }
 
     @Test func theRecordKeepsTheNewestTwenty() throws {
-        defer { removeSuite() }
         let record = try crashes()
         for second in 0..<25 {
             record.append(at: start.addingTimeInterval(Double(second)), reason: "exit status 1")
@@ -148,7 +134,6 @@ import os
 
     // ADR 0010 D90
     @Test func aFailedRelaunchAlerts() throws {
-        defer { removeSuite() }
         let alerts = Alerts()
         let result = try watch(
             .signaled(SIGTRAP), history: try history(), opens: false, alerts: alerts)
@@ -157,7 +142,6 @@ import os
     }
 
     @Test func aCrashLoopAlerts() throws {
-        defer { removeSuite() }
         let history = try history()
         let alerts = Alerts()
         for seconds in [0.0, 10, 20, 30] {
@@ -167,7 +151,6 @@ import os
     }
 
     @Test func aRelaunchThatWorksShowsNothing() throws {
-        defer { removeSuite() }
         let alerts = Alerts()
         _ = try watch(.signaled(SIGBUS), history: try history(), alerts: alerts)
         #expect(alerts.shown.isEmpty)

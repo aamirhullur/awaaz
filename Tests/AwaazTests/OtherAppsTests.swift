@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazRemote
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -11,8 +12,7 @@ import Testing
     final class World {
         let folder: URL
         let app: AppState
-        let defaults: UserDefaults
-        let suite = NSTemporaryDirectory() + "awaaz-other-apps-\(UUID().uuidString)"
+        let defaults = TestDefaults()
 
         init(may: Set<Access>) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
@@ -23,7 +23,6 @@ import Testing
             let store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
             try store.restore(MeetingReadTests.stored)
-            defaults = UserDefaults(suiteName: suite)!
             var settings = Settings()
             settings.otherAppsMay = may
             app = AppState(
@@ -60,7 +59,6 @@ import Testing
 
         isolated deinit {
             app.remoteDoor?.allowed = []
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
     }
