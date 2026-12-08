@@ -232,6 +232,50 @@ import Testing
         }
     }
 
+    // ADR 0017 D45
+    @Test func aBrowserCallsLinesShowTheNameMeetMarksAsTheyAreHeard() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: [Self.browser]) { call in
+            threeCallLines(call)
+            try await call.start(app: Self.browser)
+            try mark(call, Self.turns)
+            #expect(call.meetings.people == ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"])
+            call.play(through: 14.5)
+            try #require(await eventually { call.meetings.excerpt.rows.count == 4 })
+            #expect(
+                call.meetings.excerpt.rows.map(\.speaker)
+                    == ["Tamsin Rook", nil, "Odile Fenwick", "Tamsin Rook"])
+            await call.meetings.stop()
+            #expect(call.meetings.people.isEmpty)
+        }
+    }
+
+    // ADR 0017 D45
+    @Test func aLineHeardBeforeItsMarkIsNamedInPlaceWhenTheMarkArrives() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: [Self.browser]) { call in
+            threeCallLines(call)
+            try await call.start(app: Self.browser)
+            call.play(through: 14.5)
+            try #require(await eventually { call.meetings.excerpt.rows.count == 4 })
+            let rows = call.meetings.excerpt.rows
+            #expect(rows.allSatisfy { $0.speaker == nil })
+            try mark(call, [("Odile Fenwick", 5.0, 7.0)])
+            #expect(call.meetings.excerpt.rows.map(\.id) == rows.map(\.id))
+            #expect(call.meetings.excerpt.rows.map(\.speaker) == [nil, nil, "Odile Fenwick", nil])
+        }
+    }
+
+    @Test func aCallOutsideABrowserShowsNoMeetNamesWhileItRecords() async throws {
+        try await MeetingCoordinatorTests().withCall { call in
+            threeCallLines(call)
+            try await call.start()
+            try mark(call, Self.turns)
+            call.play(through: 14.5)
+            try #require(await eventually { call.meetings.excerpt.rows.count == 4 })
+            #expect(call.meetings.people.isEmpty)
+            #expect(call.meetings.excerpt.rows.allSatisfy { $0.speaker == nil })
+        }
+    }
+
     @Test func voicesNamedAlikeShareOneSpeakerWithTheirVoicesJoined() throws {
         func line(_ id: Int64, _ start: Double, _ end: Double) -> MeetingLineRecord {
             MeetingLineRecord(id: id, track: .call, start: start, end: end, heard: "", text: "")

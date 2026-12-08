@@ -6,6 +6,7 @@ struct MeetingPanelRow: View {
     let row: MeetingExcerpt.Row
     let isFlagged: Bool
     let isPaused: Bool
+    var names = ShortNames([])
 
     var body: some View {
         switch row.content {
@@ -16,11 +17,26 @@ struct MeetingPanelRow: View {
         }
     }
 
+    // ADR 0011 D389
+    private func speaker(_ track: Track) -> (shown: String, spoken: String) {
+        if track == .you { return ("You", "You") }
+        guard let name = row.speaker else { return ("Them", "Them") }
+        return (names[name], name)
+    }
+
     private func line(track: Track, text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(track == .you ? "You" : "Them")
+        let speaker = speaker(track)
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(speaker.shown)
                 .font(Brand.Meeting.speaker)
-                .foregroundStyle(track == .you ? Brand.Color.listening : Brand.Color.textTertiary)
+                .foregroundStyle(
+                    track == .you
+                        ? Brand.Color.listening
+                        : row.speaker == nil ? Brand.Color.textTertiary : Brand.Color.textSecondary
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.trailing, Brand.Meeting.speakerGap)
                 .frame(width: Brand.Meeting.speakerWidth, alignment: .leading)
             Text(text)
                 .font(Brand.Meeting.line)
@@ -36,8 +52,7 @@ struct MeetingPanelRow: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(track == .you ? "You" : "Them"): \(text)\(isFlagged ? ", marked" : "")")
+        .accessibilityLabel("\(speaker.spoken): \(text)\(isFlagged ? ", marked" : "")")
     }
 
     private var divider: some View {

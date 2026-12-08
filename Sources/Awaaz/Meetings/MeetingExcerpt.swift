@@ -15,8 +15,12 @@ struct MeetingExcerpt: Equatable {
 
         let id: Int
         let start: Double
+        var end: Double
         var content: Content
         var phrase: Int?
+        // ADR 0017 D45
+        /// The name Meet marked speaking over the line, nil until it has one.
+        var speaker: String?
     }
 
     private(set) var rows: [Row] = []
@@ -32,14 +36,35 @@ struct MeetingExcerpt: Equatable {
                 case .line(let track, let text) = rows[index].content
             {
                 rows[index].content = .line(track, text + " " + line.text)
+                rows[index].end = max(rows[index].end, line.end)
                 continue
             }
-            insert(start: line.start, content: .line(line.track, line.text), phrase: line.phrase)
+            insert(
+                start: line.start, end: line.end, content: .line(line.track, line.text),
+                phrase: line.phrase)
         }
     }
 
+    // ADR 0017 D45
+    /// Names the latest call rows from the marks Meet has sent so far, lined up as the call's are after it ends (ADR 0017 D42); a row keeps its name until the marks give it another. Returns whether a row changed.
+    mutating func name(by marks: MeetMarks) -> Bool {
+        let calls = rows.indices.filter { rows[$0].content.track == .call }
+            .suffix(MeetMarks.lagLines)
+        let lag = marks.lag(
+            over: calls.map { MeetMarks.Line(start: rows[$0].start, end: rows[$0].end) })
+        var changed = false
+        for index in calls {
+            guard let name = marks.name(from: rows[index].start, to: rows[index].end, lag: lag),
+                name != rows[index].speaker
+            else { continue }
+            rows[index].speaker = name
+            changed = true
+        }
+        return changed
+    }
+
     mutating func add(dictationAt start: Double) {
-        insert(start: start, content: .dictation)
+        insert(start: start, end: start, content: .dictation)
     }
 
     mutating func mark(at offset: Double) {
@@ -53,7 +78,9 @@ struct MeetingExcerpt: Equatable {
             })
     }
 
-    private mutating func insert(start: Double, content: Row.Content, phrase: Int? = nil) {
+    private mutating func insert(
+        start: Double, end: Double, content: Row.Content, phrase: Int? = nil
+    ) {
         let index = rows.lastIndex { $0.start <= start }.map { $0 + 1 } ?? 0
         if content == .dictation {
             let before = index > 0 ? rows[index - 1].content : nil
@@ -61,6 +88,7 @@ struct MeetingExcerpt: Equatable {
             guard before != .dictation, after != .dictation else { return }
         }
         made += 1
-        rows.insert(Row(id: made, start: start, content: content, phrase: phrase), at: index)
+        rows.insert(
+            Row(id: made, start: start, end: end, content: content, phrase: phrase), at: index)
     }
 }

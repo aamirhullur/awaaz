@@ -338,7 +338,8 @@ private struct LivePanel: View {
     var body: some View {
         MeetingPanelContent(
             appName: recording.appName, appIcon: appIcon, minute: meetings.minute,
-            isPaused: meetings.isPaused, excerpt: meetings.excerpt, markKeys: markKeys,
+            isPaused: meetings.isPaused, excerpt: meetings.excerpt, people: meetings.people,
+            markKeys: markKeys,
             actions: actions
         )
     }

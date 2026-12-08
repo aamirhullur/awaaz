@@ -6,6 +6,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- While a Google Meet call records, the panel shows who is on the call and names each line by who Meet showed speaking, the moment it is known, changing the name in place without moving the lines you are reading. Your own lines stay You.
 - Meetings on Google Meet name their speakers: when a call in a browser ends, each voice takes the name Meet showed speaking over most of its lines, lined up with the call's audio first so Meet running a second behind never names the wrong person, and the meeting keeps everyone Meet showed on the call. A name from Meet, or one you type, teaches Awaaz that voice, so the same person is named on a later call in any app once Awaaz has heard 30 seconds of them. A name you type always wins.
 - Settings has a Meetings tab: each call app or service with a rule shows Ask, Always or Never, so Always chosen on the ask card can be changed back, and Add App sets a rule before a call. History's shortcut in Settings is now Command-7.
 - When a call starts, a card drops from the Awaaz item: "Keep this Zoom call as text?", with Keep, Not now and Always for Zoom. Keep records the call as text, Always also records that app's calls (or that service's, for a call in a browser) without asking, and the card goes away as Not now after 15 seconds.

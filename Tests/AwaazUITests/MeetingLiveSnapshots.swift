@@ -221,6 +221,108 @@ extension OffscreenUI {
                 size: .width(Brand.Meeting.width + 24), named: "panel-long-line")
         }
 
+        // ADR 0011 D389
+        static var namedExcerpt: MeetingExcerpt {
+            var excerpt = Self.excerpt
+            excerpt.add([line(.call, at: 20, "And the release notes go out on Tuesday.")])
+            _ = excerpt.name(
+                by: MeetMarks([
+                    .init(name: "Tamsin Rook", start: 4, end: 6),
+                    .init(name: "Odile Fenwick", start: 16, end: 18),
+                ]))
+            return excerpt
+        }
+
+        static let crowd: [String] =
+            [
+                "Maximiliana Oyelaran-Featherstonehaugh", "Odile Fenwick", "Odile Marsh",
+                "Zo\u{EB} \u{C5}ngstr\u{F6}m",
+            ]
+            + ["Ash", "Bea", "Cole", "Dara", "Eli", "Fen", "Gus", "Hale"].flatMap { first in
+                ["Abbot", "Birch", "Crane", "Dunmore", "Ellery", "Frost", "Gale"].map {
+                    "\(first) \($0)"
+                }
+            }
+
+        static var crowdedExcerpt: MeetingExcerpt {
+            var excerpt = MeetingExcerpt()
+            excerpt.add([
+                line(.call, at: 2, "Can everyone hear me now?"),
+                line(.call, at: 6, "Yes, loud and clear."),
+                line(.call, at: 10, "Same here, though the room is echoing a little."),
+                line(.you, at: 14, "Let us start with the launch."),
+                line(.call, at: 18, "Hello?"),
+            ])
+            _ = excerpt.name(
+                by: MeetMarks([
+                    .init(name: crowd[0], start: 2, end: 4),
+                    .init(name: crowd[1], start: 6, end: 8),
+                    .init(name: crowd[2], start: 10, end: 12),
+                ]))
+            return excerpt
+        }
+
+        // ADR 0011 D389
+        @Test func panelWithMeetNames() {
+            Snapshots.assertScreens(
+                MeetingPanelContent(
+                    appName: "Google Meet", appIcon: nil, minute: 12, isPaused: false,
+                    excerpt: Self.namedExcerpt,
+                    people: ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"]
+                )
+                .meetingSurface(radius: Brand.Meeting.radius)
+                .padding(12),
+                size: .width(Brand.Meeting.width + 24), named: "panel-names")
+            Snapshots.assertScreens(
+                MeetingPanelContent(
+                    appName: "Google Meet", appIcon: nil, minute: 3, isPaused: false,
+                    excerpt: Self.crowdedExcerpt, people: Self.crowd
+                )
+                .meetingSurface(radius: Brand.Meeting.radius)
+                .padding(12),
+                size: .width(Brand.Meeting.width + 24), named: "panel-names-crowded")
+            Snapshots.assertScreens(
+                MeetingPanelContent(
+                    appName: "Google Meet", appIcon: nil, minute: 3, isPaused: false,
+                    excerpt: Self.crowdedExcerpt, people: [Self.crowd[0]]
+                )
+                .meetingSurface(radius: Brand.Meeting.radius)
+                .padding(12),
+                size: .width(Brand.Meeting.width + 24), named: "panel-names-one-long")
+        }
+
+        // ADR 0011 D389
+        @Test func aNameArrivingChangesOnlyTheName() throws {
+            for scrolledUp in [false, true] {
+                let model = LinesModel(Self.manyExcerpt(40))
+                try Offscreen.host(
+                    PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                    appearance: .light
+                ) { host in
+                    let scroll = try #require(PanelScroll(host))
+                    if scrolledUp {
+                        scroll.wheel(by: 300)
+                        try #require(PanelScroll.pump(host) { !scroll.isAtBottom })
+                    }
+                    let before = try #require(PanelScroll.still(host))
+                    let place = scroll.offset
+                    let named = model.excerpt.name(
+                        by: MeetMarks([.init(name: "Maximiliana Oyelaran", start: 0, end: 200)]))
+                    try #require(named)
+                    for _ in 0..<5 { PanelScroll.turn(host) }
+                    let after = try #require(PanelScroll.still(host))
+                    #expect(abs(scroll.offset - place) < 1, "the lines stay where they were")
+                    let pixels = Sheet.Pixels(after)
+                    let changed = Sheet.difference(Sheet.Pixels(before), pixels)
+                    let box = try #require(changed.box, "the names show")
+                    let scale = Double(pixels.width) / (Brand.Meeting.width + 24)
+                    #expect(
+                        box.width <= Brand.Meeting.speakerWidth * scale,
+                        "only the speaker column changes, no line moves or rewraps: \(box)")
+                }
+            }
+        }
+
         // ADR 0011 D384
         @Test func aLongLineShowsInFull() throws {
             let image = Offscreen.image(
