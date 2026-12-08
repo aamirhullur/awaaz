@@ -17,28 +17,27 @@ struct MeetHost {
         }
     }
 
-    final class Flag: Sendable {
-        let value = Atomic(true)
+    enum Step: Sendable {
+        case signal(MeetSignal)
+        case closed(ObjectIdentifier)
+        case ended
     }
 
     struct Link {
         let client: RemoteClient
         let replies: Task<Void, Never>
-        private let open: Flag
 
-        var isOpen: Bool { open.value.load(ordering: .acquiring) }
+        var id: ObjectIdentifier { ObjectIdentifier(client) }
 
-        init(_ client: RemoteClient, output: FileHandle) {
+        init(_ client: RemoteClient, output: FileHandle, steps: AsyncStream<Step>.Continuation) {
             self.client = client
-            let open = Flag()
-            self.open = open
             replies = Task {
                 do {
                     for try await event in client.events {
                         try output.write(contentsOf: MeetHost.frame(Wire.line(event).dropLast()))
                     }
                 } catch {}
-                open.value.store(false, ordering: .releasing)
+                steps.yield(.closed(ObjectIdentifier(client)))
             }
         }
     }
@@ -91,24 +90,57 @@ struct MeetHost {
     }
 
     // ADR 0015 D26
-    func run<Input: AsyncIteratorProtocol<UInt8, any Error>>(_ input: Input) async -> Outcome {
-        var frames = NativeFrames(input)
+    func run<Input: AsyncIteratorProtocol<UInt8, any Error>>(
+        _ input: sending Input
+    ) async
+        -> Outcome
+    {
+        let (steps, sink) = AsyncStream.makeStream(of: Step.self)
+        let reader = Task {
+            var frames = NativeFrames(input)
+            while let frame = try? await frames.next() {
+                guard case .message(let bytes) = frame, let signal = MeetSignal(message: bytes)
+                else { continue }
+                sink.yield(.signal(signal))
+            }
+            sink.yield(.ended)
+        }
+        defer { reader.cancel() }
         var link: Link?
         var roster: MeetSignal?
         var muted: MeetSignal?
         var left = false
-        while !left, let frame = try? await frames.next() {
-            guard case .message(let bytes) = frame, let signal = MeetSignal(message: bytes)
-            else { continue }
-            left = signal == .left
-            switch signal {
-            case .roster: roster = signal
-            case .muted: muted = signal
-            case .speaking, .stopped, .left: break
+        var quiet = false
+        loop: for await step in steps {
+            switch step {
+            case .ended:
+                break loop
+            case .closed(let closed):
+                guard let current = link, current.id == closed, !quiet else { continue }
+                quiet = true
+                let kept = [roster, muted].compactMap(\.self)
+                link = kept.isEmpty ? nil : connect(sending: kept, steps: sink)
+            case .signal(let signal):
+                quiet = false
+                switch signal {
+                case .roster: roster = signal
+                case .muted: muted = signal
+                case .speaking, .stopped, .left: break
+                }
+                let kept = [roster, muted].compactMap(\.self)
+                if let current = link, current.client.offer(.meet(signal)) {
+                    link = current
+                } else {
+                    link = connect(
+                        sending: kept.contains(signal) ? kept : kept + [signal], steps: sink)
+                }
+                if signal == .left {
+                    left = true
+                    break loop
+                }
             }
-            link = relay(signal, on: link, then: [roster, muted].compactMap(\.self))
         }
-        if !left, let open = link, open.isOpen { open.client.offer(.meet(.left)) }
+        if !left, let link { link.client.offer(.meet(.left)) }
         if let link {
             // ADR 0015 D28
             link.client.finish(within: drainLimit)
@@ -117,17 +149,15 @@ struct MeetHost {
         return .done
     }
 
-    private func relay(_ signal: MeetSignal, on link: Link?, then kept: [MeetSignal]) -> Link? {
-        // ADR 0015 D28
-        if let link, link.isOpen {
-            link.client.offer(.meet(signal))
-            return link
-        }
+    // ADR 0015 D26
+    private func connect(
+        sending signals: [MeetSignal], steps: AsyncStream<Step>.Continuation
+    )
+        -> Link?
+    {
         guard let client = try? RemoteClient(path: socket) else { return nil }
-        let made = Link(client, output: output)
-        for signal in kept.contains(signal) ? kept : kept + [signal] {
-            client.offer(.meet(signal))
-        }
+        let made = Link(client, output: output, steps: steps)
+        for signal in signals { client.offer(.meet(signal)) }
         return made
     }
 }

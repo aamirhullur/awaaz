@@ -227,6 +227,8 @@ final class LineSocket: Sendable {
         queue.async { [self] in shut() }
     }
 
+    var isClosed: Bool { io.withLock { $0.closed || $0.finishing } }
+
     static func send(_ bytes: ArraySlice<UInt8>, file: Int32, on fd: Int32) -> Int {
         var control = [UInt8](repeating: 0, count: headerSize + MemoryLayout<Int32>.size)
         control.withUnsafeMutableBytes { raw in

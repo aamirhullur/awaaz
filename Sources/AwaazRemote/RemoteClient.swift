@@ -92,9 +92,11 @@ public final class RemoteClient: Sendable {
         send(line: Wire.line(request), file: file)
     }
 
-    /// Sends one request unless the connection already holds too much unsent, then drops it.
-    public func offer(_ request: Request) {
+    /// Sends one request unless the connection already holds too much unsent, then drops it; false when the connection is already closed.
+    @discardableResult public func offer(_ request: Request) -> Bool {
+        guard !socket.isClosed else { return false }
         socket.write(Wire.line(request), dropsWhenFull: true)
+        return true
     }
 
     /// Closes the connection, which cancels a request still running.

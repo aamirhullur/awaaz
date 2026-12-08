@@ -33,7 +33,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         var meet: AsyncStream<MeetSignal>.Continuation?
         var left = false
         var pending = 0
-        var permit = Permit.asking
+        var permit: Permit?
 
         // ADR 0015 D24
         func end() {
@@ -42,10 +42,43 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
     }
 
-    private enum Permit {
-        case asking
-        case allowed
-        case refused
+    // ADR 0015 D29
+    private final class Permit: Sendable {
+        private enum Answer {
+            case asking
+            case allowed
+            case refused
+        }
+
+        private let state = Mutex((answer: Answer.asking, granted: false, everAllowed: false))
+
+        var allowed: Bool { state.withLock { $0.answer == .allowed } }
+        var everAllowed: Bool { state.withLock { $0.everAllowed } }
+
+        func answer(_ allowed: Bool) -> Bool {
+            state.withLock { state in
+                guard state.answer == .asking else { return false }
+                state.answer = allowed ? .allowed : .refused
+                state.everAllowed = allowed
+                return !allowed && state.granted
+            }
+        }
+
+        func revoke() {
+            state.withLock { $0.answer = .refused }
+        }
+
+        func grant() -> Bool {
+            state.withLock { state in
+                switch state.answer {
+                case .asking:
+                    state.granted = true
+                    return false
+                case .allowed: return false
+                case .refused: return true
+                }
+            }
+        }
     }
 
     private enum Taken {
@@ -164,20 +197,25 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         }
         guard kinds.contains(.meetNames) else { return }
         // ADR 0015 D29
-        ending { _ in true }
+        ending { permit in
+            permit.revoke()
+            return true
+        }
     }
 
     /// Ends every Meet connection that was refused, so its helper connects again and sends its call afresh; the person turned those switches on.
     public func grant(_ kinds: Set<Access>) {
         guard kinds.contains(.meetNames) else { return }
         // ADR 0015 D29
-        ending { $0 != .allowed }
+        ending { $0.grant() }
     }
 
     private func ending(_ which: @escaping @Sendable (Permit) -> Bool) {
         queue.async { [self] in
             let sockets = state.withLock { state in
-                state.peers.values.filter { $0.meet != nil && which($0.permit) }.map(\.socket)
+                state.peers.values.compactMap { peer in
+                    peer.permit.map(which) == true ? peer.socket : nil
+                }
             }
             for socket in sockets { socket.close() }
         }
@@ -322,17 +360,19 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 let (signals, sink) = AsyncStream.makeStream(
                     of: MeetSignal.self, bufferingPolicy: .bufferingOldest(meetBacklog + 1))
                 peer.meet = sink
+                let permit = Permit()
+                peer.permit = permit
                 Task { [self] in
                     // ADR 0015 D29
                     let allowed = await hearing.allows(Ask(.meetCall, caller: caller(of: id)))
-                    self.state.withLock { $0.peers[id]?.permit = allowed ? .allowed : .refused }
+                    if permit.answer(allowed) { socket.close() }
                     for await signal in signals {
                         self.state.withLock { state in
                             guard state.peers[id] != nil else { return }
                             state.peers[id]?.pending -= 1
                             state.meetPending -= 1
                         }
-                        if allowed {
+                        if signal == .left ? permit.everAllowed : permit.allowed {
                             await hearing.meet(signal, call: id)
                         } else if signal != .left {
                             reply(.failed(.off), to: id, on: socket)
