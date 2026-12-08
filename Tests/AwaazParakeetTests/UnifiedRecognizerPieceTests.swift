@@ -331,6 +331,32 @@ private final class WholeLoads: Sendable {
         #expect(await whole.mostAtOnce == 1)
     }
 
+    @Test(.timeLimit(.minutes(3))) func anUnusedHeadStartNeverRunsBesideTheReleasePass()
+        async throws
+    {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let encoder = Gate()
+        let recognizer = try await streaming(whole, encoder: encoder, in: folder)
+
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await recognizer.feed(spoken(seconds: 0.5))
+        await recognizer.released()
+        let entered = await eventually { await whole.gate.windows > 0 }
+        try #require(entered, "the head start's window entered the engine")
+        await recognizer.feed(spoken(seconds: 0.5))
+        let finished = Task { try await recognizer.finish() }
+        for await _ in encoder.firstEntered { break }
+        _ = await recognizer.currentReadiness
+        #expect(await whole.heard.count == 1, "the release pass ran beside the head start")
+        await whole.gate.release()
+        await encoder.release()
+
+        #expect(try await finished.value == "hi")
+        #expect(await whole.mostAtOnce == 1)
+    }
+
     @Test func cancellationTakesPrecedenceOverAnEngineFailure() async throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }
