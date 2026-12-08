@@ -54,22 +54,22 @@ import Testing
     @Test(
         "a digit is read as the word it says, so a run spelled with one becomes the word",
         arguments: [
-            ("we moved off of 5tran and", "we moved off of fivetran and"),
-            ("This is what our 5tran looks like", "This is what our fivetran looks like"),
-            ("data we get from 5 tran", "data we get from fivetran"),
-            ("5tran is slow", "Fivetran is slow"),
-            ("research into 5TRAN limits", "research into fivetran limits"),
-            ("it pasted five tran", "it pasted fivetran"),
+            ("we moved off of 5trox and", "we moved off of fivetrox and"),
+            ("This is what our 5trox looks like", "This is what our fivetrox looks like"),
+            ("data we get from 5 trox", "data we get from fivetrox"),
+            ("5trox is slow", "Fivetrox is slow"),
+            ("research into 5TROX limits", "research into fivetrox limits"),
+            ("it pasted five trox", "it pasted fivetrox"),
         ])
     func readsDigitsAsWords(text: String, expected: String) {
-        #expect(DictionaryMatcher(words: ["fivetran"]).correct(text) == expected)
+        #expect(DictionaryMatcher(words: ["fivetrox"]).correct(text) == expected)
     }
 
     @Test(
         "a run with a digit that does not say the dictionary word stays",
-        arguments: ["we moved off of 6tran", "it is 5 now", "a 5 run", "5", "5tran5"])
+        arguments: ["we moved off of 6trox", "it is 5 now", "a 5 run", "5", "5trox5"])
     func leavesOtherDigitsAlone(text: String) {
-        #expect(DictionaryMatcher(words: ["fivetran", "Aedne"]).correct(text) == text)
+        #expect(DictionaryMatcher(words: ["fivetrox", "Aedne"]).correct(text) == text)
     }
 
     @Test(

@@ -399,20 +399,20 @@ import Testing
 
     // ADR 0009 D136
     @Test func aWordAddedForADigitIsTracedToItsFix() async throws {
-        try await withRig(takes: ["we moved off of 5 tran last quarter for the sync"]) { rig in
+        try await withRig(takes: ["we moved off of 5 trox last quarter for the sync"]) { rig in
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(
-                try fixed(rig, to: "we moved off of 5TRAN last quarter for the sync"))
+                try fixed(rig, to: "we moved off of 5TROX last quarter for the sync"))
             #expect(await eventually { (try? rig.store.fixOutcomes(takes: [take]))?.count == 1 })
             let outcome = try #require(try rig.store.fixOutcomes(takes: [take]).first)
             #expect(outcome.kind == .addedDigitWord)
-            #expect(outcome.spoken == "5 tran")
-            #expect(outcome.written == "5TRAN")
+            #expect(outcome.spoken == "5 trox")
+            #expect(outcome.written == "5TROX")
             let record = try #require(try rig.store.wordRecords().first)
-            #expect(record.word == "5TRAN")
+            #expect(record.word == "5TROX")
             #expect(record.origin == .learned)
-            #expect(record.heard == "5 tran")
+            #expect(record.heard == "5 trox")
             #expect(record.takeID == take)
         }
     }

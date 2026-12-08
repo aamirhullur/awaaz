@@ -87,24 +87,24 @@ import Testing
 
     // ADR 0009 D160
     @Test func aWordAddedForADigitSaysSoWithUndo() {
-        let text = "So I changed 5 tran to 5 tran"
+        let text = "So I changed 5 trox to 5 trox"
         let word = outcome(
-            .addedDigitWord, pasted: "5 tran", typed: "5TRAN", spoken: "5 tran",
-            written: "5TRAN", range: 13..<19)
+            .addedDigitWord, pasted: "5 trox", typed: "5TROX", spoken: "5 trox",
+            written: "5TROX", range: 13..<19)
         #expect(
-            lines(text, outcomes: [word], words: ["5TRAN"]) == [
+            lines(text, outcomes: [word], words: ["5TROX"]) == [
                 TakeLine(
                     id: 0,
                     text:
-                        "You changed this to 5TRAN after it was pasted. 5TRAN is in your Dictionary as a word.",
-                    actionTitle: "Undo", action: .undoAddedWord("5TRAN", heard: "5 tran"),
+                        "You changed this to 5TROX after it was pasted. 5TROX is in your Dictionary as a word.",
+                    actionTitle: "Undo", action: .undoAddedWord("5TROX", heard: "5 trox"),
                     underlines: [NSRange(location: 13, length: 6)])
             ])
         var noticed = word
         noticed.noticed = true
         #expect(
-            lines(text, outcomes: [noticed], words: ["5TRAN"]).map(\.text) == [
-                "5TRAN is in your Dictionary as a word."
+            lines(text, outcomes: [noticed], words: ["5TROX"]).map(\.text) == [
+                "5TROX is in your Dictionary as a word."
             ])
         #expect(lines(text, outcomes: [word]).isEmpty)
     }

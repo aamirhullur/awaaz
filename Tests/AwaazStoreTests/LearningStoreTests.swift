@@ -91,7 +91,7 @@ import Testing
                 let store = try TakeStore(directory: directory, custody: custody)
                 #expect(
                     try store.learnWord(
-                        "5TRAN", heard: "5 tran", appBundleID: "com.example.chat",
+                        "5TROX", heard: "5 trox", appBundleID: "com.example.chat",
                         appName: "Chat", takeID: Self.take, at: Self.day))
                 try store.addWord("aevon", at: Self.day)
                 #expect(try !store.learnWord("aevon", heard: "avvon", at: Self.day))
@@ -100,11 +100,11 @@ import Testing
             #expect(
                 try reopened.wordRecords() == [
                     WordRecord(
-                        word: "5TRAN", origin: .learned, heard: "5 tran", createdAt: Self.day,
+                        word: "5TROX", origin: .learned, heard: "5 trox", createdAt: Self.day,
                         appBundleID: "com.example.chat", appName: "Chat", takeID: Self.take),
                     WordRecord(word: "aevon", origin: .typed, createdAt: Self.day),
                 ])
-            #expect(try reopened.vocabulary().words == ["5TRAN", "aevon"])
+            #expect(try reopened.vocabulary().words == ["5TROX", "aevon"])
         }
     }
 
@@ -129,15 +129,15 @@ import Testing
 
     @Test func removingALearnedWordNeverLearnsItsPair() throws {
         try withStore { store in
-            try store.learnWord("5TRAN", heard: "5 tran", at: Self.day)
+            try store.learnWord("5TROX", heard: "5 trox", at: Self.day)
             try store.addWord("aevon")
-            try store.removeLearnedWord("5TRAN", at: Self.day)
+            try store.removeLearnedWord("5TROX", at: Self.day)
             try store.removeLearnedWord("aevon", at: Self.day)
             #expect(try store.wordRecords().isEmpty)
             #expect(
                 try store.neverLearnPairs() == [
                     NeverLearnPair(
-                        heard: "5 tran", written: "5TRAN", reason: .removed, at: Self.day)
+                        heard: "5 trox", written: "5TROX", reason: .removed, at: Self.day)
                 ])
             #expect(try store.learnHealth().removed == 1)
         }
@@ -145,7 +145,7 @@ import Testing
 
     @Test func removingEveryLearnedRuleTakesTheLearnedWordsToo() throws {
         try withStore { store in
-            try store.learnWord("5TRAN", heard: "5 tran", at: Self.day)
+            try store.learnWord("5TROX", heard: "5 trox", at: Self.day)
             try store.addWord("aevon")
             try store.learnReplacement(Replacement(spoken: "versal", written: "vercel"))
             #expect(try store.removeLearnedReplacements() == 2)

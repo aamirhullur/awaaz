@@ -82,7 +82,7 @@ Whether it has shown, and was put back in the queue when a take started over it.
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.parts)
 
-The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid ("5TRAN", 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
+The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid ("5TROX", 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
 
 ### D14. Dictionary words never hide a rule in question
 
@@ -178,7 +178,7 @@ Said in the pill with Undo, as a learned rule is: a word added unseen ("abaz", 2
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.act)
 
-The take's line keeps every added word, so one the notice never showed ("5TRAN", 2026-11-16) can still be found and undone.
+The take's line keeps every added word, so one the notice never showed ("5TROX", 2026-11-16) can still be found and undone.
 
 ### D30. Decision logs name words only in Dev
 
@@ -706,7 +706,7 @@ A word and a replacement may share a heard side; editing either keeps it.
 
 Where: `Tests/AwaazTests/DictionaryRowsTests.swift` (DictionaryRowsTests.aWordAFixAddedSaysSoAndListsAsLearned)
 
-A word a fix added looked exactly like one the person typed, so "abaz" and "5TRAN" sat in the dictionary unseen (2026-11-16).
+A word a fix added looked exactly like one the person typed, so "abaz" and "5TROX" sat in the dictionary unseen (2026-11-16).
 
 ### D118. Removing a learned word blocks relearning
 
@@ -814,7 +814,7 @@ A message that changes a learned rule back and adds a word still asks about the 
 
 Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aWordAddedBesideAMisfireStillAsksAboutTheRule)
 
-Then the word it added, which the question once hid ("5TRAN", 2026-11-16).
+Then the word it added, which the question once hid ("5TROX", 2026-11-16).
 
 ### D136. Digit fix traced to its take
 
@@ -964,7 +964,7 @@ The lines under a take's text: what its fixes did and what the dictionary change
 
 Where: `Tests/AwaazTests/TakeLineTests.swift` (TakeLineTests.aWordAddedForADigitSaysSoWithUndo)
 
-A word added for a digit kept no line, so when its notice never showed it was added without a trace ("5TRAN", 2026-11-16).
+A word added for a digit kept no line, so when its notice never showed it was added without a trace ("5TROX", 2026-11-16).
 
 ### D161. Learned count matches the Learned tab
 

@@ -220,7 +220,7 @@ The runs of words that already are a dictionary word as written, which stay as t
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
 
-A digit is also read as the word it says, so "5tran" and "5 tran" are spelled like fivetran: an exact spelling only, never a near miss.
+A digit is also read as the word it says, so "5trox" and "5 trox" are spelled like fivetrox: an exact spelling only, never a near miss.
 
 ### D37. Single dictionary words never make common words
 
@@ -328,7 +328,7 @@ Lowercase, letters and digits only, without a possessive "'s".
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (spoken)
 
-`letters` with each run of digits written as the number it says: "fivetran" for "5tran".
+`letters` with each run of digits written as the number it says: "fivetrox" for "5trox".
 
 ### D55. Common words ending in apostrophe s are not possessive
 
@@ -576,23 +576,23 @@ Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLea
 
 The provenance path pastes byte for byte what the dictionary and the shaper always did.
 
-### D96. Matcher fixture from real misheard takes
+### D96. Matcher fixture of made-up misheard forms
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.matcher)
 
-Words from real takes the live engine got wrong, plus a few that look like common words.
+Dictionary words with made-up misheard forms of the kinds the live engine writes, such as a split word or a near spelling, plus a few that look like common words.
 
 ### D97. Digits read as the word they say
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests digit test)
 
-Parakeet wrote Fivetran as "5tran", "5 tran" and "5TRAN" in one day (2026-11-16), after a fix had added fivetran to the dictionary, and only "five tran" came out right.
+Parakeet wrote Fivetrox as "5trox", "5 trox" and "5TROX" in one day (2026-11-16), after a fix had added fivetrox to the dictionary, and only "five trox" came out right.
 
 ### D98. Replacement written side is matched
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests written side test)
 
-The Dictionary page keeps words as replacements: what they write is matched too, here from a real dictionary on 2026-10-04.
+The Dictionary page keeps words as replacements: what they write is matched too, here with made-up replacements and misheard forms.
 
 ### D99. Accent merged sounds reach uncommon word
 

@@ -297,25 +297,25 @@ import Testing
     // ADR 0009 D117
     @Test func aWordAFixAddedSaysSoAndListsAsLearned() throws {
         let rows = DictionaryRows.replacements(
-            from: Vocabulary(words: ["5TRAN", "abaz", "aevon"]),
+            from: Vocabulary(words: ["5TROX", "abaz", "aevon"]),
             words: [
                 WordRecord(
-                    word: "5TRAN", origin: .learned, heard: "5 tran", createdAt: Self.now,
+                    word: "5TROX", origin: .learned, heard: "5 trox", createdAt: Self.now,
                     appName: "T3 Code"),
                 WordRecord(word: "abaz"),
                 WordRecord(word: "aevon", origin: .typed, createdAt: Self.now),
             ])
-        #expect(rows.map(\.heard) == ["5TRAN", "abaz", "aevon"])
+        #expect(rows.map(\.heard) == ["5TROX", "abaz", "aevon"])
         let fromFix = try #require(Self.source(rows[0]))
         #expect(fromFix.hasPrefix("Learned in T3 Code, today "))
         #expect(Self.source(rows[1]) == nil)
         #expect(Self.source(rows[2])?.hasPrefix("Added by you, today ") == true)
-        #expect(rows.filter(DictionaryRows.Tab.learned.includes).map(\.heard) == ["5TRAN"])
+        #expect(rows.filter(DictionaryRows.Tab.learned.includes).map(\.heard) == ["5TROX"])
         #expect(rows.map(DictionaryRows.fired) == [nil, nil, nil])
         // ADR 0009 D118
         #expect(
             try DictionaryRows.replacementEdits(from: rows[0], to: nil, among: rows)
-                == [.removeLearnedWord("5TRAN"), .removeLearned(spoken: "5TRAN")])
+                == [.removeLearnedWord("5TROX"), .removeLearned(spoken: "5TROX")])
         #expect(
             try DictionaryRows.replacementEdits(from: rows[2], to: nil, among: rows)
                 == [.removeWord("aevon"), .removeReplacement(spoken: "aevon")])
