@@ -218,11 +218,12 @@ nonisolated enum Pointer {
         }
     }
 
+    // ADR 0013 D355
     private static func senses(mayListen: Bool) -> Presence.Senses {
         Presence.Senses(
             now: ProcessInfo.processInfo.systemUptime,
             idle: CGEventSource.secondsSinceLastEventType(
-                .hidSystemState, eventType: CGEventType(rawValue: ~0)!),
+                .combinedSessionState, eventType: CGEventType(rawValue: ~0)!),
             mayListen: mayListen, secureInput: IsSecureEventInputEnabled(),
             tapOn: tap.withLock { $0.map { CGEvent.tapIsEnabled(tap: $0) } ?? false })
     }

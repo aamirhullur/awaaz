@@ -26,6 +26,8 @@ Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--
                 no result; the flake gate runs a pull request's suites this way.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
+  AWAAZ_SCRATCH_PATH  the build folder for tests, .build-verify when unset; in a worktree,
+                set it to .build so swift test, this script and script/e2e.sh share one build.
 """
 
 import argparse
