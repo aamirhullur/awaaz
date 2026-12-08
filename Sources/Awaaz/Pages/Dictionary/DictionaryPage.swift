@@ -10,6 +10,7 @@ struct DictionaryPage: View {
     @State private var removingAllLearned: RemoveAllLearnedQuestion?
     @State private var removeAllIsShort = false
 
+    // ADR 0013 D402
     init(removingAllLearned learnedCount: Int? = nil) {
         _removingAllLearned = State(initialValue: learnedCount.map(RemoveAllLearnedQuestion.init))
     }

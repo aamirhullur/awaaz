@@ -16,6 +16,7 @@ struct HistoryView: View {
     // ADR 0011 D155
     @FocusState private var listFocused: Bool
 
+    // ADR 0013 D402
     init(model: HistoryModel, deletingSelection: Bool = false) {
         self.model = model
         _deleting = State(
