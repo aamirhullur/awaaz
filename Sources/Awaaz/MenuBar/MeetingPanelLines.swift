@@ -161,6 +161,11 @@ struct MeetingPanelLines: View {
         switch request {
         case .stay:
             break
+        case .hold:
+            guard !position.isPositionedByUser else { break }
+            withTransaction(Transaction(animation: nil)) {
+                position.scrollTo(y: here.offset)
+            }
         case .bottom:
             withAnimation(reduceMotion ? nil : Brand.Meeting.rowMove) {
                 position.scrollTo(y: here.bottom)

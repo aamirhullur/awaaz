@@ -379,6 +379,47 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
+        @Test(.timeLimit(.minutes(1)))
+        func theScrollerScrollsTheLinesBackAndLatestReturns() throws {
+            let model = LinesModel(Self.manyExcerpt(6))
+            try Offscreen.host(
+                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                let grown = scroll.document
+                model.excerpt.add(Self.lines(from: 6, count: 1))
+                try #require(
+                    PanelScroll.pump(host) { scroll.document > grown && scroll.isAtBottom },
+                    "the new line is followed")
+                _ = PanelScroll.still(host)
+                let scroller = try #require(scroll.view.verticalScroller)
+                let range = scroll.document - scroll.view.contentView.bounds.height
+                for value in [0.5, 0.2] {
+                    scroller.setAccessibilityValue(value as NSNumber)
+                    let left = scroll.offset
+                    #expect(left < range - LinesFollow.slack, "the scroller moves the lines up")
+                    _ = PanelScroll.still(host)
+                    #expect(
+                        scroll.offset == left,
+                        "the lines stay at \(left) where the scroller left them, not \(scroll.offset)"
+                    )
+                }
+                let held = scroll.offset
+                let longer = scroll.document
+                model.excerpt.add(Self.lines(from: 7, count: 1))
+                try #require(PanelScroll.pump(host) { scroll.document != longer })
+                _ = PanelScroll.still(host)
+                #expect(scroll.offset == held, "a new line lands below and leaves the lines alone")
+                model.presses += 1
+                #expect(
+                    PanelScroll.pump(host) { scroll.isAtBottom }, "Latest reaches the newest line")
+                _ = PanelScroll.still(host)
+                #expect(scroll.isAtBottom, "Latest rests at the newest line")
+            }
+        }
+
+        // ADR 0011 D384
         @Test(.timeLimit(.minutes(1)), arguments: [false, true])
         func latestAndANewLineInOneTurnRestAtTheBottomAndFollow(reduceMotion: Bool) throws {
             let model = LinesModel(Self.mixedExcerpt)
