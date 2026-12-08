@@ -38,6 +38,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- The meeting panel stays where you scroll it with its scroll bar through Accessibility. Before, it jumped back to the newest line, and a jump to the latest line pressed during that could stop short and leave the button showing.
 - The meeting panel keeps following the call as each new line arrives. Now and then it stopped partway down while you were at the bottom, showed the jump to the latest line, and left the newest lines below until you scrolled.
 - Letting go of the key right after pressing it, while the microphone was still opening, now keeps the end of what you said. The stop used to miss the take that was still starting and skip the short wait for your last words.
 - A call's voices are still sorted after a long dictation mid-call or when the call starts while the speech engine loads. A couple of minutes of call heard at once used to leave the whole call unsorted, every line reading Them.

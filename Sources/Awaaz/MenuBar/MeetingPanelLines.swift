@@ -7,6 +7,7 @@ struct MeetingPanelLines: View {
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
     @State private var position = ScrollPosition()
+    @State private var landing = false
     @State private var place = LinesFollow.Place()
     @State private var above: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -42,7 +43,13 @@ struct MeetingPanelLines: View {
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
             old, new in
             place = new
-            scroll(follow.moved(from: old, to: new, by: mover), at: new)
+            let request = follow.moved(from: old, to: new, by: mover)
+            if landing, new.offset != old.offset {
+                landing = false
+                scroll(follow.settled(at: new), at: new)
+            } else {
+                scroll(request, at: new)
+            }
         }
         .onScrollGeometryChange(for: CGFloat.self) {
             min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
@@ -161,11 +168,18 @@ struct MeetingPanelLines: View {
         switch request {
         case .stay:
             break
+        case .hold:
+            guard !position.isPositionedByUser else { break }
+            withTransaction(Transaction(animation: nil)) {
+                position.scrollTo(y: here.offset)
+            }
         case .bottom:
+            landing = reduceMotion
             withAnimation(reduceMotion ? nil : Brand.Meeting.rowMove) {
                 position.scrollTo(y: here.bottom)
             }
         case .end:
+            landing = reduceMotion
             withAnimation(reduceMotion ? nil : Brand.Meeting.jumpMove) {
                 position.scrollTo(id: Self.end, anchor: .bottom)
             }
