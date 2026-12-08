@@ -300,4 +300,48 @@ extension HotkeyTakeTests {
             #expect(stored.first?.finalText.contains("my secret address") == true)
         }
     }
+
+    // ADR 0001 D77
+    @Test(.timeLimit(.minutes(3)))
+    func aRequestWhoseRecognizerNeverFinishesIsAnswered() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let first = try Self.opened(tone)
+        let second = try Self.opened(tone)
+        defer {
+            close(first)
+            close(second)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the file", "from the next file"], finishHangs: true, slowFinishes: 1)
+        try await withRig(recognizer: recognizer) { rig in
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: first, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                })
+            let answered = await rig.clock.run(
+                budget: .seconds(1) + TakeCoordinator.stuckAfter + .seconds(1)
+            ) { answer.value != nil }
+            #expect(answered, "nobody cancels the request, and its client still hears an answer")
+            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            let next = Answered()
+            #expect(
+                await eventually {
+                    next.value = await rig.coordinator.hear(
+                        audio: second, locale: Self.english, shaped: false
+                    ) { _ in }
+                    return next.value != .failure(.busy)
+                }, "a request after the one that never finished is heard")
+            #expect(
+                next.value
+                    == .success(FileFeed.Heard(text: "from the next file", duration: .seconds(1))))
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
 }
