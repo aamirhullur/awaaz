@@ -120,6 +120,7 @@ import Testing
         "AwaazE2ETests/MeetingLiveTests.swift": .init(
             [
                 "try await Task.sleep(for: .seconds(1))",
+                "try await Task.sleep(for: .seconds(1))",
                 "try await Task.sleep(for: MeetingFixture.every + .seconds(1))",
                 "try await Task.sleep(for: MeetingFixture.every * 2)",
                 "try await Task.sleep(for: MeetingFixture.every * 2 + .seconds(1))",
@@ -129,7 +130,7 @@ import Testing
                 "try await Task.sleep(for: .seconds(11))", "let pressed = ContinuousClock.now",
                 "#expect(ContinuousClock.now - pressed < .seconds(1))",
             ],
-            "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, no panel opens mid-take, a click on the saved card leaves the focus where it was, and the card holds under the pointer past its time, and new lines leave a scrolled-up panel where it was; nothing in Accessibility marks the end of a wait for nothing. The saved card's timings measure how long it stayed and how fast it lifted, never wait on it"
+            "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, no panel opens mid-take, a click on the saved card leaves the focus where it was, and the card holds under the pointer past its time, new lines leave a scrolled-up panel where it was, and nothing records a second after Not now; nothing in Accessibility marks the end of a wait for nothing. The saved card's timings measure how long it stayed and how fast it lifted, never wait on it"
         ),
         "AwaazE2ETests/Harness/AppSession.swift": .init(
             ["try await Task.sleep(for: .milliseconds(150))"],

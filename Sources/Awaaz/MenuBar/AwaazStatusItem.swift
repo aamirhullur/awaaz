@@ -37,6 +37,7 @@ final class AwaazStatusItem: NSObject {
     private var tag: MeetingWindow?
     private var lifting: MeetingWindow?
     private let saved: SavedCards
+    private let asks: AskCards
     private let anchor: CardAnchor
     private var tagMinute: Int?
     private var menuDuringCall = false
@@ -50,6 +51,7 @@ final class AwaazStatusItem: NSObject {
         self.item = item
         self.menu = menu
         saved = SavedCards(meetings: appState.meetings)
+        asks = AskCards(watcher: appState.callWatcher, card: saved.card)
         anchor = CardAnchor(menu: menu) { [weak item] in item?.button?.window }
         super.init()
         if let button = item.button {
@@ -247,7 +249,14 @@ final class AwaazStatusItem: NSObject {
         }
         saved.card.highlight = { [anchor] in anchor.light($0) }
         anchor.highlight = { [weak self] in self?.item.button?.highlight($0) }
-        anchor.menuOpens = { [saved] in saved.menuOpens() }
+        anchor.menuOpens = { [saved, asks] in
+            asks.menuOpens()
+            saved.menuOpens()
+        }
+        asks.settleItem = saved.settleItem
+        asks.answers = { [appState] call, answer in
+            appState.answer(call, answer)
+        }
         anchor.itemMoves = { [saved] in saved.card.follow() }
         saved.card.up = { [anchor] in anchor.follows($0) }
     }

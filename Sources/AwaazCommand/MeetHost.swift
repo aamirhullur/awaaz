@@ -50,6 +50,8 @@ struct MeetHost {
     let socket: String
     let output: FileHandle
     var drainLimit = DispatchTimeInterval.seconds(2)
+    // ADR 0015 D30
+    var handled: @Sendable () -> Void = {}
 
     static func frame(_ message: some Collection<UInt8>) -> [UInt8] {
         let length = UInt32(message.count)
@@ -112,6 +114,7 @@ struct MeetHost {
         var left = false
         var quiet = false
         loop: for await step in steps {
+            defer { handled() }
             switch step {
             case .ended:
                 break loop

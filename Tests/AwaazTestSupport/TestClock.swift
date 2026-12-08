@@ -1,3 +1,5 @@
+import Darwin
+import Foundation
 import Synchronization
 
 // ADR 0013 D217
@@ -24,6 +26,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         let id: Int
         let deadline: Instant
         let continuation: CheckedContinuation<Void, any Error>
+        let setBy: [NSNumber]
     }
 
     private struct State {
@@ -45,8 +48,51 @@ public nonisolated final class TestClock: Clock, Sendable {
 
     public var deadlines: [Instant] { state.withLock { $0.sleepers.map(\.deadline) } }
 
+    // ADR 0013 D390
+    public var pending: [String] {
+        let (now, sleepers) = state.withLock { ($0.now, $0.sleepers) }
+        return sleepers.map {
+            "due in \(now.duration(to: $0.deadline)), set by \(Self.caller($0.setBy))"
+        }
+    }
+
+    static func caller(_ addresses: [NSNumber]) -> String {
+        for address in addresses {
+            var info = Dl_info()
+            guard let pointer = UnsafeRawPointer(bitPattern: address.uintValue),
+                dladdr(pointer, &info) != 0, let name = info.dli_sname, let file = info.dli_fname,
+                !String(cString: file).hasPrefix("/usr/lib/")
+            else { continue }
+            let text = demangled(name)
+            guard !text.contains("Swift.Clock.sleep"), !text.contains("AwaazTestSupport.TestClock.")
+            else { continue }
+            let plain = text.replacing(#/\((\w+) in _\w+\)/#) { String($0.output.1) }
+            let qualified = plain.matches(of: #/[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/#).map {
+                String($0.output)
+            }
+            return qualified.first { !$0.hasPrefix("Swift.") } ?? text
+        }
+        return "unknown"
+    }
+
+    typealias Demangle =
+        @convention(c) (
+            UnsafePointer<CChar>?, Int, UnsafeMutablePointer<CChar>?, UnsafeMutablePointer<Int>?,
+            UInt32
+        ) -> UnsafeMutablePointer<CChar>?
+
+    static func demangled(_ mangled: UnsafePointer<CChar>) -> String {
+        guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "swift_demangle"),
+            let demangled = unsafeBitCast(found, to: Demangle.self)(
+                mangled, strlen(mangled), nil, nil, 0)
+        else { return String(cString: mangled) }
+        defer { free(demangled) }
+        return String(cString: demangled)
+    }
+
     public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         try Task.checkCancellation()
+        let setBy = Thread.callStackReturnAddresses
         let id = state.withLock { state in
             defer { state.nextID += 1 }
             return state.nextID
@@ -54,7 +100,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation {
                 (continuation: CheckedContinuation<Void, any Error>) in
-                register(id: id, deadline: deadline, continuation: continuation)
+                register(id: id, deadline: deadline, continuation: continuation, setBy: setBy)
             }
         } onCancel: {
             cancel(id: id)
@@ -62,13 +108,15 @@ public nonisolated final class TestClock: Clock, Sendable {
     }
 
     private func register(
-        id: Int, deadline: Instant, continuation: CheckedContinuation<Void, any Error>
+        id: Int, deadline: Instant, continuation: CheckedContinuation<Void, any Error>,
+        setBy: [NSNumber]
     ) {
         // ADR 0013 D218
         let cancelled = Task.isCancelled
         let due = state.withLock { state -> Bool in
             guard !cancelled, state.now < deadline else { return true }
-            state.sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
+            state.sleepers.append(
+                Sleeper(id: id, deadline: deadline, continuation: continuation, setBy: setBy))
             return false
         }
         guard due else { return }
