@@ -239,14 +239,14 @@ import Testing
     @Test func aScreenWordIsPutBackAsHeardWhereKeepingSaysSo() {
         let chat = "I asked Claude to look at the logs and then Claude found it"
         let matcher = DictionaryMatcher(
-            words: ["Vercel"], replacements: [], screen: ScreenWords(text: chat))
-        let heard = "the cloud costs, deploy to versel"
-        #expect(matcher.correct(heard) == "the Claude costs, deploy to Vercel")
+            words: ["Zercel"], replacements: [], screen: ScreenWords(text: chat))
+        let heard = "the cloud costs, deploy to zersel"
+        #expect(matcher.correct(heard) == "the Claude costs, deploy to Zercel")
         #expect(
             matcher.correct(heard) { heard, _ in heard == "cloud" }
-                == "the cloud costs, deploy to Vercel")
+                == "the cloud costs, deploy to Zercel")
         #expect(
-            matcher.correct(heard) { _, _ in true } == "the cloud costs, deploy to Vercel",
+            matcher.correct(heard) { _, _ in true } == "the cloud costs, deploy to Zercel",
             "a dictionary word is never put back")
         #expect(matcher.correct(heard) { _, _ in false } == matcher.correct(heard))
     }

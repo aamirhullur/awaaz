@@ -15,7 +15,7 @@ import Testing
         case failed
     }
 
-    private let vocabulary = ["cmux", "Awaaz"]
+    private let vocabulary = ["cvix", "Awaaz"]
     private let context = TakeContext(
         appBundleID: "com.apple.Notes",
         appName: "Notes",

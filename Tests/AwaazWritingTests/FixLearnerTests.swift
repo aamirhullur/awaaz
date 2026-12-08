@@ -125,10 +125,10 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     @Test func recasingWhatARuleWroteIsNeither() {
-        let rule = Replacement(spoken: "see mux", written: "cmux")
+        let rule = Replacement(spoken: "see vix", written: "cvix")
         #expect(
             decide(
-                "open see mux and the other pane", "open CMUX and the other pane",
+                "open see vix and the other pane", "open CVIX and the other pane",
                 knowing: FixKnowledge(typed: [rule])) == [.reject(.ruleCaseOnly)])
     }
 

@@ -132,13 +132,13 @@ import Testing
     }
 
     @Test func eachRuleOrWordThatChangedTheTakeHasALineWithRemove() {
-        let text = "The Aedne eruption is all over the news, see cmux and Postgres."
+        let text = "The Aedne eruption is all over the news, see cvix and Postgres."
         let changes = [
             DictionaryChange(
                 heard: "Edne", written: "Aedne", range: 4..<9,
                 origin: .replacement(Replacement(spoken: "edne", written: "Aedne"))),
             DictionaryChange(
-                heard: "see mux", written: "cmux", range: 45..<49, origin: .matcher(term: "cmux")),
+                heard: "see vix", written: "cvix", range: 45..<49, origin: .matcher(term: "cvix")),
             DictionaryChange(
                 heard: "post grass", written: "Postgres", range: 54..<62,
                 origin: .matcher(term: "Postgres")),
@@ -147,16 +147,16 @@ import Testing
             replacement: Replacement(spoken: "post grass", written: "Postgres"), origin: .typed,
             createdAt: Self.october2)
         let found = lines(
-            text, changes: changes, records: [Self.edneRule, postgres], words: ["cmux"])
+            text, changes: changes, records: [Self.edneRule, postgres], words: ["cvix"])
         #expect(
             found.map(\.text) == [
                 "Changed by your dictionary: Edne to Aedne, learned in Slack, 2 Oct",
-                "Changed by your dictionary: see mux to cmux, a word in your Dictionary",
+                "Changed by your dictionary: see vix to cvix, a word in your Dictionary",
                 "Changed by your dictionary: post grass to Postgres, added by you, 2 Oct",
             ])
         #expect(
             found.map(\.action) == [
-                .removeLearned(spoken: "edne"), .removeWord("cmux"),
+                .removeLearned(spoken: "edne"), .removeWord("cvix"),
                 .removeTyped(spoken: "post grass"),
             ])
         #expect(found.allSatisfy { $0.actionTitle == "Remove" })

@@ -57,9 +57,9 @@ extension E2E {
             try await withApp { app in
                 try await app.show(.dictionary)
                 try await app.press(.id("dictionary.learnStrip.undo"))
-                try await Wait.until("the latest to move to tail scale") {
+                try await Wait.until("the latest to move to tide field") {
                     app.mainWindowNow?.first(
-                        AXQuery(role: "AXUnknown", text: .exact("tail scale, written as Tailscale"))
+                        AXQuery(role: "AXUnknown", text: .exact("tide field, written as Tidefield"))
                     )
                         != nil
                 }
@@ -102,7 +102,7 @@ extension E2E {
                 let field = try await Self.searchField(app)
                 try app.enter("scale", into: field)
                 try await Wait.until("one match") {
-                    Self.rows(app).count == 1 && Self.rows(app)[0].hasPrefix("tail scale")
+                    Self.rows(app).count == 1 && Self.rows(app)[0].hasPrefix("tide field")
                 }
                 #expect(try await Self.tab(app, "all") == "All, 1")
                 try app.enter("", into: field)

@@ -799,10 +799,10 @@ import Testing
     // ADR 0009 D152
     @Test func aLearnedRuleTheMatcherWroteForCountsAFiring() async throws {
         try await withRig(
-            takes: ["deploy it to versell today"],
+            takes: ["deploy it to zersell today"],
             setUp: { store in
                 try store.learnReplacement(
-                    Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
+                    Replacement(spoken: "zersell", written: "Zercel"), appName: "Slack")
             }
         ) { rig in
             // ADR 0009 D153
@@ -812,7 +812,7 @@ import Testing
                         .isEmpty
                 })
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(rig.pastes.texts.last == "deploy it to Zercel today ")
             #expect(await eventually { rig.records.first?.firedCount == 1 })
         }
     }
@@ -820,9 +820,9 @@ import Testing
     // ADR 0008 D94
     @Test func aTypedRuleTheMatcherWroteForCountsAFiring() async throws {
         try await withRig(
-            takes: ["deploy it to versell today"],
+            takes: ["deploy it to zersell today"],
             setUp: { store in
-                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+                try store.setReplacement(Replacement(spoken: "zersell", written: "Zercel"))
             }
         ) { rig in
             #expect(
@@ -831,15 +831,15 @@ import Testing
                         .isEmpty
                 })
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(rig.pastes.texts.last == "deploy it to Zercel today ")
             #expect(await eventually { rig.records.first?.firedCount == 1 })
         }
     }
 
     // ADR 0009 D154
     @Test(arguments: [
-        ("deploy it to versell's site", "deploy it to Vercel's site "),
-        ("deploy it to versel today", "deploy it to Vercel today "),
+        ("deploy it to zersell's site", "deploy it to Zercel's site "),
+        ("deploy it to zersel today", "deploy it to Zercel today "),
     ])
     func aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring(
         heard: String, pasted: String
@@ -847,7 +847,7 @@ import Testing
         try await withRig(
             takes: [heard],
             setUp: { store in
-                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+                try store.setReplacement(Replacement(spoken: "zersell", written: "Zercel"))
             }
         ) { rig in
             #expect(
@@ -946,11 +946,11 @@ import Testing
 
     // ADR 0008 D95
     @Test func provenanceLeavesThePastedTextAlone() async throws {
-        let heard = "so the tail scale thing new line Done um ok"
+        let heard = "so the tide field thing new line Done um ok"
         try await withRig(
             takes: [heard],
             setUp: { store in
-                try store.addWord("Tailscale")
+                try store.addWord("Tidefield")
                 try store.setReplacement(Replacement(spoken: "thing", written: "THING"))
                 try store.setReplacement(Replacement(spoken: "um", written: ""))
                 try store.setSnippet(Snippet(trigger: "ok", text: "okay then"))
@@ -962,7 +962,7 @@ import Testing
             let expected = Shaper(replacements: words.replacements, snippets: words.snippets)
                 .shape(matcher.correct(heard), mode: .dictate)
             #expect(rig.pastes.texts.last == expected + " ")
-            #expect(expected.contains("Tailscale"))
+            #expect(expected.contains("Tidefield"))
             #expect(expected.contains("THING"))
             #expect(
                 await eventually {

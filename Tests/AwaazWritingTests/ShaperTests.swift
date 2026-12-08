@@ -6,14 +6,14 @@ import Testing
 @Suite struct ShaperTests {
     private let shaper = Shaper(
         replacements: [
-            Replacement(spoken: "see mux", written: "cmux"),
+            Replacement(spoken: "see vix", written: "cvix"),
             Replacement(spoken: "ah waz", written: "Awaaz"),
-            Replacement(spoken: "tail scale", written: "Tailscale"),
+            Replacement(spoken: "tide field", written: "Tidefield"),
             Replacement(spoken: "hertz", written: "hertz"),
             Replacement(spoken: "karan", written: "Karan"),
             Replacement(spoken: "new york", written: "New York"),
             Replacement(spoken: "new york times", written: "NYT"),
-            Replacement(spoken: "scale", written: "Scale"),
+            Replacement(spoken: "field", written: "Field"),
             Replacement(spoken: "dont", written: "don't"),
             Replacement(spoken: "t", written: "X"),
             Replacement(spoken: "um", written: ""),
@@ -35,25 +35,25 @@ import Testing
         "replacements and snippets apply whole-word, case-insensitively, longest first",
         arguments: [
             (
-                "ping karan about the see mux pane and the ah waz build, also check tail scale on "
+                "ping karan about the see vix pane and the ah waz build, also check tide field on "
                     + "hertz before the demo, it's at eleven thirty",
-                "ping Karan about the cmux pane and the Awaaz build, also check Tailscale on "
+                "ping Karan about the cvix pane and the Awaaz build, also check Tidefield on "
                     + "hertz before the demo, it's at 11:30"
             ),
             ("Hertz is up", "Hertz is up"),
             ("HERTZ IS UP", "HERTZ IS UP"),
-            ("See mux is open", "Cmux is open"),
-            ("SEE MUX is open", "CMUX is open"),
-            ("TAIL SCALE is down", "Tailscale is down"),
+            ("See vix is open", "Cvix is open"),
+            ("SEE VIX is open", "CVIX is open"),
+            ("TIDE FIELD is down", "Tidefield is down"),
             ("KARAN called", "Karan called"),
             ("hertzes and thertz and hertz2 stay", "hertzes and thertz and hertz2 stay"),
-            ("open see  mux now", "open cmux now"),
-            ("see, mux", "see, mux"),
-            ("check hertz, then (see mux).", "check hertz, then (cmux)."),
+            ("open see  vix now", "open cvix now"),
+            ("see, vix", "see, vix"),
+            ("check hertz, then (see vix).", "check hertz, then (cvix)."),
             ("hertz?", "hertz?"),
             ("read the new york times today", "read the NYT today"),
             ("fly to new york", "fly to New York"),
-            ("tail scale up", "Tailscale up"),
+            ("tide field up", "Tidefield up"),
             ("send it to my email please", "send it to name@example.com please"),
             ("My Email is below", "name@example.com is below"),
             ("ship to my address.", "ship to 1 Main St\nSpringfield."),
@@ -114,19 +114,19 @@ import Testing
 
     @Test("triggers match in the middle of longer punctuation runs")
     func punctuationRuns() {
-        #expect(shaper.expand("\"hertz\" -- see mux!!") == "\"hertz\" -- cmux!!")
+        #expect(shaper.expand("\"hertz\" -- see vix!!") == "\"hertz\" -- cvix!!")
     }
 
     @Test(
         "commands apply in every mode, replacements and snippets only outside raw",
         arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
     func modeSplit(mode: TakeMode) {
-        let transcript = "ping karan about see mux. New paragraph. My email, scratch that. Done."
+        let transcript = "ping karan about see vix. New paragraph. My email, scratch that. Done."
         let shaped = shaper.shape(transcript, mode: mode)
         if mode == .raw {
-            #expect(shaped == "ping karan about see mux.\n\nDone.")
+            #expect(shaped == "ping karan about see vix.\n\nDone.")
         } else {
-            #expect(shaped == "ping Karan about cmux.\n\nDone.")
+            #expect(shaped == "ping Karan about cvix.\n\nDone.")
         }
     }
 
@@ -159,14 +159,14 @@ import Testing
     @Test("a meeting line applies replacements and the dictionary, and never a snippet")
     func meetingLineRules() {
         let line = shaper.shapedLine(
-            "ask karan about see mux, then send my email to natan",
+            "ask karan about see vix, then send my email to natan",
             dictionary: DictionaryMatcher(words: ["Natan"]))
-        #expect(line.text == "ask Karan about cmux, then send my email to Natan")
-        #expect(line.heard == "ask karan about see mux, then send my email to natan")
+        #expect(line.text == "ask Karan about cvix, then send my email to Natan")
+        #expect(line.heard == "ask karan about see vix, then send my email to natan")
         #expect(
             line.spans.map(\.origin).filter { $0 != .heard } == [
                 .replacement(Replacement(spoken: "karan", written: "Karan")),
-                .replacement(Replacement(spoken: "see mux", written: "cmux")),
+                .replacement(Replacement(spoken: "see vix", written: "cvix")),
                 .matcher(term: "Natan"),
             ])
     }

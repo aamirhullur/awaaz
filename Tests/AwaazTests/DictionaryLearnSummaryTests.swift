@@ -25,7 +25,7 @@ import Testing
 
     private static let records = [
         record("flicker", "Flickr", .learned, at: now.addingTimeInterval(-2 * 3600)),
-        record("see mux", "cmux", .learned, at: now.addingTimeInterval(-3 * 86_400)),
+        record("see vix", "cvix", .learned, at: now.addingTimeInterval(-3 * 86_400)),
         record("T three", "T3", .typed, at: now.addingTimeInterval(-60)),
         record("Marjet", "merge it", .learned, at: nil),
     ]

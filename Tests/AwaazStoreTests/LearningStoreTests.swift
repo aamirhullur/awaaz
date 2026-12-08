@@ -147,7 +147,7 @@ import Testing
         try withStore { store in
             try store.learnWord("5TROX", heard: "5 trox", at: Self.day)
             try store.addWord("aevon")
-            try store.learnReplacement(Replacement(spoken: "versal", written: "vercel"))
+            try store.learnReplacement(Replacement(spoken: "zersal", written: "zercel"))
             #expect(try store.removeLearnedReplacements() == 2)
             #expect(try store.vocabulary().words == ["aevon"])
             #expect(try store.neverLearnPairs().isEmpty)
@@ -515,9 +515,9 @@ import Testing
 
     @Test func aLearnedRuleFeedsTheMatcherUntilItIsChangedBack() throws {
         try withStore { store in
-            try store.learnReplacement(Replacement(spoken: "versal", written: "vercel"))
+            try store.learnReplacement(Replacement(spoken: "zersal", written: "zercel"))
             #expect(try store.replacementRecords().first?.feedsMatcher == true)
-            _ = try store.recordRevert(spoken: "versal")
+            _ = try store.recordRevert(spoken: "zersal")
             #expect(try store.replacementRecords().first?.feedsMatcher == false)
         }
     }
@@ -593,7 +593,7 @@ import Testing
                 replacements: [
                     Replacement(spoken: "post grass", written: "Postgres"),
                     Replacement(spoken: "Sequel", written: "Postgres SQL"),
-                    Replacement(spoken: "see mux", written: "cmux"),
+                    Replacement(spoken: "see vix", written: "cvix"),
                 ],
                 snippets: [Snippet(trigger: "my email", text: "a@example.com")],
                 learned: ["post grass", "Sequel"],
@@ -609,7 +609,7 @@ import Testing
                 vocabulary.replacements == [
                     Replacement(spoken: "cube cuddle", written: "kubectl"),
                     Replacement(spoken: "post grass", written: "Postgres"),
-                    Replacement(spoken: "see mux", written: "cmux"),
+                    Replacement(spoken: "see vix", written: "cvix"),
                     Replacement(spoken: "sequel", written: "SQL"),
                 ])
             #expect(vocabulary.learned == ["cube cuddle", "post grass"])
