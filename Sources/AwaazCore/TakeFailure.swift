@@ -12,6 +12,8 @@ public enum TakeFailure: Sendable, Equatable, Error {
     case enginePreparing
     /// The take was still running long after its release and was dropped.
     case stuck
+    /// The speech engine never gave back an earlier take or request, so nothing is heard until Awaaz is reopened.
+    case recognizerStuck
 }
 
 extension TakeFailure: CustomStringConvertible {
@@ -24,6 +26,7 @@ extension TakeFailure: CustomStringConvertible {
         case .storeFailed(let reason): "Saving the take failed: \(reason)"
         case .enginePreparing: "The English model is still being prepared"
         case .stuck: "The take did not finish"
+        case .recognizerStuck: "The speech engine is stuck"
         }
     }
 }
