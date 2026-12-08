@@ -155,8 +155,10 @@ import Testing
             #expect(rig.preview.phase == .landed(.pointed))
             #expect(rig.focus.asks.all > 0)
             #expect(rig.focus.asks.onMain == 0)
+            #expect(rig.focus.asks.onSwiftPool == 0)
             #expect(rig.landing.asks.all > 0)
             #expect(rig.landing.asks.onMain == 0)
+            #expect(rig.landing.asks.onSwiftPool == 0)
         }
     }
 
@@ -275,7 +277,9 @@ import Testing
             #expect(await eventually { rig.pastes.strokes == 1 })
             #expect(rig.focus.asks.all > 0)
             #expect(rig.focus.asks.onMain == 0)
+            #expect(rig.focus.asks.onSwiftPool == 0)
             #expect(rig.landing.asks.onMain == 0)
+            #expect(rig.landing.asks.onSwiftPool == 0)
         }
     }
 

@@ -13,7 +13,7 @@ import Testing
     static let other = FieldElement(AXUIElementCreateApplication(2))
 
     func undoer(_ editor: FakeFieldEditor, _ events: FakeKeyEvents) -> Undoer {
-        Undoer(field: editor, events: events)
+        Undoer(field: editor, events: events, clock: TestClock())
     }
 
     func editor(
@@ -131,7 +131,8 @@ import Testing
         var receipt = receipt
         receipt.pid = 9
         let undoer = Undoer(
-            field: editor(), events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log))
+            field: editor(), events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log),
+            clock: TestClock())
         #expect(await undoer.undo(receipt) == .undone)
         #expect(log.actions == [.ownWrite(9), .select(4..<16), .replaceSelection("")])
     }
@@ -139,7 +140,8 @@ import Testing
     @Test func aRefusedUndoAnnouncesNoWrite() async {
         let editor = editor(value: "Hi. Hello, there. More")
         let undoer = Undoer(
-            field: editor, events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log))
+            field: editor, events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log),
+            clock: TestClock())
         _ = await undoer.undo(receipt)
         #expect(log.actions.isEmpty)
     }
@@ -193,6 +195,7 @@ import Testing
         #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
         #expect(editor.asks > 0)
         #expect(editor.mainThreadAsks == 0)
+        #expect(editor.swiftPoolAsks == 0)
     }
 
     @Test func anUndoInAwaazItselfAsksOnTheMainThread() async {
@@ -203,6 +206,7 @@ import Testing
         #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
         #expect(editor.asks > 0)
         #expect(editor.mainThreadAsks == editor.asks)
+        #expect(editor.swiftPoolAsks == 0)
     }
 
     static let awaaz = FieldElement(AXUIElementCreateApplication(getpid()))

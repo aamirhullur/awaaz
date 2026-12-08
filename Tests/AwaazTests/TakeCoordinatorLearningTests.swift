@@ -586,8 +586,10 @@ import Testing
             #expect(rig.preview.phase == .undone)
             #expect(rig.field.asks.all > 0)
             #expect(rig.field.asks.onMain == 0)
+            #expect(rig.field.asks.onSwiftPool == 0)
             #expect(rig.focus.asks.all > 0)
             #expect(rig.focus.asks.onMain == 0)
+            #expect(rig.focus.asks.onSwiftPool == 0)
         }
     }
 

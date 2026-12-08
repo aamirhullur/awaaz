@@ -1,4 +1,5 @@
 import ApplicationServices
+import AwaazTestSupport
 import Foundation
 import Synchronization
 
@@ -16,6 +17,7 @@ final class FakeFieldEditor: FieldEditing, Sendable {
         var watching: AsyncStream<Range<Int>?>.Continuation?
         var asks = 0
         var mainThreadAsks = 0
+        var swiftPoolAsks = 0
         var ownAsksOffMain = 0
         var reads = 0
         var afterRead: (count: Int, change: @Sendable (inout State) -> Void)?
@@ -39,12 +41,16 @@ final class FakeFieldEditor: FieldEditing, Sendable {
 
     var mainThreadAsks: Int { state.withLock { $0.mainThreadAsks } }
 
+    // ADR 0012 D65
+    var swiftPoolAsks: Int { state.withLock { $0.swiftPoolAsks } }
+
     var ownAsksOffMain: Int { state.withLock { $0.ownAsksOffMain } }
 
     var replacedIn: [FieldElement?] { state.withLock { $0.replacedIn } }
 
     private func noteAsk(of element: FieldElement?) {
         let onMain = pthread_main_np() != 0
+        let onPool = onSwiftPool
         var pid: pid_t = 0
         let isOwn =
             element.map { AXUIElementGetPid($0.element, &pid) == .success } == true
@@ -52,6 +58,7 @@ final class FakeFieldEditor: FieldEditing, Sendable {
         state.withLock { state in
             state.asks += 1
             if onMain { state.mainThreadAsks += 1 }
+            if onPool { state.swiftPoolAsks += 1 }
             if isOwn, !onMain { state.ownAsksOffMain += 1 }
         }
     }
