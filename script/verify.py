@@ -62,7 +62,7 @@ UI_SHARDS = 4
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
                "address": 15 * 60}
 # ADR 0013 D395
-TEST_WIDTH = 16
+TEST_WIDTH = 8
 # ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
 # ADR 0014 D112
