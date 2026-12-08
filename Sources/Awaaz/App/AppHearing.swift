@@ -51,11 +51,12 @@ nonisolated struct AppHearing: RemoteHearing {
         try MeetingReply.reply(to: request, from: store)
     }
 
+    // ADR 0001 D75
     @MainActor static func status(of app: AppState) -> RemoteStatus {
         RemoteStatus(
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
                 as? String ?? "unknown",
-            english: english(in: app), takeRunning: app.coordinator.recognizerHolder != .nobody)
+            english: english(in: app), takeRunning: !app.coordinator.acceptsRemoteRequest)
     }
 
     @MainActor static func english(in app: AppState) -> ModelState {

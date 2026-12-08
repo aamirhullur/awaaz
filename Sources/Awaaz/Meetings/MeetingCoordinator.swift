@@ -411,11 +411,14 @@ final class MeetingCoordinator {
         live?.grace?.cancel()
         live?.watch?.cancel()
         live?.ending = true
-        async let call: Void = closing.call.stop()
-        async let you: Void = closing.you.stop()
-        _ = await (call, you)
-        closing.wakes.yield()
-        await closing.hearing?.value
+        // ADR 0001 D75
+        await takes.endingMeeting {
+            async let call: Void = closing.call.stop()
+            async let you: Void = closing.you.stop()
+            _ = await (call, you)
+            closing.wakes.yield()
+            await closing.hearing?.value
+        }
         for task in closing.cutting {
             await task.value
         }
@@ -482,13 +485,16 @@ final class MeetingCoordinator {
         return Task { [clock] in
             let (drained, done) = AsyncStream<Void>.makeStream()
             Task {
-                if !stopping {
-                    async let call: Void = closing.call.stop()
-                    async let you: Void = closing.you.stop()
-                    _ = await (call, you)
-                    closing.wakes.yield()
+                // ADR 0001 D75
+                await takes.endingMeeting {
+                    if !stopping {
+                        async let call: Void = closing.call.stop()
+                        async let you: Void = closing.you.stop()
+                        _ = await (call, you)
+                        closing.wakes.yield()
+                    }
+                    await closing.hearing?.value
                 }
-                await closing.hearing?.value
                 done.finish()
             }
             await withTaskGroup(of: Void.self) { group in
