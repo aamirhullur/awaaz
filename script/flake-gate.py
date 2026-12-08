@@ -66,10 +66,8 @@ def build():
     subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
 
 
-def rounds(count, arguments, what):
+def rounds(count, arguments, what, built):
     started = time.monotonic()
-    build()
-    built = time.monotonic()
     hogs = loaded()
     failed = []
     try:
@@ -82,8 +80,8 @@ def rounds(count, arguments, what):
     finally:
         for hog in hogs:
             hog.kill()
-    print(f"flake gate: build {built - started:.0f} s, {count} {what} rounds "
-          f"{time.monotonic() - built:.0f} s")
+    print(f"flake gate: build {built:.0f} s, {count} {what} rounds "
+          f"{time.monotonic() - started:.0f} s")
     if failed:
         print(f"flake gate: FAILED in rounds {failed}; a test that fails under load is flaky")
         return 1
@@ -101,7 +99,11 @@ def main():
     if shared:
         print(f"flake gate: shared test files changed ({', '.join(shared)}); every test target, "
               "3 rounds")
-        return 0 if args.dry_run else rounds(3, ["--skip", "AwaazUITests"], "whole")
+        if args.dry_run:
+            return 0
+        started = time.monotonic()
+        build()
+        return rounds(3, ["--skip", "AwaazUITests"], "whole", time.monotonic() - started)
     if not suites:
         print("flake gate: the pull request adds or changes no test suite")
         return 0
@@ -112,7 +114,9 @@ def main():
     skips = [flag for target in test_targets() if target not in targets
              for flag in ("--skip", target)]
     pattern = suite_filter(suites)
+    started = time.monotonic()
     build()
+    built = time.monotonic() - started
     listed = [test for target in targets for test in verify.Bundles(SCRATCH, []).tests(target)]
     unmatched = [suite for suite in suites
                  if not any(re.search(suite_filter([suite]), test) for test in listed)]
@@ -120,12 +124,12 @@ def main():
         print(f"flake gate: the filter matches no test of {', '.join(unmatched)}; a suite the "
               "gate cannot run would pass without running")
         return 1
-    return rounds(args.rounds, ["--filter", pattern, *skips], "suite")
+    return rounds(args.rounds, ["--filter", pattern, *skips], "suite", built)
 
 
 # ADR 0013 D393
 def suite_filter(suites):
-    return r"(^|[./])(" + "|".join(suites) + r")(/|$)"
+    return r"(^|[./])(" + "|".join(suites) + r")([./]|$)"
 
 
 if __name__ == "__main__":

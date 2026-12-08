@@ -297,6 +297,11 @@ def unfinished(text):
     return open_tests
 
 
+def tests_run(text):
+    """How many tests the logs' Swift Testing summaries say ran."""
+    return sum(int(count) for count in re.findall(r"Test run with (\d+) tests? ", text))
+
+
 def failures(text):
     """The tests a log shows failed, each once, in the order they ended."""
     names = []
@@ -460,6 +465,12 @@ def self_test():
     expect("XCTest issue", ["ATests.swift:9: error: -[AwaazTests.ATests testB]"],
            test_report(xctest, None, [Path("a.log")], [SHOWN_IN_ALL]))
 
+    counts = [tests_run("\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n"),
+              tests_run("\u2714 Test run with 1 test in 1 suite passed after 1.0 seconds.\n"
+                        "\u2714 Test run with 128 tests in 2 suites passed after 1.1 seconds.\n")]
+    if counts != [0, 129]:
+        problems.append(f"self-test: tests run: counted {counts}, not [0, 129]")
+
     many = "".join(f"\u2718 Test t{n}() recorded an issue at A.swift:1:1: Expectation failed\n"
                    + "\u21b3 detail\n" * 49 for n in range(12))
     shown = test_report(many, None, [Path("a.log")], [SHOWN_IN_ALL])
@@ -555,7 +566,9 @@ def verify(check, args, root_tree, targets, toolchain):
         crashed = [status for status in failed if status < 0]
         # ADR 0014 D95
         ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
-        good = not hung and ran and not failed and reports == 0
+        # ADR 0013 D393
+        empty = filtered and ran and tests_run(text) == 0
+        good = not hung and ran and not empty and not failed and reports == 0
         if good:
             if not filtered:
                 remember(check, digests[name], seconds)
@@ -570,6 +583,7 @@ def verify(check, args, root_tree, targets, toolchain):
                     f"{', '.join(stuck) or 'no test, before or after the run'}" if hung
                     else f"{reports} sanitizer reports" if reports
                     else f"the tests crashed (signal {-crashed[0]})" if crashed
+                    else f"the filter matched no test: {args.filter}" if empty
                     else f"tests failed: {', '.join(failures(text)) or 'none named'}" if ran
                     else "the tests did not run")
             say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log in runs)}")
