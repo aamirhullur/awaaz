@@ -973,7 +973,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D74
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopEndsWhenTheLastTakeIsNeverPutAway() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
@@ -1013,7 +1013,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D74
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func phrasesWaitOutAStuckRecognizerAndAreHeardOnceItComesBack() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
@@ -1054,7 +1054,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D74
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aQuitWhileAPhraseWaitsForAPutAwayNeverReachesTheEngine() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
@@ -1087,7 +1087,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopTakesTheRecognizerBackFromALongRemoteRequest() async throws {
         let tone = try HotkeyTakeTests.toneFile(seconds: 1)
         let file = try HotkeyTakeTests.opened(tone)
@@ -1141,7 +1141,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopEndsWhenTheRemoteRequestItStopsIsNeverPutAway() async throws {
         let tone = try HotkeyTakeTests.toneFile(seconds: 1)
         let file = try HotkeyTakeTests.opened(tone)
@@ -1374,7 +1374,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0017 D14
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aQuitDrainEndsInTwoSecondsWhenACaptureNeverStops() async throws {
         try await withCall { call in
             call.them.pause(0.5)

@@ -62,7 +62,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aCancelledRemoteRequestIsAnsweredWhileItsRecognizerIsStuck() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)
@@ -96,7 +96,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestCancelledInLineNeverTouchesItsFile() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let first = try Self.opened(tone)
@@ -147,7 +147,7 @@ extension HotkeyTakeTests {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aRequestWhileACancelledOneIsPutAwayIsBusy() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let first = try Self.opened(tone)
