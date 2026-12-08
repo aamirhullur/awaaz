@@ -61,6 +61,8 @@ final class FakeHearing: RemoteHearing {
     let askGate: Gate?
     let statusGate: Gate?
     let askings: AsyncStream<Ask>
+    let entered: AsyncStream<MeetSignal>
+    private let enteredSink: AsyncStream<MeetSignal>.Continuation
     private let askingSink: AsyncStream<Ask>.Continuation
     private let sink: AsyncStream<Call>.Continuation
     let statusAsked: AsyncStream<Void>
@@ -87,6 +89,7 @@ final class FakeHearing: RemoteHearing {
         self.statusGate = statusGate
         (askings, askingSink) = AsyncStream.makeStream(of: Ask.self)
         (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
+        (entered, enteredSink) = AsyncStream.makeStream(of: MeetSignal.self)
         self.answer = answer
     }
 
@@ -114,6 +117,7 @@ final class FakeHearing: RemoteHearing {
     func finishSignals() { signalSink.finish() }
 
     func meet(_ signal: MeetSignal, call: Int) async {
+        enteredSink.yield(signal)
         await gate?.wait()
         signalSink.yield(Signal(signal: signal, call: call))
     }
