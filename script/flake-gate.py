@@ -1,8 +1,12 @@
 #!/usr/bin/env -S python3 -I
 """Runs the test suites a pull request adds or changes ten times under load, and fails on any
 failure (ADR 0013 D392). A suite is a type named `...Tests` declared in a Swift file under
-`Tests/` that the pull request adds or changes. The machine is kept busy with two processes per
-core for every round, so a test that assumes how fast the machine is fails here, before it lands.
+`Tests/` that the pull request adds or changes, leaving out the UI snapshots, whose references
+match only the Mac that recorded them, and the end-to-end tests, which need the built app. When the pull request changes a shared test file
+(anything in `Tests/AwaazTestSupport`, or a changed test file that declares no suite: a fake, a
+rig, a fixture), every test target but the UI snapshots runs three times instead. The machine is
+kept busy with two processes per core for every round, so a test that assumes how fast the
+machine is fails here, before it lands.
 
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
 """
@@ -14,6 +18,8 @@ import sys
 import time
 
 SUITE = re.compile(r"\b(?:struct|class|enum|actor)\s+(\w+Tests)\b")
+TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
+LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
 SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
 
 
@@ -22,11 +28,46 @@ def changed_suites(base):
         ["git", "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD", "--", "Tests/"],
         capture_output=True, text=True, check=True).stdout.split()
     suites = set()
+    shared = []
     for name in names:
-        if name.endswith(".swift") and os.path.exists(name):
-            with open(name, encoding="utf-8") as source:
-                suites.update(SUITE.findall(source.read()))
-    return sorted(suites)
+        if not name.endswith(".swift") or not os.path.exists(name) or name.startswith(LEFT_OUT):
+            continue
+        with open(name, encoding="utf-8") as source:
+            text = source.read()
+        suites.update(SUITE.findall(text))
+        if name.startswith("Tests/AwaazTestSupport/") or not TESTS.search(text):
+            shared.append(name)
+    return sorted(suites), shared
+
+
+def loaded():
+    return [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL)
+            for _ in range(2 * (os.cpu_count() or 1))]
+
+
+def whole(rounds, dry_run):
+    if dry_run:
+        return 0
+    started = time.monotonic()
+    hogs = loaded()
+    failed = []
+    try:
+        for round in range(1, rounds + 1):
+            result = subprocess.run(
+                ["script/verify.py", "tests", "--force", "--skip", "AwaazUITests"],
+                env={**os.environ, "AWAAZ_TESTS_LIMIT": "900"})
+            print(f"round {round}: {'passed' if result.returncode == 0 else 'FAILED'}")
+            if result.returncode != 0:
+                failed.append(round)
+    finally:
+        for hog in hogs:
+            hog.kill()
+    print(f"flake gate: {rounds} whole rounds {time.monotonic() - started:.0f} s")
+    if failed:
+        print(f"flake gate: FAILED in rounds {failed}; a test that fails under load is flaky")
+        return 1
+    print("flake gate: passed every round")
+    return 0
 
 
 def main():
@@ -35,7 +76,11 @@ def main():
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    suites = changed_suites(args.base)
+    suites, shared = changed_suites(args.base)
+    if shared:
+        print(f"flake gate: shared test files changed ({', '.join(shared)}); every test target, "
+              "3 rounds")
+        return whole(3, args.dry_run)
     if not suites:
         print("flake gate: the pull request adds or changes no test suite")
         return 0
@@ -45,8 +90,7 @@ def main():
     started = time.monotonic()
     subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
     built = time.monotonic()
-    hogs = [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL)
-            for _ in range(2 * (os.cpu_count() or 1))]
+    hogs = loaded()
     failed = []
     try:
         pattern = r"\b(" + "|".join(suites) + r")\b"
