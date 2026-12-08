@@ -17,6 +17,18 @@ protocol WindowEncoding {
 
 extension MLModel: WindowEncoding {}
 
+/// Awaaz: what decodes a window's encoder frames: the loaded RNNT decoder, or a fake in tests.
+protocol WindowDecoding: AnyObject {
+    func decode(
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
+    ) throws -> [UnifiedRnntDecoder.Emission]
+    func snapshot() -> UnifiedRnntDecoder.Snapshot
+    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot)
+    func reset() throws
+}
+
+extension UnifiedRnntDecoder: WindowDecoding {}
+
 /// Awaaz: one stream the engine hears: the dictation take, or a meeting track's preview.
 enum LiveStream: Hashable, Sendable {
     case take
@@ -91,7 +103,7 @@ actor LiveUnifiedEngine {
     private var generation = 0
 
     // Greedy RNNT loop; its LSTM state persists across chunks.
-    private var rnntDecoder: UnifiedRnntDecoder?
+    private var rnntDecoder: (any WindowDecoding)?
 
     private var partialCallback: (@Sendable (String) -> Void)?
 
@@ -121,11 +133,11 @@ actor LiveUnifiedEngine {
         self.onReset = nil
     }
 
-    /// Awaaz: an engine on `encoder` with no decoder, for tests of the windows it runs;
-    /// `onReset` runs as each reset begins.
+    /// Awaaz: an engine on `encoder`, and `decoder` when given, with no loaded models, for tests
+    /// of the windows it runs; `onReset` runs as each reset begins.
     init(
-        config: UnifiedConfig, encoder: any WindowEncoding, vocab: URL,
-        onReset: (@Sendable () async -> Void)? = nil
+        config: UnifiedConfig, encoder: any WindowEncoding, decoder: (any WindowDecoding)? = nil,
+        vocab: URL, onReset: (@Sendable () async -> Void)? = nil
     ) throws {
         self.mlConfiguration = MLModelConfigurationUtils.defaultConfiguration()
         self.config = config
@@ -133,6 +145,7 @@ actor LiveUnifiedEngine {
         self.encoderOnly = true
         self.onReset = onReset
         self.encoder = encoder
+        self.rnntDecoder = decoder
         self.tokenizer = try Tokenizer(vocabPath: vocab)
         self.swiftMel = UnifiedMelExtractor(
             windowSamples: config.windowSamples, nMels: config.melFeatures)
@@ -324,8 +337,21 @@ actor LiveUnifiedEngine {
         }
 
         let generation = generation(of: stream)
+        var holding = false
+        defer { if holding { passTurn() } }
         while let plan = nextWindow(of: stream, generation: generation, isFinal: isFinal) {
-            try await processWindow(plan, of: stream, generation: generation)
+            // ADR 0002 D190
+            if !holding {
+                await takeTurn(for: stream)
+                holding = true
+            }
+            guard generation == streams[stream]?.generation else { return }
+            try await processWindow(
+                plan, input: melInput(plan, of: stream), of: stream, generation: generation)
+            if stream != .take {
+                passTurn()
+                holding = false
+            }
             // Awaaz: reset meanwhile, the windows left are the next take's.
             guard generation == streams[stream]?.generation else { return }
             trimSamples(of: stream)
@@ -341,18 +367,13 @@ actor LiveUnifiedEngine {
     }
 
     // ADR 0002 D190
-    private func encode(
-        _ input: any MLFeatureProvider, for stream: LiveStream
-    ) async throws -> any MLFeatureProvider {
-        guard let encoder else { throw ASRError.notInitialized }
+    private func takeTurn(for stream: LiveStream) async {
         if running {
             await withCheckedContinuation { waiting.append((stream, $0)) }
         } else {
             running = true
         }
         if case .preview(let track) = stream { lastPreview = track }
-        defer { passTurn() }
-        return try await encoder.prediction(from: input)
     }
 
     // ADR 0002 D190
@@ -371,7 +392,7 @@ actor LiveUnifiedEngine {
     // ADR 0002 D189
     private func decode(
         _ encoded: MLMultiArray, frames range: Range<Int>, from offset: Int,
-        as saved: UnifiedRnntDecoder.Snapshot?, on rnntDecoder: UnifiedRnntDecoder
+        as saved: UnifiedRnntDecoder.Snapshot?, on rnntDecoder: any WindowDecoding
     ) throws -> [UnifiedRnntDecoder.Emission] {
         if let saved { rnntDecoder.restore(saved) } else { try rnntDecoder.reset() }
         return try rnntDecoder.decode(
@@ -388,9 +409,12 @@ actor LiveUnifiedEngine {
     func peek(
         of stream: LiveStream = .take
     ) async throws -> (text: String, wordStarts: [Double], confidence: [Float]) {
-        guard let swiftMel, encoder != nil, let rnntDecoder, let tokenizer else {
+        guard let swiftMel, let encoder, let rnntDecoder, let tokenizer else {
             throw ASRError.notInitialized
         }
+        // ADR 0002 D190
+        await takeTurn(for: stream)
+        defer { passTurn() }
         guard let current = streams[stream] else { return ("", [], []) }
         var probe = current.windower
         guard
@@ -410,8 +434,8 @@ actor LiveUnifiedEngine {
             }
         }
         let (mel, melLength) = try swiftMel.features(window: buffer, validCount: validCount)
-        let output = try await encode(
-            UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength), for: stream)
+        let output = try await encoder.prediction(
+            from: UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength))
         guard let encoded = output.featureValue(for: "encoder")?.multiArrayValue,
             let encodedLength = output.featureValue(for: "encoder_length")?.multiArrayValue
         else { return ("", [], []) }
@@ -442,17 +466,17 @@ actor LiveUnifiedEngine {
         return (text, wordStarts, confidence)
     }
 
-    private func processWindow(
-        _ plan: UnifiedStreamingWindower.WindowPlan, of stream: LiveStream, generation: Int
-    ) async throws {
-        guard let swiftMel = swiftMel, encoder != nil, let before = streams[stream] else {
+    private func melInput(
+        _ plan: UnifiedStreamingWindower.WindowPlan, of stream: LiveStream
+    ) throws -> UnifiedEncoderFeatureProvider {
+        guard let swiftMel = swiftMel, let current = streams[stream] else {
             throw ASRError.notInitialized
         }
 
         // 1. Assemble the zero-padded encoder window from the rolling buffer.
-        let localStart = plan.bufferStart - before.samplesGlobalStart
-        let localEnd = plan.bufferEnd - before.samplesGlobalStart
-        guard localStart >= 0, localEnd <= before.samples.count else {
+        let localStart = plan.bufferStart - current.samplesGlobalStart
+        let localEnd = plan.bufferEnd - current.samplesGlobalStart
+        guard localStart >= 0, localEnd <= current.samples.count else {
             throw ASRError.processingFailed(
                 "Streaming window out of range (trimmed too aggressively)")
         }
@@ -460,17 +484,23 @@ actor LiveUnifiedEngine {
 
         // 2. Window → mel (native Swift `AudioMelSpectrogram` + per_feature norm).
         var buffer = [Float](repeating: 0, count: config.windowSamples)
-        before.samples.withUnsafeBufferPointer { src in
+        current.samples.withUnsafeBufferPointer { src in
             buffer.withUnsafeMutableBufferPointer { dst in
                 dst.baseAddress!.update(from: src.baseAddress! + localStart, count: validCount)
             }
         }
         let (mel, melLength) = try swiftMel.features(window: buffer, validCount: validCount)
+        return UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength)
+    }
+
+    private func processWindow(
+        _ plan: UnifiedStreamingWindower.WindowPlan, input: UnifiedEncoderFeatureProvider,
+        of stream: LiveStream, generation: Int
+    ) async throws {
+        guard let encoder = encoder else { throw ASRError.notInitialized }
 
         // 3. Streaming encoder (chunked attention mask baked in)
-        let encoderOutput = try await encode(
-            UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength), for: stream
-        )
+        let encoderOutput = try await encoder.prediction(from: input)
         // Awaaz: reset while the encoder ran, this window is the last take's.
         guard streams[stream]?.generation == generation,
             var current = streams.removeValue(forKey: stream)
