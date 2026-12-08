@@ -65,12 +65,11 @@ public enum SystemAudioGrant {
     struct Playing {
         var stop: () -> Void
         var running: () -> Bool
-        var rendered: @Sendable () -> Double
     }
 
     struct Parts {
         var output: () -> AudioStreamBasicDescription?
-        var play: (AsyncStream<Heard>.Continuation) throws -> Playing
+        var play: (AsyncStream<Heard>.Continuation, Rendered) throws -> Playing
         var tap:
             (AsyncStream<Heard>.Continuation, @escaping @Sendable () -> Double) throws -> () -> Void
 
@@ -79,7 +78,7 @@ public enum SystemAudioGrant {
         }
     }
 
-    /// Plays an inaudible tone, taps awaaz's own process and looks for it: true when the tap hears it, false when the tap reads only exact zeros once the tone plays, nil when the check could not tell.
+    /// Taps awaaz's own process, plays an inaudible tone once the tap reads and looks for it: true when the tap hears it, false when the tap reads only exact zeros once the tone plays, nil when the check could not tell.
     @concurrent
     public static func check() async -> Bool? {
         await check(with: .live)
@@ -98,29 +97,33 @@ public enum SystemAudioGrant {
             return nil
         }
         let (heard, signal) = AsyncStream<Heard>.makeStream()
-        let playing: Playing
-        do {
-            playing = try parts.play(signal)
-        } catch {
-            Log.audio.error("system audio check: no tone (\(error))")
-            return nil
-        }
-        defer { playing.stop() }
+        let rendered = Rendered()
         let stopTap: () -> Void
         do {
-            stopTap = try parts.tap(signal, playing.rendered)
+            stopTap = try parts.tap(signal) { rendered.seconds(at: rate) }
         } catch {
             Log.audio.error("system audio check: no tap (\(error))")
             return nil
         }
         defer { stopTap() }
+        var playing: Playing?
+        defer { playing?.stop() }
         var listening = Listening()
         for await event in heard {
             trace(event)
-            guard let answer = listening.add(event) else { continue }
+            if let answer = listening.add(event) {
+                // ADR 0003 D216
+                if answer == .denied, playing?.running() != true { return nil }
+                return answer.allowed
+            }
             // ADR 0003 D216
-            if answer == .denied, !playing.running() { return nil }
-            return answer.allowed
+            guard playing == nil else { continue }
+            do {
+                playing = try parts.play(signal, rendered)
+            } catch {
+                Log.audio.error("system audio check: no tone (\(error))")
+                return nil
+            }
         }
         return nil
     }
@@ -148,12 +151,13 @@ public enum SystemAudioGrant {
         ).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
     }
 
-    static func playTone(_ heard: AsyncStream<Heard>.Continuation) throws -> Playing {
+    static func playTone(
+        _ heard: AsyncStream<Heard>.Continuation, rendered: Rendered
+    ) throws -> Playing {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
             throw CaptureError.engineFailed("no tone format")
         }
         let engine = AVAudioEngine()
-        let rendered = Rendered()
         // ADR 0003 D216
         let source = AVAudioSourceNode(format: format) { _, timestamp, frames, list in
             let start = timestamp.pointee.mSampleTime
@@ -182,7 +186,7 @@ public enum SystemAudioGrant {
             stop: {
                 NotificationCenter.default.removeObserver(observer)
                 engine.stop()
-            }, running: { engine.isRunning }, rendered: { rendered.seconds(at: rate) })
+            }, running: { engine.isRunning })
     }
 
     static func tapOwnProcess(
@@ -225,15 +229,18 @@ public enum SystemAudioGrant {
     }
 }
 
-// ADR 0003 D216
-private final class Rendered: Sendable {
-    private let frames = Atomic<Int>(0)
+extension SystemAudioGrant {
+    // ADR 0003 D216
+    /// The frames of tone rendered so far: the tone adds to it on the audio thread, and the tap stamps each read with it.
+    final class Rendered: Sendable {
+        private let frames = Atomic<Int>(0)
 
-    func add(_ count: AVAudioFrameCount) {
-        frames.wrappingAdd(Int(count), ordering: .relaxed)
-    }
+        func add(_ count: AVAudioFrameCount) {
+            frames.wrappingAdd(Int(count), ordering: .relaxed)
+        }
 
-    func seconds(at rate: Double) -> Double {
-        Double(frames.load(ordering: .relaxed)) / rate
+        func seconds(at rate: Double) -> Double {
+            Double(frames.load(ordering: .relaxed)) / rate
+        }
     }
 }

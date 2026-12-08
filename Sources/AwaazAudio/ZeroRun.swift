@@ -11,12 +11,12 @@ public struct ZeroRun: Sendable {
     // ADR 0003 D213
     public static let window = 3.0
 
-    private var zeros: AVAudioFrameCount = 0
+    private(set) var zeros: AVAudioFrameCount = 0
     private var state: Change?
 
     public init() {}
 
-    /// Counts `buffer` into the run: `.sounding` at the first sound and at sound after silence, `.silent` once the zeros reach `window`, nil otherwise.
+    /// Counts `buffer` into the run: `.sounding` at the first sound and at sound after silence, `.silent` once the zeros reach `window`, nil otherwise. Once silent it counts no more zeros until sound comes back.
     public mutating func add(_ buffer: AVAudioPCMBuffer) -> Change? {
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return nil }
         let now: Change
@@ -24,6 +24,8 @@ public struct ZeroRun: Sendable {
             zeros = 0
             now = .sounding
         } else {
+            // ADR 0003 D212
+            guard state != .silent else { return nil }
             zeros += buffer.frameLength
             guard Double(zeros) >= Self.window * buffer.format.sampleRate else { return nil }
             now = .silent

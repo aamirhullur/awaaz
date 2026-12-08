@@ -181,6 +181,8 @@ private final class Trace: Sendable {
         var beforeRender = 0
         var reads = 0
         var sounding = 0
+        var zerosAfterTone = 0
+        var zeroSeconds = 0.0
         var rendered = 0.0
         var changed = false
         var ended = false
@@ -193,10 +195,15 @@ private final class Trace: Sendable {
             switch heard {
             case .outputChanged: $0.changed = true
             case .ended: $0.ended = true
-            case .read(let sounds, _, let rendered):
+            case .read(let sounds, let seconds, let rendered):
                 $0.reads += 1
                 if sounds { $0.sounding += 1 }
                 if rendered == 0 { $0.beforeRender += 1 }
+                // ADR 0003 D216
+                if rendered > 0, !sounds {
+                    $0.zerosAfterTone += 1
+                    $0.zeroSeconds += seconds
+                }
                 $0.rendered = rendered
             }
         }
@@ -204,7 +211,7 @@ private final class Trace: Sendable {
 
     var line: String {
         state.withLock {
-            "\($0.reads) reads, \($0.beforeRender) before the tone rendered, \($0.sounding) with sound, \(String(format: "%.2f", $0.rendered)) s of tone rendered, output changed \($0.changed), tap ended \($0.ended)"
+            "\($0.reads) reads, \($0.beforeRender) before the tone rendered, \($0.zerosAfterTone) of only zeros after it began (\(String(format: "%.2f", $0.zeroSeconds)) s), \($0.sounding) with sound, \(String(format: "%.2f", $0.rendered)) s of tone rendered, output changed \($0.changed), tap ended \($0.ended)"
         }
     }
 }

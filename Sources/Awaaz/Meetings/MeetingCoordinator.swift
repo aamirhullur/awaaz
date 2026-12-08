@@ -511,6 +511,7 @@ final class MeetingCoordinator {
             live?.ending = true
             live?.watch?.cancel()
             live?.grace?.cancel()
+            live?.grantCheck?.cancel()
         }
         return Task { [clock] in
             let (drained, done) = AsyncStream<Void>.makeStream()
@@ -750,9 +751,11 @@ final class MeetingCoordinator {
             if callHearing == .unheard {
                 logger.notice("meeting \(live.id, privacy: .public) hears the call again")
             }
+            live.grantCheck?.cancel()
+            self.live?.grantCheck = nil
             callHearing = .heard
         case .silent:
-            guard callHearing == .waiting else { return }
+            guard !live.ending, case .recording = phase, callHearing == .waiting else { return }
             callHearing = .checking
             self.live?.grantCheck = Task {
                 [weak self, systemAudio, clock, limit = Self.grantCheckLimit, id = live.id] in
