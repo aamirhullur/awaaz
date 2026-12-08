@@ -21,6 +21,8 @@ import Testing
 
         func allows(_ ask: Ask) async -> Bool { true }
 
+        func meet(_ signal: MeetSignal, call: Int) async {}
+
         func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
             Reply()
         }

@@ -35,6 +35,16 @@ nonisolated struct AppHearing: RemoteHearing {
         return allowed
     }
 
+    func meet(_ signal: MeetSignal, call: Int) async {
+        await Self.meet(signal, call: call, in: app)
+    }
+
+    // ADR 0010 D106
+    @MainActor static func meet(_ signal: MeetSignal, call: Int, in app: AppState) {
+        guard app.settings.otherAppsMay.contains(.meetNames) else { return }
+        app.meetings.meet.receive(signal, call: call)
+    }
+
     @concurrent static func read(
         _ request: MeetingsRequest, from store: TakeStore
     ) async throws(TranscribeFailure) -> Reply {
