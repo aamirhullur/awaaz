@@ -40,6 +40,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Opening the menu from a recording call's panel no longer stops the call. While the menu stayed open, Awaaz looked frozen to its own freeze check, which restarted the app after 5 seconds and marked the meeting as stopped early. The history filter, the dictionary's menus and the Choose Folder and Choose App windows are started the same safe way.
 - The live meeting panel no longer stops short of the newest line after a small scroll up near the bottom: it goes back to the bottom and keeps following, instead of resting a few lines up with Latest showing.
 - A speech engine that gets stuck now says so. If it never gave back a dictation or a file it was hearing, every later dictation used to wait 20 seconds and fail with "Recognition failed. Try again", and an `awaaz transcribe` request waited with no answer; now, once the engine has been stuck for 50 seconds, a dictation fails at once saying the speech engine is stuck and to quit and reopen Awaaz, a request is answered the same way, and the menu says so until the engine comes back.
 - When you dictate during a recorded call, what you said just before pressing the key stays one line in the meeting. If the key's press reached Awaaz before the last moment of your speech did, that line used to be split in two, with its last words as a separate line. Dictation itself was never kept in the meeting.
