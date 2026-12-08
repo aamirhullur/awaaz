@@ -376,10 +376,10 @@ final class Soak {
 
     func stop() async -> Double {
         let started = ContinuousClock.now
-        let meetings = meetings
-        let stored = Task {
-            for await count in Observations({ meetings.linesStored }) {
-                guard !Task.isCancelled else { return }
+        let counts = Observations { [weak meetings = self.meetings] in meetings?.linesStored ?? 0 }
+        let stored = Task { [weak self] in
+            for await count in counts {
+                guard !Task.isCancelled, let self else { return }
                 noteStored(count, at: seconds + (ContinuousClock.now - started).seconds * speed)
             }
         }
