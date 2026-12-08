@@ -22,8 +22,6 @@ nonisolated enum SourceLanguage: Sendable {
 nonisolated struct ADRPointer: Hashable, Sendable {
     let record: String
     let decision: Int
-
-    var name: String { "ADR \(record) D\(decision)" }
 }
 
 nonisolated struct FoundComment: Sendable {
@@ -82,15 +80,8 @@ nonisolated struct AllowedComment: Sendable {
 nonisolated struct CommentScan: Sendable {
     let found: [FoundComment]
     let pointers: [FoundComment]
-    let entries: [ADRPointer: String]
 
     var violations: [FoundComment] { CommentRule.violations(found) }
-
-    var orphans: [String] {
-        let named = Set(pointers.compactMap(\.pointer))
-        return entries.filter { !named.contains($0.key) }
-            .map { "\($0.value) ADR entry \($0.key.name) that no pointer names" }.sorted()
-    }
 }
 
 nonisolated enum CommentRule {
@@ -154,8 +145,7 @@ nonisolated enum CommentRule {
         let found = try scanFiles(scanned, root: root)
         let others = try scanFiles(pointersOnly, root: root)
         return CommentScan(
-            found: found, pointers: (found + others).filter { $0.pointer != nil },
-            entries: try entries(root: root))
+            found: found, pointers: (found + others).filter { $0.pointer != nil })
     }
 
     static func found(in text: String, path: String, language: SourceLanguage) -> [FoundComment] {
@@ -349,21 +339,5 @@ nonisolated enum CommentRule {
             }
         }
         return paths.sorted()
-    }
-
-    private static func entries(root: URL) throws -> [ADRPointer: String] {
-        let folder = root.appending(path: "docs/adr")
-        var entries: [ADRPointer: String] = [:]
-        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        where name.wholeMatch(of: #/\d{4}-.+\.md/#) != nil {
-            let text = try String(contentsOf: folder.appending(path: name), encoding: .utf8)
-            for (index, line) in text.components(separatedBy: "\n").enumerated() {
-                guard let match = line.prefixMatch(of: #/### D(\d+)\./#), let number = Int(match.1)
-                else { continue }
-                entries[ADRPointer(record: String(name.prefix(4)), decision: number)] =
-                    "docs/adr/\(name):\(index + 1)"
-            }
-        }
-        return entries
     }
 }

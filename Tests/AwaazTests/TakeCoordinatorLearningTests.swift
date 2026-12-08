@@ -45,10 +45,7 @@ import Testing
             path: "awaaz-learning-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        // ADR 0013 D107
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         try setUp(store)
         let recognizer = FakeRecognizer(takes: takes, fallback: fallback)
@@ -118,7 +115,11 @@ import Testing
 
     // ADR 0013 D237
     func finish(_ rig: Rig, stored: Int) async {
-        #expect(await eventually { (try? rig.store.takes(limit: 100).count) == stored })
+        let isStored = await eventually { (try? rig.store.takes(limit: 100).count) == stored }
+        // ADR 0013 D390
+        #expect(
+            isStored,
+            "take \(rig.coordinator.takePhases), clock sleepers \(rig.clock.pending)")
         #expect(await eventually { !rig.coordinator.hasTakeInFlight })
         #expect(await rig.clock.run { rig.preview.phase == .idle })
     }

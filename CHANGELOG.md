@@ -6,8 +6,9 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- Settings has a Meetings tab: each call app or service with a rule shows Ask, Always or Never, so Always chosen on the ask card can be changed back, and Add App sets a rule before a call. History's shortcut in Settings is now Command-7.
 - When a call starts, a card drops from the Awaaz item: "Keep this Zoom call as text?", with Keep, Not now and Always for Zoom. Keep records the call as text, Always also records that app's calls (or that service's, for a call in a browser) without asking, and the card goes away as Not now after 15 seconds.
-- Awaaz notices a call starting on its own: the Record menu lists a call as soon as its app takes the microphone, named by its service (Record Slack Huddle, Record Google Meet Call for a Meet tab in a browser). Recorders and note takers are never offered. The card that asks, and the setting to always record an app, come next.
+- Awaaz notices a call starting on its own: the Record menu lists a call as soon as its app takes the microphone, named by its service (Record Slack Huddle, Record Google Meet Call for a Meet tab in a browser). Recorders and note takers are never offered. Settings, Meetings changes a call app's rule back.
 - A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
 - Names on screen: as a take starts, Awaaz reads the names and uncommon words in the window you're dictating into and uses them to fix sound-alike words for that take only, such as cloud for Claude while a chat shows Claude, or groc for Grok. Nothing read is kept. Settings, Dictionary has a switch to turn it off.
 - Other apps, in Settings, General: scripts and agents on your Mac can ask Awaaz for things with the bundled `awaaz` command, each kind behind its own switch, all off by default. Hear audio files lets them have Awaaz transcribe an audio file over a socket in its data folder that only you can open, with the models it already has loaded, for files up to two hours long. Nothing leaves the Mac, a request never pastes or saves a take, and pressing your dictation key always wins. See docs/remote.md.
@@ -39,6 +40,8 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Stopping a recorded call always ends. If the speech engine got stuck putting a dictation away, Stop used to wait forever; now it waits as long as a dictation gets before it is called stuck (50 seconds), keeps every line already heard, and leaves out only what the stuck engine could not hear. If the engine comes back during the call, what was said meanwhile is still heard, up to the last five minutes of it.
+- The engine that gives a take its final words, and hears a recorded call's lines, now hears one stretch of audio at a time, dictation first. Before, a take's final pass could run beside a call's line, the next take, or its own earlier start, on one loaded model. A take where you kept talking after letting go of the key now gets its final text sooner, since that earlier start no longer runs beside it.
 - The meeting panel stays where you scroll it with its scroll bar through Accessibility. Before, it jumped back to the newest line, and a jump to the latest line pressed during that could stop short and leave the button showing.
 - The meeting panel keeps following the call as each new line arrives. Now and then it stopped partway down while you were at the bottom, showed the jump to the latest line, and left the newest lines below until you scrolled.
 - Letting go of the key right after pressing it, while the microphone was still opening, now keeps the end of what you said. The stop used to miss the take that was still starting and skip the short wait for your last words.

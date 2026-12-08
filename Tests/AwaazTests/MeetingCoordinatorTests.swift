@@ -360,7 +360,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D72
-    @Test func aPressMidPieceLosesNoLineAndLeavesTheTakeAlone() async throws {
+    @Test func aPressMidPieceStartsTheTakeAtOnceAndKeepsThePiece() async throws {
         try await withCall { call in
             let recognizer = call.rig.recognizer
             call.them.pause(0.5)
@@ -372,16 +372,13 @@ nonisolated final class HeardOrder: Sendable {
             recognizer.holdPieces()
             try await call.start()
             call.play(through: 4)
-            try #require(
-                await eventually {
-                    recognizer.piecesInEngine == 1
-                        && call.rig.coordinator.recognizerHolder == .meeting
-                })
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            #expect(call.rig.coordinator.recognizerHolder == .nobody)
             call.rig.key.press(at: 0)
-            try #require(await eventually { call.rig.coordinator.hasTakeInFlight })
-            #expect(recognizer.sessionsStarted == 0, "the take waits for the engine run")
+            #expect(
+                await eventually { recognizer.sessionsStarted == 1 },
+                "the take starts with the piece still in the engine")
             recognizer.releasePieces()
-            #expect(await eventually { recognizer.sessionsStarted == 1 })
             call.play(through: 10)
             call.rig.key.release(at: 1)
             #expect(await eventually { call.rig.storedTakes() == 1 })
@@ -390,7 +387,7 @@ nonisolated final class HeardOrder: Sendable {
             #expect(await eventually { call.lines.count == 2 })
             #expect(call.heard == ["welcome to awaz", "great let us begin"])
             #expect(recognizer.piecesHeard == 2)
-            #expect(recognizer.engine == ["piece cancelled", "take", "piece", "piece"])
+            #expect(recognizer.engine == ["take", "piece", "piece"])
             #expect(recognizer.violations.isEmpty)
         }
     }
@@ -971,6 +968,120 @@ nonisolated final class HeardOrder: Sendable {
         }
     }
 
+    // ADR 0001 D74
+    @Test(.timeLimit(.minutes(3)))
+    func aStopEndsWhenTheLastTakeIsNeverPutAway() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
+        )
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    recognizer.cancelsWaiting == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                }, "the take ended and the recognizer never put it away")
+            call.play(through: 5.5)
+            try #require(
+                await eventually { call.rig.coordinator.piecesAwaitingPutAway == 1 },
+                "the phrase waits for the take to be put away")
+            let stopped = Finished()
+            Task {
+                await call.meetings.stop()
+                stopped.value = true
+            }
+            let ended = await call.rig.clock.run(budget: TakeCoordinator.stuckAfter) {
+                stopped.value
+            }
+            recognizer.endCancels()
+            #expect(ended, "Stop ends once the take's put-away is found stuck")
+            #expect(await eventually { stopped.value })
+            #expect(call.lines.isEmpty, "the phrase the stuck recognizer could not hear is lost")
+            #expect(call.transcript?.meeting.state == .ready)
+        }
+    }
+
+    // ADR 0001 D74
+    @Test(.timeLimit(.minutes(3)))
+    func phrasesWaitOutAStuckRecognizerAndAreHeardOnceItComesBack() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
+        )
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(11)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    recognizer.cancelsWaiting == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                }, "the take ended and the recognizer has not put it away")
+            call.play(through: 5.5)
+            try #require(
+                await eventually { call.rig.coordinator.piecesAwaitingPutAway == 1 },
+                "the first phrase waits for the take to be put away")
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.stuckAfter) {
+                    call.rig.coordinator.recognizerStuck
+                }, "the take's put-away is found stuck")
+            try #require(await eventually { call.rig.coordinator.piecesAwaitingPutAway == 0 })
+            #expect(call.lines.isEmpty)
+            #expect(call.meetings.hasWindowDue, "the phrase stays queued rather than dropped")
+            recognizer.endCancels()
+            try #require(await eventually { !call.rig.coordinator.recognizerStuck })
+            call.play(through: 11)
+            #expect(await eventually { call.lines.count == 2 })
+            #expect(call.heard == ["welcome to awaz", "great let us begin"])
+        }
+    }
+
+    // ADR 0001 D74
+    @Test(.timeLimit(.minutes(3)))
+    func aQuitWhileAPhraseWaitsForAPutAwayNeverReachesTheEngine() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
+        )
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    recognizer.cancelsWaiting == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                }, "the take ended and the recognizer has not put it away")
+            call.play(through: 5.5)
+            try #require(
+                await eventually { call.rig.coordinator.piecesAwaitingPutAway == 1 },
+                "the phrase waits for the take to be put away")
+            call.meetings.endAtQuit()
+            try #require(await eventually { call.rig.coordinator.piecesAwaitingPutAway == 0 })
+            #expect(recognizer.violations.isEmpty, "the cancelled phrase reached the engine")
+            #expect(recognizer.piecesHeard == 0)
+            recognizer.endCancels()
+            #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
     // ADR 0017 D13
     @Test func aStopWithAPieceInTheEngineAndSpeechStillOpenHearsItAll() async throws {
         try await withCall { call in
@@ -1020,7 +1131,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D71
-    @Test func aRemoteRequestIsBusyOnlyWhileAPieceIsHeard() async throws {
+    @Test func aRemoteRequestGoesAheadWhileAPieceIsHeard() async throws {
         let tone = try HotkeyTakeTests.toneFile(seconds: 1)
         let file = try HotkeyTakeTests.opened(tone)
         defer {
@@ -1040,19 +1151,15 @@ nonisolated final class HeardOrder: Sendable {
             let during = await call.rig.coordinator.hear(
                 audio: file, locale: HotkeyTakeTests.english, shaped: false
             ) { _ in }
-            #expect(during == .failure(.busy))
             recognizer.releasePieces()
-            #expect(await eventually { call.lines.count == 1 })
-            #expect(await eventually { call.rig.coordinator.recognizerHolder == .nobody })
-            #expect(call.meetings.recording != nil)
-            let between = await call.rig.coordinator.hear(
-                audio: file, locale: HotkeyTakeTests.english, shaped: false
-            ) { _ in }
-            guard case .success(let heard) = between else {
-                Issue.record("a remote request between pieces was refused: \(between)")
+            guard case .success(let heard) = during else {
+                Issue.record("a remote request during a piece was refused: \(during)")
                 return
             }
             #expect(heard.text == "from the file")
+            #expect(await eventually { call.lines.count == 1 })
+            #expect(call.meetings.recording != nil)
+            #expect(recognizer.violations.isEmpty)
         }
     }
 

@@ -886,6 +886,38 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D388
+        @Test func eachCallRuleCanBeSetBackToAskOrNever() async throws {
+            var settings = UIWorld.settings
+            settings.callRules = ["meet": .always, "us.zoom.xos": .always]
+            try await UIWorld.run(settings: settings) { world in
+                let section = world.environment(SettingsMeetingsSection())
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.meet")
+                    .find(button: "Never").tap()
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.us.zoom.xos")
+                    .find(button: "Ask").tap()
+                #expect(
+                    world.appState.settings.callRules == [
+                        "meet": .never, "us.zoom.xos": .ask,
+                    ])
+                #expect(try section.inspect().find(text: "Google Meet").string() == "Google Meet")
+            }
+        }
+
+        // ADR 0011 D388
+        @Test func addAppOffersOnlyCallAppsAndServices() async throws {
+            try await UIWorld.run { world in
+                let menu = try world.environment(SettingsMeetingsSection()).inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.add")
+                #expect(throws: (any Error).self) { try menu.find(button: "Choose Other App...") }
+                #expect(
+                    try menu.find(button: "Google Meet").labelView().text().string()
+                        == "Google Meet")
+            }
+        }
+
         // ADR 0011 D387
         @Test func theAskCardsButtonsGiveEachAnswer() throws {
             let ask = AskCard.Ask(

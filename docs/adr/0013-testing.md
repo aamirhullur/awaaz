@@ -644,9 +644,9 @@ T3 Code shows a suggested next prompt as the placeholder, and the thread's title
 
 ### D107. Test defaults suites live in the temp folder
 
-Where: `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.suite); `Tests/AwaazRelaunchTests/RelaunchWatchTests.swift` (RelaunchWatchTests.suite); `Tests/AwaazTests/DictionarySortTests.swift` (DictionarySortTests); `Tests/AwaazTests/E2EModeTests.swift` (E2EModeTests); `Tests/AwaazTests/PageTests.swift` (PageTests.suite); `Tests/AwaazTests/PresencePolicyTests.swift` (PresencePolicyTests.suite); `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.withRig); `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.init)
+Where: `Tests/AwaazTestSupport/TestDefaults.swift` (TestDefaults.init)
 
-A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not (515 of them by 2026-12-07). `TestSettingsTests` fails on a suite in any test target whose name is not built from the temporary folder.
+A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not (515 of them by 2026-12-07).
 
 ### D108. Raw take driven by hand past shaping
 
@@ -2148,3 +2148,21 @@ The stand-in call app is made up, so it is on no call table and is never asked a
 Where: `Tests/AwaazE2ETests/Harness/Presence.swift` (Pointer.senses)
 
 D342 and D351 read the time since the last input from the HID system state. That clock is also reset by things that are not a person: on the GitHub runner WindowServer took a `UserIsActive` assertion named `com.apple.iohideventsystem.queue.tickle.nxevent` for Dock and for `swiftpm-testing-helper` about once a minute, and each one put the HID clock back to zero with nobody at the Mac, so the 5-minute check never passed and the pointer tests skipped (run 47982576560, 2026-12-08, the clock and `pmset -g assertions` sampled together). The session's combined state, read at the same moments, was not reset by those assertions. So both witnesses now read the session's combined state. The tap, the marker, the 5-minute check, the 0.25 s allowance after a post and the refusal under secure keyboard entry are unchanged. Before this landed, a read-only sampler on the owner's Mac read both clocks once a second for 30 minutes while the owner used it, posting nothing: the person's input reset the session clock 207 times and the HID clock 207 times, on the same sample or one apart, and the two never differed by more than 0.37 s, so the person still moves the clock the guard reads (2026-12-08).
+
+### D390. A take that is never stored names its phase and the clock sleeps it waits on
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.pending, TestClock.caller), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.takePhases), `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.finish)
+
+On a GitHub runner a released take was never stored and `finish` gave up at its 120 s wait with nothing else running (run 47986136472, `whatAFixLearnedIsKeptOnItsTake`), and a failure there said only that the count was wrong. The take may have gone down a path that sleeps on the test clock, which `finish` does not move until the take is stored (D237), but stalling the pool or the main actor for 3 to 5 s at four points of a take on the owner's Mac never left it stuck, so the next failure has to say where it stopped. When the wait for the stored take gives up, the failure now names the phase of each take still in flight and every sleep pending on the test clock, with how far off it is and the function that started it. Each sleep keeps its call stack's return addresses, which cost little, and they are turned into names only when a failure asks; the name is the Swift runtime's demangled name of the first frame outside the system libraries, the clock protocol and `TestClock`.
+
+### D391. Only TestDefaults opens a settings suite in tests, and it deletes the suite's plist
+
+Where: `Tests/AwaazTestSupport/TestDefaults.swift` (TestDefaults), `Tests/AwaazTests/TestSettingsTests.swift` (TestSettingsTests.onlyTestDefaultsOpensASettingsSuite)
+
+Moving suites to the temporary folder (D107) moved the leftovers there: by 2026-12-08 the temporary folder held over 13,000 `awaaz-*` and `HotkeyTests` plists, because `removePersistentDomain` empties a suite's plist but leaves the file, at a path or a plain name alike, and some tests never removed the domain at all. Each test site had its own name and its own cleanup or none, so a new test copied whichever it saw. `TestDefaults` is the one way a test gets a suite: a `UserDefaults` subclass named in the temporary folder that removes the domain, flushes it and deletes the plist when the last holder lets go, so a test holds it in its world or suite and writes no `defer`. Releasing is not enough alone: an `AppState` built in a test can outlive the test until the process ends, and one run of the changed suites left 192 plists that way, so the suites still open at exit are removed then too. `TestSettingsTests` fails on `UserDefaults(suiteName:)` anywhere under Tests/ outside `TestDefaults`, checks that a released suite's plist is gone, and runs the test bundle again as a child that holds a suite until it exits, to check the exit pass removes it.
+
+### D394. A remote test reads each reply before it sends the next request
+
+Where: `Tests/AwaazRemoteTests/FileDescriptorTests.swift` (FileDescriptorTests.aFileSentWithAnythingButATranscribeIsClosed), `Tests/AwaazRemoteTests/FakeHearing.swift` (FakeHearing.statusGate)
+
+Replies to requests sent back to back on one connection can come in either order (ADR 0015 D16): the server answers a status from a task of its own once the app has said how it is, and rejects an unreadable line at once. The test that a file sent with any request but a transcribe is closed sent a status, a bad line and a cancel back to back, each with a file, and then read the status reply first; on a loaded runner the rejection went out before the status, and both reads failed (GitHub CI and the flake sweep, 2026-12-08). Waiting for each file to close did not order them, since the server closes a status's file before it asks the app. The fake app now holds its status answer until the test lets it go, which made the old order fail every run, and the test reads each answered request's reply before it sends the next line (its cancel, which nothing runs for, is answered by nothing), so the order of the replies no longer matters and the file is shown closed before the app has answered.

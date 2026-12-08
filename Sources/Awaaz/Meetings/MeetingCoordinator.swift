@@ -83,6 +83,12 @@ final class MeetingCoordinator {
         }
     }
 
+    // ADR 0017 D25
+    private struct WindowRead {
+        let task: Task<Void, Never>
+        var acrossPause = false
+    }
+
     private struct Live {
         let id: UUID
         let callApp: String
@@ -110,7 +116,7 @@ final class MeetingCoordinator {
         var tag: Task<Void, Never>?
         // ADR 0017 D25
         var words = MeetingWords()
-        var windowRead: Task<Void, Never>?
+        var windowRead: WindowRead?
         var dictionary: LineDictionary?
         var naming: Task<Void, Never>?
         var event: MeetingEventContext?
@@ -293,28 +299,33 @@ final class MeetingCoordinator {
 
     // ADR 0017 D25
     private func readCallWindow() {
-        guard let live, live.windowRead == nil, !isPaused, settings.usesScreenWords,
+        guard let live, !live.ending, live.windowRead == nil, !isPaused, settings.usesScreenWords,
             DictionaryMatcher.applies(to: live.locale), !live.callIsBrowser,
             let pid = process(live.callApp)
         else { return }
         let id = live.id
         let takes = takes
         let started = ContinuousClock.now
-        self.live?.windowRead = Task { [weak self] in
+        let task = Task { [weak self] in
             let words = await takes.windowWords(pid: pid)
             guard let self, useWindow(words, readFor: id) else { return }
             logger.notice(
                 "meeting \(id, privacy: .public) read \(words.names.count, privacy: .public) call window words in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms"
             )
         }
+        self.live?.windowRead = WindowRead(task: task)
     }
 
     // ADR 0017 D25
     @discardableResult
     func useWindow(_ words: ScreenWords, readFor meeting: UUID) -> Bool {
         guard live?.id == meeting else { return false }
+        let acrossPause = live?.windowRead?.acrossPause == true
         live?.windowRead = nil
-        guard !isPaused else { return false }
+        guard !acrossPause else {
+            readCallWindow()
+            return false
+        }
         live?.words.read(words)
         return true
     }
@@ -323,6 +334,7 @@ final class MeetingCoordinator {
     func pause() {
         guard case .recording(let recording) = phase, let live, !isPaused else { return }
         isPaused = true
+        self.live?.windowRead?.acrossPause = true
         let now = hostTime(.now)
         live.callMarks.yield(.skip(now))
         if live.dictations == 0 { live.youMarks.yield(.skip(now)) }
@@ -499,7 +511,7 @@ final class MeetingCoordinator {
             return
         }
         let tasks = [
-            live.watch, live.hearing, live.grace, live.minutes, live.tag, live.windowRead,
+            live.watch, live.hearing, live.grace, live.minutes, live.tag, live.windowRead?.task,
             live.naming,
         ]
         for task in live.cutting + tasks.compactMap({ $0 }) {
@@ -770,10 +782,13 @@ final class MeetingCoordinator {
                         live?.speaker?.offer(Self.voice(of: segment, in: window, level: level))
                     }
                 // ADR 0017 D3
-                case .busy, .preempted:
+                case .busy:
                     await recognizerFree()
                 case .preparing:
                     engineWaits = !(await takes.piecesReady())
+                // ADR 0001 D74
+                case .stuck:
+                    engineWaits = true
                 case .failed(let reason):
                     let lost = live?.phrases[track]?.take.drop(window) ?? 0
                     live?.phrases[track]?.forgetLevels()
@@ -824,6 +839,10 @@ final class MeetingCoordinator {
 
     var hasWindowDue: Bool {
         live?.phrases.values.contains { $0.take.isDue } == true
+    }
+
+    var readsCallWindow: Bool {
+        live?.windowRead != nil
     }
 
     // ADR 0017 D13

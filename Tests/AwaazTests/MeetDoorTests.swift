@@ -14,19 +14,17 @@ import Testing
 
     let folder = URL(filePath: NSTemporaryDirectory()).appending(
         path: "md-\(UUID().uuidString.prefix(8))")
-    let suite = NSTemporaryDirectory() + "awaaz-meet-door-\(UUID().uuidString)"
+    let defaults = TestDefaults()
 
     var socket: String { folder.appending(path: SocketPlace.fileName).path(percentEncoded: false) }
 
     func app(_ settings: Settings = Settings()) throws -> AppState {
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        return AppState(
+        AppState(
             offscreen: nil, settings: settings, defaults: defaults, storeDirectory: folder)
     }
 
     func clean() {
         try? FileManager.default.removeItem(at: folder)
-        UserDefaults().removePersistentDomain(forName: suite)
     }
 
     static func frame(_ json: String) -> [UInt8] {
