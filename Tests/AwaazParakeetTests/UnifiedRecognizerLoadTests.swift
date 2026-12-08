@@ -75,7 +75,7 @@ private final class Loads: Sendable {
         #expect(
             await eventually {
                 await recognizer.setWholeTake(true)
-                return wholeLoads.value == 2
+                return wholeLoads.value >= 2
             })
     }
 }

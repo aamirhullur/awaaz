@@ -1900,13 +1900,13 @@ A click check that is still running when the next click comes is held, on the de
 
 Where: `Tests/AwaazTests/RealTimeWaitsTests.swift` (RealTimeWaitsTests)
 
-Lists every sleep and read of the real clock in the test targets the sanitizers run, with why it is sound. A test that waits a set time for something to happen, or for long enough that it would have, fails or passes too early under a sanitizer, which runs 5 to 15 times slower (issue #59); such a wait moves to a `TestClock` or awaits the event instead. A new one fails here until it is moved or reviewed. It reads each file's code with comments and string text taken out, joined across lines, so a sleep split over two lines, `Task<Never, Never>.sleep(nanoseconds:)`, `asyncAfter` and a `Date()` deadline are found, and a fixture in a string is not; `RealTimeWaitsTests` holds a case for each form.
+Lists every sleep and read of the real clock in the test targets the sanitizers run, with why it is sound. A test that waits a set time for something to happen, or for long enough that it would have, fails or passes too early under a sanitizer, which runs 5 to 15 times slower (issue #59); such a wait moves to a `TestClock` or awaits the event instead. A new one fails here until it is moved or reviewed. It reads each file's code with comments and string text taken out, joined across lines, so a sleep split over two lines, `Task<Never, Never>.sleep(nanoseconds:)`, `asyncAfter`, a `Date()` deadline and a semaphore's `wait(timeout:)` are found, and a fixture in a string is not; `RealTimeWaitsTests` holds a case for each form.
 
 ### D319. Real work is given up on only after 2 minutes
 
-Where: `Tests/AwaazTestSupport/Eventually.swift` (realWorkGiveUp)
+Where: `Tests/AwaazTestSupport/Eventually.swift` (realWorkGiveUp, DispatchSemaphore.waitForRealWork)
 
-How long `eventually` and `TestClock.run` wait on real work before they report it never came. Only a failing test reaches it, so it is long: a test bundle starts every test at once, and the main actor they share runs the work of all of them, so a wait counts down while other suites' work runs. Under Thread Sanitizer on 2026-11-24, 26 take tests in AwaazTests gave up at 30 s while the main actor was busy for about 50 s at the start of the run, and every one of them passes alone. 2 minutes is more than twice that stall, and short enough that a stuck take test, whose helpers chain three such waits, still ends inside verify.py's 15 minute limit for a sanitized bundle and is named as a failed test rather than a hung bundle (5 minutes did not: 2026-11-24 under Address Sanitizer).
+How long `eventually`, `TestClock.run` and a held test fake's `waitForRealWork` wait on real work before they report it never came. A held fake waits for its test's release this long, not a few seconds: two gates that gave up after 4 s let their hold end on 2026-12-07 while a CI runner's main actor was stalled, so the test polling for the hold never saw it and waited out these 2 minutes (`theSortingWriteConsumesTheOriginalDeadline`, `quitDuringAssignmentCanCommitTheWholeMeeting`); a 5 s stall of the main actor after the hold starts reproduces it on any Mac. Only a failing test reaches it, so it is long: a test bundle starts every test at once, and the main actor they share runs the work of all of them, so a wait counts down while other suites' work runs. Under Thread Sanitizer on 2026-11-24, 26 take tests in AwaazTests gave up at 30 s while the main actor was busy for about 50 s at the start of the run, and every one of them passes alone. 2 minutes is more than twice that stall, and short enough that a stuck take test, whose helpers chain three such waits, still ends inside verify.py's 15 minute limit for a sanitized bundle and is named as a failed test rather than a hung bundle (5 minutes did not: 2026-11-24 under Address Sanitizer).
 
 ### D320. A cancelled file stops within a window, not at its end
 
@@ -2124,6 +2124,18 @@ A check that guards a written rule by reading the source reads code with comment
 Where: `Tests/AwaazTests/MeetDoorTests.swift` (MeetDoorTests), `Tests/AwaazTests/MeetingCalendarTests.swift` (MeetingCalendarTests), `Tests/AwaazTests/RemoteDoorTests.swift` (RemoteDoorTests), `Tests/AwaazTests/SystemCalendarTests.swift` (SystemCalendarTests.aHeldCalendarReadHoldsNoPoolThread)
 
 A test's `.timeLimit` counts from when the test is started, including the time it waits for the main actor, which every main-actor test in the bundle shares, so on a slow runner it fails a test for the queue in front of it rather than for anything it does. On 2026-12-08 a GitHub runner failed `theHelperHandsARosterAndSpeakingToTheMeetingWithOnlyNamesFromMeetOn` at its 60 s limit; timed step by step on the same kind of runner, its own work took 19 s, and it was reported at 108 s, about 89 s of it waiting for the main thread. A hang in such a test still fails CI by itself: `eventually` gives up at the real-work limit and names the wait (D319), and a test that never returns holds its bundle past `script/verify.py`'s per-bundle limit of 5 minutes, which stops it, samples its stacks and names the hung bundle (ADR 0014 D86).
+
+### D356. The code rules in AGENTS.md are checked
+
+Where: `Tests/AwaazTests/CodeRulesTests.swift` (CodeRulesTests)
+
+No `print` in a library module (anything outside the app target), and no type named for a Manager or Helper and no function with a `get` prefix outside the copied FluidAudio code, which keeps its upstream names. Each fails a test, so the rule holds without a reviewer remembering it.
+
+### D357. Source scans compile each pattern once and read each file once
+
+Where: `Tests/AwaazTests/SourceScan.swift` (regex, statements, code)
+
+Every check reads the source through `SourceScan`, and a check's patterns are computed properties, so a compiled pattern was made again at every use: once per statement of every file. `regex` keeps what it compiled for each thread, since `Regex<AnyRegexOutput>` is not Sendable and cannot be shared across threads, and `statements` and `code` keep each file's result by its text behind a lock, so each file is lexed once per run however many checks read it. Swift Testing runs the whole AwaazTests target at once on the Swift pool, which on a 3-core GitHub runner has 3 threads: on 2026-12-07 the product checks' scans kept those threads busy long enough that about 20 take tests gave up on their 120 s `eventually` with the coordinator still writing, twice in a row, while each scan suite passed alone. The caches cut the scan suites' CPU time from 139 s to 41 s on an M-series Mac, and under `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` the slowest take test went from 116 s to 33 s.
 
 ### D390. A take that is never stored names its phase and the clock sleeps it waits on
 
