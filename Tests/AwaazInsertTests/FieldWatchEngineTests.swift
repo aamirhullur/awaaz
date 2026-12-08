@@ -222,6 +222,23 @@ import Testing
         #expect(!result.isAllUser)
     }
 
+    @Test func aKeyHeldThroughThePasteIsThePersonsWheneverItRepeats() throws {
+        let watch = WatchHarness()
+        watch.clock.press()
+        watch.paste("ask about Edneee")
+        for _ in 0..<2 {
+            watch.clock.advance(by: 0.03)
+            watch.clock.press()
+            let end = watch.field.text.utf16.count
+            watch.field.delete((end - 1)..<end)
+            watch.notify()
+        }
+        watch.takeStartsElsewhere()
+        let result = try #require(watch.results.first)
+        #expect(result.final == "ask about Edne")
+        #expect(result.isAllUser)
+    }
+
     @Test func anEditStraddlingTheEdgeEndsTheWatchWithoutAResult() {
         let watch = WatchHarness(text: "Hi. ")
         watch.paste("Hello there.")
