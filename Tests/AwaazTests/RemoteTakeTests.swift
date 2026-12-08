@@ -61,6 +61,40 @@ extension HotkeyTakeTests {
         }
     }
 
+    // ADR 0001 D75
+    @Test(.timeLimit(.minutes(3)))
+    func aCancelledRemoteRequestIsAnsweredWhileItsRecognizerIsStuck() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the file"], finishHangs: true, holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            let answer = Answered()
+            let remote = Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: file, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                })
+            remote.cancel()
+            let answered = await eventually { answer.value != nil }
+            let stuck = await eventually { rig.recognizer.cancelsWaiting == 1 }
+            rig.recognizer.endSlowFinishes()
+            #expect(answered, "the client hears its request was cancelled, not silence")
+            #expect(stuck, "the recognizer was still putting the request away")
+            #expect(answer.value == .failure(.cancelled))
+            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            #expect(rig.recognizer.violations.isEmpty)
+        }
+    }
+
     @Test func aRemoteRequestDuringATakeIsBusyAtOnce() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)

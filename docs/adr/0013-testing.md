@@ -1462,7 +1462,7 @@ A live recognizer that commits its take's text as soon as it starts and returns 
 
 Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.holdsCancels)
 
-Whether `cancel` holds an open session until the test calls `endCancels`, as Unified's waits for the fed work and resets the models. Meanwhile a finish in flight throws at once, as Unified's does once it finds its take cancelled, and the session stays open, so a start throws. The test ends the hold once the next take is waiting on it, where a cancel that lasted a second of real time let a slow run reach the next take after the cancel had ended, and so never test the wait.
+Whether `cancel` holds an open session until the test calls `endCancels`, as Unified's waits for the fed work and resets the models. Meanwhile a finish in flight throws at once, as Unified's does once it finds its take cancelled, and so does a finish whose own task is cancelled, so a cancelled remote request's cancel is held whichever of the two runs first (ADR 0001 D75); the session stays open, so a start throws. The test ends the hold once the next take is waiting on it, where a cancel that lasted a second of real time let a slow run reach the next take after the cancel had ended, and so never test the wait.
 
 ### D246. Slow finishes ended at test end
 
