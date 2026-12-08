@@ -10,10 +10,11 @@ The bundles run straight from the build, in parallel, with the helper `swift tes
 uses: `swift test` holds a lock on the build folder and spends about 20 s per call before a
 test runs, so several of it can neither overlap nor be cheap. The UI snapshot suite, all main
 thread rendering, is split across processes, and is left out of the sanitized runs, where it
-cost minutes and can find no race.
+cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at once
+(ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
-                        [--skip TARGET] [--self-test]
+                        [--skip TARGET] [--filter REGEX] [--self-test]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
@@ -21,6 +22,8 @@ Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--
   --dry-run     says which targets would run, and runs nothing.
   --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
                 only the Mac that recorded them.
+  --filter R    runs only the tests whose names match R, in every target it runs, and keeps
+                no result; the flake gate runs a pull request's suites this way.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
 """
@@ -218,6 +221,7 @@ class Bundles:
         env.pop("AWAAZ_ENGLISH_MODELS", None)
         # ADR 0013 D395
         env["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"] = str(TEST_WIDTH)
+        env["AWAAZ_TEST_WIDTH"] = str(TEST_WIDTH)
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
@@ -489,7 +493,9 @@ def verify(check, args, root_tree, targets, toolchain):
                    if target["type"] == "test" and name not in SKIPPED[check]
                    and name not in args.skip)
     digests = {name: key(check, name, root_tree, targets, toolchain) for name in tests}
-    pending = [name for name in tests if args.force or not passed(check, digests[name])]
+    filtered = bool(args.filter)
+    pending = [name for name in tests
+               if args.force or filtered or not passed(check, digests[name])]
     if not pending:
         say(f"==> {check}: every target passed before on this code, nothing to run")
         return True
@@ -520,7 +526,9 @@ def verify(check, args, root_tree, targets, toolchain):
     bundles = Bundles(config["scratch"], config["flags"])
     jobs = []
     for name in pending:
-        if name == "AwaazUITests":
+        if filtered:
+            jobs.append((name, args.filter, logs / f"{name}.log"))
+        elif name == "AwaazUITests":
             for index, filters in enumerate(shards(bundles.tests(name), UI_SHARDS)):
                 jobs.append((name, filters, logs / f"{name}-{index}.log"))
         else:
@@ -547,10 +555,12 @@ def verify(check, args, root_tree, targets, toolchain):
         ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
         good = not hung and ran and not failed and reports == 0
         if good:
-            remember(check, digests[name], seconds)
+            if not filtered:
+                remember(check, digests[name], seconds)
             say(f"    pass {name} in {seconds:.0f} s")
         else:
-            forget(check, digests[name])
+            if not filtered:
+                forget(check, digests[name])
             ok = False
             stuck = [test for log in hung
                      for test in unfinished(Path(log).read_text(errors="replace"))]
@@ -576,6 +586,7 @@ def main():
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
+    parser.add_argument("--filter", action="append", default=[], metavar="REGEX")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
