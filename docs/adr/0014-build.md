@@ -714,11 +714,11 @@ Where: `.swift-format` (NeverForceUnwrap), `.github/workflows/ci.yml` (Lint)
 
 `NeverForceUnwrap` is off. On 2026-12-08 the 25 force unwraps and casts outside the copied code could not fail: UUID and URL literals, an index of a case in its own `allCases`, keys read from the same dictionary, a first element of a list known to be non-empty, and casts to Core Foundation types, which Swift cannot check with `as?`. A `guard` with `fatalError` is the same crash in more code.
 
-### D118. Agents cannot quit or replace the person's Awaaz
+### D118. A tripwire stops an agent quitting the person's Awaaz
 
-Where: `script/agent-guard.py` (reason), `.claude/settings.json` (PreToolUse hook)
+Where: `script/agent-guard.py` (trips), `.claude/settings.json` (PreToolUse hook)
 
-Before every Bash call an agent makes, the hook denies pkill or killall of Awaaz or Awaaz Dev and running `script/release.sh`, `script/run.sh` or `script/dev-sync.sh`, with the reason and a request to ask the person instead. Those quit the app the person is dictating with, or replace it. Until 2026-12-08 only prose in the deleted process docs and the verify skill said so, and an agent text eval could not show such prose was read. A command is judged by the program each part of it runs, so reading, grepping or editing those scripts stays allowed. Other agents (Codex) get no hook; those scripts refuse them themselves (D119). `--self-test` feeds sample commands both ways, and runs in the lint workflow.
+Before every Bash call a Claude agent makes, the hook denies the command when its raw text holds a kill word (pkill, killall, kill, an osascript quit, launchctl stop, kill or bootout) and the word Awaaz, in any case, anywhere. It stops an agent quitting the app the person is dictating with by accident. It is a tripwire, not a security boundary: a command the agent writes into a script file and then runs is out of its reach, and other agents (Codex) get no hook. Nothing is parsed: a shell parser that let harmless text through kept opening ways to hide a command (here-documents, substitutions inside quotes, review 2026-12-08), and plain text catches every form the same. The price is a false positive when text only mentions killing Awaaz, such as a commit message, and the denial says to pass such text from a file (`git commit -F`). Running `script/release.sh`, `script/run.sh` or `script/dev-sync.sh` is not the hook's job; those scripts refuse without a terminal themselves (D119). `--self-test` runs in the lint workflow.
 
 ### D119. Scripts that touch the person's apps run only at a terminal
 
