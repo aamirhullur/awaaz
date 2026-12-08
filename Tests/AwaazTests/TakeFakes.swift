@@ -154,6 +154,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     var engine: [String] { state.withLock { $0.engine } }
     var violations: [String] { state.withLock { $0.violations } }
     var cancelsWaiting: Int { state.withLock { $0.heldCancels.count } }
+    var finishesWaiting: Int { state.withLock { $0.slowFinishWaiters.count } }
 
     func start(
         locale: Locale, vocabulary: [String]
