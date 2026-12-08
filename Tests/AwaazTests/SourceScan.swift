@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // ADR 0013 D235
 nonisolated enum SourceScan {
@@ -46,8 +47,14 @@ nonisolated enum SourceScan {
         try String(contentsOf: sources.appending(path: file), encoding: .utf8)
     }
 
+    // ADR 0013 D357
     static func regex(_ pattern: String) -> Regex<AnyRegexOutput> {
-        try! Regex(pattern).wordBoundaryKind(.simple)
+        let cache = Thread.current.threadDictionary
+        let key = "SourceScan.regex " + pattern
+        if let known = cache[key] as? Regex<AnyRegexOutput> { return known }
+        let made = try! Regex(pattern).wordBoundaryKind(.simple)
+        cache[key] = made
+        return made
     }
 
     static let modules =
@@ -66,7 +73,17 @@ nonisolated enum SourceScan {
     }
 
     // ADR 0013 D353
+    static let read = OSAllocatedUnfairLock<[String: [Statement]]>(initialState: [:])
+
+    // ADR 0013 D357
     static func statements(of source: String) -> [Statement] {
+        if let known = read.withLock({ $0[source] }) { return known }
+        let found = split(source)
+        read.withLock { $0[source] = found }
+        return found
+    }
+
+    static func split(_ source: String) -> [Statement] {
         let lexed = CommentLexer.swift(source)
         let code = lexed.code
         let text = lexed.text.count == code.count ? lexed.text : code
@@ -182,8 +199,14 @@ nonisolated enum SourceScan {
         try String(contentsOf: tests.appending(path: file), encoding: .utf8)
     }
 
+    static let lexed = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
+    // ADR 0013 D357
     static func code(_ text: String) -> String {
-        CommentLexer.swift(text).code.joined(separator: "\n")
+        if let known = lexed.withLock({ $0[text] }) { return known }
+        let code = CommentLexer.swift(text).code.joined(separator: "\n")
+        lexed.withLock { $0[text] = code }
+        return code
     }
 
     static func headers(around offset: Int, in code: String) -> [String] {
