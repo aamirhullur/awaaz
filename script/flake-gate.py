@@ -1,17 +1,22 @@
 #!/usr/bin/env -S python3 -I
 """Runs the test suites a pull request adds or changes ten times under load, and fails on any
-failure (ADR 0013 D393). A suite is a type named `...Tests` declared or extended in a Swift file under
-`Tests/` that the pull request adds or changes, leaving out the UI snapshots, whose references
-match only the Mac that recorded them, and the end-to-end tests, which need the built app. When the pull request changes a shared test file
-(anything in `Tests/AwaazTestSupport`, or a changed test file that declares no suite: a fake, a
-rig, a fixture), every test target but the UI snapshots runs three times instead. The machine is
-kept busy with one process per core for every round, the load main passes ten times out of ten,
-so a test that assumes how fast the machine is fails here, before it lands.
+failure (ADR 0013 D393). The suites are read from the code of each Swift file under `Tests/` the
+pull request adds or changes, its strings and comments left out: every type named `...Tests` it
+declares, and every one it extends with something of its own, a test or a helper. An extension
+that only nests suites asks for those, not for every suite in the outer one. The suites of other
+test files that name a changed suite run too, since they use its helpers. The UI snapshots, whose
+references match only the Mac that recorded them, and the end-to-end tests, which need the built
+app, are left out. When the pull request changes a shared test file (anything in
+`Tests/AwaazTestSupport`, a changed test file that declares no suite: a fake, a rig, a fixture,
+or one whose braces the gate cannot balance), every test target but the UI snapshots runs three
+times instead. The machine is kept busy with one process per core for every round, the load main
+passes ten times out of ten, so a test that assumes how fast the machine is fails here, before it
+lands.
 
 A round passes only once every suite asked for reported a result (ADR 0014 D95): `swift test`
 exits 0 when its filter matches nothing. A suite skipped by its own condition counts as a result and
-is named in the log. The names asked for are only those `swift test list` shows as a suite, since a
-changed file can name a type inside a string, and the gate fails if none is left.
+is named in the log. The names asked for are only those `swift test list` shows as a suite, and
+the gate fails if none is left.
 
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
        script/flake-gate.py --self-test
@@ -24,28 +29,222 @@ import subprocess
 import sys
 import time
 
-SUITE = re.compile(r"\b(?:struct|class|enum|actor|extension)\s+(\w+Tests)\b")
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
 LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
 SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
 ROUND_LIMIT = 15 * 60
 
 
+def literal_end(text, at):
+    """Where the comment, string or regex literal that starts at at ends, or None when none starts
+    there. The rules follow the repo's own Swift lexer (Tests/AwaazTests/CommentLexer.swift):
+    nested block comments, strings plain, multi-line and raw (`#"`), whose interpolations `\\( )`
+    are read as code, regex literals `#/ /#` and bare `/ /`, and quoted names."""
+    if text.startswith("//", at):
+        end = text.find("\n", at)
+        return len(text) if end < 0 else end
+    if text.startswith("/*", at):
+        depth = 0
+        while at < len(text):
+            if text.startswith("/*", at):
+                depth, at = depth + 1, at + 2
+            elif text.startswith("*/", at):
+                depth, at = depth - 1, at + 2
+                if depth == 0:
+                    break
+            else:
+                at += 1
+        return at
+    if text[at] == "/" and bare_regex(text, at):
+        return regex_end(text, at, 0)
+    if text[at] == "`":
+        end = re.compile(r"[`\n]").search(text, at + 1)
+        return len(text) if not end else end.end()
+    opening = re.compile(r'(#*)("""|"|/)').match(text, at)
+    if not opening or text[at] == "/":
+        return None
+    hashes, quote = len(opening.group(1)), opening.group(2)
+    if quote == "/":
+        return regex_end(text, at, hashes)
+    close = quote + "#" * hashes
+    escape = "\\" + "#" * hashes
+    at = opening.end()
+    while at < len(text):
+        if text.startswith(escape, at):
+            at += len(escape)
+            at = code_end(text, at + 1, ")") if text.startswith("(", at) else at + 1
+        elif text.startswith(close, at):
+            return at + len(close)
+        elif text[at] == "\n" and quote == '"':
+            return at
+        else:
+            at += 1
+    return len(text)
+
+
+def bare_regex(text, at):
+    """Whether a `/` at at opens a regex literal, as the Swift lexer decides it: no blank after
+    it, an operator or an opening before it, and a closing `/` later on the line."""
+    if at + 1 >= len(text) or text[at + 1] in " \t\n":
+        return False
+    back = at - 1
+    while back >= 0 and text[back] in " \t":
+        back -= 1
+    if back >= 0 and text[back] not in "(,:=[{!&|^~?;":
+        return False
+    ahead, in_class = at + 1, False
+    while ahead < len(text) and text[ahead] != "\n":
+        char = text[ahead]
+        if char == "\\":
+            ahead += 1
+        elif char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        elif char == "/" and not in_class:
+            return True
+        ahead += 1
+    return False
+
+
+def regex_end(text, at, hashes):
+    close = "/" + "#" * hashes
+    at += hashes + 1
+    while at < len(text):
+        if text[at] == "\\":
+            at += 2
+        elif text.startswith(close, at):
+            return at + len(close)
+        elif text[at] == "\n" and not hashes:
+            return at
+        else:
+            at += 1
+    return len(text)
+
+
+def code_end(text, at, closer):
+    """Where the code from at ends at an unmatched closer, past literals and nested brackets."""
+    depth = 0
+    while at < len(text):
+        end = literal_end(text, at)
+        if end is not None:
+            at = end
+            continue
+        if text[at] in "([{":
+            depth += 1
+        elif text[at] in ")]}":
+            if depth == 0 and text[at] == closer:
+                return at + 1
+            depth -= 1
+        at += 1
+    return len(text)
+
+
+def code_only(text):
+    """The Swift source with every comment and literal blanked, lines kept, so a brace or a type
+    named inside a string (the code samples in MainActorTimeLimitsTests) is not read as code."""
+    parts = []
+    at = done = 0
+    while at < len(text):
+        end = literal_end(text, at) if text[at] in '/"#`' else None
+        if end is None:
+            at += 1
+            continue
+        parts += [text[done:at], re.sub(r"[^\n]", " ", text[at:end])]
+        at = done = end
+    parts.append(text[done:])
+    return "".join(parts)
+
+
+TOKEN = re.compile(
+    r"\b(struct|class|enum|actor|extension|protocol)\s+([A-Za-z_][\w.]*)"
+    r"|(@Test)\b|\b(func|var|let|init|deinit|subscript|typealias)\b|([{}])")
+
+
+# ADR 0013 D393
+def suites_of(text):
+    """The suites a test file's tests run in: every type named `...Tests` it declares, at any
+    depth, and every `...Tests` type it extends with something of its own, a test or a helper. An
+    extension that only nests suites, as `extension SocketTests { struct CommandTests {...} }`,
+    asks for the nested suites alone, not every suite in the outer one. None when the braces do
+    not balance, which the caller takes as a shared file."""
+    stack = []
+    pending = None
+    declared, extended = set(), set()
+    for token in TOKEN.finditer(code_only(text)):
+        keyword, name, test, member, brace = token.groups()
+        top = stack[-1] if stack else None
+        if keyword and name[0].islower():
+            keyword, member = None, name
+        if keyword:
+            short = name.split(".")[-1]
+            pending = (keyword, short)
+            suite = keyword != "extension" and short.endswith("Tests")
+            if suite:
+                declared.add(short)
+            elif top and top[0] == "extension":
+                top[2] = True
+        elif test or member:
+            if top and top[0] == "extension":
+                top[2] = True
+        elif brace == "{":
+            stack.append([pending[0], pending[1], False] if pending else [None, None, False])
+            pending = None
+        else:
+            if not stack:
+                return None
+            kind, short, own = stack.pop()
+            if kind == "extension" and own and short.endswith("Tests"):
+                extended.add(short)
+    return None if stack else declared | extended
+
+
+def test_files():
+    """Every Swift file under Tests/ the gate can run, with its code read once."""
+    found = {}
+    for folder, _, files in os.walk("Tests"):
+        for file in files:
+            path = os.path.join(folder, file)
+            if file.endswith(".swift") and not path.startswith(LEFT_OUT):
+                with open(path, encoding="utf-8") as source:
+                    found[path] = source.read()
+    return found
+
+
+def users(suites, files, changed):
+    """The suites of the other test files that name a changed suite, since a suite's helper (as
+    `CommandTests.Command`) is used by the suites that name it. One step only: what those use in
+    turn did not change."""
+    if not suites:
+        return set()
+    named = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(suite) for suite in sorted(suites)))
+    found = set()
+    for path, text in files.items():
+        if path in changed or not named.search(code_only(text)):
+            continue
+        found |= suites_of(text) or set()
+    return found
+
+
 def changed_suites(base):
     names = subprocess.run(
         ["git", "diff", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "Tests/"],
         capture_output=True, text=True, check=True).stdout.split()
+    files = test_files()
+    changed = [name for name in names if name in files]
     suites = set()
     shared = []
-    for name in names:
-        if not name.endswith(".swift") or not os.path.exists(name) or name.startswith(LEFT_OUT):
-            continue
-        with open(name, encoding="utf-8") as source:
-            text = source.read()
-        suites.update(SUITE.findall(text))
-        if name.startswith("Tests/AwaazTestSupport/") or not TESTS.search(text):
+    for name in changed:
+        found = suites_of(files[name])
+        if (name.startswith("Tests/AwaazTestSupport/") or found is None
+                or not TESTS.search(code_only(files[name]))):
             shared.append(name)
-    return sorted(suites), shared
+        else:
+            suites |= found
+    using = users(suites, files, changed) - suites
+    if using and not shared:
+        print(f"flake gate: also {', '.join(sorted(using))}, which name a changed suite")
+    return sorted(suites | using), shared
 
 
 # ADR 0013 D393
@@ -100,6 +299,58 @@ def unrun(output, suites):
     if not any(int(count) > 0 for count in re.findall(r"Test run with (\d+) tests? ", output)):
         return "no test ran: the filter matched none", skipped
     return f"no result for {', '.join(missing)}", skipped
+
+
+def suites_self_test():
+    """Which suites a changed file asks for, on Swift shaped like the repo's tests."""
+    problems = []
+    nested = ("extension SocketTests {\n    @Suite(.timeLimit(.minutes(1))) struct CommandTests {\n"
+              "        final class Marker {}\n        @Test func a() {}\n    }\n}\n")
+    for label, text, wanted in [
+        ("an extension that only nests a suite asks for the nested one", nested, {"CommandTests"}),
+        ("a suite declared with nothing in it asks for itself, its traits reach every nested one",
+         "@Suite(.serialized) struct SocketTests {}\n", {"SocketTests"}),
+        ("a test added in an extension asks for the extended suite",
+         "extension HotkeyTakeTests {\n    @Test func b() {}\n}\n", {"HotkeyTakeTests"}),
+        ("a helper added in an extension asks for the extended suite",
+         nested.replace("extension SocketTests {\n", "extension SocketTests {\n    static let x = 1\n"),
+         {"CommandTests", "SocketTests"}),
+        ("a helper type added beside a nested suite asks for the extended suite",
+         nested.replace("extension SocketTests {\n", "extension SocketTests {\n    enum Shared {}\n"),
+         {"CommandTests", "SocketTests"}),
+        ("a dotted extension asks for its last part",
+         "extension SocketTests.AccessKindsTests {\n    @Test func c() {}\n}\n", {"AccessKindsTests"}),
+        ("`class func` is a member, not a type",
+         "extension FooTests {\n    class func make() {}\n}\n", {"FooTests"}),
+        ("names and braces in strings, comments and regexes are not code",
+         "@Suite struct MainActorTimeLimitsTests {\n"
+         "    let sample = \"struct CardTests {\\n@Test func a() {}\"\n"
+         "    let raw = #\"struct SoakTests { \"quoted\" \"#\n"
+         "    let lines = \"\"\"\n        extension OtherTests { }\n        \"\"\"\n"
+         "    let told = \"\\(values.map { \"}\" }) {\"\n"
+         "    // struct CommentTests {\n    /* nested /* struct BlockTests { */ } */\n"
+         "    let pattern = #/\\bfunc\\s+(\\w+)[^{]*\\{/#\n"
+         "    func bare() { _ = x.wholeMatch(of: /a{\"b/) }\n"
+         "    @Test func d() {}\n}\n",
+         {"MainActorTimeLimitsTests"}),
+        ("a file whose braces do not balance reads as shared",
+         "@Suite struct HalfTests {\n    @Test func e() {\n}\n", None),
+    ]:
+        found = suites_of(text)
+        if found != wanted:
+            problems.append(f"suites: {label}: {sorted(found) if found is not None else None}")
+    files = {
+        "Tests/R/CommandTests.swift": nested,
+        "Tests/R/MeetingsCommandTests.swift":
+            "extension SocketTests {\n    @Suite struct MeetingsCommandTests {\n"
+            "        typealias Command = CommandTests.Command\n        @Test func f() {}\n    }\n}\n",
+        "Tests/R/QuietTests.swift": "@Suite struct QuietTests {\n    // CommandTests.Command\n"
+            "    let name = \"CommandTests\"\n    @Test func g() {}\n}\n",
+    }
+    found = users({"CommandTests"}, files, ["Tests/R/CommandTests.swift"])
+    if found != {"MeetingsCommandTests"}:
+        problems.append(f"users: a suite that names a changed suite's helper: {sorted(found)}")
+    return problems
 
 
 def self_test():
@@ -161,6 +412,7 @@ def self_test():
         shown = unrun(output, asked)
         if shown != wanted:
             problems.append(f"{label}: {shown!r}, not {wanted!r}")
+    problems += suites_self_test()
     for problem in problems:
         print(f"self-test: {problem}")
     print("self-test: passed" if not problems else "self-test: FAILED")
