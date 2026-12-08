@@ -67,6 +67,7 @@ Replace the displayed partial transcript with each update. Treat a failure reaso
 The Awaaz for Meet extension tells Awaaz who is on a Google Meet call through the bundled `awaaz` helper. It works only while **Names from Meet** is on, a switch of its own beside the ones above, off by default and not yet shown in Settings, so installing the host alone does not turn it on. Save the helper's host manifest in each browser's `NativeMessagingHosts` folder, then restart the browser. The manifest names one app's helper, Awaaz or Awaaz Dev, never both.
 
 ```sh
+mkdir -p ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts
 /Applications/Awaaz.app/Contents/Helpers/awaaz meet-manifest \
   > ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/com.razah.awaaz.meet.json
 ```
