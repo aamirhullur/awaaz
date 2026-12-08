@@ -8,13 +8,16 @@ import Testing
 
 extension E2E {
     @Suite @MainActor struct Settings {
-        static let tabs = ["General", "Keys", "Microphone", "Models", "Dictionary", "History"]
+        static let tabs = [
+            "General", "Keys", "Microphone", "Models", "Dictionary", "Meetings", "History",
+        ]
 
         static let controls = [
             "General": "settings.general.showInDock", "Keys": "settings.keys.dictate",
             "Microphone": "settings.microphone.useSystemDefault",
             "Models": "settings.models.keepWriterWarm",
             "Dictionary": "settings.dictionary.learnFromFixes",
+            "Meetings": "settings.meetings.add",
             "History": "settings.history.keepTakesFor",
         ]
 

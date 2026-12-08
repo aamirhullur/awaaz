@@ -38,6 +38,7 @@ struct SettingsPage: View {
         case .microphone: SettingsMicrophoneSection()
         case .models: SettingsModelsSection()
         case .dictionary: SettingsDictionarySection()
+        case .meetings: SettingsMeetingsSection()
         case .history: SettingsHistorySection()
         }
     }
@@ -48,7 +49,15 @@ struct SettingsTabBar: View {
     @Binding var selection: SettingsTab
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: Brand.Window.tabGap) {
+        // ADR 0011 D388
+        ViewThatFits(in: .horizontal) {
+            bar(gap: Brand.Window.tabGap)
+            bar(gap: Brand.Window.tabGapNarrow)
+        }
+    }
+
+    private func bar(gap: CGFloat) -> some View {
+        HStack(alignment: .bottom, spacing: gap) {
             ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
                 button(tab, shortcut: index < 9 ? Character("\(index + 1)") : nil)
             }
