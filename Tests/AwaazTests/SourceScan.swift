@@ -52,6 +52,7 @@ nonisolated enum SourceScan {
         let cache = Thread.current.threadDictionary
         let key = "SourceScan.regex " + pattern
         if let known = cache[key] as? Regex<AnyRegexOutput> { return known }
+        // swift-format-ignore: NeverUseForceTry
         let made = try! Regex(pattern).wordBoundaryKind(.simple)
         cache[key] = made
         return made
