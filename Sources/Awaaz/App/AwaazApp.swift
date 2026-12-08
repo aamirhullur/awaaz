@@ -74,6 +74,9 @@ struct AwaazApp: App {
 
 // ADR 0010 D27
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    // ADR 0017 D14
+    static var beforeQuit: (() -> Task<Void, Never>?)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         E2EMode.applyAppearance()
         Presence.shared.start()
@@ -103,9 +106,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // ADR 0007 D108
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let archive = ExportPanel.archive else { return .terminateNow }
+        let archive = ExportPanel.archive
+        // ADR 0017 D14
+        let drain = Self.beforeQuit?()
+        guard archive != nil || drain != nil else { return .terminateNow }
         Task {
-            await archive.value
+            await drain?.value
+            await archive?.value
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

@@ -37,6 +37,10 @@ nonisolated final class CallWindow: AccessibilityReading {
     var readsOnMain: Int { state.withLock { $0.readsOnMain } }
     var waiting: Int { state.withLock { $0.waiting } }
 
+    func hold() {
+        state.withLock { $0.held = true }
+    }
+
     func release() {
         let waiting = state.withLock { state in
             state.held = false
@@ -194,7 +198,65 @@ nonisolated final class CallWindow: AccessibilityReading {
         }
     }
 
-    @Test func aLineHeardWhileTheWindowIsReadWaitsForTheRead() async throws {
+    @Test func aLineHeardWhileTheWindowIsReadAgainIsCorrectedWithTheWordsReadBefore() async throws {
+        let window = CallWindow(Self.tiles)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            twoLines(call)
+            let clock = call.rig.clock
+            let resting = clock.sleeping
+            try await call.start()
+            try #require(await eventually { window.reads == 1 })
+            window.hold()
+            window.text = "Orlen Pask\nBenkat Ruhl"
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            await clock.advance(by: .seconds(60))
+            try #require(
+                await eventually { window.waiting == 1 },
+                "the minute's read starts only once the first one landed")
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 }, "no line waits for the read")
+            #expect(window.waiting == 1)
+            #expect(call.lines.first?.text == "so Velsar shared the deck")
+            window.release()
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(call.lines.last?.text == "and Benkat will ship it")
+        }
+    }
+
+    // ADR 0017 D14
+    @Test(.timeLimit(.minutes(3)))
+    func aQuitWhileTheWindowIsReadKeepsTheLastLine() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.you.pause(2.5)
+            try await call.start()
+            try #require(await eventually { window.waiting == 1 })
+            call.play(through: 2.5)
+            let drain = try #require(call.meetings.drainAtQuit())
+            let drained = Finished()
+            Task {
+                await drain.value
+                drained.value = true
+            }
+            _ = await call.rig.clock.run(budget: MeetingCoordinator.quitDrain) { drained.value }
+            call.meetings.endAtQuit()
+            window.release()
+            #expect(call.lines.map(\.text) == ["so vilsar shared the deck"])
+            #expect(call.transcript?.meeting.state == .interrupted)
+        }
+    }
+
+    // ADR 0017 D13
+    @Test(.timeLimit(.minutes(3)))
+    func aStopWhileTheWindowIsReadEndsWithoutIt() async throws {
         let window = CallWindow(Self.tiles, held: true)
         try await MeetingCoordinatorTests().withCall(
             recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
@@ -203,17 +265,17 @@ nonisolated final class CallWindow: AccessibilityReading {
             try await call.start()
             try #require(await eventually { window.waiting == 1 })
             call.play(through: 10.5)
-            try #require(
-                await eventually {
-                    call.rig.recognizer.piecesHeard == 1
-                        && call.rig.coordinator.recognizerHolder == .nobody
-                })
-            #expect(call.lines.isEmpty, "the line waits for the read")
+            let stopped = Finished()
+            Task {
+                await call.meetings.stop()
+                stopped.value = true
+            }
+            #expect(await eventually { stopped.value }, "Stop ends while the read never returns")
+            #expect(window.waiting == 1)
             window.release()
-            #expect(await eventually { call.lines.count == 2 })
-            await call.meetings.stop()
-            #expect(
-                call.lines.map(\.text) == ["so Velsar shared the deck", "and binkut will ship it"])
+            _ = await eventually { stopped.value }
+            #expect(call.lines.count == 2)
+            #expect(call.transcript?.meeting.state == .ready)
         }
     }
 

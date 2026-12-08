@@ -77,17 +77,18 @@ import Testing
                 output.receive(old, from: .microphone)
                 output.receive(new, from: .microphone)
             }, meetingTrack: true)
-        var cutter = PauseCutter()
-        cutter.skip(from: old.time.hostTime)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        phrases.take(cutter.skip(from: old.time.hostTime), at: 0)
         cutter.keep(from: new.time.hostTime)
-        var pieces = buffers.flatMap { cutter.add($0) }
-        pieces += cutter.finish()
+        for buffer in buffers { phrases.take(cutter.add(buffer), at: 0) }
+        phrases.take(cutter.finish(), at: 0)
 
-        let piece = try #require(pieces.first)
-        #expect(pieces.count == 1)
-        #expect(piece.start == new.time.hostTime)
-        #expect(piece.level.peak < 0.2)
-        #expect(piece.samples.count == 1_600)
+        let phrase = try #require(phrases.made.first)
+        #expect(phrases.made.count == 1)
+        #expect(phrase.startTime == new.time.hostTime)
+        #expect(phrase.peak < 0.2)
+        #expect(phrase.samples.count == 1_600)
     }
 
     @Test func aMeetingTracksResamplerOutputStaysOnTheInputClock() async throws {

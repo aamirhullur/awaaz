@@ -23,7 +23,7 @@ nonisolated enum CallSoak {
     static let longRun = environment["AWAAZ_SOAK_MINUTES"].flatMap(Double.init) ?? 60
     static var isEnabled: Bool { folder != nil && models != nil }
 
-    static let rate = PauseCutter.sampleRate
+    static let rate = PhraseCutter.sampleRate
     static let frames = 320
     static let anchor = AVAudioTime.hostTime(forSeconds: HostNow.origin)
 
@@ -82,16 +82,25 @@ nonisolated enum CallSoak {
     }
 
     static func expected(_ signal: Signal, track: Track, buffers: Int) -> [Expected] {
-        var cutter = PauseCutter()
+        var cutter = PhraseCutter()
         var found: [Expected] = []
-        func note(_ pieces: [PauseCutter.Piece], at index: Int) {
-            for cut in pieces {
-                let piece = MeetingCoordinator.piece(cut, of: track, since: anchor)
-                found.append(
-                    Expected(
-                        key: PieceKey(cut.samples), track: track, start: piece.start,
-                        duration: piece.duration,
-                        emitted: Double((index + 1) * frames) / rate))
+        var open: UInt64?
+        func note(_ events: [PhraseCutter.Event], at index: Int) {
+            for event in events {
+                switch event {
+                case .opened(let start):
+                    open = start
+                case .ended(let end, _):
+                    guard let start = open else { continue }
+                    open = nil
+                    found.append(
+                        Expected(
+                            track: track, start: MeetingCoordinator.seconds(start, since: anchor),
+                            end: MeetingCoordinator.seconds(end, since: anchor),
+                            emitted: Double((index + 1) * frames) / rate))
+                case .audio, .cut:
+                    continue
+                }
             }
         }
         for index in 0..<buffers {
@@ -148,26 +157,13 @@ nonisolated struct Signal: Sendable {
     }
 }
 
-nonisolated struct PieceKey: Hashable, Sendable {
-    let count: Int
-    let first: Float
-    let middle: Float
-
-    init(_ samples: [Float]) {
-        count = samples.count
-        first = samples.first ?? 0
-        middle = samples.isEmpty ? 0 : samples[samples.count / 2]
-    }
-
-    var seconds: Double { Double(count) / CallSoak.rate }
-}
-
 nonisolated struct Expected: Sendable {
-    let key: PieceKey
     let track: Track
     let start: Double
-    let duration: Double
+    let end: Double
     let emitted: Double
+
+    var duration: Double { end - start }
 }
 
 nonisolated final class TimedHearing: PieceHearing {
@@ -178,7 +174,7 @@ nonisolated final class TimedHearing: PieceHearing {
     }
 
     struct Run: Sendable {
-        let key: PieceKey
+        let audio: Double
         let seconds: Double
         let cpu: Double
         let words: Int
@@ -187,7 +183,6 @@ nonisolated final class TimedHearing: PieceHearing {
 
     private struct State {
         var runs: [Run] = []
-        var heardSeconds = 0.0
         var inEngine = 0
         var holds = false
         var held: [CheckedContinuation<Void, Never>] = []
@@ -203,7 +198,6 @@ nonisolated final class TimedHearing: PieceHearing {
     var runs: [Run] { state.withLock { $0.runs } }
     var inEngine: Int { state.withLock { $0.inEngine } }
     var heard: [Run] { runs.filter { $0.outcome == .heard } }
-    var heardSeconds: Double { state.withLock { $0.heardSeconds } }
 
     func hold() {
         state.withLock { $0.holds = true }
@@ -246,13 +240,13 @@ nonisolated final class TimedHearing: PieceHearing {
             case .failure(let error): .failed(String(describing: error))
             }
         let run = Run(
-            key: PieceKey(samples), seconds: (ContinuousClock.now - started).seconds,
+            audio: Double(samples.count) / CallSoak.rate,
+            seconds: (ContinuousClock.now - started).seconds,
             cpu: CallSoak.cpuSeconds() - cpu, words: (try? outcome.get().words.count) ?? 0,
             outcome: kind)
         state.withLock { state in
             state.inEngine -= 1
             state.runs.append(run)
-            if kind == .heard { state.heardSeconds += run.key.seconds }
         }
         return try outcome.get()
     }
@@ -281,24 +275,17 @@ final class Soak {
     let speakers: Speakers
     var call: Signal
     var you = Signal.quiet
-    var expected: [Expected] = [] {
-        didSet {
-            emitted = expected.sorted { $0.emitted < $1.emitted }
-            cutThrough = 0
-            cutSeconds = 0
-        }
-    }
-    private var emitted: [Expected] = []
-    private var cutThrough = 0
-    private var cutSeconds = 0.0
+    var expected: [Expected] = []
     private(set) var sent = 0
     private(set) var meeting: UUID?
     private(set) var backlogs: [Double] = []
+    private(set) var storedAt: [Double] = []
     private(set) var minutes: [Minute] = []
     private(set) var footprintBefore = 0.0
     private(set) var storeBefore = 0
     private(set) var cpuBefore = 0.0
     private var wall: ContinuousClock.Instant?
+    private var speed = CallSoak.speed
 
     init(
         rig: HotkeyTakeTests.Rig, meetings: MeetingCoordinator, hearing: TimedHearing,
@@ -329,13 +316,9 @@ final class Soak {
         meeting.flatMap { try? rig.store.meeting(id: $0) }?.meeting.state
     }
 
-    var backlog: Double {
-        while cutThrough < emitted.count, emitted[cutThrough].emitted <= seconds {
-            cutSeconds += emitted[cutThrough].duration
-            cutThrough += 1
-        }
-        return max(0, cutSeconds - hearing.heardSeconds)
-    }
+    var backlog: Double { meetings.unheard }
+
+    var settledDown: Bool { !meetings.hasWindowDue && hearing.inEngine == 0 }
 
     func storeBytes() -> Int {
         let files = try? FileManager.default.contentsOfDirectory(
@@ -365,6 +348,7 @@ final class Soak {
                 youTrack.deliver(CallSoak.buffer(sent, you))
                 sent += 1
             }
+            noteStored(at: self.seconds)
             let backlog = self.backlog
             backlogs.append(backlog)
             if sent % Self.buffers(60) == 0 || sent == target {
@@ -374,7 +358,6 @@ final class Soak {
                         cpu: CallSoak.cpuSeconds() - cpuBefore,
                         hearing: hearing.runs.reduce(0) { $0 + $1.seconds }, backlog: backlog))
             }
-            let speed: Double
             switch pace {
             case .realTime(let pace):
                 speed = pace
@@ -393,18 +376,65 @@ final class Soak {
 
     func stop() async -> Double {
         let started = ContinuousClock.now
+        let counts = Observations { [weak meetings = self.meetings] in meetings?.linesStored ?? 0 }
+        let stored = Task { [weak self] in
+            for await count in counts {
+                guard !Task.isCancelled, let self else { return }
+                noteStored(count, at: seconds + (ContinuousClock.now - started).seconds * speed)
+            }
+        }
         await meetings.stop()
+        noteStored(at: seconds + (ContinuousClock.now - started).seconds * speed)
+        stored.cancel()
         return (ContinuousClock.now - started).seconds
+    }
+
+    private func noteStored(_ count: Int? = nil, at seconds: Double) {
+        while storedAt.count < count ?? meetings.linesStored {
+            storedAt.append(seconds)
+        }
     }
 }
 
 nonisolated enum Overlap {
     static let fillers: Set<String> = ["uh", "um", "uhm", "hmm", "mm", "mhm", "ah", "er"]
 
+    struct Token {
+        let key: String
+        let capital: Bool
+        let ends: Bool
+    }
+
     static func words(_ text: String) -> [String] {
-        text.replacing(#/\[[^\]]*\]/#, with: " ").lowercased()
-            .split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
-            .filter { !fillers.contains($0) }
+        tokens(text).map(\.key)
+    }
+
+    static func tokens(_ text: String) -> [Token] {
+        let characters = Array(text.replacing(#/\[[^\]]*\]/#, with: " "))
+        func isWord(_ character: Character) -> Bool {
+            character.isLetter || character.isNumber || character == "'"
+        }
+        var found: [Token] = []
+        var index = 0
+        while index < characters.count {
+            guard isWord(characters[index]) else {
+                index += 1
+                continue
+            }
+            let start = index
+            while index < characters.count, isWord(characters[index]) { index += 1 }
+            let word = String(characters[start..<index])
+            let ends = index < characters.count && ".?!".contains(characters[index])
+            guard !fillers.contains(word.lowercased()) else {
+                if ends, let last = found.popLast() {
+                    found.append(Token(key: last.key, capital: last.capital, ends: true))
+                }
+                continue
+            }
+            found.append(
+                Token(key: word.lowercased(), capital: word.first?.isUppercase == true, ends: ends))
+        }
+        return found
     }
 
     static func matched(_ reference: [String], _ heard: [String]) -> [(Int, Int)] {
@@ -480,34 +510,40 @@ struct MeetingSoakTests {
         }
     }
 
-    func checkPieces(_ soak: Soak, _ name: String) -> [String] {
-        let heard = soak.hearing.heard.map(\.key)
+    func checkPhrases(_ soak: Soak, _ name: String) -> [String] {
         let expected = soak.expected.sorted { $0.start < $1.start }
-        let wanted = expected.map(\.key)
-        let firstDifference =
-            zip(heard, wanted).enumerated().first { $0.element.0 != $0.element.1 }?.offset
-            ?? min(heard.count, wanted.count)
-        #expect(
-            heard == wanted,
-            "\(name): \(heard.count) pieces heard, \(wanted.count) cut, first difference at \(firstDifference)"
-        )
         let lines = soak.lines
-        let starts = Set(expected.map { ($0.start * 1e6).rounded() })
-        let unplaced = lines.filter { !starts.contains(($0.start * 1e6).rounded()) }
-        #expect(unplaced.isEmpty, "\(name): \(unplaced.count) lines sit on no piece")
+        func track(_ line: MeetingLineRecord) -> Track { line.track == .you ? .you : .call }
+        let unplaced = lines.filter { line in
+            !expected.contains {
+                $0.track == track(line) && line.start >= $0.start - 1e-3
+                    && line.end <= $0.end + 1e-3
+            }
+        }
+        #expect(unplaced.isEmpty, "\(name): \(unplaced.count) lines sit in no phrase")
+        let silent = expected.filter { phrase in
+            !lines.contains {
+                track($0) == phrase.track && $0.start < phrase.end && $0.end > phrase.start
+            }
+        }
+        #expect(
+            silent.allSatisfy { $0.duration < 2 },
+            "\(name): phrases of 2 s or more made no line: \(silent.filter { $0.duration >= 2 }.map { String(format: "%.1f+%.1f", $0.start, $0.duration) })"
+        )
         #expect(lines.map(\.start) == lines.map(\.start).sorted(), "\(name): lines out of order")
-        #expect(Set(lines.map(\.start)).count == lines.count, "\(name): a piece made two lines")
+        #expect(Set(lines.map(\.start)).count == lines.count, "\(name): two lines start together")
         let outside = lines.filter { line in
             line.end <= line.start
                 || line.words.contains {
                     $0.start < line.start - 1e-6 || $0.end > line.end + 1e-6 || $0.end < $0.start
                 }
         }
-        #expect(outside.isEmpty, "\(name): \(outside.count) lines with times outside their piece")
+        #expect(outside.isEmpty, "\(name): \(outside.count) lines with times outside their span")
         let calls = lines.filter { $0.track == .call }
         let overlapping = zip(calls, calls.dropFirst()).filter { $0.end > $1.start + 1e-6 }
         #expect(overlapping.isEmpty, "\(name): \(overlapping.count) call lines overlap the next")
-        let worded = soak.hearing.heard.filter { $0.words > 0 }.count
+        let heard = soak.hearing.heard
+        let worded = heard.filter { $0.words > 0 }.count
         let cancelled = soak.hearing.runs.filter { $0.outcome == .cancelled }.count
         let failed = soak.hearing.runs.filter {
             if case .failed = $0.outcome { true } else { false }
@@ -515,8 +551,9 @@ struct MeetingSoakTests {
         #expect(failed.isEmpty, "\(name): engine failures \(failed.map(\.outcome))")
         let speech = expected.reduce(0) { $0 + $1.duration }
         let longest = expected.map(\.duration).max() ?? 0
+        let windowed = heard.reduce(0) { $0 + $1.audio }
         return [
-            "pieces cut \(wanted.count) (\(Int(speech)) s of \(Int(soak.seconds)) s), heard \(heard.count), with words \(worded), lines \(lines.count) (you \(lines.filter { $0.track == .you }.count)), runs cancelled \(cancelled), longest piece \(String(format: "%.1f", longest)) s"
+            "phrases \(expected.count) (\(Int(speech)) s of \(Int(soak.seconds)) s), longest \(String(format: "%.1f", longest)) s, with no line \(silent.count); windows heard \(heard.count) (\(Int(windowed)) s of audio), with words \(worded), cancelled \(cancelled); lines \(lines.count) (you \(lines.filter { $0.track == .you }.count))"
         ]
     }
 
@@ -540,18 +577,22 @@ struct MeetingSoakTests {
 
     func overlap(_ soak: Soak) throws -> [String] {
         guard let url = CallSoak.reference else { return ["no reference transcript given"] }
-        let reference = Overlap.words(
+        let spoken = Overlap.tokens(
             try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
                 .filter { $0.hasPrefix("[") }.joined(separator: " ")
                 .replacing(#/\*\*[^*]*\*\*/#, with: " "))
+        let reference = spoken.map(\.key)
         let lines = soak.lines
-        var heard: [String] = []
+        var tokens: [Overlap.Token] = []
         var lineOf: [Int] = []
+        var firstOf: [Int] = []
         for (index, line) in lines.enumerated() {
-            let words = Overlap.words(line.text)
-            heard += words
+            let words = Overlap.tokens(line.text)
+            firstOf.append(tokens.count)
+            tokens += words
             lineOf += Array(repeating: index, count: words.count)
         }
+        let heard = tokens.map(\.key)
         let pairs = Overlap.matched(reference, heard)
         let recall = Double(pairs.count) / Double(max(reference.count, 1))
         let span = (pairs.last?.1 ?? 0) - (pairs.first?.1 ?? 0) + 1
@@ -576,11 +617,86 @@ struct MeetingSoakTests {
                 doubled += 1
             }
         }
+        let referenceOf = Dictionary(uniqueKeysWithValues: pairs.map { ($0.1, $0.0) })
+        var seams = 0
+        var strayPeriods = 0
+        var wrongCapitals = 0
+        var doubledAtSeams = 0
+        var lostAtSeams = 0
+        var lostRunsAtSeams = 0
+        for index in lines.indices.dropLast()
+        where lines[index].track == lines[index + 1].track && firstOf[index] < firstOf[index + 1]
+            && firstOf[index + 1] < tokens.count
+        {
+            seams += 1
+            let last = firstOf[index + 1] - 1
+            let first = firstOf[index + 1]
+            if tokens[last].ends, let at = referenceOf[last], !spoken[at].ends {
+                strayPeriods += 1
+            }
+            if tokens[first].capital, let at = referenceOf[first], !spoken[at].capital {
+                wrongCapitals += 1
+            }
+            if tokens[last].key == tokens[first].key,
+                referenceOf[last] == nil || referenceOf[first] == nil
+            {
+                doubledAtSeams += 1
+            }
+        }
+        for (before, after) in zip(pairs, pairs.dropFirst()) where after.0 - before.0 > 1 {
+            guard lineOf[before.1] != lineOf[after.1] else { continue }
+            lostAtSeams += after.0 - before.0 - 1
+            lostRunsAtSeams += 1
+        }
+        var insideStray = 0
+        var insideCapitals = 0
+        for (at, index) in pairs {
+            let atEnd = index + 1 == tokens.count || lineOf[index + 1] != lineOf[index]
+            let atStart = index == 0 || lineOf[index - 1] != lineOf[index]
+            if !atEnd, tokens[index].ends, !spoken[at].ends { insideStray += 1 }
+            if !atStart, tokens[index].capital, !spoken[at].capital { insideCapitals += 1 }
+        }
+        let minutes = soak.seconds / 60
+        let defects = strayPeriods + wrongCapitals + doubledAtSeams + lostRunsAtSeams
         #expect(recall >= 0.85, "word recall \(recall) against the reference")
         return [
             "word overlap: recall \(String(format: "%.3f", recall)) (\(pairs.count) of \(reference.count) reference words), precision \(String(format: "%.3f", precision)) (\(span) of \(heard.count) words heard in the reference's span)",
             "missing runs of 3+ reference words: \(runs.count) (\(runs.reduce(0, +)) words), \(atSeams) at a line seam, \(inside) inside a line",
             "seams with no gap between pieces \(joined), word doubled across one \(doubled)",
+            "line seams on one track \(seams): stray period \(strayPeriods), wrong capital \(wrongCapitals), word doubled \(doubledAtSeams), reference words lost at a seam \(lostAtSeams) in \(lostRunsAtSeams) runs; join defects \(defects), \(String(format: "%.2f", Double(defects) / max(minutes, 1e-9))) per minute",
+            "inside lines: stray period \(insideStray), wrong capital \(insideCapitals), over \(pairs.count) matched words",
+        ]
+    }
+
+    func delays(_ soak: Soak) -> [String] {
+        let lines = soak.lines.sorted { $0.id < $1.id }
+        let delays = zip(lines, soak.storedAt).map { line, stored in
+            stored - (line.words.last?.end ?? line.end)
+        }
+        let ends = zip(lines, soak.storedAt).filter { line, _ in
+            line.text.last.map { ".?!".contains($0) } == true
+        }.map { line, stored in stored - (line.words.last?.end ?? line.end) }
+        func ms(_ values: [Double], _ share: Double) -> Int {
+            Int(CallSoak.percentile(values, share) * 1000)
+        }
+        return [
+            "last word said to line stored p50 \(ms(delays, 0.5)) ms p95 \(ms(delays, 0.95)) ms max \(Int((delays.max() ?? 0) * 1000)) ms over \(delays.count) lines; lines ending a sentence p50 \(ms(ends, 0.5)) ms p95 \(ms(ends, 0.95)) ms over \(ends.count)"
+        ]
+    }
+
+    func cuts(_ soak: Soak) -> [String] {
+        let cut = Dictionary(grouping: soak.lines, by: \.track).values.flatMap { lines in
+            let lines = lines.sorted { $0.start < $1.start }
+            return zip(lines, lines.dropFirst()).filter { abs($1.start - $0.end) < 0.05 }.map(\.0)
+        }
+        let lengths = cut.map { $0.end - $0.start }
+        let all = soak.lines.map { $0.end - $0.start }
+        let sentences = cut.filter { $0.text.last.map { ".?!".contains($0) } == true }.count
+        func seconds(_ values: [Double], _ share: Double) -> String {
+            String(format: "%.1f", CallSoak.percentile(values, share))
+        }
+        return [
+            "lines cut inside a phrase \(cut.count), \(sentences) ending a sentence, length min \(String(format: "%.1f", lengths.min() ?? 0)) p50 \(seconds(lengths, 0.5)) max \(String(format: "%.1f", lengths.max() ?? 0)) s; all lines p50 \(seconds(all, 0.5)) p95 \(seconds(all, 0.95)) max \(String(format: "%.1f", all.max() ?? 0)) s"
         ]
     }
 
@@ -591,19 +707,20 @@ struct MeetingSoakTests {
             let buffers = Soak.buffers(seconds)
             soak.expected = CallSoak.expected(soak.call, track: .call, buffers: buffers)
             let quiet = CallSoak.expected(.quiet, track: .you, buffers: buffers)
-            #expect(quiet.isEmpty, "the quiet You track cut \(quiet.count) pieces")
+            #expect(quiet.isEmpty, "the quiet You track made \(quiet.count) phrases")
             try await soak.start()
             await soak.play(until: seconds, pace: .realTime(CallSoak.speed))
-            let latencies = soak.expected.map(\.emitted)
             let stopped = await soak.stop()
             #expect(soak.state == .ready)
-            #expect(soak.backlogs.allSatisfy { $0 < PieceQueue.limit })
+            #expect(soak.backlogs.allSatisfy { $0 < MeetingCoordinator.heldLimit })
             let files = MeetingCoordinatorTests.files(in: soak.rig.store.directory)
             #expect(files.allSatisfy { $0.hasPrefix("awaaz.sqlite") }, "no audio: \(files)")
-            var report = checkPieces(soak, "standup")
+            var report = checkPhrases(soak, "standup")
             report += costs(soak, stopped: stopped)
             report += try overlap(soak)
-            report.append("speed \(CallSoak.speed)x, \(latencies.count) pieces")
+            report += delays(soak)
+            report += cuts(soak)
+            report.append("speed \(CallSoak.speed)x")
             CallSoak.report("standup", report)
             let peak = max(soak.minutes.map(\.footprint).max() ?? 0, CallSoak.footprint())
             #expect(peak - soak.footprintBefore < 150, "meeting memory over budget")
@@ -611,7 +728,7 @@ struct MeetingSoakTests {
     }
 
     // ADR 0001 D72
-    @Test func dictationMidCallGoesFirstLosesNoPieceAndStaysOut() async throws {
+    @Test func dictationMidCallGoesFirstLosesNoPhraseAndStaysOut() async throws {
         try await withSoak { soak in
             let seconds = 240.0
             let presses = [40.0, 95.0, 150.0, 205.0]
@@ -645,22 +762,21 @@ struct MeetingSoakTests {
             let cancelled = runs.indices.filter { runs[$0].outcome == .cancelled }
             for index in cancelled {
                 let after = runs[(index + 1)...].first { $0.outcome != .cancelled }
-                #expect(after?.key == runs[index].key, "the piece a press took is heard next")
-                #expect(after?.outcome == .heard)
+                #expect(after?.outcome == .heard, "the window a press took is heard again")
             }
-            #expect(cancelled.count >= 1, "no press landed on a piece in the engine")
+            #expect(cancelled.count >= 1, "no press landed on a window in the engine")
             let lines = soak.lines
             #expect(lines.allSatisfy { $0.track == .call }, "dictation reached the transcript")
             #expect(!lines.contains { $0.text.lowercased().contains("another app") })
             let takes = try soak.rig.store.takes(limit: 10)
             #expect(takes.count == presses.count)
             #expect(takes.allSatisfy { $0.rawText == Self.dictated })
-            var report = checkPieces(soak, "dictation")
+            var report = checkPhrases(soak, "dictation")
             report.append(
-                "presses \(presses.count), landed on a piece in the engine \(held), pieces taken back \(cancelled.count), press to take start ms \(waits.map { Int($0) })"
+                "presses \(presses.count), landed on a window in the engine \(held), windows taken back \(cancelled.count), press to take start ms \(waits.map { Int($0) })"
             )
             CallSoak.report("dictation", report)
-            #expect(waits.allSatisfy { $0 < 1000 }, "a take waited a second or more for a piece")
+            #expect(waits.allSatisfy { $0 < 1000 }, "a take waited a second or more for a window")
         }
     }
 
@@ -678,16 +794,16 @@ struct MeetingSoakTests {
             let stopped = await soak.stop()
             let lines = soak.lines
             let you = lines.filter { $0.track == .you }
-            let youPieces = soak.expected.filter { $0.track == .you }.count
+            let youPhrases = soak.expected.filter { $0.track == .you }.count
             var report = [
-                "you pieces \(youPieces), you lines kept \(you.count), call lines \(lines.count - you.count)"
+                "you phrases \(youPhrases), you lines kept \(you.count), call lines \(lines.count - you.count)"
             ]
             report += costs(soak, stopped: stopped)
             CallSoak.report("speakers", report)
             #expect(
-                Double(you.count) <= Double(max(youPieces, 1)) * 0.1,
+                Double(you.count) <= Double(max(youPhrases, 1)) * 0.1,
                 "the call's echo reached the transcript as \(you.count) You lines")
-            #expect(soak.backlogs.allSatisfy { $0 < PieceQueue.limit })
+            #expect(soak.backlogs.allSatisfy { $0 < MeetingCoordinator.heldLimit })
         }
     }
 
@@ -700,29 +816,12 @@ struct MeetingSoakTests {
             try await soak.start()
             await soak.play(until: seconds, pace: .draining(speed: 30, past: 60))
             let stopped = await soak.stop()
-            var report = checkPieces(soak, "hour")
+            var report = checkPhrases(soak, "hour")
             report += costs(soak, stopped: stopped, realTime: false)
-            let service = Dictionary(
-                soak.hearing.heard.map { ($0.key, $0.seconds) }, uniquingKeysWith: max)
-            var free = 0.0
-            var queued: [Expected] = []
-            var waiting = soak.expected.sorted { $0.emitted < $1.emitted }[...]
-            var worst = 0.0
-            var lag: [Double] = []
-            while !waiting.isEmpty || !queued.isEmpty {
-                if queued.isEmpty, let next = waiting.first { free = max(free, next.emitted) }
-                while let next = waiting.first, next.emitted <= free {
-                    queued.append(waiting.removeFirst())
-                }
-                worst = max(worst, queued.reduce(0) { $0 + $1.duration })
-                guard let index = queued.indices.min(by: { queued[$0].start < queued[$1].start })
-                else { continue }
-                let piece = queued.remove(at: index)
-                free += service[piece.key] ?? 0
-                lag.append(free - piece.emitted)
-            }
+            let engine = soak.hearing.runs.reduce(0) { $0 + $1.seconds }
+            let busy = engine / max(seconds, 1)
             report.append(
-                "at real time: most queued \(String(format: "%.1f", worst)) s, piece ready to line p50 \(Int(CallSoak.percentile(lag, 0.5) * 1000)) ms p95 \(Int(CallSoak.percentile(lag, 0.95) * 1000)) ms max \(Int((lag.max() ?? 0) * 1000)) ms"
+                "at real time the engine would be busy \(String(format: "%.1f", 100 * busy)) % of the call"
             )
             report.append(
                 "store \(soak.storeBytes() / 1024) KB after \(Int(seconds / 60)) min, \(soak.storeBefore / 1024) KB before"
@@ -733,7 +832,7 @@ struct MeetingSoakTests {
                 )
             }
             CallSoak.report("hour", report)
-            #expect(worst < PieceQueue.limit, "at real time the queue would pass its bound")
+            #expect(busy < 0.5, "at real time the engine would fall behind")
             let settled = soak.minutes.filter { $0.at >= 600 }.map(\.footprint)
             #expect(
                 (settled.max() ?? 0) - (settled.min() ?? 0) < 50,
@@ -744,7 +843,7 @@ struct MeetingSoakTests {
     }
 
     // ADR 0017 D13
-    @Test func stopMidPieceHearsEverythingCut() async throws {
+    @Test func stopMidPhraseHearsEveryPhrase() async throws {
         try await withSoak { soak in
             soak.expected = CallSoak.expected(soak.call, track: .call, buffers: Soak.buffers(105))
             try await soak.start()
@@ -756,35 +855,40 @@ struct MeetingSoakTests {
             let inEngine = soak.hearing.inEngine
             let stopped = await soak.stop()
             #expect(soak.state == .ready)
-            var report = checkPieces(soak, "stop")
+            var report = checkPhrases(soak, "stop")
             report.append(
-                "stopped at \(String(format: "%.1f", soak.seconds)) s with \(inEngine) piece in the engine, drained in \(String(format: "%.2f", stopped)) s"
+                "stopped at \(String(format: "%.1f", soak.seconds)) s with \(inEngine) window in the engine, drained in \(String(format: "%.2f", stopped)) s"
             )
             CallSoak.report("stop", report)
         }
     }
 
     // ADR 0017 D14
-    @Test func quitMidCallKeepsTheLinesHeard() async throws {
+    @Test func quitMidPhraseKeepsTheLinesHeardAndHearsTheOpenPhrase() async throws {
         try await withSoak { soak in
             soak.expected = CallSoak.expected(soak.call, track: .call, buffers: Soak.buffers(105))
             try await soak.start()
             await soak.play(until: 75, pace: .realTime(CallSoak.speed * 4))
-            try #require(await eventually { soak.backlog == 0 && soak.hearing.inEngine == 0 })
+            try #require(await eventually { soak.settledDown })
             let before = soak.lines
             await soak.play(until: 90, pace: .realTime(CallSoak.speed * 4)) {
                 soak.hearing.inEngine == 0
             }
+            let open = soak.meetings.unheard
+            let started = ContinuousClock.now
+            await soak.meetings.drainAtQuit()?.value
+            let drained = (ContinuousClock.now - started).seconds
+            let left = soak.meetings.unheard
             soak.meetings.endAtQuit()
             let after = soak.lines
             #expect(soak.state == .interrupted)
             #expect(Array(after.prefix(before.count)).map(\.heard) == before.map(\.heard))
+            #expect(drained < 2.5, "the quit drain took \(drained) s")
             soak.expected = CallSoak.expected(soak.call, track: .call, buffers: soak.sent)
-            let unheard = soak.expected.reduce(0) { $0 + $1.duration } - soak.hearing.heardSeconds
             CallSoak.report(
                 "quit",
                 [
-                    "quit at \(String(format: "%.1f", soak.seconds)) s: lines \(before.count) settled before, \(after.count) kept, \(String(format: "%.1f", unheard)) s of speech cut but not heard"
+                    "quit at \(String(format: "%.1f", soak.seconds)) s: lines \(before.count) settled before, \(after.count) kept, \(String(format: "%.1f", open)) s not final at the quit, \(String(format: "%.1f", left)) s left unheard after a drain of \(String(format: "%.2f", drained)) s"
                 ])
             let relaunched = MeetingCoordinator(
                 takes: soak.rig.coordinator, settings: soak.rig.coordinator.settings)
@@ -799,7 +903,7 @@ struct MeetingSoakTests {
             soak.expected = CallSoak.expected(soak.call, track: .call, buffers: Soak.buffers(105))
             try await soak.start()
             await soak.play(until: 75, pace: .realTime(CallSoak.speed * 4))
-            try #require(await eventually { soak.backlog == 0 && soak.hearing.inEngine == 0 })
+            try #require(await eventually { soak.settledDown })
             soak.hearing.hold()
             await soak.play(until: 90, pace: .realTime(CallSoak.speed * 4))
             let written = soak.lines

@@ -6,6 +6,8 @@ public final class FakeTrack: TrackCapturing {
         var continuation: AsyncStream<CapturedBuffer>.Continuation?
         var starts = 0
         var stops = 0
+        var holding = false
+        var held: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state = Mutex(State())
@@ -32,7 +34,32 @@ public final class FakeTrack: TrackCapturing {
         return stream
     }
 
+    public func holdStops() {
+        state.withLock { $0.holding = true }
+    }
+
+    public func releaseStops() {
+        let held = state.withLock { state in
+            state.holding = false
+            defer { state.held = [] }
+            return state.held
+        }
+        for stop in held {
+            stop.resume()
+        }
+    }
+
     public func stop() async {
+        if state.withLock({ $0.holding }) {
+            await withCheckedContinuation { stop in
+                let held = state.withLock { state in
+                    guard state.holding else { return false }
+                    state.held.append(stop)
+                    return true
+                }
+                if !held { stop.resume() }
+            }
+        }
         let continuation = state.withLock { state -> AsyncStream<CapturedBuffer>.Continuation? in
             guard let continuation = state.continuation else { return nil }
             state.continuation = nil

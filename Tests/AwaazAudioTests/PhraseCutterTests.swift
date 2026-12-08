@@ -4,7 +4,7 @@ import Testing
 @testable import AwaazAudio
 
 struct Track {
-    static let rate = PauseCutter.sampleRate
+    static let rate = PhraseCutter.sampleRate
     static let origin: Double = 100
 
     private(set) var buffers: [(at: Double, buffer: CapturedBuffer)] = []
@@ -68,59 +68,118 @@ struct Track {
     }
 }
 
-@Suite struct PauseCutterTests {
-    private struct Cut {
+struct Phrases {
+    struct Phrase {
         let at: Double
-        let piece: PauseCutter.Piece
+        let startTime: UInt64
+        let endTime: UInt64
+        let samples: [Float]
+        let level: Float
 
-        var start: Double { Track.seconds(piece.start) }
-        var seconds: Double { Double(piece.samples.count) / PauseCutter.sampleRate }
-        var end: Double { start + seconds }
+        var start: Double { Track.seconds(startTime) }
+        var end: Double { Track.seconds(endTime) }
+        var seconds: Double { Double(samples.count) / PhraseCutter.sampleRate }
+        var peak: Float { samples.reduce(0) { max($0, $1.magnitude) } }
     }
 
+    private var audio: [(start: Double, samples: [Float])] = []
+    private var open: UInt64?
+    private(set) var made: [Phrase] = []
+    private(set) var opened = 0
+    private(set) var passed: [Float] = []
+
+    mutating func take(_ events: [PhraseCutter.Event], at: Double) {
+        for event in events {
+            switch event {
+            case .audio(let start, let samples):
+                audio.append((AVAudioTime.seconds(forHostTime: start), samples))
+                passed += samples
+            case .opened(let start):
+                open = start
+                opened += 1
+            case .ended(let end, let level):
+                guard let start = open else {
+                    Issue.record("a phrase ended that never opened")
+                    continue
+                }
+                open = nil
+                made.append(
+                    Phrase(
+                        at: at, startTime: start, endTime: end,
+                        samples: samples(from: start, to: end), level: level))
+            case .cut(let start):
+                let from = AVAudioTime.seconds(forHostTime: start)
+                audio = audio.map { chunk in
+                    (
+                        chunk.start,
+                        Array(chunk.samples.prefix(Self.count(from: chunk.start, to: from)))
+                    )
+                }
+            }
+        }
+    }
+
+    private func samples(from start: UInt64, to end: UInt64) -> [Float] {
+        let from = AVAudioTime.seconds(forHostTime: start)
+        let to = AVAudioTime.seconds(forHostTime: end)
+        return audio.flatMap { chunk in
+            chunk.samples[
+                min(
+                    Self.count(from: chunk.start, to: from), chunk.samples.count)..<min(
+                        Self.count(from: chunk.start, to: to), chunk.samples.count)]
+        }
+    }
+
+    private static func count(from start: Double, to time: Double) -> Int {
+        max(Int(((time - start) * PhraseCutter.sampleRate - 1e-3).rounded(.up)), 0)
+    }
+}
+
+@Suite struct PhraseCutterTests {
     private static let bucket = 0.0201
 
     private func cut(
-        _ track: Track, with cutter: inout PauseCutter, finishing: Bool = true
-    ) -> [Cut] {
-        var cuts = feed(track.buffers, to: &cutter)
+        _ track: Track, with cutter: inout PhraseCutter, finishing: Bool = true
+    )
+        -> [Phrases.Phrase]
+    {
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
         if finishing {
-            cuts += cutter.finish().map { Cut(at: track.at, piece: $0) }
+            phrases.take(cutter.finish(), at: track.at)
         }
-        return cuts
+        return phrases.made
     }
 
     private func feed(
         _ buffers: some Sequence<(at: Double, buffer: CapturedBuffer)>,
-        to cutter: inout PauseCutter
-    ) -> [Cut] {
-        var cuts: [Cut] = []
+        to cutter: inout PhraseCutter, into phrases: inout Phrases
+    ) {
         for (at, buffer) in buffers {
             let end = at + Double(buffer.buffer.frameLength) / Track.rate
-            cuts += cutter.add(buffer).map { Cut(at: end, piece: $0) }
+            phrases.take(cutter.add(buffer), at: end)
         }
-        return cuts
     }
 
-    private func cut(_ track: Track) -> [Cut] {
-        var cutter = PauseCutter()
+    private func cut(_ track: Track) -> [Phrases.Phrase] {
+        var cutter = PhraseCutter()
         return cut(track, with: &cutter)
     }
 
     // ADR 0003 D195
-    @Test func aPauseAfterASecondOfSpeechEndsThePieceThere() throws {
+    @Test func aPauseAfterASecondOfSpeechEndsThePhraseThere() throws {
         var track = Track()
         track.silence(1)
         track.tone(1.5)
         track.silence(2)
         let cuts = cut(track)
         try #require(cuts.count == 1)
-        #expect(abs(cuts[0].at - 3.1) < Self.bucket, "out once the pause reaches 0.6 s")
+        #expect(abs(cuts[0].at - 3.1) < Self.bucket, "ended once the pause reaches 0.6 s")
         #expect(abs(cuts[0].start - 0.8) < Self.bucket, "0.2 s of silence before the voice")
         #expect(abs(cuts[0].end - 2.7) < Self.bucket, "0.2 s of silence after it")
     }
 
-    @Test func aShorterPauseKeepsThePieceOpen() throws {
+    @Test func aShorterPauseKeepsThePhraseOpen() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(1.5)
@@ -133,7 +192,7 @@ struct Track {
         #expect(abs(cuts[0].end - 3.7) < Self.bucket)
     }
 
-    @Test func underASecondOfSpeechAPauseDoesNotEndThePiece() throws {
+    @Test func underASecondOfSpeechAPauseDoesNotEndThePhrase() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(0.5)
@@ -153,114 +212,108 @@ struct Track {
         track.tone(0.3)
         track.silence(0.7)
 
-        var cutter = PauseCutter()
-        #expect(cut(track, with: &cutter, finishing: false).count == 0)
-        #expect(cutter.finish().count == 1)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
+        #expect(phrases.made.isEmpty, "0.5 s of voice waits for 1.2 s of quiet")
+        phrases.take(cutter.finish(), at: track.at)
+        #expect(phrases.made.count == 1)
     }
 
     @Test func finishingKeepsVoiceInTheLastPartialBucket() throws {
         var track = Track()
         track.tone(1.015)
 
-        let cuts = cut(track)
-        let piece = try #require(cuts.first)
-        #expect(piece.piece.samples.count == 16_240)
+        let phrase = try #require(cut(track).first)
+        #expect(phrase.samples.count == 16_240)
     }
 
     @Test func aSkipKeepsThePartialVoiceBeforeItsStart() throws {
         var track = Track()
         track.tone(1.02)
-        var cutter = PauseCutter()
-        _ = cut(track, with: &cutter, finishing: false)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
 
-        cutter.skip(from: Track.hostTime(1.015))
+        phrases.take(cutter.skip(from: Track.hostTime(1.015)), at: track.at)
+        phrases.take(cutter.finish(), at: track.at)
 
-        let piece = try #require(cutter.finish().first)
-        #expect(piece.samples.count == 16_240)
+        let phrase = try #require(phrases.made.first)
+        #expect(phrases.made.count == 1)
+        #expect(phrase.samples.count == 16_240)
     }
 
-    @Test func noPieceRunsPastTenSeconds() throws {
+    // ADR 0003 D193
+    @Test func aLongStretchOfSpeechStaysOnePhraseAndLosesNothing() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(25)
         track.silence(1)
         let cuts = cut(track)
-        #expect(cuts.count == 3)
-        #expect(cuts.allSatisfy { $0.seconds <= 10 + 1e-9 })
-        for (earlier, later) in zip(cuts, cuts.dropFirst()) {
-            #expect(abs(later.start - earlier.end) < 1e-3, "speech with no pause loses nothing")
-        }
-        #expect(abs((cuts.last?.end ?? 0) - 25.7) < Self.bucket)
+        try #require(cuts.count == 1)
+        #expect(abs(cuts[0].start - 0.3) < Self.bucket)
+        #expect(abs(cuts[0].end - 25.7) < Self.bucket)
+        #expect(abs(cuts[0].seconds - 25.4) < Self.bucket)
     }
 
-    // ADR 0003 D198
-    @Test func theTenSecondCutFallsOnTheLongestPause() throws {
-        var track = Track()
-        track.silence(0.5)
-        track.tone(4)
-        track.silence(0.4)
-        track.tone(3)
-        track.silence(0.2)
-        track.tone(5)
-        track.silence(1)
-        let cuts = cut(track)
-        try #require(cuts.count == 2)
-        #expect(abs(cuts[0].at - 10.3) < Self.bucket, "out at 10 s")
-        #expect(abs(cuts[0].end - 4.7) < Self.bucket, "cut in the 0.4 s pause, not the 0.2 s one")
-        #expect(abs(cuts[1].start - 4.7) < Self.bucket)
-        #expect(abs(cuts[1].end - 13.3) < Self.bucket)
-    }
-
-    @Test func aLoneWordWaitsForTheCapAndComesOutTrimmed() throws {
+    // ADR 0003 D210
+    @Test func aLoneWordEndsAfterTheQuietAndComesOutTrimmed() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(0.4)
         track.silence(12)
-        var cutter = PauseCutter()
+        var cutter = PhraseCutter()
         let cuts = cut(track, with: &cutter, finishing: false)
         try #require(cuts.count == 1)
-        #expect(abs(cuts[0].at - 10.3) < Self.bucket)
+        #expect(abs(cuts[0].at - 2.1) < Self.bucket, "ended after 1.2 s of quiet")
         #expect(abs(cuts[0].start - 0.3) < Self.bucket)
         #expect(abs(cuts[0].end - 1.1) < Self.bucket)
     }
 
     // ADR 0003 D206
-    @Test func noPieceToComeStartsBeforeTheSettledTime() throws {
-        var cutter = PauseCutter()
+    @Test func noPhraseOpensBeforeTheSettledTime() throws {
+        var cutter = PhraseCutter()
         #expect(cutter.settled == nil)
         var track = Track()
         track.silence(2)
-        _ = feed(track.buffers, to: &cutter)
-        let quiet = Track.seconds(try #require(cutter.settled))
-        #expect(abs(quiet - 1.8) < Self.bucket, "silence settles all but its last 0.2 s")
         track.tone(3)
-        track.silence(0.3)
-        _ = feed(track.buffers.dropFirst(100), to: &cutter)
-        let open = Track.seconds(try #require(cutter.settled))
-        #expect(abs(open - 1.8) < Self.bucket, "an open stretch holds it at the stretch's start")
-        let pieces = cutter.finish()
-        try #require(pieces.count == 1)
-        #expect(Track.seconds(pieces[0].start) >= open - 1e-6)
-        let end = Track.seconds(pieces[0].start) + Double(pieces[0].samples.count) / Track.rate
-        #expect(Track.seconds(try #require(cutter.settled)) >= end - 1e-3)
+        track.silence(0.7)
+        track.tone(0.3)
+        track.silence(1.5)
+        track.tone(2)
+        track.silence(2)
+        var settled = -Double.infinity
+        var opened = 0
+        for (_, buffer) in track.buffers {
+            for case .opened(let start) in cutter.add(buffer) {
+                opened += 1
+                #expect(Track.seconds(start) >= settled - 1e-6)
+            }
+            let now = Track.seconds(try #require(cutter.settled))
+            #expect(now >= settled - 1e-6)
+            settled = now
+        }
+        #expect(opened == 3)
+        #expect(abs(settled - (track.at - 0.2)) < Self.bucket, "silence settles all but 0.2 s")
     }
 
     // ADR 0017 D10
     @Test func theLastSpeechIsWhereTheVoiceStopped() throws {
-        var cutter = PauseCutter()
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
         var track = Track()
         track.silence(2, noise: 0.00018)
         track.tone(1, amplitude: 0.0025, noise: 0.00018)
-        _ = feed(track.buffers, to: &cutter)
+        feed(track.buffers, to: &cutter, into: &phrases)
         #expect(cutter.lastSpeech == nil, "a murmur under the speech floor is no speech")
         track.tone(1.5)
         track.silence(3)
-        _ = feed(track.buffers.dropFirst(150), to: &cutter)
+        feed(track.buffers.dropFirst(150), to: &cutter, into: &phrases)
         let spoke = Track.seconds(try #require(cutter.lastSpeech))
         #expect(abs(spoke - 4.5) < Self.bucket)
     }
 
-    @Test func silenceAndSteadyRoomNoiseNeverMakeAPiece() {
+    @Test func silenceAndSteadyRoomNoiseNeverMakeAPhrase() {
         var track = Track()
         track.silence(5)
         track.silence(20, noise: 0.0056)
@@ -270,15 +323,15 @@ struct Track {
 
     // ADR 0003 D199
     @Test(arguments: [(Float(0.0025), 0), (Float(0.01), 1)])
-    func aMurmurUnderTheSpeechFloorIsNoPiece(amplitude: Float, pieces: Int) {
+    func aMurmurUnderTheSpeechFloorIsNoPhrase(amplitude: Float, phrases: Int) {
         var track = Track()
         track.silence(3, noise: 0.00018)
         track.tone(2, amplitude: amplitude, noise: 0.00018)
         track.silence(2, noise: 0.00018)
-        #expect(cut(track).count == pieces)
+        #expect(cut(track).count == phrases)
     }
 
-    @Test func aVoiceOverRoomNoiseIsCutAtItsPause() throws {
+    @Test func aVoiceOverRoomNoiseEndsAtItsPause() throws {
         var track = Track()
         track.silence(2, noise: 0.0056)
         track.tone(1.5, amplitude: 0.05, noise: 0.0056)
@@ -290,56 +343,61 @@ struct Track {
     }
 
     // ADR 0003 D194
-    @Test func aPieceCarriesItsVoicesLevel() throws {
+    @Test func aPhraseCarriesItsVoicesLevel() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(1.5, amplitude: 0.2)
         track.silence(1)
-        let piece = try #require(cut(track).first?.piece)
-        #expect(abs(piece.level.rms - 0.2 / Float(2).squareRoot()) < 0.005)
-        #expect(abs(piece.level.peak - 0.2) < 0.005)
+        let phrase = try #require(cut(track).first)
+        #expect(abs(phrase.level - 0.2 / Float(2).squareRoot()) < 0.005)
+        #expect(abs(phrase.peak - 0.2) < 0.005)
     }
 
     // ADR 0003 D197
-    @Test func dictationMidCallNeverReachesAPiece() throws {
+    @Test func dictationMidCallNeverReachesAPhrase() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(1)
         track.tone(2, amplitude: 0.5)
         track.tone(2)
         track.silence(1)
-        var cutter = PauseCutter()
-        cutter.skip(from: Track.hostTime(1.5))
+        var cutter = PhraseCutter()
+        #expect(cutter.skip(from: Track.hostTime(1.5)).isEmpty)
         cutter.keep(from: Track.hostTime(3.5))
-        let cuts = cut(track, with: &cutter)
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
+        phrases.take(cutter.finish(), at: track.at)
+        let cuts = phrases.made
         try #require(cuts.count == 2)
-        #expect(cuts.allSatisfy { $0.piece.level.peak < 0.1001 })
+        #expect(phrases.passed.allSatisfy { $0.magnitude < 0.1001 }, "no dictated sample passed on")
         #expect(abs(cuts[0].start - 0.3) < Self.bucket)
-        #expect(abs(cuts[0].end - 1.5) < Self.bucket, "closed where the dictation began")
+        #expect(abs(cuts[0].end - 1.5) < Self.bucket, "ended where the dictation began")
         #expect(abs(cuts[1].start - 3.5) < Self.bucket)
         #expect(abs(cuts[1].end - 5.7) < Self.bucket)
     }
 
-    @Test func aSkipThatReachesBackDropsWhatIsStillOpen() throws {
+    @Test func aSkipThatReachesBackEndsThePhraseAndCutsWhatWasPassedOn() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(1.5)
         track.tone(1, amplitude: 0.5)
         track.silence(2)
-        var cutter = PauseCutter()
-        #expect(feed(track.buffers.filter { $0.at < 2.5 }, to: &cutter).isEmpty)
-        cutter.skip(from: Track.hostTime(2))
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers.filter { $0.at < 2.5 }, to: &cutter, into: &phrases)
+        #expect(phrases.made.isEmpty)
+        let skipped = cutter.skip(from: Track.hostTime(2))
+        #expect(skipped.last == .cut(Track.hostTime(2)))
+        phrases.take(skipped, at: 2.5)
         cutter.keep(from: Track.hostTime(3))
-        let cuts =
-            feed(track.buffers.filter { $0.at >= 2.5 }, to: &cutter)
-            + cutter.finish().map {
-                Cut(at: track.at, piece: $0)
-            }
+        feed(track.buffers.filter { $0.at >= 2.5 }, to: &cutter, into: &phrases)
+        phrases.take(cutter.finish(), at: track.at)
+        let cuts = phrases.made
         try #require(cuts.count == 1)
-        #expect(cuts[0].piece.level.peak < 0.1001)
+        #expect(cuts[0].peak < 0.1001)
         #expect(abs(cuts[0].start - 0.3) < Self.bucket)
         #expect(abs(cuts[0].end - 2) < Self.bucket)
-        #expect(abs(cuts[0].at - 2.52) < Self.bucket, "out with the next buffer")
+        #expect(abs(cuts[0].at - 2.5) < Self.bucket, "ended by the skip itself")
     }
 
     @Test(arguments: [1, 3])
@@ -352,26 +410,29 @@ struct Track {
         }
         let skip = track.at
         track.tone(0.3, amplitude: 0.5)
-        var cutter = PauseCutter()
-        #expect(feed(track.buffers, to: &cutter).count == 0)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
+        #expect(phrases.made.isEmpty)
 
-        cutter.skip(from: Track.hostTime(skip))
+        phrases.take(cutter.skip(from: Track.hostTime(skip)), at: track.at)
+        phrases.take(cutter.finish(), at: track.at)
 
-        let pieces = cutter.finish()
-        try #require(pieces.count == 1)
-        #expect(pieces[0].level.peak < 0.1001, "the dictated samples after the gap stay out")
-        #expect(abs(Track.seconds(pieces[0].start) - 0.3) < Self.bucket)
-        #expect(abs(Double(pieces[0].samples.count) / Track.rate - 1.7) < Self.bucket)
+        let cuts = phrases.made
+        try #require(cuts.count == 1)
+        #expect(cuts[0].peak < 0.1001, "the dictated samples after the gap stay out")
+        #expect(abs(cuts[0].start - 0.3) < Self.bucket)
+        #expect(abs(cuts[0].seconds - 1.7) < Self.bucket)
     }
 
-    @Test func aClosedSkipInAGapSeparatesThePieces() throws {
+    @Test func aClosedSkipInAGapSeparatesThePhrases() throws {
         var track = Track()
         track.tone(1.5)
         let gapStart = track.at
         track.jump(0.08)
         track.tone(1.5)
-        var cutter = PauseCutter()
-        cutter.skip(from: Track.hostTime(gapStart + 0.02))
+        var cutter = PhraseCutter()
+        _ = cutter.skip(from: Track.hostTime(gapStart + 0.02))
         cutter.keep(from: Track.hostTime(gapStart + 0.06))
 
         let cuts = cut(track, with: &cutter)
@@ -388,13 +449,15 @@ struct Track {
         track.jump(-0.02)
         track.tone(0.02, amplitude: 0.5)
         track.tone(1.5)
-        var cutter = PauseCutter()
-        cutter.skip(from: Track.hostTime(skip))
+        var cutter = PhraseCutter()
+        _ = cutter.skip(from: Track.hostTime(skip))
         cutter.keep(from: Track.hostTime(skip + 0.019))
 
-        let cuts = cut(track, with: &cutter)
-        try #require(cuts.count == 2)
-        #expect(cuts.allSatisfy { $0.piece.level.peak < 0.1001 })
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
+        phrases.take(cutter.finish(), at: track.at)
+        try #require(phrases.made.count == 2)
+        #expect(phrases.passed.allSatisfy { $0.magnitude < 0.1001 })
     }
 
     @Test func anUnstampedTailFollowsTheTrackIntoAnOpenSkip() throws {
@@ -402,40 +465,40 @@ struct Track {
         track.silence(0.5)
         track.tone(1.5)
         track.silence(1)
-        var cutter = PauseCutter()
-        var cuts = feed(track.buffers, to: &cutter)
-        cutter.skip(from: Track.hostTime(2.8))
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
+        phrases.take(cutter.skip(from: Track.hostTime(2.8)), at: track.at)
         var tail = Track()
         tail.tone(0.3, amplitude: 0.5)
         for (_, buffer) in tail.buffers {
             let unstamped = CapturedBuffer(
                 buffer: buffer.buffer, time: AVAudioTime(sampleTime: 0, atRate: Track.rate),
                 level: buffer.level)
-            cuts += cutter.add(unstamped).map { Cut(at: track.at, piece: $0) }
+            phrases.take(cutter.add(unstamped), at: track.at)
         }
-        cuts += cutter.finish().map { Cut(at: track.at, piece: $0) }
-        try #require(cuts.count == 1, "the resampler's last frames of a take stay out")
-        #expect(cuts[0].piece.level.peak < 0.1001)
+        phrases.take(cutter.finish(), at: track.at)
+        try #require(phrases.made.count == 1, "the resampler's last frames of a take stay out")
+        #expect(phrases.passed.allSatisfy { $0.magnitude < 0.1001 })
     }
 
     @Test func anUnstampedBeginningCannotBypassASkip() {
         var track = Track()
         track.tone(0.3, amplitude: 0.5)
-        var cutter = PauseCutter()
-        cutter.skip(from: Track.hostTime(0))
-        var emitted = 0
+        var cutter = PhraseCutter()
+        var events = cutter.skip(from: Track.hostTime(0))
         for (_, buffer) in track.buffers {
             let unstamped = CapturedBuffer(
                 buffer: buffer.buffer, time: AVAudioTime(sampleTime: 0, atRate: Track.rate),
                 level: buffer.level)
-            emitted += cutter.add(unstamped).count
+            events += cutter.add(unstamped)
         }
-        emitted += cutter.finish().count
-        #expect(emitted == 0)
+        events += cutter.finish()
+        #expect(events.isEmpty)
     }
 
     // ADR 0003 D196
-    @Test func aGapInTheTrackEndsThePiece() throws {
+    @Test func aGapInTheTrackEndsThePhrase() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(0.5)
@@ -449,7 +512,7 @@ struct Track {
         #expect(abs(cuts[1].end - 3.7) < Self.bucket)
     }
 
-    @Test func finishingGivesTheOpenPieceAndNothingForSilence() throws {
+    @Test func finishingEndsTheOpenPhraseAndNothingForSilence() throws {
         var speaking = Track()
         speaking.silence(0.5)
         speaking.tone(0.8)
@@ -459,20 +522,24 @@ struct Track {
         #expect(cut(quiet).isEmpty)
     }
 
-    @Test func piecesKeepTheirSamples() throws {
+    @Test func everySampleIsPassedOnOnceInOrderAndAPhraseKeepsItsOwn() throws {
         var track = Track()
         track.silence(0.5)
         track.tone(1.2)
         track.silence(1)
-        let piece = try #require(cut(track).first?.piece)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers, to: &cutter, into: &phrases)
+        phrases.take(cutter.finish(), at: track.at)
         let expected = track.buffers.flatMap { _, captured in
             Array(
                 UnsafeBufferPointer(
                     start: captured.buffer.floatChannelData?[0],
                     count: Int(captured.buffer.frameLength)))
         }
-        let offset = Int((0.3 * PauseCutter.sampleRate).rounded())
-        #expect(Array(expected[offset..<(offset + piece.samples.count)]) == piece.samples)
-        #expect(piece.duration == .seconds(Double(piece.samples.count) / 16_000))
+        #expect(phrases.passed == expected)
+        let phrase = try #require(phrases.made.first)
+        let offset = Int((0.3 * PhraseCutter.sampleRate).rounded())
+        #expect(Array(expected[offset..<(offset + phrase.samples.count)]) == phrase.samples)
     }
 }

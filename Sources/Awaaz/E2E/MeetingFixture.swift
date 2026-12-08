@@ -149,12 +149,29 @@ nonisolated enum MeetingFixture {
                 defer { said.yours += 1 }
                 return yourLines[said.yours % yourLines.count]
             }
-            let words = text.split(separator: " ").enumerated().map { index, word in
+            let parts = text.split(separator: " ")
+            let said = Self.lastSaid(in: samples)
+            let start = Double(said.lowerBound) / 16_000
+            let step = Double(said.count) / 16_000 / Double(max(parts.count, 1))
+            let words = parts.enumerated().map { index, word in
                 HeardPiece.Word(
-                    text: String(word), start: Double(index) / 12, end: Double(index + 1) / 12,
-                    confidence: 1)
+                    text: String(word), start: start + Double(index) * step,
+                    end: start + Double(index + 1) * step, confidence: 1)
             }
             return HeardPiece(words: words)
+        }
+
+        static func lastSaid(in samples: [Float]) -> Range<Int> {
+            guard let last = samples.lastIndex(where: { $0.magnitude > 0.001 }) else {
+                return 0..<samples.count
+            }
+            var first = last
+            var index = last
+            while index > 0, first - index <= 4_800 {
+                index -= 1
+                if samples[index].magnitude > 0.001 { first = index }
+            }
+            return first..<(last + 1)
         }
 
         func piecesReady() async -> Bool { true }

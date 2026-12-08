@@ -133,6 +133,21 @@ public struct TrackTake: Sendable {
         phrases.first.map { Self.time(of: $0.done) }
     }
 
+    /// Seconds of phrase audio not final yet, the open phrase's included.
+    public var unheard: Double {
+        guard let newest = runs.last?.end else { return 0 }
+        return Self.time(
+            of: phrases.reduce(0) { total, phrase in
+                total + max(0, (phrase.end ?? newest) - notFinal(phrase))
+            })
+    }
+
+    /// Whether a window is due to be heard, as `next` would give one.
+    public var isDue: Bool { plan != nil }
+
+    /// The numbers of the phrases not final yet, oldest first.
+    public var phraseNumbers: [Int] { phrases.map(\.id) }
+
     /// Adds the track's samples from `start` seconds on: a gap up to `longestFill` is heard as silence, a longer one starts the next phrase with no context before it, and samples before the last ones added are dropped.
     public mutating func add(_ samples: [Float], at start: Double) {
         var samples = samples
@@ -207,21 +222,36 @@ public struct TrackTake: Sendable {
     // ADR 0002 D185
     /// The next window to hear: the oldest phrase's end once it ended, else a rolling commit once 12 s of it are not final; nil when none is due.
     public var next: Window? {
+        plan.map { plan in
+            guard let run = plan.run else {
+                return Window(
+                    phrase: plan.phrase.id, kind: plan.kind, samples: [], first: plan.first,
+                    held: plan.held, cuts: cutsMade)
+            }
+            let window = window(
+                plan.phrase, kind: plan.kind, in: run, from: plan.first, to: plan.last,
+                held: plan.held)
+            assert(
+                plan.kind == .last || !window.samples.isEmpty,
+                "only a phrase's last window can hold no audio")
+            return window
+        }
+    }
+
+    private var plan:
+        (phrase: Phrase, kind: Window.Kind, run: Run?, first: Int, last: Int, held: Int)?
+    {
         guard let phrase = phrases.first else { return nil }
         guard let run = audio(of: phrase) else {
             guard phrase.end != nil else { return nil }
-            return Window(
-                phrase: phrase.id, kind: .last, samples: [], first: phrase.start,
-                held: phrase.start, cuts: cutsMade)
+            return (phrase, .last, nil, phrase.start, phrase.start, phrase.start)
         }
         let first = start(of: phrase, in: run)
         if let end = phrase.end {
             let last = min(end, first + Self.endWindow)
             guard last <= run.end || isClosed(run) else { return nil }
             let isLast = last >= end || (isClosed(run) && last >= run.end)
-            return window(
-                phrase, kind: isLast ? .last : .part, in: run, from: first, to: last,
-                held: runs.last?.end ?? last)
+            return (phrase, isLast ? .last : .part, run, first, last, runs.last?.end ?? last)
         }
         let newest = run.end
         guard newest - notFinal(phrase) >= Self.cutAfter,
@@ -229,8 +259,7 @@ public struct TrackTake: Sendable {
         else { return nil }
         let last = min(newest, first + RollingPass.windowSamples)
         let isPart = last < newest || newest - notFinal(phrase) >= Self.cutAfter + Self.cutRetry
-        return window(
-            phrase, kind: isPart ? .part : .rolling, in: run, from: first, to: last, held: newest)
+        return (phrase, isPart ? .part : .rolling, run, first, last, newest)
     }
 
     /// Takes what the engine heard in `window`, as `next` gave it, and returns the stretch of the phrase that turned final with its words, which can be none; nil when nothing turned final.
@@ -328,8 +357,19 @@ public struct TrackTake: Sendable {
         return forget(phrase, ending: end)
     }
 
-    /// Drops the oldest unfinished phrase unheard, or the open phrase's audio older than one window, to hold less audio; returns the seconds of speech lost, nil when nothing could go.
-    public mutating func dropOldest() -> Double? {
+    // ADR 0017 D2
+    /// Drops the oldest unfinished phrases unheard, or the open phrase's audio older than one window, until the take holds at most `seconds` of audio or nothing more can go; returns the seconds of speech lost.
+    public mutating func hold(atMost seconds: Double) -> Double {
+        var lost = 0.0
+        while self.seconds > seconds {
+            let held = self.seconds
+            guard let dropped = dropOldest(), self.seconds < held else { break }
+            lost += dropped
+        }
+        return lost
+    }
+
+    private mutating func dropOldest() -> Double? {
         guard let phrase = phrases.first else { return nil }
         if let end = phrase.end {
             return forget(phrase, ending: end)
@@ -355,8 +395,10 @@ public struct TrackTake: Sendable {
         guard let seam, seam.at == from, first < seam.end else { return byPlace }
         let pairs = Self.align(seam, placed)
         let paired =
-            pairs.last { $0.seam < seam.kept }.map { $0.placed + 1 }
-            ?? min(pairs.first?.placed ?? byPlace, byPlace)
+            pairs.last { $0.seam < seam.kept }.map { pair in
+                placed[(pair.placed + 1)...].firstIndex { $0.start != placed[pair.placed].start }
+                    ?? placed.count
+            } ?? min(pairs.first?.placed ?? byPlace, byPlace)
         let low = placed.firstIndex { $0.start > from - Self.jitter } ?? placed.count
         let high = placed.firstIndex { $0.start >= from + Self.jitter } ?? placed.count
         return min(max(paired, low), high)
