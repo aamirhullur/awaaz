@@ -564,6 +564,45 @@ final class CardRig {
     }
 }
 
+// ADR 0011 D386
+@Suite struct ItemSpotTests {
+    static let visible = NSRect(x: 0, y: 0, width: 1512, height: 944)
+    static let card = NSSize(width: 336, height: 72)
+
+    @Test func aCardHangsCentredUnderWhereTheShrinkingItemSettles() {
+        let calling = DropCard.ItemSpot(
+            button: NSRect(x: 1070, y: 950, width: 87, height: 22),
+            window: NSRect(x: 1062, y: 944, width: 103, height: 34))
+        let shrunk = DropCard.ItemSpot(
+            button: NSRect(x: 1062, y: 950, width: 66, height: 22),
+            window: NSRect(x: 1062, y: 944, width: 66, height: 34))
+        let moved = DropCard.ItemSpot(
+            button: NSRect(x: 1099, y: 950, width: 66, height: 22),
+            window: NSRect(x: 1099, y: 944, width: 66, height: 34))
+        let early = DropCard.Place.hanging(
+            Self.card, under: shrunk.settled(keepingRightEdge: calling.window.maxX),
+            in: Self.visible)
+        let late = DropCard.Place.hanging(
+            Self.card, under: moved.settled(keepingRightEdge: nil), in: Self.visible)
+        #expect(early.rest.midX == moved.button.midX)
+        #expect(early == late)
+    }
+
+    @Test func anItemTheSystemAlreadyMovedStaysWhereItIs() {
+        let moved = DropCard.ItemSpot(
+            button: NSRect(x: 1099, y: 950, width: 66, height: 22),
+            window: NSRect(x: 1099, y: 944, width: 66, height: 34))
+        #expect(moved.settled(keepingRightEdge: 1165) == moved.button)
+        #expect(moved.settled(keepingRightEdge: nil) == moved.button)
+    }
+
+    @Test func aHiddenItemHangsTheCardAtTheScreensTopRight() {
+        let place = DropCard.Place.hanging(Self.card, under: nil, in: Self.visible)
+        #expect(!place.underItem)
+        #expect(place.rest.maxX == Self.visible.maxX - Brand.Meeting.screenMargin)
+    }
+}
+
 // ADR 0011 D385
 @MainActor @Suite struct MeetingWindowReachTests {
     @Test func aCardTakesClicksButNeverTheKeys() {

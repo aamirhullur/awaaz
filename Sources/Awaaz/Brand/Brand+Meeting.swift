@@ -32,12 +32,24 @@ extension Brand {
         static let speakerWidth: CGFloat = 40
         static let flagGap: CGFloat = 6
         static let appIconSize: CGFloat = 16
-        static let lineLimit = 3
         static let linesHeight: CGFloat = 120
-        static let linesFade: CGFloat = 14
+        static let linesEnd: CGFloat = 4
+        // ADR 0011 D384
+        static let edgeFade: CGFloat = 18
+        static let latestSize: CGFloat = 26
+        static let latestInset: CGFloat = 8
+        static let latestShadowOpacity: Double = 0.14
+        static let latestShadowRadius: CGFloat = 3
+        static let latestGlyph: SwiftUI.Font = .system(size: 11, weight: .bold)
+        static let latestClear: CGFloat = 8
+        static let latestFade: Animation = .easeOut(duration: 0.1)
+        static let fadeRamp: [(at: CGFloat, ink: Double)] = [
+            (0, 0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1, 1),
+        ]
+        static let jumpMove: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: 0.3)
         static let rowRise: CGFloat = 6
         static let rowSeconds = 0.16
-        static let rowMove: Animation = .easeOut(duration: rowSeconds)
+        static let rowMove: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: rowSeconds)
         static let title: SwiftUI.Font = .system(size: 13, weight: .semibold)
         static let state: SwiftUI.Font = .system(size: 13, weight: .medium).monospacedDigit()
         static let line: SwiftUI.Font = .system(size: 12.5)
@@ -65,6 +77,18 @@ extension Brand {
         static let checkSize: CGFloat = 16
         static let cardDetail: SwiftUI.Font = .system(size: 12)
         static let savedHold: Duration = .seconds(8)
+        // ADR 0011 D387
+        static let askWidth: CGFloat = 392
+        static let askIconSize: CGFloat = 32
+        static let askRowGap: CGFloat = 10
+        static let askHold: Duration = .seconds(15)
+        static let askIconRadius: CGFloat = 8
+        static let askFallbackGlyph: SwiftUI.Font = .system(size: 15, weight: .medium)
+        static let askCheckSize: CGFloat = 14
+        static let askCheckRadius: CGFloat = 4
+        static let askCheckGap: CGFloat = 6
+        static let askCheckEdge: CGFloat = 1.5
+        static let askCheckMark: SwiftUI.Font = .system(size: 9, weight: .bold)
 
         static let hangGap: CGFloat = 6
         static let screenMargin: CGFloat = 8
@@ -92,6 +116,8 @@ extension Brand.Symbol {
     static let meetingMark = "flag.fill"
     static let meetingMarkButton = "flag"
     static let meetingMenu = "ellipsis.circle"
+    static let meetingLatest = "arrow.down"
     static let meetingFallbackApp = "phone.fill"
+    static let callService = "globe"
     static let meetingSaved = "checkmark.circle.fill"
 }

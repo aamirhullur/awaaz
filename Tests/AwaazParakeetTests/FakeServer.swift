@@ -11,8 +11,7 @@ final class FakeServer: URLProtocol {
         func took() { taken.signal() }
 
         func waitForTake() {
-            let giveUp = DispatchTimeInterval.seconds(Int(realWorkGiveUp.components.seconds))
-            _ = taken.wait(timeout: DispatchTime.now() + giveUp)
+            _ = taken.waitForRealWork()
         }
     }
 

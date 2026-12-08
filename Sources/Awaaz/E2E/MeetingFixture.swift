@@ -1,4 +1,5 @@
 import AVFAudio
+import AppKit
 import AwaazAudio
 import AwaazMeetings
 import AwaazSpeech
@@ -13,7 +14,8 @@ nonisolated enum MeetingFixture {
     static let theirLines = [
         "Offline mode ships for every plan on Monday.",
         "Pricing stays the same for every team.",
-        "Support gets the new help page first.",
+        "Support gets the new help page first, before the release notes go out on Tuesday, "
+            + "and the email leads with offline mode and says it twice so nobody misses it.",
         "The release notes go out on Tuesday.",
         "Shortcuts get one line at the end.",
         "Can you send the draft before lunch?",
@@ -27,8 +29,20 @@ nonisolated enum MeetingFixture {
         "Sure, before noon.",
     ]
     static let every: Duration = .seconds(3)
-    static let process = AudioProcess(
-        object: 0, pid: 0, bundleID: bundleID, app: bundleID, isPlaying: false, isRecording: true)
+    @MainActor static var callParts: CallWatcher.Parts {
+        var parts = CallWatcher.Parts()
+        parts.inputUse = Input()
+        parts.open = { [CallApp.OpenApp(pid: 0, bundleID: bundleID, policy: .regular)] }
+        parts.name = { _ in appName }
+        // ADR 0013 D358
+        let asks = CommandLine.arguments.contains(askFlag)
+        parts.isBrowser = { _, _ in asks }
+        parts.site = { _ in asks ? askHost : nil }
+        return parts
+    }
+
+    static let askFlag = "--e2e-ask-call"
+    static let askHost = "meet.google.com"
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)
@@ -148,12 +162,29 @@ nonisolated enum MeetingFixture {
                 defer { said.yours += 1 }
                 return yourLines[said.yours % yourLines.count]
             }
-            let words = text.split(separator: " ").enumerated().map { index, word in
+            let parts = text.split(separator: " ")
+            let said = Self.lastSaid(in: samples)
+            let start = Double(said.lowerBound) / 16_000
+            let step = Double(said.count) / 16_000 / Double(max(parts.count, 1))
+            let words = parts.enumerated().map { index, word in
                 HeardPiece.Word(
-                    text: String(word), start: Double(index) / 12, end: Double(index + 1) / 12,
-                    confidence: 1)
+                    text: String(word), start: start + Double(index) * step,
+                    end: start + Double(index + 1) * step, confidence: 1)
             }
             return HeardPiece(words: words)
+        }
+
+        static func lastSaid(in samples: [Float]) -> Range<Int> {
+            guard let last = samples.lastIndex(where: { $0.magnitude > 0.001 }) else {
+                return 0..<samples.count
+            }
+            var first = last
+            var index = last
+            while index > 0, first - index <= 4_800 {
+                index -= 1
+                if samples[index].magnitude > 0.001 { first = index }
+            }
+            return first..<(last + 1)
         }
 
         func piecesReady() async -> Bool { true }

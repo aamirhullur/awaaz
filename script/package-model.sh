@@ -47,6 +47,6 @@ SWIFT
 xcrun swift-format format --configuration "$ROOT_DIR/.swift-format" -i "$PIN"
 
 echo "==> $ARCHIVE: $SIZE bytes, SHA-256 $SHA"
-echo "==> pinned in ${PIN#"$ROOT_DIR/"}; to publish it:"
+echo "==> pinned in ${PIN#"$ROOT_DIR/"}; commit the pin, then publish the archive:"
 echo "    gh release create $TAG --repo $REPO --title \"$UNIFIED ${SHA:0:12}\" --notes \"English model for builds without it in the bundle.\""
 echo "    gh release upload $TAG \"$ARCHIVE\" --repo $REPO"

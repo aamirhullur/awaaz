@@ -37,10 +37,12 @@ final class AwaazStatusItem: NSObject {
     private var tag: MeetingWindow?
     private var lifting: MeetingWindow?
     private let saved: SavedCards
+    private let asks: AskCards
     private let anchor: CardAnchor
     private var tagMinute: Int?
     private var menuDuringCall = false
     private var marks = false
+    private var settlingEdge: CGFloat?
 
     init(appState: AppState) {
         self.appState = appState
@@ -49,6 +51,7 @@ final class AwaazStatusItem: NSObject {
         self.item = item
         self.menu = menu
         saved = SavedCards(meetings: appState.meetings)
+        asks = AskCards(watcher: appState.callWatcher, card: saved.card)
         anchor = CardAnchor(menu: menu) { [weak item] in item?.button?.window }
         super.init()
         if let button = item.button {
@@ -233,14 +236,27 @@ final class AwaazStatusItem: NSObject {
     // ADR 0011 D386
     private func wireSaved() {
         saved.settleItem = { [weak self] in
-            self?.apply()
-            self?.item.button?.window?.layoutIfNeeded()
+            guard let self else { return }
+            settlingEdge = spot?.window.maxX
+            apply()
+            item.button?.window?.layoutIfNeeded()
         }
         saved.open = { [appState] in appState.openMeeting($0) }
-        saved.card.place = { [weak self] in self?.hang(size: $0) }
+        saved.card.place = { [weak self] size in
+            guard let self else { return nil }
+            defer { settlingEdge = nil }
+            return hang(size: size, keepingRightEdge: settlingEdge)
+        }
         saved.card.highlight = { [anchor] in anchor.light($0) }
         anchor.highlight = { [weak self] in self?.item.button?.highlight($0) }
-        anchor.menuOpens = { [saved] in saved.menuOpens() }
+        anchor.menuOpens = { [saved, asks] in
+            asks.menuOpens()
+            saved.menuOpens()
+        }
+        asks.settleItem = saved.settleItem
+        asks.answers = { [appState] call, answer in
+            appState.answer(call, answer)
+        }
         anchor.itemMoves = { [saved] in saved.card.follow() }
         saved.card.up = { [anchor] in anchor.follows($0) }
     }
@@ -275,30 +291,21 @@ final class AwaazStatusItem: NSObject {
     }
 
     // ADR 0011 D380
-    private func hang(size: NSSize) -> DropCard.Place? {
+    private func hang(size: NSSize, keepingRightEdge edge: CGFloat? = nil) -> DropCard.Place? {
         guard let screen = item.button?.window?.screen ?? NSScreen.main else { return nil }
-        let visible = screen.visibleFrame
-        let margin = Brand.Meeting.screenMargin
-        let anchor = buttonFrame
-        let center = anchor?.midX ?? visible.maxX - margin - size.width / 2
-        let x = min(
-            max(center - size.width / 2, visible.minX + margin),
-            visible.maxX - size.width - margin)
-        let top = min(anchor?.minY ?? visible.maxY, visible.maxY)
-        return DropCard.Place(
-            rest: NSRect(
-                x: x.rounded(), y: (top - Brand.Meeting.hangGap - size.height).rounded(),
-                width: size.width, height: size.height),
-            underItem: anchor != nil,
+        return DropCard.Place.hanging(
+            size, under: spot?.settled(keepingRightEdge: edge), in: screen.visibleFrame,
             display: screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                 as? CGDirectDisplayID)
     }
 
-    private var buttonFrame: NSRect? {
+    private var spot: DropCard.ItemSpot? {
         guard item.isVisible, let button = item.button, let window = button.window,
             window.occlusionState.contains(.visible)
         else { return nil }
-        return window.convertToScreen(button.convert(button.bounds, to: nil))
+        return DropCard.ItemSpot(
+            button: window.convertToScreen(button.convert(button.bounds, to: nil)),
+            window: window.frame)
     }
 
     private static var markKeys: MarkKeys {

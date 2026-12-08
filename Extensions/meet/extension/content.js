@@ -86,6 +86,7 @@
   }
 
   // ADR 0018 D5
+  // ADR 0018 D15
   function send(message) {
     if (!port) {
       if (!chrome.runtime?.id) return stop();

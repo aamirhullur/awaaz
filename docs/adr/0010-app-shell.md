@@ -596,9 +596,9 @@ The menu bar menu sends an item's action after it ends tracking, and the menu ne
 
 ### D99. Other apps are kept out until the person lets them in
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.answersOtherApps)
+Where: `Sources/AwaazCore/Settings.swift` (Settings.otherAppsMay), `Sources/AwaazCore/Access.swift` (Access), `Sources/Awaaz/App/AppState.swift` (AppState.apply)
 
-Letting other programs ask Awaaz to hear files is off by default, and settings stored before it existed decode as off. With it off there is no socket at all, so a program finds nothing to connect to and `awaaz` says the app is not reachable. Any program the person runs can then use the loaded models; that is the person's choice to make, in General.
+Each kind of request other programs can make (hear audio files, read takes and meetings, and later change the dictionary and control recording) has its own switch, and every one is off by default; settings stored before a switch existed decode it as off, except as D104 says. The socket exists only while at least one switch is on, so with all of them off a program finds nothing to connect to and `awaaz` says the app is not reachable. Any program the person runs can then do what the switches that are on allow; that is the person's choice to make, in General, one kind at a time. Only a kind the app can serve gets a row in Settings, so no switch does nothing; the dictionary and recording kinds get theirs when their requests do. No switch ever lets a program read the snippets back (a transcribe never expands them), take audio out of the app or delete anything, and no request over the socket can turn a switch on. The switches are not sealed, though: they live in the app's preferences, and the app is not sandboxed, so a program running as the person can still edit those preferences and relaunch Awaaz with a switch on, until the switches move into the sealed store. Turning a switch off also stops what is running under it (ADR 0015 D20).
 
 ### D100. The door to other apps opens off the main actor, one change at a time
 
@@ -612,14 +612,32 @@ Where: `Sources/AwaazRemote/RemoteServer.swift` (RemoteServer.start), `Sources/A
 
 The app never opens a path for a caller. If it did, a program could get a transcript of a file it cannot read itself, with Awaaz's rights, and a file in Documents or Desktop would make macOS ask the person about Awaaz for a request they did not make. So the caller opens the file and sends the open descriptor with the transcribe line (SCM_RIGHTS); a transcribe line without exactly one descriptor is refused as `noFile`, and every descriptor the server receives is closed on every path: after the request ends however it ends, with a busy answer, with a refused or unreadable line, with any other request, and when the client goes with a line unfinished. The app reads the audio straight through the descriptor by opening `/dev/fd/<n>`, which on macOS duplicates the descriptor rather than opening the file again, so no path, permission or privacy check of Awaaz's own is involved; tried 2026-11-29 with aiff and m4a, both read whole. That shares the caller's file offset, so the app seeks to the start first. Only a regular file is heard: a pipe, socket or device could leave the read waiting forever, so it is unsupported audio. No scratch copy is made.
 
-### D102. Which apps use a microphone is read when a menu opens
+### D102. The Record menu offers the calls the call watch holds
 
-Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened()), `Sources/Awaaz/MenuBar/CallApp.swift` (CallApp, CallApp.offeredNow(reading:open:name:)), `Tests/AwaazTests/CallAppTests.swift` (CallAppTests.theMicrophoneIsReadOffTheMainThread), `Tests/AwaazUITests/FeatureTests.swift` (Features.anOlderReadNeverReplacesANewerList, Features.aReadThatLandsOnceAMeetingRecordsIsDropped)
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.menuOpened(), AppState.callApps), `Sources/Awaaz/MenuBar/CallApp.swift` (CallApp, CallApp.init(_:)), `Tests/AwaazUITests/FeatureTests.swift` (Features.aCallIsRecordedAndStoppedFromTheMenu)
 
-The menu offers to record an app that is using a microphone, so it needs to know which apps are. Nothing runs between calls (ADR 0017 D9), so instead of watching, the app reads the HAL's process list once each time a menu begins tracking, with the time the menu shows a recording's length from, and offers the apps on it that ADR 0017 D24 allows. The read runs off the main thread, because it asks coreaudiod about each process and reads the Info.plist of each app bundle on the microphone (ADR 0003 D207); the open apps and their names are read on the main thread once it lands, and the menu, already open, takes the list then. Before, the whole read ran on the main thread and took 9 to 13 ms per opening, and 107 to 188 ms the first time in a new process; now 0.1 to 0.2 ms of it is left there with nothing on the microphone (2026-12-04, 34 processes listed, other builds running). A reopened menu shows the list from its last opening for the few ms until the new read lands. Opening the menu again drops the earlier read, so an older, slower read never replaces a newer list, and a read that lands once a meeting records is dropped, however the meeting started. While a meeting records nothing is read.
+The menu offers to record a call that is on a microphone. It used to read the HAL's process list each time a menu began tracking, off the main thread, and drop a read that landed late. The call watch now follows the microphone all the time to notice calls (ADR 0017 D39), so the menu offers the calls the watch already holds, named by their service (ADR 0017 D33), and opening it reads nothing; a menu left open takes a call that starts or ends at once, since the list is observed. While a meeting records the menu offers none. Opening a menu still sets the time the menu shows a recording's length from.
 
 ### D103. The window does not open by itself at launch
 
 Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.body defaultLaunchBehavior)
 
 With no MenuBarExtra the window scene is the app's first scene, which SwiftUI would open at every launch. Awaaz starts in the menu bar, so the scene's launch behavior is suppressed and the window opens only when asked (D57).
+
+### D104. The one old switch becomes Hear audio files, and nothing else
+
+Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+
+Before each kind had its own switch, one switch, Let other apps use awaaz, let programs hear files and, once `awaaz meetings` came, read every meeting too. Settings that stored it on decode as Hear audio files on and Read takes and meetings off: the person turned it on to have files heard, before reading meetings existed or while the two could not be told apart, and letting a program read every transcript needs its own yes. Once the new switches are stored the old key is ignored and no longer written. A kind stored by a newer build that this one does not know is dropped, not fatal, so the rest of the settings still load.
+
+### D105. Recent requests stay in memory, at most 20, without their content
+
+Where: `Sources/Awaaz/App/RecentRequests.swift` (RecentRequests), `Sources/Awaaz/App/AppHearing.swift` (AppHearing.allows)
+
+The person can see what other apps asked for, so turning a switch on is not a blind grant. Each request that needs a switch is noted where its switch is checked, served or refused, so the list and the decision cannot disagree. A note holds the program's name, what was asked in a few words, the time and whether it was refused because its switch was off; never what was read or heard and never a meeting's id, which would reveal its title to anyone who can open the window. The list is newest first, keeps the last 20, lives only as long as the app runs and is never written to disk or logged, so it adds nothing a later reader of the Mac could find. A status or cancel needs no switch and is not noted, and a request answered busy before its switch is checked is not either. A status tells any program running as the person, while the socket is open, whether a take or a recording holds the recognizer, so it shows when the person is dictating; it carries no words. The words in the list name what was asked (Hear a file, List meetings, Read a meeting), not what happened, because a refused or failed request did not happen.
+
+### D106. Names from Meet is a switch of its own, off by default and not shown yet
+
+Where: `Sources/AwaazCore/Access.swift` (Access.meetNames), `Sources/Awaaz/App/AppHearing.swift` (AppHearing.meet), `Sources/Awaaz/App/AppState.swift` (AppState.apply), `Sources/Awaaz/Pages/Settings/OtherAppsSettings.swift` (OtherAppsSettings.shown)
+
+Letting the Meet extension's helper hand over who is on a call is a smaller grant than letting any program hear files or read meetings, so it is its own kind in `otherAppsMay`, beside them, and like them it alone opens the socket (D99) while the other kinds stay refused. It is off by default, and settings stored before it existed decode without it. Settings does not show it yet, since the extension cannot be installed from the app; a later Settings change adds the row. The app checks the switch again as each signal arrives, since a signal already queued when the person turns it off must not start a new record, and turning it off ends every Meet record at once, closing its open turns then.

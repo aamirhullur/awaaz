@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { extensionFiles, source } from "./load.js";
 
 const manifest = JSON.parse(source("manifest.json"));
-const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const helper = readFileSync(new URL("../../../Sources/AwaazCommand/MeetHost.swift", import.meta.url), "utf8");
 
 function extensionId(key) {
   const digest = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32);
@@ -27,16 +27,17 @@ test("it needs Chrome 121, the first with checkVisibility's visibilityProperty, 
 });
 
 // ADR 0018 D7
-test("the key fixes the extension id the README gives the host", () => {
+test("the key fixes the extension id the helper admits", () => {
   const id = extensionId(manifest.key);
   assert.equal(id, "blcliebjnpmobfcgbkaaoobiebhcjmoa");
-  assert.ok(readme.includes(`chrome-extension://${id}/`));
+  assert.ok(helper.includes(`static let extensionID = "${id}"`));
 });
 
-test("the host name is one constant, and the README names the same one", () => {
+// ADR 0018 D15
+test("the host name is one constant, and the helper's is the same", () => {
   const names = source("background.js").match(/com\.razah\.awaaz[\w.]*/g);
   assert.deepEqual(names, ["com.razah.awaaz.meet"]);
-  assert.ok(readme.includes("`com.razah.awaaz.meet`"));
+  assert.ok(helper.includes('static let name = "com.razah.awaaz.meet"'));
 });
 
 test("every file of the extension is ASCII and is one the manifest loads", () => {

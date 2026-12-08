@@ -4,9 +4,9 @@ name: Meet extension
 on:
   push:
     branches: [main]
-    paths: ["Extensions/meet/**", ".github/workflows/meet-extension.yml"]
+    paths: ["Extensions/meet/**", "Sources/AwaazCommand/MeetHost.swift", ".github/workflows/meet-extension.yml"]
   pull_request:
-    paths: ["Extensions/meet/**", ".github/workflows/meet-extension.yml"]
+    paths: ["Extensions/meet/**", "Sources/AwaazCommand/MeetHost.swift", ".github/workflows/meet-extension.yml"]
   workflow_dispatch:
 
 permissions:

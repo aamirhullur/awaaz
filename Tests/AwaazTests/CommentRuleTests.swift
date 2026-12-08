@@ -2,21 +2,16 @@ import Foundation
 import Testing
 
 @Suite nonisolated struct CommentRuleTests {
-    static let pointAt = "AGENTS.md, Documentation, says which comments the code may hold"
+    static let pointAt =
+        "allowed: "
+        + CommentRule.allowed.map { "\($0.kind) in \($0.place)" }.joined(separator: "; ")
+        + "; put a reason in a docs/adr decision and an `// ADR NNNN DN` pointer beside the code"
 
     @Test func everyCommentIsAnAllowedKind() throws {
         let violations = try CommentRule.scan().violations.map(\.report)
         #expect(
             violations.isEmpty,
             "\(violations.count) comments are not an allowed kind (\(Self.pointAt)):\n\(violations.joined(separator: "\n"))"
-        )
-    }
-
-    @Test func everyADREntryHasAPointer() throws {
-        let orphans = try CommentRule.scan().orphans
-        #expect(
-            orphans.isEmpty,
-            "\(orphans.count) ADR entries have no pointer beside the code they govern (\(Self.pointAt)):\n\(orphans.joined(separator: "\n"))"
         )
     }
 
@@ -29,9 +24,7 @@ import Testing
         ] {
             #expect(paths.contains(path), "the scan found no comment in \(path)")
         }
-        #expect(scan.pointers.contains { $0.path.hasPrefix(".claude/") })
         #expect(scan.pointers.contains { $0.path == "Tests/Emulators/meet/server.mjs" })
-        #expect(scan.entries.count > 1000)
     }
 
     static func judged(

@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazRemote
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -33,10 +34,9 @@ import Testing
         let store: TakeStore
         let app: AppState
         let server: RemoteServer<AppHearing>
-        let defaults: UserDefaults
-        let suite = "awaaz-meeting-read-\(UUID().uuidString)"
+        let defaults = TestDefaults()
 
-        init(answers: Bool) throws {
+        init(may: Set<Access> = [.readTakes]) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
                 path: "mr-\(UUID().uuidString.prefix(8))")
             try FileManager.default.createDirectory(
@@ -45,9 +45,8 @@ import Testing
             store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
             try store.restore(MeetingReadTests.stored)
-            defaults = UserDefaults(suiteName: suite)!
             var settings = Settings()
-            settings.answersOtherApps = answers
+            settings.otherAppsMay = may
             app = AppState(
                 offscreen: store, settings: settings, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"))
@@ -74,13 +73,12 @@ import Testing
 
         isolated deinit {
             server.stop()
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
     }
 
     @Test func theMarkdownIsByteForByteWhatThePageCopies() async throws {
-        let world = try World(answers: true)
+        let world = try World()
         let page = MeetingsModel()
         page.store = world.store
         page.open(Self.id)
@@ -98,7 +96,7 @@ import Testing
     }
 
     @Test func theLinesCarryTrackSpeakerAndMark() async throws {
-        let world = try World(answers: true)
+        let world = try World()
         let events = try await world.ask(.show(.last, .lines))
         guard case .meeting(let meeting) = events.first else {
             Issue.record("expected the meeting first, got \(events)")
@@ -131,7 +129,7 @@ import Testing
     }
 
     @Test func theListIsNewestFirstWithItsCounts() async throws {
-        let world = try World(answers: true)
+        let world = try World()
         var older = Self.stored
         older.meeting.id = UUID()
         older.meeting.startedAt = Self.stored.meeting.startedAt.addingTimeInterval(-86_400)
@@ -161,18 +159,18 @@ import Testing
     }
 
     @Test func aMeetingNotStoredIsNotFound() async throws {
-        let world = try World(answers: true)
+        let world = try World()
         #expect(try await world.ask(.show(.id(UUID()), .markdown)) == [.failed(.notFound)])
     }
 
     @Test func withTheSwitchOffNoMeetingIsRead() async throws {
-        let world = try World(answers: false)
+        let world = try World(may: [.hearFiles])
         #expect(try await world.ask(.show(.last, .markdown)) == [.failed(.off)])
         #expect(try await world.ask(.list(limit: 5)) == [.failed(.off)])
     }
 
     @Test func readingChangesNothingInTheStore() async throws {
-        let world = try World(answers: true)
+        let world = try World()
         _ = try await world.ask(.show(.last, .lines))
         _ = try await world.ask(.list(limit: 5))
         #expect(try world.store.storedMeeting(id: Self.id) == Self.stored)
@@ -215,7 +213,7 @@ import Testing
     }
 
     @Test func listAndShowNameTheSamePeople() async throws {
-        let world = try World(answers: true)
+        let world = try World()
         var named = Self.stored
         let you = MeetingSpeakerRecord(label: 2, name: "Me", nameSource: .you)
         named.meeting.id = UUID()

@@ -2,10 +2,12 @@
 """Checks the repo's text and metadata: python3 -I script/lint-repo.py [--self-test] [--pr]."""
 
 import fnmatch
+import io
 import os
 import re
 import subprocess
 import sys
+import tokenize
 
 USAGE = "usage: lint-repo.py [--self-test] [--pr]"
 
@@ -121,10 +123,92 @@ def line_of(text, index):
 
 
 
+POINTER = re.compile(r"(?://|#) ADR (\d{4}) D(\d+)")
+
+
+def comment_language(path, text):
+    extension = os.path.splitext(path)[1]
+    languages = {".swift": "swift", ".py": "python", ".sh": "shell", ".bash": "shell", ".zsh": "shell",
+                 ".yml": "yaml", ".yaml": "yaml", ".js": "javascript", ".mjs": "javascript"}
+    if extension:
+        return languages.get(extension)
+    first = text.split("\n", 1)[0]
+    if not first.startswith("#!"):
+        return None
+    if "python" in first:
+        return "python"
+    return "shell" if re.search(r"\b(ba|z)?sh\b", first) else None
+
+
+def hash_comment(line):
+    quote, escaped = None, False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char == "#" and (index == 0 or line[index - 1] in " \t"):
+            return index
+        elif char in "'\"" and (index == 0 or line[index - 1] in " \t:,-[{=("):
+            quote = char
+    return None
+
+
+def comments(path, text):
+    language = comment_language(path, text)
+    lines = text.split("\n")
+    if language == "python":
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+        except (tokenize.TokenError, SyntaxError):
+            return []
+        return [(token.start[0], token.string.strip()) for token in tokens if token.type == tokenize.COMMENT]
+    if language == "javascript":
+        return [(number, line.strip()) for number, line in enumerate(lines, 1) if line.strip().startswith("//")]
+    found = []
+    if language == "swift":
+        blocks = []
+        quoted = swift_strings(text, blocks) + blocks
+        offset = 0
+        for number, line in enumerate(lines, 1):
+            index = line.find("//")
+            while index >= 0 and any(start <= offset + index < end for start, end in quoted):
+                index = line.find("//", index + 1)
+            if index >= 0:
+                found.append((number, line[index:].strip()))
+            offset += len(line) + 1
+    elif language == "shell":
+        for number, line in enumerate(lines, 1):
+            index = hash_comment(line)
+            if index is not None:
+                found.append((number, line[index:].strip()))
+    elif language == "yaml":
+        block = None
+        for number, line in enumerate(lines, 1):
+            indent = len(line) - len(line.lstrip(" "))
+            if not line[indent:].strip():
+                continue
+            if block is not None:
+                if indent > block:
+                    continue
+                block = None
+            index = hash_comment(line)
+            if index is not None:
+                found.append((number, line[index:].strip()))
+            content = (line if index is None else line[:index]).strip(" ")
+            if re.search(r"(^|[:\-\s])[|>][+\-]?[0-9]?[+\-]?$", content):
+                block = len(re.match(r"(?: |- )*", line).group(0))
+    return found
+
+
 def check_adr(repo):
     problems = []
     decisions = {}
     records = {}
+    headings = {}
     for path in repo.paths:
         match = re.fullmatch(r"docs/adr/(\d{4})-.+\.md", path)
         if not match:
@@ -141,28 +225,38 @@ def check_adr(repo):
             if decision in seen:
                 problems.append(problem(path, number, "adr", f"D{decision} is also at line {seen[decision]}"))
             seen[decision] = number
+            headings[(match.group(1), decision)] = (path, number)
         decisions[match.group(1)] = decisions.get(match.group(1), set()) | set(seen)
+    named = set()
     for path in repo.paths:
         if not path.startswith(ADR_SCANNED) or not repo.is_text(path):
             continue
         text = repo.text(path) or ""
+        for _, comment in comments(path, text):
+            match = POINTER.fullmatch(comment)
+            if match:
+                named.add((match.group(1), int(match.group(2))))
         quoted = None
         for pointer in re.finditer(r"\bADR (\d{4}) D(\d+)\b", text):
             record, decision = pointer.group(1), int(pointer.group(2))
-            if decision in decisions.get(record, set()):
-                continue
             if path.startswith("Tests/") and path.endswith(".swift"):
                 quoted = swift_strings(text) if quoted is None else quoted
                 if any(start <= pointer.start() < end for start, end in quoted):
                     continue
+            if decision in decisions.get(record, set()):
+                continue
             problems.append(problem(
                 path, line_of(text, pointer.start()), "adr",
                 f"ADR {record} D{decision} names no ### D{decision}. in docs/adr/{record}-*.md"))
+    for (record, decision), (path, number) in sorted(headings.items()):
+        if (record, decision) not in named:
+            problems.append(problem(
+                path, number, "adr", f"D{decision} has no ADR {record} D{decision} pointer beside the code it governs"))
     return problems
 
 
 
-def swift_strings(text):
+def swift_strings(text, blocks=None):
     ranges = []
     index = 0
     length = len(text)
@@ -172,7 +266,7 @@ def swift_strings(text):
             index = length if end < 0 else end
             continue
         if text.startswith("/*", index):
-            depth, index = 1, index + 2
+            start, depth, index = index, 1, index + 2
             while index < length and depth:
                 if text.startswith("/*", index):
                     depth, index = depth + 1, index + 2
@@ -180,6 +274,8 @@ def swift_strings(text):
                     depth, index = depth - 1, index + 2
                 else:
                     index += 1
+            if blocks is not None:
+                blocks.append((start, index))
             continue
         hashes = re.match(r"#*", text[index:]).group(0)
         quote = index + len(hashes)
@@ -350,11 +446,9 @@ def check_markdown_placement(repo):
             continue
         if path in MARKDOWN_ROOT_ALLOWED:
             continue
-        if path.startswith(("docs/", ".claude/skills/", ".github/")):
+        if re.fullmatch(r"docs/adr/[^/]+\.md", path):
             continue
-        if re.fullmatch(r"(Tests|Sources|Extensions)/.+/README\.md", path):
-            continue
-        problems.append(problem(path, 1, "md-placement", "Markdown lives in docs/, a skill, .github/ or a module README; plans and notes stay out of the repo"))
+        problems.append(problem(path, 1, "md-placement", "Markdown is only the root files and docs/adr/; put a fact in code where it is needed (a usage line, an error message, a check), and keep plans and notes out of the repo"))
     return problems
 
 
@@ -364,8 +458,6 @@ def doc_ref_files(repo):
         if path in ("AGENTS.md", "CLAUDE.md", "README.md"):
             yield path
         elif re.fullmatch(r"docs/[^/]+\.md", path):
-            yield path
-        elif path.startswith(".claude/skills/") and path.endswith(".md"):
             yield path
 
 
@@ -399,7 +491,7 @@ def check_doc_refs(repo):
     problems = []
     test_words = repo.words(("Tests/",)) | {
         os.path.splitext(os.path.basename(p))[0] for p in repo.paths if p.startswith("Tests/")
-    }
+    } | {p.split("/")[1] for p in repo.paths if p.startswith("Tests/") and p.count("/") > 1}
     code_words = repo.words(CODE_PREFIXES)
     env_cache = {}
     for path in doc_ref_files(repo):
@@ -413,7 +505,6 @@ def check_doc_refs(repo):
             for span in spans:
                 for message in span_problems(repo, span, test_words, code_words, env_cache, in_fence):
                     problems.append(problem(path, number, "doc-refs", message))
-    problems += check_e2e_suite_list(repo)
     problems += check_links(repo)
     return problems
 
@@ -494,29 +585,6 @@ def span_problems(repo, span, test_words, code_words, env_cache, in_fence):
     elif re.fullmatch(r"[a-z]+[A-Z][A-Za-z0-9]*", whole) and len(whole) >= 12:
         if whole not in code_words:
             yield f"`{whole}` names nothing in the code"
-
-
-def check_e2e_suite_list(repo):
-    skill = ".claude/skills/verify-awaaz/SKILL.md"
-    if skill not in repo.paths:
-        return []
-    suites = set()
-    for path in repo.paths:
-        if path.startswith("Tests/AwaazE2ETests/") and path.endswith(".swift"):
-            suites.update(re.findall(r"^    @Suite\b[^\n]*\bstruct (\w+)", repo.text(path) or "", re.MULTILINE))
-    text = repo.text(skill) or ""
-    match = re.search(r"The suites are ([^.]*)\.", text)
-    if not match:
-        return [problem(skill, 1, "doc-refs", "no 'The suites are ...' list of the E2E suites")]
-    listed = set(re.findall(r"`(\w+)`", match.group(1)))
-    line = line_of(text, match.start())
-    problems = []
-    for name in sorted(suites - listed):
-        problems.append(problem(skill, line, "doc-refs", f"E2E suite `{name}` is missing from the list"))
-    for name in sorted(listed - suites):
-        problems.append(problem(skill, line, "doc-refs", f"`{name}` is listed but is no E2E suite"))
-    return problems
-
 
 
 def check_python_isolated(repo):
@@ -647,9 +715,9 @@ def sample_repo(files, binaries=()):
         "docs/adr/0001-area.md": "# Area\n\n### D1. One\n\nWhy.\n\n### D2. Two\n\nWhy.\n",
         "Tests/AwaazTests/FooTests.swift": "@Suite struct FooTests {}\n",
         "Tests/AwaazE2ETests/PageTests.swift": "extension E2E {\n    @Suite @MainActor struct Page {}\n}\n",
-        ".claude/skills/verify-awaaz/SKILL.md": "# Skill\n\nThe suites are `Page`.\n",
         "script/run.sh": "#!/bin/bash\necho \"usage: run.sh [--fast]\"\n",
         "Sources/AwaazCore/Settings.swift": "let name = env[\"AWAAZ_FLAVOR\"]\n",
+        "Sources/AwaazCore/Rules.swift": "// ADR" + " 0001 D1\nlet one = 1\n// ADR" + " 0001 D2\nlet two = 2\n",
     }
     base.update(files)
     texts = dict(base)
@@ -665,6 +733,8 @@ def self_test():
     cases = [
         ("adr", {"Sources/A.swift": pointer + "2\n"}, {"Sources/A.swift": pointer + "3\n"}),
         ("adr", {}, {"docs/adr/0001-area.md": "### D1. One\n\n### D1. Again\n"}),
+        ("adr", {"Extensions/chrome/a.js": pointer + "3\n", "docs/adr/0001-area.md": "### D1. One\n\n### D2. Two\n\n### D3. Three\n"}, {"docs/adr/0001-area.md": "### D1. One\n\n### D2. Two\n\n### D3. Three\n"}),
+        ("adr", {"docs/adr/0002-next.md": "### D1. One\n", ".github/workflows/a.yml": "# ADR" + " 0002 D1\n"}, {"docs/adr/0002-next.md": "### D1. One\n", "Tests/AwaazTests/A.swift": "let quoted = \"" + pointer[3:].replace("0001", "0002") + "1\"\n"}),
         ("ascii", {"docs/a.md": "plain - text\n"}, {"docs/a.md": "an em dash \u2014 here\n"}),
         ("ascii", {"THIRD_PARTY_LICENSES.md": "\u00a9 upstream\n"}, {"script/x": "#!/bin/sh\necho \u2192\n"}),
         ("paragraph", {"docs/a.md": "One line.\n\n- item\n  more\n\n```\ncode\ncode\n```\n"}, {"docs/a.md": "One line\nwrapped.\n"}),
@@ -672,12 +742,14 @@ def self_test():
         ("personal", {"docs/a.md": "1+someone" + at + "users.noreply.github.com\n"}, {"script/a.sh": "#!/bin/sh\n# someone" + at + "mail.co\n"}),
         ("media", {"Tests/AwaazSpeakersTests/Fixtures/synth.flac": None, "Tests/AwaazUITests/__Snapshots__/A/a.png": None}, {"Tests/Fixtures/take.wav": None}),
         ("media", {"assets/icon.png": None}, {"docs/shot.png": None}),
-        ("md-placement", {"Tests/Emulators/meet/README.md": "# Meet\n", "Extensions/meet/README.md": "# Meet\n", "docs/a.md": "# A\n"}, {"notes/plan.md": "# Plan\n", "Extensions/meet/plan.md": "# Plan\n"}),
+        ("md-placement", {"docs/adr/0001-area.md": "# Area\n", "README.md": "# Readme\n"}, {"notes/plan.md": "# Plan\n"}),
+        ("md-placement", {}, {"docs/testing.md": "# Testing\n"}),
+        ("md-placement", {}, {"Sources/AwaazSpeech/README.md": "# Speech\n"}),
+        ("md-placement", {}, {".claude/skills/verify/SKILL.md": "# Skill\n"}),
         ("doc-refs", {"AGENTS.md": "Run `script/run.sh --fast` with `AWAAZ_FLAVOR=e2e`; see `FooTests`.\n"}, {"AGENTS.md": "Run `script/gone.sh`.\n"}),
         ("doc-refs", {"docs/a.md": "Run `run.sh --fast`.\n"}, {"docs/a.md": "Run `script/run.sh --slow`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "See `MissingTests`.\n"}),
-        ("doc-refs", {}, {"Tests/AwaazE2ETests/More.swift": "extension E2E {\n    @Suite struct Other {}\n}\n"}),
         ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
         ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
         ("personal", {"Tests/A.swift": "let notes = \"help" + at + "zoom.us, someone" + at + "meet.google.com\"\n"}, {"Tests/A.swift": "let notes = \"help" + at + "notzoom.us\"\n"}),
@@ -687,6 +759,11 @@ def self_test():
         ("adr", {}, {"Sources/A.swift": "let text = \"" + pointer + "9\"\n"}),
         ("adr", {}, {"Extensions/chrome/a.js": pointer + "9\n"}),
         ("adr", {}, {"script/a.bash": "#!/bin/bash\n# ADR" + " 0001 D9\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1\n# ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1, ADR" + " 0003 D2\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "let a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "// see ADR" + " 0003 D1 for why\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let a = 1// ADR" + " 0003 D1\nlet b = 2 // ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let reason = \"ADR" + " 0003 D1\" // ADR" + " 0003 D2\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/* a note\n*/\nlet a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/*\n// ADR" + " 0003 D1\n*/\nlet a = 1\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", ".github/workflows/a.yml": "steps:\n  # ADR" + " 0003 D1\n  - run: |\n      echo one\n"}, {"docs/adr/0003-area.md": "### D1. One\n", ".github/workflows/a.yml": "steps:\n  - run: |\n      # ADR" + " 0003 D1\n      echo one\n"}),
         ("ascii", {"Tests/Fixtures/a.rttm": "SPEAKER a 1 0.0 1.0\n"}, {"Tests/Fixtures/a.rttm": "SPEAKER \u00e9 1 0.0 1.0\n"}),
         ("paragraph", {"docs/a.md": "Text.\n\n    code\n    more code\n\nA | B\n--- | ---\n1 | 2\n3 | 4\n"}, {"docs/a.md": "Text.\n\nA | B\nwrapped\n"}),
         ("personal", {"docs/a.md": "see https://github.com" + home + "someone/x\n"}, {"docs/a.md": "see file://" + home + "someone/x\n"}),

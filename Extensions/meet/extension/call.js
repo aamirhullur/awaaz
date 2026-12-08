@@ -1,4 +1,5 @@
 // ADR 0018 D1
+// ADR 0018 D16
 const SELECTORS = {
   tile: { checked: "2026-12-04", css: ["[data-participant-id]"] },
   audio: {

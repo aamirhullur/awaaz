@@ -8,6 +8,7 @@ public enum Wire {
     enum Field: String, CodingKey {
         case v, type, locale, shaped, live, app, english, take
         case text, heard, engine, reason, limit, id, format
+        case signal, names, code, name, start, end, value
     }
 
     /// One request as a JSON line, newline included.
@@ -39,7 +40,13 @@ public enum Wire {
         return Array(data) + [UInt8(ascii: "\n")]
     }
 
+    // ADR 0015 D23
+    static func isText(_ bytes: some Collection<UInt8>) -> Bool {
+        !bytes.contains(0) && String(validating: bytes, as: UTF8.self) != nil
+    }
+
     static func decode(_ line: some Collection<UInt8>) -> Result<Coded, Rejection> {
+        guard isText(line) else { return .failure(.unreadableLine) }
         do {
             return .success(try JSONDecoder().decode(Coded.self, from: Data(line)))
         } catch let rejection as Rejection {
@@ -50,10 +57,12 @@ public enum Wire {
     }
 
     enum Kind: String, Codable {
-        case status, transcribe, cancel, update, finished, failed, rejected
+        case status, transcribe, cancel, meet, update, finished, failed, rejected
         case meetingsList = "meetings.list"
         case meetingsShow = "meetings.show"
-        case meeting, meetingLine = "line", text, done
+        case meeting
+        case meetingLine = "line"
+        case text, done
     }
 
     enum Coded: Codable {
@@ -75,6 +84,19 @@ public enum Wire {
                             takeRunning: try fields.decode(Bool.self, forKey: .take))))
             case .status: self = .request(.status)
             case .cancel: self = .request(.cancel)
+            case .meet:
+                let meet = MeetSignal.Fields(
+                    names: try fields.decodeIfPresent([String].self, forKey: .names),
+                    code: try fields.decodeIfPresent(String.self, forKey: .code),
+                    name: try fields.decodeIfPresent(String.self, forKey: .name),
+                    start: try fields.decodeIfPresent(Double.self, forKey: .start),
+                    end: try fields.decodeIfPresent(Double.self, forKey: .end),
+                    value: try fields.decodeIfPresent(Bool.self, forKey: .value))
+                guard
+                    let signal = MeetSignal(
+                        kind: try fields.decode(String.self, forKey: .signal), fields: meet)
+                else { throw Rejection.unreadableLine }
+                self = .request(.meet(signal))
             case .transcribe:
                 self = .request(
                     .transcribe(
@@ -134,6 +156,24 @@ public enum Wire {
                 try fields.encode(Kind.status, forKey: .type)
             case .request(.cancel):
                 try fields.encode(Kind.cancel, forKey: .type)
+            case .request(.meet(let signal)):
+                try fields.encode(Kind.meet, forKey: .type)
+                try fields.encode(signal.kind, forKey: .signal)
+                switch signal {
+                case .roster(let names, let code):
+                    try fields.encode(names, forKey: .names)
+                    try fields.encodeIfPresent(code, forKey: .code)
+                case .speaking(let name, let start):
+                    try fields.encode(name, forKey: .name)
+                    try fields.encode(start, forKey: .start)
+                case .stopped(let name, let end):
+                    try fields.encode(name, forKey: .name)
+                    try fields.encode(end, forKey: .end)
+                case .muted(let value):
+                    try fields.encode(value, forKey: .value)
+                case .left:
+                    break
+                }
             case .request(.transcribe(let request)):
                 try fields.encode(Kind.transcribe, forKey: .type)
                 try fields.encodeIfPresent(request.locale, forKey: .locale)

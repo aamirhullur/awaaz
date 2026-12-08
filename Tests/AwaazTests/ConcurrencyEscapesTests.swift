@@ -15,9 +15,13 @@ import Testing
         "Awaaz/History/HistoryModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
+        "Awaaz/Meetings/CallWatcher.swift": (3, "notification observers on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Window/ListScrollWatch.swift": (
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
+        ),
+        "Awaaz/MenuBar/OverlayScroller.swift": (
+            1, "a key-value observation of a scroll view's scroller style, set on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (
@@ -64,6 +68,9 @@ import Testing
             1, "the ring's hit test after OwnWindows.cover, on a Dispatch thread"
         ),
         "Awaaz/Meetings/SpeakerWorker.swift": (1, "making the speaker pass, on a Dispatch thread"),
+        "Awaaz/Meetings/CallWatcher.swift": (
+            1, "Accessibility in a browser on the microphone, never awaaz, on a Dispatch thread"
+        ),
         "Awaaz/Meetings/SystemCalendar.swift": (
             3,
             "EventKit's access check, making a store to ask with, and reading events, each a "

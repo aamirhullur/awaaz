@@ -85,4 +85,10 @@ export function summary(text, { markup = false } = {}) {
   return lines.join("\n");
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) console.log(summary(readFileSync(process.argv[2], "utf8"), { markup: process.argv.includes("--markup") }));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (!process.argv[2]) {
+    console.error("Usage: node recorder/summary.mjs <log from RECORD=<file> npm run browser> [--markup]");
+    process.exit(1);
+  }
+  console.log(summary(readFileSync(process.argv[2], "utf8"), { markup: process.argv.includes("--markup") }));
+}

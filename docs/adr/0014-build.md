@@ -16,7 +16,7 @@ Free and unlimited once the repo is public. A private repo pays ten times the Li
 
 Where: `.github/workflows/ci.yml` (ci.yml runs-on)
 
-Xcode 27 on macOS 27: the package needs both to build and run.
+Xcode 27 on macOS 27: the package needs both to build and run. It stays on `xcode-27` when that pool is short: `macos-26` and `macos-latest` ship Xcode 26.6 at most and macOS 26, so there is no Xcode 27 to select, and the package does not compile against their SDK (2026-12-07: run 47943991497 on `macos-26` failed in the tests build with `cannot find type 'AVReadOnlyAudioPCMBuffer'`), while `xcode-27-xlarge` is a paid runner.
 
 ### D3. CI restores main's build and test record
 
@@ -689,3 +689,39 @@ A failed run prints each compiler error with its source and caret lines, and eve
 Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDENTITY)
 
 `AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.
+
+### D114. Work under the heavy lock stops itself, and lets the lock go last
+
+Where: `script/bounded.py` (run, stop, drain, main), `script/check.sh`, `script/verify.py` (verify)
+
+The build `script/check.sh` runs under /private/tmp/awaaz-heavy.lock, and each `swift build --build-tests` of `script/verify.py`, runs through `script/bounded.py`, which stops the command and every process it started once it runs past `AWAAZ_HEAVY_TIMEOUT` seconds, 900 when unset, and exits 124. The lock is shared by every worktree: on 2026-12-07 one hung test held it for 11 minutes with five agents queued behind it, and a bound kept only by each caller's own `timeout` holds only while every caller remembers it. The command runs in a session of its own so it can be stopped whole, a hung compiler included, and an interrupt to the script is passed on to it. Stopping finds every process by parent as well as by group, since a process that called setsid has left the group, and sends a TERM, then a KILL after 5 s to any left. Reading what is left of the output after that waits 2 s at most and then closes the pipes: a review on 2026-12-07 saw a 1 s bound return after 4 s, held by a descendant in a new session that kept the pipe open. bounded.py takes the lock itself (`--lock`) and lets it go only by exiting, after the stop: lockf(1) let the lock go on a TERM while the build it started ran on. A KILL to bounded.py itself still lets the lock go at once, and a process that left the session and whose parent already ended is out of reach. verify.py's test bundles keep their own bounds (D86). `VerifyScriptTests` fails when a script takes the lock without `bounded.py --lock`, or with lockf, comments not counting.
+
+### D115. CI skips changes no Swift test reads
+
+Where: `.github/workflows/ci.yml` (paths-ignore)
+
+CI runs on every change except Markdown, `docs/`, `LICENSE`, `assets/`, `.greptile/` and `.gitignore`. The ignore list stays that short because `AwaazTests` reads far more than Swift: the comment rule scans `Sources`, `Tests` (the Meet emulator's JavaScript included), `script`, `.github` and `.claude`, so a change to a workflow, a script or the emulator can fail CI and must run it. Images, the review bot's settings and the ignore file are read by no test (2026-12-07: of the 38 pull requests opened since 2026-12-05, one, #43, changed only such paths; on that day 64 `xcode-27` jobs were cancelled unstarted after a median 15 minutes queued, as GitHub's hosted Mac pool ran short).
+
+### D116. The strict lint skips the copied FluidAudio code
+
+Where: `.github/workflows/ci.yml` (Lint)
+
+CI runs `swift-format lint --strict` on every Swift file in `Sources` and `Tests` except those under a `FluidAudio` folder, in the Mac job right after the format check, with the same Xcode, so CI and a Mac agree on the swift-format version (the Linux lint job has no `xcrun`). The copied FluidAudio code keeps upstream's style so that moving to a newer FluidAudio stays a diff against upstream (ADR 0016 D1): on 2026-12-08 75 of the 103 strict errors on main were in those 16 files, among them upstream's math names (`Fa`, `Fb`, `G`, `INF`) and 55 `baseAddress!`.
+
+### D117. Force unwraps stay allowed
+
+Where: `.swift-format` (NeverForceUnwrap), `.github/workflows/ci.yml` (Lint)
+
+`NeverForceUnwrap` is off. On 2026-12-08 the 25 force unwraps and casts outside the copied code could not fail: UUID and URL literals, an index of a case in its own `allCases`, keys read from the same dictionary, a first element of a list known to be non-empty, and casts to Core Foundation types, which Swift cannot check with `as?`. A `guard` with `fatalError` is the same crash in more code.
+
+### D118. A tripwire stops an agent quitting the person's Awaaz
+
+Where: `script/agent-guard.py` (trips), `.claude/settings.json` (PreToolUse hook)
+
+Before every Bash call a Claude agent makes, the hook denies the command when its raw text holds a kill word (pkill, killall, kill, an osascript quit, launchctl stop, kill or bootout) and the word Awaaz, in any case, anywhere. It stops an agent quitting the app the person is dictating with by accident. It is a tripwire, not a security boundary: a command the agent writes into a script file and then runs is out of its reach, and other agents (Codex) get no hook. Nothing is parsed: a shell parser that let harmless text through kept opening ways to hide a command (here-documents, substitutions inside quotes, review 2026-12-08), and plain text catches every form the same. The price is a false positive when text only mentions killing Awaaz, such as a commit message, and the denial says to pass such text from a file (`git commit -F`). Running `script/release.sh`, `script/run.sh` or `script/dev-sync.sh` is not the hook's job; those scripts refuse without a terminal themselves (D119). `--self-test` runs in the lint workflow.
+
+### D119. Scripts that touch the person's apps run only at a terminal
+
+Where: `script/person-only.sh` (person_only), `script/release.sh` (confirm step), `script/run.sh`, `script/dev-sync.sh`
+
+`script/release.sh` quits Awaaz and replaces /Applications/Awaaz.app. `script/run.sh` quits Awaaz Dev and opens the new build. `script/dev-sync.sh` copies the dictionary into Awaaz Dev and restarts it. Each checks first, before any action, that stdin is a terminal, and otherwise stops with a line naming what it would have done and that it is for a person at a terminal. An agent, Claude or Codex, has no terminal, so it is stopped with nothing done: an agent running dev-sync copies nothing. The person runs run.sh and dev-sync.sh as before. Release also asks the person to type yes, because replacing the installed app is rare and hard to undo. `script/agent-guard.py --self-test` runs copies of the three with every command they call faked and their paths in a temp folder. Without a terminal each must refuse with nothing run. With one (through `script`), run.sh and dev-sync.sh must run every step.
