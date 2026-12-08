@@ -102,8 +102,11 @@ import Testing
             Self.shell, ["-c", "echo out; echo err >&2; read line"], input: true)
         let folder = child.folder.path(percentEncoded: false)
         #expect(FileManager.default.fileExists(atPath: folder))
-        try #require(child.input).close()
-        #expect(await child.finished().succeeded)
+        let input = try #require(child.input)
+        try input.write(contentsOf: Data("go\n".utf8))
+        try input.close()
+        let finished = await child.finished()
+        #expect(finished.succeeded, "\(finished.report)")
         #expect(!FileManager.default.fileExists(atPath: folder))
     }
 }
