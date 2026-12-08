@@ -554,7 +554,10 @@ final class FixLearning {
 
     // ADR 0009 D33
     func undoKeyPressed() async -> Bool {
-        noticeStep = nil
+        if noticeStep != nil {
+            logger.info("undo key kept by the notice: its step is still running")
+            return true
+        }
         guard let shown, preview.phase == .notice(shown.notice), let latest = latestPaste(),
             shown.takes.contains(latest)
         else { return false }
@@ -574,18 +577,21 @@ final class FixLearning {
 
     private func take(_ shown: Shown) async {
         self.shown = nil
+        let step = UUID()
+        noticeStep = step
+        defer { if noticeStep == step { noticeStep = nil } }
         switch shown.step {
         case .undo(let changes):
-            await undo(changes, takes: shown.takes)
+            await undo(changes, takes: shown.takes, step: step)
         case .putBack(let receipt, let old):
-            await putBack(receipt, old: old)
+            await putBack(receipt, old: old, step: step)
         case .remove(let record):
             remove(record)
         }
     }
 
     // ADR 0009 D34
-    private func undo(_ changes: [LearnedChange], takes: [UUID]) async {
+    private func undo(_ changes: [LearnedChange], takes: [UUID], step: UUID) async {
         guard let store else { return }
         var undone: [(rule: Replacement, restored: Replacement?, neverLearn: Bool)] = []
         var wordNeverLearned = false
@@ -631,12 +637,10 @@ final class FixLearning {
                 ?? first.pasted
             present(.ruleBack(heard: heard, written: restored.written), takes: takes)
         } else if changes.count == 1, let change = changes.first, let receipt = change.putBack {
-            let step = UUID()
-            noticeStep = step
             let putsBack = await canPutBack(receipt)
             // ADR 0005 D253
             guard noticeStep == step else {
-                logger.info("removed notice not shown: a newer take or undo started")
+                logger.info("removed notice not shown: a newer take started")
                 return
             }
             if putsBack {
@@ -677,13 +681,11 @@ final class FixLearning {
         return false
     }
 
-    private func putBack(_ receipt: Receipt, old: String) async {
-        let putting = UUID()
-        noticeStep = putting
+    private func putBack(_ receipt: Receipt, old: String, step: UUID) async {
         let outcome = await putBackShowing(receipt, old: old)
         // ADR 0005 D253
-        guard noticeStep == putting else {
-            logger.info("put back outcome not shown: a newer take or undo started")
+        guard noticeStep == step else {
+            logger.info("put back outcome not shown: a newer take started")
             return
         }
         preview.showAlone(outcome)

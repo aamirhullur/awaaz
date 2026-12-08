@@ -200,9 +200,9 @@ Shown, then put back by a take and never shown again: the line says it.
 
 ### D33. Notice owns Control Option Z only when newest
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.undoKeyPressed)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.undoKeyPressed, FixLearning.take)
 
-Control Option Z: the notice on screen takes it only when no paste is newer than the takes it covers, and its step is an undo or a put back, never a removal. Returns whether it did, so Undo Last Take runs otherwise.
+Control Option Z: the notice on screen takes it only when no paste is newer than the takes it covers, and its step is an undo or a put back, never a removal. Returns whether it did, so Undo Last Take runs otherwise. While the step it took still runs, deciding whether its word can be put back or putting it back, both of which wait on the field's app (ADR 0005 D254), the notice keeps the key and a press does nothing: the press is meant for the notice still on screen, and Undo Last Take there would act on the whole take under it. A take's start ends that hold (D18).
 
 ### D34. Notice undo leaves the text alone
 
