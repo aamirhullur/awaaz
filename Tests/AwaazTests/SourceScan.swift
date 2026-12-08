@@ -47,7 +47,7 @@ nonisolated enum SourceScan {
         try String(contentsOf: sources.appending(path: file), encoding: .utf8)
     }
 
-    // ADR 0013 D355
+    // ADR 0013 D357
     static func regex(_ pattern: String) -> Regex<AnyRegexOutput> {
         let cache = Thread.current.threadDictionary
         let key = "SourceScan.regex " + pattern
@@ -75,7 +75,7 @@ nonisolated enum SourceScan {
     // ADR 0013 D353
     static let read = OSAllocatedUnfairLock<[String: [Statement]]>(initialState: [:])
 
-    // ADR 0013 D355
+    // ADR 0013 D357
     static func statements(of source: String) -> [Statement] {
         if let known = read.withLock({ $0[source] }) { return known }
         let found = split(source)
@@ -201,7 +201,7 @@ nonisolated enum SourceScan {
 
     static let lexed = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
 
-    // ADR 0013 D355
+    // ADR 0013 D357
     static func code(_ text: String) -> String {
         if let known = lexed.withLock({ $0[text] }) { return known }
         let code = CommentLexer.swift(text).code.joined(separator: "\n")
