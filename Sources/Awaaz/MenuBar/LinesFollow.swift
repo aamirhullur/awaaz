@@ -58,11 +58,6 @@ nonisolated struct LinesFollow: Equatable {
     private var scrolling = false
     private var shrunk: CGFloat = 0
 
-    static func == (lhs: LinesFollow, rhs: LinesFollow) -> Bool {
-        lhs.isFollowing == rhs.isFollowing && lhs.asked == rhs.asked && lhs.from == rhs.from
-            && lhs.scrolling == rhs.scrolling
-    }
-
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
         let shifted = measured(from: old, to: new, by: mover)
         if mover == .nobody, let from, new.offset == from, old.offset != from {
