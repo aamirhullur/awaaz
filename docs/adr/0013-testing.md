@@ -2137,6 +2137,18 @@ Where: `Tests/AwaazTests/SourceScan.swift` (regex, statements, code)
 
 Every check reads the source through `SourceScan`, and a check's patterns are computed properties, so a compiled pattern was made again at every use: once per statement of every file. `regex` keeps what it compiled for each thread, since `Regex<AnyRegexOutput>` is not Sendable and cannot be shared across threads, and `statements` and `code` keep each file's result by its text behind a lock, so each file is lexed once per run however many checks read it. Swift Testing runs the whole AwaazTests target at once on the Swift pool, which on a 3-core GitHub runner has 3 threads: on 2026-12-07 the product checks' scans kept those threads busy long enough that about 20 take tests gave up on their 120 s `eventually` with the coordinator still writing, twice in a row, while each scan suite passed alone. The caches cut the scan suites' CPU time from 139 s to 41 s on an M-series Mac, and under `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` the slowest take test went from 116 s to 33 s.
 
+### D358. The E2E stand-in call can be a known call that is asked about
+
+Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts, MeetingFixture.askFlag)
+
+The stand-in call app is made up, so it is on no call table and is never asked about. With `--e2e-ask-call` the E2E build reports it as a browser on a Meet tab, which the call watch knows, so the ask card's E2E tests see a real ask from the real watch, while every other E2E test keeps a call that is only offered.
+
+### D390. A take that is never stored names its phase and the clock sleeps it waits on
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.pending, TestClock.caller), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.takePhases), `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.finish)
+
+On a GitHub runner a released take was never stored and `finish` gave up at its 120 s wait with nothing else running (run 47986136472, `whatAFixLearnedIsKeptOnItsTake`), and a failure there said only that the count was wrong. The take may have gone down a path that sleeps on the test clock, which `finish` does not move until the take is stored (D237), but stalling the pool or the main actor for 3 to 5 s at four points of a take on the owner's Mac never left it stuck, so the next failure has to say where it stopped. When the wait for the stored take gives up, the failure now names the phase of each take still in flight and every sleep pending on the test clock, with how far off it is and the function that started it. Each sleep keeps its call stack's return addresses, which cost little, and they are turned into names only when a failure asks; the name is the Swift runtime's demangled name of the first frame outside the system libraries, the clock protocol and `TestClock`.
+
 ### D391. A loaded sweep runs every test target ten times at once on GitHub
 
 Where: `.github/workflows/sweep.yml`, `script/verify.py` (TIME_LIMITS, AWAAZ_TESTS_LIMIT)
