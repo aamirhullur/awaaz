@@ -7,11 +7,11 @@ struct DictionaryPage: View {
     @Environment(AppState.self) private var appState
     @State private var wordSheet: DictionaryWordSheet.Request?
     @State private var refusal: String?
-    @State private var confirmingRemoveAllLearned = false
+    @State private var removingAllLearned: RemoveAllLearnedQuestion?
     @State private var removeAllIsShort = false
 
     init(removingAllLearned learnedCount: Int? = nil) {
-        _confirmingRemoveAllLearned = State(initialValue: learnedCount != nil)
+        _removingAllLearned = State(initialValue: learnedCount.map(RemoveAllLearnedQuestion.init))
     }
 
     var body: some View {
@@ -128,7 +128,7 @@ struct DictionaryPage: View {
     private var removeAllLearnedButton: some View {
         // ADR 0011 D212
         Button(removeAllIsShort ? "Remove All..." : "Remove All Learned Words...") {
-            confirmingRemoveAllLearned = true
+            removingAllLearned = RemoveAllLearnedQuestion(learnedCount: model.learnedCount)
         }
         .accessibilityLabel("Remove All Learned Words...")
         .buttonStyle(.awaazSmallDestructive)
@@ -136,9 +136,9 @@ struct DictionaryPage: View {
         .disabled(model.learnedCount == 0)
         .accessibilityIdentifier("dictionary.removeAllLearned")
         .awaazConfirmation(
-            Self.removeAllLearnedConfirmation(learnedCount: model.learnedCount),
-            isPresented: $confirmingRemoveAllLearned
-        ) {
+            item: $removingAllLearned,
+            confirmation: { Self.removeAllLearnedConfirmation(learnedCount: $0.learnedCount) }
+        ) { _ in
             refusal = nil
             model.tab = .all
             model.removeAllLearned()
@@ -156,6 +156,12 @@ struct DictionaryPage: View {
         return model.tab == .learned
             ? "Fix a misheard word where awaaz pasted it, and it is learned here."
             : "Add a name or a product awaaz should spell your way."
+    }
+
+    struct RemoveAllLearnedQuestion: Hashable, Identifiable {
+        let learnedCount: Int
+
+        var id: Self { self }
     }
 
     static func removeAllLearnedConfirmation(learnedCount: Int) -> AwaazConfirmation {
