@@ -70,7 +70,7 @@ final class CallWatcher {
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var graces: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var held: (call: CallWatch.Call, kept: Bool)?
+    @ObservationIgnored private var held: CallWatch.Call?
     @ObservationIgnored private var quitting: Set<String> = []
     @ObservationIgnored private var starting: CallWatch.Call?
     @ObservationIgnored private let logger = Logger.app
@@ -96,14 +96,6 @@ final class CallWatcher {
                     note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 guard let pid = app?.processIdentifier else { return }
                 MainActor.assumeIsolated { self?.activated(pid) }
-            },
-            parts.workspace.addObserver(
-                forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
-            ) { [weak self] note in
-                let app =
-                    note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard let id = app?.bundleIdentifier else { return }
-                MainActor.assumeIsolated { self?.launched(id) }
             },
             parts.workspace.addObserver(
                 forName: NSWorkspace.didTerminateApplicationNotification, object: nil,
@@ -141,22 +133,11 @@ final class CallWatcher {
         if asking == call { asking = nil }
     }
 
-    // ADR 0017 D40
-    func keep(_ call: CallWatch.Call) {
-        answered(call)
-        guard canStart() else {
-            logger.notice("call watch: holds a kept call until the store opens")
-            held = (call, true)
-            return
-        }
-        start(call)
-    }
-
     // ADR 0017 D39
     func startsAllowed() {
-        guard let (call, kept) = held else { return }
+        guard let call = held else { return }
         held = nil
-        guard kept || rules()[call.ruleKey] == .always else {
+        guard rules()[call.ruleKey] == .always else {
             logger.notice("call watch: a held start's rule is no longer Always")
             act(on: watch.meeting(isRunning: meetingRuns()))
             return
@@ -204,12 +185,6 @@ final class CallWatcher {
         tabs.removeValue(forKey: bundleID)?.changes?.cancel()
         act(on: watch.quit(bundleID))
         calls = watch.calls
-    }
-
-    // ADR 0017 D39
-    func launched(_ bundleID: String) {
-        guard quitting.remove(bundleID) != nil else { return }
-        evaluate()
     }
 
     private func evaluate() {
@@ -304,7 +279,7 @@ final class CallWatcher {
                 if asking == call { asking = nil }
             case .ended(let call):
                 if asking == call { asking = nil }
-                if held?.call == call {
+                if held == call {
                     held = nil
                     act(on: watch.meeting(isRunning: meetingRuns()))
                 }
@@ -313,7 +288,7 @@ final class CallWatcher {
             case .start(let call):
                 guard canStart() else {
                     logger.notice("call watch: holds a start until the store opens")
-                    held = (call, false)
+                    held = call
                     continue
                 }
                 start(call)

@@ -124,46 +124,6 @@ extension OffscreenUI {
             }
         }
 
-        // ADR 0011 D387
-        @Test func askCard() {
-            let asks = [
-                (
-                    "parley",
-                    AskCard.Ask(
-                        bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley"),
-                    false
-                ),
-                (
-                    "meet",
-                    AskCard.Ask(
-                        bundleID: "com.example.ember", call: "Google Meet call",
-                        ruleName: "Google Meet"),
-                    false
-                ),
-                (
-                    "huddle",
-                    AskCard.Ask(
-                        bundleID: "com.example.ember", call: "Slack huddle", ruleName: "Slack"),
-                    true
-                ),
-                (
-                    "long",
-                    AskCard.Ask(
-                        bundleID: "com.example.longname",
-                        call: "Riverbend Conference Bridge Enterprise call",
-                        ruleName: "Riverbend Conference Bridge Enterprise"),
-                    false
-                ),
-            ]
-            for (name, ask, always) in asks {
-                Snapshots.assertScreens(
-                    AskCard(ask: ask, always: always)
-                        .meetingSurface(radius: Brand.Meeting.radius)
-                        .padding(12),
-                    size: .width(Brand.Meeting.askWidth + 24), named: "ask-\(name)")
-            }
-        }
-
         @Test func panelStates() {
             for isPaused in [false, true] {
                 Snapshots.assertScreens(

@@ -6,7 +6,6 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
-- When a call starts, a card drops from the Awaaz item: "Keep this Zoom call as text?", with Keep, Not now and Always for Zoom. Keep records the call as text, Always also records that app's calls (or that service's, for a call in a browser) without asking, and the card goes away as Not now after 15 seconds.
 - Awaaz notices a call starting on its own: the Record menu lists a call as soon as its app takes the microphone, named by its service (Record Slack Huddle, Record Google Meet Call for a Meet tab in a browser). Recorders and note takers are never offered. The card that asks, and the setting to always record an app, come next.
 - A small build of the app (about 30 MB) that downloads the English model once during onboarding, with its progress and a retry in onboarding and Settings, Models; English uses Apple's recognizer until it is ready.
 - Names on screen: as a take starts, Awaaz reads the names and uncommon words in the window you're dictating into and uses them to fix sound-alike words for that take only, such as cloud for Claude while a chat shows Claude, or groc for Grok. Nothing read is kept. Settings, Dictionary has a switch to turn it off.

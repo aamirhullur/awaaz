@@ -40,7 +40,7 @@ final class SavedCards {
     }
 
     // ADR 0011 D251
-    static func post(_ text: String) {
+    private static func post(_ text: String) {
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
             userInfo: [

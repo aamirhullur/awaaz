@@ -406,13 +406,6 @@ final class AppState {
         if access != calendarAccess { calendarAccess = access }
     }
 
-    // ADR 0017 D40
-    func answer(_ call: CallWatch.Call, _ answer: AskCards.Answer) {
-        guard case .keep(let always) = answer else { return callWatcher.answered(call) }
-        if always { settings.callRules[call.ruleKey] = .always }
-        callWatcher.keep(call)
-    }
-
     func record(_ app: CallApp) async {
         await meetings.start(app: app.bundleID, name: app.name)
     }

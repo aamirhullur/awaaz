@@ -77,18 +77,6 @@ extension Brand {
         static let checkSize: CGFloat = 16
         static let cardDetail: SwiftUI.Font = .system(size: 12)
         static let savedHold: Duration = .seconds(8)
-        // ADR 0011 D387
-        static let askWidth: CGFloat = 392
-        static let askIconSize: CGFloat = 32
-        static let askRowGap: CGFloat = 10
-        static let askHold: Duration = .seconds(15)
-        static let askIconRadius: CGFloat = 8
-        static let askFallbackGlyph: SwiftUI.Font = .system(size: 15, weight: .medium)
-        static let askCheckSize: CGFloat = 14
-        static let askCheckRadius: CGFloat = 4
-        static let askCheckGap: CGFloat = 6
-        static let askCheckEdge: CGFloat = 1.5
-        static let askCheckMark: SwiftUI.Font = .system(size: 9, weight: .bold)
 
         static let hangGap: CGFloat = 6
         static let screenMargin: CGFloat = 8

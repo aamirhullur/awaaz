@@ -52,11 +52,9 @@ final class DropCard {
     var place: (NSSize) -> Place? = { _ in nil }
     var highlight: (Bool) -> Void = { _ in }
     var up: (Bool) -> Void = { _ in }
-    var freed: () -> Void = {}
     private var window: (any CardWindow)?
     private var leaving: (any CardWindow)?
     private var highlighted = false
-    private var gone: () -> Void = {}
     private var display: CGDirectDisplayID?
     private let hold: CardHold
     private let make: @MainActor (AnyView) -> any CardWindow
@@ -72,9 +70,7 @@ final class DropCard {
 
     var isShown: Bool { window != nil }
 
-    // ADR 0011 D387
-    func show(_ content: some View, for duration: Duration, gone: @escaping () -> Void = {}) {
-        goes()
+    func show(_ content: some View, for duration: Duration) {
         leaving?.vanish()
         leaving = nil
         window?.vanish()
@@ -82,10 +78,8 @@ final class DropCard {
         let window = make(AnyView(content.meetingSurface(radius: Brand.Meeting.radius)))
         guard let place = place(window.size) else {
             lit(false)
-            up(false)
-            return gone()
+            return up(false)
         }
-        self.gone = gone
         window.pointer = { [hold] in hold.isPointerOn = $0 }
         self.window = window
         display = place.display
@@ -106,20 +100,17 @@ final class DropCard {
 
     func dismiss() {
         guard let window else { return }
-        goes()
         hold.cancel()
         self.window = nil
         leaving = window
         lit(false)
         up(false)
-        freed()
         window.lift { [weak self, weak window] in
             if let self, leaving === window { leaving = nil }
         }
     }
 
     func vanish() {
-        goes()
         hold.cancel()
         leaving?.vanish()
         leaving = nil
@@ -127,13 +118,6 @@ final class DropCard {
         window = nil
         lit(false)
         up(false)
-        freed()
-    }
-
-    private func goes() {
-        let gone = gone
-        self.gone = {}
-        gone()
     }
 
     private func lit(_ on: Bool) {

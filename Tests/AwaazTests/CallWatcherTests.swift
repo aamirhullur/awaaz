@@ -301,16 +301,6 @@ import Testing
         #expect(await eventually { rig.watcher.asking == Self.zoom }, "a relaunch is a new call")
     }
 
-    @Test func anAppRelaunchedWhileTheMicrophoneLagsIsAskedAboutAgain() async {
-        let rig = Rig()
-        rig.microphone.post(["us.zoom.xos"])
-        #expect(await eventually { rig.watcher.asking == Self.zoom })
-        rig.watcher.quit("us.zoom.xos")
-        #expect(rig.watcher.asking == nil)
-        rig.watcher.launched("us.zoom.xos")
-        #expect(await eventually { rig.watcher.asking == Self.zoom })
-    }
-
     @Test func droppingTheWatcherRemovesItsMicrophoneListener() async {
         let microphone = FakeInputUse()
         var parts = CallWatcher.Parts.quiet
@@ -344,20 +334,13 @@ import Testing
         let track = FakeTrack()
         private let opened = Mutex<CheckedContinuation<Void, Never>?>(nil)
         private let waiting = Mutex(false)
-        private let isOpen: Bool
-
-        init(isOpen: Bool = false) {
-            self.isOpen = isOpen
-        }
 
         var isWaiting: Bool { waiting.withLock { $0 } }
 
         func start() async throws -> AsyncStream<CapturedBuffer> {
-            if !isOpen {
-                await withCheckedContinuation { continuation in
-                    opened.withLock { $0 = continuation }
-                    waiting.withLock { $0 = true }
-                }
+            await withCheckedContinuation { continuation in
+                opened.withLock { $0 = continuation }
+                waiting.withLock { $0 = true }
             }
             return try await track.start()
         }
@@ -372,13 +355,11 @@ import Testing
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
         let suite = NSTemporaryDirectory() + "awaaz-call-watcher-\(UUID().uuidString)"
-        let call: Gate
-        let defaults: UserDefaults
+        let call = Gate()
         let store: TakeStore
         let state: AppState
 
-        init(callStarts: Bool = false) throws {
-            call = Gate(isOpen: callStarts)
+        init() throws {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
@@ -400,9 +381,8 @@ import Testing
             meetingParts.inputUse = FakeInputUse()
             meetingParts.route = { .headphones }
             meetingParts.process = { _ in nil }
-            defaults = UserDefaults(suiteName: suite)!
             state = AppState(
-                offscreen: store, defaults: defaults,
+                offscreen: store, defaults: UserDefaults(suiteName: suite)!,
                 storeDirectory: folder.appending(path: "store"), meetingParts: meetingParts,
                 callParts: callParts)
         }

@@ -24,23 +24,6 @@ public enum CallApps {
             }
         }
 
-        /// The service's own name, as in Always for Google Meet.
-        public var title: String {
-            switch self {
-            case .meet: "Google Meet"
-            case .slackHuddle: "Slack"
-            case .teams: "Teams"
-            case .zoom: "Zoom"
-            case .facetime: "FaceTime"
-            case .webex: "Webex"
-            }
-        }
-
-        /// A call of this service in a sentence, as in Keep this Slack huddle as text.
-        public var inSentence: String {
-            self == .slackHuddle ? "Slack huddle" : "\(title) call"
-        }
-
         var hosts: [String] {
             switch self {
             case .meet: ["meet.google.com"]
