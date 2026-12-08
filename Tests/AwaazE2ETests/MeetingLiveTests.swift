@@ -255,6 +255,63 @@ extension E2E {
             }
         }
 
+        static func withAsk(
+            _ name: String = #function, _ body: (AppSession, AXElement) async throws -> Void
+        ) async throws {
+            try await withApp(
+                name,
+                arguments: { _ in
+                    [MeetingFixture.flag, MeetingFixture.askFlag, E2EMode.heardFlag, heard]
+                }
+            ) { app in
+                let card = try await Wait.value("the ask card", timeout: .seconds(20)) {
+                    Self.window(app, holding: "meeting.ask")
+                }
+                try await body(app, card)
+            }
+        }
+
+        // ADR 0011 D387
+        @Test func theAskCardKeepsTheCallAndNeverTakesTheKeys() async throws {
+            try await Self.withAsk { app, card in
+                let front = SystemFocus.frontPID
+                let title = try await app.text(.id("meeting.ask.title"), in: card)
+                #expect(title == "Keep this Google Meet call as text?")
+                #expect(card.first(.containing("Always for Google Meet")) != nil)
+                #expect(app.app.focusedWindow?.first(.id("meeting.ask")) == nil)
+                #expect(SystemFocus.frontPID == front, "the app in front keeps the focus")
+                app.expectInBackground("while the ask card shows")
+                try await app.screenshot("meeting-ask", window: card, comparesWithReference: false)
+                try await app.press(.button("Keep"), in: card)
+                try await Wait.until("the recording item") {
+                    Self.item(app).contains("recording a call, 0 minutes")
+                }
+                #expect(Self.window(app, holding: "meeting.ask") == nil)
+            }
+        }
+
+        // ADR 0011 D387
+        @Test func notNowLiftsTheAskAndRecordsNothing() async throws {
+            try await Self.withAsk { app, card in
+                try await app.press(.button("Not now"), in: card)
+                try await Wait.until("the ask card to lift") {
+                    Self.window(app, holding: "meeting.ask") == nil
+                }
+                try await Task.sleep(for: .seconds(1))
+                #expect(!Self.item(app).contains("call"), "nothing records")
+            }
+        }
+
+        // ADR 0011 D387
+        @Test func theAskGoesAwayAfterFifteenSeconds() async throws {
+            try await Self.withAsk { app, _ in
+                try await Wait.until("the ask card to go", timeout: .seconds(20)) {
+                    Self.window(app, holding: "meeting.ask") == nil
+                }
+                #expect(!Self.item(app).contains("call"), "nothing records")
+            }
+        }
+
         // ADR 0011 D386
         @Test func theSavedCardOpensTheMeetingAndNeverTakesTheKeys() async throws {
             try await Self.withCall { app in

@@ -1,0 +1,171 @@
+import AppKit
+import AwaazCore
+import AwaazMeetings
+import AwaazTestSupport
+import Testing
+
+@testable import Awaaz
+
+// ADR 0011 D387
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct AskCardTests {
+    typealias Rig = CallWatcherTests.Rig
+    static let zoom = CallWatcherTests.zoom
+
+    final class Asked {
+        let cards: AskCards
+        var answers: [AskCards.Answer] = []
+        var announced: [String] = []
+        var settled = 0
+
+        init(_ watcher: CallWatcher, card: DropCard) {
+            cards = AskCards(watcher: watcher, card: card)
+            cards.icon = { _ in nil }
+            cards.answers = { [unowned self] call, answer in
+                #expect(call == AskCardTests.zoom)
+                answers.append(answer)
+            }
+            cards.announce = { [unowned self] in announced.append($0) }
+            cards.settleItem = { [unowned self] in settled += 1 }
+        }
+    }
+
+    @Test func anAskSettlesTheItemThenHangsTheCardAndAnnouncesIt() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { card.card.isShown })
+        #expect(asked.settled == 1 && card.windows.count == 1 && card.highlights == [true])
+        #expect(asked.announced == ["Keep this Zoom call as text? Awaaz asks from the menu bar."])
+        #expect(asked.answers.isEmpty)
+    }
+
+    @Test func theAskGoesAsNotNowAfterFifteenSeconds() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { card.card.isShown && card.clock.sleeping == 1 })
+        await card.clock.advance(by: Brand.Meeting.askHold - .seconds(1))
+        #expect(card.card.isShown && asked.answers.isEmpty)
+        await card.clock.advance(by: .seconds(1))
+        #expect(await eventually { !card.card.isShown })
+        #expect(asked.answers == [.notNow])
+        #expect(card.windows.first?.lifts == 1)
+    }
+
+    @Test(arguments: [AskCards.Answer.keep(always: false), .keep(always: true), .notNow])
+    func eachAnswerIsGivenOnceAndLiftsTheCard(_ answer: AskCards.Answer) async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { card.card.isShown })
+        asked.cards.answered(Self.zoom, answer)
+        asked.cards.answered(Self.zoom, .notNow)
+        #expect(asked.answers == [answer])
+        #expect(!card.card.isShown && card.windows.first?.lifts == 1)
+        await card.clock.advance(by: Brand.Meeting.askHold)
+        #expect(asked.answers == [answer], "the hold never answers again")
+    }
+
+    @Test func anAskTakenBackLiftsTheCardAndAnswersNothing() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { card.card.isShown })
+        rig.watcher.meeting(isRunning: true)
+        #expect(await eventually { !card.card.isShown })
+        #expect(asked.answers.isEmpty)
+    }
+
+    @Test func openingTheMenuLiftsTheAskAsNotNow() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { card.card.isShown })
+        asked.cards.menuOpens()
+        #expect(!card.card.isShown)
+        #expect(asked.answers == [.notNow])
+    }
+
+    @Test func anAskWithNowhereToHangIsNotNow() async {
+        let rig = Rig()
+        let card = CardRig()
+        card.placed = false
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { asked.answers == [.notNow] })
+        #expect(asked.announced.isEmpty)
+    }
+
+    @Test func aSavedCardInTheWayGivesTheAskNotNow() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { card.card.isShown })
+        card.show()
+        #expect(asked.answers == [.notNow])
+        #expect(card.card.isShown, "the new card stays")
+    }
+
+    @Test func theAskNamesTheServiceAndItsRule() {
+        let meet = CallWatch.Call(bundleID: "com.example.ember", appName: "Ember", service: .meet)
+        let huddle = CallWatch.Call(
+            bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", service: .slackHuddle)
+        #expect(AskCards.ask(for: Self.zoom).call == "Zoom call")
+        #expect(AskCards.ask(for: meet).call == "Google Meet call")
+        #expect(AskCards.ask(for: meet).ruleName == "Google Meet")
+        #expect(AskCards.ask(for: huddle).call == "Slack huddle")
+        #expect(AskCards.ask(for: huddle).ruleName == "Slack")
+    }
+
+    // ADR 0017 D37
+    @Test func keepStartsTheMeetingAndWritesNoRule() async throws {
+        let app = try CallWatcherTests.App(callStarts: true)
+        await app.state.meetings.open(app.store)
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        await app.state.answer(Self.zoom, .keep(always: false))
+        #expect(app.state.meetings.recording?.appBundleID == "us.zoom.xos")
+        #expect(app.state.settings.callRules.isEmpty)
+        #expect(app.state.callWatcher.asking == nil)
+        await app.state.stopRecording()
+    }
+
+    // ADR 0017 D37
+    @Test func alwaysWritesTheRuleForTheAppAndStarts() async throws {
+        let app = try CallWatcherTests.App(callStarts: true)
+        await app.state.meetings.open(app.store)
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        await app.state.answer(Self.zoom, .keep(always: true))
+        #expect(app.state.meetings.recording?.appBundleID == "us.zoom.xos")
+        #expect(app.state.settings.callRules == ["us.zoom.xos": .always])
+        #expect(Settings.load(from: app.defaults).callRules == ["us.zoom.xos": .always])
+        await app.state.stopRecording()
+    }
+
+    // ADR 0017 D37
+    @Test func notNowWritesNothingAndStartsNothing() async throws {
+        let app = try CallWatcherTests.App(callStarts: true)
+        await app.state.meetings.open(app.store)
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        await app.state.answer(Self.zoom, .notNow)
+        #expect(app.state.meetings.recording == nil)
+        #expect(app.state.settings.callRules.isEmpty)
+        #expect(app.state.callWatcher.asking == nil)
+    }
+}

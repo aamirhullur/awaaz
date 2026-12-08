@@ -334,13 +334,20 @@ import Testing
         let track = FakeTrack()
         private let opened = Mutex<CheckedContinuation<Void, Never>?>(nil)
         private let waiting = Mutex(false)
+        private let isOpen: Bool
+
+        init(isOpen: Bool = false) {
+            self.isOpen = isOpen
+        }
 
         var isWaiting: Bool { waiting.withLock { $0 } }
 
         func start() async throws -> AsyncStream<CapturedBuffer> {
-            await withCheckedContinuation { continuation in
-                opened.withLock { $0 = continuation }
-                waiting.withLock { $0 = true }
+            if !isOpen {
+                await withCheckedContinuation { continuation in
+                    opened.withLock { $0 = continuation }
+                    waiting.withLock { $0 = true }
+                }
             }
             return try await track.start()
         }
@@ -355,11 +362,13 @@ import Testing
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
         let suite = "awaaz-call-watcher-\(UUID().uuidString)"
-        let call = Gate()
+        let call: Gate
+        let defaults: UserDefaults
         let store: TakeStore
         let state: AppState
 
-        init() throws {
+        init(callStarts: Bool = false) throws {
+            call = Gate(isOpen: callStarts)
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
@@ -381,8 +390,9 @@ import Testing
             meetingParts.inputUse = FakeInputUse()
             meetingParts.route = { .headphones }
             meetingParts.process = { _ in nil }
+            defaults = UserDefaults(suiteName: suite)!
             state = AppState(
-                offscreen: store, defaults: UserDefaults(suiteName: suite)!,
+                offscreen: store, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"), meetingParts: meetingParts,
                 callParts: callParts)
         }

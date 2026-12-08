@@ -34,10 +34,15 @@ nonisolated enum MeetingFixture {
         parts.inputUse = Input()
         parts.open = { [CallApp.OpenApp(pid: 0, bundleID: bundleID, policy: .regular)] }
         parts.name = { _ in appName }
-        parts.isBrowser = { _, _ in false }
-        parts.site = { _ in nil }
+        // ADR 0013 D353
+        let asks = CommandLine.arguments.contains(askFlag)
+        parts.isBrowser = { _, _ in asks }
+        parts.site = { _ in asks ? askHost : nil }
         return parts
     }
+
+    static let askFlag = "--e2e-ask-call"
+    static let askHost = "meet.google.com"
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)
