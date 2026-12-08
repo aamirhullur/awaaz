@@ -600,8 +600,8 @@ import Testing
             #expect(model.conversation?.turns.map(\.text) == call.lines.map(\.text))
             #expect(model.rows.first?.preview == call.lines.last?.text)
             await call.meetings.stop()
-            #expect(await eventually { model.rows.first?.isRecording == false })
-            #expect(model.canDeleteOpen)
+            #expect(
+                await eventually { model.rows.first?.isRecording == false && model.canDeleteOpen })
         }
     }
 }
