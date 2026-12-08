@@ -53,20 +53,26 @@ nonisolated struct LinesFollow: Equatable {
 
     private(set) var isFollowing = true
     private var asked = Scroll.stay
-    private var jumpedFrom: CGFloat = 0
+    private var from: CGFloat?
 
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
+        if mover == .nobody, let from, new.offset == from, old.offset != from {
+            return .stay
+        }
         if new.rose(from: old), !new.isAtBottom {
             isFollowing = false
             asked = .stay
+            from = nil
             return .stay
         }
         switch mover {
         case .person:
             asked = .stay
+            from = nil
             isFollowing = new.isAtBottom || isFollowing && new.offset >= old.offset
             return .stay
         case .list:
+            from = nil
             return .stay
         case .nobody:
             if asked == .end {
@@ -74,7 +80,7 @@ nonisolated struct LinesFollow: Equatable {
                     asked = .stay
                     return .stay
                 }
-                let stopped = new.offset == old.offset && new.offset != jumpedFrom
+                let stopped = new.offset == old.offset && new.offset != from
                 return new.grew(from: old) && stopped ? .end : .stay
             }
             if new.grew(from: old), old.isAtBottom || asked == .bottom {
@@ -95,13 +101,14 @@ nonisolated struct LinesFollow: Equatable {
 
     mutating func settled(at place: Place) -> Scroll {
         asked = .stay
+        from = nil
         if place.isAtBottom { isFollowing = true }
         return catchUp(at: place)
     }
 
     mutating func jump(at place: Place) -> Scroll {
         isFollowing = true
-        jumpedFrom = place.offset
+        from = place.offset
         asked = place.isFlush ? .stay : .end
         return asked
     }
@@ -109,6 +116,7 @@ nonisolated struct LinesFollow: Equatable {
     private mutating func catchUp(at place: Place) -> Scroll {
         guard isFollowing, !place.isFlush else { return .stay }
         asked = .bottom
+        from = place.offset
         return .bottom
     }
 }
