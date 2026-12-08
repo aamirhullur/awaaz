@@ -398,6 +398,8 @@ import Testing
             from: Self.tall(1396, content: 1552), to: Self.tall(1396, content: 1583), by: .nobody)
         #expect(grew == .bottom)
         _ = follow.moved(
+            from: Self.tall(1396, content: 1583), to: Self.tall(1396, content: 1585), by: .nobody)
+        _ = follow.moved(
             from: Self.tall(1396, content: 1585), to: Self.tall(1419, content: 1585), by: .nobody)
         _ = follow.moved(
             from: Self.tall(1419, content: 1585), to: Self.tall(1419, content: 1552), by: .nobody)
@@ -408,13 +410,50 @@ import Testing
             "33 pt from the bottom before the rows were measured, 25 pt after: no further")
     }
 
-    @Test func aRiseAfterRowsAboveAreMeasuredStillStopsFollowing() {
+    @Test func aRiseJustPastWhatTheRowsShrankStopsFollowing() {
         var follow = Self.catchUpAfterANudge()
         _ = follow.moved(
             from: Self.tall(1419, content: 1575), to: Self.tall(1419, content: 1552), by: .nobody)
         let up = follow.moved(
-            from: Self.tall(1419, content: 1552), to: Self.tall(1300, content: 1552), by: .nobody)
+            from: Self.tall(1419, content: 1552), to: Self.tall(1394, content: 1552), by: .nobody)
         #expect(
-            up == .stay && !follow.isFollowing, "a move further from the bottom is the reader's")
+            up == .stay && !follow.isFollowing,
+            "the rows shrank 23 pt and the list rose 25: further from the bottom than before")
+    }
+
+    @Test func rowsMeasuredAgainTwiceBeforeTheOffsetMovesKeepItFollowing() {
+        var follow = Self.catchUpAfterANudge()
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1575), to: Self.tall(1419, content: 1565), by: .nobody)
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1565), to: Self.tall(1419, content: 1552), by: .nobody)
+        let shifted = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1396, content: 1552), by: .nobody)
+        #expect(
+            follow.isFollowing && shifted == .bottom, "two shrinks of 10 and 13, one shift of 23")
+    }
+
+    @Test func anOffsetThatFollowsTheRowsInTwoStepsKeepsItFollowing() {
+        var follow = Self.catchUpAfterANudge()
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1575), to: Self.tall(1419, content: 1552), by: .nobody)
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1409, content: 1552), by: .nobody)
+        let rest = follow.moved(
+            from: Self.tall(1409, content: 1552), to: Self.tall(1396, content: 1552), by: .nobody)
+        #expect(follow.isFollowing && rest == .bottom, "a shrink of 23, shifts of 10 and 13")
+    }
+
+    @Test func aScrollerMoveAtRestRightAfterRowsShrinkIsTheReaders() {
+        var follow = LinesFollow()
+        _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
+        _ = follow.settled(at: Self.place(600))
+        _ = follow.moved(
+            from: Self.place(600), to: Self.place(600, content: 977), by: .nobody)
+        let up = follow.moved(
+            from: Self.place(600, content: 977), to: Self.place(590, content: 977), by: .nobody)
+        #expect(
+            up == .hold && !follow.isFollowing,
+            "with no scroll of the list's own under way, only the reader moves the list")
     }
 }
