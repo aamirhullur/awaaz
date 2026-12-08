@@ -57,7 +57,7 @@ struct NeverMuteList: View {
                 Divider()
             }
             Button("Choose Other App...") {
-                if let picked = AppPicker.pick() { add(picked.bundleID, name: picked.name) }
+                AppPicker.pick { add($0, name: $1) }
             }
         }
         .fixedSize()

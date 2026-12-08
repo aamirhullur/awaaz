@@ -1,5 +1,6 @@
 import Foundation
 import MachO
+import Synchronization
 
 // ADR 0013 D397
 public enum TestingHelper {
@@ -14,14 +15,37 @@ public enum TestingHelper {
         public let exited: Bool
         public let status: Int32
         public let errors: String
+        public let timedOut: Bool
 
-        public var succeeded: Bool { exited && status == 0 }
+        // ADR 0014 D95
+        public var ranATest: Bool {
+            errors.matches(of: #/Test run with (\d+) tests? /#).contains { Int($0.1) ?? 0 > 0 }
+        }
+        public var succeeded: Bool { exited && status == 0 && !timedOut && ranATest }
         public var report: String {
-            "the child \(exited ? "exited" : "died on signal") \(status): \(errors)"
+            let end =
+                timedOut ? "was stopped past its deadline" : exited ? "exited" : "died on signal"
+            return "the child \(end) \(status)\(ranATest ? "" : ", having run no test"): \(errors)"
         }
     }
 
-    public static func run(filter: String, adding added: [String: String]) throws -> Outcome {
+    private final class Child: @unchecked Sendable {
+        let process: Process
+        let stopped = Atomic<Bool>(false)
+
+        init(_ process: Process) { self.process = process }
+
+        func stop() {
+            guard process.isRunning else { return }
+            stopped.store(true, ordering: .releasing)
+            process.terminate()
+        }
+    }
+
+    // ADR 0012 D70
+    @concurrent public static func run(
+        filter: String, adding added: [String: String], within limit: Duration = .seconds(90)
+    ) async throws -> Outcome {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--test-bundle-path"),
             index + 1 < arguments.count
@@ -38,11 +62,20 @@ public enum TestingHelper {
         child.environment = environment(adding: added)
         child.standardOutput = FileHandle.nullDevice
         child.standardError = try FileHandle(forWritingTo: URL(filePath: errors))
+        let (ended, sink) = AsyncStream.makeStream(of: Void.self)
+        child.terminationHandler = { _ in sink.finish() }
         try child.run()
-        child.waitUntilExit()
+        let held = Child(child)
+        let deadline = Task {
+            try await Task.sleep(for: limit)
+            held.stop()
+        }
+        for await _ in ended {}
+        deadline.cancel()
         return Outcome(
             exited: child.terminationReason == .exit, status: child.terminationStatus,
-            errors: (try? String(contentsOfFile: errors, encoding: .utf8)) ?? "")
+            errors: (try? String(contentsOfFile: errors, encoding: .utf8)) ?? "",
+            timedOut: held.stopped.load(ordering: .acquiring))
     }
 
     static func environment(adding added: [String: String]) -> [String: String] {
