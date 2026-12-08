@@ -19,6 +19,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import verify  # noqa: E402
+
 SUITE = re.compile(r"\b(?:struct|class|enum|actor|extension)\s+(\w+Tests)\b")
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
 LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
@@ -59,9 +62,13 @@ def loaded():
             for _ in range(HOGS_PER_CORE * (os.cpu_count() or 1))]
 
 
+def build():
+    subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
+
+
 def rounds(count, arguments, what):
     started = time.monotonic()
-    subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
+    build()
     built = time.monotonic()
     hogs = loaded()
     failed = []
@@ -104,8 +111,21 @@ def main():
         return 0
     skips = [flag for target in test_targets() if target not in targets
              for flag in ("--skip", target)]
-    pattern = r"\b(" + "|".join(suites) + r")\b"
+    pattern = suite_filter(suites)
+    build()
+    listed = [test for target in targets for test in verify.Bundles(SCRATCH, []).tests(target)]
+    unmatched = [suite for suite in suites
+                 if not any(re.search(suite_filter([suite]), test) for test in listed)]
+    if unmatched:
+        print(f"flake gate: the filter matches no test of {', '.join(unmatched)}; a suite the "
+              "gate cannot run would pass without running")
+        return 1
     return rounds(args.rounds, ["--filter", pattern, *skips], "suite")
+
+
+# ADR 0013 D393
+def suite_filter(suites):
+    return r"(^|[./])(" + "|".join(suites) + r")(/|$)"
 
 
 if __name__ == "__main__":
