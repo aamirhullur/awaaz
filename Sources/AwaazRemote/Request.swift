@@ -1,4 +1,4 @@
-/// A request a client sends, one JSON line each; read each reply before sending the next request, since replies carry no request id and can come in either order.
+/// A request a client sends, one JSON line each; replies carry no request id and can come in either order, so read a request's last event before sending another that is answered (a cancel may go while a request runs, and a Meet signal is answered only when refused).
 public enum Request: Sendable, Equatable {
     case status
     case transcribe(TranscribeRequest)
