@@ -445,15 +445,14 @@ final class TakeCoordinator {
         remote = request
         // ADR 0001 D77
         let deadline = Task { [clock, releaseDeadline, logger] in
-            for await audio in lengths {
-                try? await clock.sleep(for: audio + releaseDeadline)
-                guard !Task.isCancelled, remote?.id == request.id else { return }
-                logger.error(
-                    "remote request \(request.id, privacy: .public) did not end \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s past its audio, cancelling it"
-                )
-                handOverRemote(answering: .stuck)
-                return
-            }
+            var opened = lengths.makeAsyncIterator()
+            guard let audio = await opened.next() else { return }
+            try? await clock.sleep(for: audio + releaseDeadline)
+            guard !Task.isCancelled, remote?.id == request.id else { return }
+            logger.error(
+                "remote request \(request.id, privacy: .public) did not end \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s past its audio, cancelling it"
+            )
+            handOverRemote(answering: .stuck)
         }
         var answered: Result<FileFeed.Heard, TranscribeFailure>?
         for await first in answers {
