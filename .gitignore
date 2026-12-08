@@ -13,3 +13,4 @@ __pycache__/
 .worktree/
 .claude/worktrees/
 internal/
+node_modules/
