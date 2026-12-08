@@ -250,7 +250,7 @@ class Bundles:
         return status, time.monotonic() - started
 
 
-# ADR 0013 D398
+# ADR 0013 D399
 def warm_text_reader(bundles, logs, limit):
     """Reads text once in a process of its own before the UI shards start, so the shards find the
     text reader's model compiled. Its first compile on a Mac can fail in Core ML (e5rtError 13);

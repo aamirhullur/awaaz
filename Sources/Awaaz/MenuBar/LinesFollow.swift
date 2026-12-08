@@ -56,15 +56,17 @@ nonisolated struct LinesFollow: Equatable {
     private var asked = Scroll.stay
     private var from: CGFloat?
     private var scrolling = false
+    private var shrunk: CGFloat = 0
 
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
+        let shifted = measured(from: old, to: new, by: mover)
         if mover == .nobody, let from, new.offset == from, old.offset != from {
             return .stay
         }
         let held =
             mover == .nobody && !scrolling && new.offset != old.offset && !new.isAtBottom
             && !new.grew(from: old)
-        if new.rose(from: old), !new.isAtBottom {
+        if !shifted, new.rose(from: old), !new.isAtBottom {
             isFollowing = false
             asked = .stay
             from = nil
@@ -84,6 +86,7 @@ nonisolated struct LinesFollow: Equatable {
             if asked == .end {
                 if new.isAtBottom {
                     asked = .stay
+                    shrunk = 0
                     return .stay
                 }
                 let stopped = new.offset == old.offset && new.offset != from
@@ -97,6 +100,7 @@ nonisolated struct LinesFollow: Equatable {
             }
             if new.isAtBottom {
                 asked = .stay
+                shrunk = 0
                 isFollowing = true
             } else if asked == .stay {
                 isFollowing = false
@@ -105,7 +109,25 @@ nonisolated struct LinesFollow: Equatable {
         }
     }
 
+    private mutating func measured(from old: Place, to new: Place, by mover: Mover) -> Bool {
+        guard mover != .person, scrolling else {
+            shrunk = 0
+            return false
+        }
+        let drop = old.offset - new.offset
+        if drop < 0 || drop == 0 && new.content > old.content { shrunk = 0 }
+        shrunk += max(0, old.content - new.content)
+        guard drop > 0 else { return false }
+        guard drop < shrunk + LinesFollow.least else {
+            shrunk = 0
+            return false
+        }
+        shrunk = max(0, shrunk - drop)
+        return true
+    }
+
     mutating func settled(at place: Place) -> Scroll {
+        shrunk = 0
         asked = .stay
         from = nil
         scrolling = false
@@ -114,6 +136,7 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     mutating func jump(at place: Place) -> Scroll {
+        shrunk = 0
         isFollowing = true
         from = place.offset
         asked = place.isFlush ? .stay : .end

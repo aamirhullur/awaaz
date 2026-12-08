@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Testing
 
-// ADR 0013 D398
+// ADR 0013 D399
 @Suite struct TextCheckWarmUp {
     static let key = "AWAAZ_WARM_TEXT_READER"
 
