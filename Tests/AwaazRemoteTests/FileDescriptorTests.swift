@@ -81,7 +81,8 @@ extension SocketTests {
         }
 
         @Test func aFileSentWithAnythingButATranscribeIsClosed() async throws {
-            let rig = try Rig()
+            let answers = FakeHearing.Gate()
+            let rig = try Rig(hearing: FakeHearing(statusGate: answers))
             let connection = try rig.connect()
             for line in [Wire.line(.status), Array("not json\n".utf8), Wire.line(.cancel)] {
                 let ends = try pipe()
@@ -89,6 +90,7 @@ extension SocketTests {
                 close(ends.write)
                 #expect(await closedEverywhere(ends.read))
             }
+            answers.open()
             #expect(try await connection.next() == .status(rig.hearing.report))
             #expect(try await connection.next() == .rejected(.unreadableLine))
         }

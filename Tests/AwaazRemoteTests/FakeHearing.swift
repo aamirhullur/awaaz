@@ -59,6 +59,7 @@ final class FakeHearing: RemoteHearing {
     private let signalSink: AsyncStream<Signal>.Continuation
     let gate: Gate?
     let askGate: Gate?
+    let statusGate: Gate?
     let askings: AsyncStream<Ask>
     private let askingSink: AsyncStream<Ask>.Continuation
     private let sink: AsyncStream<Call>.Continuation
@@ -72,6 +73,7 @@ final class FakeHearing: RemoteHearing {
     init(
         report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false),
         allowed: Set<Access> = Set(Access.allCases), gate: Gate? = nil, askGate: Gate? = nil,
+        statusGate: Gate? = nil,
         answer: @escaping @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply = { _ in
             Reply()
         }
@@ -82,6 +84,7 @@ final class FakeHearing: RemoteHearing {
         switches = Mutex(allowed)
         self.gate = gate
         self.askGate = askGate
+        self.statusGate = statusGate
         (askings, askingSink) = AsyncStream.makeStream(of: Ask.self)
         (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
         self.answer = answer
@@ -89,6 +92,7 @@ final class FakeHearing: RemoteHearing {
 
     func status() async -> RemoteStatus {
         statusSink.yield()
+        await statusGate?.wait()
         return report
     }
 
