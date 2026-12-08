@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# ADR 0014 D121
+concurrency:
+  group: sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ADR 0014 D6
   gate:
@@ -53,8 +58,9 @@ jobs:
         run: script/restore-mtimes.py .build-tsan/file-times.json
       - name: Thread Sanitizer
         run: script/verify.py thread
+      # ADR 0014 D4
       - name: Save build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -92,8 +98,9 @@ jobs:
         run: script/restore-mtimes.py .build-asan/file-times.json
       - name: Address Sanitizer
         run: script/verify.py address
+      # ADR 0014 D4
       - name: Save build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |

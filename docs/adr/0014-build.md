@@ -26,9 +26,9 @@ The last build of main, and verify.py's record of which test targets passed on w
 
 ### D4. Only main and manual runs save cache
 
-Where: `.github/workflows/ci.yml` (ci.yml Save build step)
+Where: `.github/workflows/ci.yml` (ci.yml Save build step), `.github/workflows/sanitizers.yml` (sanitizers.yml Save build steps)
 
-Only main and runs started by hand save, so PR builds never crowd main's out of the repo's 10 GB cache.
+Only main and runs started by hand save, so PR builds never crowd main's out of the repo's 10 GB cache. The sanitizer jobs save only on main: every run there is nightly or by hand, each save is about 745 MB keyed by commit, and a branch run by hand restores main's build anyway (2026-12-08: the repo's caches stood at 11.4 GB, over the 10 GB limit).
 
 ### D5. Sanitizers nightly, not per PR
 
@@ -726,8 +726,8 @@ Where: `script/person-only.sh` (person_only), `script/release.sh` (confirm step)
 
 `script/release.sh` quits Awaaz and replaces /Applications/Awaaz.app. `script/run.sh` quits Awaaz Dev and opens the new build. `script/dev-sync.sh` copies the dictionary into Awaaz Dev and restarts it. Each checks first, before any action, that stdin is a terminal, and otherwise stops with a line naming what it would have done and that it is for a person at a terminal. An agent, Claude or Codex, has no terminal, so it is stopped with nothing done: an agent running dev-sync copies nothing. The person runs run.sh and dev-sync.sh as before. Release also asks the person to type yes, because replacing the installed app is rare and hard to undo. `script/agent-guard.py --self-test` runs copies of the three with every command they call faked and their paths in a temp folder. Without a terminal each must refuse with nothing run. With one (through `script`), run.sh and dev-sync.sh must run every step.
 
-### D121. Address Sanitizer runs in CI too, and both run on main before a release
+### D121. Address Sanitizer runs in CI too, and a release shows its run
 
-Where: `.github/workflows/sanitizers.yml` (sanitizers.yml address job)
+Where: `.github/workflows/sanitizers.yml` (sanitizers.yml address job, sanitizers.yml concurrency), `script/address-run.py`, `script/release.sh` (address run step)
 
-The nightly workflow ran Thread Sanitizer only, so Address Sanitizer first saw main in script/release.sh on the owner's Mac. On 2026-12-08 that local run was the first to fail on a test merged that morning (ADR 0013 D397), stopping a release mid-way. The address job is the thread job with its own build folder, cache key and logs. Both run on GitHub-hosted `xcode-27` runners (runner group "GitHub Actions"), which cost nothing while the repo is public. Before a release, the workflow is started by hand on main (`gh workflow run sanitizers.yml --ref main`), so the release's own sanitized passes are a formality rather than the first look. A dispatch names a branch, not a commit, so the run is pinned to what ships by its head: the run's `headSha` must equal `git rev-parse origin/main` at release time, and both the thread and address jobs must be green. A green nightly whose `headSha` matches counts the same. If anything merges to main after the dispatch, dispatch again.
+The nightly workflow ran Thread Sanitizer only, so Address Sanitizer first saw main in script/release.sh on the owner's Mac. On 2026-12-08 that local run was the first to fail on a test merged that morning (ADR 0013 D397), stopping a release mid-way. The address job is the thread job with its own build folder, cache key and logs, on GitHub-hosted `xcode-27` runners (runner group "GitHub Actions"), which cost nothing while the repo is public. It runs each night and by hand (`gh workflow run sanitizers.yml --ref main`), not on PRs (D5). One run per branch at a time: a newer run on the same branch cancels the older one, so a hand run before a release never waits behind a nightly. Before a release, script/release.sh prints what the address job found on the commit being released, from `script/address-run.py`: green, red, running, or none, with the run's link. A dispatch names a branch, not a commit, so the run is matched by its `headSha`, and a run on an older commit says none. The line is information only and does not stop the release, which runs its own sanitized checks anyway (D5): until a CI run has been green on main for a while, a red one is as likely the runner as the code. The rule covers address only. The thread job has been red on every hosted run (issue #93); it joins once #93 closes, and only then can both be made a condition of a release.
