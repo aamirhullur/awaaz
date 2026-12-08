@@ -439,8 +439,8 @@ final class TakeCoordinator {
     func hear(piece samples: [Float]) async -> PieceOutcome {
         guard recognizerHolder == .nobody else { return .busy }
         guard let pieces else { return .preparing }
-        guard await takesPutAway() else { return .stuck }
-        guard recognizerHolder == .nobody else { return .busy }
+        if await takesPutAway() == .stuck { return .stuck }
+        guard !Task.isCancelled, recognizerHolder == .nobody else { return .busy }
         do {
             return .heard(try await pieces.hear(piece: samples))
         } catch RecognitionError.alreadyRunning {
@@ -453,14 +453,14 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D74
-    private func takesPutAway() async -> Bool {
+    private func takesPutAway() async -> PutAway? {
         piecesAwaitingPutAway += 1
         defer { piecesAwaitingPutAway -= 1 }
         for await putAways in Observations({ self.putAways }) {
-            if putAways.values.contains(.stuck) { return false }
-            if putAways.isEmpty { return true }
+            if putAways.values.contains(.stuck) { return .stuck }
+            if putAways.isEmpty { return nil }
         }
-        return true
+        return .running
     }
 
     // ADR 0001 D74
