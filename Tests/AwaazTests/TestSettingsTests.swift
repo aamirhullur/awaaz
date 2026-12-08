@@ -66,11 +66,11 @@ import Testing
 
     static let holdKey = "AWAAZ_TEST_DEFAULTS_HOLD"
 
-    @Test func aSuiteHeldUntilExitIsRemovedThen() throws {
+    @Test func aSuiteHeldUntilExitIsRemovedThen() async throws {
         guard ProcessInfo.processInfo.environment[Self.holdKey] == nil else { return }
         let out = NSTemporaryDirectory() + "awaaz-hold-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: out) }
-        let child = try TestingHelper.run(
+        let child = try await TestingHelper.run(
             filter: "holdsASuiteUntilExit", adding: [Self.holdKey: out])
         try #require(child.succeeded, "\(child.report)")
         let file = try String(contentsOfFile: out, encoding: .utf8)
