@@ -115,11 +115,18 @@ Requests:
 {"v":1,"type":"cancel"}
 {"v":1,"type":"meetings.list","limit":20}
 {"v":1,"type":"meetings.show","id":"last","format":"markdown"}
+{"v":1,"type":"meet","signal":"roster","names":["Ada Ode","Rin Kato"],"code":"abc-defg-hij"}
+{"v":1,"type":"meet","signal":"speaking","name":"Ada Ode","start":1796406303411}
+{"v":1,"type":"meet","signal":"stopped","name":"Ada Ode","end":1796406304213}
+{"v":1,"type":"meet","signal":"muted","value":true}
+{"v":1,"type":"meet","signal":"left"}
 ```
 
 A transcribe line carries no path: the audio file goes with it as exactly one open file descriptor in the same `sendmsg` (SCM_RIGHTS), and a line without one is refused as `noFile`. Awaaz reads only through that descriptor and closes it when the request ends. It hears only a regular file: a pipe, socket or other kind of file is answered `unsupportedAudio`. A transcribe line with more than one descriptor is refused as `noFile` and every descriptor it carried is closed; descriptors sent with a status or cancel line are closed unused. `shaped` defaults to true, `live` to false, and `locale` to the app's own. `cancel` stops the request on this connection; closing the connection does too. Either way the hearing stops at the audio in flight, not the end of the file, and the request ends `cancelled`; Awaaz is free again within about a tenth of a second (82 ms at most on a 265 s file, for a cancel and for a killed client alike). A `cancel` with nothing running gets no answer. One connection runs one request at a time.
 
 `meetings.list` asks for the newest `limit` meetings (at least 1). `meetings.show` asks for one meeting by its `id`, or `last`; `format` is `markdown` (the default) for the text Copy as Markdown gives, or `lines` for its fields and lines. A read's answer is one event a line, sent as fast as you read them, and always ends with `done`, so no line grows with the meeting's length: `list` sends a `meeting` event per meeting, `show` with `lines` sends one `meeting` event and then a `line` event per line in time order, and `show` with `markdown` sends `text` events whose `text` you join with nothing between them, each at most 16 KiB. A read that cannot be served ends with `failed` instead and no `done`: `off` when Read takes and meetings is off, `notFound` for a meeting that is not stored. `cancel` stops a read: what was not yet sent is dropped and the read ends `failed` with reason `cancelled`, and replies you asked for before the cancel still come after it. A cancel that arrives once Awaaz has started writing the answer's last line gets no reply, and the read ends with `done`. A connection runs one request at a time: a transcribe or read sent while another runs is answered `busy`, and that answer, like a status asked for meanwhile, comes after the running read's last event (`done`, or `failed cancelled` after a cancel), never inside it. A read sent right after a cancel can still be answered `busy` while the cancelled answer leaves the queue, so wait for a read's last event (`done` or `failed`) before sending the next request. An answer counts against the same 8 MiB as unsent events, and a connection whose answer would pass it is closed; a three-hour meeting is about 600 KB.
+
+A `meet` line is what the Meet extension saw on a call (see Names from Meet below). It is not a request: it never takes the connection's request slot and gets no answer, and one connection's `meet` lines are one call, ended by `left` or by the connection closing. Connections whose rosters name the same meeting code, such as the same call open in two tabs, feed one record: the latest roster wins, speaking marks are merged, and the call ends when the last of them leaves. A connection with more than 1024 `meet` lines the app has not yet taken, or that would take all connections past 4096, is closed. Names from Meet is checked once, at a connection's first `meet` line, and every line is answered `failed` with reason `off` while it is off. Turning it off closes every connection that sent `meet` lines; turning it on closes those it refused, so the helper connects again at once and sends the call's roster and mute first. With only Names from Meet on, the socket is open but every other kind is answered `failed` with reason `off`.
 
 Events:
 
@@ -145,6 +152,46 @@ Events:
 - `rejected` answers a line that is not a request: `unreadableLine` (also for a `type` the app does not know), `lineTooLong`, `noFile` for a transcribe sent without its file, or `newerProtocol` when `v` is higher than the app knows.
 
 Awaaz admits only processes run by your user. A client that stops reading is never sent more than 8 MiB of unsent events: past that Awaaz closes the connection, which cancels its request. Until then a long read simply waits, and `awaaz` itself stops reading the socket while 1024 events wait unread and reads on once half are taken, so a slow pipe never loses a line. Awaaz also closes a connection that sends more than four descriptors without ending a line.
+
+## Names from Meet
+
+A Google Meet call in Chrome or Emdia (Chromium) can tell Awaaz who is on the call and who is speaking, so a meeting's transcript gets names. The Awaaz for Meet extension (`Extensions/meet`) reads the call's page and hands its messages to the `awaaz` helper through the browser's native messaging; the helper checks each one and relays it to the app over the socket above. Nothing else is sent, and nothing leaves the Mac.
+
+The app listens for these when **Names from Meet** is on, a kind of its own beside the switches above, off by default and not yet shown in Settings (a later change adds its row). It opens the socket by itself, without letting anything else through. With every kind off there is no socket, and the helper drops every message and ends quietly when the call does.
+
+The browser starts the helper itself, once per call, as `awaaz chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/`. Started that way, the helper reads messages on its standard input, each a 4-byte little-endian length then that many bytes of UTF-8 JSON, and writes anything the app answers the same way on its standard output. It refuses any other extension's origin. It ends after `left`, or when its input ends, which it takes as `left`, waiting at most two seconds for what it sent to reach the app. A message that is not UTF-8 is dropped. If Awaaz starts or Names from Meet is turned on mid-call, the helper sends the call's last roster and mute again with the next message.
+
+### Installing the host
+
+The browser finds the helper through a host manifest named `com.razah.awaaz.meet.json` in its `NativeMessagingHosts` folder. Print the manifest from the helper inside the app you want Meet to talk to; it names that helper's path and allows only the Awaaz for Meet extension:
+
+```console
+$ /Applications/Awaaz.app/Contents/Helpers/awaaz meet-manifest
+{
+  "allowed_origins" : [
+    "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/"
+  ],
+  "description" : "Awaaz: names from Google Meet",
+  "name" : "com.razah.awaaz.meet",
+  "path" : "/Applications/Awaaz.app/Contents/Helpers/awaaz",
+  "type" : "stdio"
+}
+```
+
+Then save it in each browser's folder:
+
+| Browser | Folder |
+|---|---|
+| Chrome | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/` |
+| Chromium | `~/Library/Application Support/Chromium/NativeMessagingHosts/` |
+| Emdia | the NativeMessagingHosts folder in Emdia's own folder under `~/Library/Application Support/`, beside its profiles |
+
+```sh
+/Applications/Awaaz.app/Contents/Helpers/awaaz meet-manifest \
+  > ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/com.razah.awaaz.meet.json
+```
+
+The host has one name, so a browser talks to whichever app's helper its manifest names: Awaaz's or Awaaz Dev's (`/Applications/Awaaz Dev.app/Contents/Helpers/awaaz`), never both. Restart the browser after installing or changing it. Remove the file to stop the browser starting the helper.
 
 ## Recipes
 

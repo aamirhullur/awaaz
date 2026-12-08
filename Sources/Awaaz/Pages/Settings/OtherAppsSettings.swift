@@ -46,7 +46,7 @@ struct OtherAppsSettings: View {
         case .hearFiles:
             "Apps can send an audio file and get its text, with your dictionary applied."
         case .readTakes: "Apps can list your meetings and read every word of them."
-        case .changeDictionary, .controlRecording: ""
+        case .changeDictionary, .controlRecording, .meetNames: ""
         }
     }
 
