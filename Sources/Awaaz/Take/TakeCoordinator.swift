@@ -408,6 +408,8 @@ final class TakeCoordinator {
         audio: Int32, locale: Locale, shaped: Bool,
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<FileFeed.Heard, TranscribeFailure> {
+        // ADR 0001 D76
+        guard !recognizerStuck else { return .failure(.stuck) }
         guard acceptsRemoteRequest else { return .failure(.busy) }
         let own = fcntl(audio, F_DUPFD_CLOEXEC, 0)
         guard own >= 0 else {
@@ -423,9 +425,11 @@ final class TakeCoordinator {
         let (answers, answer) = AsyncStream.makeStream(
             of: Result<FileFeed.Heard, TranscribeFailure>.self)
         let hearing = Task { [recognizer] in
-            await turn.previous?.value
-            var heard = Result<FileFeed.Heard, TranscribeFailure>.failure(.cancelled)
-            if !Task.isCancelled {
+            // ADR 0001 D76
+            let free = await recognizerFree(after: turn.previous)
+            var heard = Result<FileFeed.Heard, TranscribeFailure>.failure(
+                free ? .cancelled : .stuck)
+            if free, !Task.isCancelled {
                 heard = await FileFeed.hear(
                     audio: own, with: recognizer, locale: locale, vocabulary: words,
                     updates: updates)
@@ -512,6 +516,24 @@ final class TakeCoordinator {
             if putAways.isEmpty { return nil }
         }
         return .running
+    }
+
+    // ADR 0001 D76
+    private func recognizerFree(after earlier: Task<Void, Never>?) async -> Bool {
+        if let earlier, !recognizerStuck {
+            let (ends, end) = AsyncStream.makeStream(of: Void.self)
+            Task {
+                await earlier.value
+                end.finish()
+            }
+            let stuck = Task {
+                for await stuck in Observations({ self.recognizerStuck }) where stuck { break }
+                end.finish()
+            }
+            for await _ in ends {}
+            stuck.cancel()
+        }
+        return !recognizerStuck
     }
 
     // ADR 0001 D74
@@ -1365,12 +1387,18 @@ final class TakeCoordinator {
         guard let session = sessions[id] else { return }
         let locale = session.locale
         sessions[id]?.words = words
-        let recognizerFree = session.turns.recognizer.previous
+        let earlier = session.turns.recognizer.previous
         let start = Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never> {
             [recognizer, logger] in
             // ADR 0002 D17
-            await recognizerFree?.value
+            let free = await recognizerFree(after: earlier)
             guard sessions[id] != nil else { return nil }
+            // ADR 0001 D76
+            guard free else {
+                logger.error("take \(id, privacy: .public) refused, the recognizer is stuck")
+                handle(.failed(.recognizerStuck), take: id)
+                return nil
+            }
             do {
                 return try await recognizer.start(locale: locale, vocabulary: words)
             } catch RecognitionError.modelsPreparing {
@@ -2104,6 +2132,7 @@ final class TakeCoordinator {
         case .storeFailed: "Could not save the take."
         case .enginePreparing: "Preparing the English model. Try again in a moment."
         case .stuck: "The take did not finish. Try again."
+        case .recognizerStuck: "The speech engine is stuck. Quit and reopen Awaaz."
         }
     }
 }

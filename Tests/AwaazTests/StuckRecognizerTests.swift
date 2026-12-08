@@ -104,6 +104,7 @@ extension HotkeyTakeTests {
             let started = recognizer.sessionsStarted
             recognizer.endCancels()
             #expect(answered, "the client hears the engine is stuck, not silence")
+            #expect(answer.value == .failure(.stuck))
             #expect(started == 1, "the request never reached the stuck recognizer")
             #expect(await eventually { !rig.coordinator.recognizerStuck })
             #expect(recognizer.violations.isEmpty)
