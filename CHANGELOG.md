@@ -40,7 +40,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
-- Stopping a recorded call always ends. If the speech engine got stuck putting a dictation away, Stop used to wait forever; now it waits as long as a dictation gets before it is called stuck (50 seconds), keeps every line already heard, and leaves out only what the stuck engine could not hear. If the engine comes back during the call, what was said meanwhile is still heard.
+- Stopping a recorded call always ends. If the speech engine got stuck putting a dictation away, Stop used to wait forever; now it waits as long as a dictation gets before it is called stuck (50 seconds), keeps every line already heard, and leaves out only what the stuck engine could not hear. If the engine comes back during the call, what was said meanwhile is still heard, up to the last five minutes of it.
 - The engine that gives a take its final words, and hears a recorded call's lines, now hears one stretch of audio at a time, dictation first. Before, a take's final pass could run beside a call's line, the next take, or its own earlier start, on one loaded model. A take where you kept talking after letting go of the key now gets its final text sooner, since that earlier start no longer runs beside it.
 - The meeting panel stays where you scroll it with its scroll bar through Accessibility. Before, it jumped back to the newest line, and a jump to the latest line pressed during that could stop short and leave the button showing.
 - The meeting panel keeps following the call as each new line arrives. Now and then it stopped partway down while you were at the bottom, showed the jump to the latest line, and left the newest lines below until you scrolled.
