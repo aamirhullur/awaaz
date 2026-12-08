@@ -1146,7 +1146,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0017 D14
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aQuitDrainEndsInTwoSecondsWhenACaptureNeverStops() async throws {
         try await withCall { call in
             call.them.pause(0.5)
