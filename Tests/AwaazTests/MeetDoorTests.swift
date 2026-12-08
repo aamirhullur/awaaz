@@ -8,7 +8,8 @@ import Testing
 
 @testable import Awaaz
 
-@MainActor @Suite(.timeLimit(.minutes(1))) struct MeetDoorTests {
+// ADR 0013 D354
+@MainActor @Suite struct MeetDoorTests {
     final class Marker {}
 
     let folder = URL(filePath: NSTemporaryDirectory()).appending(

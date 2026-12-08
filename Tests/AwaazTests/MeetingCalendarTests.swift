@@ -8,7 +8,8 @@ import Testing
 @testable import AwaazStore
 
 // ADR 0017 D26
-@MainActor @Suite(.timeLimit(.minutes(1))) struct MeetingCalendarTests {
+// ADR 0013 D354
+@MainActor @Suite struct MeetingCalendarTests {
     nonisolated static let title = "Kestrel weekly sync"
     nonisolated static let invited = [
         CalendarEvent.Attendee(

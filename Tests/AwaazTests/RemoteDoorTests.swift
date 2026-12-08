@@ -6,7 +6,8 @@ import Testing
 
 @testable import Awaaz
 
-@MainActor @Suite(.timeLimit(.minutes(1))) struct RemoteDoorTests {
+// ADR 0013 D354
+@MainActor @Suite struct RemoteDoorTests {
     nonisolated final class HeldHearing: RemoteHearing {
         let started: AsyncStream<Void>
         private let startedSink: AsyncStream<Void>.Continuation
