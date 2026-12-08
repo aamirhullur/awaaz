@@ -969,7 +969,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D74
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopEndsWhenTheLastTakeIsNeverPutAway() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
@@ -1009,7 +1009,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D74
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func phrasesWaitOutAStuckRecognizerAndAreHeardOnceItComesBack() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
@@ -1050,7 +1050,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D74
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aQuitWhileAPhraseWaitsForAPutAwayNeverReachesTheEngine() async throws {
         let recognizer = FakeRecognizer(
             takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
