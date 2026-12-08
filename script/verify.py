@@ -222,12 +222,13 @@ class Bundles:
             env["DYLD_INSERT_LIBRARIES"] = ":".join(str(runtime) for runtime in runtimes)
         return env
 
-    def run(self, name, filters, log, limit):
+    def run(self, name, filters, log, limit, extra=None):
         """The bundle's exit status and seconds; a status of None when it ran past `limit`
         seconds and was stopped."""
         started = time.monotonic()
         with open(log, "w") as output:
-            process = subprocess.Popen(self.command(name, filters), env=self.environment(name),
+            process = subprocess.Popen(self.command(name, filters),
+                                       env={**self.environment(name), **(extra or {})},
                                        cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
                 status = process.wait(timeout=limit)
@@ -247,6 +248,27 @@ class Bundles:
                     process.wait()
                 return None, time.monotonic() - started
         return status, time.monotonic() - started
+
+
+# ADR 0013 D398
+def warm_text_reader(bundles, logs, limit):
+    """Reads text once in a process of its own before the UI shards start, so the shards find the
+    text reader's model compiled. Its first compile on a Mac can fail in Core ML (e5rtError 13);
+    a second process finds it compiled, so a failed first try is said and tried once more."""
+    for attempt in (1, 2):
+        log = logs / f"AwaazUITests-warm-{attempt}.log"
+        status, _ = bundles.run("AwaazUITests", ["warmsTheTextReader"], log, limit,
+                                {"AWAAZ_WARM_TEXT_READER": "1"})
+        text = Path(log).read_text(errors="replace")
+        if status == 0 and "Test run with 1 test" in text:
+            return True
+        compile_failed = "e5rtError" in text
+        say(f"    the text reader's warm-up failed{' in its Core ML compile' if compile_failed else ''}"
+            f" (try {attempt} of 2): {log}")
+        if not compile_failed:
+            break
+    say("error: the text reader could not be warmed, so the UI tests would fail on it")
+    return False
 
 
 def tree_of(pid):
@@ -516,6 +538,8 @@ def verify(check, args, root_tree, targets, toolchain):
         return False
     say(f"    built in {time.monotonic() - started:.0f} s")
     bundles = Bundles(config["scratch"], config["flags"])
+    if "AwaazUITests" in pending and not warm_text_reader(bundles, logs, TIME_LIMITS[check]):
+        return False
     jobs = []
     for name in pending:
         if name == "AwaazUITests":
