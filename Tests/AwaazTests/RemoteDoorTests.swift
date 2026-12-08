@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazRemote
+import AwaazTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -72,9 +73,7 @@ import Testing
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "rd-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let suite = NSTemporaryDirectory() + "awaaz-remote-door-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         let app = AppState(offscreen: nil, defaults: defaults, storeDirectory: folder)
         let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
         let socket = folder.appending(path: SocketPlace.fileName).path(percentEncoded: false)

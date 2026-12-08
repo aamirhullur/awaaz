@@ -58,7 +58,7 @@ EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude"
 EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
 UI_SHARDS = 4
 # ADR 0014 D86
-# ADR 0013 D391
+# ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
                "address": 15 * 60}
 # ADR 0014 D87

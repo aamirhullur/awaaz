@@ -1,3 +1,5 @@
+import AVFAudio
+import AwaazAudio
 import AwaazSpeech
 import AwaazTestSupport
 import Foundation
@@ -12,6 +14,8 @@ private actor ScriptedWhole: WholeTakeHearing {
     private let holdsFirst: Bool
     private let failure: RecognitionError?
     private(set) var heard: [Int] = []
+    private(set) var mostAtOnce = 0
+    private var inEngine = 0
 
     init(
         _ tokens: [TokenTiming] = [], holdsFirst: Bool = false, failure: RecognitionError? = nil
@@ -25,6 +29,9 @@ private actor ScriptedWhole: WholeTakeHearing {
         _ samples: [Float]
     ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
         heard.append(samples.count)
+        inEngine += 1
+        mostAtOnce = max(mostAtOnce, inEngine)
+        defer { inEngine -= 1 }
         if holdsFirst { await gate.enter() }
         if let failure { throw failure }
         return WholeUnifiedEngine.TranscriptionWithTimings(
@@ -75,6 +82,38 @@ private final class WholeLoads: Sendable {
         let recognizer = recognizer(in: folder, loadWhole: { @concurrent _ in whole })
         await recognizer.warmUp()
         return recognizer
+    }
+
+    private func streaming(
+        _ whole: ScriptedWhole, encoder: Gate, in folder: URL
+    ) async throws -> UnifiedRecognizer {
+        let vocab = folder.appending(path: "vocab.json")
+        try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
+        let recognizer = UnifiedRecognizer(
+            modelsDirectory: folder,
+            loadLive: { @concurrent _, latency in
+                try LiveUnifiedEngine(
+                    config: latency.config, encoder: HeldEncoder(gate: encoder), vocab: vocab)
+            },
+            loadWhole: { @concurrent _ in whole })
+        await recognizer.warmUp()
+        return recognizer
+    }
+
+    private func spoken(seconds: Double) -> CapturedBuffer {
+        let frames = AVAudioFrameCount(seconds * SpeechAudio.sampleRate)
+        let format = AVAudioFormat(
+            standardFormatWithSampleRate: SpeechAudio.sampleRate, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        let channel = buffer.floatChannelData![0]
+        for frame in 0..<Int(frames) {
+            channel[frame] =
+                0.3 * Float(sin(2 * Double.pi * 200 * Double(frame) / SpeechAudio.sampleRate))
+        }
+        return CapturedBuffer(
+            buffer: buffer, time: AVAudioTime(sampleTime: 0, atRate: SpeechAudio.sampleRate),
+            level: AudioLevel(measuring: buffer))
     }
 
     private func finishWhileBlocked(
@@ -258,6 +297,181 @@ private final class WholeLoads: Sendable {
         let result = await heard.result
         await recognizer.cancel()
         #expect(try result.get().text == "hi")
+    }
+
+    @Test func aTakesWholeTakePassNeverRunsBesideAPieceInTheEngine() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let encoder = Gate()
+        let recognizer = try await streaming(whole, encoder: encoder, in: folder)
+
+        let heard = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let entered = await eventually { await whole.gate.windows > 0 }
+        let finished: Task<String, any Error>
+        do {
+            try #require(entered, "piece entered the engine")
+            _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+            await recognizer.feed(spoken(seconds: 1))
+            finished = Task { try await recognizer.finish() }
+        } catch {
+            await whole.gate.release()
+            _ = await heard.result
+            throw error
+        }
+        for await _ in encoder.firstEntered { break }
+        _ = await recognizer.currentReadiness
+        #expect(await whole.heard.count == 1, "the take's pass ran beside the piece")
+        await whole.gate.release()
+        #expect(try await heard.value.text == "hi")
+        await encoder.release()
+
+        #expect(try await finished.value == "hi", "the take's pass gave the final text")
+        #expect(await whole.heard.count == 2)
+        #expect(await whole.mostAtOnce == 1)
+    }
+
+    @Test(.timeLimit(.minutes(3))) func anUnusedHeadStartNeverRunsBesideTheReleasePass()
+        async throws
+    {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let encoder = Gate()
+        let recognizer = try await streaming(whole, encoder: encoder, in: folder)
+
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await recognizer.feed(spoken(seconds: 0.5))
+        await recognizer.released()
+        let entered = await eventually { await whole.gate.windows > 0 }
+        try #require(entered, "the head start's window entered the engine")
+        await recognizer.feed(spoken(seconds: 0.5))
+        let finished = Task { try await recognizer.finish() }
+        for await _ in encoder.firstEntered { break }
+        _ = await recognizer.currentReadiness
+        #expect(await whole.heard.count == 1, "the release pass ran beside the head start")
+        await whole.gate.release()
+        await encoder.release()
+
+        #expect(try await finished.value == "hi")
+        #expect(await whole.mostAtOnce == 1)
+    }
+
+    private func leftover(
+        _ whole: ScriptedWhole, in folder: URL
+    ) async throws -> UnifiedRecognizer {
+        let encoder = Gate()
+        await encoder.release()
+        let recognizer = try await streaming(whole, encoder: encoder, in: folder)
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await recognizer.feed(spoken(seconds: 1))
+        _ = try await recognizer.finish()
+        try #require(await whole.heard.count == 1, "the take's window is still in the engine")
+        return recognizer
+    }
+
+    private func queued(_ recognizer: UnifiedRecognizer, behind whole: ScriptedWhole) async -> Bool
+    {
+        await eventually {
+            let waiting = await recognizer.wholeRunsWaiting
+            let ran = await whole.heard.count
+            return waiting == 1 || ran > 1
+        }
+    }
+
+    @Test(.timeLimit(.minutes(3))) func aPieceWaitsForATakesWindowStillInTheEngine() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = try await leftover(whole, in: folder)
+
+        let heard = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let waits = await queued(recognizer, behind: whole)
+        #expect(await whole.heard.count == 1, "the piece ran beside the take's window")
+        await whole.gate.release()
+        try #require(waits, "the piece waited for its turn")
+        #expect(try await heard.value.text == "hi")
+        #expect(await whole.mostAtOnce == 1)
+    }
+
+    @Test(.timeLimit(.minutes(3))) func aPieceQueuedBeforeATakeStartsRefusesWhenItsTurnComes()
+        async throws
+    {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = try await leftover(whole, in: folder)
+
+        let heard = Task { try await recognizer.hear(piece: piece(seconds: 1)) }
+        let waits = await queued(recognizer, behind: whole)
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await whole.gate.release()
+        try #require(waits, "the piece waited for its turn")
+        await #expect(throws: RecognitionError.alreadyRunning) { try await heard.value }
+        #expect(await whole.heard.count == 1, "the piece ran while a take held the session")
+        await recognizer.cancel()
+    }
+
+    @Test(.timeLimit(.minutes(3))) func aRollingStepOfAnEndedTakeNeverReachesTheEngine()
+        async throws
+    {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = try await leftover(whole, in: folder)
+        await recognizer.setRollingPass(true)
+
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await recognizer.feed(spoken(seconds: RollingPass.cutAfter + 0.5))
+        let waits = await queued(recognizer, behind: whole)
+        await recognizer.cancel()
+        await whole.gate.release()
+        try #require(waits, "the take's rolling step waited for its turn")
+        #expect(try await recognizer.hear(piece: piece(seconds: 1)).text == "hi")
+        #expect(await whole.heard.count == 2, "the ended take's rolling step ran")
+    }
+
+    @Test(.timeLimit(.minutes(3))) func anUnusedHeadStartGivesUpItsTurnsWhenFinishDecides()
+        async throws
+    {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let encoder = Gate()
+        await encoder.release()
+        let recognizer = try await streaming(whole, encoder: encoder, in: folder)
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await recognizer.feed(spoken(seconds: RollingPass.window + 1))
+        await recognizer.released()
+        let entered = await eventually { await whole.gate.windows > 0 }
+        try #require(entered, "the head start's first window entered the engine")
+        await recognizer.feed(spoken(seconds: 0.5))
+
+        let finished = Task { try await recognizer.finish() }
+        let waits = await queued(recognizer, behind: whole)
+        await whole.gate.release()
+        try #require(waits, "the release pass waited for its turn")
+        _ = try await finished.value
+        #expect(await whole.heard.count == 3, "the unused head start's second window ran")
+        #expect(await whole.mostAtOnce == 1)
+    }
+
+    @Test(.timeLimit(.minutes(3))) func aCancelledReleasePassGivesUpItsTurn() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = ScriptedWhole([token(" hi", 0.1, 0.2)], holdsFirst: true)
+        let recognizer = try await leftover(whole, in: folder)
+
+        _ = try await recognizer.start(locale: Self.english, vocabulary: [])
+        await recognizer.feed(spoken(seconds: 1))
+        let finished = Task { try await recognizer.finish() }
+        let waits = await queued(recognizer, behind: whole)
+        await recognizer.cancel()
+        await whole.gate.release()
+        try #require(waits, "the release pass waited for its turn")
+        _ = try? await finished.value
+        #expect(try await recognizer.hear(piece: piece(seconds: 1)).text == "hi")
+        #expect(await whole.heard.count == 2, "the cancelled release pass's window ran")
     }
 
     @Test func cancellationTakesPrecedenceOverAnEngineFailure() async throws {

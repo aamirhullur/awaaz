@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -139,10 +140,7 @@ import Testing
     }
 
     @Test func freshDefaultsSkipTheFirstLaunchWindow() throws {
-        // ADR 0013 D107
-        let name = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = TestDefaults()
         E2EFixture.seedDefaults(defaults)
         #expect(defaults.bool(forKey: SettingsKey.onboardingCompleted))
         #expect(Page.load(from: defaults) == .today)

@@ -165,14 +165,11 @@ final class TakeCoordinator {
         case nobody
         case takes
         case remote
-        case meeting
     }
 
-    // ADR 0001 D72
     enum PieceOutcome: Equatable {
         case heard(HeardPiece)
         case busy
-        case preempted
         case preparing
         case failed(String)
     }
@@ -186,11 +183,6 @@ final class TakeCoordinator {
     private enum RemoteUse {
         case hearing(Task<Result<FileFeed.Heard, TranscribeFailure>, Never>)
         // ADR 0001 D67
-        case handingOver(since: ContinuousClock.Instant)
-    }
-
-    private enum PieceUse {
-        case hearing(Task<Result<HeardPiece, any Error>, Never>)
         case handingOver(since: ContinuousClock.Instant)
     }
 
@@ -270,9 +262,6 @@ final class TakeCoordinator {
     @ObservationIgnored private var captureLine: Task<Void, Never>?
     @ObservationIgnored private var recognizerLine: Task<Void, Never>?
     @ObservationIgnored private var remote: RemoteUse? {
-        didSet { holdRecognizer() }
-    }
-    @ObservationIgnored private var piece: PieceUse? {
         didSet { holdRecognizer() }
     }
     @ObservationIgnored private let pieces: (any PieceHearing)?
@@ -388,9 +377,7 @@ final class TakeCoordinator {
 
     private func holdRecognizer() {
         let holder: RecognizerHolder =
-            if !sessions.isEmpty { .takes } else if remote != nil { .remote } else if piece != nil {
-                .meeting
-            } else { .nobody }
+            if !sessions.isEmpty { .takes } else if remote != nil { .remote } else { .nobody }
         if holder != recognizerHolder { recognizerHolder = holder }
     }
 
@@ -436,42 +423,19 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D71
+    // ADR 0001 D72
     func hear(piece samples: [Float]) async -> PieceOutcome {
         guard recognizerHolder == .nobody else { return .busy }
         guard let pieces else { return .preparing }
-        let turn = Self.join(&recognizerLine)
-        let task = Task { () -> Result<HeardPiece, any Error> in
-            await turn.previous?.value
-            defer { turn.done.finish() }
-            do {
-                try Task.checkCancellation()
-                return .success(try await pieces.hear(piece: samples))
-            } catch {
-                return .failure(error)
-            }
-        }
-        piece = .hearing(task)
-        let heard = await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-        if case .handingOver(let since) = piece {
-            logger.notice(
-                "meeting piece gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after a press"
-            )
-        }
-        piece = nil
-        switch heard {
-        case .success(let words):
-            return .heard(words)
-        case .failure(is CancellationError):
-            return .preempted
-        case .failure(RecognitionError.alreadyRunning):
+        await recognizerLine?.value
+        guard recognizerHolder == .nobody else { return .busy }
+        do {
+            return .heard(try await pieces.hear(piece: samples))
+        } catch RecognitionError.alreadyRunning {
             return .busy
-        case .failure(RecognitionError.modelsPreparing):
+        } catch RecognitionError.modelsPreparing {
             return .preparing
-        case .failure(let error):
+        } catch {
             return .failed(String(describing: error))
         }
     }
@@ -479,14 +443,6 @@ final class TakeCoordinator {
     // ADR 0017 D16
     func piecesReady() async -> Bool {
         await pieces?.piecesReady() ?? false
-    }
-
-    // ADR 0001 D72
-    private func handOverPiece() {
-        guard case .hearing(let task) = piece else { return }
-        piece = .handingOver(since: .now)
-        task.cancel()
-        logger.notice("hotkey down takes the recognizer back from a meeting piece")
     }
 
     // ADR 0017 D8
@@ -919,7 +875,6 @@ final class TakeCoordinator {
             )
         }
         handOverRemote()
-        handOverPiece()
         // ADR 0009 D73
         learning.takeWillStart()
         undoing = nil

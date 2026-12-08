@@ -13,7 +13,7 @@
     "AlwaysUseLowerCamelCase": true,
     "DoNotUseSemicolons": true,
     "FullyIndirectEnum": true,
-    "NeverForceUnwrap": true,
+    "NeverForceUnwrap": false,
     "NeverUseForceTry": true,
     "NeverUseImplicitlyUnwrappedOptionals": true,
     "NoBlockComments": true,

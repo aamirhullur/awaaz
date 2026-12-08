@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -67,10 +68,7 @@ import Testing
     }
 
     @Test func theSortIsRememberedAndAnUnknownOneReadsAToZ() throws {
-        // ADR 0013 D107
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         #expect(DictionarySort.load(from: defaults) == .name)
         DictionarySort.mostUsed.save(to: defaults)
         #expect(DictionarySort.load(from: defaults) == .mostUsed)

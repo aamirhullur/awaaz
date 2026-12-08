@@ -394,7 +394,7 @@ The abandoned finish returns as soon as its cancel begins, while the engine stil
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RecognizerHolder)
 
-The recognizers allow one session at a time, so a request from another app (`awaaz transcribe`) and a meeting's piece (D71) join the same recognizer line a take joins, and who holds the recognizer is read from the coordinator's own state: any take in `sessions` holds it, else a remote request in `remote`, else a meeting piece in `piece`, else nobody. The holder is stored and observable, set whenever one of the three changes, so a meeting can wait for it to be nobody without polling (ADR 0017 D16). A remote request or a piece that arrives while anyone holds it is answered busy at once; neither queues behind a take.
+The recognizers allow one session at a time, so a request from another app (`awaaz transcribe`) joins the same recognizer line a take joins, and who holds the recognizer is read from the coordinator's own state: any take in `sessions` holds it, else a remote request in `remote`, else nobody. A meeting's piece holds no session and never holds the recognizer (D71). The holder is stored and observable, set whenever either changes, so a meeting can wait for it to be nobody without polling (ADR 0017 D16). A remote request or a piece that arrives while anyone holds it is answered busy at once; neither queues behind a take.
 
 ### D67. A press takes the recognizer back from a remote request
 
@@ -420,17 +420,17 @@ Where: `Sources/Awaaz/Take/FileFeed.swift` (FileFeed.decode)
 
 The file is read and converted a tenth of a second at a time and each block fed at once, with a cancel check before each block, so the request never holds the decoded file and a press during the decode takes the recognizer back within one block, as D67 promises. Decoding the whole file first held it all in memory and kept a press waiting until the last block was read. A block that fails to read or convert cancels the recognizer and ends the request as unsupported audio; so does a file with frames that yields no samples, where the old sample collector returned an empty array and the request finished with no text.
 
-### D71. A meeting piece joins the recognizer line between takes
+### D71. A meeting piece waits for the recognizer line and never holds it
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Parts.pieces, TakeCoordinator.hear(piece:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aRemoteRequestIsBusyOnlyWhileAPieceIsHeard)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Parts.pieces, TakeCoordinator.hear(piece:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aRemoteRequestGoesAheadWhileAPieceIsHeard)
 
-The meeting hears each piece through the take coordinator, which owns the recognizer line, so a piece can never run beside a take's session or its whole-take pass: it is refused busy while anyone holds the recognizer, and otherwise joins the line and holds it as `.meeting` for the one engine run. A remote request is answered busy only while a piece is in the engine; between pieces it goes ahead, and the meeting's next piece waits for it. With no piece engine (the English models absent) a piece is answered `.preparing` and stays queued.
+The meeting hears each piece through the take coordinator, which owns the recognizer line. A piece is refused busy while a take or a remote request holds the recognizer; otherwise it waits for the line's last turn to end, since a take that just left `sessions` may still be putting its session away, and then runs without joining the line, so nothing waits behind it. A take or a remote request that starts while a piece is in the engine starts at once: its streaming session runs beside the piece, and only its whole-take runs wait for the piece's one run (ADR 0002 D191). With no piece engine (the English models absent) a piece is answered `.preparing` and stays queued.
 
-### D72. A press takes the recognizer back from a meeting piece
+### D72. A press never waits for a meeting piece
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.PieceOutcome, TakeCoordinator.handOverPiece()), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aPressMidPieceLosesNoLineAndLeavesTheTakeAlone)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hear(piece:)), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.aPressMidPieceStartsTheTakeAtOnceAndKeepsThePiece)
 
-Dictation comes first. A press cancels the piece in the engine, as it does a remote request (D67); the engine run cannot be cut short, so the take's session starts when that run ends, at most one engine run after the press, and the take's audio is captured meanwhile. The piece comes back `.preempted` and the meeting puts it at the front of its queue (ADR 0017 D3), so it is heard after the take and no line is lost. The test holds a piece in a stand-in engine, presses, and expects the engine to see the cancelled piece, then the take, then the piece again, with the take's text its own.
+Dictation comes first. A press used to cancel the piece in the engine, start the take's session only when that run ended, and hear the piece again after the take. The run cannot be cut short, so the cancel saved nothing and the second hearing cost a whole run. Now the press starts the take at once, the piece's run ends beside it, and its words are kept. Only the take's whole-take pass waits, for at most the rest of that one run (about 210 ms for a 15 s window, ADR 0002 D180), and the meeting's next piece waits for the take to end (D66). The test holds a piece in a stand-in engine, presses, and expects the take's session to start with the piece still held, then the engine to see the take, the held piece and the next piece, with the take's text its own.
 
 ### D73. A take tells the meeting when dictation begins and ends
 

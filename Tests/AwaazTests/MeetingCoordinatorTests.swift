@@ -360,7 +360,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D72
-    @Test func aPressMidPieceLosesNoLineAndLeavesTheTakeAlone() async throws {
+    @Test func aPressMidPieceStartsTheTakeAtOnceAndKeepsThePiece() async throws {
         try await withCall { call in
             let recognizer = call.rig.recognizer
             call.them.pause(0.5)
@@ -372,16 +372,13 @@ nonisolated final class HeardOrder: Sendable {
             recognizer.holdPieces()
             try await call.start()
             call.play(through: 4)
-            try #require(
-                await eventually {
-                    recognizer.piecesInEngine == 1
-                        && call.rig.coordinator.recognizerHolder == .meeting
-                })
+            try #require(await eventually { recognizer.piecesInEngine == 1 })
+            #expect(call.rig.coordinator.recognizerHolder == .nobody)
             call.rig.key.press(at: 0)
-            try #require(await eventually { call.rig.coordinator.hasTakeInFlight })
-            #expect(recognizer.sessionsStarted == 0, "the take waits for the engine run")
+            #expect(
+                await eventually { recognizer.sessionsStarted == 1 },
+                "the take starts with the piece still in the engine")
             recognizer.releasePieces()
-            #expect(await eventually { recognizer.sessionsStarted == 1 })
             call.play(through: 10)
             call.rig.key.release(at: 1)
             #expect(await eventually { call.rig.storedTakes() == 1 })
@@ -390,7 +387,7 @@ nonisolated final class HeardOrder: Sendable {
             #expect(await eventually { call.lines.count == 2 })
             #expect(call.heard == ["welcome to awaz", "great let us begin"])
             #expect(recognizer.piecesHeard == 2)
-            #expect(recognizer.engine == ["piece cancelled", "take", "piece", "piece"])
+            #expect(recognizer.engine == ["take", "piece", "piece"])
             #expect(recognizer.violations.isEmpty)
         }
     }
@@ -1020,7 +1017,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D71
-    @Test func aRemoteRequestIsBusyOnlyWhileAPieceIsHeard() async throws {
+    @Test func aRemoteRequestGoesAheadWhileAPieceIsHeard() async throws {
         let tone = try HotkeyTakeTests.toneFile(seconds: 1)
         let file = try HotkeyTakeTests.opened(tone)
         defer {
@@ -1040,19 +1037,15 @@ nonisolated final class HeardOrder: Sendable {
             let during = await call.rig.coordinator.hear(
                 audio: file, locale: HotkeyTakeTests.english, shaped: false
             ) { _ in }
-            #expect(during == .failure(.busy))
             recognizer.releasePieces()
-            #expect(await eventually { call.lines.count == 1 })
-            #expect(await eventually { call.rig.coordinator.recognizerHolder == .nobody })
-            #expect(call.meetings.recording != nil)
-            let between = await call.rig.coordinator.hear(
-                audio: file, locale: HotkeyTakeTests.english, shaped: false
-            ) { _ in }
-            guard case .success(let heard) = between else {
-                Issue.record("a remote request between pieces was refused: \(between)")
+            guard case .success(let heard) = during else {
+                Issue.record("a remote request during a piece was refused: \(during)")
                 return
             }
             #expect(heard.text == "from the file")
+            #expect(await eventually { call.lines.count == 1 })
+            #expect(call.meetings.recording != nil)
+            #expect(recognizer.violations.isEmpty)
         }
     }
 

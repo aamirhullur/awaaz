@@ -97,7 +97,9 @@ let package = Package(
         .testTarget(
             name: "AwaazE2ETests", dependencies: ["Awaaz"], exclude: ["References"],
             swiftSettings: app),
-        .testTarget(name: "AwaazCoreTests", dependencies: ["AwaazCore"], swiftSettings: library),
+        .testTarget(
+            name: "AwaazCoreTests", dependencies: ["AwaazCore", "AwaazTestSupport"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazAudioTests", dependencies: ["AwaazAudio", "AwaazTestSupport"],
             swiftSettings: library),
@@ -116,7 +118,8 @@ let package = Package(
         .testTarget(
             name: "AwaazWritingTests", dependencies: ["AwaazWriting"], swiftSettings: library),
         .testTarget(
-            name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch"], swiftSettings: library),
+            name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazRemoteTests", dependencies: ["AwaazRemote", "AwaazCommand"],
             swiftSettings: library),

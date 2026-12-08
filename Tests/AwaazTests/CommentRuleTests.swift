@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 @Suite nonisolated struct CommentRuleTests {
-    static let pointAt = "AGENTS.md, Documentation, says which comments the code may hold"
+    static let pointAt = "see the ADR pointer convention in AGENTS.md, Process"
 
     @Test func everyCommentIsAnAllowedKind() throws {
         let violations = try CommentRule.scan().violations.map(\.report)

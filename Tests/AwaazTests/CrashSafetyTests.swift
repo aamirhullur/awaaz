@@ -1,4 +1,5 @@
 import AppKit
+import AwaazTestSupport
 import Foundation
 import SwiftUI
 import Testing
@@ -91,11 +92,9 @@ import Testing
 
 @MainActor
 @Suite struct CrashNoticeTests {
-    private let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
+    private let defaults = TestDefaults()
 
     @Test func aCrashIsToldOnceAndAnOldOneNever() throws {
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let now = Date(timeIntervalSince1970: 2_000_000)
         let entries: [[String: Any]] = [
             ["at": now.timeIntervalSince1970 - 3600, "reason": "signal 11 (SIGSEGV)"],
@@ -113,8 +112,6 @@ import Testing
     }
 
     @Test func onlyOldCrashesTellNothing() throws {
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let now = Date(timeIntervalSince1970: 2_000_000)
         defaults.set(
             [["at": now.timeIntervalSince1970 - 3600, "reason": "exit status 1"]],

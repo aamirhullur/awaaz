@@ -329,9 +329,7 @@ import Testing
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let suite = NSTemporaryDirectory() + "awaaz-call-watcher-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         var app: AppState? = AppState(
             offscreen: nil, defaults: defaults, storeDirectory: folder, callParts: parts)
         #expect(await eventually { microphone.watchers == 1 })
@@ -371,9 +369,8 @@ import Testing
         let microphone = FakeInputUse()
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
-        let suite = NSTemporaryDirectory() + "awaaz-call-watcher-\(UUID().uuidString)"
         let call: Gate
-        let defaults: UserDefaults
+        let defaults = TestDefaults()
         let store: TakeStore
         let state: AppState
 
@@ -400,7 +397,6 @@ import Testing
             meetingParts.inputUse = FakeInputUse()
             meetingParts.route = { .headphones }
             meetingParts.process = { _ in nil }
-            defaults = UserDefaults(suiteName: suite)!
             state = AppState(
                 offscreen: store, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"), meetingParts: meetingParts,
@@ -408,7 +404,6 @@ import Testing
         }
 
         isolated deinit {
-            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
     }
