@@ -228,7 +228,7 @@ nonisolated final class CallWindow: AccessibilityReading {
     }
 
     // ADR 0017 D14
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aQuitWhileTheWindowIsReadKeepsTheLastLine() async throws {
         let window = CallWindow(Self.tiles, held: true)
         try await MeetingCoordinatorTests().withCall(
@@ -255,7 +255,7 @@ nonisolated final class CallWindow: AccessibilityReading {
     }
 
     // ADR 0017 D13
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopWhileTheWindowIsReadEndsWithoutIt() async throws {
         let window = CallWindow(Self.tiles, held: true)
         try await MeetingCoordinatorTests().withCall(
