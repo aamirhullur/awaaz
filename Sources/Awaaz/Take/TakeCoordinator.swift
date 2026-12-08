@@ -279,6 +279,8 @@ final class TakeCoordinator {
     }
     // ADR 0001 D75
     @ObservationIgnored private var meetingsEnding = 0
+    // ADR 0001 D75
+    @ObservationIgnored private var remotesPuttingAway: Set<UUID> = []
     @ObservationIgnored private let pieces: (any PieceHearing)?
     // ADR 0001 D73
     @ObservationIgnored var dictating: ((Dictation) -> Void)?
@@ -397,22 +399,37 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D75
+    var acceptsRemoteRequest: Bool {
+        recognizerHolder == .nobody && meetingsEnding == 0 && remotesPuttingAway.isEmpty
+    }
+
+    // ADR 0001 D75
     func hear(
         audio: Int32, locale: Locale, shaped: Bool,
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<FileFeed.Heard, TranscribeFailure> {
-        guard recognizerHolder == .nobody, meetingsEnding == 0 else { return .failure(.busy) }
+        guard acceptsRemoteRequest else { return .failure(.busy) }
         let own = fcntl(audio, F_DUPFD_CLOEXEC, 0)
-        guard own >= 0 else { return .failure(.fileUnreadable) }
+        guard own >= 0 else {
+            let failed = errno
+            guard failed != EBADF else { return .failure(.fileUnreadable) }
+            logger.error(
+                "remote request could not copy its file descriptor: errno \(failed, privacy: .public)"
+            )
+            return .failure(.internal)
+        }
         let words = vocabulary.vocabulary.words
         let turn = Self.join(&recognizerLine)
         let (answers, answer) = AsyncStream.makeStream(
             of: Result<FileFeed.Heard, TranscribeFailure>.self)
         let hearing = Task { [recognizer] in
             await turn.previous?.value
-            let heard = await FileFeed.hear(
-                audio: own, with: recognizer, locale: locale, vocabulary: words,
-                updates: updates)
+            var heard = Result<FileFeed.Heard, TranscribeFailure>.failure(.cancelled)
+            if !Task.isCancelled {
+                heard = await FileFeed.hear(
+                    audio: own, with: recognizer, locale: locale, vocabulary: words,
+                    updates: updates)
+            }
             close(own)
             turn.done.finish()
             answer.yield(heard)
@@ -445,9 +462,11 @@ final class TakeCoordinator {
         request.hearing.cancel()
         request.answer.yield(.failure(.cancelled))
         request.answer.finish()
+        remotesPuttingAway.insert(request.id)
         let since = ContinuousClock.now
         let given = Task { [logger, hearing = request.hearing, id = request.id] in
             await hearing.value
+            remotesPuttingAway.remove(id)
             logger.notice(
                 "remote request \(id, privacy: .public) gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after it was cancelled"
             )

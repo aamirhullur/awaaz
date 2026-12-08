@@ -180,7 +180,11 @@ extension HotkeyTakeTests {
                 ) { _ in }
             }
             let answered = await eventually { during.value != nil }
+            let refused = !rig.coordinator.acceptsRemoteRequest
+            let free = rig.coordinator.recognizerHolder == .nobody
             recognizer.endCancels()
+            #expect(refused, "awaaz status says busy while the cancelled request is put away")
+            #expect(free, "nothing holds the recognizer, so a meeting's piece is not held up")
             #expect(answered, "a request behind a cancelled one still being put away hears at once")
             #expect(during.value == .failure(.busy))
             let next = Answered()
