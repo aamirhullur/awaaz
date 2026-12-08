@@ -1265,3 +1265,45 @@ Buckets of 20 ms, as D195. A pause is 0.6 s, longer than the gaps between words 
 Where: `Sources/AwaazAudio/PhraseCutter.swift` (PhraseCutter.skip(from:))
 
 A meeting's track buffers reach the cutter through a task that forwards them, while a take's skip (D197) and a pause are put on the same stream directly, so a skip can arrive before buffers recorded just ahead of the key are through. The cutter used to end the open phrase as soon as the skip arrived, at the last audio it had, and the speech still on its way then opened a phrase of its own: one sentence said before the press became two lines, the second holding its last words. A test in MeetingCoordinatorTests saw it on a loaded runner (2026-12-08, "yes I hear you" and then "you"). Nothing dictated was kept: audio after the skip's time is dropped whether it comes before or after the skip. Now a skip ahead of the audio only records where the skip starts; the open phrase stays open, and `add` ends it when the track's audio reaches that time, as it already did for a skip it meets in the audio. A skip behind the audio still ends the phrase and cuts what was passed on at once.
+
+### D212. A track's silence is read as exact zeros
+
+Where: `Sources/AwaazAudio/ZeroRun.swift` (ZeroRun), `Tests/AwaazAudioTests/ZeroRunTests.swift` (ZeroRunTests)
+
+When macOS denies System Audio Recording, the call tap is still made and its IOProc still runs, but every sample it delivers is an exact zero: on a real call the Them track stayed empty while tccd logged AUTHREQ_RESULT authValue 0 for the tap (2026-12-04). So the only sign in the audio is a run of samples that are all exactly 0.0, not merely quiet. `ZeroRun` counts those samples in frames, so the window is exact at any rate, says `.silent` once when they reach the window and `.sounding` at the first sample that is not zero, however small. A working tap on an app that is playing digital silence reads the same exact zeros (D214), so a run of zeros alone never says the grant is missing.
+
+### D213. Three seconds of zeros before asking
+
+Where: `Sources/AwaazAudio/ZeroRun.swift` (ZeroRun.window)
+
+The person should learn within a few seconds of starting a recording that the other side cannot be heard. Three seconds of audio is longer than a tap's start, which can deliver exact zeros for its first buffers like a waking microphone (D5), and short enough that the line shows while the person still looks at the menu or panel they started from.
+
+### D214. The grant is checked by tapping awaaz's own inaudible tone
+
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.check()), `Tests/AwaazAudioTests/CallTapTests.swift` (CallTapLiveTests.anAppPlayingSilenceReadsAsExactZerosAndTheGrantCheckStillHearsAwaaz)
+
+No public API reports the System Audio Recording grant: CoreAudio's headers have none, and `CGPreflightScreenCaptureAccess` reads the screen grant, a different one. A tap made without the grant is not refused; it reads exact zeros. A working tap on a silent app reads exact zeros too: the live test taps an afplay of an all-zero file and reads only zeros: 3.66 s with not one sample other than 0.0 (2026-12-04). So the check makes its own known sound: it plays a tone through the default output from awaaz's own process, taps that process with the same private tap as the call, and reads half a second. Any sample that is not zero means the grant is there; only zeros means it is not; no output, no process object or a tap that will not start means the check could not run, and nothing is shown. The live test's check heard the tone on a Mac with the grant on, right after that silent tap (2026-12-04); the grant off was tried only through the stand-in, since turning it off would change the owner's privacy settings. Not yet confirmed with the grant off: no run has seen the check read false on a Mac with System Audio Recording off for the app that runs it (2026-12-05); the owner's run of the probe (D218) settles it.
+
+### D215. The check's tone is 100 dB under full scale
+
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.level, SystemAudioGrant.listen), `Sources/AwaazAudio/ProcessTap.swift` (ProcessTap.format)
+
+The check plays while the person is on a call, so its tone must never be heard: 440 Hz at -100 dBFS, under the live tests' -90 dBFS (D203). Whether the tap still reads a tone this quiet depends on where it reads. Apple's headers do not say (2026-12-05). `CATapDescription.h` calls a tap "a mix of all of the specified processes output audio", and for a tap on one device stream says its "format will match the format of this stream"; `AudioHardwareBase.h` says a stream's virtual format is the one "in which all IOProcs for the owning AudioDevice will perform IO transactions" and its physical format the one "in which the hardware ... performs its IO transactions". So a tap reads what processes hand the device in its virtual format, which is float, and a per-process mix cannot come after the device's own mix, where the conversion to the physical format happens; that is an inference, not a statement, and no run on a 16-bit output has been made yet. Until one is, D217 answers unknown on such an output. The check logs the tap's format beside the output's physical format each time it runs, and `script/probe-system-audio.sh` reports both. Half a second is many IO cycles once the tone plays (D216). The level is inaudible only through a linear chain: the engine and the output add no gain, but an output enhancer or equalizer that adds gain after awaaz could lift it.
+
+### D216. Only zeros read while the tone plays count
+
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.Listening, SystemAudioGrant.giveUp, SystemAudioGrant.playTone(_:), Rendered), `Tests/AwaazAudioTests/SystemAudioGrantTests.swift` (SystemAudioGrantTests)
+
+`AVAudioEngine.start()` returns before the output runs: a Bluetooth or sleeping output can take 0.5 to 2 s, and a tap gives exact zeros for its first buffers (D213). A render that runs once and then stalls proves no more. So the tone's render block adds the frames it fills to an atomic counter, with no lock, allocation or stream yield on the audio thread, and the tap stamps each read with the seconds of tone rendered so far. The check answers denied only once at least half a second of tone (D215) has rendered and the tap has read half a second of exact zeros since it began. It answers unknown, never denied, if the tap reads 1.5 s before any tone renders, or 1.5 s of zeros after it began without half a second of tone, or the engine changes its configuration (`AVAudioEngineConfigurationChange`, a new output), or the engine has stopped by the time the zeros would answer, or the tap ends.
+
+### D217. A 16-bit integer output answers unknown
+
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.carriesTone(_:)), `Tests/AwaazAudioTests/SystemAudioGrantTests.swift` (SystemAudioGrantTests.anOutputOfSixteenBitsOrFewerIsUnknownWithoutPlaying)
+
+One step of a 16-bit integer sample is about -96 dBFS, so a -100 dBFS tone rounds to zero if the tap reads after the conversion to such a physical format, as Bluetooth headsets in call mode use (16 kHz, 16-bit). Since D215 cannot show the tap reads before it, the check plays nothing and answers unknown when the default output's physical format is integer at 16 bits or fewer; a missed line is safer than one shown on a call that is heard. The owner's run in call mode (`script/probe-system-audio.sh`) decides whether this stays.
+
+### D218. The grant's signs are reported by one rerunnable probe
+
+Where: `Sources/AwaazAudio/SystemAudioProbe.swift` (SystemAudioProbe.report(scratch:)), `script/probe-system-audio.sh`
+
+The check rests on one assumption: with the grant off, a tap on awaaz's own process reads zeros too. If macOS let an app hear its own audio, the check would always say allowed. Only a run with the grant off can show it, and that needs the owner to switch it. The probe reports, for one moment: the output's transport and formats, what the check answers and what it heard, each step of making a tap on awaaz and on an afplay of a -90 dBFS tone (D203) with its status (creating the tap, reading its format, setting `kAudioTapPropertyDescription`, creating the aggregate device, starting it, any of which might return `kAudioDevicePermissionsError`, '!hog'), and how many samples of the afplay tap are not zero. Run with the grant on (2026-12-05) it is recorded in the PR that added it; the run with it off decides whether a status is a silent, reliable sign that replaces the tone. The probe's 1.5 s read of the other app sleeps on the real clock, and its check waits at most 5 s; neither runs in the app, which reaches the probe only from the E2E bundle with its flag (ADR 0013 D402). The check reading false with the grant off is not yet confirmed: only the run with the grant on has been made.

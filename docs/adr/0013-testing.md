@@ -2150,3 +2150,15 @@ D355 moved both presence witnesses from the HID clock to the session's combined 
 Where: `Tests/AwaazTestSupport/TestingHelper.swift` (TestingHelper.run(filter:adding:), TestingHelper.environment(adding:)), `Tests/AwaazTests/TestSettingsTests.swift` (TestSettingsTests.aSuiteHeldUntilExitIsRemovedThen)
 
 A test that needs a fresh process, as one checking what happens at exit, re-runs the testing helper that runs it on one test, through `TestingHelper.run`, which names the child's death and its stderr when it fails. A sanitized bundle runs with its sanitizer's runtime inserted through `DYLD_INSERT_LIBRARIES` (ADR 0014 D91), and the runtime removes itself from that variable once loaded, so children do not inherit it (its `strip_env` option, on by default on Apple platforms: the runtime's own option text reads "Whether to remove the sanitizer from DYLD_INSERT_LIBRARIES to avoid passing it to children on Apple platforms. Default is true.", in `libclang_rt.tsan_osx_dynamic.dylib` from Xcode 27, and the option is one of the common flags in LLVM compiler-rt's `sanitizer_common/sanitizer_flags.inc`). A helper re-run with the test's own environment therefore started without the runtime and aborted at once ("Interceptors are not working ... loaded too late"), status 6, under both sanitizers in every run, which stopped a release on 2026-12-08; the child's stderr went to /dev/null, so the cause was hidden. `TestingHelper` puts back the sanitizer runtimes the test process has loaded, found among its loaded images, rather than turning `strip_env` off, which would insert the sanitizer into every tool a test starts.
+
+### D401. An E2E call can be one awaaz cannot hear, and settings are never opened
+
+Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.unheardFlag, MeetingFixture.openedLog(in:)), `Sources/Awaaz/App/AppState.swift` (AppState.init), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aCallAwaazCannotHearSaysSoInThePanelAndMenu)
+
+With `--e2e-meeting-unheard` the stand-in call track says nothing, only exact zeros, and the grant check answers denied, as a Mac with System Audio Recording off for awaaz does. An E2E launch never opens a URL: each one it would open is appended to `opened.txt` in its throwaway folder, so a test can choose the line and read where it would go without System Settings coming up on the screen.
+
+### D402. The E2E build can report what macOS shows of its audio grant
+
+Where: `Sources/Awaaz/E2E/ProbeLaunch.swift` (ProbeLaunch), `script/probe-system-audio.sh`
+
+macOS keeps System Audio Recording per app, so a probe of the grant has to run as an app the owner can switch off without touching Awaaz or Awaaz Dev. The E2E build, launched by `open` so it is its own responsible process, with `--e2e-probe-system-audio <report>`, runs `SystemAudioProbe` (ADR 0003 D218), writes the report and quits before it opens a store, a window or a menu. Its grant is signed to its own bundle id, so a rebuild keeps the owner's switch. On a Mac where the Awaaz E2E grant was never decided, the first run brings up the macOS consent prompt for System Audio Recording, so the owner runs it, never an agent.

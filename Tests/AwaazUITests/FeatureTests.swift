@@ -1,3 +1,5 @@
+import AVFAudio
+import AwaazAudio
 import AwaazCore
 import AwaazMeetings
 import AwaazStore
@@ -954,6 +956,81 @@ extension OffscreenUI {
                 await appState.stopRecording()
                 look = AwaazStatusItem.Look(appState)
                 #expect(look.meeting == nil && !look.isVisible && look.status == .paused)
+            }
+        }
+
+        // ADR 0011 D396
+        @Test func aCallAwaazCannotHearShowsInTheMenuAndPanelAndOpensItsSetting() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                let appState = world.appState
+                await appState.meetings.open(world.store)
+                world.systemAudio.set(false)
+                await appState.record(UIWorld.callApp)
+                var menu = try world.environment(MenuContent()).inspect()
+                #expect(throws: (any Error).self) {
+                    try menu.find(button: MeetingMenu.audioSettingsTitle)
+                }
+                for buffer in Self.call(seconds: 3, loudness: 0) {
+                    world.callTrack.deliver(buffer)
+                }
+                #expect(await eventually { appState.meetings.callUnheard })
+                menu = try world.environment(MenuContent()).inspect()
+                #expect(throws: Never.self) { try menu.find(text: "Awaaz can't hear the call.") }
+                try menu.find(button: MeetingMenu.audioSettingsTitle).tap()
+                #expect(world.opened.urls == [MeetingCoordinator.audioSettings])
+                #expect(
+                    MeetingCoordinator.audioSettings.absoluteString
+                        == "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
+                )
+                var chosen = 0
+                let panel = try MeetingPanelContent(
+                    appName: "Zoom", appIcon: nil, minute: 0, isPaused: false,
+                    excerpt: MeetingExcerpt(), callUnheard: appState.meetings.callUnheard,
+                    actions: MeetingPanelContent.Actions(audioSettings: { chosen += 1 })
+                ).inspect()
+                let line = try panel.find(viewWithAccessibilityIdentifier: "meeting.unheard")
+                #expect(
+                    try line.accessibilityLabel().string()
+                        == "Awaaz can't hear the call. Turn on System Audio Recording")
+                try line.button().tap()
+                #expect(chosen == 1)
+                for buffer in Self.call(seconds: 0.2, loudness: 0.2, from: 3) {
+                    world.callTrack.deliver(buffer)
+                }
+                #expect(await eventually { !appState.meetings.callUnheard })
+                menu = try world.environment(MenuContent()).inspect()
+                #expect(throws: (any Error).self) {
+                    try menu.find(text: "Awaaz can't hear the call.")
+                }
+                let heard = try MeetingPanelContent(
+                    appName: "Zoom", appIcon: nil, minute: 0, isPaused: false,
+                    excerpt: MeetingExcerpt(), callUnheard: appState.meetings.callUnheard
+                ).inspect()
+                #expect(throws: (any Error).self) {
+                    try heard.find(viewWithAccessibilityIdentifier: "meeting.unheard")
+                }
+                await appState.stopRecording()
+            }
+        }
+
+        static func call(
+            seconds: Double, loudness: Float, from start: Double = 0
+        )
+            -> [CapturedBuffer]
+        {
+            let count = Int((seconds / 0.02).rounded())
+            return (0..<count).compactMap { index in
+                guard
+                    let pcm = AVAudioPCMBuffer(pcmFormat: CaptureStream.format, frameCapacity: 320),
+                    let data = pcm.floatChannelData?[0]
+                else { return nil }
+                pcm.frameLength = 320
+                for frame in 0..<320 {
+                    data[frame] = loudness * Float(sin(Double(frame) / 8))
+                }
+                let at = AVAudioTime.hostTime(forSeconds: 1_000 + start + Double(index) * 0.02)
+                return CapturedBuffer(
+                    buffer: pcm, time: AVAudioTime(hostTime: at), level: AudioLevel(measuring: pcm))
             }
         }
 

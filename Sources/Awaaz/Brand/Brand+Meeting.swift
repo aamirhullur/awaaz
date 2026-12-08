@@ -34,6 +34,12 @@ extension Brand {
         static let appIconSize: CGFloat = 16
         static let linesHeight: CGFloat = 120
         static let linesEnd: CGFloat = 4
+        // ADR 0011 D396
+        static let unheardHeight: CGFloat = 34
+        static let unheardInset: CGFloat = 4
+        static let unheardRadius: CGFloat = 7
+        static let unheardGlyph: SwiftUI.Font = .system(size: 13, weight: .medium)
+        static let unheardSection = 0.5 + sectionGap + unheardHeight + sectionGap - 1
         // ADR 0011 D384
         static let edgeFade: CGFloat = 18
         static let latestSize: CGFloat = 26
@@ -118,6 +124,8 @@ extension Brand.Symbol {
     static let meetingMenu = "ellipsis.circle"
     static let meetingLatest = "arrow.down"
     static let meetingFallbackApp = "phone.fill"
+    static let meetingUnheard = "speaker.slash.fill"
+    static let meetingOpenSettings = "arrow.up.forward"
     static let callService = "globe"
     static let meetingSaved = "checkmark.circle.fill"
 }

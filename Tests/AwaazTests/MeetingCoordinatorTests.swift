@@ -263,6 +263,8 @@ nonisolated final class HeardOrder: Sendable {
         releaseHolds: () -> Void = {},
         window: CallWindow? = nil,
         calendar: any MeetingCalendar = NoCalendar(),
+        systemAudio: @escaping @Sendable () async -> Bool? = { true },
+        open: @escaping (URL) -> Void = { _ in },
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -284,6 +286,8 @@ nonisolated final class HeardOrder: Sendable {
             parts.voices = voices
             parts.process = { _ in window.map { _ in CallWindow.pid } }
             parts.calendar = calendar
+            parts.systemAudio = systemAudio
+            parts.open = open
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)

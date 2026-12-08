@@ -167,7 +167,8 @@ final class AwaazStatusItem: NSObject {
             mark: { [weak self] in self?.mark() },
             pause: { [weak self] in self?.togglePause() },
             end: { [weak self] in self?.end() },
-            menu: { [weak self] in self?.showMenu() })
+            menu: { [weak self] in self?.showMenu() },
+            audioSettings: { [weak self] in self?.appState.meetings.openAudioSettings() })
         let content = LivePanel(
             meetings: appState.meetings, recording: recording,
             appIcon: NSRunningApplication.runningApplications(
@@ -338,8 +339,8 @@ private struct LivePanel: View {
     var body: some View {
         MeetingPanelContent(
             appName: recording.appName, appIcon: appIcon, minute: meetings.minute,
-            isPaused: meetings.isPaused, excerpt: meetings.excerpt, markKeys: markKeys,
-            actions: actions
+            isPaused: meetings.isPaused, excerpt: meetings.excerpt,
+            callUnheard: meetings.callUnheard, markKeys: markKeys, actions: actions
         )
     }
 }
