@@ -47,6 +47,7 @@ nonisolated struct LinesFollow: Equatable {
 
     enum Scroll {
         case stay
+        case hold
         case bottom
         case end
     }
@@ -54,21 +55,26 @@ nonisolated struct LinesFollow: Equatable {
     private(set) var isFollowing = true
     private var asked = Scroll.stay
     private var from: CGFloat?
+    private var scrolling = false
 
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
         if mover == .nobody, let from, new.offset == from, old.offset != from {
             return .stay
         }
+        let held =
+            mover == .nobody && !scrolling && new.offset != old.offset && !new.isAtBottom
+            && !new.grew(from: old)
         if new.rose(from: old), !new.isAtBottom {
             isFollowing = false
             asked = .stay
             from = nil
-            return .stay
+            return held ? .hold : .stay
         }
         switch mover {
         case .person:
             asked = .stay
             from = nil
+            scrolling = false
             isFollowing = new.isAtBottom || isFollowing && new.offset >= old.offset
             return .stay
         case .list:
@@ -95,21 +101,23 @@ nonisolated struct LinesFollow: Equatable {
             } else if asked == .stay {
                 isFollowing = false
             }
-            return .stay
+            return held ? .hold : .stay
         }
     }
 
     mutating func settled(at place: Place) -> Scroll {
         asked = .stay
         from = nil
+        scrolling = false
         if place.isAtBottom { isFollowing = true }
-        return catchUp(at: place)
+        return isFollowing ? catchUp(at: place) : .hold
     }
 
     mutating func jump(at place: Place) -> Scroll {
         isFollowing = true
         from = place.offset
         asked = place.isFlush ? .stay : .end
+        scrolling = asked == .end
         return asked
     }
 
@@ -117,6 +125,7 @@ nonisolated struct LinesFollow: Equatable {
         guard isFollowing, !place.isFlush else { return .stay }
         asked = .bottom
         from = place.offset
+        scrolling = true
         return .bottom
     }
 }
