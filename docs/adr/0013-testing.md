@@ -2143,3 +2143,9 @@ Where: `.github/workflows/sweep.yml`, `script/verify.py` (TIME_LIMITS, AWAAZ_TES
 
 Flaky tests were found one at a time, each when it happened to fail a pull request, and fixed one at a time (eight in one day, 2026-12-08). The sweep finds them all at once: ten jobs on GitHub's Mac runners each run every test target but the UI snapshots with `script/verify.py tests --force`, while two busy processes per core run for the whole run, three rounds in each job, so any test that assumes how fast the machine is fails now rather than at random. It runs on a push to a `sweep/` branch or by hand, and keeps each job's logs. Its per-bundle limit is 15 minutes instead of 5 (`AWAAZ_TESTS_LIMIT`), so a bundle slowed by the load still reports every failure in it instead of being stopped; a real hang still ends at that limit with the stacks of the stuck process.
 
+### D392. A pull request's new or changed test suites run ten times under load before it lands
+
+Where: `script/flake-gate.py`, `.github/workflows/ci.yml` (flake-gate)
+
+A flaky test used to land green and fail later on someone else's pull request, where it had to be found and fixed on its own. On every pull request the `flake-gate` job finds the suites declared (types named `...Tests`) in the Swift files under `Tests/` the pull request adds or changes, builds once from the CI build cache, and runs only those suites ten times while two busy processes per core keep the runner loaded; any failure in any round fails the pull request and prints its issues. A pull request that changes no test file runs no rounds. It runs only those suites, not the whole run again, so it adds minutes; a change that alters a helper several suites share is caught by the sweep (D391) rather than here.
+
