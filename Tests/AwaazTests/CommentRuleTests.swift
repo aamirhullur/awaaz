@@ -21,7 +21,6 @@ import Testing
         ] {
             #expect(paths.contains(path), "the scan found no comment in \(path)")
         }
-        #expect(scan.pointers.contains { $0.path.hasPrefix(".claude/") })
         #expect(scan.pointers.contains { $0.path == "Tests/Emulators/meet/server.mjs" })
     }
 

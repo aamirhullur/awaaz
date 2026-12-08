@@ -459,8 +459,6 @@ def doc_ref_files(repo):
             yield path
         elif re.fullmatch(r"docs/[^/]+\.md", path):
             yield path
-        elif path.startswith(".claude/skills/") and path.endswith(".md"):
-            yield path
 
 
 TOP_LEVEL = ("Sources/", "Tests/", "script/", "docs/", ".github/", ".claude/", "Resources/", "assets/")
