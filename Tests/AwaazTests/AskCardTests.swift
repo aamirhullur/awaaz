@@ -131,7 +131,7 @@ import Testing
         #expect(AskCards.ask(for: huddle).ruleName == "Slack")
     }
 
-    // ADR 0017 D37
+    // ADR 0017 D40
     @Test func keepStartsTheMeetingAndWritesNoRule() async throws {
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)
@@ -144,7 +144,7 @@ import Testing
         await app.state.stopRecording()
     }
 
-    // ADR 0017 D37
+    // ADR 0017 D40
     @Test func alwaysWritesTheRuleForTheAppAndStarts() async throws {
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)
@@ -157,7 +157,7 @@ import Testing
         await app.state.stopRecording()
     }
 
-    // ADR 0017 D37
+    // ADR 0017 D40
     @Test func notNowWritesNothingAndStartsNothing() async throws {
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)

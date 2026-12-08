@@ -9,7 +9,7 @@ import Testing
 
 @testable import Awaaz
 
-// ADR 0017 D36
+// ADR 0017 D39
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct CallWatcherTests {
     static let ember = "com.example.ember"

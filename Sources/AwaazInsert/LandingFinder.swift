@@ -147,7 +147,7 @@ public struct AccessibilityLandingFinder: LandingFinding {
         FocusChanges.stream(in: pid)
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     /// Each change of the app pid's focused window, focused element or a title in it, as when a browser switches tabs, until the stream is dropped.
     @MainActor public func tabChanges(in pid: pid_t) -> AsyncStream<Void> {
         FocusChanges.stream(

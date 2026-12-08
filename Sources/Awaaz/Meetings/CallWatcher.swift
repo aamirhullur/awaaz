@@ -6,7 +6,7 @@ import AwaazMeetings
 import Observation
 import os
 
-// ADR 0017 D36
+// ADR 0017 D39
 @Observable
 final class CallWatcher {
     // ADR 0013 D80
@@ -109,7 +109,7 @@ final class CallWatcher {
         ]
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     func stop() {
         following?.cancel()
         following = nil
@@ -133,7 +133,7 @@ final class CallWatcher {
         if asking == call { asking = nil }
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     func startsAllowed() {
         guard let call = held else { return }
         held = nil
@@ -145,13 +145,13 @@ final class CallWatcher {
         start(call)
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     func rulesChanged() {
         guard following != nil else { return }
         evaluate()
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     private func saw(_ apps: Set<String>) {
         quitting.formIntersection(apps)
         for gone in self.apps.subtracting(apps) {
@@ -172,7 +172,7 @@ final class CallWatcher {
         )
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     func activated(_ pid: pid_t) {
         guard let app = parts.open().first(where: { $0.pid == pid }), let tab = tabs[app.bundleID]
         else { return }
@@ -221,7 +221,7 @@ final class CallWatcher {
         }
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     private func watchTab(of app: CallApp.OpenApp) {
         generation += 1
         let mine = generation
@@ -313,7 +313,7 @@ final class CallWatcher {
         }
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     private func startGrace(of call: CallWatch.Call) {
         graces[call.id]?.cancel()
         graces[call.id] = Task { [weak self, clock = parts.clock] in

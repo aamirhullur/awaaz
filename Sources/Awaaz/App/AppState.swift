@@ -100,7 +100,7 @@ final class AppState {
     let vocabulary = VocabularyModel()
     let coordinator: TakeCoordinator
     let meetings: MeetingCoordinator
-    // ADR 0017 D36
+    // ADR 0017 D39
     let callWatcher: CallWatcher
     @ObservationIgnored let pruner = TakePruner()
     @ObservationIgnored private let previewPanel: PreviewPanel?
@@ -129,7 +129,8 @@ final class AppState {
     @ObservationIgnored private(set) var unified: UnifiedRecognizer?
     // ADR 0002 D2
     @ObservationIgnored private var router: RoutedRecognizer?
-    @ObservationIgnored private(set) var remoteDoor: RemoteDoor?
+    @ObservationIgnored private(set) var remoteDoor: RemoteDoor<AppHearing>?
+    let recentRequests = RecentRequests()
 
     private func watchEnglishModel(_ unified: UnifiedRecognizer) {
         Task { [weak self] in
@@ -193,7 +194,7 @@ final class AppState {
         openStore()
         watchCalls()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
-        remoteDoor?.isOpen = settings.answersOtherApps
+        remoteDoor?.allowed = settings.otherAppsMay
         englishDownload.installed = { [weak self] directory in
             self?.loadDownloadedModel(from: directory)
         }
@@ -230,6 +231,7 @@ final class AppState {
         storeDirectory: URL, custody: StoreOpener.Custody? = .enclave,
         englishDownload: EnglishDownload.Phase = .notNeeded,
         meetingParts: MeetingCoordinator.Parts = MeetingCoordinator.Parts(),
+        remoteFolder: URL? = nil,
         callParts: CallWatcher.Parts = .quiet
     ) {
         self.settings = settings
@@ -250,6 +252,9 @@ final class AppState {
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
+        if let remoteFolder {
+            remoteDoor = RemoteDoor(folder: remoteFolder, hearing: AppHearing(app: self))
+        }
         apply(settings)
         coordinator.store = store
         vocabulary.store = store
@@ -379,7 +384,7 @@ final class AppState {
         menuOpenedAt = AppClock.now
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     // ADR 0003 D207
     var callApps: [CallApp] {
         meetings.recording == nil ? callWatcher.calls.map(CallApp.init) : []
@@ -400,7 +405,7 @@ final class AppState {
         if access != calendarAccess { calendarAccess = access }
     }
 
-    // ADR 0017 D37
+    // ADR 0017 D40
     func answer(_ call: CallWatch.Call, _ answer: AskCards.Answer) async {
         callWatcher.answered(call)
         guard case .keep(let always) = answer else { return }
@@ -412,7 +417,7 @@ final class AppState {
         await meetings.start(app: app.bundleID, name: app.name)
     }
 
-    // ADR 0017 D36
+    // ADR 0017 D39
     private func watchCalls() {
         let callWatcher = callWatcher
         callWatcher.rules = { [weak self] in self?.settings.callRules ?? [:] }
@@ -506,7 +511,9 @@ final class AppState {
         permissions.hotkey = settings.hotkey
         permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
             permissions.locale, unified: unified != nil)
-        remoteDoor?.isOpen = settings.answersOtherApps
+        // ADR 0010 D106
+        if !settings.otherAppsMay.contains(.meetNames) { meetings.meet.end() }
+        remoteDoor?.allowed = settings.otherAppsMay
     }
 
     // ADR 0007 D4

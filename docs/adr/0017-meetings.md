@@ -58,7 +58,7 @@ A line goes through `Shaper.shapedLine` with the person's dictionary and replace
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator), `Tests/AwaazTests/MeetingCoordinatorTests.swift` (MeetingCoordinatorTests.nothingRunsBeforeOrAfterAMeeting)
 
-A meeting is started for one call app and runs both tracks, the mic-use watch, the hearing loop and the cutters only while it records. When none records, no track is open, nothing watches the call app and no sleep or task is pending, so the app stays idle between calls (ADR 0012 D62). The call watch's listener on the HAL (D36) is the one thing that waits between calls, and it wakes only on the HAL's own events. All of a meeting's live state is one value, set at start and cleared at stop, so no part can outlive it.
+A meeting is started for one call app and runs both tracks, the mic-use watch, the hearing loop and the cutters only while it records. When none records, no track is open, nothing watches the call app and no sleep or task is pending, so the app stays idle between calls (ADR 0012 D62). The call watch's listener on the HAL (D39) is the one thing that waits between calls, and it wakes only on the HAL's own events. All of a meeting's live state is one value, set at start and cleared at stop, so no part can outlive it.
 
 ### D10. The meeting ends once the call app has left the microphone and the call has been quiet for 15 s
 
@@ -232,7 +232,7 @@ Which apps carry calls is data, not conditionals: `CallApps.calls` maps each cal
 
 Where: `Sources/AwaazMeetings/CallWatch.swift` (CallWatch, CallWatch.Call.id, CallWatch.micUsers(_:rules:), CallWatch.graceEnded(_:), CallWatch.quit(_:), CallWatch.meeting(isRunning:), CallWatch.answered(_:)), `Tests/AwaazMeetingsTests/CallWatchTests.swift` (CallWatchTests)
 
-The watch is a value: it takes the apps using a microphone, as the app reads them from InputUse (ADR 0003 D200, which already folds a browser's helpers into the browser and leaves Awaaz's own process out), and the person's rules, and returns what to do: ask, start, take back an ask, wait out a call's end, resume it, or end it. Nothing in it reads hardware, a clock or the screen, so every rule is tested with plain values; the app sleeps the grace and tells the watch when it ran out (D36).
+The watch is a value: it takes the apps using a microphone, as the app reads them from InputUse (ADR 0003 D200, which already folds a browser's helpers into the browser and leaves Awaaz's own process out), and the person's rules, and returns what to do: ask, start, take back an ask, wait out a call's end, resume it, or end it. Nothing in it reads hardware, a clock or the screen, so every rule is tested with plain values; the app sleeps the grace and tells the watch when it ran out (D39).
 
 A known call is a call app on the table (D33) or a browser whose tab shows a call service; it is asked about by default. A browser with no call service in front is offered in the Record menu, as before, but never asked about: a browser on the microphone is as often a dictation site, a voice note or a video recorder as a call, and asking about each would teach the person to dismiss the card. An app off the table that holds a microphone, such as a softphone, is offered but not asked about, for the same reason. Awaaz and its other builds (Awaaz Dev, the E2E build), matched by bundle id, are never calls, so a take in one build while the other runs is not a call either; recorders (D24) never are.
 
@@ -248,7 +248,25 @@ Where: `Sources/AwaazCore/CallRule.swift` (CallRule), `Sources/AwaazCore/Setting
 
 Each call has a rule, Ask, Always or Never, kept in `Settings.callRules`. A call app's rule is kept under its bundle id. A call in a browser is kept under its service (meet, slackHuddle, teams, zoom), so Always for Google Meet holds in any browser and does not make every site in that browser record. A call with no rule is asked about, the person's default from the design ("starting a recording asks each time with Always per app"). The settings decode leniently: a stored rule this build does not know drops the stored rules back to none, which means Ask, never Always.
 
-### D36. The app follows the microphone from launch, reads a browser's tab on events only, applies every result in order, and sleeps the grace
+### D36. A call's Meet record ignores what cannot happen and stops growing
+
+Where: `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals)
+
+The record keeps the extension's promises even if a message breaks them: a second `speaking` for a name whose turn is open or whose last turn covers that time (D38), a `stopped` with no open turn or an end before its start, and anything after `left` are ignored, and leaving ends every open turn at the time the app heard it. A call keeps at most 20,000 turns, about one every 0.36 s for two hours, so a sender gone wrong cannot grow it without bound; past that, new turns are dropped and the earlier ones kept, as the speaker naming that reads them needs the whole call.
+
+### D37. The app keeps one Meet record per meeting until the next meeting begins
+
+Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls)
+
+Each connection from the helper speaks for one call, and connections that name the same meeting code share one record; a connection whose roster has not yet named a code has a record of its own until it does. The record lives on the meeting coordinator, which later reads it for the meeting's names, its speaker naming and its end. A record that has left is kept until another meeting begins, so a meeting that ends a little after the person leaves can still read it. At most eight are kept, the oldest dropped first. Turning Names from Meet off ends every record at once, closing its open turns then. Only that a call began or ended is logged, never a name.
+
+### D38. Two tabs on one call make one record
+
+Where: `Sources/Awaaz/Meetings/MeetCalls.swift` (MeetCalls.join, MeetCalls.settle), `Sources/AwaazMeetings/MeetSignals.swift` (MeetSignals.speaking, MeetSignals.merge)
+
+The same call can be open in two tabs or two browsers, and each opens its own connection. Keyed by connection, they made two records and the app read whichever was newer, losing the other's marks (found by review on 2026-12-07). Now the roster is the latest from any connection, the mute the latest said, and the record ends only when the last connection leaves or drops. Both tabs report the same speakers about 250 ms apart, so a `speaking` is ignored while that name's turn is open or when its last turn already covers that time, a `stopped` without an open turn is ignored, and turns are kept in order of their start. A connection that sent marks before its roster named the code brings them along when it joins. That any connection may set the roster is ADR 0015 D27.
+
+### D39. The app follows the microphone from launch, reads a browser's tab on events only, applies every result in order, and sleeps the grace
 
 Where: `Sources/Awaaz/Meetings/CallWatcher.swift` (CallWatcher, CallWatcher.Parts, CallWatcher.saw(_:), CallWatcher.landed(_:for:generation:), CallWatcher.startsAllowed(), CallWatcher.rulesChanged(), CallWatcher.quit(_:), CallWatcher.stop(), CallWatcher.startGrace(of:)), `Sources/AwaazInsert/LandingFinder.swift` (AccessibilityLandingFinder.tabChanges(in:)), `Sources/Awaaz/App/AppState.swift` (AppState.watchCalls(), AppState.callApps, AppState.openStore()), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts), `Tests/AwaazTests/CallWatcherTests.swift` (CallWatcherTests), `Tests/AwaazTests/CallAppTests.swift` (CallAppTests.aCallAppWithManyHelpersOnTheMicrophoneIsAskedAboutOnce)
 
@@ -260,7 +278,7 @@ Every HAL event and every read result is applied to the state as it is when it l
 
 The watch's decisions are acted on here: an ask is kept for the ask card to show; Always starts the meeting through `MeetingCoordinator.start(app:name:)`, held until the store has opened and then started if its rule still says Always, even while the call waits out its grace (an app such as Zoom lets go of the microphone for a moment while it joins audio); a held start is dropped only when its call ends, and the watch then learns that nothing records, so the next call is asked about, and a start that fails tells the watch nothing records, so the next call is not held back; a call off the microphone starts one cancellable sleep of the meeting's grace (D10) on the injected clock, which its return cancels; an app that quits ends its call at once (D34), and stays out of the calls until the HAL reports it off the microphone, so a process list that lags behind the quit cannot bring the call back and ask again. A change to the rules in Settings is applied at once, so an ask whose rule becomes Never goes without waiting for the next microphone event. The watch learns whether a meeting runs by observing the coordinator's phase, so a meeting still starting holds asks back as a recording one does, and one started from the menu does as one started by a rule. The app's closures hold the coordinator and the watcher weakly, and the watcher's stop, also run when it goes away, ends the HAL stream (which removes its listener), removes its notification observers and cancels its sleeps and tab watches. Each change logs only counts (apps on the microphone, calls, known calls) and each decision only its kind, never an app's name, in Awaaz Dev too.
 
-### D37. Keep starts the meeting, Always also writes the call's rule, Not now writes nothing
+### D40. Keep starts the meeting, Always also writes the call's rule, Not now writes nothing
 
 Where: `Sources/Awaaz/App/AppState.swift` (AppState.answer(_:_:)), `Tests/AwaazTests/AskCardTests.swift` (AskCardTests.keepStartsTheMeetingAndWritesNoRule(), AskCardTests.alwaysWritesTheRuleForTheAppAndStarts(), AskCardTests.notNowWritesNothingAndStartsNothing())
 
