@@ -19,15 +19,15 @@ jobs:
       - name: Settings suites under load
         run: |
           swiftc -O script/experiments/prefs.swift -o prefs
-          ./prefs plain 8 60
           cores=$(sysctl -n hw.ncpu)
           hogs=$((cores * 2))
           echo "loading $cores cores with $hogs busy processes"
           for _ in $(seq "$hogs"); do yes > /dev/null & done
           trap 'kill $(jobs -p) 2>/dev/null' EXIT
-          ./prefs plain 8 180
-          ./prefs plain 32 180
-          ./prefs sync 32 180
+          ./prefs plain 32 400
+          ./prefs subclass 32 400
+          ./prefs plain 32 400
+          ./prefs subclass 32 400
 
   # ADR 0013 D392
   ui:
