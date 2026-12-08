@@ -40,23 +40,15 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
             case name(String)
         }
         var keys: [Key: Int] = [:]
-        var groups: [(name: String?, source: MeetingSpeakerRecord.NameSource?, voices: Set<Int>)] =
-            []
+        var groups: [(name: String?, voices: Set<Int>, meetLines: Bool)] = []
         var assigned: [Int64: Int] = [:]
         var unvoiced = naming?.lines.makeIterator()
         for (line, voice) in zip(calls, voices) {
             let key: Key
-            var source: MeetingSpeakerRecord.NameSource?
             if let voice {
-                if let given = named[voice] {
-                    key = .name(given.name)
-                    source = given.source
-                } else {
-                    key = .voice(voice)
-                }
+                key = named[voice].map { Key.name($0.name) } ?? Key.voice(voice)
             } else if case .some(.some(let name)) = unvoiced?.next() {
                 key = .name(name)
-                source = .meet
             } else {
                 continue
             }
@@ -64,19 +56,33 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
                 keys[key]
                 ?? {
                     let name: String? = if case .name(let name) = key { name } else { nil }
-                    groups.append((name, source, []))
+                    groups.append((name, [], false))
                     keys[key] = groups.count - 1
                     return groups.count - 1
                 }()
-            if let voice { groups[group].voices.insert(voice) }
-            if source == .meet { groups[group].source = .meet }
+            if let voice {
+                groups[group].voices.insert(voice)
+            } else {
+                groups[group].meetLines = true
+            }
             assigned[line.id] = group
         }
         let speakers = groups.enumerated().map { index, group in
-            let heard = sorting.flatMap { Self.voice(of: group.voices, in: $0) }
+            // ADR 0007 D114
+            // A speaker's name is Meet's when Meet named one of its voices, a voiceprint's when only voiceprints did, and Meet's when it has no voice but lines Meet named; it keeps only the voices of that source, so a voice a voiceprint named never teaches under Meet's name.
+            let sources = Set(group.voices.compactMap { named[$0]?.source })
+            let source: MeetingSpeakerRecord.NameSource? =
+                if group.name == nil {
+                    nil
+                } else if sources.contains(.meet) || (sources.isEmpty && group.meetLines) {
+                    .meet
+                } else {
+                    .voiceprint
+                }
+            let teaching = group.voices.filter { named[$0]?.source == source }
+            let heard = sorting.flatMap { Self.voice(of: teaching, in: $0) }
             return MeetingSpeakerRecord(
-                label: index + 1, name: group.name,
-                nameSource: group.name == nil ? nil : group.source,
+                label: index + 1, name: group.name, nameSource: source,
                 voice: heard?.voice, speech: heard?.speech)
         }
         self.speakers = speakers

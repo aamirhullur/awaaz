@@ -278,6 +278,38 @@ import Testing
         #expect(assigned.speakers.map(\.name) == ["Bram Kessler", "Juno Achterberg"])
         #expect(assigned.speakers.map(\.nameSource) == [.meet, .voiceprint])
     }
+
+    // ADR 0007 D114
+    @Test func aVoiceAVoiceprintNamedNeverJoinsTheVoiceOfMeetsSpeakerOfThatName() throws {
+        func line(_ id: Int64, _ start: Double, _ end: Double) -> MeetingLineRecord {
+            MeetingLineRecord(id: id, track: .call, start: start, end: end, heard: "", text: "")
+        }
+        let sorting = SpeakerSorting(
+            spans: [
+                SpeakerSpan(start: 0, end: 2, speaker: 0),
+                SpeakerSpan(start: 3, end: 5, speaker: 1),
+                SpeakerSpan(start: 6, end: 8, speaker: 2),
+            ],
+            speech: [40, 40, 40], centroids: [[1, 0], [0, 1], [-1, 0]])
+        let marks = MeetMarks([
+            .init(name: "Bram Kessler", start: 0, end: 2),
+            .init(name: "Wren Halloway", start: 9, end: 11),
+        ])
+        let prints = [
+            Voiceprint(name: "Bram Kessler", embedding: [0, 1], speech: 60),
+            Voiceprint(name: "Wren Halloway", embedding: [-1, 0], speech: 60),
+        ]
+        let assigned = SpeakerAssignment(
+            [line(1, 0, 2), line(2, 3, 5), line(3, 6, 8), line(4, 9, 11)], by: sorting,
+            marks: marks, voiceprints: prints)
+        #expect(assigned.speakers.map(\.name) == ["Bram Kessler", "Wren Halloway"])
+        #expect(assigned.lines[1] == assigned.lines[2] && assigned.lines[3] == assigned.lines[4])
+        #expect(
+            assigned.speakers.map(\.nameSource) == [.meet, .voiceprint],
+            "Wren's voice was named by a voiceprint; only a line no voice covers was Meet's")
+        let bram = try #require(assigned.speakers.first)
+        #expect(bram.voice == [1, 0] && bram.speech == 40, "Meet's voice alone, so a match never teaches")
+    }
 }
 
 /// Hands out one fake pass per meeting, in order.

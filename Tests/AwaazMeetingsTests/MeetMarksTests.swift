@@ -96,6 +96,59 @@ import Testing
         #expect(naming.lines == ["Odile", nil])
     }
 
+    /// Two minutes of Tamsin, Odile and Bram speaking 7 s each in turn, each voice its own, with Meet's marks for each turn a little late and a second long at the end.
+    static func turns() -> (lines: [Line], marks: [Mark]) {
+        let names = ["Tamsin", "Odile", "Bram"]
+        let turns = (0..<15).map { (name: $0 % 3, start: Double($0) * 8) }
+        return (
+            turns.map { Line(start: $0.start, end: $0.start + 7, voice: $0.name) },
+            turns.map { Mark(name: names[$0.name], start: $0.start + 0.3, end: $0.start + 8) }
+        )
+    }
+
+    // ADR 0017 D42
+    @Test func aNameMarkedThroughEveryoneElsesTurnsNamesNoOne() {
+        let (lines, marks) = Self.turns()
+        let stuck = MeetMarks(marks + [Mark(name: "Juno", start: 0, end: 120)])
+        #expect(stuck.names(of: lines).voices == [0: "Tamsin", 1: "Odile", 2: "Bram"])
+        #expect(stuck.name(from: 8, to: 15, lag: 0) == "Odile")
+        #expect(stuck.lag(over: lines) == MeetMarks(marks).lag(over: lines))
+    }
+
+    @Test func someoneWhoTalksMostStillNamesTheirVoice() {
+        var lines: [Line] = []
+        var marks: [Mark] = []
+        for turn in 0..<6 {
+            let start = Double(turn) * 30
+            lines.append(Line(start: start, end: start + 20, voice: 0))
+            marks.append(Mark(name: "Bram", start: start + 0.3, end: start + 22))
+            lines.append(Line(start: start + 20.5, end: start + 21.5, voice: 1))
+            marks.append(Mark(name: "Tamsin", start: start + 20.8, end: start + 22.5))
+            lines.append(Line(start: start + 23, end: start + 29, voice: 1))
+            marks.append(Mark(name: "Tamsin", start: start + 23.3, end: start + 30))
+        }
+        #expect(
+            MeetMarks(marks).names(of: lines).voices == [0: "Bram", 1: "Tamsin"],
+            "Bram's mark runs over Tamsin's short answers, not over most of her time")
+    }
+
+    @Test func aMarkOverTheWholeCallKeepsNamingAsQuickAsWithout() {
+        var lines: [Line] = []
+        var marks: [Mark] = []
+        for turn in 0..<3000 {
+            let start = Double(turn) * 2
+            lines.append(Line(start: start, end: start + 1.5, voice: turn % 2))
+            marks.append(Mark(name: turn % 2 == 0 ? "Tamsin" : "Odile", start: start, end: start + 1.5))
+        }
+        let plain = MeetMarks(marks)
+        let stuck = MeetMarks([Mark(name: "Juno", start: 0, end: 6000)] + marks)
+        func fastest(_ marks: MeetMarks) -> Duration {
+            (0..<3).map { _ in ContinuousClock().measure { _ = marks.names(of: lines) } }.min()!
+        }
+        #expect(stuck.names(of: lines).voices == [0: "Tamsin", 1: "Odile"])
+        #expect(fastest(stuck) < fastest(plain) * 20, "every line used to walk every mark since the long one")
+    }
+
     @Test func aRecordsMarksAreSecondsFromTheMeetingsStartAndAnOpenTurnEndsNow() {
         let start = Date(timeIntervalSince1970: 1_000_000)
         var signals = MeetSignals()

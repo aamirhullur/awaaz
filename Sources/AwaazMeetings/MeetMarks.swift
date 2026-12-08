@@ -47,21 +47,25 @@ public struct MeetMarks: Sendable, Equatable {
     public static let leastMargin = 0.15
     /// A voice takes a name only when its marks cover `leastShare` of its lines and the name holds at least this share of its marked time.
     public static let leastVoiceShare = 0.5
+    /// A name marked through this share of the time the others are marked names no one...
+    public static let mostShared = 0.75
+    /// ...once the others are marked this many seconds.
+    public static let leastOthers = 10.0
 
     /// The marks, in the order they began.
     public let marks: [Mark]
-    private let latestEnd: [Double]
+    /// The marks that name lines, each name's joined where they overlap, in the order they began.
+    private let named: [String: [Mark]]
 
     /// Marks from their parts.
     public init(_ marks: [Mark]) {
-        self.marks = marks.filter { $0.end > $0.start }.sorted {
+        let marks = marks.filter { $0.end > $0.start }.sorted {
             ($0.start, $0.end, $0.name) < ($1.start, $1.end, $1.name)
         }
-        var latest = -Double.infinity
-        latestEnd = self.marks.map { mark in
-            latest = max(latest, mark.end)
-            return latest
-        }
+        self.marks = marks
+        var named = Dictionary(grouping: marks, by: \.name).mapValues(Self.joined)
+        while let stuck = Self.stuck(in: named) { named[stuck] = nil }
+        self.named = named
     }
 
     /// The marks of a Meet record, in seconds since `start`; a turn still open ends at `now`.
@@ -91,17 +95,18 @@ public struct MeetMarks: Sendable, Equatable {
         return best.lag
     }
 
-    /// The seconds each name was marked from `start` to `end`, the marks shifted back by `lag`.
+    /// The seconds each name was marked from `start` to `end`, the marks shifted back by `lag`; a name `mostShared` leaves out counts for nothing.
     public func overlap(from start: Double, to end: Double, lag: Double) -> [String: Double] {
         var covered: [String: Double] = [:]
         let from = start + lag
         let to = end + lag
-        var index = firstEndingAfter(from)
-        while index < marks.count, marks[index].start < to {
-            let mark = marks[index]
-            let seconds = min(mark.end, to) - max(mark.start, from)
-            if seconds > 0 { covered[mark.name, default: 0] += seconds }
-            index += 1
+        for (name, marks) in named {
+            var index = Self.firstEnding(after: from, in: marks)
+            while index < marks.count, marks[index].start < to {
+                let seconds = min(marks[index].end, to) - max(marks[index].start, from)
+                if seconds > 0 { covered[name, default: 0] += seconds }
+                index += 1
+            }
         }
         return covered
     }
@@ -152,12 +157,59 @@ public struct MeetMarks: Sendable, Equatable {
         return Naming(voices: voices, lines: own)
     }
 
-    private func firstEndingAfter(_ time: Double) -> Int {
+    /// One name's marks, in the order they began, joined where they overlap or touch, so each ends before the next begins.
+    private static func joined(_ marks: [Mark]) -> [Mark] {
+        var joined: [Mark] = []
+        for mark in marks {
+            if let last = joined.last, mark.start <= last.end {
+                joined[joined.count - 1] = Mark(
+                    name: last.name, start: last.start, end: max(last.end, mark.end))
+            } else {
+                joined.append(mark)
+            }
+        }
+        return joined
+    }
+
+    // ADR 0017 D42
+    /// The name marked through `mostShared` of the time any other name is, once the others are marked `leastOthers` seconds, the most shared first: an indicator that stuck on, or a microphone left open in a noisy room, marks everyone's turns and so tells no one apart.
+    private static func stuck(in named: [String: [Mark]]) -> String? {
+        var edges: [(time: Double, change: Int, name: String)] = []
+        for mark in named.values.joined() {
+            edges.append((mark.start, 1, mark.name))
+            edges.append((mark.end, -1, mark.name))
+        }
+        edges.sort { ($0.time, $0.change) < ($1.time, $1.change) }
+        var open: Set<String> = []
+        var anyone = 0.0
+        var alone: [String: Double] = [:]
+        var last = edges.first?.time ?? 0
+        for edge in edges {
+            if !open.isEmpty { anyone += edge.time - last }
+            if open.count == 1, let only = open.first { alone[only, default: 0] += edge.time - last }
+            last = edge.time
+            if edge.change > 0 { open.insert(edge.name) } else { open.remove(edge.name) }
+        }
+        var most: (name: String, share: Double)?
+        for (name, marks) in named {
+            let others = anyone - alone[name, default: 0]
+            guard others >= leastOthers else { continue }
+            let marked = marks.reduce(0.0) { $0 + ($1.end - $1.start) }
+            let share = (marked - alone[name, default: 0]) / others
+            guard share >= mostShared else { continue }
+            if let current = most, (current.share, name) >= (share, current.name) { continue }
+            most = (name, share)
+        }
+        return most?.name
+    }
+
+    /// The first of `marks`, which each end before the next begins, that ends after `time`.
+    private static func firstEnding(after time: Double, in marks: [Mark]) -> Int {
         var low = 0
-        var high = latestEnd.count
+        var high = marks.count
         while low < high {
             let middle = (low + high) / 2
-            if latestEnd[middle] > time { high = middle } else { low = middle + 1 }
+            if marks[middle].end > time { high = middle } else { low = middle + 1 }
         }
         return low
     }
