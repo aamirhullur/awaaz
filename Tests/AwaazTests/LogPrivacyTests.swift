@@ -22,7 +22,7 @@ import Testing
                 "id", "screen.names.count", "(ContinuousClock.now - started).milliseconds", "id",
                 "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id",
                 "reason", "id", "id", "reason", "way.caption", "way.caption", "way.caption",
-                "way.caption", "field.print.role", "self.focus.snapshot()?.role ?? \"nothing\"",
+                "way.caption", "field.print.role", "stayed ?? \"nothing\"", "id",
                 "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
                 "Self.name(of: session.machine.phase)", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",

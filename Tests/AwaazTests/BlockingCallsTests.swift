@@ -31,7 +31,7 @@ import Testing
         "AwaazContext/SystemAccessibility.swift": (
             2,
             "the window's text for screen words, off the main thread (screenWords); the take's "
-                + "context at hotkey down is still read on the main actor (#77)"
+                + "context at hotkey down is still read on the main actor (#4)"
         ),
         "AwaazInsert/AccessibilityFieldEditor.swift": (
             2, "the undo's select and delete, asked through AccessibilityRequests"
@@ -39,7 +39,7 @@ import Testing
         "AwaazInsert/AccessibilityFocusReader.swift": (
             4,
             "the reads every reader shares, asked through AccessibilityRequests or on the "
-                + "watcher thread; the take's context at hotkey down on the main actor (#77)"
+                + "watcher thread; the take's context at hotkey down on the main actor (#4)"
         ),
         "AwaazInsert/AccessibilityWatchSystem.swift": (3, "the field watcher's, on its thread"),
         "AwaazInsert/AccessibilityWatchedField.swift": (3, "the field watcher's, on its thread"),
