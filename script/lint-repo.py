@@ -180,11 +180,27 @@ def comments(path, text):
             if index >= 0:
                 found.append((number, line[index:].strip()))
             offset += len(line) + 1
-    elif language in ("shell", "yaml"):
+    elif language == "shell":
         for number, line in enumerate(lines, 1):
             index = hash_comment(line)
             if index is not None:
                 found.append((number, line[index:].strip()))
+    elif language == "yaml":
+        block = None
+        for number, line in enumerate(lines, 1):
+            indent = len(line) - len(line.lstrip(" "))
+            if not line[indent:].strip():
+                continue
+            if block is not None:
+                if indent > block:
+                    continue
+                block = None
+            index = hash_comment(line)
+            if index is not None:
+                found.append((number, line[index:].strip()))
+            content = (line if index is None else line[:index]).strip(" ")
+            if re.search(r"(^|[:\-\s])[|>][+\-]?[0-9]?[+\-]?$", content):
+                block = len(re.match(r"(?: |- )*", line).group(0))
     return found
 
 
@@ -774,6 +790,7 @@ def self_test():
         ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "let a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "// see ADR" + " 0003 D1 for why\n"}),
         ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let a = 1// ADR" + " 0003 D1\nlet b = 2 // ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", "Sources/A.swift": "let reason = \"ADR" + " 0003 D1\" // ADR" + " 0003 D2\n"}),
         ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/* a note\n*/\nlet a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "/*\n// ADR" + " 0003 D1\n*/\nlet a = 1\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", ".github/workflows/a.yml": "steps:\n  # ADR" + " 0003 D1\n  - run: |\n      echo one\n"}, {"docs/adr/0003-area.md": "### D1. One\n", ".github/workflows/a.yml": "steps:\n  - run: |\n      # ADR" + " 0003 D1\n      echo one\n"}),
         ("ascii", {"Tests/Fixtures/a.rttm": "SPEAKER a 1 0.0 1.0\n"}, {"Tests/Fixtures/a.rttm": "SPEAKER \u00e9 1 0.0 1.0\n"}),
         ("paragraph", {"docs/a.md": "Text.\n\n    code\n    more code\n\nA | B\n--- | ---\n1 | 2\n3 | 4\n"}, {"docs/a.md": "Text.\n\nA | B\nwrapped\n"}),
         ("personal", {"docs/a.md": "see https://github.com" + home + "someone/x\n"}, {"docs/a.md": "see file://" + home + "someone/x\n"}),
