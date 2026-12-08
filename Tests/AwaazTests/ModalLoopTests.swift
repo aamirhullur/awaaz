@@ -56,7 +56,7 @@ import Testing
         ),
         "AwaazTests/BlockingCallsTests.swift": (1, "the blocking-call scan's own pattern"),
         "AwaazTests/ModalLoopTests.swift": (
-            13,
+            19,
             "the scan's own patterns and samples, and the loops each check runs in a child process of its own"
         ),
     ]

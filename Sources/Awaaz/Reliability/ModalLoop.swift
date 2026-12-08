@@ -2,7 +2,7 @@ import AppKit
 
 // ADR 0012 D69
 enum ModalLoop {
-    private static var busy = false
+    private static var queued = false
 
     static func press(_ button: NSButton) {
         button.performClick(nil)
@@ -29,11 +29,11 @@ enum ModalLoop {
 
     // ADR 0012 D71
     static func run(_ loop: @escaping () -> Void) {
-        guard !busy else { return }
-        busy = true
+        guard !queued else { return }
+        queued = true
         let main = CFRunLoopGetMain()
         CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
-            defer { busy = false }
+            queued = false
             loop()
         }
         CFRunLoopWakeUp(main)

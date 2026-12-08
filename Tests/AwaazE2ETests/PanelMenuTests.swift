@@ -9,44 +9,72 @@ extension E2E {
         static let held: Duration = .seconds(8)
         static let stallLimit: Duration = .seconds(5)
 
+        struct Answer: Sendable {
+            let took: Duration
+            let finished: ContinuousClock.Instant
+            let failure: String?
+            let lines: Int?
+        }
+
         struct Answers {
-            var count = 0
+            var asked = 0
+            var answered = 0
             var slowest: Duration = .zero
             var failures: [String] = []
+            var linesDuringTheHold: Int?
+            var elapsed: Duration = .zero
         }
 
         static func list(_ socket: String) async throws -> RemoteMeetings.Run {
             try await RemoteMeetings.awaaz(["--socket", socket, "meetings", "list", "--limit", "5"])
         }
 
-        static func recordedLines(_ socket: String) async throws -> Int? {
-            let run = try await list(socket)
-            guard run.status == 0 else { return nil }
-            let row = run.output.split(separator: "\n").first { $0.contains("  recording  ") }
+        static func recordingLines(in output: String) -> Int? {
+            let row = output.split(separator: "\n").first { $0.contains("  recording  ") }
             return row.flatMap { row in
                 row.firstMatch(of: #/  (\d+) lines?  /#).flatMap { Int($0.1) }
             }
         }
 
+        static func ask(_ socket: String, clock: ContinuousClock) async -> Answer {
+            let asked = clock.now
+            do {
+                let run = try await list(socket)
+                let ok = run.status == 0 && !run.output.isEmpty
+                return Answer(
+                    took: clock.now - asked, finished: clock.now,
+                    failure: ok ? nil : "exit \(run.status): \(run.errors)",
+                    lines: ok ? recordingLines(in: run.output) : nil)
+            } catch {
+                return Answer(
+                    took: clock.now - asked, finished: clock.now, failure: "\(error)", lines: nil)
+            }
+        }
+
         static func answers(socket: String, until end: ContinuousClock.Instant) async -> Answers {
             let clock = ContinuousClock()
-            var answers = Answers()
-            while clock.now < end {
-                let asked = clock.now
-                do {
-                    let run = try await list(socket)
-                    answers.slowest = max(answers.slowest, clock.now - asked)
-                    if run.status == 0, !run.output.isEmpty {
-                        answers.count += 1
-                    } else {
-                        answers.failures.append("exit \(run.status): \(run.errors)")
-                    }
-                } catch {
-                    answers.failures.append("\(error)")
+            let start = clock.now
+            return await withTaskGroup(of: Answer.self) { group in
+                var answers = Answers()
+                while start + .seconds(answers.asked) < end {
+                    try? await Task.sleep(until: start + .seconds(answers.asked), clock: clock)
+                    group.addTask { await Self.ask(socket, clock: clock) }
+                    answers.asked += 1
                 }
-                try? await Task.sleep(until: asked + .seconds(1), clock: clock)
+                answers.elapsed = clock.now - start
+                for await answer in group {
+                    answers.slowest = max(answers.slowest, answer.took)
+                    if let failure = answer.failure {
+                        answers.failures.append(failure)
+                    } else {
+                        answers.answered += 1
+                    }
+                    if answer.finished <= end, let lines = answer.lines {
+                        answers.linesDuringTheHold = max(answers.linesDuringTheHold ?? 0, lines)
+                    }
+                }
+                return answers
             }
-            return answers
         }
 
         @Test func thePanelsMenuHeldOpenPastTheStallLimitLeavesTheAppAnswering() async throws {
@@ -70,23 +98,26 @@ extension E2E {
                 let menu = try await Wait.value("the menu opened from the panel") {
                     app.statusItem?.children.first { $0.role == "AXMenu" }
                 }
+                let first = try await Self.list(socket)
                 let before = try #require(
-                    try await Self.recordedLines(socket), "the recording in the meeting list")
+                    Self.recordingLines(in: first.output), "the recording in the meeting list")
                 let end = ContinuousClock.now + Self.held
                 let asking = Task { await Self.answers(socket: socket, until: end) }
                 try? await Task.sleep(until: end, clock: .continuous)
-                let after = try await Self.recordedLines(socket)
                 try menu.perform("AXCancel")
                 let answers = await asking.value
                 #expect(answers.failures.isEmpty, "requests failed: \(answers.failures)")
-                #expect(answers.count >= 7, "only \(answers.count) answers in \(Self.held)")
+                #expect(
+                    answers.asked >= Int(answers.elapsed / .seconds(1)),
+                    "\(answers.asked) requests started in \(answers.elapsed), one a second")
+                #expect(answers.answered == answers.asked)
                 #expect(
                     answers.slowest < Self.stallLimit,
                     "the app took \(answers.slowest) to answer while its menu was open; the installed app restarts after \(Self.stallLimit)"
                 )
                 #expect(
-                    (after ?? 0) > before,
-                    "the call stored no line while the menu was open: \(before) then \(String(describing: after))"
+                    (answers.linesDuringTheHold ?? 0) > before,
+                    "the call stored no line while the menu was open: \(before), then \(String(describing: answers.linesDuringTheHold)) in answers that came during the hold"
                 )
             }
         }
