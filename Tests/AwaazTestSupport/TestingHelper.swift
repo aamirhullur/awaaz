@@ -1,8 +1,15 @@
 import Foundation
 import MachO
 
-// ADR 0013 D395
+// ADR 0013 D397
 public enum TestingHelper {
+    public struct NotTheTestingHelper: Error, CustomStringConvertible {
+        public let arguments: [String]
+        public var description: String {
+            "run by \(arguments), not the testing helper this re-runs"
+        }
+    }
+
     public struct Outcome: Sendable {
         public let exited: Bool
         public let status: Int32
@@ -18,7 +25,7 @@ public enum TestingHelper {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--test-bundle-path"),
             index + 1 < arguments.count
-        else { throw CocoaError(.executableNotLoadable) }
+        else { throw NotTheTestingHelper(arguments: arguments) }
         let errors = NSTemporaryDirectory() + "awaaz-helper-\(UUID().uuidString).stderr"
         FileManager.default.createFile(atPath: errors, contents: nil)
         defer { try? FileManager.default.removeItem(atPath: errors) }
