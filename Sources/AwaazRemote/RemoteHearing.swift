@@ -14,4 +14,7 @@ public protocol RemoteHearing: Sendable {
 
     /// Reads meetings without changing them; throws notFound for a meeting the store does not hold.
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply
+
+    /// Takes one signal from a Meet call, in the order it was sent; `call` is the same for every signal of one connection, which ends with left.
+    func meet(_ signal: MeetSignal, call: Int) async
 }
