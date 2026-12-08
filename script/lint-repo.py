@@ -121,6 +121,18 @@ def line_of(text, index):
 
 
 
+POINTER = re.compile(r"(?:.*?[ \t])?(?://|#) ADR \d{4} D\d+[ \t]*")
+
+
+def line_start(text, index):
+    return text.rfind("\n", 0, index) + 1
+
+
+def line_end(text, index):
+    end = text.find("\n", index)
+    return len(text) if end < 0 else end
+
+
 def check_adr(repo):
     problems = []
     decisions = {}
@@ -156,7 +168,8 @@ def check_adr(repo):
                 quoted = swift_strings(text) if quoted is None else quoted
                 if any(start <= pointer.start() < end for start, end in quoted):
                     continue
-            named.add((record, decision))
+            if POINTER.fullmatch(text, line_start(text, pointer.start()), line_end(text, pointer.end())):
+                named.add((record, decision))
             if decision in decisions.get(record, set()):
                 continue
             problems.append(problem(
@@ -698,6 +711,8 @@ def self_test():
         ("adr", {}, {"Sources/A.swift": "let text = \"" + pointer + "9\"\n"}),
         ("adr", {}, {"Extensions/chrome/a.js": pointer + "9\n"}),
         ("adr", {}, {"script/a.bash": "#!/bin/bash\n# ADR" + " 0001 D9\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1\n# ADR" + " 0003 D2\n"}, {"docs/adr/0003-area.md": "### D1. One\n\n### D2. Two\n", ".github/workflows/a.yml": "# ADR" + " 0003 D1, ADR" + " 0003 D2\n"}),
+        ("adr", {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "let a = 1 // ADR" + " 0003 D1\n"}, {"docs/adr/0003-area.md": "### D1. One\n", "Sources/A.swift": "// see ADR" + " 0003 D1 for why\n"}),
         ("ascii", {"Tests/Fixtures/a.rttm": "SPEAKER a 1 0.0 1.0\n"}, {"Tests/Fixtures/a.rttm": "SPEAKER \u00e9 1 0.0 1.0\n"}),
         ("paragraph", {"docs/a.md": "Text.\n\n    code\n    more code\n\nA | B\n--- | ---\n1 | 2\n3 | 4\n"}, {"docs/a.md": "Text.\n\nA | B\nwrapped\n"}),
         ("personal", {"docs/a.md": "see https://github.com" + home + "someone/x\n"}, {"docs/a.md": "see file://" + home + "someone/x\n"}),
