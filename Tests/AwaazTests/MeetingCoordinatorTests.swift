@@ -968,6 +968,43 @@ nonisolated final class HeardOrder: Sendable {
         }
     }
 
+    // ADR 0001 D74
+    @Test(.timeLimit(.minutes(3)))
+    func aStopEndsWhenTheLastTakeIsNeverPutAway() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
+        )
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    recognizer.cancelsWaiting == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                }, "the take ended and the recognizer never put it away")
+            call.play(through: 5.5)
+            let stopped = Finished()
+            Task {
+                await call.meetings.stop()
+                stopped.value = true
+            }
+            let ended = await call.rig.clock.run(budget: TakeCoordinator.stuckAfter) {
+                stopped.value
+            }
+            recognizer.endCancels()
+            #expect(ended, "Stop ends once the take's put-away is found stuck")
+            #expect(await eventually { stopped.value })
+            #expect(call.lines.isEmpty, "the phrase the stuck recognizer could not hear is lost")
+            #expect(call.transcript?.meeting.state == .ready)
+        }
+    }
+
     // ADR 0017 D13
     @Test func aStopWithAPieceInTheEngineAndSpeechStillOpenHearsItAll() async throws {
         try await withCall { call in
