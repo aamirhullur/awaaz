@@ -704,6 +704,7 @@ final class MeetingCoordinator {
         else { return }
         if track == .call {
             live?.callSettled = cut.settled
+            if let change = cut.hearing { hearing(change) }
             // ADR 0017 D10
             if cut.spoke, live?.grace != nil, case .recording(let recording) = phase {
                 startGrace(ending: recording)
