@@ -170,7 +170,7 @@ ALLOWED = [
 
 COPIED = ("release.sh", "run.sh", "dev-sync.sh", "person-only.sh")
 APPS = ("Applications/Awaaz.app/Contents/MacOS/Awaaz", "dist/Awaaz Dev.app/Contents/MacOS/Awaaz Dev")
-FAKED = ("bin/pkill", "bin/pgrep", "bin/rm", "bin/ditto", "bin/open", "bin/plutil",
+FAKED = ("bin/pkill", "bin/pgrep", "bin/rm", "bin/ditto", "bin/open", "bin/plutil", "bin/mktemp",
          "script/verify.py", "script/build.sh") + APPS
 REFUSED = "for a person at a terminal"
 RUNS = [
@@ -195,8 +195,9 @@ def sandboxed(root, name, terminal):
         for fake in FAKED:
             path = os.path.join(folder, fake)
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            printed = 'echo "$HOME/made"\n' if fake == "bin/mktemp" else ""
             with open(path, "w") as handle:
-                handle.write(f'#!/bin/sh\necho "$(basename "$0") $*" >> "{record}"\n')
+                handle.write(f'#!/bin/sh\necho "$(basename "$0") $*" >> "{record}"\n{printed}')
             os.chmod(path, 0o755)
         command = ["bash", os.path.join(folder, "script", name)]
         if terminal:
