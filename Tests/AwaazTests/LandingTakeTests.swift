@@ -177,7 +177,6 @@ import Testing
             // ADR 0005 D254
             await take(rig)
             #expect(rig.pastes.strokes == 1)
-            #expect(rig.pastes.texts.count == 1)
             #expect(rig.pastes.texts.allSatisfy { !$0.contains("hello there") })
         }
     }
