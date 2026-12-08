@@ -444,6 +444,11 @@ extension E2E {
                 }
                 #expect(
                     Self.rows(panel).last == followed, "Latest moved with no new line to follow")
+
+                try #require(app.statusItem).press()
+                try await Wait.until("a second click to close the panel") {
+                    Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
+                }
             }
         }
 

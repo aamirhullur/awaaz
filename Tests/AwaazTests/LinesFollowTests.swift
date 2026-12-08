@@ -167,6 +167,36 @@ import Testing
         #expect(arrived == .stay && follow.isFollowing)
     }
 
+    @Test func aCatchUpsAnimationRestartingFromItsStartIsTheListsOwnMove() {
+        var follow = LinesFollow()
+        let grew = follow.moved(
+            from: Self.place(0, content: 114), to: Self.place(0, content: 202), by: .nobody)
+        #expect(grew == .bottom)
+        let target = Self.place(54, content: 187)
+        let landed = follow.moved(from: Self.place(0, content: 202), to: target, by: .nobody)
+        #expect(landed == .stay && follow.isFollowing)
+        let restart = follow.moved(from: target, to: Self.place(0, content: 187), by: .nobody)
+        #expect(
+            restart == .stay && follow.isFollowing,
+            "the animation starts over from where the scroll began, before its phase is reported")
+        _ = follow.moved(
+            from: Self.place(0, content: 187), to: Self.place(69, content: 209), by: .list)
+        let rested = follow.settled(at: Self.place(69, content: 209))
+        #expect(rested == .bottom, "rows measured on the way, so it goes the last 7 pt")
+    }
+
+    @Test func aMoveBackToTheScrollsStartOnceItIsUnderWayIsTheReaders() {
+        var follow = LinesFollow()
+        _ = follow.moved(
+            from: Self.place(0, content: 114), to: Self.place(0, content: 202), by: .nobody)
+        _ = follow.moved(
+            from: Self.place(0, content: 202), to: Self.place(30, content: 202), by: .list)
+        let up = follow.moved(
+            from: Self.place(30, content: 202), to: Self.place(0, content: 202), by: .nobody)
+        #expect(
+            up == .stay && !follow.isFollowing, "the animation is under way, so it is the reader")
+    }
+
     @Test func aScrollThatNeverCameThenAWheelNotchUpStopsFollowing() {
         var follow = LinesFollow()
         let asked = follow.moved(
