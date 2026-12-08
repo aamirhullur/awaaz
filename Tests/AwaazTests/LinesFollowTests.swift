@@ -444,6 +444,64 @@ import Testing
         #expect(follow.isFollowing && rest == .bottom, "a shrink of 23, shifts of 10 and 13")
     }
 
+    static func shrunkDuringACatchUp() -> LinesFollow {
+        var follow = catchUpAfterANudge()
+        _ = follow.moved(
+            from: tall(1419, content: 1575), to: tall(1419, content: 1552), by: .nobody)
+        return follow
+    }
+
+    @Test func aShiftThatComesWithANewLineKeepsItFollowing() {
+        var follow = Self.shrunkDuringACatchUp()
+        let shifted = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1396, content: 1583), by: .nobody)
+        #expect(
+            follow.isFollowing && shifted == .bottom,
+            "the rows shrank 23 pt, then the offset fell 23 as a new line arrived")
+    }
+
+    @Test func aShiftThatComesWithASmallRegrowKeepsItFollowing() {
+        var follow = Self.shrunkDuringACatchUp()
+        let shifted = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1396, content: 1554), by: .nobody)
+        #expect(
+            follow.isFollowing && shifted == .bottom,
+            "the rows shrank 23 pt, then the offset fell 23 as another row grew 2")
+    }
+
+    @Test func aShiftSplitAcrossTheShrinkAndTheNextUpdateKeepsItFollowing() {
+        var follow = Self.catchUpAfterANudge()
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1575), to: Self.tall(1409, content: 1552), by: .nobody)
+        let rest = follow.moved(
+            from: Self.tall(1409, content: 1552), to: Self.tall(1396, content: 1552), by: .nobody)
+        #expect(
+            follow.isFollowing && rest == .bottom,
+            "a shrink of 23 with a shift of 10 in one update, then the other 13")
+    }
+
+    @Test func aShiftAfterTheVisibleHeightChangedKeepsItFollowing() {
+        var follow = Self.shrunkDuringACatchUp()
+        let wider = LinesFollow.Place(offset: 1419, content: 1552, visible: 140)
+        _ = follow.moved(from: Self.tall(1419, content: 1552), to: wider, by: .nobody)
+        let shifted = follow.moved(
+            from: wider, to: LinesFollow.Place(offset: 1396, content: 1552, visible: 140),
+            by: .nobody)
+        #expect(
+            follow.isFollowing && shifted == .bottom,
+            "the panel grew 7 pt between the rows' shrink and the offset's shift")
+    }
+
+    @Test func aReaderRiseDuringTheListsOwnScrollHoldsItThere() {
+        var follow = Self.catchUpAfterANudge()
+        let up = follow.moved(
+            from: Self.tall(1419, content: 1575), to: Self.tall(1389, content: 1575), by: .nobody)
+        #expect(
+            up == .hold && !follow.isFollowing,
+            "a knob drag of 30 pt while the list scrolls to the bottom stops that scroll where the reader is"
+        )
+    }
+
     @Test func aScrollerMoveAtRestRightAfterRowsShrinkIsTheReaders() {
         var follow = LinesFollow()
         _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
