@@ -23,6 +23,7 @@ final class DropCard {
     var place: (NSSize) -> Place? = { _ in nil }
     var highlight: (Bool) -> Void = { _ in }
     var up: (Bool) -> Void = { _ in }
+    var freed: () -> Void = {}
     private var window: (any CardWindow)?
     private var leaving: (any CardWindow)?
     private var highlighted = false
@@ -82,6 +83,7 @@ final class DropCard {
         leaving = window
         lit(false)
         up(false)
+        freed()
         window.lift { [weak self, weak window] in
             if let self, leaving === window { leaving = nil }
         }
@@ -96,6 +98,7 @@ final class DropCard {
         window = nil
         lit(false)
         up(false)
+        freed()
     }
 
     private func goes() {

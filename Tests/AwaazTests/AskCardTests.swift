@@ -120,6 +120,37 @@ import Testing
         #expect(card.card.isShown, "the new card stays")
     }
 
+    @Test func anAskWaitsForASavedCardShowingToGo() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        card.show()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(card.windows.count == 1 && asked.announced.isEmpty, "the Saved card stays")
+        card.card.dismiss()
+        #expect(await eventually { card.windows.count == 2 && card.card.isShown })
+        #expect(asked.announced.count == 1 && asked.answers.isEmpty)
+    }
+
+    @Test func openingTheMenuWhileAnAskWaitsIsNotNow() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        card.show()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        for _ in 0..<20 { await Task.yield() }
+        asked.cards.menuOpens()
+        #expect(asked.answers == [.notNow])
+        card.card.dismiss()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(card.windows.count == 1 && asked.announced.isEmpty)
+    }
+
     @Test func theAskNamesTheServiceAndItsRule() {
         let meet = CallWatch.Call(bundleID: "com.example.ember", appName: "Ember", service: .meet)
         let huddle = CallWatch.Call(
@@ -137,8 +168,8 @@ import Testing
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
-        await app.state.answer(Self.zoom, .keep(always: false))
-        #expect(app.state.meetings.recording?.appBundleID == "us.zoom.xos")
+        app.state.answer(Self.zoom, .keep(always: false))
+        #expect(await eventually { app.state.meetings.recording?.appBundleID == "us.zoom.xos" })
         #expect(app.state.settings.callRules.isEmpty)
         #expect(app.state.callWatcher.asking == nil)
         await app.state.stopRecording()
@@ -150,8 +181,8 @@ import Testing
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
-        await app.state.answer(Self.zoom, .keep(always: true))
-        #expect(app.state.meetings.recording?.appBundleID == "us.zoom.xos")
+        app.state.answer(Self.zoom, .keep(always: true))
+        #expect(await eventually { app.state.meetings.recording?.appBundleID == "us.zoom.xos" })
         #expect(app.state.settings.callRules == ["us.zoom.xos": .always])
         #expect(Settings.load(from: app.defaults).callRules == ["us.zoom.xos": .always])
         await app.state.stopRecording()
@@ -163,9 +194,50 @@ import Testing
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
-        await app.state.answer(Self.zoom, .notNow)
+        app.state.answer(Self.zoom, .notNow)
         #expect(app.state.meetings.recording == nil)
         #expect(app.state.settings.callRules.isEmpty)
         #expect(app.state.callWatcher.asking == nil)
+    }
+
+    // ADR 0017 D40
+    @Test func keepBeforeTheStoreOpensWaitsForItThenStarts() async throws {
+        let app = try CallWatcherTests.App(callStarts: true)
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        app.state.answer(Self.zoom, .keep(always: false))
+        #expect(app.state.callWatcher.asking == nil)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(app.state.meetings.recording == nil)
+        await app.state.meetings.open(app.store)
+        app.state.callWatcher.startsAllowed()
+        #expect(await eventually { app.state.meetings.recording?.appBundleID == "us.zoom.xos" })
+        await app.state.stopRecording()
+    }
+
+    // ADR 0017 D40
+    @Test func keepTakesTheAskBackBeforeTheMeetingStarts() async throws {
+        let app = try CallWatcherTests.App()
+        await app.state.meetings.open(app.store)
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        app.state.answer(Self.zoom, .keep(always: false))
+        #expect(await eventually { app.call.isWaiting })
+        #expect(app.state.callWatcher.asking == nil)
+        app.call.open()
+        #expect(await eventually { app.state.meetings.recording != nil })
+        await app.state.stopRecording()
+    }
+
+    // ADR 0017 D40
+    @Test func alwaysForABrowserCallWritesTheServiceNotTheBrowser() async throws {
+        let app = try CallWatcherTests.App(callStarts: true)
+        await app.state.meetings.open(app.store)
+        let meet = CallWatch.Call(
+            bundleID: "com.example.ember", appName: "Ember", service: .meet)
+        app.state.answer(meet, .keep(always: true))
+        #expect(app.state.settings.callRules == ["meet": .always])
+        #expect(await eventually { app.state.meetings.recording != nil })
+        await app.state.stopRecording()
     }
 }

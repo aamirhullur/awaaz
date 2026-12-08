@@ -16,10 +16,12 @@ final class AskCards {
     let card: DropCard
     private let watcher: CallWatcher
     private var shown: CallWatch.Call?
+    private var waiting: CallWatch.Call?
 
     init(watcher: CallWatcher, card: DropCard = DropCard()) {
         self.watcher = watcher
         self.card = card
+        card.freed = { [weak self] in self?.free() }
         follow()
     }
 
@@ -30,6 +32,10 @@ final class AskCards {
     }
 
     func menuOpens() {
+        if let waiting {
+            self.waiting = nil
+            return answers(waiting, .notNow)
+        }
         guard shown != nil else { return }
         card.dismiss()
     }
@@ -47,6 +53,11 @@ final class AskCards {
         guard let asking else {
             shown = nil
             return card.dismiss()
+        }
+        // ADR 0011 D387
+        guard shown != nil || !card.isShown else {
+            waiting = asking
+            return
         }
         show(asking)
     }
@@ -69,6 +80,13 @@ final class AskCards {
         shown = nil
         answers(call, answer)
         card.dismiss()
+    }
+
+    private func free() {
+        guard let call = waiting else { return }
+        waiting = nil
+        guard watcher.asking == call, !card.isShown else { return }
+        show(call)
     }
 
     private func gone(_ call: CallWatch.Call) {
