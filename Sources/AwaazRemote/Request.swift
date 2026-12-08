@@ -4,6 +4,8 @@ public enum Request: Sendable, Equatable {
     case transcribe(TranscribeRequest)
     case cancel
     case meetings(MeetingsRequest)
+    /// Something the Meet extension saw on a call; answered only when the app refuses it.
+    case meet(MeetSignal)
 }
 
 /// Asks the app to hear the audio file sent with the request as an open file descriptor.
