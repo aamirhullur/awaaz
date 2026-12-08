@@ -43,7 +43,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     }
 
     // ADR 0015 D29
-    private final class Permit: Sendable {
+    final class Permit: Sendable {
         private enum Answer {
             case asking
             case allowed
