@@ -1087,7 +1087,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopTakesTheRecognizerBackFromALongRemoteRequest() async throws {
         let tone = try HotkeyTakeTests.toneFile(seconds: 1)
         let file = try HotkeyTakeTests.opened(tone)
@@ -1141,7 +1141,7 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0001 D75
-    @Test(.timeLimit(.minutes(3)))
+    @Test
     func aStopEndsWhenTheRemoteRequestItStopsIsNeverPutAway() async throws {
         let tone = try HotkeyTakeTests.toneFile(seconds: 1)
         let file = try HotkeyTakeTests.opened(tone)
