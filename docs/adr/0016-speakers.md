@@ -64,7 +64,7 @@ The four compiled models and `plda-parameters.json` come from one folder named `
 
 Where: `Sources/AwaazSpeakers/VoiceprintMatch.swift` (match)
 
-A voice is compared with each saved voiceprint by cosine distance. It is named when the nearest is within 0.40 and the next is at least 0.25 farther; asked about when the nearest is within 0.65; unknown beyond. A voice with under 30 s of speech is not judged, since a short centroid is noisy.
+A voice is compared with each saved voiceprint by cosine distance. It is named when the nearest is within 0.40 and the next is at least 0.25 farther; asked about when the nearest is within 0.65; unknown beyond. A voice with under 30 s of speech is not judged, since a short centroid is noisy. The saved voiceprints are read from the voices Meet or the person named (ADR 0007 D114), and only a voice Meet's marks leave unnamed is matched (ADR 0017 D43).
 
 ### D11. Bundled only beside the English model
 
@@ -94,7 +94,7 @@ The hearing loop offers the audio of each stretch of a call phrase as it turns f
 
 Where: `Sources/AwaazSpeakers/SpeakerSorting.swift` (SpeakerSorting.speaker(from:to:)), `Sources/Awaaz/Meetings/SpeakerAssignment.swift` (SpeakerAssignment)
 
-A call line's span is the stretch of its phrase that turned final, start to end; the words' own times run late (ADR 0002 D182), so the stretch is the surer span. The voice whose spans overlap it the longest wins, the first-numbered on a tie. A line no voice overlaps keeps no speaker and reads Them: on the real standup the 7 such pieces of 68 were noise or near silence (RMS 0.002 to 0.07) that a stand-in recognizer had turned into lines. Only voices that own a line are stored, labelled 1 to N in the order their first lines begin, so Speaker 1 is the first speaker the transcript shows. You lines are never assigned: the You track is the person.
+A call line's span is the stretch of its phrase that turned final, start to end; the words' own times run late (ADR 0002 D182), so the stretch is the surer span. The voice whose spans overlap it the longest wins, the first-numbered on a tie. A line no voice overlaps keeps no speaker and reads Them, unless Meet's marks name it (ADR 0017 D43): on the real standup the 7 such pieces of 68 were noise or near silence (RMS 0.002 to 0.07) that a stand-in recognizer had turned into lines. Only voices that own a line are stored, labelled 1 to N in the order their first lines begin, so Speaker 1 is the first speaker the transcript shows; voices given the same name by Meet or a voiceprint are stored as one speaker (ADR 0017 D43). You lines are never assigned: the You track is the person.
 
 ### D16. Stop gives speaker sorting five seconds after the transcript drains
 

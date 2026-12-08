@@ -1,3 +1,4 @@
+import AwaazMeetings
 import AwaazSpeakers
 import AwaazStore
 import Foundation
@@ -7,17 +8,24 @@ extension MeetingCoordinator {
     // ADR 0016 D16
     @concurrent
     nonisolated static func completeSorting(
-        of meeting: UUID, with sorting: SpeakerSorting?, in store: TakeStore
+        of meeting: UUID, with sorting: SpeakerSorting?, marks: MeetMarks? = nil,
+        in store: TakeStore
     ) async {
         let logger = Logger.app
-        if let sorting {
+        if sorting != nil || marks?.isEmpty == false {
             do {
                 let lines = try store.meeting(id: meeting)?.lines ?? []
-                let assignment = SpeakerAssignment(lines, by: sorting)
+                let assignment = SpeakerAssignment(
+                    lines, by: sorting, marks: marks,
+                    voiceprints: sorting == nil ? [] : voiceprints(in: store))
                 try store.completeSpeakerSorting(
                     of: meeting, speakers: assignment.speakers, lines: assignment.lines)
+                let named = { (source: MeetingSpeakerRecord.NameSource) in
+                    assignment.speakers.filter { $0.nameSource == source }.count
+                }
+                // ADR 0017 D44
                 logger.notice(
-                    "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers"
+                    "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers, \(named(.meet), privacy: .public) named by Meet and \(named(.voiceprint), privacy: .public) by voiceprint"
                 )
                 return
             } catch {
@@ -29,6 +37,35 @@ extension MeetingCoordinator {
             try store.completeUnsortedMeeting(meeting)
         } catch {
             logger.error("meeting \(meeting, privacy: .public) ready not stored: \(error)")
+        }
+    }
+
+    // ADR 0007 D114
+    private nonisolated static func voiceprints(in store: TakeStore) -> [Voiceprint] {
+        do {
+            return try store.voiceprints()
+        } catch {
+            Logger.app.error("voiceprints not read, no voice is named by one: \(error)")
+            return []
+        }
+    }
+
+    // ADR 0017 D44
+    /// Stores the names a Meet call showed and when it showed each speaking, with the meeting.
+    @concurrent
+    nonisolated static func keep(
+        _ meet: MeetSignals, _ marks: MeetMarks, of meeting: UUID, in store: TakeStore
+    ) async {
+        do {
+            try store.addMeetingNames(
+                meet.everyone.filter { $0 != MeetingConversation.you }.map {
+                    MeetingName(name: $0, source: .meet)
+                }, to: meeting)
+            try store.addSpeakingMarks(
+                marks.marks.map { SpeakingMark(name: $0.name, start: $0.start, end: $0.end) },
+                to: meeting)
+        } catch {
+            Logger.app.error("meeting \(meeting, privacy: .public) Meet names not stored: \(error)")
         }
     }
 }

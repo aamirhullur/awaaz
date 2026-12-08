@@ -263,6 +263,7 @@ nonisolated final class HeardOrder: Sendable {
         releaseHolds: () -> Void = {},
         window: CallWindow? = nil,
         calendar: any MeetingCalendar = NoCalendar(),
+        callApps: Set<String> = [FakeCall.app],
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -271,7 +272,7 @@ nonisolated final class HeardOrder: Sendable {
         ) { rig in
             let callTrack = FakeTrack()
             let youTrack = FakeTrack()
-            let inputUse = FakeInputUse([FakeCall.app])
+            let inputUse = FakeInputUse(callApps)
             let host = HostNow()
             let speakers = Speakers(route)
             var parts = MeetingCoordinator.Parts()

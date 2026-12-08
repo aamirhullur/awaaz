@@ -34,6 +34,13 @@ public enum VoiceprintMatch: Equatable, Sendable {
         return best.distance <= askWithin ? .ask(best.index) : .unknown
     }
 
+    /// The voice scaled to length one, nil unless it is finite and nonzero.
+    public static func unit(_ voice: [Float]) -> [Float]? {
+        let length = voice.reduce(0.0) { $0 + Double($1) * Double($1) }.squareRoot()
+        guard length.isFinite, length > 0 else { return nil }
+        return voice.map { Float(Double($0) / length) }
+    }
+
     /// One minus the cosine between two voices, nil unless both are finite, nonzero and alike in length.
     public static func distance(_ a: [Float], _ b: [Float]) -> Double? {
         guard a.count == b.count, !a.isEmpty else { return nil }
