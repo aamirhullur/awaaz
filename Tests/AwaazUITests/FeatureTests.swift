@@ -886,6 +886,26 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D388
+        @Test func eachCallRuleCanBeSetBackToAskOrNever() async throws {
+            var settings = UIWorld.settings
+            settings.callRules = ["meet": .always, "com.example.parley": .always]
+            try await UIWorld.run(settings: settings) { world in
+                let section = world.environment(SettingsMeetingsSection())
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.meet")
+                    .find(button: "Never").tap()
+                try section.inspect()
+                    .find(viewWithAccessibilityIdentifier: "settings.meetings.com.example.parley")
+                    .find(button: "Ask").tap()
+                #expect(
+                    world.appState.settings.callRules == [
+                        "meet": .never, "com.example.parley": .ask,
+                    ])
+                #expect(try section.inspect().find(text: "Google Meet").string() == "Google Meet")
+            }
+        }
+
         // ADR 0011 D387
         @Test func theAskCardsButtonsGiveEachAnswer() throws {
             let ask = AskCard.Ask(

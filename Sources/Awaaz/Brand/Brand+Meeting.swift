@@ -118,5 +118,6 @@ extension Brand.Symbol {
     static let meetingMenu = "ellipsis.circle"
     static let meetingLatest = "arrow.down"
     static let meetingFallbackApp = "phone.fill"
+    static let callService = "globe"
     static let meetingSaved = "checkmark.circle.fill"
 }
