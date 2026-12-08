@@ -2156,3 +2156,9 @@ A test that needs a fresh process, as one checking what happens at exit, re-runs
 Where: `Tests/AwaazInsertTests/TapAndWatcherTests.swift` (TapAndWatcherTests)
 
 The real monitor records each key at its own timestamp on the real uptime clock, on a thread of its own as the tap does, while the real watcher judges on the test's clock. That clock starts at the real uptime and only moves forward, so a key stamped as the test runs is after the write and inside the input window, and one stamped before the clock's start is before the write, however slow the run.
+
+### D402. Delete question arguments for UI tests
+
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.init), `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.init)
+
+As D69 and D70: `deletingSelection`, for the offscreen UI tests, starts History asking whether to delete the selected takes, and `removingAllLearned` starts the Dictionary asking whether to remove that many learned words. Each builds the same question value the page's own button builds, so the sheet the tests open reads the count it was asked with.
