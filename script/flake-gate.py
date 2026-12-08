@@ -49,6 +49,8 @@ def whole(rounds, dry_run):
     if dry_run:
         return 0
     started = time.monotonic()
+    subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
+    built = time.monotonic()
     hogs = loaded()
     failed = []
     try:
@@ -62,7 +64,8 @@ def whole(rounds, dry_run):
     finally:
         for hog in hogs:
             hog.kill()
-    print(f"flake gate: {rounds} whole rounds {time.monotonic() - started:.0f} s")
+    print(f"flake gate: build {built - started:.0f} s, {rounds} whole rounds "
+          f"{time.monotonic() - built:.0f} s")
     if failed:
         print(f"flake gate: FAILED in rounds {failed}; a test that fails under load is flaky")
         return 1

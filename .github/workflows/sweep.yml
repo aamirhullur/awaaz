@@ -34,6 +34,8 @@ jobs:
             tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
       - name: Restore file times
         run: script/restore-mtimes.py .build-verify/file-times.json
+      - name: Build
+        run: swift build --build-tests --scratch-path .build-verify
       - name: Tests under load
         env:
           AWAAZ_TESTS_LIMIT: "900"
@@ -83,6 +85,8 @@ jobs:
             tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
       - name: Restore file times
         run: script/restore-mtimes.py .build-verify/file-times.json
+      - name: Build
+        run: swift build --build-tests --scratch-path .build-verify
       - name: UI tests under load
         env:
           AWAAZ_TESTS_LIMIT: "1800"
