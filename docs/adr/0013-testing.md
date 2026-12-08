@@ -2142,3 +2142,10 @@ Every check reads the source through `SourceScan`, and a check's patterns are co
 Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts, MeetingFixture.askFlag)
 
 The stand-in call app is made up, so it is on no call table and is never asked about. With `--e2e-ask-call` the E2E build reports it as a browser on a Meet tab, which the call watch knows, so the ask card's E2E tests see a real ask from the real watch, while every other E2E test keeps a call that is only offered.
+
+### D390. A take that is never stored names its phase and the clock sleeps it waits on
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.pending, TestClock.caller), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.takePhases), `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.finish)
+
+On a GitHub runner a released take was never stored and `finish` gave up at its 120 s wait with nothing else running (run 47986136472, `whatAFixLearnedIsKeptOnItsTake`), and a failure there said only that the count was wrong. The take may have gone down a path that sleeps on the test clock, which `finish` does not move until the take is stored (D237), but stalling the pool or the main actor for 3 to 5 s at four points of a take on the owner's Mac never left it stuck, so the next failure has to say where it stopped. When the wait for the stored take gives up, the failure now names the phase of each take still in flight and every sleep pending on the test clock, with how far off it is and the function that started it. Each sleep keeps its call stack's return addresses, which cost little, and they are turned into names only when a failure asks; the name is the Swift runtime's demangled name of the first frame outside the system libraries, the clock protocol and `TestClock`.
+

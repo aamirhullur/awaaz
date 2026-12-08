@@ -241,6 +241,10 @@ final class TakeCoordinator {
     var hasTakeInFlight: Bool {
         !sessions.isEmpty
     }
+    // ADR 0013 D390
+    var takePhases: [String] {
+        sessions.values.map { Self.name(of: $0.machine.phase) }
+    }
     private(set) var lastReceipt: Receipt?
     // ADR 0009 D72
     @ObservationIgnored private var latestPaste: UUID?
