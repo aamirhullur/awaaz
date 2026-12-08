@@ -188,10 +188,11 @@ final class TakeCoordinator {
         case stuck
     }
 
-    private enum RemoteUse {
-        case hearing(Task<Result<FileFeed.Heard, TranscribeFailure>, Never>)
-        // ADR 0001 D67
-        case handingOver(since: ContinuousClock.Instant)
+    // ADR 0001 D75
+    private struct RemoteRequest {
+        let id: UUID
+        let hearing: Task<Void, Never>
+        let answer: AsyncStream<Result<FileFeed.Heard, TranscribeFailure>>.Continuation
     }
 
     private(set) var activity: Activity = .idle
@@ -273,9 +274,11 @@ final class TakeCoordinator {
     // ADR 0001 D28
     @ObservationIgnored private var captureLine: Task<Void, Never>?
     @ObservationIgnored private var recognizerLine: Task<Void, Never>?
-    @ObservationIgnored private var remote: RemoteUse? {
+    @ObservationIgnored private var remote: RemoteRequest? {
         didSet { holdRecognizer() }
     }
+    // ADR 0001 D75
+    @ObservationIgnored private var meetingsEnding = 0
     @ObservationIgnored private let pieces: (any PieceHearing)?
     // ADR 0001 D73
     @ObservationIgnored var dictating: ((Dictation) -> Void)?
@@ -393,33 +396,36 @@ final class TakeCoordinator {
         if holder != recognizerHolder { recognizerHolder = holder }
     }
 
+    // ADR 0001 D75
     func hear(
         audio: Int32, locale: Locale, shaped: Bool,
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<FileFeed.Heard, TranscribeFailure> {
-        guard recognizerHolder == .nobody else { return .failure(.busy) }
+        guard recognizerHolder == .nobody, meetingsEnding == 0 else { return .failure(.busy) }
         let words = vocabulary.vocabulary.words
         let turn = Self.join(&recognizerLine)
-        let task = Task { [recognizer] in
+        let (answers, answer) = AsyncStream.makeStream(
+            of: Result<FileFeed.Heard, TranscribeFailure>.self)
+        let hearing = Task { [recognizer] in
             await turn.previous?.value
             let heard = await FileFeed.hear(
                 audio: audio, with: recognizer, locale: locale, vocabulary: words,
                 updates: updates)
             turn.done.finish()
-            return heard
+            answer.yield(heard)
+            answer.finish()
         }
-        remote = .hearing(task)
-        let heard = await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
+        let request = RemoteRequest(id: UUID(), hearing: hearing, answer: answer)
+        remote = request
+        var answered: Result<FileFeed.Heard, TranscribeFailure>?
+        for await first in answers {
+            answered = first
+            break
         }
-        if case .handingOver(let since) = remote {
-            logger.notice(
-                "remote request gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after a press"
-            )
+        if remote?.id == request.id {
+            if answered == nil { handOverRemote() } else { remote = nil }
         }
-        remote = nil
+        let heard = answered ?? .failure(.cancelled)
         guard shaped, case .success(let raw) = heard else { return heard }
         let text = shaper(expandsSnippets: false).shapedWithProvenance(
             raw.text, mode: .dictate, dictionary: dictionary(for: locale, expandsSnippets: false)
@@ -427,11 +433,34 @@ final class TakeCoordinator {
         return .success(FileFeed.Heard(text: text, duration: raw.duration))
     }
 
-    private func handOverRemote() {
-        guard case .hearing(let task) = remote else { return }
-        remote = .handingOver(since: .now)
-        task.cancel()
-        logger.notice("hotkey down cancels the remote request")
+    // ADR 0001 D67
+    // ADR 0001 D75
+    @discardableResult
+    private func handOverRemote() -> UUID? {
+        guard let request = remote else { return nil }
+        remote = nil
+        request.hearing.cancel()
+        request.answer.yield(.failure(.cancelled))
+        request.answer.finish()
+        let since = ContinuousClock.now
+        let given = Task { [logger, hearing = request.hearing, id = request.id] in
+            await hearing.value
+            logger.notice(
+                "remote request \(id, privacy: .public) gave the recognizer back \((ContinuousClock.now - since).milliseconds, privacy: .public) ms after it was cancelled"
+            )
+        }
+        _ = puttingAway(request.id, of: "remote request", until: given)
+        return request.id
+    }
+
+    // ADR 0001 D75
+    func endingMeeting(_ hearRest: () async -> Void) async {
+        meetingsEnding += 1
+        defer { meetingsEnding -= 1 }
+        if let request = handOverRemote() {
+            logger.notice("a meeting's end cancels remote request \(request, privacy: .public)")
+        }
+        await hearRest()
     }
 
     // ADR 0001 D71
@@ -439,7 +468,7 @@ final class TakeCoordinator {
     func hear(piece samples: [Float]) async -> PieceOutcome {
         guard recognizerHolder == .nobody else { return .busy }
         guard let pieces else { return .preparing }
-        if await takesPutAway() == .stuck { return .stuck }
+        if await allPutAway() == .stuck { return .stuck }
         guard !Task.isCancelled, recognizerHolder == .nobody else { return .busy }
         do {
             return .heard(try await pieces.hear(piece: samples))
@@ -453,7 +482,7 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D74
-    private func takesPutAway() async -> PutAway? {
+    private func allPutAway() async -> PutAway? {
         piecesAwaitingPutAway += 1
         defer { piecesAwaitingPutAway -= 1 }
         for await putAways in Observations({ self.putAways }) {
@@ -464,13 +493,15 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D74
-    private func puttingAway(take id: UUID, until end: Task<Void, Never>) -> Task<Void, Never> {
+    private func puttingAway(
+        _ id: UUID, of user: String, until end: Task<Void, Never>
+    ) -> Task<Void, Never> {
         putAways[id] = .running
         let stuck = Task { [clock, releaseDeadline, logger] in
             try? await clock.sleep(for: releaseDeadline)
             guard !Task.isCancelled, putAways[id] == .running else { return }
             logger.error(
-                "take \(id, privacy: .public) was not put away \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s after it ended: the recognizer is stuck, and meeting pieces stop waiting for it"
+                "\(user, privacy: .public) \(id, privacy: .public) was not put away \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s after it ended: the recognizer is stuck, and meeting pieces stop waiting for it"
             )
             putAways[id] = .stuck
         }
@@ -478,7 +509,8 @@ final class TakeCoordinator {
             await end.value
             stuck.cancel()
             if putAways[id] == .stuck {
-                logger.notice("take \(id, privacy: .public) was put away after all")
+                logger.notice(
+                    "\(user, privacy: .public) \(id, privacy: .public) was put away after all")
             }
             putAways[id] = nil
         }
@@ -918,7 +950,9 @@ final class TakeCoordinator {
                 "take \(self.currentID?.uuidString ?? "", privacy: .public) finishes in the background"
             )
         }
-        handOverRemote()
+        if let request = handOverRemote() {
+            logger.notice("hotkey down cancels remote request \(request, privacy: .public)")
+        }
         // ADR 0009 D73
         learning.takeWillStart()
         undoing = nil
@@ -1953,7 +1987,7 @@ final class TakeCoordinator {
         let captureStop = releaseCapture(take: id)
         // ADR 0002 D25
         let recognizerEnd = puttingAway(
-            take: id,
+            id, of: "take",
             until: session.liveEnded
                 ? session.recognizerEnd ?? cancelRecognizer(of: session)
                 : cancelRecognizer(of: session))
@@ -2011,7 +2045,7 @@ final class TakeCoordinator {
         turns.insert.done.finish()
         // ADR 0002 D27
         let recognizerEnd = puttingAway(
-            take: id,
+            id, of: "take",
             until: session.liveEnded
                 ? session.recognizerEnd ?? cancelRecognizer(of: session)
                 : cancelRecognizer(of: session))

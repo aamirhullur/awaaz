@@ -17,7 +17,7 @@ awaaz transcribe sample.aiff --live --json
 awaaz meetings show last --json | jq -r '.lines[].text'
 ```
 
-Run `awaaz` for usage. Keep the script's exit handling in step with [Outcome](../Sources/AwaazCommand/Outcome.swift). For example, a busy request or a request displaced by dictation can be retried later.
+Run `awaaz` for usage. Keep the script's exit handling in step with [Outcome](../Sources/AwaazCommand/Outcome.swift). For example, a busy request, or one displaced by dictation or by the end of a recorded meeting, can be retried later.
 
 ```sh
 if text=$(awaaz transcribe sample.aiff); then
