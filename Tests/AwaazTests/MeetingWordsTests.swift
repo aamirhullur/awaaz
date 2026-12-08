@@ -503,6 +503,30 @@ nonisolated final class CallWindow: AccessibilityReading {
         }
     }
 
+    @Test func aReadThatCrossedAPauseStartsNoReadWhileTheMeetingStops() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            twoLines(call)
+            try await call.start()
+            let recording = try #require(call.meetings.recording)
+            try #require(await eventually { window.waiting == 1 })
+            call.meetings.pause()
+            call.meetings.resume()
+            call.rig.recognizer.holdPieces()
+            call.play(through: 5.5)
+            try #require(await eventually { call.rig.recognizer.piecesInEngine == 1 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { call.meetings.phase == .stopping(recording) })
+            window.release()
+            try #require(await eventually { !call.meetings.readsCallWindow })
+            #expect(window.reads == 1, "a read started while the meeting stopped")
+            call.rig.recognizer.releasePieces()
+            await stopping.value
+        }
+    }
+
     @Test func namesGivenMidCallCorrectTheNextLine() async throws {
         try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
             twoLines(call)

@@ -299,7 +299,7 @@ final class MeetingCoordinator {
 
     // ADR 0017 D25
     private func readCallWindow() {
-        guard let live, live.windowRead == nil, !isPaused, settings.usesScreenWords,
+        guard let live, !live.ending, live.windowRead == nil, !isPaused, settings.usesScreenWords,
             DictionaryMatcher.applies(to: live.locale), !live.callIsBrowser,
             let pid = process(live.callApp)
         else { return }
@@ -836,6 +836,10 @@ final class MeetingCoordinator {
 
     var hasWindowDue: Bool {
         live?.phrases.values.contains { $0.take.isDue } == true
+    }
+
+    var readsCallWindow: Bool {
+        live?.windowRead != nil
     }
 
     // ADR 0017 D13
