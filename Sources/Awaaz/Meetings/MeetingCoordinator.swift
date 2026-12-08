@@ -786,6 +786,9 @@ final class MeetingCoordinator {
                     await recognizerFree()
                 case .preparing:
                     engineWaits = !(await takes.piecesReady())
+                // ADR 0001 D74
+                case .stuck:
+                    engineWaits = true
                 case .failed(let reason):
                     let lost = live?.phrases[track]?.take.drop(window) ?? 0
                     live?.phrases[track]?.forgetLevels()

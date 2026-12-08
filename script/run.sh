@@ -5,6 +5,9 @@ set -euo pipefail
 APP_NAME="Awaaz Dev"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
+# shellcheck source=script/person-only.sh
+source "$ROOT_DIR/script/person-only.sh"
+person_only "quits Awaaz Dev and opens the new build"
 
 if [ ! -d "$APP_BUNDLE" ]; then
   echo "error: $APP_BUNDLE is missing, run script/build.sh first" >&2
