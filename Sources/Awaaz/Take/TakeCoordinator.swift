@@ -524,7 +524,8 @@ final class TakeCoordinator {
     private func recognizerFree(after earlier: Task<Void, Never>?) async -> Bool {
         turnsWaitingForRecognizer += 1
         defer { turnsWaitingForRecognizer -= 1 }
-        if let earlier, !recognizerStuck {
+        guard let earlier, !recognizerStuck else { return !recognizerStuck }
+        let waited = Task {
             let (ends, end) = AsyncStream.makeStream(of: Void.self)
             Task {
                 await earlier.value
@@ -537,6 +538,7 @@ final class TakeCoordinator {
             for await _ in ends {}
             stuck.cancel()
         }
+        await waited.value
         return !recognizerStuck
     }
 
