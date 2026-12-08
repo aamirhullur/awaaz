@@ -576,23 +576,23 @@ Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLea
 
 The provenance path pastes byte for byte what the dictionary and the shaper always did.
 
-### D96. Matcher fixture from real misheard takes
+### D96. Matcher fixture of made-up misheard forms
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.matcher)
 
-Words from real takes the live engine got wrong, plus a few that look like common words.
+Dictionary words with made-up misheard forms of the kinds the live engine writes, such as a split word or a near spelling, plus a few that look like common words.
 
 ### D97. Digits read as the word they say
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests digit test)
 
-In one day (2026-11-16) Parakeet wrote a dictionary word with a number in its sound three ways, a digit glued on, a digit and a space, and all capitals, after a fix had added the word to the dictionary, and only the number spelled out came out right. The test uses a made-up word of that shape, fivetrox: "5trox", "5 trox" and "5TROX".
+Parakeet wrote Fivetrox as "5trox", "5 trox" and "5TROX" in one day (2026-11-16), after a fix had added fivetrox to the dictionary, and only "five trox" came out right.
 
 ### D98. Replacement written side is matched
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests written side test)
 
-The Dictionary page keeps words as replacements: what they write is matched too, here from a real dictionary on 2026-10-04.
+The Dictionary page keeps words as replacements: what they write is matched too, here with made-up replacements and misheard forms.
 
 ### D99. Accent merged sounds reach uncommon word
 
