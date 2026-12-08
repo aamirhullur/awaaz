@@ -42,7 +42,7 @@ def changed_suites(base):
     return sorted(suites), shared
 
 
-# ADR 0013 D393: the load main is green at, ten runs of ten; raise it only with a green sweep.
+# ADR 0013 D393
 HOGS_PER_CORE = 1
 
 
