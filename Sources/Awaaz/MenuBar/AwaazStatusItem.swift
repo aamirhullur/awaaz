@@ -30,7 +30,7 @@ final class AwaazStatusItem: NSObject {
 
     private let appState: AppState
     private let item: NSStatusItem
-    let menu: NSMenu
+    private let menu: NSMenu
     private let label = LabelHost(rootView: MeetingStatusLabel(state: .recording(minute: 0)))
     private var shown: Look?
     private var panel: MeetingWindow?
