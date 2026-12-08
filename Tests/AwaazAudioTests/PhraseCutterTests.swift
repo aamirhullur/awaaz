@@ -376,6 +376,31 @@ struct Phrases {
         #expect(abs(cuts[1].end - 5.7) < Self.bucket)
     }
 
+    // ADR 0003 D211
+    @Test func aSkipAheadOfTheAudioEndsThePhraseOnlyWhenTheAudioGetsThere() throws {
+        var track = Track()
+        track.silence(0.5)
+        track.tone(3)
+        track.tone(2, amplitude: 0.5)
+        track.tone(2)
+        track.silence(1)
+        var cutter = PhraseCutter()
+        var phrases = Phrases()
+        feed(track.buffers.filter { $0.at < 2.5 }, to: &cutter, into: &phrases)
+        phrases.take(cutter.skip(from: Track.hostTime(3.5)), at: 2.5)
+        cutter.keep(from: Track.hostTime(5.5))
+        feed(track.buffers.filter { $0.at >= 2.5 }, to: &cutter, into: &phrases)
+        phrases.take(cutter.finish(), at: track.at)
+        let cuts = phrases.made
+        #expect(phrases.opened == 2, "the speech before the press stays one phrase")
+        try #require(cuts.count == 2)
+        #expect(phrases.passed.allSatisfy { $0.magnitude < 0.1001 }, "no dictated sample passed on")
+        #expect(abs(cuts[0].start - 0.3) < Self.bucket)
+        #expect(abs(cuts[0].end - 3.5) < Self.bucket, "ended where the dictation began")
+        #expect(abs(cuts[1].start - 5.5) < Self.bucket)
+        #expect(abs(cuts[1].end - 7.7) < Self.bucket)
+    }
+
     @Test func aSkipThatReachesBackEndsThePhraseAndCutsWhatWasPassedOn() throws {
         var track = Track()
         track.silence(0.5)
