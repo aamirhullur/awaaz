@@ -21,6 +21,8 @@ import Testing
 
         func allows(_ ask: Ask) async -> Bool { true }
 
+        func meet(_ signal: MeetSignal, call: Int) async {}
+
         func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
             Reply()
         }
@@ -69,7 +71,7 @@ import Testing
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "rd-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let suite = "awaaz-remote-door-\(UUID().uuidString)"
+        let suite = NSTemporaryDirectory() + "awaaz-remote-door-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let app = AppState(offscreen: nil, defaults: defaults, storeDirectory: folder)

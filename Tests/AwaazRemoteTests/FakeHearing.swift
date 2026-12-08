@@ -25,18 +25,53 @@ final class FakeHearing: RemoteHearing {
         let updates: @Sendable (TranscriptUpdate) -> Void
     }
 
+    final class Gate: Sendable {
+        private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>(
+            (false, []))
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let open = state.withLock { state in
+                    if !state.open { state.waiting.append(continuation) }
+                    return state.open
+                }
+                if open { continuation.resume() }
+            }
+        }
+
+        func open() {
+            let waiting = state.withLock { state in
+                state.open = true
+                defer { state.waiting = [] }
+                return state.waiting
+            }
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+
+    struct Signal: Sendable, Equatable {
+        let signal: MeetSignal
+        let call: Int
+    }
+
     let calls: AsyncStream<Call>
+    let signals: AsyncStream<Signal>
+    private let signalSink: AsyncStream<Signal>.Continuation
+    let gate: Gate?
+    let askGate: Gate?
+    let askings: AsyncStream<Ask>
+    private let askingSink: AsyncStream<Ask>.Continuation
     private let sink: AsyncStream<Call>.Continuation
     let statusAsked: AsyncStream<Void>
     private let statusSink: AsyncStream<Void>.Continuation
     let report: RemoteStatus
-    let allowed: Set<Access>
+    private let switches: Mutex<Set<Access>>
     private let asked = Mutex<[Ask]>([])
     let answer: @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply
 
     init(
         report: RemoteStatus = RemoteStatus(appVersion: "9.9", english: .ready, takeRunning: false),
-        allowed: Set<Access> = Set(Access.allCases),
+        allowed: Set<Access> = Set(Access.allCases), gate: Gate? = nil, askGate: Gate? = nil,
         answer: @escaping @Sendable (MeetingsRequest) throws(TranscribeFailure) -> Reply = { _ in
             Reply()
         }
@@ -44,7 +79,11 @@ final class FakeHearing: RemoteHearing {
         (calls, sink) = AsyncStream.makeStream(of: Call.self)
         (statusAsked, statusSink) = AsyncStream.makeStream(of: Void.self)
         self.report = report
-        self.allowed = allowed
+        switches = Mutex(allowed)
+        self.gate = gate
+        self.askGate = askGate
+        (askings, askingSink) = AsyncStream.makeStream(of: Ask.self)
+        (signals, signalSink) = AsyncStream.makeStream(of: Signal.self)
         self.answer = answer
     }
 
@@ -57,7 +96,22 @@ final class FakeHearing: RemoteHearing {
 
     func allows(_ ask: Ask) async -> Bool {
         asked.withLock { $0.append(ask) }
-        return allowed.contains(ask.access)
+        askingSink.yield(ask)
+        let answer = switches.withLock { $0.contains(ask.access) }
+        await askGate?.wait()
+        return answer
+    }
+
+    var allowed: Set<Access> {
+        get { switches.withLock { $0 } }
+        set { switches.withLock { $0 = newValue } }
+    }
+
+    func finishSignals() { signalSink.finish() }
+
+    func meet(_ signal: MeetSignal, call: Int) async {
+        await gate?.wait()
+        signalSink.yield(Signal(signal: signal, call: call))
     }
 
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {

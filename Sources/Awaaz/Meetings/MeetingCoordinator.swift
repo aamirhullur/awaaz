@@ -155,6 +155,7 @@ final class MeetingCoordinator {
     var settings: Settings
     // ADR 0017 D12
     private(set) var store: TakeStore?
+    @ObservationIgnored let meet = MeetCalls()
     @ObservationIgnored var ended: ((UUID) -> Void)?
     // ADR 0011 D386
     @ObservationIgnored var saved: ((SavedMeeting) -> Void)?

@@ -495,6 +495,8 @@ final class AppState {
         permissions.hotkey = settings.hotkey
         permissions.hearsWithApple = RoutedRecognizer.hearsWithApple(
             permissions.locale, unified: unified != nil)
+        // ADR 0010 D106
+        if !settings.otherAppsMay.contains(.meetNames) { meetings.meet.end() }
         remoteDoor?.allowed = settings.otherAppsMay
     }
 
