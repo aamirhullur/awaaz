@@ -16,12 +16,16 @@ lands.
 A round passes only once every suite asked for reported a result (ADR 0014 D95): `swift test`
 exits 0 when its filter matches nothing. A suite skipped by its own condition counts as a result and
 is named in the log. The names asked for are only those `swift test list` shows as a suite, and
-the gate fails if none is left.
+the gate fails if none is left. When every suite asked for skips itself here, as the soak and live
+audio suites do on CI, nothing can run: the gate stops after the first round and passes, saying it
+ran nothing.
 
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
        script/flake-gate.py --self-test
 """
 import argparse
+import contextlib
+import io
 import os
 import re
 import signal
@@ -301,6 +305,66 @@ def unrun(output, suites):
     return f"no result for {', '.join(missing)}", skipped
 
 
+# ADR 0014 D95
+def round_verdict(code, output, suites):
+    """One round's verdict, "failed", "passed", or "ran nothing" when every suite asked for
+    skipped itself by its own condition; why a round that exited 0 failed; and the suites that
+    skipped themselves. A round that exits 0 fails unless every suite asked for reported, since
+    `swift test` exits 0 when its filter matches nothing. A round that exits otherwise fails on
+    its code, and its log shows the issues, not a reason of the gate's."""
+    why, skipped = unrun(output, suites)
+    if code != 0:
+        return "failed", None, skipped
+    if why:
+        return "failed", why, skipped
+    if skipped and len(skipped) == len(suites):
+        return "ran nothing", None, skipped
+    return "passed", None, skipped
+
+
+# ADR 0014 D95
+def gate(changed, listing, rounds, run):
+    """Runs the changed names that `swift test list` shows as a suite, rounds times, each round
+    through run(pattern), which returns its exit code, its output and whether it hung, and returns
+    the gate's exit code. It fails when no name is left, since nothing would run. When every suite
+    asked for skips itself here, it stops after the first round and passes, saying it ran nothing."""
+    suites, dropped = requested(changed, suites_in(listing))
+    if dropped:
+        print(f"flake gate: not a suite in `swift test list`, left out: {', '.join(dropped)}")
+    if not suites:
+        print("flake gate: FAILED: no name the pull request changes is a suite `swift test list` "
+              "shows, so there is nothing to run")
+        return 1
+    print(f"flake gate: {len(suites)} suites, {rounds} rounds: {', '.join(suites)}")
+    pattern = suite_filter(suites)
+    started = time.monotonic()
+    failed = []
+    for round in range(1, rounds + 1):
+        code, output, hung = run(pattern)
+        verdict, why, skipped = round_verdict(code, output, suites)
+        if verdict == "ran nothing" and round == 1:
+            print(f"flake gate: 1 round {time.monotonic() - started:.0f} s")
+            print(f"flake gate: ran nothing, every changed suite skips itself here "
+                  f"({', '.join(skipped)})")
+            return 0
+        if skipped and round == 1:
+            print(f"    skipped by their own condition, not run: {', '.join(skipped)}")
+        print(f"round {round}: {'FAILED' if verdict == 'failed' else 'passed'}"
+              f"{f' (still running after {ROUND_LIMIT} s, stopped)' if hung else ''}")
+        if verdict == "failed":
+            failed.append(round)
+            if why:
+                print(f"    {why}")
+            for line in (issues(output) or output.splitlines()[-40:])[:120]:
+                print(f"    {line[:300]}")
+    print(f"flake gate: {rounds} rounds {time.monotonic() - started:.0f} s")
+    if failed:
+        print(f"flake gate: FAILED in rounds {failed}; a test that fails under load is flaky")
+        return 1
+    print("flake gate: passed every round")
+    return 0
+
+
 def suites_self_test():
     """Which suites a changed file asks for, on Swift shaped like the repo's tests."""
     problems = []
@@ -353,6 +417,41 @@ def suites_self_test():
     return problems
 
 
+def gate_self_test(both, skipping):
+    """The gate's exit, run on a listing and rounds given here in place of swift's. Every round
+    exits 0, as `swift test` does when its filter matches nothing."""
+    problems = []
+    listing = ("AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n"
+               "AwaazTests.LiveStreamsTests/c()\nAwaazTests.MeetingSoakTests/d()\n")
+    suites = ["LinesFollowTests", "ModalLoopTests"]
+    for label, changed, output, wanted in [
+        ("no name left after `swift test list` fails before any round", ["CardTests"], "",
+         (1, 0, "flake gate: FAILED: no name the pull request changes is a suite "
+                "`swift test list` shows, so there is nothing to run")),
+        ("rounds that matched nothing fail the gate", suites,
+         "warning: No matching test cases were run\n",
+         (1, 3, "flake gate: FAILED in rounds [1, 2, 3]; a test that fails under load is flaky")),
+        ("rounds in which every suite reported pass the gate", suites, both,
+         (0, 3, "flake gate: passed every round")),
+        ("every suite skipping itself stops after one round and passes, saying so",
+         ["LiveStreamsTests", "MeetingSoakTests"], skipping,
+         (0, 1, "flake gate: ran nothing, every changed suite skips itself here "
+                "(LiveStreamsTests, MeetingSoakTests)")),
+    ]:
+        rounds = []
+
+        def run(pattern):
+            rounds.append(pattern)
+            return 0, output, False
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            code = gate(changed, listing, 3, run)
+        shown = (code, len(rounds), log.getvalue().splitlines()[-1])
+        if shown != wanted:
+            problems.append(f"gate: {label}: {shown!r}, not {wanted!r}")
+    return problems
+
+
 def self_test():
     """Checks the gate's own rules. The filter cases check the pattern's shape with Python's
     `re`, which is not Swift's matcher: the old `\\b` filter matches here and matched nothing
@@ -365,6 +464,7 @@ def self_test():
             ("AwaazTests.CardTests", True),
             ("AwaazRemoteTests.SocketTests/MeetingsCommandTests/listsTheMeetings()", False),
             ("AwaazTests.AskCardTests/opensOnTheTake()", False),
+            ("AwaazTests.CardTestsLive/x()", False),
             ("AwaazTests.CodeRulesTests/noLibraryPrints()", False)]:
         if bool(re.search(pattern, test)) != wanted:
             problems.append(f"the filter's shape: {pattern} {'misses' if wanted else 'matches'} {test}")
@@ -412,6 +512,27 @@ def self_test():
         shown = unrun(output, asked)
         if shown != wanted:
             problems.append(f"{label}: {shown!r}, not {wanted!r}")
+    skipping = ("\u279c Suite LiveStreamsTests skipped.\n\u279c Suite MeetingSoakTests skipped.\n"
+                "\u2714 Test run with 0 tests in 2 suites passed after 0.001 seconds.\n")
+    for label, code, output, asked, wanted in [
+        ("a round that exits 0 having matched nothing fails", 0,
+         "warning: No matching test cases were run\n", suites,
+         ("failed", "no test ran: the filter matched none", [])),
+        ("a round that exits 0 with every suite reported passes", 0, both, suites,
+         ("passed", None, [])),
+        ("a round that exits 1 fails on its code, with no unrun reason", 1,
+         "error: Exited with unexpected signal code 11\n", suites, ("failed", None, [])),
+        ("a round that exits 1 after every suite reported fails", 1,
+         both.replace("LinesFollowTests passed", "LinesFollowTests failed"), suites,
+         ("failed", None, [])),
+        ("a round in which every suite skipped itself ran nothing", 0, skipping,
+         ["LiveStreamsTests", "MeetingSoakTests"],
+         ("ran nothing", None, ["LiveStreamsTests", "MeetingSoakTests"])),
+    ]:
+        shown = round_verdict(code, output, asked)
+        if shown != wanted:
+            problems.append(f"round: {label}: {shown!r}, not {wanted!r}")
+    problems += gate_self_test(both, skipping)
     problems += suites_self_test()
     for problem in problems:
         print(f"self-test: {problem}")
@@ -506,49 +627,16 @@ def main():
         return 0
     started = time.monotonic()
     subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
-    built = time.monotonic()
+    print(f"flake gate: build {time.monotonic() - started:.0f} s")
     listing = subprocess.run(["swift", "test", "list", "--skip-build", "--scratch-path", SCRATCH],
                              capture_output=True, text=True, check=True).stdout
-    suites, dropped = requested(suites, suites_in(listing))
-    if dropped:
-        print(f"flake gate: not a suite in `swift test list`, left out: {', '.join(dropped)}")
-    if not suites:
-        print("flake gate: FAILED: no name the pull request changes is a suite `swift test list` "
-              "shows, so there is nothing to run")
-        return 1
-    print(f"flake gate: {len(suites)} suites, {args.rounds} rounds: {', '.join(suites)}")
     hogs = loaded()
-    failed = []
     try:
-        pattern = suite_filter(suites)
-        for round in range(1, args.rounds + 1):
-            code, output, hung = run_round(
-                ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern])
-            short, skipped = unrun(output, suites)
-            if code != 0:
-                short = None
-            if short:
-                code = 1
-            if skipped and round == 1:
-                print(f"    skipped by their own condition, not run: {', '.join(skipped)}")
-            print(f"round {round}: {'passed' if code == 0 else 'FAILED'}"
-                  f"{f' (still running after {ROUND_LIMIT} s, stopped)' if hung else ''}")
-            if code != 0:
-                failed.append(round)
-                if short:
-                    print(f"    {short}")
-                for line in (issues(output) or output.splitlines()[-40:])[:120]:
-                    print(f"    {line[:300]}")
+        return gate(suites, listing, args.rounds, lambda pattern: run_round(
+            ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern]))
     finally:
         for hog in hogs:
             hog.kill()
-    done = time.monotonic()
-    print(f"flake gate: build {built - started:.0f} s, {args.rounds} rounds {done - built:.0f} s")
-    if failed:
-        print(f"flake gate: FAILED in rounds {failed}; a test that fails under load is flaky")
-        return 1
-    print("flake gate: passed every round")
-    return 0
 
 
 if __name__ == "__main__":
