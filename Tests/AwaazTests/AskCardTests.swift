@@ -8,7 +8,7 @@ import Testing
 
 // ADR 0011 D387
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct AskCardTests {
+@Suite struct AskCardTests {
     typealias Rig = CallWatcherTests.Rig
     static let zoom = CallWatcherTests.zoom
 

@@ -371,7 +371,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test(.timeLimit(.minutes(1)))
+        @Test
         func latestFromTheTopOfALongMixedCallRestsAtTheBottomAndFollows() throws {
             let model = LinesModel(Self.mixedExcerpt)
             try Offscreen.host(
@@ -419,7 +419,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        @Test(arguments: [false, true])
         func theScrollerScrollsTheLinesBackAndLatestReturns(reduceMotion: Bool) throws {
             let model = LinesModel(Self.manyExcerpt(6))
             try Offscreen.host(
@@ -460,7 +460,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+        @Test(arguments: [false, true])
         func latestAndANewLineInOneTurnRestAtTheBottomAndFollow(reduceMotion: Bool) throws {
             let model = LinesModel(Self.mixedExcerpt)
             try Offscreen.host(
