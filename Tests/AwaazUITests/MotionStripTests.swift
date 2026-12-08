@@ -38,5 +38,55 @@ extension OffscreenUI {
                 #expect(share < 0.005, "the last frame differs from the settled render in \(share)")
             }
         }
+
+        // ADR 0011 D390
+        @Test func thePillWidensBeforeItGrowsTaller() async throws {
+            try await UIWorld.run { _ in
+                let model = PreviewModel()
+                model.wordClock = { .distantPast }
+                model.autoHides = false
+                model.phase = .listening
+                model.isPresented = true
+                let size = CGSize(
+                    width: Brand.Panel.cardWidth + 2 * PreviewPanel.inset,
+                    height: PreviewPanel.maxCardHeight + 2 * PreviewPanel.inset)
+                let frames = Offscreen.frames(
+                    of: PreviewRoot(model: model), size: .fixed(size), appearance: .light,
+                    change: {
+                        model.setTranscript(committed: "Look at the done button", volatile: "")
+                    }, every: .milliseconds(8), for: .milliseconds(450))
+                try Offscreen.writeStrip(frames, named: "pill-grows-into-card")
+
+                let boxes = frames.map { Self.surface(in: $0.image) }
+                let pill = try #require(boxes.first)
+                let card = try #require(boxes.last)
+                #expect(card.width > pill.width && card.height > pill.height)
+                var widthAhead = 0
+                for (frame, box) in zip(frames, boxes).dropFirst().dropLast() {
+                    let width = (box.width - pill.width) / (card.width - pill.width)
+                    let height = (box.height - pill.height) / (card.height - pill.height)
+                    guard height > 0.1, height < 0.9 else { continue }
+                    let ms = Int(frame.elapsed / .milliseconds(1))
+                    #expect(width >= height - 0.03, "at \(ms) ms width \(width), height \(height)")
+                    if width > height + 0.04 { widthAhead += 1 }
+                }
+                #expect(widthAhead > 0, "no frame caught the width ahead of the height")
+            }
+        }
+
+        private static func surface(in image: CGImage) -> CGRect {
+            let pixels = Sheet.Pixels(image)
+            var (minX, minY, maxX, maxY) = (Int.max, Int.max, -1, -1)
+            for y in 0..<pixels.height {
+                for x in 0..<pixels.width {
+                    let (r, g, b, _) = pixels.pixel(x, y)
+                    guard r >= 253, g >= 253, b >= 253 else { continue }
+                    (minX, minY) = (min(minX, x), min(minY, y))
+                    (maxX, maxY) = (max(maxX, x), max(maxY, y))
+                }
+            }
+            guard maxX >= 0 else { return .zero }
+            return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        }
     }
 }
