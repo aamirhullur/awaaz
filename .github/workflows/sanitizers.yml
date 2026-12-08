@@ -68,7 +68,7 @@ jobs:
           name: thread-logs
           path: .build-tsan/verify-logs
 
-  # ADR 0014 D120
+  # ADR 0014 D121
   address:
     needs: gate
     if: needs.gate.outputs.run == 'true'

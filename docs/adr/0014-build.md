@@ -34,7 +34,7 @@ Only main and runs started by hand save, so PR builds never crowd main's out of 
 
 Where: `.github/workflows/sanitizers.yml` (sanitizers.yml)
 
-Thread and Address Sanitizer over main once a night, and by hand (D120). Each needs a build of its own and runs the suite 5 to 15 times slower, so they stay off each PR; Swift 6 already refuses most data races at compile time. script/release.sh runs both again before anything ships. A night with nothing new costs little: verify.py runs only targets whose inputs changed.
+Thread and Address Sanitizer over main once a night, and by hand (D121). Each needs a build of its own and runs the suite 5 to 15 times slower, so they stay off each PR; Swift 6 already refuses most data races at compile time. script/release.sh runs both again before anything ships. A night with nothing new costs little: verify.py runs only targets whose inputs changed.
 
 ### D6. Visibility gate asks GitHub on Linux
 
@@ -726,7 +726,7 @@ Where: `script/person-only.sh` (person_only), `script/release.sh` (confirm step)
 
 `script/release.sh` quits Awaaz and replaces /Applications/Awaaz.app. `script/run.sh` quits Awaaz Dev and opens the new build. `script/dev-sync.sh` copies the dictionary into Awaaz Dev and restarts it. Each checks first, before any action, that stdin is a terminal, and otherwise stops with a line naming what it would have done and that it is for a person at a terminal. An agent, Claude or Codex, has no terminal, so it is stopped with nothing done: an agent running dev-sync copies nothing. The person runs run.sh and dev-sync.sh as before. Release also asks the person to type yes, because replacing the installed app is rare and hard to undo. `script/agent-guard.py --self-test` runs copies of the three with every command they call faked and their paths in a temp folder. Without a terminal each must refuse with nothing run. With one (through `script`), run.sh and dev-sync.sh must run every step.
 
-### D120. Address Sanitizer runs in CI too, and both run on main before a release
+### D121. Address Sanitizer runs in CI too, and both run on main before a release
 
 Where: `.github/workflows/sanitizers.yml` (sanitizers.yml address job)
 
