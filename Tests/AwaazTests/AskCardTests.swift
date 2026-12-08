@@ -135,6 +135,22 @@ import Testing
         #expect(asked.announced.count == 1 && asked.answers.isEmpty)
     }
 
+    @Test func openingTheMenuWhileAnAskWaitsIsNotNow() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        card.show()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        for _ in 0..<20 { await Task.yield() }
+        asked.cards.menuOpens()
+        #expect(asked.answers == [.notNow])
+        card.card.dismiss()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(card.windows.count == 1 && asked.announced.isEmpty)
+    }
+
     @Test func theAskNamesTheServiceAndItsRule() {
         let meet = CallWatch.Call(bundleID: "com.example.ember", appName: "Ember", service: .meet)
         let huddle = CallWatch.Call(
