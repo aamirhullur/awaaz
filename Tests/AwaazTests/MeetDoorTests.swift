@@ -114,9 +114,8 @@ import Testing
                 .appending(path: "AwaazCommand"),
             ["chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/", "--socket", socket],
             input: true)
-        let writer = try #require(helper.input)
-        try writer.write(
-            contentsOf: Self.frame(
+        try helper.write(
+            Self.frame(
                 #"{"type":"roster","code":"abc-defg-hij","names":["Rin Kato","Ada Ode"]}"#)
                 + Self.frame(#"{"type":"muted","value":true}"#)
                 + Self.frame(#"{"type":"speaking","name":"Ada Ode","start":1796406303411}"#)
@@ -134,7 +133,7 @@ import Testing
                     name: "Ada Ode", start: Date(timeIntervalSince1970: 1_796_406_303.411),
                     end: Date(timeIntervalSince1970: 1_796_406_304.213)))
         #expect(live.turns.last?.end == nil)
-        try writer.write(contentsOf: Self.frame(#"{"type":"left"}"#))
+        try helper.write(Self.frame(#"{"type":"left"}"#))
         #expect(await eventually { calls.live == nil }, "\(helper.reportSoFar)")
         let ended = try #require(calls.meetings.values.first, "\(helper.reportSoFar)")
         #expect(ended.leftAt != nil)

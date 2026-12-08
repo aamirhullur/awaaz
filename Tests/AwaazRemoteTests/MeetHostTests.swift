@@ -27,14 +27,14 @@ extension SocketTests {
             func send(_ json: String) throws { try send(bytes: Array(json.utf8)) }
 
             func send(bytes: [UInt8]) throws {
-                try child.input?.write(contentsOf: MeetHost.frame(bytes))
+                try child.write(MeetHost.frame(bytes))
             }
 
             func send(raw: [UInt8]) throws {
-                try child.input?.write(contentsOf: raw)
+                try child.write(raw)
             }
 
-            func endInput() throws { try child.input?.close() }
+            func endInput() throws { try child.closeInput() }
 
             func exit() async -> (status: Int32, output: [UInt8], errors: String)? {
                 let finished = await child.finished()

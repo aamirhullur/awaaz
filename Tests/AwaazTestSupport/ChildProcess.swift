@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-// ADR 0013 D401
+// ADR 0013 D404
 public final class ChildProcess: Sendable {
     public struct Finished: Sendable {
         public let exited: Bool
@@ -26,13 +26,23 @@ public final class ChildProcess: Sendable {
         public var description: String { finished.report }
     }
 
+    // a write the child can no longer take, with what the child said so far
+    public struct WriteFailed: Error, CustomStringConvertible {
+        public let cause: String
+        public let report: String
+        public var description: String { "writing to the child failed (\(cause)): \(report)" }
+    }
+
+    // how long a child has to end after SIGTERM before it gets SIGKILL
+    public static let grace = Duration.seconds(5)
+
     // keeps how the child ended once its scratch folder is gone
     private final class Ended: Sendable {
         let finished = Mutex<Finished?>(nil)
     }
 
     public let process = Process()
-    public let input: FileHandle?
+    private let input: FileHandle?
     public let folder: URL
     private let errorsFile: URL
     private let ended: Ended
@@ -54,7 +64,13 @@ public final class ChildProcess: Sendable {
         if let environment { process.environment = environment }
         process.currentDirectoryURL = directory
         let pipe = takesInput ? Pipe() : nil
-        if let pipe { process.standardInput = pipe }
+        if let pipe {
+            // a write to a child that is gone throws EPIPE; SIGPIPE would end the whole test run
+            guard fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL)
+            }
+            process.standardInput = pipe
+        }
         input = pipe?.fileHandleForWriting
         let (endings, sink) = AsyncStream.makeStream(of: (exited: Bool, status: Int32).self)
         process.terminationHandler = { process in
@@ -112,13 +128,40 @@ public final class ChildProcess: Sendable {
             ?? "the child is still running, its stderr so far: \(errorsSoFar)"
     }
 
-    public func finished() async -> Finished { await finishedRun.value }
+    // ADR 0013 D404
+    public func write(_ bytes: some DataProtocol) throws {
+        try onInput { try $0.write(contentsOf: bytes) }
+    }
 
-    public func finished(within limit: Duration) async -> Finished {
+    public func closeInput() throws {
+        try onInput { try $0.close() }
+    }
+
+    private func onInput(_ act: (FileHandle) throws -> Void) throws {
+        guard let input else {
+            throw WriteFailed(cause: "it was started without input: true", report: reportSoFar)
+        }
+        do { try act(input) } catch {
+            throw WriteFailed(cause: error.localizedDescription, report: reportSoFar)
+        }
+    }
+
+    // a cancelled wait, as a test past its time limit, stops the child and still reports
+    public func finished() async -> Finished {
+        await withTaskCancellationHandler {
+            await finishedRun.value
+        } onCancel: {
+            terminate(grace: Self.grace)
+        }
+    }
+
+    public func finished(
+        within limit: Duration, grace: Duration = ChildProcess.grace
+    ) async -> Finished {
         let deadline = Task {
             try await Task.sleep(for: limit)
             guard process.isRunning else { return false }
-            process.terminate()
+            terminate(grace: grace)
             return true
         }
         var finished = await finished()
@@ -128,8 +171,18 @@ public final class ChildProcess: Sendable {
     }
 
     public func stop() async -> Finished {
-        if process.isRunning { process.terminate() }
+        terminate(grace: Self.grace)
         return await finished()
+    }
+
+    // SIGTERM, then SIGKILL for a child still running after the grace
+    private func terminate(grace: Duration) {
+        guard process.isRunning else { return }
+        process.terminate()
+        Task { [process] in
+            try? await Task.sleep(for: grace)
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
     }
 
     public static func run(
