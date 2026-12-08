@@ -304,9 +304,7 @@ private final class Kept: Sendable {
     }
 
     @Test func theEnvironmentThenTheDefaultsOverrideThePinnedURL() throws {
-        let suite = NSTemporaryDirectory() + "awaaz-model-source-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         let pinned = ModelArchive.english
         #expect(ModelSource.url(for: pinned, environment: [:], defaults: defaults) == pinned.url)
         defaults.set("file:///tmp/model.aar", forKey: ModelSource.defaultsKey)

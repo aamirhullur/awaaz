@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazRemote
 import AwaazStore
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -33,8 +34,7 @@ import Testing
         let store: TakeStore
         let app: AppState
         let server: RemoteServer<AppHearing>
-        let defaults: UserDefaults
-        let suite = NSTemporaryDirectory() + "awaaz-meeting-read-\(UUID().uuidString)"
+        let defaults = TestDefaults()
 
         init(may: Set<Access> = [.readTakes]) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
@@ -45,7 +45,6 @@ import Testing
             store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
             try store.restore(MeetingReadTests.stored)
-            defaults = UserDefaults(suiteName: suite)!
             var settings = Settings()
             settings.otherAppsMay = may
             app = AppState(
@@ -74,7 +73,6 @@ import Testing
 
         isolated deinit {
             server.stop()
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
         }
     }
