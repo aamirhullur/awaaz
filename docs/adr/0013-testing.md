@@ -2124,3 +2124,9 @@ A check that guards a written rule by reading the source reads code with comment
 Where: `Tests/AwaazTests/CodeRulesTests.swift` (CodeRulesTests)
 
 No `print` in a library module (anything outside the app target), and no type named for a Manager or Helper and no function with a `get` prefix outside the copied FluidAudio code, which keeps its upstream names. Each fails a test, so the rule holds without a reviewer remembering it.
+
+### D355. Source scans compile each pattern once and read each file once
+
+Where: `Tests/AwaazTests/SourceScan.swift` (regex, statements, code)
+
+Every check reads the source through `SourceScan`, and a check's patterns are computed properties, so a compiled pattern was made again at every use: once per statement of every file. `regex` keeps what it compiled for each thread, since `Regex<AnyRegexOutput>` is not Sendable and cannot be shared across threads, and `statements` and `code` keep each file's result by its text behind a lock, so each file is lexed once per run however many checks read it. Swift Testing runs the whole AwaazTests target at once on the Swift pool, which on a 3-core GitHub runner has 3 threads: on 2026-12-07 the product checks' scans kept those threads busy long enough that about 20 take tests gave up on their 120 s `eventually` with the coordinator still writing, twice in a row, while each scan suite passed alone. The caches cut the scan suites' CPU time from 139 s to 41 s on an M-series Mac, and under `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` the slowest take test went from 116 s to 33 s.
