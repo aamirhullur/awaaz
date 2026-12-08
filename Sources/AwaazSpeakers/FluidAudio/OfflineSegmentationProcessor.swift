@@ -15,7 +15,7 @@ struct OfflineSegmentationProcessor {
     // Awaaz: logs to the module's log; FluidAudio's AppLogger is not copied.
     private let logger = Log.speakers
     private let signposter = OSSignposter(
-        subsystem: "com.fluidaudio.diarization",
+        subsystem: Log.subsystem,
         category: .pointsOfInterest
     )
     private let memoryOptimizer = ANEMemoryOptimizer()

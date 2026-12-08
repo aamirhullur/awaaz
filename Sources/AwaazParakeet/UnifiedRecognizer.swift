@@ -546,7 +546,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let directory = modelsDirectory
         let streaming = loading
         let load = loadWhole
-        let task = Task {
+        // ADR 0002 D4
+        let task = Task(priority: .userInitiated) {
             _ = try? await streaming?.value
             return try await load(directory)
         }
