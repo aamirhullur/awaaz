@@ -16,6 +16,11 @@ struct HistoryView: View {
     // ADR 0011 D155
     @FocusState private var listFocused: Bool
 
+    init(model: HistoryModel, deletingSelection: Bool = false) {
+        self.model = model
+        _confirmingDelete = State(initialValue: deletingSelection)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HistoryJournalHeader(model: model)
