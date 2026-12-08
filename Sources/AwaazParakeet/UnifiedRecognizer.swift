@@ -106,6 +106,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     private var wholeLoading: Task<any WholeTakeHearing, any Error>?
     // ADR 0002 D56
     private var whole: (any WholeTakeHearing)?
+    // ADR 0002 D191
+    private var pieceRun: Task<WholeUnifiedEngine.TranscriptionWithTimings, any Error>?
     // ADR 0002 D57
     private var usesWholeTake = true
     // ADR 0002 D58
@@ -224,6 +226,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let take = current.id
         rolling.chain = Task {
             await previous?.value
+            await self.pieceEnds()
             let started = ContinuousClock.now
             let heard = try? await whole.transcribeWithTimings(slice)
             self.absorb(
@@ -574,6 +577,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             do {
                 // ADR 0002 D86
                 await rolling?.chain?.value
+                await self.pieceEnds()
                 let hear: (Range<Int>) async throws -> [RollingPass.Token] = { range in
                     try Task.checkCancellation()
                     let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
@@ -642,16 +646,24 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let padding = min(
             Int(Self.wholeTakeSilence * SpeechAudio.sampleRate),
             RollingPass.windowSamples - samples.count)
+        let padded = samples + [Float](repeating: 0, count: padding)
+        let run = Task { try await whole.transcribeWithTimings(padded) }
+        pieceRun = run
+        defer { if pieceRun == run { pieceRun = nil } }
         let heard: WholeUnifiedEngine.TranscriptionWithTimings
         do {
-            heard = try await whole.transcribeWithTimings(
-                samples + [Float](repeating: 0, count: padding))
+            heard = try await run.value
         } catch {
             try Task.checkCancellation()
             throw error
         }
         try Task.checkCancellation()
         return Self.piece(of: heard.tokenTimings, lasting: seconds)
+    }
+
+    // ADR 0002 D191
+    private func pieceEnds() async {
+        _ = await pieceRun?.result
     }
 
     // ADR 0002 D182

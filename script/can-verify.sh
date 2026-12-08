@@ -14,7 +14,7 @@ elif ! xcrun --find swift >/dev/null 2>&1; then
 fi
 
 if [ -n "$reason" ]; then
-  echo "Awaaz checks: none can run here ($reason). Edit only, and report every change as not verified, naming the checks it still needs (AGENTS.md, Proving a change)."
+  echo "Awaaz checks: none can run here ($reason). Edit only, and report every change as not verified, naming the checks it still needs (AGENTS.md, Process)."
   exit 0
 fi
 
