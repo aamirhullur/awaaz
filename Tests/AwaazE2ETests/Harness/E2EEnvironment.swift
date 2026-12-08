@@ -12,6 +12,14 @@ nonisolated enum E2EEnvironment {
     // ADR 0013 D343
     static var isGitHubActions: Bool { environment["GITHUB_ACTIONS"] == "true" }
 
+    // ADR 0013 D396
+    static var onHostedRunner: Bool { hosted(environment) }
+
+    static func hosted(_ environment: [String: String]) -> Bool {
+        environment["GITHUB_ACTIONS"] == "true"
+            && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+    }
+
     static let packageRoot = URL(filePath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
