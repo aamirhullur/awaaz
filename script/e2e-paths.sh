@@ -38,16 +38,6 @@ e2e_pids() {
   return 0
 }
 
-e2e_remove_inside() {
-  local dir inside real
-  dir="$1"
-  inside="$2"
-  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
-  real="$(cd "$dir" && pwd -P)" || return 0
-  [ "${real#"$inside"/}" != "$real" ] || return 0
-  rm -rf "$real"
-}
-
 # ADR 0013 D349
 e2e_build_inputs() {
   local input

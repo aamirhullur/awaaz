@@ -713,3 +713,15 @@ CI runs `swift-format lint --strict` on every Swift file in `Sources` and `Tests
 Where: `.swift-format` (NeverForceUnwrap), `.github/workflows/ci.yml` (Lint)
 
 `NeverForceUnwrap` is off. On 2026-12-08 the 25 force unwraps and casts outside the copied code could not fail: UUID and URL literals, an index of a case in its own `allCases`, keys read from the same dictionary, a first element of a list known to be non-empty, and casts to Core Foundation types, which Swift cannot check with `as?`. A `guard` with `fatalError` is the same crash in more code.
+
+### D118. A tripwire stops an agent quitting the person's Awaaz
+
+Where: `script/agent-guard.py` (trips), `.claude/settings.json` (PreToolUse hook)
+
+Before every Bash call a Claude agent makes, the hook denies the command when its raw text holds a kill word (pkill, killall, kill, an osascript quit, launchctl stop, kill or bootout) and the word Awaaz, in any case, anywhere. It stops an agent quitting the app the person is dictating with by accident. It is a tripwire, not a security boundary: a command the agent writes into a script file and then runs is out of its reach, and other agents (Codex) get no hook. Nothing is parsed: a shell parser that let harmless text through kept opening ways to hide a command (here-documents, substitutions inside quotes, review 2026-12-08), and plain text catches every form the same. The price is a false positive when text only mentions killing Awaaz, such as a commit message, and the denial says to pass such text from a file (`git commit -F`). Running `script/release.sh`, `script/run.sh` or `script/dev-sync.sh` is not the hook's job; those scripts refuse without a terminal themselves (D119). `--self-test` runs in the lint workflow.
+
+### D119. Scripts that touch the person's apps run only at a terminal
+
+Where: `script/person-only.sh` (person_only), `script/release.sh` (confirm step), `script/run.sh`, `script/dev-sync.sh`
+
+`script/release.sh` quits Awaaz and replaces /Applications/Awaaz.app. `script/run.sh` quits Awaaz Dev and opens the new build. `script/dev-sync.sh` copies the dictionary into Awaaz Dev and restarts it. Each checks first, before any action, that stdin is a terminal, and otherwise stops with a line naming what it would have done and that it is for a person at a terminal. An agent, Claude or Codex, has no terminal, so it is stopped with nothing done: an agent running dev-sync copies nothing. The person runs run.sh and dev-sync.sh as before. Release also asks the person to type yes, because replacing the installed app is rare and hard to undo. `script/agent-guard.py --self-test` runs copies of the three with every command they call faked and their paths in a temp folder. Without a terminal each must refuse with nothing run. With one (through `script`), run.sh and dev-sync.sh must run every step.

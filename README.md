@@ -73,7 +73,7 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 - **Works in any app.** It pastes into the focused field, follows a click into another field mid-take, and copies to the clipboard when nothing can take the text.
 - **Your words.** A dictionary of words to know, replacements, snippets you say to expand, and spoken commands such as "new line".
 - **Learns from fixes.** Correct a misheard word after a paste and Awaaz offers to remember it.
-- **Other apps can ask.** Turn it on in Settings and any script or agent on your Mac can have Awaaz transcribe an audio file with the `awaaz` command, over a socket only you can open. See [docs/remote.md](docs/remote.md).
+- **Other apps can ask.** Turn it on in Settings and any script or agent on your Mac can have Awaaz transcribe an audio file with the `awaaz` command, over a socket only you can open. Run `awaaz` with no arguments for its usage.
 - **A history you own.** Every take is kept in an encrypted database on your Mac and searchable by anything you said.
 
 <picture>
@@ -108,7 +108,7 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 | `script/e2e.sh --i-am-away` | drives the real app end to end, while you are away from the Mac |
 | `script/release.sh` | verifies, builds and installs Awaaz |
 
-See [docs](docs/) for development, testing and releases, and [AGENTS.md](AGENTS.md) for the rules every change follows.
+The reasons behind the code are in [docs/adr](docs/adr/).
 
 ## License
 

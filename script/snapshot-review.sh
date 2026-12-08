@@ -4,6 +4,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  echo "usage: script/snapshot-review.sh [<base>] [<head>]"
+  echo "Writes before, after and diff sheets for every snapshot that differs to .build/snapshot-review."
+  echo "Re-record the references first: SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests"
+  exit 0
+fi
 BASE="${1:-origin/main}"
 HEAD="${2:-}"
 SNAPSHOTS="Tests/AwaazUITests/__Snapshots__"
