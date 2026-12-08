@@ -1,0 +1,112 @@
+import AwaazRemote
+import AwaazStore
+import AwaazTestSupport
+import Darwin
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+extension HotkeyTakeTests {
+    static let stuckCaption = "The speech engine is stuck. Quit and reopen Awaaz."
+
+    func endATakeTheRecognizerNeverPutsAway(_ rig: Rig) async throws {
+        rig.key.press(at: 0)
+        try #require(await eventually { rig.recognizer.sessionsStarted == 1 })
+        rig.key.release(at: 1)
+        try #require(
+            await rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                rig.recognizer.cancelsWaiting == 1 && rig.coordinator.recognizerHolder == .nobody
+            }, "the take ended and the recognizer has not put it away")
+    }
+
+    func stickTheRecognizer(_ rig: Rig) async throws {
+        try await endATakeTheRecognizerNeverPutsAway(rig)
+        try #require(
+            await rig.clock.run(budget: TakeCoordinator.stuckAfter + .seconds(1)) {
+                rig.coordinator.recognizerStuck
+            }, "the put-away passed its deadline")
+    }
+
+    // ADR 0001 D76
+    @Test(.timeLimit(.minutes(3)))
+    func aTakeWhileTheRecognizerIsStuckSaysSoAtOnce() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "and again"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            try await stickTheRecognizer(rig)
+            rig.key.press(at: 10)
+            rig.key.release(at: 11)
+            let told = await eventually { rig.preview.phase == .error(Self.stuckCaption) }
+            let started = recognizer.sessionsStarted
+            recognizer.endCancels()
+            #expect(told, "the take says the engine is stuck without waiting on it")
+            #expect(started == 1, "the take never reached the stuck recognizer")
+            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            rig.key.press(at: 20)
+            try #require(await eventually { recognizer.sessionsStarted == 2 })
+            rig.key.release(at: 21)
+            #expect(
+                await eventually {
+                    (try? rig.store.takes(limit: 1).first?.finalText.contains("and again")) == true
+                }, "a take after the recognizer came back is heard")
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D76
+    @Test(.timeLimit(.minutes(3)))
+    func aTakeWaitingOnATurnThatGetsStuckSaysSo() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "and again"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            try await endATakeTheRecognizerNeverPutsAway(rig)
+            await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(5))
+            rig.key.press(at: 10)
+            try #require(await eventually { rig.coordinator.hasTakeInFlight })
+            rig.key.release(at: 11)
+            try #require(
+                await rig.clock.run(budget: .seconds(6)) { rig.coordinator.recognizerStuck },
+                "the earlier take's put-away passed its deadline")
+            let told = await eventually { rig.preview.phase == .error(Self.stuckCaption) }
+            let started = recognizer.sessionsStarted
+            recognizer.endCancels()
+            #expect(told, "the take waiting in line says the engine is stuck once it is")
+            #expect(started == 1, "the take never reached the stuck recognizer")
+            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D76
+    @Test(.timeLimit(.minutes(3)))
+    func aRequestWhileTheRecognizerIsStuckIsAnsweredAtOnce() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "from the file"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            try await stickTheRecognizer(rig)
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: file, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            let answered = await eventually { answer.value != nil }
+            let started = recognizer.sessionsStarted
+            recognizer.endCancels()
+            #expect(answered, "the client hears the engine is stuck, not silence")
+            #expect(started == 1, "the request never reached the stuck recognizer")
+            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+}
