@@ -26,7 +26,8 @@ enum Outcome: Int32 {
 
     static func message(_ failure: TranscribeFailure, locale: String? = nil) -> String {
         switch failure {
-        case .busy: "Awaaz is busy with another take or request; try again when it ends."
+        case .busy:
+            "Awaaz is busy with a take, another request or the end of a meeting; try again when it ends."
         case .off: off(.hearFiles)
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
@@ -54,7 +55,7 @@ enum Outcome: Int32 {
     }
 
     static let takenBack =
-        "A take in Awaaz needed the recognizer, so the request stopped; try again when it ends."
+        "A take or the end of a meeting in Awaaz needed the recognizer, so the request stopped; try again when it ends."
 
     static func message(_ rejection: Rejection) -> String {
         switch rejection {

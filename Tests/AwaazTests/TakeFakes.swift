@@ -202,7 +202,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         if finishHangs, take <= slowFinishes {
             await slowFinish()
         }
-        if holdsCancels, state.withLock({ $0.cancelling }) {
+        if holdsCancels, state.withLock({ $0.cancelling }) || Task.isCancelled {
             throw CancellationError()
         }
         return state.withLock {

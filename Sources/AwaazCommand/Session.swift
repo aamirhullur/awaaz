@@ -143,7 +143,8 @@ struct Session {
             case .preparing: "English models preparing"
             case .missing: "English models missing"
             }
-        let take = status.takeRunning ? "busy with a take or a request" : "idle"
+        let take =
+            status.takeRunning ? "busy with a take, a request or the end of a meeting" : "idle"
         return "Awaaz \(status.appVersion), protocol \(remoteProtocolVersion): \(english), \(take)"
     }
 
