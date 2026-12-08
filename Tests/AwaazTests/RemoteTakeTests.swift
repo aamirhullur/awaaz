@@ -95,6 +95,63 @@ extension HotkeyTakeTests {
         }
     }
 
+    // ADR 0001 D75
+    @Test(.timeLimit(.minutes(3)))
+    func aRequestCancelledInLineNeverTouchesItsFileOnceAnswered() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let text = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-remote-take-\(UUID().uuidString).txt")
+        try Data("not audio".utf8).write(to: text)
+        let first = try Self.opened(tone)
+        let second = try Self.opened(tone)
+        let other = try Self.opened(text)
+        defer {
+            close(first)
+            close(second)
+            close(other)
+            try? FileManager.default.removeItem(at: tone)
+            try? FileManager.default.removeItem(at: text)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the file", "from the next file"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            let held = Task {
+                await rig.coordinator.hear(audio: first, locale: Self.english, shaped: false) {
+                    _ in
+                }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                })
+            held.cancel()
+            #expect(await held.value == .failure(.cancelled))
+            try #require(await eventually { rig.recognizer.cancelsWaiting == 1 })
+            let waiting = Task {
+                await rig.coordinator.hear(audio: second, locale: Self.english, shaped: false) {
+                    _ in
+                }
+            }
+            try #require(await eventually { rig.coordinator.recognizerHolder == .remote })
+            waiting.cancel()
+            #expect(await waiting.value == .failure(.cancelled))
+            try #require(
+                dup2(other, second) == second, "the client's descriptor now names another file")
+            var start = [UInt8](repeating: 0, count: 4)
+            try #require(read(second, &start, 4) == 4)
+            rig.recognizer.endCancels()
+            let next = await rig.coordinator.hear(audio: first, locale: Self.english, shaped: false)
+            { _ in }
+            #expect(
+                next == .success(FileFeed.Heard(text: "from the next file", duration: .seconds(1))))
+            #expect(
+                lseek(second, 0, SEEK_CUR) == 4,
+                "the cancelled request read through a descriptor its client had closed")
+            #expect(rig.recognizer.violations.isEmpty)
+        }
+    }
+
     @Test func aRemoteRequestDuringATakeIsBusyAtOnce() async throws {
         let tone = try Self.toneFile(seconds: 1)
         let file = try Self.opened(tone)
