@@ -86,6 +86,7 @@ nonisolated struct LinesFollow: Equatable {
             if asked == .end {
                 if new.isAtBottom {
                     asked = .stay
+                    shrunk = 0
                     return .stay
                 }
                 let stopped = new.offset == old.offset && new.offset != from
@@ -99,6 +100,7 @@ nonisolated struct LinesFollow: Equatable {
             }
             if new.isAtBottom {
                 asked = .stay
+                shrunk = 0
                 isFollowing = true
             } else if asked == .stay {
                 isFollowing = false
@@ -112,8 +114,9 @@ nonisolated struct LinesFollow: Equatable {
             shrunk = 0
             return false
         }
-        shrunk += max(0, old.content - new.content)
         let drop = old.offset - new.offset
+        if drop < 0 || drop == 0 && new.content > old.content { shrunk = 0 }
+        shrunk += max(0, old.content - new.content)
         guard drop > 0 else { return false }
         guard drop < shrunk + LinesFollow.least else {
             shrunk = 0
@@ -133,6 +136,7 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     mutating func jump(at place: Place) -> Scroll {
+        shrunk = 0
         isFollowing = true
         from = place.offset
         asked = place.isFlush ? .stay : .end
