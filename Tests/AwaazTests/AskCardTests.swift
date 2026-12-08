@@ -120,6 +120,21 @@ import Testing
         #expect(card.card.isShown, "the new card stays")
     }
 
+    @Test func anAskWaitsForASavedCardShowingToGo() async {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        card.show()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(card.windows.count == 1 && asked.announced.isEmpty, "the Saved card stays")
+        card.card.dismiss()
+        #expect(await eventually { card.windows.count == 2 && card.card.isShown })
+        #expect(asked.announced.count == 1 && asked.answers.isEmpty)
+    }
+
     @Test func theAskNamesTheServiceAndItsRule() {
         let meet = CallWatch.Call(bundleID: "com.example.ember", appName: "Ember", service: .meet)
         let huddle = CallWatch.Call(

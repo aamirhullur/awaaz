@@ -407,10 +407,9 @@ final class AppState {
 
     // ADR 0017 D40
     func answer(_ call: CallWatch.Call, _ answer: AskCards.Answer) {
-        callWatcher.answered(call)
-        guard case .keep(let always) = answer else { return }
+        guard case .keep(let always) = answer else { return callWatcher.answered(call) }
         if always { settings.callRules[call.ruleKey] = .always }
-        Task { await meetings.start(app: call.bundleID, name: call.appName) }
+        callWatcher.keep(call)
     }
 
     func record(_ app: CallApp) async {
