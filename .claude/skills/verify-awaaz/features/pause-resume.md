@@ -29,4 +29,4 @@ Preconditions:
 
 - Pause closes nothing: the panel stays open, so the next click on the item closes it.
 - Lines heard just before Pause can still arrive a moment after it; compare reads that start 4 s after pausing.
-- Coverage: `MeetingLive/aCallLivesInTheMenuBarFromStartToEnd` pauses for about 9 s and resumes; `MeetingLiveSnapshots/pauseAndResumeChangeTheItemAtOnce` offscreen; `MeetingCoordinatorTests/aTakeWhilePausedDoesNotReopenTheYouTrack` in the coordinator. Not covered live: a long pause, a menu held while paused (X1), dictation while paused in the running app (X2), quit or sleep while paused (X3, X4).
+- Coverage: `MeetingLive/aCallLivesInTheMenuBarFromStartToEnd` pauses for about 9 s and resumes; `OffscreenUI/MeetingLive/pauseAndResumeChangeTheItemAtOnce` offscreen; `MeetingCoordinatorTests/aTakeWhilePausedDoesNotReopenTheYouTrack` in the coordinator. Not covered live: a long pause, a menu held while paused (X1), dictation while paused in the running app (X2), quit or sleep while paused (X3, X4).

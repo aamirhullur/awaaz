@@ -24,7 +24,7 @@ Preconditions:
 - **Not kept.** Open the panel once the take is stored. It holds `Your dictation, not kept`. End the call; `$H awaaz <run> meetings show last --json` has lines, and none contain `hello there`.
 - **Line before stays whole.** In that JSON, the line that ends just before the take's start is one line, not split into a line and a short tail.
 - **Proof.** Screenshots of the panel before the press and with the not-kept note; `landings.txt`; the JSON; restore the clipboard with `pbcopy < <run>/evidence/clipboard.txt`.
-- **Cross-feature.** X2 is this feature over a minute: three takes, one with the panel open, one with it closed, one while paused. Add X1 (press the key while the panel's Awaaz Menu is held open; the take must land after the menu closes or start at once, and pulse stays under 5 s), X5 (three takes under load), and tap-to-toggle: relaunch without `--e2e-hold-to-talk` and use `$H keys tap` to start and again to stop.
+- **Cross-feature.** X2 is this feature over a minute: three takes, one with the panel open, one with it closed, one while paused. Add X1 (press the key while the panel's Awaaz Menu is held open; the take must land after the menu closes or start at once, and pulse stays under 5 s), X5 (three takes under load), and tap-to-toggle: launch a fresh run (not `--root`: a relaunch keeps hold to talk) without `--e2e-hold-to-talk` and use `$H keys tap` to start and again to stop.
 
 ## Gotchas
 

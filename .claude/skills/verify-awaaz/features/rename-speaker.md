@@ -26,13 +26,13 @@ Preconditions:
 - **Name.** Run `agent-desktop type @<field ref> "Dev"` (replace the field's text), then click `meetings.rename.save` once it is enabled. The popover goes.
 - **Everywhere.** `meetings.people` reads `With You, Priya, and Dev`; both of Speaker 3's turns say Dev; no turn says Speaker 3.
 - **Second view.** `$H awaaz <run> meetings show last` shows `**Dev**` turns and `With You, Priya, and Dev.`
-- **Kept.** `$H stop <run> --keep-root`, then `$H launch rename --root <run> --open takes --e2e-answers-other-apps`. The meeting still reads `With You, Priya, and Dev`.
+- **Kept.** `$H stop <run> --keep-root`, then `$H launch rename --root <run> --open takes` (the run's settings come back with it, the Other apps switches included). The meeting still reads `With You, Priya, and Dev`.
 - **Proof.** Screenshots of the popover, the renamed meeting, and the meeting after the relaunch; the command output.
 - **Cross-feature.** X1: open the popover and leave it 10 s while a call records (run with `--e2e-meeting`, record first; pulse under 5 s, the call keeps gaining lines); X3: rename, quit from the menu, relaunch, the name is kept; X5: rename under load.
 
 ## Gotchas
 
-- Use `stop --keep-root` before a relaunch; plain `stop` deletes the data the relaunch needs.
+- Use `stop --keep-root` before a relaunch: plain `stop` deletes the data the relaunch needs, and only `--keep-root` saves the run's settings (onboarding done, the Other apps switches) for it to put back.
 - Undo needs the key window (see the Meetings page gotchas); it may not be reachable with the app in the background.
 - The recording meeting cannot be renamed; rename a fixture meeting while a call records, not the call itself.
-- Coverage: `Meetings/renamingASpeakerNamesEveryLineAndKeepsTheNameAfterARelaunch` and `Meetings/youAreRenamedFromATurnAndUndoBringsYouBack`; `MeetingsModelTests` and `SpeakerRenameSnapshotTests` offscreen. Not covered: the popover held open during a call (X1), rename then quit from the menu (X3), under load (X5).
+- Coverage: `Meetings/renamingASpeakerNamesEveryLineAndKeepsTheNameAfterARelaunch` and `Meetings/youAreRenamedFromATurnAndUndoBringsYouBack`; `MeetingsModelTests` and `OffscreenUI/SpeakerRenameSnapshots/` offscreen. Not covered: the popover held open during a call (X1), rename then quit from the menu (X3), under load (X5).

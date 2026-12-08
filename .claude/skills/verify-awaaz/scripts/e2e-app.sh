@@ -33,17 +33,23 @@ verify-awaaz skill. It never opens, quits or reads the data of Awaaz or Awaaz De
   launch  starts the E2E app in the background on a fresh throwaway data folder (or the
           folder of an earlier run, with --root, for a relaunch) and prints the run folder;
           app flags pass through, such as --e2e-meeting, --e2e-ask-call, --e2e-hold-to-talk,
-          --e2e-answers-other-apps, --e2e-heard <words>, --open takes
+          --e2e-answers-other-apps, --e2e-heard <words>, --open takes. It refuses while any
+          Awaaz E2E app runs: they share one settings domain and every keys post. A relaunch
+          puts back the settings stop --keep-root saved; --e2e-hold-to-talk and
+          --e2e-answers-other-apps set settings only on a fresh folder
   doctor  read-only: is the build there and current, is the run's app alive, unchanged and
           answering, is the person away
-  keys    posts the dictation key to the E2E app only (never the real keyboard)
-  awaaz   runs the bundled awaaz command against the run's socket and keeps a transcript
+  keys    posts the dictation key to the E2E app only (never the real keyboard); it
+          refuses unless exactly one E2E app runs
+  awaaz   runs the bundled awaaz command against the run's socket and keeps a transcript;
+          its stderr goes to stderr, never into the output it prints
   lines   reads the newest meeting's lines and prints the longest gap between lines per side
   pulse   asks the app once a second for <seconds> and times each answer; the E2E app runs no
           hang watchdog, so an answer over 5 s is where the installed app would restart
   log     saves the app's log since launch and says whether the hang watchdog spoke
   load    keeps every core busy for <seconds>, then stops what it started
-  stop    ends only the processes this run started; the evidence folder stays
+  stop    ends only the processes this run started; the evidence folder stays; with
+          --keep-root it also saves the run's settings for a --root relaunch
 USAGE
   exit 2
 }
@@ -63,6 +69,14 @@ e2e_alive() {
   e2e_pids "$APP" | grep -qx "$1"
 }
 
+any_e2e_pids() {
+  local pid command
+  ps -axo pid=,comm= | while read -r pid command; do
+    case "$command" in */"Awaaz E2E.app/Contents/MacOS/Awaaz E2E") printf '%s\n' "$pid" ;; esac
+  done
+  return 0
+}
+
 idle_seconds() {
   ioreg -c IOHIDSystem | awk '/HIDIdleTime/ && !found { print int($NF / 1000000000); found = 1 }'
 }
@@ -80,9 +94,11 @@ build() {
 
 launch() {
   [ $# -ge 1 ] && [ -n "$1" ] && [ "${1#--}" = "$1" ] || usage
-  local name="$1" run root now before pid waited
+  local name="$1" run root now running flag pid waited
   shift
   [ -x "$APP/Contents/MacOS/Awaaz E2E" ] || fail "no E2E app at $APP; run e2e-app.sh build"
+  running="$(any_e2e_pids | tr '\n' ' ')"
+  [ -z "${running// /}" ] || fail "an Awaaz E2E app is running (pid ${running% }): every E2E app shares the settings domain $BUNDLE_ID and hears every keys post, so run one at a time; stop that run, or wait for script/e2e.sh to end"
   if [ "${1:-}" = "--root" ]; then
     [ $# -ge 2 ] || usage
     run="$(run_folder "$2")"
@@ -90,6 +106,17 @@ launch() {
     root="$(cat "$run/root-path")"
     now="$(cat "$run/now")"
     [ -d "$root/store" ] || fail "the run's data folder is gone: $root"
+    for flag in "$@"; do
+      case "$flag" in
+        --e2e-hold-to-talk | --e2e-answers-other-apps)
+          echo "note: $flag sets settings only on a fresh folder; this relaunch keeps the run's own settings" >&2 ;;
+      esac
+    done
+    if [ -f "$run/settings.plist" ]; then
+      defaults import "$BUNDLE_ID" "$run/settings.plist"
+      rm -f "$run/settings.plist"
+      echo "==> put back the settings stop --keep-root saved"
+    fi
   else
     run="$RUNS/$(date +%Y%m%d-%H%M%S)-$name"
     mkdir -p "$run/evidence"
@@ -98,16 +125,13 @@ launch() {
     printf '%s\n' "$root" > "$run/root-path"
     printf '%s\n' "$now" > "$run/now"
   fi
-  before="$(e2e_pids "$APP" | tr '\n' ' ')"
   date '+%Y-%m-%d %H:%M:%S' >> "$run/launched-at"
   printf '%s\n' "$*" >> "$run/arguments"
   open -n -g "$APP" --args --e2e "$root" --e2e-now "$now" -ApplePersistenceIgnoreState YES "$@"
   pid=""
   waited=0
   while [ -z "$pid" ] && [ "$waited" -lt 100 ]; do
-    for candidate in $(e2e_pids "$APP"); do
-      case " $before " in *" $candidate "*) ;; *) pid="$candidate" ;; esac
-    done
+    pid="$(e2e_pids "$APP" | head -1)"
     [ -n "$pid" ] || { sleep 0.2; waited=$((waited + 1)); }
   done
   [ -n "$pid" ] || fail "the E2E app did not start; see Console for $BUNDLE_ID"
@@ -151,7 +175,7 @@ doctor() {
       problems=$((problems + 1))
     fi
   fi
-  echo "info E2E app processes now: $(e2e_pids "$APP" | tr '\n' ' ')"
+  echo "info E2E app processes now, any worktree: $(any_e2e_pids | tr '\n' ' ')"
   for other in "Awaaz" "Awaaz Dev"; do
     if pgrep -x "$other" >/dev/null 2>&1; then
       echo "info $other is running: the person's app, never touch it or its data"
@@ -200,8 +224,12 @@ doctor() {
 }
 
 keys() {
+  local running
   [ $# -eq 1 ] || usage
   case "$1" in press | release | tap | escape) ;; *) usage ;; esac
+  running="$(any_e2e_pids | tr '\n' ' ')"
+  [ "$(printf '%s' "$running" | wc -w | tr -d ' ')" -eq 1 ] ||
+    fail "keys reaches every running Awaaz E2E app, so it needs exactly one; running now: ${running:-none}"
   xcrun swift - "$1" <<'SWIFT'
 import Foundation
 
@@ -218,18 +246,25 @@ SWIFT
 }
 
 awaaz() {
-  local run root status=0 output
+  local run root status=0 output errors
   run="$(run_folder "${1:-}")"
   shift
   root="$(cat "$run/root-path")"
   [ -x "$COMMAND" ] || fail "no $COMMAND; run e2e-app.sh build"
-  output="$("$COMMAND" --socket "$root/store/remote.sock" "$@" 2>&1)" || status=$?
+  errors="$(mktemp "$run/stderr-XXXXXX")"
+  output="$("$COMMAND" --socket "$root/store/remote.sock" "$@" 2>"$errors")" || status=$?
   {
     echo "$ awaaz $*   ($(date '+%H:%M:%S'))"
     printf '%s\n' "$output"
+    if [ -s "$errors" ]; then
+      echo "[stderr]"
+      cat "$errors"
+    fi
     echo "[exit $status]"
     echo
   } >> "$run/evidence/awaaz.txt"
+  cat "$errors" >&2
+  rm -f "$errors"
   printf '%s\n' "$output"
   return "$status"
 }
@@ -327,7 +362,14 @@ stop() {
       echo "==> ended pid $pid"
     fi
   done < "$run/pids"
-  others="$(e2e_pids "$APP" | tr '\n' ' ')"
+  if [ "$keep" = "1" ]; then
+    if defaults export "$BUNDLE_ID" "$run/settings.plist" >/dev/null 2>&1; then
+      echo "==> saved the run's settings for a --root relaunch: $run/settings.plist"
+    else
+      echo "==> could not save the E2E settings; a --root relaunch starts with none"
+    fi
+  fi
+  others="$(any_e2e_pids | tr '\n' ' ')"
   if [ -n "${others// /}" ]; then
     echo "==> other E2E app processes are running ($others), not this run's: left alone, and so are the E2E settings"
   else

@@ -36,4 +36,4 @@ Preconditions:
 
 - Edit, Undo acts on the key window. With the E2E app kept in the background it may have none, so undo can do nothing; the E2E suite skips that case for the same reason. Report it as not reached, not failed.
 - Copy and the main window are away-only: copy writes the clipboard and the window shows on screen.
-- Coverage: the `Meetings` E2E suite (list, read, search, copy, delete and undo, paragraphs, interrupted from the fixture) and `MeetingsModelTests`, `MeetingsFeatureTests` offscreen. Not covered: the page while a call records and a dialog is held (X1), a call quit mid-way and read back in the page (X3), the page under load (X5).
+- Coverage: the `Meetings` E2E suite (list, read, search, copy, delete and undo, paragraphs, interrupted from the fixture) and `MeetingsModelTests`, `OffscreenUI/MeetingsFeatures/` offscreen. Not covered: the page while a call records and a dialog is held (X1), a call quit mid-way and read back in the page (X3), the page under load (X5).

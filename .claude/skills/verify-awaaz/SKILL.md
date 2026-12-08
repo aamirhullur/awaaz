@@ -9,7 +9,7 @@ Awaaz is a macOS menu bar app: dictation into any app, and calls recorded as tex
 
 There are two routes to the same E2E app. Use both when a change touches a meeting.
 
-- **Scripted:** `script/e2e.sh --i-am-away --filter <regex>` runs the E2E suites against a fresh E2E build. Fast to repeat, but each test presses its next button within a second.
+- **Scripted:** `script/e2e.sh --i-am-away --filter <regex>` runs the E2E suites against a fresh E2E build. Fast to repeat, but each test presses its next button within a second. Stop every helper run (`e2e-app.sh stop <run>`) before you start it: when it ends it kills every E2E app built in this worktree and deletes the shared E2E settings.
 - **Person-like:** `.claude/skills/verify-awaaz/scripts/e2e-app.sh` launches the same E2E app on a throwaway folder and leaves it running; you drive it with `agent-desktop` and the helper's `keys`, `awaaz`, `lines` and `pulse`, holding states for as long as a person would.
 
 ## Consent and isolation
@@ -36,13 +36,15 @@ $H launch call --e2e-meeting --e2e-answers-other-apps --e2e-hold-to-talk
 | --- | --- |
 | `--e2e-meeting` | A call app named Parley that is always on the microphone; the menu offers Record Parley. Once recording, each side says a line every 3 s. |
 | `--e2e-ask-call` | With `--e2e-meeting`: Parley looks like a Google Meet tab, so the ask card appears on its own. |
-| `--e2e-hold-to-talk` | The dictation key is hold to talk (the default is tap to toggle). |
+| `--e2e-hold-to-talk` | The dictation key is hold to talk (the default is tap to toggle). Fresh folder only. |
 | `--e2e-heard <words>` | What every dictation hears. |
-| `--e2e-answers-other-apps` | Turns on Hear audio files and Read takes and meetings under Settings, General, Other apps, so the socket answers. |
+| `--e2e-answers-other-apps` | Turns on Hear audio files and Read takes and meetings under Settings, General, Other apps, so the socket answers. Fresh folder only. |
 | `--e2e-calendar granted` | A fake calendar with an event named Kestrel weekly sync now. |
 | `--open takes` | Opens the main window at launch (it opens behind the person's apps). |
 
-Relaunch the same data (after a quit, for example) with `$H launch call --root <run> <flags>`. Teardown is Cleanup below.
+One E2E app at a time: `launch` refuses while any Awaaz E2E app runs, from this worktree, another one, or `script/e2e.sh`, because every E2E app shares the settings domain `com.razah.awaaz.e2e.dev` and hears every `keys` post.
+
+Relaunch the same data with `$H launch call --root <run> <flags>`, either after the app quit (from its menu, say) or after `$H stop <run> --keep-root`, which saves the run's settings in the run folder for the relaunch to put back. The app sets its settings from `--e2e-hold-to-talk` and `--e2e-answers-other-apps` only on a fresh folder, so a relaunch keeps the run's own settings whatever flags it gets; for other settings, launch a fresh run. Between a quit and its relaunch, launch no other E2E app: a fresh launch resets the shared settings. Teardown is Cleanup below.
 
 ## Doctor
 
@@ -64,7 +66,7 @@ Confirm the target before any action: `agent-desktop list-apps --app "Awaaz E2E"
 | Find a window part | `agent-desktop find --app "Awaaz E2E" --native-id meeting.panel` (ids below) |
 | Press a button | `agent-desktop find --app "Awaaz E2E" --role button --name Mark`, then `agent-desktop click @<ref>` |
 | Close a menu or panel | `agent-desktop press escape` (a real key: away only) |
-| Dictation key | `$H keys press`, `$H keys release`, `$H keys tap`, `$H keys escape`: posted to the E2E app only, never the real keyboard |
+| Dictation key | `$H keys press`, `$H keys release`, `$H keys tap`, `$H keys escape`: posted to the E2E app only, never the real keyboard; it refuses unless exactly one E2E app runs |
 | Ask the app as another app would | `$H awaaz <run> meetings list`, `$H awaaz <run> meetings show last --json`, `$H awaaz <run> status` |
 | Lines arriving | `$H lines <run>`: the newest meeting's line count and longest gap per side |
 | Main queue answering | `$H pulse <run> <seconds>`: one request a second, each timed and printed, then the slowest; over 5 s is where the installed app's watchdog would restart it. It saves every answer in `evidence/pulse-<time>.txt` |
@@ -81,7 +83,7 @@ For a scripted pass over one area: `script/e2e.sh --i-am-away --filter 'MeetingL
 Everything goes in the run's `evidence/` folder, which cleanup keeps. `script/e2e.sh` prints its own artifacts folder (`.build-e2e/artifacts/<stamp>/`, with `screens/`, `test.log`, `skipped.tsv`).
 
 - Capture the action and the state after it, not only the end: `agent-desktop screenshot --app "Awaaz E2E" --window-id <id> <run>/evidence/<step>.png` before and after, and look at each one enlarged.
-- Check what the person cannot see too: `$H awaaz` keeps a transcript in `evidence/awaaz.txt`; `$H lines` saves each read as `lines-<time>.json`; `$H pulse` saves `pulse-<time>.txt`; `$H log <run>` saves the app's log since launch and says whether a stall or hitch was logged.
+- Check what the person cannot see too: `$H awaaz` keeps a transcript in `evidence/awaaz.txt` (its stderr marked apart, never mixed into the output); `$H lines` saves each read as `lines-<time>.json`; `$H pulse` saves `pulse-<time>.txt`; `$H log <run>` saves the app's log since launch and says whether a stall or hitch was logged.
 - A mutation is proven by a second view: a rename seen again after a relaunch, a meeting read back through `awaaz meetings show`.
 - Mocks stay where the E2E build already puts them (audio, recognizer, calendar). Never prove a feature through an internal setter or a test-only path when the person's path exists.
 - Report each feature ID and the entry point used. A journey that could not run is reported with the command tried and the missing precondition, never as passed through another path.
@@ -90,10 +92,10 @@ Everything goes in the run's `evidence/` folder, which cleanup keeps. `script/e2
 
 ```bash
 $H stop <run>               # ends only the pids this run started, deletes its throwaway data
-$H stop <run> --keep-root   # keeps the data folder to look at later
+$H stop <run> --keep-root   # keeps the data folder and saves the settings, for a look later or a --root relaunch
 ```
 
-`stop` signals only the pids in the run's `pids` file, and only while they still belong to `.build-e2e/dist/Awaaz E2E.app`. It clears the E2E settings and saved window state unless another E2E app is still running. It never deletes the evidence folder: check it still holds your files after stopping. `script/e2e.sh` cleans up after itself; it removes per-test data unless `--keep`. Run stop after every failed iteration too.
+`stop` signals only the pids in the run's `pids` file, and only while they still belong to `.build-e2e/dist/Awaaz E2E.app`. It clears the E2E settings and saved window state unless another E2E app is still running; with `--keep-root` it first saves the settings as `settings.plist` in the run folder, and the next `--root` launch puts them back. It never deletes the evidence folder: check it still holds your files after stopping. `script/e2e.sh` cleans up after itself; it removes per-test data unless `--keep`. Run stop after every failed iteration too.
 
 ## Feature map
 
