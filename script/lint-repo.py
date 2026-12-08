@@ -43,6 +43,8 @@ MARKDOWN_ROOT_ALLOWED = {
     "AGENTS.md", "CLAUDE.md", "README.md", "CHANGELOG.md", "SECURITY.md",
     "THIRD_PARTY_LICENSES.md",
 }
+# ADR 0014 D120
+VERIFY_SKILL = ".claude/skills/verify-awaaz/"
 
 PERSONAL_ALLOWED = {
     "THIRD_PARTY_LICENSES.md": "copyright lines of copied code name their upstream authors",
@@ -448,6 +450,8 @@ def check_markdown_placement(repo):
             continue
         if re.fullmatch(r"docs/adr/[^/]+\.md", path):
             continue
+        if path.startswith(VERIFY_SKILL):
+            continue
         problems.append(problem(path, 1, "md-placement", "Markdown is only the root files and docs/adr/; put a fact in code where it is needed (a usage line, an error message, a check), and keep plans and notes out of the repo"))
     return problems
 
@@ -458,6 +462,8 @@ def doc_ref_files(repo):
         if path in ("AGENTS.md", "CLAUDE.md", "README.md"):
             yield path
         elif re.fullmatch(r"docs/[^/]+\.md", path):
+            yield path
+        elif path.startswith(VERIFY_SKILL) and path.endswith(".md"):
             yield path
 
 
@@ -746,6 +752,8 @@ def self_test():
         ("md-placement", {}, {"docs/testing.md": "# Testing\n"}),
         ("md-placement", {}, {"Sources/AwaazSpeech/README.md": "# Speech\n"}),
         ("md-placement", {}, {".claude/skills/verify/SKILL.md": "# Skill\n"}),
+        ("md-placement", {".claude/skills/verify-awaaz/SKILL.md": "# Skill\n", ".claude/skills/verify-awaaz/features/a.md": "# A\n"}, {".claude/skills/verify-awaaz-notes.md": "# Notes\n"}),
+        ("doc-refs", {".claude/skills/verify-awaaz/features/a.md": "Run `script/run.sh --fast`.\n"}, {".claude/skills/verify-awaaz/features/a.md": "See `MissingTests` and `script/gone.sh`.\n"}),
         ("doc-refs", {"AGENTS.md": "Run `script/run.sh --fast` with `AWAAZ_FLAVOR=e2e`; see `FooTests`.\n"}, {"AGENTS.md": "Run `script/gone.sh`.\n"}),
         ("doc-refs", {"docs/a.md": "Run `run.sh --fast`.\n"}, {"docs/a.md": "Run `script/run.sh --slow`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
