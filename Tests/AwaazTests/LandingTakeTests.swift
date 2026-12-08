@@ -187,6 +187,32 @@ import Testing
         }
     }
 
+    // ADR 0001 D50
+    @Test func anEscapeWhileTheFieldIsReadLeavesTheCarriedTakeCarried() async throws {
+        try await withRig { rig in
+            await take(rig)
+            #expect(rig.preview.phase == .carrying)
+            rig.focus.now = FakeFocus.field
+            let gate = Gate()
+            rig.focus.gate = gate
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { gate.isHolding })
+            rig.coordinator.hotkeyEvent(.escape)
+            gate.release()
+            try #require(await eventually { rig.preview.phase == .carrying })
+            #expect(rig.events.isListening)
+            #expect(rig.outline.isShowing)
+            #expect(rig.pastes.strokes == 0)
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.pastes.texts.last?.contains("hello there") == true)
+            #expect(rig.pastes.texts.last?.contains("and again") == false)
+        }
+    }
+
     @Test func awaazComingForwardWhileATakesFieldIsReadCopiesTheTake() async throws {
         try await withRig { rig in
             rig.focus.now = FakeFocus.field

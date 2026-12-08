@@ -631,6 +631,49 @@ import Testing
         }
     }
 
+    // ADR 0009 D33
+    @Test func aSecondUndoWhileTheNoticeAsksAboutItsWordLeavesTheTakeAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            rig.field.gate.close()
+            let undo = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.gate.isHolding })
+            let again = Task.immediate { await rig.coordinator.undoLastTake() }
+            rig.field.gate.release()
+            await undo.value
+            await again.value
+            #expect(rig.records.isEmpty)
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            #expect(rig.field.value == Self.aedne)
+            #expect(rig.coordinator.canUndo)
+        }
+    }
+
+    // ADR 0009 D33
+    @Test func aSecondUndoWhileTheWordGoesBackLeavesTheTakeAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            rig.field.gate.close()
+            let putBack = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.gate.isHolding })
+            let again = Task.immediate { await rig.coordinator.undoLastTake() }
+            rig.field.gate.release()
+            await putBack.value
+            await again.value
+            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.preview.phase == .undone)
+            #expect(rig.coordinator.canUndo)
+        }
+    }
+
     // ADR 0005 D253
     @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in

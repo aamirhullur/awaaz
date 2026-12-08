@@ -361,39 +361,52 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
 }
 
 nonisolated final class Asks: Sendable {
-    private let counts = Mutex((all: 0, onMain: 0))
+    private let counts = Mutex((all: 0, onMain: 0, onSwiftPool: 0))
 
     var all: Int { counts.withLock { $0.all } }
 
     var onMain: Int { counts.withLock { $0.onMain } }
 
+    // ADR 0012 D65
+    var onSwiftPool: Int { counts.withLock { $0.onSwiftPool } }
+
     func note() {
         let onMain = pthread_main_np() != 0
+        let onPool = AwaazTestSupport.onSwiftPool
         counts.withLock { counts in
             counts.all += 1
             if onMain { counts.onMain += 1 }
+            if onPool { counts.onSwiftPool += 1 }
         }
     }
 
     func clear() {
-        counts.withLock { $0 = (0, 0) }
+        counts.withLock { $0 = (0, 0, 0) }
     }
 }
 
+/// Holds the reads that reach it while it is closed; release lets every held read go on, and close holds the next ones again.
 nonisolated final class Gate: Sendable {
-    private let state: Mutex<(holding: Bool, open: Bool)>
-    private let opened = DispatchSemaphore(value: 0)
+    private nonisolated struct State {
+        var holding = false
+        var open: Bool
+        var held: [DispatchSemaphore] = []
+    }
+
+    private let state: Mutex<State>
 
     init(open: Bool = false) {
-        state = Mutex((false, open))
+        state = Mutex(State(open: open))
     }
 
     var isHolding: Bool { state.withLock { $0.holding } }
 
     // ADR 0012 D65
     func hold() {
+        let waiter = DispatchSemaphore(value: 0)
         let open = state.withLock { state in
             state.holding = true
+            if !state.open { state.held.append(waiter) }
             return state.open
         }
         guard !open else { return }
@@ -402,16 +415,25 @@ nonisolated final class Gate: Sendable {
             return
         }
         // ADR 0013 D319
-        if !opened.waitForRealWork() { Issue.record("a held Accessibility read was never released") }
+        if !waiter.waitForRealWork() {
+            Issue.record("a held Accessibility read was never released")
+        }
     }
 
     func release() {
-        state.withLock { $0.open = true }
-        opened.signal()
+        let held = state.withLock { state in
+            state.open = true
+            defer { state.held = [] }
+            return state.held
+        }
+        for waiter in held { waiter.signal() }
     }
 
     func close() {
-        state.withLock { $0 = (false, false) }
+        state.withLock { state in
+            state.holding = false
+            state.open = false
+        }
     }
 }
 
@@ -619,6 +641,7 @@ final class FakeFieldEditor: FieldEditing {
 
     private let state: Mutex<State>
     let asks = Asks()
+    let gate = Gate(open: true)
 
     init(value: String = "") {
         state = Mutex(State(value: value))
@@ -649,6 +672,7 @@ final class FakeFieldEditor: FieldEditing {
 
     func focusedField() -> EditableField? {
         asks.note()
+        if pthread_main_np() == 0 { gate.hold() }
         return state.withLock { state in
             EditableField(
                 isEditable: true, isSecure: false, isSelectedTextSettable: true,
