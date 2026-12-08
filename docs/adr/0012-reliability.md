@@ -431,3 +431,9 @@ A run loop spun inside a main actor job runs whatever the run loop holds, a `Mod
 Where: `Sources/Awaaz/Reliability/ModalLoop.swift` (ModalLoop.run), `Tests/AwaazTests/ModalLoopTests.swift` (ModalLoopTests.aSecondRequestWhileOneIsQueuedIsDropped, ModalLoopTests.aRequestFromInsideAnOpenLoopRunsWhileItIsOpen)
 
 A second request while one loop is queued and not yet started is dropped. Two clicks that land before the run loop gets to the first, as a double click on Export All while the main thread is busy, would otherwise queue two loops, and the first one's nested loop would run the second inside it: a second Choose Folder window over the first. Before `ModalLoop`, the second click went to the open window or menu, so dropping it keeps what a person saw. The mark clears as the block starts, not when it returns, so a request made from inside an open loop, as a menu item whose action opens a chooser, runs inside that loop while it is open, as it did before `ModalLoop`.
+
+### D72. Every request to another app's Accessibility reviewed
+
+Where: `Tests/AwaazTests/BlockingCallsTests.swift` (BlockingCallsTests.accessibilityRequests)
+
+A request to another app's Accessibility waits for that app's answer, up to the 0.2 s messaging timeout each (ADR 0005 D213), so it blocks its thread like any wait: an app that stops answering held Awaaz's main thread for that long per read at every paste and undo (issue #77). So each file that makes one is listed with the thread it runs on, and none is main actor code: not in the app target, whose code defaults to the main actor, and not in a file that declares `@MainActor`. The scan sees the calls, not who reaches them, so main actor code also may not call the synchronous helpers that make them (AccessibilityFocusReader, AccessibilityLandingFinder, SystemAccessibility), and callers name the app they ask through `AccessibilityRequests` (ADR 0005 D254), which runs the request off the main thread for any app but this one.
