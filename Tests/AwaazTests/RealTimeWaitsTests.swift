@@ -22,16 +22,20 @@ import Testing
         "AwaazTests/MeetingSoakTests.swift": .init(
             [
                 "let started = ContinuousClock.now",
-                "let run = Run(key: PieceKey(samples), seconds: (ContinuousClock.now - started).seconds, cpu: CallSoak.cpuSeconds() - cpu, words: (try? outcome.get().words.count) ?? 0, outcome: kind)",
+                "let run = Run(audio: Double(samples.count) / CallSoak.rate, seconds: (ContinuousClock.now - started).seconds, cpu: CallSoak.cpuSeconds() - cpu, words: (try? outcome.get().words.count) ?? 0, outcome: kind)",
                 "var started = wall ?? ContinuousClock.now",
                 "started = ContinuousClock.now - .seconds(self.seconds / speed)",
                 "try? await Task.sleep(until: started + .seconds(self.seconds / speed), clock: .continuous)",
                 "let started = ContinuousClock.now",
+                "noteStored(count, at: seconds + (ContinuousClock.now - started).seconds * speed)",
+                "noteStored(at: seconds + (ContinuousClock.now - started).seconds * speed)",
                 "return (ContinuousClock.now - started).seconds",
                 "let pressed = ContinuousClock.now",
                 "waits.append((ContinuousClock.now - pressed).seconds * 1000)",
+                "let started = ContinuousClock.now",
+                "let drained = (ContinuousClock.now - started).seconds",
             ],
-            "plays a recorded call at its own pace and times the real engine, only when pointed at both"
+            "plays a recorded call at its own pace and times the real engine, the lines stored during Stop and a quit's drain, only when pointed at both; nothing waits on the times"
         ),
         "AwaazTests/PreviewModelHoldTests.swift": .init(
             ["try await Task.sleep(for: .milliseconds(5))"],

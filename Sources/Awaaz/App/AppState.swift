@@ -1,6 +1,7 @@
 import AppKit
 import AwaazAudio
 import AwaazCore
+import AwaazMeetings
 import AwaazParakeet
 import AwaazSpeech
 import AwaazStore
@@ -73,13 +74,7 @@ final class AppState {
     private(set) var custody: StoreOpener.Custody?
     // ADR 0010 D11
     private(set) var optionHeldAtMenuOpen = false
-    // ADR 0010 D102
-    private(set) var callApps: [CallApp] = []
     private(set) var menuOpenedAt = AppClock.now
-    @ObservationIgnored var appsUsingMicrophone: () async -> [CallApp] = {
-        await CallApp.offeredNow()
-    }
-    @ObservationIgnored private(set) var readingCallApps: Task<Void, Never>?
     // ADR 0011 D383
     private(set) var calendarAccess = CalendarAccess.denied
     // ADR 0010 D12
@@ -105,6 +100,8 @@ final class AppState {
     let vocabulary = VocabularyModel()
     let coordinator: TakeCoordinator
     let meetings: MeetingCoordinator
+    // ADR 0017 D39
+    let callWatcher: CallWatcher
     @ObservationIgnored let pruner = TakePruner()
     @ObservationIgnored private let previewPanel: PreviewPanel?
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
@@ -169,6 +166,7 @@ final class AppState {
             parts.e2e(root: root, heard: E2EMode.heard())
         }
         var meetingParts = MeetingCoordinator.Parts()
+        var callParts = CallWatcher.Parts()
         // ADR 0017 D29
         meetingParts.calendar =
             E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar.eventKit
@@ -179,29 +177,23 @@ final class AppState {
             meetingParts.callTrack = { _ in MeetingFixture.Audio(loudness: 0.3) }
             meetingParts.youTrack = { _ in MeetingFixture.Audio(loudness: 0.2) }
             meetingParts.route = { .headphones }
-            appsUsingMicrophone = {
-                await CallApp.offeredNow(
-                    reading: { [MeetingFixture.process] },
-                    open: {
-                        [
-                            CallApp.OpenApp(
-                                pid: 0, bundleID: MeetingFixture.bundleID, policy: .regular)
-                        ]
-                    }, name: { _ in MeetingFixture.appName })
-            }
+            callParts = MeetingFixture.callParts
         }
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
+        callWatcher = CallWatcher(parts: callParts)
         coordinator.pastes = pastesTakes
         wirePruner()
         apply(settings)
         watchMenuOpenings()
         watchCalendarAccess()
         stopWatchingFieldsAtQuit()
+        drainMeetingAtQuit()
         if runLaunchDemo() || runReplay() { return }
         openStore()
+        watchCalls()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
         remoteDoor?.allowed = settings.otherAppsMay
         englishDownload.installed = { [weak self] directory in
@@ -240,7 +232,8 @@ final class AppState {
         storeDirectory: URL, custody: StoreOpener.Custody? = .enclave,
         englishDownload: EnglishDownload.Phase = .notNeeded,
         meetingParts: MeetingCoordinator.Parts = MeetingCoordinator.Parts(),
-        remoteFolder: URL? = nil
+        remoteFolder: URL? = nil,
+        callParts: CallWatcher.Parts = .quiet
     ) {
         self.settings = settings
         self.defaults = defaults
@@ -256,6 +249,7 @@ final class AppState {
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
+        callWatcher = CallWatcher(parts: callParts)
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
@@ -270,6 +264,7 @@ final class AppState {
         transcripts.store = store
         pruner.store = store
         pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
+        watchCalls()
     }
 
     func startEnglishDownload() {
@@ -388,16 +383,12 @@ final class AppState {
     // ADR 0010 D102
     func menuOpened() {
         menuOpenedAt = AppClock.now
-        readingCallApps?.cancel()
-        guard meetings.recording == nil else {
-            if !callApps.isEmpty { callApps = [] }
-            return
-        }
-        readingCallApps = Task.immediate {
-            let apps = await appsUsingMicrophone()
-            guard !Task.isCancelled, meetings.recording == nil, apps != callApps else { return }
-            callApps = apps
-        }
+    }
+
+    // ADR 0017 D39
+    // ADR 0003 D207
+    var callApps: [CallApp] {
+        meetings.recording == nil ? callWatcher.calls.map(CallApp.init) : []
     }
 
     // ADR 0017 D29
@@ -416,9 +407,33 @@ final class AppState {
     }
 
     func record(_ app: CallApp) async {
-        readingCallApps?.cancel()
-        callApps = []
         await meetings.start(app: app.bundleID, name: app.name)
+    }
+
+    // ADR 0017 D39
+    private func watchCalls() {
+        let callWatcher = callWatcher
+        callWatcher.rules = { [weak self] in self?.settings.callRules ?? [:] }
+        callWatcher.meetingRuns = { [weak meetings] in (meetings?.phase ?? .idle) != .idle }
+        callWatcher.canStart = { [weak meetings] in meetings?.store != nil }
+        callWatcher.starts = { [weak meetings] call in
+            await meetings?.start(app: call.bundleID, name: call.appName) ?? false
+        }
+        let runs = Observations { [weak meetings] in (meetings?.phase ?? .idle) != .idle }
+        Task { [weak callWatcher] in
+            for await isRunning in runs {
+                guard let callWatcher else { return }
+                callWatcher.meeting(isRunning: isRunning)
+            }
+        }
+        let rules = Observations { [weak self] in self?.settings.callRules ?? [:] }
+        Task { [weak callWatcher] in
+            for await _ in rules {
+                guard let callWatcher else { return }
+                callWatcher.rulesChanged()
+            }
+        }
+        callWatcher.follow()
     }
 
     func stopRecording() async {
@@ -438,6 +453,11 @@ final class AppState {
     func deleteEverything() {
         guard !deleteWaitsForTheCall else { return }
         history.deleteAll()
+    }
+
+    // ADR 0017 D14
+    private func drainMeetingAtQuit() {
+        AppDelegate.beforeQuit = { [weak self] in self?.meetings.drainAtQuit() }
     }
 
     // ADR 0005 D2
@@ -507,6 +527,7 @@ final class AppState {
                 profiles.store = opened.store
                 history.store = opened.store
                 await meetings.open(opened.store)
+                callWatcher.startsAllowed()
                 // ADR 0017 D12
                 transcripts.store = opened.store
                 pruner.store = opened.store

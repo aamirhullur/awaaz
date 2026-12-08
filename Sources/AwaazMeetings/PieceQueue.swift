@@ -1,7 +1,7 @@
-// ADR 0017 D1
-/// The pieces of a call waiting to be heard, from both tracks in the order they started, holding at most `limit` seconds of audio.
+// ADR 0016 D21
+/// The pieces of a call waiting for the speaker pass, in the order they started, holding at most `limit` seconds of audio.
 public struct PieceQueue: Sendable {
-    /// One stretch of one track, cut at the speaker's pauses, waiting to be heard.
+    /// One stretch of one track that turned final.
     public struct Piece: Sendable, Equatable {
         public let track: Track
         /// Seconds from the meeting's start to its first sample.
@@ -26,8 +26,8 @@ public struct PieceQueue: Sendable {
         public var end: Double { start + duration }
     }
 
-    // ADR 0017 D2
-    /// The most audio the queue holds, in seconds: about 19 MB at 16 kHz. Past it the oldest pieces are dropped unheard.
+    // ADR 0016 D21
+    /// The most audio the queue holds, in seconds: about 19 MB at 16 kHz. Past it the oldest pieces are dropped.
     public static let limit: Double = 300
 
     /// The pieces, oldest start first.
@@ -61,18 +61,6 @@ public struct PieceQueue: Sendable {
         let piece = pieces.removeFirst()
         seconds -= piece.duration
         return piece
-    }
-
-    // ADR 0017 D3
-    /// Puts a piece taken out back at the front, to be heard next, as after a press took the recognizer back mid-piece.
-    public mutating func putBack(_ piece: Piece) {
-        pieces.insert(piece, at: 0)
-        seconds += piece.duration
-    }
-
-    /// The start of the oldest piece of `track` waiting, or nil when none waits.
-    public func oldestStart(of track: Track) -> Double? {
-        pieces.first { $0.track == track }?.start
     }
 
     /// Takes every piece out, oldest first.
