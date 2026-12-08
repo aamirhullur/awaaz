@@ -12,14 +12,16 @@ import Testing
         var answered = false
         var answeredInLoop = false
         var runs = 0
+        var innerRan = false
+        var innerRanWhileOpen = false
     }
 
-    static let childKey = "AWAAZ_MODAL_LOOP_CHILD"
+    nonisolated static let childKey = "AWAAZ_MODAL_LOOP_CHILD"
 
     // ADR 0012 D70
     static var nestedLoop: Regex<AnyRegexOutput> {
         SourceScan.regex(
-            #"popUp\(|popUpMenu\(|performClick|\.accessibilityPerformPress\(|runModal|popUpContextMenu|NSPrintOperation|RunLoop\b[\w.]*\s*\.\s*run\(|CFRunLoopRun"#
+            #"popUp\(|popUpMenu\(|performClick|\.accessibilityPerformPress\(|runModal|popUpContextMenu|NSPrintOperation|RunLoop\b[\w.]*\s*\.\s*run\(|\.\s*run\(\s*(?:mode|until):|CFRunLoopRun|waitUntilExit|nextEvent\(matching:|trackEvents\(matching:|acceptInput\(forMode:"#
         )
     }
 
@@ -32,6 +34,27 @@ import Testing
         "AwaazE2ETests/Harness/Presence.swift": (
             1, "the presence listener runs its own thread's run loop"
         ),
+        "Awaaz/Reliability/HangWatchdog.swift": (
+            2, "the watchdog's own thread waits for its sample and footprint tools"
+        ),
+        "AwaazRelaunch/RelaunchWatch.swift": (
+            1, "the relaunch helper's own process, with no main actor work to hold"
+        ),
+        "AwaazAudioTests/CallTapTests.swift": (
+            1, "a test process that does not link the app, so no ModalLoop block can be waiting"
+        ),
+        "AwaazRemoteTests/AccessKindsTests.swift": (
+            2, "a test process that does not link the app, so no ModalLoop block can be waiting"
+        ),
+        "AwaazE2ETests/VisualTests.swift": (
+            1,
+            "the E2E process drives the app from outside, one test at a time, and starts no ModalLoop"
+        ),
+        "AwaazE2ETests/LeaksTests.swift": (
+            1,
+            "the E2E process drives the app from outside, one test at a time, and starts no ModalLoop"
+        ),
+        "AwaazTests/BlockingCallsTests.swift": (1, "the blocking-call scan's own pattern"),
         "AwaazTests/ModalLoopTests.swift": (
             13,
             "the scan's own patterns and samples, and the loops each check runs in a child process of its own"
@@ -53,10 +76,17 @@ import Testing
             RunLoop.current
                 .run(mode: .default, before: .distantFuture)
             CFRunLoopRunInMode(.defaultMode, 1, false)
+            process.waitUntilExit()
+            let event = NSApp.nextEvent(matching: .any, until: .distantFuture, inMode: .default, dequeue: true)
+            window.trackEvents(matching: .leftMouseUp, timeout: 1, mode: .eventTracking) { _, _ in }
+            RunLoop.main.acceptInput(forMode: .default, before: .distantFuture)
+            let loop = RunLoop.current
+            loop.run(until: .distantFuture)
+            try child.run()
             override func accessibilityPerformPress() -> Bool { true }
             level = .popUpMenu
             """
-        #expect(Self.loops(in: code) == 7)
+        #expect(Self.loops(in: code) == 12)
     }
 
     @Test func everyNestedLoopIsReviewed() throws {
@@ -90,38 +120,49 @@ import Testing
     }
 
     // ADR 0012 D71
-    @Test func aSecondRequestWhileOneIsQueuedOrOpenIsDropped() async {
+    @Test func aSecondRequestWhileOneIsQueuedIsDropped() async {
         let seen = Seen()
         ModalLoop.run {
             seen.runs += 1
             ModalLoop.run { seen.runs += 1 }
         }
-        ModalLoop.run { seen.runs += 1 }
-        #expect(await eventually { seen.runs >= 1 })
+        ModalLoop.run { seen.runs += 100 }
+        #expect(await eventually { seen.runs >= 2 })
         await Task.yield()
         ModalLoop.run { seen.runs += 10 }
-        #expect(await eventually { seen.runs == 11 })
+        #expect(await eventually { seen.runs == 12 })
     }
 
-    static func inChild(_ check: String) throws {
+    nonisolated static let marker = "modal loop check done: "
+
+    // ADR 0012 D70
+    nonisolated static func inChild(_ check: String) async throws {
         guard ProcessInfo.processInfo.environment[childKey] == nil else { return }
-        let child = try TestingHelper.run(
+        let child = try await TestingHelper.run(
             filter: "runsTheCheckAsked", adding: [childKey: check])
         #expect(child.succeeded, "\(check): \(child.report)")
+        #expect(child.errors.contains(marker + check), "\(check) never finished: \(child.report)")
     }
 
-    @Test func aLoopInsideAMainActorJobHoldsTheMainQueue() throws { try Self.inChild("inside") }
-
-    @Test func aLoopStartedThroughModalLoopLetsTheMainQueueAnswer() throws {
-        try Self.inChild("through")
+    @Test func aLoopInsideAMainActorJobHoldsTheMainQueue() async throws {
+        try await Self.inChild("inside")
     }
 
-    @Test func aClickStartedThroughModalLoopLetsTheMainQueueAnswer() throws {
-        try Self.inChild("click")
+    @Test func aLoopStartedThroughModalLoopLetsTheMainQueueAnswer() async throws {
+        try await Self.inChild("through")
     }
 
-    @Test func aSpinInAMainActorJobRunsAQueuedLoopInsideThatJob() throws {
-        try Self.inChild("hijacked")
+    @Test func aClickStartedThroughModalLoopLetsTheMainQueueAnswer() async throws {
+        try await Self.inChild("click")
+    }
+
+    @Test func aSpinInAMainActorJobRunsAQueuedLoopInsideThatJob() async throws {
+        try await Self.inChild("hijacked")
+    }
+
+    // ADR 0012 D71
+    @Test func aRequestFromInsideAnOpenLoopRunsWhileItIsOpen() async throws {
+        try await Self.inChild("nested")
     }
 
     static func spin(until done: () -> Bool, giveUp seconds: TimeInterval) {
@@ -166,8 +207,20 @@ import Testing
             }
             try #require(await eventually { seen.runs == 1 })
             #expect(!seen.answeredInLoop)
+        case "nested":
+            Task { @MainActor in
+                ModalLoop.run {
+                    ModalLoop.run { seen.innerRan = true }
+                    Self.spin(until: { seen.innerRan }, giveUp: 2)
+                    seen.innerRanWhileOpen = seen.innerRan
+                    seen.runs += 1
+                }
+            }
+            try #require(await eventually { seen.runs == 1 })
+            #expect(seen.innerRanWhileOpen, "a menu item's action asked for a chooser")
         default:
             Issue.record("no check named \(check)")
         }
+        FileHandle.standardError.write(Data((Self.marker + check + "\n").utf8))
     }
 }
