@@ -42,6 +42,8 @@ struct Session {
         switch invocation.action {
         case .status:
             client.send(.status)
+        case .meetManifest:
+            return complain(Invocation.usage, .usage)
         case .transcribe(_, let request):
             interrupt = Self.cancelOnInterrupt(client, interrupted: interrupted)
             client.send(.transcribe(request), file: audio)
