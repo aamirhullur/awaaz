@@ -1,6 +1,12 @@
 import Foundation
 
 // Experiment: does a path-named UserDefaults suite read back an older value under load?
+final class Flushing: UserDefaults, @unchecked Sendable {
+    override func set(_ value: Any?, forKey defaultName: String) {
+        super.set(value, forKey: defaultName)
+        synchronize()
+    }
+}
 func path() -> String { NSTemporaryDirectory() + "prefs-exp-\(UUID().uuidString)" }
 func remove(_ name: String) {
     let d = UserDefaults(suiteName: name)
@@ -18,7 +24,7 @@ let end = Date().addingTimeInterval(seconds)
 DispatchQueue.concurrentPerform(iterations: threads) { _ in
     while Date() < end {
         let n = path()
-        let d = UserDefaults(suiteName: n)!
+        let d: UserDefaults = mode == "subclass" ? Flushing(suiteName: n)! : UserDefaults(suiteName: n)!
         var s: [Double] = []
         var seen: [[Double]] = []
         for v in [0.0, 10, 20, 120] {
