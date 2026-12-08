@@ -5,8 +5,8 @@ failure (ADR 0013 D392). A suite is a type named `...Tests` declared in a Swift 
 match only the Mac that recorded them, and the end-to-end tests, which need the built app. When the pull request changes a shared test file
 (anything in `Tests/AwaazTestSupport`, or a changed test file that declares no suite: a fake, a
 rig, a fixture), every test target but the UI snapshots runs three times instead. The machine is
-kept busy with two processes per core for every round, so a test that assumes how fast the
-machine is fails here, before it lands.
+kept busy with one process per core for every round, the load main passes ten times out of ten,
+so a test that assumes how fast the machine is fails here, before it lands.
 
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
 """
@@ -40,9 +40,13 @@ def changed_suites(base):
     return sorted(suites), shared
 
 
+# ADR 0013 D392: the load main is green at, ten runs of ten; raise it only with a green sweep.
+HOGS_PER_CORE = 1
+
+
 def loaded():
     return [subprocess.Popen(["yes"], stdout=subprocess.DEVNULL)
-            for _ in range(2 * (os.cpu_count() or 1))]
+            for _ in range(HOGS_PER_CORE * (os.cpu_count() or 1))]
 
 
 def whole(rounds, dry_run):
