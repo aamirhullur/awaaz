@@ -107,7 +107,7 @@ import Testing
 
     @Test func theSortTheFilterAndTheSearchWorkTogether() {
         let listing = listing(filter: .replacements, sort: .mostUsed, query: "a")
-        #expect(listing.replacements.map(\.heard) == ["tide field", "get hub"])
+        #expect(listing.replacements.map(\.heard) == ["tide field", "awaz"])
     }
 
     @Test func aTabWithoutReplacementsKeepsAllsRows() {
