@@ -193,9 +193,11 @@ struct AppChooserSheet: View {
     }
 
     private func chooseOther() {
-        guard let app = AppPicker.pick(), !excluded.contains(app.bundleID) else { return }
-        dismiss()
-        choose(app.bundleID, app.name)
+        AppPicker.pick { bundleID, name in
+            guard !excluded.contains(bundleID) else { return }
+            dismiss()
+            choose(bundleID, name)
+        }
     }
 }
 
