@@ -80,17 +80,25 @@ extension SocketTests {
             #expect(await closedEverywhere(ends.read))
         }
 
+        // ADR 0013 D394
         @Test func aFileSentWithAnythingButATranscribeIsClosed() async throws {
-            let rig = try Rig()
+            let answers = FakeHearing.Gate()
+            let rig = try Rig(hearing: FakeHearing(statusGate: answers))
             let connection = try rig.connect()
-            for line in [Wire.line(.status), Array("not json\n".utf8), Wire.line(.cancel)] {
+            let requests: [(line: [UInt8], reply: Event?)] = [
+                (Wire.line(.status), .status(rig.hearing.report)),
+                (Array("not json\n".utf8), .rejected(.unreadableLine)),
+                (Wire.line(.cancel), nil),
+            ]
+            for request in requests {
                 let ends = try pipe()
-                connection.client.send(line: line, file: ends.write)
+                connection.client.send(line: request.line, file: ends.write)
                 close(ends.write)
                 #expect(await closedEverywhere(ends.read))
+                answers.open()
+                if let reply = request.reply { #expect(try await connection.next() == reply) }
             }
-            #expect(try await connection.next() == .status(rig.hearing.report))
-            #expect(try await connection.next() == .rejected(.unreadableLine))
+            #expect(try await connection.ask(.status) == .status(rig.hearing.report))
         }
 
         @Test func aBusyTranscribesFileIsClosed() async throws {
