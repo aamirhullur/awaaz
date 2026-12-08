@@ -15,13 +15,11 @@ cleanup_work() {
 trap cleanup_work EXIT
 
 REPO="$WORK/repo"
-SCRIPTS=".claude/skills/verify-awaaz/scripts"
-mkdir -p "$REPO/script" "$REPO/$SCRIPTS" "$WORK/bin"
+mkdir -p "$REPO/script" "$WORK/bin"
 cp "$TREE/script/e2e.sh" "$REPO/script/"
 for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh script/e2e-front-app.swift; do
   if [ -f "$TREE/$optional" ]; then cp "$TREE/$optional" "$REPO/$optional"; fi
 done
-cp "$TREE/$SCRIPTS/drive.sh" "$TREE/$SCRIPTS/cleanup.sh" "$REPO/$SCRIPTS/"
 git -C "$REPO" init -q
 git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid commit -q --allow-empty -m init
 for scratch in .build-e2e .build-selftest ".build[12]" .build1; do
@@ -115,9 +113,7 @@ check() {
   if [ "$got" = "$want" ]; then echo "pass  $name ($got)"; else echo "FAIL  $name: want $want, got $got"; FAILS=$((FAILS + 1)); fi
 }
 e2e() { STUB_MODE="$1"; shift; STUB_MODE="$STUB_MODE" "$REPO/script/e2e.sh" "$@" > "$WORK/out" 2>&1; echo $?; }
-drive() { STUB_MODE="$1"; shift; STUB_MODE="$STUB_MODE" "$REPO/$SCRIPTS/drive.sh" "$@" > "$WORK/out" 2>&1; echo $?; }
-clean() { "$REPO/$SCRIPTS/cleanup.sh" "$@" > "$WORK/out" 2>&1; echo $?; }
-proof() { sed -n 's/^==> proof: //p' "$WORK/out" | tail -1; }
+scratch() { AWAAZ_SCRATCH_PATH="$1" bash -c 'source "$1/script/e2e-paths.sh"; e2e_scratch "$1" > /dev/null 2>&1; echo $?' _ "$REPO"; }
 count() { grep -c "$1" "$2" 2>/dev/null || true; }
 state() {
   case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in
@@ -225,33 +221,10 @@ check "--simulate-full-screen reaches the tests" "full-screen app: Probe" "$(gre
   STUB_MODE=pass "$REPO/script/e2e.sh" --i-am-away > /dev/null 2>&1 & wait)
 check "two runs at once get two artifacts folders" 2 "$(sort -u "$STUB_SEEN" | grep -c .)"
 
-check "drive.sh: --filter with no value: exit 2" 2 "$(drive pass --i-am-away --filter)"
-check "drive.sh: --filter followed by a flag: exit 2" 2 "$(drive pass --i-am-away --filter --allow-skips)"
-check "drive.sh: a failed run quoting 'Test run with 0 tests': exit 1" 1 "$(drive failed-log-zero --i-am-away --filter x)"
-check "drive.sh: a one-test run quoting 'Test run with 0 tests': exit 0" 0 "$(drive pass-quoting-zero --i-am-away --filter x)"
-check "drive.sh: no test ran: exit 3" 3 "$(drive zero --i-am-away --filter x)"
-check "drive.sh: proof.md records exit 3" 1 "$(count '^- exit status: 3$' "$(proof)")"
-drive pass --i-am-away --filter x > /dev/null
-check "drive.sh: no NOT VERIFIED line when every test ran" 0 "$(count 'NOT VERIFIED' "$(proof)")"
-check "drive.sh: cases cancelled: exit 4" 4 "$(drive case-cancelled --i-am-away --filter x)"
-check "drive.sh: proof.md names events.jsonl as the evidence" 1 "$(count 'events.jsonl' "$(proof)")"
-
-mkdir -p "$WORK/artifacts/20260101-000000-aaaaaa/roots" "$WORK/outside/roots"
-touch "$WORK/artifacts/20260101-000000-aaaaaa/roots/marker" "$WORK/outside/roots/marker"
-check "cleanup.sh: a build folder above the repo is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.. clean --all-evidence)"
-check "cleanup.sh: nothing above the repo is deleted" yes "$([ -f "$WORK/artifacts/20260101-000000-aaaaaa/roots/marker" ] && echo yes || echo no)"
-check "cleanup.sh: / is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=/ clean)"
-check "cleanup.sh: the repo itself is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=. clean)"
-ln -s "$WORK/outside" "$REPO/.build-selftest/artifacts/20260101-000001-bbbbbb"
-clean > /dev/null
-check "cleanup.sh: a symlinked run is not followed" yes "$([ -f "$WORK/outside/roots/marker" ] && echo yes || echo no)"
+check "e2e_scratch: a build folder above the repo is refused: exit 2" 2 "$(scratch ..)"
+check "e2e_scratch: / is refused: exit 2" 2 "$(scratch /)"
+check "e2e_scratch: the repo itself is refused: exit 2" 2 "$(scratch .)"
 cp "$SLEEPER" "$OWN"
-"$OWN" &
-OWN_PID=$!
-OWN_PIDS="$OWN_PIDS $OWN_PID"
-disown "$OWN_PID"
-clean > /dev/null
-check "cleanup.sh: stops the E2E app in the build folder in use" stopped "$(state "$OWN_PID")"
 "$OWN" &
 OWN_PID=$!
 OWN_PIDS="$OWN_PIDS $OWN_PID"
@@ -262,14 +235,12 @@ mkdir -p "$REPO/Sources"
 touch "$REPO/Sources/Tracked.swift"
 git -C "$REPO" add Sources/Tracked.swift
 git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid commit -q -m tracked
-check "cleanup.sh: a folder with tracked files is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=Sources clean)"
+check "e2e_scratch: a folder with tracked files is refused: exit 2" 2 "$(scratch Sources)"
 check "e2e_scratch: refused when git cannot say what is tracked: exit 2" 2 "$(GIT_DIR="$WORK/no-git" bash -c 'source "$1/script/e2e-paths.sh"; e2e_scratch "$1" > /dev/null 2>&1; echo $?' _ "$REPO")"
 mkdir -p "$REPO/S*"
-check "cleanup.sh: a path read as a glob is not refused: exit 0" 0 "$(AWAAZ_SCRATCH_PATH='S*' clean)"
-check "cleanup.sh: .git is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.git clean)"
-check "cleanup.sh: inside .git is refused: exit 2" 2 "$(AWAAZ_SCRATCH_PATH=.git/objects clean)"
-AWAAZ_SCRATCH_PATH='.build[12]' clean > /dev/null
-check "cleanup.sh: a path read as a regex stops no other process" alive "$(alive)"
+check "e2e_scratch: a path read as a glob is not refused: exit 0" 0 "$(scratch 'S*')"
+check "e2e_scratch: .git is refused: exit 2" 2 "$(scratch .git)"
+check "e2e_scratch: inside .git is refused: exit 2" 2 "$(scratch .git/objects)"
 AWAAZ_SCRATCH_PATH='.build[12]' e2e pass --i-am-away > /dev/null
 check "e2e.sh: a path read as a regex stops no other process" alive "$(alive)"
 

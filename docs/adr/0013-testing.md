@@ -6,53 +6,11 @@ Context: Test doubles, the injected clock, the E2E harness, snapshot and UI test
 
 ## Decisions
 
-### D1. E2E cleanup removes run state, keeps evidence
-
-Where: `.claude/skills/verify-awaaz/scripts/cleanup.sh` (cleanup.sh)
-
-Tears down what a verification run left: any Awaaz E2E process (matched by the E2E bundle's own executable path, never Awaaz or Awaaz Dev), the E2E bundle's defaults domain and saved window state, and every throwaway store folder (roots/) under the evidence folders. Keeps the evidence: test.log, proof.md, isolation files, tests/ and screens/. Usage: .claude/skills/verify-awaaz/scripts/cleanup.sh [--all-evidence] --all-evidence  also delete every evidence folder (only when the person asks)
-
-### D2. Evidence folders share artifacts with SwiftPM
-
-Where: `.claude/skills/verify-awaaz/scripts/cleanup.sh` (cleanup.sh)
-
-Evidence folders are named for the run's moment (20261107-101500); SwiftPM keeps its binary artifacts (grdb.swift and the like) in the same folder, which this never touches.
-
-### D3. E2E doctor is read-only fitness check
-
-Where: `.claude/skills/verify-awaaz/scripts/doctor.sh` (doctor.sh)
-
-Read-only: says whether this Mac and checkout are fit to drive Awaaz E2E.app right now. Changes nothing: builds nothing, launches nothing, kills nothing. Usage: .claude/skills/verify-awaaz/scripts/doctor.sh Exit 0 when every check passes, 1 when one fails. WARN lines do not fail it.
-
-### D4. Grants checked by a Swift script
-
-Where: `.claude/skills/verify-awaaz/scripts/doctor.sh` (doctor.sh)
-
-The grants belong to the app that owns this shell (Terminal, T3, an IDE), which every process it starts inherits, so a tiny Swift script asks on its behalf.
-
-### D5. Latest evidence folder found by timestamp glob
-
-Where: `.claude/skills/verify-awaaz/scripts/doctor.sh` (doctor.sh)
-
-Evidence folders are named for the run's moment; SwiftPM keeps its binary artifacts beside them.
-
-### D6. drive.sh runs E2E and writes proof
-
-Where: `.claude/skills/verify-awaaz/scripts/drive.sh` (drive.sh)
-
-Drives the real Awaaz E2E app through script/e2e.sh for the tests matching a filter, keeps the throwaway folders, and writes proof.md beside the evidence: which tests ran, passed, failed or skipped, and every screenshot and Accessibility dump the run left. Usage: .claude/skills/verify-awaaz/scripts/drive.sh --i-am-away --filter \<regex> [--rebuild] --i-am-away  pass it only once the person said they are away or approved windows on screen --filter     Swift Testing filter under AwaazE2ETests, e.g. 'Dictionary' or 'Dictionary/addAWordThroughTheSheet' --rebuild    rebuild Awaaz E2E.app even when it looks fresh --allow-skips  passed to script/e2e.sh: exit 0 when tests did not run but the rest passed --simulate-full-screen \<app>  passed to script/e2e.sh (D334) Prints the evidence folder last. Exit status is script/e2e.sh's (D335), including 3 when no test ran; proof.md copies the verdict's lines (verdict.txt), which name events.jsonl as the evidence. An option missing its value, or given a value that starts with --, exits 2.
-
-### D7. Cancelled Swift Testing test is a skip
-
-Where: `.claude/skills/verify-awaaz/scripts/drive.sh` (drive.sh)
-
-Swift Testing reports a skip (Test.cancel) as "was cancelled"; it is not a pass. It prints no such line for a cancelled case of a parameterized test, which it reports passed, so the count of tests that did not run comes from the run's event stream (D335), not from these lines.
-
 ### D8. UI snapshots skipped on CI runner
 
 Where: `.github/workflows/ci.yml` (ci.yml Tests step)
 
-The UI snapshots match only the Mac that recorded them: text and images come out a pixel apart on the runner, so they run on the Mac that records them (AGENTS.md).
+The UI snapshots match only the Mac that recorded them: text and images come out a pixel apart on the runner, so they run on the Mac that records them.
 
 ### D9. UI tests render offscreen in NSHostingView
 
@@ -2006,25 +1964,25 @@ Where: `Tests/AwaazE2ETests/Harness/SystemBits.swift` (SystemFocus.fullScreenApp
 
 Where: `script/e2e.sh` (script/e2e.sh verdict), `script/e2e-verdict.py` (e2e-verdict.py)
 
-`swift test` writes Swift Testing's JSON event stream (`--event-stream-output-path`, version 0) to `events.jsonl`, and the verdict reads it alone; the console's result lines play no part. It accepts a stream only when every line parses as JSON, every record's version is exactly the integer 0, the stream is one or more runs that each start with runStarted and end with runEnded (one per test bundle; only declared-test records sit between runs), the last record is a runEnded, every test and case that started ended, and every declared test or suite either started or was skipped. Anything else exits 4 with the reason (a declared test that never ran is named), even with `--allow-skips`. On 2026-12-04 (Swift 6.4) a real filtered run declared only the tests and suites the filter selected, declared and started suites like tests, and gave a disabled suite and each of its tests its own testSkipped; counts and the no-test check therefore use function tests only. A test or case the stream reports skipped (a `.disabled` trait), cancelled or case-cancelled did not run; the text log calls a parameterized test whose cases all cancelled passed. When tests did not run and nothing failed, it prints how many and why (from `skipped.tsv`, or the stream's own comment for one the harness did not record) and exits 4: not 0, so a caller cannot take it for proof, and not 1, so a caller can tell "not run" from "failed". `--allow-skips` turns only that case into 0, and only beside tests that ran. A complete stream in which no function test started exits 3, with or without `--allow-skips`: a filter that matches nothing, or one whose every test was skipped. A failure keeps 1, and a runner ended by a signal counts as a failure (1, not 128 plus the signal). The lines it prints go to `verdict.txt` for proof.md. Each run gets its own artifacts folder from `mktemp -d`, so two runs started in the same second never share `skipped.tsv`.
+`swift test` writes Swift Testing's JSON event stream (`--event-stream-output-path`, version 0) to `events.jsonl`, and the verdict reads it alone; the console's result lines play no part. It accepts a stream only when every line parses as JSON, every record's version is exactly the integer 0, the stream is one or more runs that each start with runStarted and end with runEnded (one per test bundle; only declared-test records sit between runs), the last record is a runEnded, every test and case that started ended, and every declared test or suite either started or was skipped. Anything else exits 4 with the reason (a declared test that never ran is named), even with `--allow-skips`. On 2026-12-04 (Swift 6.4) a real filtered run declared only the tests and suites the filter selected, declared and started suites like tests, and gave a disabled suite and each of its tests its own testSkipped; counts and the no-test check therefore use function tests only. A test or case the stream reports skipped (a `.disabled` trait), cancelled or case-cancelled did not run; the text log calls a parameterized test whose cases all cancelled passed. When tests did not run and nothing failed, it prints how many and why (from `skipped.tsv`, or the stream's own comment for one the harness did not record) and exits 4: not 0, so a caller cannot take it for proof, and not 1, so a caller can tell "not run" from "failed". `--allow-skips` turns only that case into 0, and only beside tests that ran. A complete stream in which no function test started exits 3, with or without `--allow-skips`: a filter that matches nothing, or one whose every test was skipped. A failure keeps 1, and a runner ended by a signal counts as a failure (1, not 128 plus the signal). The lines it prints go to `verdict.txt`. Each run gets its own artifacts folder from `mktemp -d`, so two runs started in the same second never share `skipped.tsv`.
 
 ### D336. The runner's verdicts have a self-test
 
 Where: `script/e2e-selftest.sh` (e2e-selftest.sh)
 
-Runs `script/e2e.sh`, `drive.sh` and `cleanup.sh` from a throwaway copy against a stand-in `swift` that writes event streams in Swift Testing's format: all ran, several runs, cases cancelled with no `skipped.tsv`, a disabled test, no test at all, malformed and unfinished streams, a runner killed by a signal, bad options, an inherited or requested full-screen simulation, two runs at once, build folders outside the repo or behind a symlink, declared tests that never ran, declarations after the last run or inside one, a run where every test was skipped, empty option values, build folders that hold tracked files or sit in `.git`, a stand-in app in the build folder in use that cleanup.sh and e2e.sh must stop, and one under a folder whose name matches the build folder only as a regular expression, which they must not stop. It builds only that stand-in and opens no window. The positive and negative process checks go together: either alone passes when process matching finds nothing or everything. Pass another tree as the first argument to run the same checks against older scripts. Run it under the E2E lock, since the runner's cleanup deletes the E2E app's settings.
+Runs `script/e2e.sh` and the build-folder checks of `script/e2e-paths.sh` from a throwaway copy against a stand-in `swift` that writes event streams in Swift Testing's format: all ran, several runs, cases cancelled with no `skipped.tsv`, a disabled test, no test at all, malformed and unfinished streams, a runner killed by a signal, bad options, an inherited or requested full-screen simulation, two runs at once, build folders outside the repo, declared tests that never ran, declarations after the last run or inside one, a run where every test was skipped, empty option values, build folders that hold tracked files or sit in `.git`, a stand-in app in the build folder in use that e2e.sh must stop, and one under a folder whose name matches the build folder only as a regular expression, which they must not stop. It builds only that stand-in and opens no window. The positive and negative process checks go together: either alone passes when process matching finds nothing or everything. Pass another tree as the first argument to run the same checks against older scripts. Run it under the E2E lock, since the runner's cleanup deletes the E2E app's settings.
 
 ### D337. E2E can share one build folder
 
-Where: `script/e2e.sh` (script/e2e.sh), `.claude/skills/verify-awaaz/scripts/` (drive.sh, cleanup.sh, doctor.sh)
+Where: `script/e2e.sh` (script/e2e.sh)
 
 `AWAAZ_SCRATCH_PATH` names the build folder (relative to the repo, or absolute), as it does for `script/build.sh` and `script/verify.py tests`; unset, E2E keeps `.build-e2e`. It must resolve to a folder inside the checkout and not the checkout itself (D338). The E2E app is a debug build with the same compiler flags as `swift test` (its flavor is applied when the bundle is made), so one folder serves all three, and a worktree needs one build instead of three, which matters on a Mac short of disk.
 
 ### D338. E2E paths and processes are matched literally
 
-Where: `script/e2e-paths.sh` (e2e_scratch, e2e_pids, e2e_remove_inside)
+Where: `script/e2e-paths.sh` (e2e_scratch, e2e_pids)
 
-Shared by `script/e2e.sh` and the verify-awaaz helpers. The build folder is resolved to its real absolute path, and refused (exit 2) unless it lies inside the checkout, is not the checkout itself, is not in `.git`, and holds no tracked files (so not `Sources`; the path is matched literally, and a folder git cannot read is refused too): `AWAAZ_SCRATCH_PATH=..` once let `cleanup.sh --all-evidence` delete evidence folders outside the repo, and `/` became `//artifacts`. Cleanup deletes only real directories, never through a symlink, whose resolved path is inside the artifacts folder. The E2E app's processes are found by comparing each executable path from `ps` with the app's path as a plain string prefix: `pgrep -f` reads the path as a regular expression, so a build folder named `.build[12]` stopped a process under `.build1`.
+Used by `script/e2e.sh` and `script/check.sh`. The build folder is resolved to its real absolute path, and refused (exit 2) unless it lies inside the checkout, is not the checkout itself, is not in `.git`, and holds no tracked files (so not `Sources`; the path is matched literally, and a folder git cannot read is refused too): `AWAAZ_SCRATCH_PATH=..` once let `cleanup.sh --all-evidence` delete evidence folders outside the repo, and `/` became `//artifacts`. The E2E app's processes are found by comparing each executable path from `ps` with the app's path as a plain string prefix: `pgrep -f` reads the path as a regular expression, so a build folder named `.build[12]` stopped a process under `.build1`.
 
 ### D339. A Meet scenario can start before asking to join, and one table says which moves of self each screen allows
 
@@ -2125,7 +2083,7 @@ Where: `Tests/AwaazTests/MeetDoorTests.swift` (MeetDoorTests), `Tests/AwaazTests
 
 A test's `.timeLimit` counts from when the test is started, including the time it waits for the main actor, which every main-actor test in the bundle shares, so on a slow runner it fails a test for the queue in front of it rather than for anything it does. On 2026-12-08 a GitHub runner failed `theHelperHandsARosterAndSpeakingToTheMeetingWithOnlyNamesFromMeetOn` at its 60 s limit; timed step by step on the same kind of runner, its own work took 19 s, and it was reported at 108 s, about 89 s of it waiting for the main thread. A hang in such a test still fails CI by itself: `eventually` gives up at the real-work limit and names the wait (D319), and a test that never returns holds its bundle past `script/verify.py`'s per-bundle limit of 5 minutes, which stops it, samples its stacks and names the hung bundle (ADR 0014 D86).
 
-### D356. The code rules in AGENTS.md are checked
+### D356. The code rules are checked
 
 Where: `Tests/AwaazTests/CodeRulesTests.swift` (CodeRulesTests)
 
