@@ -446,11 +446,9 @@ def check_markdown_placement(repo):
             continue
         if path in MARKDOWN_ROOT_ALLOWED:
             continue
-        if path.startswith(("docs/", ".claude/skills/", ".github/")):
+        if re.fullmatch(r"docs/adr/[^/]+\.md", path):
             continue
-        if re.fullmatch(r"(Tests|Sources)/.+/README\.md", path):
-            continue
-        problems.append(problem(path, 1, "md-placement", "Markdown lives in docs/, a skill, .github/ or a module README; plans and notes stay out of the repo"))
+        problems.append(problem(path, 1, "md-placement", "Markdown is only the root files and docs/adr/; put a fact in code where it is needed (a usage line, an error message, a check), and keep plans and notes out of the repo"))
     return problems
 
 
@@ -509,7 +507,6 @@ def check_doc_refs(repo):
             for span in spans:
                 for message in span_problems(repo, span, test_words, code_words, env_cache, in_fence):
                     problems.append(problem(path, number, "doc-refs", message))
-    problems += check_e2e_suite_list(repo)
     problems += check_links(repo)
     return problems
 
@@ -590,29 +587,6 @@ def span_problems(repo, span, test_words, code_words, env_cache, in_fence):
     elif re.fullmatch(r"[a-z]+[A-Z][A-Za-z0-9]*", whole) and len(whole) >= 12:
         if whole not in code_words:
             yield f"`{whole}` names nothing in the code"
-
-
-def check_e2e_suite_list(repo):
-    skill = ".claude/skills/verify-awaaz/SKILL.md"
-    if skill not in repo.paths:
-        return []
-    suites = set()
-    for path in repo.paths:
-        if path.startswith("Tests/AwaazE2ETests/") and path.endswith(".swift"):
-            suites.update(re.findall(r"^    @Suite\b[^\n]*\bstruct (\w+)", repo.text(path) or "", re.MULTILINE))
-    text = repo.text(skill) or ""
-    match = re.search(r"The suites are ([^.]*)\.", text)
-    if not match:
-        return [problem(skill, 1, "doc-refs", "no 'The suites are ...' list of the E2E suites")]
-    listed = set(re.findall(r"`(\w+)`", match.group(1)))
-    line = line_of(text, match.start())
-    problems = []
-    for name in sorted(suites - listed):
-        problems.append(problem(skill, line, "doc-refs", f"E2E suite `{name}` is missing from the list"))
-    for name in sorted(listed - suites):
-        problems.append(problem(skill, line, "doc-refs", f"`{name}` is listed but is no E2E suite"))
-    return problems
-
 
 
 def check_python_isolated(repo):
@@ -743,7 +717,6 @@ def sample_repo(files, binaries=()):
         "docs/adr/0001-area.md": "# Area\n\n### D1. One\n\nWhy.\n\n### D2. Two\n\nWhy.\n",
         "Tests/AwaazTests/FooTests.swift": "@Suite struct FooTests {}\n",
         "Tests/AwaazE2ETests/PageTests.swift": "extension E2E {\n    @Suite @MainActor struct Page {}\n}\n",
-        ".claude/skills/verify-awaaz/SKILL.md": "# Skill\n\nThe suites are `Page`.\n",
         "script/run.sh": "#!/bin/bash\necho \"usage: run.sh [--fast]\"\n",
         "Sources/AwaazCore/Settings.swift": "let name = env[\"AWAAZ_FLAVOR\"]\n",
         "Sources/AwaazCore/Rules.swift": "// ADR" + " 0001 D1\nlet one = 1\n// ADR" + " 0001 D2\nlet two = 2\n",
@@ -771,12 +744,14 @@ def self_test():
         ("personal", {"docs/a.md": "1+someone" + at + "users.noreply.github.com\n"}, {"script/a.sh": "#!/bin/sh\n# someone" + at + "mail.co\n"}),
         ("media", {"Tests/AwaazSpeakersTests/Fixtures/synth.flac": None, "Tests/AwaazUITests/__Snapshots__/A/a.png": None}, {"Tests/Fixtures/take.wav": None}),
         ("media", {"assets/icon.png": None}, {"docs/shot.png": None}),
-        ("md-placement", {"Tests/Emulators/meet/README.md": "# Meet\n", "docs/a.md": "# A\n"}, {"notes/plan.md": "# Plan\n"}),
+        ("md-placement", {"docs/adr/0001-area.md": "# Area\n", "README.md": "# Readme\n"}, {"notes/plan.md": "# Plan\n"}),
+        ("md-placement", {}, {"docs/testing.md": "# Testing\n"}),
+        ("md-placement", {}, {"Sources/AwaazSpeech/README.md": "# Speech\n"}),
+        ("md-placement", {}, {".claude/skills/verify/SKILL.md": "# Skill\n"}),
         ("doc-refs", {"AGENTS.md": "Run `script/run.sh --fast` with `AWAAZ_FLAVOR=e2e`; see `FooTests`.\n"}, {"AGENTS.md": "Run `script/gone.sh`.\n"}),
         ("doc-refs", {"docs/a.md": "Run `run.sh --fast`.\n"}, {"docs/a.md": "Run `script/run.sh --slow`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "See `MissingTests`.\n"}),
-        ("doc-refs", {}, {"Tests/AwaazE2ETests/More.swift": "extension E2E {\n    @Suite struct Other {}\n}\n"}),
         ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
         ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
         ("personal", {"Tests/A.swift": "let notes = \"help" + at + "zoom.us, someone" + at + "meet.google.com\"\n"}, {"Tests/A.swift": "let notes = \"help" + at + "notzoom.us\"\n"}),

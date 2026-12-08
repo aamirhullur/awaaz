@@ -23,7 +23,7 @@ struct Invocation: Equatable {
                awaaz [--socket <path>] transcribe <file> [--raw] [--locale <id>] [--live] [--json]
                awaaz [--socket <path>] meetings list [--limit <n>] [--json]
                awaaz [--socket <path>] meetings show <id|last> [--json]
-               awaaz meet-manifest
+               awaaz meet-manifest > <browser support folder>/NativeMessagingHosts/com.razah.awaaz.meet.json
         """
 
     static let listLimit = 20

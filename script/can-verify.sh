@@ -22,5 +22,5 @@ echo "Awaaz checks: script/verify.py tests runs here; the sanitizers run nightly
 if [ -n "${SSH_CONNECTION:-}" ]; then
   echo "This is an SSH session: the app's window cannot be driven, so nothing can be proven live."
 else
-  echo "Live proof: the verify-awaaz skill for the window and menu bar, Awaaz Dev for the hotkey and take path."
+  echo "Live proof: script/e2e.sh for the window and menu bar, Awaaz Dev for the hotkey and take path."
 fi
