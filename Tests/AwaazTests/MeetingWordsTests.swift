@@ -53,16 +53,16 @@ nonisolated final class CallWindow: AccessibilityReading {
     func windowText(pid: pid_t) -> String {
         guard pid == Self.pid else { return "" }
         let onMain = Thread.isMainThread
-        let holds = state.withLock { state in
+        let (holds, text) = state.withLock { state in
             state.reads += 1
             if onMain { state.readsOnMain += 1 }
-            guard state.held, !onMain else { return false }
+            guard state.held, !onMain else { return (false, state.text) }
             guard !onSwiftPool else {
                 Issue.record("a held window read would hold a thread of the Swift pool")
-                return false
+                return (false, state.text)
             }
             state.waiting += 1
-            return true
+            return (true, state.text)
         }
         if holds { gate.wait() }
         return text
@@ -479,6 +479,51 @@ nonisolated final class CallWindow: AccessibilityReading {
             await call.meetings.stop()
             #expect(window.reads == 2)
             #expect(call.lines.last?.text == "and Benkat will ship it")
+        }
+    }
+
+    @Test func aReadInFlightAcrossPauseAndResumeIsDroppedAndTheWindowReadAgain() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            twoLines(call)
+            try await call.start()
+            try #require(await eventually { window.waiting == 1 })
+            call.meetings.pause()
+            window.text = "Orlen Pask\nBenkat Ruhl"
+            call.meetings.resume()
+            window.release()
+            try #require(await eventually { window.reads == 2 }, "the window is read again")
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
+            await call.meetings.stop()
+            #expect(
+                call.lines.map(\.text) == ["so vilsar shared the deck", "and Benkat will ship it"])
+        }
+    }
+
+    @Test func aReadThatCrossedAPauseStartsNoReadWhileTheMeetingStops() async throws {
+        let window = CallWindow(Self.tiles, held: true)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
+        ) { call in
+            twoLines(call)
+            try await call.start()
+            let recording = try #require(call.meetings.recording)
+            try #require(await eventually { window.waiting == 1 })
+            call.meetings.pause()
+            call.meetings.resume()
+            call.rig.recognizer.holdPieces()
+            call.play(through: 5.5)
+            try #require(await eventually { call.rig.recognizer.piecesInEngine == 1 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(await eventually { call.meetings.phase == .stopping(recording) })
+            window.release()
+            try #require(await eventually { !call.meetings.readsCallWindow })
+            #expect(window.reads == 1, "a read started while the meeting stopped")
+            call.rig.recognizer.releasePieces()
+            await stopping.value
         }
     }
 

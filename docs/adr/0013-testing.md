@@ -644,9 +644,9 @@ T3 Code shows a suggested next prompt as the placeholder, and the thread's title
 
 ### D107. Test defaults suites live in the temp folder
 
-Where: `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.suite); `Tests/AwaazRelaunchTests/RelaunchWatchTests.swift` (RelaunchWatchTests.suite); `Tests/AwaazTests/DictionarySortTests.swift` (DictionarySortTests); `Tests/AwaazTests/E2EModeTests.swift` (E2EModeTests); `Tests/AwaazTests/PageTests.swift` (PageTests.suite); `Tests/AwaazTests/PresencePolicyTests.swift` (PresencePolicyTests.suite); `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.withRig); `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.init)
+Where: `Tests/AwaazTestSupport/TestDefaults.swift` (TestDefaults.init)
 
-A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not (515 of them by 2026-12-07). `TestSettingsTests` fails on a suite in any test target whose name is not built from the temporary folder.
+A path names a suite in the temporary folder: a plain name left an empty plist in ~/Library/Preferences for every test, removePersistentDomain or not (515 of them by 2026-12-07).
 
 ### D108. Raw take driven by hand past shaping
 
@@ -2149,13 +2149,19 @@ Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.pending, TestClock.ca
 
 On a GitHub runner a released take was never stored and `finish` gave up at its 120 s wait with nothing else running (run 47986136472, `whatAFixLearnedIsKeptOnItsTake`), and a failure there said only that the count was wrong. The take may have gone down a path that sleeps on the test clock, which `finish` does not move until the take is stored (D237), but stalling the pool or the main actor for 3 to 5 s at four points of a take on the owner's Mac never left it stuck, so the next failure has to say where it stopped. When the wait for the stored take gives up, the failure now names the phase of each take still in flight and every sleep pending on the test clock, with how far off it is and the function that started it. Each sleep keeps its call stack's return addresses, which cost little, and they are turned into names only when a failure asks; the name is the Swift runtime's demangled name of the first frame outside the system libraries, the clock protocol and `TestClock`.
 
-### D391. A loaded sweep runs every test target ten times at once on GitHub
+### D391. Only TestDefaults opens a settings suite in tests, and it deletes the suite's plist
+
+Where: `Tests/AwaazTestSupport/TestDefaults.swift` (TestDefaults), `Tests/AwaazTests/TestSettingsTests.swift` (TestSettingsTests.onlyTestDefaultsOpensASettingsSuite)
+
+Moving suites to the temporary folder (D107) moved the leftovers there: by 2026-12-08 the temporary folder held over 13,000 `awaaz-*` and `HotkeyTests` plists, because `removePersistentDomain` empties a suite's plist but leaves the file, at a path or a plain name alike, and some tests never removed the domain at all. Each test site had its own name and its own cleanup or none, so a new test copied whichever it saw. `TestDefaults` is the one way a test gets a suite: a `UserDefaults` subclass named in the temporary folder that removes the domain, flushes it and deletes the plist when the last holder lets go, so a test holds it in its world or suite and writes no `defer`. Releasing is not enough alone: an `AppState` built in a test can outlive the test until the process ends, and one run of the changed suites left 192 plists that way, so the suites still open at exit are removed then too. `TestSettingsTests` fails on `UserDefaults(suiteName:)` anywhere under Tests/ outside `TestDefaults`, checks that a released suite's plist is gone, and runs the test bundle again as a child that holds a suite until it exits, to check the exit pass removes it.
+
+### D392. A loaded sweep runs every test target ten times at once on GitHub
 
 Where: `.github/workflows/sweep.yml`, `script/verify.py` (TIME_LIMITS, AWAAZ_TESTS_LIMIT)
 
 Flaky tests were found one at a time, each when it happened to fail a pull request, and fixed one at a time (eight in one day, 2026-12-08). The sweep finds them all at once: ten jobs on GitHub's Mac runners each run every test target but the UI snapshots with `script/verify.py tests --force`, while two busy processes per core run for the whole run, three rounds in each job, so any test that assumes how fast the machine is fails now rather than at random. It runs on a push to a `sweep/` branch or by hand, and keeps each job's logs. Its per-bundle limit is 15 minutes instead of 5 (`AWAAZ_TESTS_LIMIT`), so a bundle slowed by the load still reports every failure in it instead of being stopped; a real hang still ends at that limit with the stacks of the stuck process.
 
-### D392. A pull request's new or changed test suites run ten times under load before it lands
+### D393. A pull request's new or changed test suites run ten times under load before it lands
 
 Where: `script/flake-gate.py`, `.github/workflows/ci.yml` (flake-gate)
 

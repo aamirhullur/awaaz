@@ -701,3 +701,15 @@ The build `script/check.sh` runs under /private/tmp/awaaz-heavy.lock, and each `
 Where: `.github/workflows/ci.yml` (paths-ignore)
 
 CI runs on every change except Markdown, `docs/`, `LICENSE`, `assets/`, `.greptile/` and `.gitignore`. The ignore list stays that short because `AwaazTests` reads far more than Swift: the comment rule scans `Sources`, `Tests` (the Meet emulator's JavaScript included), `script`, `.github` and `.claude`, so a change to a workflow, a script or the emulator can fail CI and must run it. Images, the review bot's settings and the ignore file are read by no test (2026-12-07: of the 38 pull requests opened since 2026-12-05, one, #43, changed only such paths; on that day 64 `xcode-27` jobs were cancelled unstarted after a median 15 minutes queued, as GitHub's hosted Mac pool ran short).
+
+### D116. The strict lint skips the copied FluidAudio code
+
+Where: `.github/workflows/ci.yml` (Lint)
+
+CI runs `swift-format lint --strict` on every Swift file in `Sources` and `Tests` except those under a `FluidAudio` folder, in the Mac job right after the format check, with the same Xcode, so CI and a Mac agree on the swift-format version (the Linux lint job has no `xcrun`). The copied FluidAudio code keeps upstream's style so that moving to a newer FluidAudio stays a diff against upstream (ADR 0016 D1): on 2026-12-08 75 of the 103 strict errors on main were in those 16 files, among them upstream's math names (`Fa`, `Fb`, `G`, `INF`) and 55 `baseAddress!`.
+
+### D117. Force unwraps stay allowed
+
+Where: `.swift-format` (NeverForceUnwrap), `.github/workflows/ci.yml` (Lint)
+
+`NeverForceUnwrap` is off. On 2026-12-08 the 25 force unwraps and casts outside the copied code could not fail: UUID and URL literals, an index of a case in its own `allCases`, keys read from the same dictionary, a first element of a list known to be non-empty, and casts to Core Foundation types, which Swift cannot check with `as?`. A `guard` with `fatalError` is the same crash in more code.

@@ -1,6 +1,6 @@
 name: Sweep
 
-# ADR 0013 D391
+# ADR 0013 D392
 on:
   workflow_dispatch:
   push:
@@ -60,7 +60,7 @@ jobs:
           name: sweep-logs-${{ matrix.run }}
           path: .build-verify/sweep-logs
 
-  # ADR 0013 D391
+  # ADR 0013 D392
   ui:
     if: ${{ startsWith(github.ref_name, 'sweep/ui') || github.event_name == 'workflow_dispatch' }}
     runs-on: xcode-27

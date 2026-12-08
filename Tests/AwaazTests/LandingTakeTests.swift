@@ -47,9 +47,7 @@ import Testing
             path: "awaaz-landing-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         let pastes = PasteLog()
         let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
@@ -674,9 +672,7 @@ import Testing
             path: "awaaz-box-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = TestDefaults()
 
         var legacy = BoxMemory()
         legacy.record(

@@ -1,115 +1,106 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
-// ADR 0013 D107
+// ADR 0013 D391
 @Suite nonisolated struct TestSettingsTests {
+    static let owner = "AwaazTestSupport/TestDefaults.swift"
+
     static var call: Regex<AnyRegexOutput> {
         SourceScan.regex(#"(UserDefaults\s*(\.\s*init)?|(^|[^\w])\.init)\s*\(\s*suiteName:\s*"#)
     }
-    static var temporary: Regex<AnyRegexOutput> {
-        SourceScan.regex(#"\bNSTemporaryDirectory\s*\(\s*\)|\btemporaryDirectory\b"#)
-    }
 
-    static func argument(after start: String.Index, in code: String) -> Substring {
-        var depth = 0
-        var end = start
-        while end < code.endIndex {
-            if code[end] == "(" { depth += 1 }
-            if code[end] == ")" {
-                if depth == 0 { break }
-                depth -= 1
-            }
-            end = code.index(after: end)
-        }
-        return code[start..<end]
-    }
-
-    static func offset(of index: String.Index, in code: String) -> Int {
-        code.utf8.distance(from: code.startIndex, to: index)
-    }
-
-    static func assignment(of name: Substring, before offset: Int, in code: String) -> Substring? {
-        let scopes = SourceScan.openBraces(at: offset, in: code)
-        let pattern = SourceScan.regex(#"\b\#(name)\s*(:[^=\n]*)?=(?!=)\s*(?<value>[^\n]+)"#)
-        return code.matches(of: pattern).last { match in
-            let at = Self.offset(of: match.range.lowerBound, in: code)
-            let own = SourceScan.openBraces(at: at, in: code)
-            return at < offset && own.count <= scopes.count
-                && Array(scopes.prefix(own.count)) == own
-        }?.output["value"]?.substring
-    }
-
-    static func plainSuites(in text: String) -> [String] {
-        let code = SourceScan.code(text)
-        return code.matches(of: call).compactMap { match in
-            let argument = argument(after: match.range.upperBound, in: code)
-            guard !argument.contains(temporary) else { return nil }
-            let name = argument.trimmingCharacters(in: .whitespaces).trimmingPrefix("self.")
-            guard name.wholeMatch(of: /\w+/) != nil,
-                let value = assignment(
-                    of: name, before: offset(of: match.range.lowerBound, in: code), in: code),
-                value.contains(temporary)
-            else { return String(argument) }
-            return nil
-        }
+    static func suites(in text: String) -> Int {
+        SourceScan.code(text).matches(of: call).count
     }
 
     @Test(arguments: [
         #"let defaults = UserDefaults(suiteName: "awaaz-tests-\(UUID().uuidString)")!"#,
-        """
-        let suite = "awaaz-remote-door-\\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        """,
+        #"let defaults = try #require(UserDefaults(suiteName: NSTemporaryDirectory() + "a"))"#,
         "let defaults = UserDefaults(suiteName: Self.prodBundleID)",
         #"let defaults = UserDefaults.init(suiteName: "plain")"#,
         #"let defaults: UserDefaults? = .init(suiteName: "plain")"#,
         """
-        func a() {
-            let suite = NSTemporaryDirectory() + "a"
-            _ = suite
-        }
-        func b() {
-            let defaults = UserDefaults(suiteName: suite)
-        }
-        """,
-        """
-        func c() {
-            var suite = NSTemporaryDirectory() + "a"
-            suite = "plain"
-            let defaults = UserDefaults(
-                suiteName: suite)
-        }
+        let defaults = UserDefaults(
+            suiteName: suite)
         """,
     ])
-    func aSuiteWithAPlainNameIsFound(code: String) {
-        #expect(Self.plainSuites(in: code).count == 1, "missed: \(code)")
+    func aSuiteOpenedByHandIsFound(code: String) {
+        #expect(Self.suites(in: code) == 1, "missed: \(code)")
     }
 
     @Test(arguments: [
-        #"let defaults = UserDefaults(suiteName: NSTemporaryDirectory() + "awaaz-tests-\(UUID().uuidString)")!"#,
-        """
-        private let suite = NSTemporaryDirectory() + "awaaz-tests-\\(UUID().uuidString)"
-        func make() throws -> UserDefaults { try #require(UserDefaults(suiteName: suite)) }
-        """,
-        """
-        init() {
-            suiteName = FileManager.default.temporaryDirectory.appending(path: "x").path()
-            let defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        }
-        """,
+        "let defaults = TestDefaults()",
         #"// let defaults = UserDefaults(suiteName: "plain")"#,
+        "defaults.removePersistentDomain(forName: name)",
     ])
-    func aSuiteInTheTempFolderIsNotFound(code: String) {
-        #expect(Self.plainSuites(in: code).isEmpty, "counted: \(code)")
+    func aSuiteFromTheOwnerIsNotFound(code: String) {
+        #expect(Self.suites(in: code) == 0, "counted: \(code)")
     }
 
-    @Test func everyTestSettingsSuiteLivesInTheTempFolder() throws {
-        for file in SourceScan.testFiles() {
-            for suite in Self.plainSuites(in: try SourceScan.testText(of: file)) {
+    @Test func onlyTestDefaultsOpensASettingsSuite() throws {
+        for file in SourceScan.testFiles() where file != Self.owner {
+            let found = Self.suites(in: try SourceScan.testText(of: file))
+            if found > 0 {
                 Issue.record(
-                    "\(file) opens UserDefaults(suiteName: \(suite)), a plain name that leaves a plist in ~/Library/Preferences on every run; build the name from NSTemporaryDirectory() (ADR 0013 D107)"
+                    "\(file) opens UserDefaults(suiteName:) \(found) times; use TestDefaults, which removes the suite and its plist when the test lets go of it (ADR 0013 D391)"
                 )
             }
         }
+    }
+
+    @Test func aReleasedSuiteLeavesNoFileBehind() async {
+        var file = ""
+        do {
+            let defaults = TestDefaults()
+            file = defaults.file
+            defaults.set(1, forKey: "written")
+            #expect(defaults.integer(forKey: "written") == 1)
+            #expect(file.hasPrefix(NSTemporaryDirectory()))
+            #expect(
+                await eventually { FileManager.default.fileExists(atPath: file) },
+                "the suite never wrote its plist, so the check below proves nothing")
+        }
+        #expect(!FileManager.default.fileExists(atPath: file))
+    }
+
+    static let holdKey = "AWAAZ_TEST_DEFAULTS_HOLD"
+
+    @Test func aSuiteHeldUntilExitIsRemovedThen() throws {
+        guard ProcessInfo.processInfo.environment[Self.holdKey] == nil else { return }
+        let arguments = CommandLine.arguments
+        let bundle = try #require(
+            arguments.firstIndex(of: "--test-bundle-path").map { arguments[$0 + 1] },
+            "run by \(arguments), not the testing helper this re-runs")
+        let out = NSTemporaryDirectory() + "awaaz-hold-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: out) }
+        let child = Process()
+        child.executableURL = URL(filePath: arguments[0])
+        child.arguments = [
+            "--test-bundle-path", bundle, "--testing-library", "swift-testing",
+            "--filter", "holdsASuiteUntilExit",
+        ]
+        child.environment = ProcessInfo.processInfo.environment.merging([Self.holdKey: out]) {
+            $1
+        }
+        child.standardOutput = FileHandle.nullDevice
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        child.waitUntilExit()
+        #expect(child.terminationStatus == 0)
+        let file = try String(contentsOfFile: out, encoding: .utf8)
+        #expect(file.hasPrefix(NSTemporaryDirectory()))
+        #expect(!FileManager.default.fileExists(atPath: file))
+    }
+
+    @Test func holdsASuiteUntilExit() async throws {
+        guard let out = ProcessInfo.processInfo.environment[Self.holdKey] else { return }
+        let defaults = TestDefaults()
+        defaults.set(1, forKey: "held")
+        defaults.synchronize()
+        let file = defaults.file
+        try #require(await eventually { FileManager.default.fileExists(atPath: file) })
+        try file.write(toFile: out, atomically: true, encoding: .utf8)
+        _ = Unmanaged.passRetained(defaults)
     }
 }
