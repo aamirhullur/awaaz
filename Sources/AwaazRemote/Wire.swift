@@ -60,7 +60,9 @@ public enum Wire {
         case status, transcribe, cancel, meet, update, finished, failed, rejected
         case meetingsList = "meetings.list"
         case meetingsShow = "meetings.show"
-        case meeting, meetingLine = "line", text, done
+        case meeting
+        case meetingLine = "line"
+        case text, done
     }
 
     enum Coded: Codable {

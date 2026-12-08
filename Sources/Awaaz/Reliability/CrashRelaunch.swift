@@ -41,7 +41,7 @@ nonisolated enum CrashRelaunch {
                 &actions, descriptor, "/dev/null", descriptor == 0 ? O_RDONLY : O_WRONLY, 0)
         }
         let arguments = [tool, bundle].map { strdup($0) } + [nil]
-        defer { arguments.forEach { free($0) } }
+        defer { for argument in arguments { free(argument) } }
         var pid: pid_t = 0
         let error = posix_spawn(&pid, tool, &actions, &attributes, arguments, environ)
         guard error == 0 else {
