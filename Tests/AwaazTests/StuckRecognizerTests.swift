@@ -110,4 +110,85 @@ extension HotkeyTakeTests {
             #expect(recognizer.violations.isEmpty)
         }
     }
+
+    // ADR 0001 D76
+    @Test(.timeLimit(.minutes(3)))
+    func aRequestCancelledInLineKeepsItsPlaceBehindAPutAway() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "and again"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            try await endATakeTheRecognizerNeverPutsAway(rig)
+            let request = Task {
+                await rig.coordinator.hear(audio: file, locale: Self.english, shaped: false) {
+                    _ in
+                }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote
+                        && rig.coordinator.turnsWaitingForRecognizer == 1
+                }, "the request waits for the take still being put away")
+            rig.key.press(at: 10)
+            #expect(await request.value == .failure(.cancelled))
+            let queued = await eventually { rig.coordinator.turnsWaitingForRecognizer == 2 }
+            let started = recognizer.sessionsStarted
+            recognizer.endCancels()
+            rig.key.release(at: 11)
+            #expect(
+                queued,
+                "the cancelled request still waits for the take ahead, and the new take waits behind it"
+            )
+            #expect(started == 1, "the new take did not start beside the take still being put away")
+            #expect(
+                await eventually {
+                    (try? rig.store.takes(limit: 1).first?.finalText.contains("and again")) == true
+                }, "the new take is heard once the take ahead is put away")
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D76
+    @Test(.timeLimit(.minutes(3)))
+    func aRequestInLineWhenTheRecognizerGetsStuckIsToldSo() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "from the file"], finishHangs: true, slowFinishes: 1,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            try await endATakeTheRecognizerNeverPutsAway(rig)
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: file, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually { rig.coordinator.turnsWaitingForRecognizer == 1 },
+                "the request waits for the take still being put away")
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.stuckAfter + .seconds(1)) {
+                    rig.coordinator.recognizerStuck
+                }, "the take's put-away passed its deadline")
+            let answered = await eventually { answer.value != nil }
+            let started = recognizer.sessionsStarted
+            recognizer.endCancels()
+            #expect(answered, "the request in line hears the engine is stuck once it is")
+            #expect(answer.value == .failure(.stuck))
+            #expect(started == 1, "the request never reached the stuck recognizer")
+            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
 }
