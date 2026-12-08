@@ -248,7 +248,7 @@ final class AwaazStatusItem: NSObject {
         }
         asks.settleItem = saved.settleItem
         asks.answers = { [appState] call, answer in
-            Task { await appState.answer(call, answer) }
+            appState.answer(call, answer)
         }
         anchor.itemMoves = { [saved] in saved.card.follow() }
         saved.card.up = { [anchor] in anchor.follows($0) }

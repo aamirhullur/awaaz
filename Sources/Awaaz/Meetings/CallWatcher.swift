@@ -187,6 +187,8 @@ final class CallWatcher {
         calls = watch.calls
     }
 
+    func launched(_ bundleID: String) {}
+
     private func evaluate() {
         let users = CallApp.users(
             of: apps.subtracting(quitting), open: parts.open(), name: parts.name)

@@ -301,6 +301,16 @@ import Testing
         #expect(await eventually { rig.watcher.asking == Self.zoom }, "a relaunch is a new call")
     }
 
+    @Test func anAppRelaunchedWhileTheMicrophoneLagsIsAskedAboutAgain() async {
+        let rig = Rig()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+        rig.watcher.quit("us.zoom.xos")
+        #expect(rig.watcher.asking == nil)
+        rig.watcher.launched("us.zoom.xos")
+        #expect(await eventually { rig.watcher.asking == Self.zoom })
+    }
+
     @Test func droppingTheWatcherRemovesItsMicrophoneListener() async {
         let microphone = FakeInputUse()
         var parts = CallWatcher.Parts.quiet
