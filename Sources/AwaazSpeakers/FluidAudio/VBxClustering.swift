@@ -38,7 +38,7 @@ struct VBxClustering {
     // Awaaz: logs to the module's log; FluidAudio's AppLogger is not copied.
     private static let constraintLogger = Log.speakers
     private let signposter = OSSignposter(
-        subsystem: "com.fluidaudio.diarization",
+        subsystem: Log.subsystem,
         category: .pointsOfInterest
     )
 

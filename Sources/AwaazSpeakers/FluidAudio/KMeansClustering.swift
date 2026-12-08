@@ -17,7 +17,7 @@ struct KMeansClustering {
     // Awaaz: logs to the module's log; FluidAudio's AppLogger is not copied.
     private static let logger = Log.speakers
     private static let signposter = OSSignposter(
-        subsystem: "com.fluidaudio.diarization",
+        subsystem: Log.subsystem,
         category: .pointsOfInterest
     )
 
