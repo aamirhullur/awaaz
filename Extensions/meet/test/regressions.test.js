@@ -10,6 +10,7 @@ const WATCH = {
   attributes: true,
   attributeFilter: ["class", "hidden", "style", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
 };
+const SCREENS = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-label", "data-participant-id"] };
 const SELF = "spaces/fixture/devices/1";
 const PRIYA = "spaces/fixture/devices/2";
 const ADA = "spaces/fixture/devices/4";
@@ -65,7 +66,7 @@ test("Meet's home page is neither watched nor read, and a call reached from it i
   assert.deepEqual([meet.reads.length, meet.doorChecks.length, meet.ports.length], [0, 0, 0]);
   meet.navigate("/abc-defg-hij", "lobby.html");
   meet.advance(250);
-  assert.deepEqual(meet.watching, WATCH);
+  assert.deepEqual(meet.watching, SCREENS);
   meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.messages[0].code, "abc-defg-hij");
@@ -77,7 +78,7 @@ test("a waiting screen with a Present now button and no tiles opens nothing and 
   meet.advance(5000);
   assert.equal(meet.ports.length, 0);
   assert.equal(meet.reads.length, 0);
-  assert.deepEqual(meet.watching, WATCH);
+  assert.deepEqual(meet.watching, SCREENS);
 });
 
 test("a page that is already in a call when the extension starts reads nothing until the person joins from a screen outside it", () => {
@@ -497,4 +498,49 @@ test("node's test runner finds only tests and the shared loader under test", () 
 test("the main CI workflow has no rule about the extension", () => {
   const ci = readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.equal(ci.includes("Extensions"), false);
+});
+
+// Sources/AwaazRemote/MeetSignal.swift isName, which drops a roster whole when one name fails it.
+function helperTakes(name) {
+  return name.length > 0 && [...name].length <= 200 && name.trim() === name && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
+}
+
+test("a call with an emoji name and a bidi-marked name still sends a roster the helper takes", () => {
+  const meet = meetPage("lobby.html");
+  meet.show("call-names.html");
+  meet.advance(250);
+  const roster = meet.messages.find((message) => message.type === "roster");
+  assert.deepEqual(roster.names, ["Noor \u{1F469}\u{1F4BB}", "Sam Rivera", "Yara Haddad"]);
+  for (const name of roster.names) assert.ok(helperTakes(name), JSON.stringify(name));
+  for (const message of meet.messages) if (message.name !== undefined) assert.ok(helperTakes(message.name), JSON.stringify(message));
+});
+
+test("the lobby's own preview tile opens no call, before or after asking to join, and the call opens once admitted", () => {
+  const meet = meetPage("lobby-preview.html");
+  meet.mutate();
+  meet.advance(5000);
+  meet.show("lobby-preview.html", (doc) => {
+    doc.querySelector("h1").textContent = "Asking to be let in...";
+    doc.querySelector("button:not([aria-label])").remove();
+  });
+  meet.advance(5000);
+  assert.deepEqual([meet.ports.length, meet.reads.length], [0, 0]);
+  meet.show("call.html");
+  meet.advance(250);
+  assert.equal(meet.ports.length, 1);
+  assert.deepEqual(meet.messages[0].names, ALL);
+});
+
+test("outside a call it watches only what shows a screen or a tile arriving, not classes, styles or audio levels", () => {
+  const meet = joined();
+  assert.deepEqual(meet.watching, WATCH);
+  showLeft(meet.document);
+  meet.mutate();
+  meet.advance(250);
+  assert.equal(meet.messages.at(-1).type, "left");
+  assert.deepEqual(meet.watching, SCREENS);
+  const reads = meet.reads.length;
+  meet.document.querySelector("[data-audio-level]")?.setAttribute("data-audio-level", "4");
+  meet.advance(5000);
+  assert.equal(meet.reads.length, reads);
 });

@@ -55,6 +55,9 @@ const WATCH = {
   attributeFilter: ["class", "hidden", "style", "aria-label", "data-audio-level", "data-is-muted", "data-participant-id", "data-self-name", "data-tooltip"],
 };
 
+// ADR 0018 D2
+const SCREENS = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-label", "data-participant-id"] };
+
 // ADR 0018 D3
 const HOLD_MS = 1000;
 
@@ -72,9 +75,10 @@ function holds(element, list) {
   return list.some((css) => element.matches(css) || element.querySelector(css) !== null);
 }
 
+// ADR 0018 D17
 function cleanName(text) {
-  const name = (text ?? "").replace(/\s+/g, " ").trim();
-  if (name.length === 0 || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) return null;
+  const name = (text ?? "").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
+  if (name.length === 0 || name.length > 100 || /[\p{Cc}\p{Cs}]/u.test(name)) return null;
   return name;
 }
 
@@ -133,8 +137,8 @@ function outsideScreen(doc) {
 /** Where the page is: away from a meeting, on a screen outside its call, in the call, or between screens. */
 function pagePhase(doc, code) {
   if (code === null) return "away";
-  if (admitted(doc)) return "in";
-  return outsideScreen(doc) === null ? "between" : "outside";
+  if (outsideScreen(doc) !== null) return "outside";
+  return admitted(doc) ? "in" : "between";
 }
 
 function tileLabel(tile) {

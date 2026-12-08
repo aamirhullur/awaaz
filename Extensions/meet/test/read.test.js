@@ -110,7 +110,7 @@ test("the page's phase: away from a meeting, outside its call on the waiting and
   const heading = both.createElement("h1");
   heading.textContent = "You left the meeting";
   both.body.appendChild(heading);
-  assert.equal(script.pagePhase(both, "abc-defg-hij"), "in");
+  assert.equal(script.pagePhase(both, "abc-defg-hij"), "outside");
   both.querySelector(".grid").setAttribute("hidden", "");
   assert.equal(script.pagePhase(both, "abc-defg-hij"), "outside");
 });
@@ -154,5 +154,32 @@ test("chat, captions and unnamed tiles are never read as names", () => {
   const text = JSON.stringify({ people: read.people.map((person) => [person.label, person.ownName]), roster: rosterOf(read) });
   for (const secret of ["secret", "Lunch at noon?", "Chat Only Person", "Caption Speaker", "spaces/"]) {
     assert.equal(text.includes(secret), false, `${secret} leaked into ${text}`);
+  }
+});
+
+test("a lobby that draws the person's own preview as a tile is outside the call, not in it", () => {
+  const lobby = fixture("lobby-preview.html");
+  assert.equal(script.admitted(lobby), true);
+  assert.equal(script.pagePhase(lobby, "abc-defg-hij"), "outside");
+  const waiting = fixture("lobby-preview.html");
+  waiting.querySelector("h1").textContent = "Asking to be let in...";
+  waiting.querySelector("button:not([aria-label])").remove();
+  assert.equal(script.pagePhase(waiting, "abc-defg-hij"), "outside");
+});
+
+// Sources/AwaazRemote/MeetSignal.swift isName, which drops a roster whole when one name fails it.
+function helperTakes(name) {
+  return name.length > 0 && [...name].length <= 200 && name.trim() === name && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
+}
+
+test("a name is kept only in a form the helper takes: format characters are stripped, a name with a control is dropped", () => {
+  const clean = (text) => script.cleanName(text);
+  assert.equal(clean("Noor \u{1F469}\u200D\u{1F4BB}"), "Noor \u{1F469}\u{1F4BB}");
+  assert.equal(clean("\u200FYara Haddad\u200E"), "Yara Haddad");
+  assert.equal(clean("\u202BLina\u202C \uFEFFSalem"), "Lina Salem");
+  assert.equal(clean("Ana\u2028Silva"), "Ana Silva");
+  for (const bad of ["Omar\u0085Said", "Omar\u009FSaid", "Bell\u0007", "\u200D", "Half\uD800"]) assert.equal(clean(bad), null, JSON.stringify(bad));
+  for (const text of ["Noor \u{1F469}\u200D\u{1F4BB}", "\u200FYara Haddad\u200E", " Ada\tOkafor ", "\u00A0Priya\u00A0"]) {
+    assert.ok(helperTakes(clean(text)), JSON.stringify(text));
   }
 });

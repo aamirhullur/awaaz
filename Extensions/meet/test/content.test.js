@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { meetPage, onlyAllowedKeys } from "./load.js";
 
 const page = (name) => meetPage(name);
+const SCREENS = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-label", "data-participant-id"] };
 const WATCH = {
   childList: true,
   subtree: true,
@@ -18,12 +19,12 @@ function joined() {
   return meet;
 }
 
-test("before a call it watches the elements and attributes that decide the page's phase, and opens nothing", () => {
+test("on a screen before a call it watches only what shows a screen or a tile arriving, and opens nothing", () => {
   const meet = page("lobby.html");
   meet.mutate();
   meet.advance(5000);
   assert.equal(meet.ports.length, 0);
-  assert.deepEqual(meet.observer.options, WATCH);
+  assert.deepEqual(meet.observer.options, SCREENS);
 });
 
 test("joining opens one connection named meet and sends the roster, mute and who speaks", () => {
@@ -80,7 +81,7 @@ test("leaving closes open turns, says left, hangs up, and a rejoin opens a fresh
     { type: "left" },
   ]);
   assert.equal(meet.ports[0].connected, false);
-  assert.deepEqual(meet.observer.options, WATCH);
+  assert.deepEqual(meet.observer.options, SCREENS);
   meet.show("call.html");
   meet.advance(250);
   assert.equal(meet.ports.length, 2);

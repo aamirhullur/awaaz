@@ -42,7 +42,7 @@
     }
     const toggle = code === null ? null : micToggle(document);
     if (toggle !== null) lastMic = { toggle: new WeakRef(toggle), value: toggle.getAttribute("data-is-muted") };
-    watch(code === null ? null : WATCH);
+    watch(code === null ? null : call.inCall || phase !== "outside" ? WATCH : SCREENS);
     return phase;
   }
 

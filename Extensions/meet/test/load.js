@@ -41,7 +41,7 @@ export function run(files, globals = {}) {
 }
 
 export function callScript() {
-  return vm.runInContext("({ SELECTORS, WATCH, HOLD_MS, readCall, admitted, rendered, participantTiles, outsideScreen, pagePhase, micToggle, meetingCode, Call })", run(["call.js"]));
+  return vm.runInContext("({ SELECTORS, WATCH, SCREENS, HOLD_MS, cleanName, readCall, admitted, rendered, participantTiles, outsideScreen, pagePhase, micToggle, meetingCode, Call })", run(["call.js"]));
 }
 
 export function silentConsole() {
