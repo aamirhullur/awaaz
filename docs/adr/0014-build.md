@@ -16,7 +16,7 @@ Free and unlimited once the repo is public. A private repo pays ten times the Li
 
 Where: `.github/workflows/ci.yml` (ci.yml runs-on)
 
-Xcode 27 on macOS 27: the package needs both to build and run.
+Xcode 27 on macOS 27: the package needs both to build and run. It stays on `xcode-27` when that pool is short: `macos-26` and `macos-latest` ship Xcode 26.6 at most and macOS 26, so there is no Xcode 27 to select, and the package does not compile against their SDK (2026-12-07: run 47943991497 on `macos-26` failed in the tests build with `cannot find type 'AVReadOnlyAudioPCMBuffer'`), while `xcode-27-xlarge` is a paid runner.
 
 ### D3. CI restores main's build and test record
 
@@ -689,3 +689,15 @@ A failed run prints each compiler error with its source and caret lines, and eve
 Where: `script/build.sh` (signing), `.github/workflows/e2e.yml` (AWAAZ_SIGN_IDENTITY)
 
 `AWAAZ_SIGN_IDENTITY=-` signs ad hoc instead of looking up an Apple Development identity, so the GitHub runner, which has no certificate and gets no secrets, can build the E2E app. Only the e2e flavor accepts it: a dev or prod build, and so `script/release.sh`, refuses ad hoc signing before building anything, since a dev or prod app signed ad hoc would lose its privacy grants with each build and could not be notarized. The keychain build refuses it too, as its profile needs the team.
+
+### D114. Work under the heavy lock stops itself, and lets the lock go last
+
+Where: `script/bounded.py` (run, stop, drain, main), `script/check.sh`, `script/verify.py` (verify)
+
+The build `script/check.sh` runs under /private/tmp/awaaz-heavy.lock, and each `swift build --build-tests` of `script/verify.py`, runs through `script/bounded.py`, which stops the command and every process it started once it runs past `AWAAZ_HEAVY_TIMEOUT` seconds, 900 when unset, and exits 124. The lock is shared by every worktree: on 2026-12-07 one hung test held it for 11 minutes with five agents queued behind it, and a bound kept only by each caller's own `timeout` holds only while every caller remembers it. The command runs in a session of its own so it can be stopped whole, a hung compiler included, and an interrupt to the script is passed on to it. Stopping finds every process by parent as well as by group, since a process that called setsid has left the group, and sends a TERM, then a KILL after 5 s to any left. Reading what is left of the output after that waits 2 s at most and then closes the pipes: a review on 2026-12-07 saw a 1 s bound return after 4 s, held by a descendant in a new session that kept the pipe open. bounded.py takes the lock itself (`--lock`) and lets it go only by exiting, after the stop: lockf(1) let the lock go on a TERM while the build it started ran on. A KILL to bounded.py itself still lets the lock go at once, and a process that left the session and whose parent already ended is out of reach. verify.py's test bundles keep their own bounds (D86). `VerifyScriptTests` fails when a script takes the lock without `bounded.py --lock`, or with lockf, comments not counting.
+
+### D115. CI skips changes no Swift test reads
+
+Where: `.github/workflows/ci.yml` (paths-ignore)
+
+CI runs on every change except Markdown, `docs/`, `LICENSE`, `assets/`, `.greptile/` and `.gitignore`. The ignore list stays that short because `AwaazTests` reads far more than Swift: the comment rule scans `Sources`, `Tests` (the Meet emulator's JavaScript included), `script`, `.github` and `.claude`, so a change to a workflow, a script or the emulator can fail CI and must run it. Images, the review bot's settings and the ignore file are read by no test (2026-12-07: of the 38 pull requests opened since 2026-12-05, one, #43, changed only such paths; on that day 64 `xcode-27` jobs were cancelled unstarted after a median 15 minutes queued, as GitHub's hosted Mac pool ran short).

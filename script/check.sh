@@ -6,6 +6,7 @@ usage() {
   echo "usage: script/check.sh [--tests]" >&2
   echo "  Compiles the app and its helpers in debug, the quick check that a change builds." >&2
   echo "  --tests also compiles the test targets, about seven times the work." >&2
+  echo "  Stops the build past AWAAZ_HEAVY_TIMEOUT seconds (900 when unset), so a hang never holds the lock." >&2
 }
 
 [ $# -le 1 ] || { usage; exit 2; }
@@ -38,10 +39,7 @@ if [ "$FREE_GB" -lt 6 ]; then
 fi
 
 LOCK=/private/tmp/awaaz-heavy.lock
-if ! /usr/bin/lockf -k -t 0 "$LOCK" /usr/bin/true 2> /dev/null; then
-  echo "==> waiting for $LOCK, another build holds it" >&2
-fi
-
 cd "$ROOT_DIR"
-exec nice -n 10 /usr/bin/lockf -k "$LOCK" \
+# ADR 0014 D114
+exec nice -n 10 python3 -I "$ROOT_DIR/script/bounded.py" --lock "$LOCK" heavy \
   swift build --scratch-path "$SCRATCH" "${FLAGS[@]+"${FLAGS[@]}"}"

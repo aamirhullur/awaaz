@@ -21,6 +21,7 @@ import Observation
             case .hearFile: "Hear a file"
             case .listMeetings: "List meetings"
             case .readMeeting: "Read a meeting"
+            case .meetCall: "Names from a Meet call"
             }
         }
     }

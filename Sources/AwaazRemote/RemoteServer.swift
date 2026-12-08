@@ -30,6 +30,60 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         let socket: LineSocket
         let caller: String?
         var running: Running?
+        var meet: AsyncStream<MeetSignal>.Continuation?
+        var left = false
+        var pending = 0
+        var permit: Permit?
+
+        // ADR 0015 D24
+        func end() {
+            if !left { meet?.yield(.left) }
+            meet?.finish()
+        }
+    }
+
+    // ADR 0015 D29
+    private final class Permit: Sendable {
+        private enum Answer {
+            case asking
+            case allowed
+            case refused
+        }
+
+        private let state = Mutex((answer: Answer.asking, granted: false, everAllowed: false))
+
+        var allowed: Bool { state.withLock { $0.answer == .allowed } }
+        var everAllowed: Bool { state.withLock { $0.everAllowed } }
+
+        func answer(_ allowed: Bool) -> Bool {
+            state.withLock { state in
+                guard state.answer == .asking else { return false }
+                state.answer = allowed ? .allowed : .refused
+                state.everAllowed = allowed
+                return !allowed && state.granted
+            }
+        }
+
+        func revoke() {
+            state.withLock { $0.answer = .refused }
+        }
+
+        func grant() -> Bool {
+            state.withLock { state in
+                switch state.answer {
+                case .asking:
+                    state.granted = true
+                    return false
+                case .allowed: return false
+                case .refused: return true
+                }
+            }
+        }
+    }
+
+    private enum Taken {
+        case taken
+        case overflowed
     }
 
     private struct State {
@@ -38,6 +92,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         var holder: Int?
         var nextID = 0
         var nextToken = 0
+        var meetPending = 0
 
         // ADR 0015 D16
         mutating func claim(_ id: Int, for kind: Running.Kind, _ what: Ask.What) -> Int? {
@@ -66,6 +121,9 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     private let outboxLimit: Int
     private let state = Mutex(State())
     private let handing: @Sendable () async -> Void
+    // ADR 0015 D21
+    private let meetBacklog: Int
+    private let meetBudget: Int
 
     /// Makes a server for the socket at path that admits only the given user.
     public convenience init(path: String, hearing: Hearing, user: uid_t = geteuid()) {
@@ -74,9 +132,12 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
 
     init(
         path: String, hearing: Hearing, user: uid_t, outboxLimit: Int,
+        meetBacklog: Int = 1024, meetBudget: Int = 4096,
         handing: @escaping @Sendable () async -> Void = {}
     ) {
         self.path = path
+        self.meetBacklog = meetBacklog
+        self.meetBudget = meetBudget
         self.hearing = hearing
         self.user = user
         self.outboxLimit = outboxLimit
@@ -107,7 +168,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         Log.remote.info("listening")
     }
 
-    /// Ends every running request whose kind is in kinds with failed off; the person turned those switches off.
+    /// Ends every running request whose kind is in kinds with failed off, and every Meet connection when Names from Meet is among them; the person turned those switches off.
     public func revoke(_ kinds: Set<Access>) {
         // ADR 0015 D20
         queue.async { [self] in
@@ -134,6 +195,30 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 Self.end(running, on: socket)
             }
         }
+        guard kinds.contains(.meetNames) else { return }
+        // ADR 0015 D29
+        ending { permit in
+            permit.revoke()
+            return true
+        }
+    }
+
+    /// Ends every Meet connection that was refused, so its helper connects again and sends its call afresh; the person turned those switches on.
+    public func grant(_ kinds: Set<Access>) {
+        guard kinds.contains(.meetNames) else { return }
+        // ADR 0015 D29
+        ending { $0.grant() }
+    }
+
+    private func ending(_ which: @escaping @Sendable (Permit) -> Bool) {
+        queue.async { [self] in
+            let sockets = state.withLock { state in
+                state.peers.values.compactMap { peer in
+                    peer.permit.map(which) == true ? peer.socket : nil
+                }
+            }
+            for socket in sockets { socket.close() }
+        }
     }
 
     private static func end(_ running: Running, on socket: LineSocket) {
@@ -156,6 +241,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
             defer {
                 state.listening = nil
                 state.peers = [:]
+                state.meetPending = 0
             }
             return (state.listening, state.peers.values)
         }
@@ -169,6 +255,7 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
                 if let running = peer.running, !(running.kind == .read && running.revoked) {
                     Self.end(running, on: peer.socket)
                 }
+                peer.end()
                 peer.socket.finish()
             }
         }
@@ -259,7 +346,54 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
         case .meetings(let meetings):
             Self.closeAll(received.files)
             read(meetings, from: id, on: socket)
+        case .meet(let signal):
+            Self.closeAll(received.files)
+            meet(signal, from: id, on: socket)
         }
+    }
+
+    // ADR 0015 D25
+    private func meet(_ signal: MeetSignal, from id: Int, on socket: LineSocket) {
+        let taken = state.withLock { state -> Taken in
+            guard var peer = state.peers[id], !peer.left else { return .taken }
+            if peer.meet == nil {
+                let (signals, sink) = AsyncStream.makeStream(
+                    of: MeetSignal.self, bufferingPolicy: .bufferingOldest(meetBacklog + 1))
+                peer.meet = sink
+                let permit = Permit()
+                peer.permit = permit
+                Task { [self] in
+                    // ADR 0015 D29
+                    let allowed = await hearing.allows(Ask(.meetCall, caller: caller(of: id)))
+                    if permit.answer(allowed) { socket.close() }
+                    for await signal in signals {
+                        self.state.withLock { state in
+                            guard state.peers[id] != nil else { return }
+                            state.peers[id]?.pending -= 1
+                            state.meetPending -= 1
+                        }
+                        if signal == .left ? permit.everAllowed : permit.allowed {
+                            await hearing.meet(signal, call: id)
+                        } else if signal != .left {
+                            reply(.failed(.off), to: id, on: socket)
+                        }
+                    }
+                }
+            }
+            let fits = peer.pending < meetBacklog && state.meetPending < meetBudget
+            guard signal == .left || fits, case .enqueued = peer.meet?.yield(signal) else {
+                return .overflowed
+            }
+            peer.pending += 1
+            state.meetPending += 1
+            peer.left = signal == .left
+            if peer.left { peer.meet?.finish() }
+            state.peers[id] = peer
+            return .taken
+        }
+        guard taken == .overflowed else { return }
+        Log.remote.error("closed a connection that sent Meet signals faster than the app took them")
+        socket.close()
     }
 
     // ADR 0015 D16
@@ -393,7 +527,12 @@ public final class RemoteServer<Hearing: RemoteHearing>: Sendable {
     }
 
     private func drop(_ id: Int) {
-        let task = state.withLock { $0.peers.removeValue(forKey: id)?.running?.task }
-        task?.cancel()
+        let peer = state.withLock { state in
+            let peer = state.peers.removeValue(forKey: id)
+            state.meetPending -= peer?.pending ?? 0
+            return peer
+        }
+        peer?.running?.task?.cancel()
+        peer?.end()
     }
 }
