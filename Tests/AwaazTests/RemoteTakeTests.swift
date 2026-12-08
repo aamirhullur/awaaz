@@ -329,6 +329,7 @@ extension HotkeyTakeTests {
                 budget: .seconds(1) + TakeCoordinator.stuckAfter + .seconds(1)
             ) { answer.value != nil }
             #expect(answered, "nobody cancels the request, and its client still hears an answer")
+            #expect(answer.value == .failure(.stuck))
             #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
             let next = Answered()
             #expect(

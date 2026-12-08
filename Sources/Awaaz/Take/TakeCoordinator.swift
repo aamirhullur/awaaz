@@ -424,6 +424,7 @@ final class TakeCoordinator {
         let turn = Self.join(&recognizerLine)
         let (answers, answer) = AsyncStream.makeStream(
             of: Result<FileFeed.Heard, TranscribeFailure>.self)
+        let (lengths, length) = AsyncStream.makeStream(of: Duration.self)
         let hearing = Task { [recognizer] in
             // ADR 0001 D76
             let free = await recognizerFree(after: turn.previous)
@@ -432,8 +433,9 @@ final class TakeCoordinator {
             if free, !Task.isCancelled {
                 heard = await FileFeed.hear(
                     audio: own, with: recognizer, locale: locale, vocabulary: words,
-                    updates: updates)
+                    began: { length.yield($0) }, updates: updates)
             }
+            length.finish()
             close(own)
             turn.done.finish()
             answer.yield(heard)
@@ -441,11 +443,24 @@ final class TakeCoordinator {
         }
         let request = RemoteRequest(id: UUID(), hearing: hearing, answer: answer)
         remote = request
+        // ADR 0001 D77
+        let deadline = Task { [clock, releaseDeadline, logger] in
+            for await audio in lengths {
+                try? await clock.sleep(for: audio + releaseDeadline)
+                guard !Task.isCancelled, remote?.id == request.id else { return }
+                logger.error(
+                    "remote request \(request.id, privacy: .public) did not end \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s past its audio, cancelling it"
+                )
+                handOverRemote(answering: .stuck)
+                return
+            }
+        }
         var answered: Result<FileFeed.Heard, TranscribeFailure>?
         for await first in answers {
             answered = first
             break
         }
+        deadline.cancel()
         if remote?.id == request.id {
             if answered == nil { handOverRemote() } else { remote = nil }
         }
@@ -459,12 +474,13 @@ final class TakeCoordinator {
 
     // ADR 0001 D67
     // ADR 0001 D75
+    // ADR 0001 D77
     @discardableResult
-    private func handOverRemote() -> UUID? {
+    private func handOverRemote(answering failure: TranscribeFailure = .cancelled) -> UUID? {
         guard let request = remote else { return nil }
         remote = nil
         request.hearing.cancel()
-        request.answer.yield(.failure(.cancelled))
+        request.answer.yield(.failure(failure))
         request.answer.finish()
         remotesPuttingAway.insert(request.id)
         let since = ContinuousClock.now
