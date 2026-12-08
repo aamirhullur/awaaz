@@ -37,6 +37,10 @@ nonisolated final class CallWindow: AccessibilityReading {
     var readsOnMain: Int { state.withLock { $0.readsOnMain } }
     var waiting: Int { state.withLock { $0.waiting } }
 
+    func hold() {
+        state.withLock { $0.held = true }
+    }
+
     func release() {
         let waiting = state.withLock { state in
             state.held = false
@@ -194,21 +198,32 @@ nonisolated final class CallWindow: AccessibilityReading {
         }
     }
 
-    @Test func aLineHeardWhileTheWindowIsReadIsStoredWithTheWordsReadBefore() async throws {
-        let window = CallWindow(Self.tiles, held: true)
+    @Test func aLineHeardWhileTheWindowIsReadAgainIsCorrectedWithTheWordsReadBefore() async throws {
+        let window = CallWindow(Self.tiles)
         try await MeetingCoordinatorTests().withCall(
             recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
         ) { call in
             twoLines(call)
+            let clock = call.rig.clock
+            let resting = clock.sleeping
             try await call.start()
-            try #require(await eventually { window.waiting == 1 })
-            call.play(through: 10.5)
-            #expect(await eventually { call.lines.count == 2 }, "no line waits for the read")
+            try #require(await eventually { window.reads == 1 })
+            window.hold()
+            window.text = "Orlen Pask\nBenkat Ruhl"
+            try #require(await eventually { clock.sleeping == resting + 1 })
+            await clock.advance(by: .seconds(60))
+            try #require(
+                await eventually { window.waiting == 1 },
+                "the minute's read starts only once the first one landed")
+            call.play(through: 5.5)
+            #expect(await eventually { call.lines.count == 1 }, "no line waits for the read")
             #expect(window.waiting == 1)
+            #expect(call.lines.first?.text == "so Velsar shared the deck")
             window.release()
+            call.play(through: 10.5)
+            #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
-            #expect(
-                call.lines.map(\.text) == ["so vilsar shared the deck", "and binkut will ship it"])
+            #expect(call.lines.last?.text == "and Benkat will ship it")
         }
     }
 

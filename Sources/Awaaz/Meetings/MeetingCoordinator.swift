@@ -406,8 +406,6 @@ final class MeetingCoordinator {
         for task in closing.cutting {
             await task.value
         }
-        // ADR 0017 D25
-        live?.windowRead?.cancel()
         if let naming = live?.naming { await wait(on: naming, until: namingEnds) }
         guard live?.id == recording.id else { return }
         takes.dictating = nil
