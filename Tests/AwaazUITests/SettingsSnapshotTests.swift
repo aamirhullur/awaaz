@@ -37,6 +37,19 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D388
+        @Test func meetingsCallRules() async throws {
+            var settings = UIWorld.settings
+            settings.callRules = [
+                "com.apple.FaceTime": .always, "meet": .never, "com.example.gone": .ask,
+            ]
+            try await UIWorld.run(settings: settings) { world in
+                world.defaults.set(SettingsTab.meetings.rawValue, forKey: SettingsKey.settingsTab)
+                world.appState.page = .settings
+                Snapshots.assertWindow(world, named: "meetings-callRules")
+            }
+        }
+
         // ADR 0013 D296
         @Test func microphoneNeverMute() async throws {
             var settings = UIWorld.settings
