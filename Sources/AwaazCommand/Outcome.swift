@@ -18,7 +18,7 @@ enum Outcome: Int32 {
         case .off: self = .off
         case .modelsPreparing: self = .notReady
         case .cancelled: self = .cancelled
-        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .tooLong, .notFound,
+        case .fileUnreadable, .unsupportedAudio, .unsupportedLocale, .tooLong, .notFound, .stuck,
             .internal:
             self = .failed
         }
@@ -31,6 +31,7 @@ enum Outcome: Int32 {
         case .off: off(.hearFiles)
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
+        case .stuck: "The speech engine in Awaaz is stuck; quit and reopen Awaaz, then try again."
         case .fileUnreadable: "Awaaz could not read the file it was sent."
         case .unsupportedAudio: "Awaaz cannot hear this kind of audio file."
         case .unsupportedLocale: "Awaaz cannot hear \(locale ?? "its own language") on this Mac."

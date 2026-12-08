@@ -139,6 +139,10 @@ struct MenuContent: View {
         if appState.permissionsMissing {
             return "Permissions needed"
         }
+        // ADR 0001 D76
+        if appState.coordinator.recognizerStuck {
+            return "Speech engine stuck. Quit and reopen Awaaz."
+        }
         if let error = appState.errorMessage {
             return error
         }
