@@ -17,6 +17,12 @@ protocol WindowEncoding {
 
 extension MLModel: WindowEncoding {}
 
+/// Awaaz: one stream the engine hears: the dictation take, or a meeting track's preview.
+enum LiveStream: Hashable, Sendable {
+    case take
+    case preview(track: Int)
+}
+
 /// Streaming ASR manager for Parakeet Unified 0.6B (FastConformer-RNNT).
 ///
 /// Unlike the cache-aware engines (EOU, Nemotron), the unified model's encoder
@@ -28,6 +34,7 @@ extension MLModel: WindowEncoding {}
 ///
 /// Default context [70, 13, 13] encoder frames = 5.6 s left / 1.04 s chunk /
 /// 1.04 s right → 2.08 s theoretical latency.
+// ADR 0002 D189
 actor LiveUnifiedEngine {
     // Awaaz: logs to the module's log; FluidAudio's AppLogger is not copied.
     private let logger = Log.parakeet
@@ -50,37 +57,48 @@ actor LiveUnifiedEngine {
     public let config: UnifiedConfig
     public let encoderPrecision: UnifiedEncoderPrecision
 
-    // Rolling audio storage. `samples[0]` corresponds to global sample index
-    // `samplesGlobalStart`; audio older than one window behind the consumed
-    // position is trimmed.
-    private var samples: [Float] = []
-    private var samplesGlobalStart: Int = 0
-    private var windower: UnifiedStreamingWindower
+    // Awaaz: one stream's state, apart from the loaded models every stream shares.
+    private struct Stream {
+        // Rolling audio storage. `samples[0]` corresponds to global sample index
+        // `samplesGlobalStart`; audio older than one window behind the consumed
+        // position is trimmed.
+        var samples: [Float] = []
+        var samplesGlobalStart: Int = 0
+        var windower: UnifiedStreamingWindower
+        // ADR 0002 D189
+        var decoder: UnifiedRnntDecoder.Snapshot?
+
+        // Accumulated token IDs and the incrementally built transcript.
+        // The transcript is appended per chunk instead of re-decoding the full
+        // token history (which would be O(n^2) over a long session — this
+        // engine is intended to run for hours).
+        var accumulatedTokenIds: [Int] = []
+        var transcriptCache: String = ""
+        // Per-token timings (start/end in seconds) since the last `consumeTokenTimings()`.
+        // The greedy RNNT decoder already reports each emission's global encoder frame;
+        // surfacing it lets downstream consumers do word→speaker attribution without
+        // re-decoding. RNNT tokens are emitted AT a frame (no intrinsic duration), so
+        // each token's `endTime` is back-filled to the next token's start; the frontier
+        // token gets a provisional one-frame end until the next emission arrives.
+        // Drained by `consumeTokenTimings()` so it stays bounded over hour-long streams.
+        var pendingTokenTimings: [TokenTiming] = []
+        var processedChunks: Int = 0
+        // ADR 0002 D119
+        let generation: Int
+    }
+
+    private var streams: [LiveStream: Stream] = [:]
+    private var generation = 0
 
     // Greedy RNNT loop; its LSTM state persists across chunks.
     private var rnntDecoder: UnifiedRnntDecoder?
 
-    // Accumulated token IDs and the incrementally built transcript.
-    // The transcript is appended per chunk instead of re-decoding the full
-    // token history (which would be O(n^2) over a long session — this
-    // engine is intended to run for hours).
-    private var accumulatedTokenIds: [Int] = []
-    private var transcriptCache: String = ""
-    // Per-token timings (start/end in seconds) since the last `consumeTokenTimings()`.
-    // The greedy RNNT decoder already reports each emission's global encoder frame;
-    // surfacing it lets downstream consumers do word→speaker attribution without
-    // re-decoding. RNNT tokens are emitted AT a frame (no intrinsic duration), so
-    // each token's `endTime` is back-filled to the next token's start; the frontier
-    // token gets a provisional one-frame end until the next emission arrives.
-    // Drained by `consumeTokenTimings()` so it stays bounded over hour-long streams.
-    private var pendingTokenTimings: [TokenTiming] = []
-
     private var partialCallback: (@Sendable (String) -> Void)?
-    private var processedChunks: Int = 0
-    /// Awaaz: bumped by `reset`. A window whose encoder call was in flight across a reset belongs
-    /// to the take before it: it is dropped, and its finish stops, rather than decoded into the
-    /// state the next take now uses.
-    private var generation = 0
+
+    // ADR 0002 D190
+    private var running = false
+    private var waiting: [(stream: LiveStream, turn: CheckedContinuation<Void, Never>)] = []
+    private var lastPreview: Int?
     /// Awaaz: whether the windows run without a decoder, as only the test engine's do; the
     /// loaded engine refuses to run them until its decoder is there.
     private let encoderOnly: Bool
@@ -99,7 +117,6 @@ actor LiveUnifiedEngine {
         self.mlConfiguration = configuration ?? MLModelConfigurationUtils.defaultConfiguration()
         self.config = config
         self.encoderPrecision = encoderPrecision
-        self.windower = UnifiedStreamingWindower(config: config)
         self.encoderOnly = false
         self.onReset = nil
     }
@@ -113,7 +130,6 @@ actor LiveUnifiedEngine {
         self.mlConfiguration = MLModelConfigurationUtils.defaultConfiguration()
         self.config = config
         self.encoderPrecision = .int8
-        self.windower = UnifiedStreamingWindower(config: config)
         self.encoderOnly = true
         self.onReset = onReset
         self.encoder = encoder
@@ -224,28 +240,29 @@ actor LiveUnifiedEngine {
 
     // MARK: - Streaming API
 
-    public func appendAudio(_ buffer: AVAudioPCMBuffer) throws {
+    public func appendAudio(_ buffer: AVAudioPCMBuffer, to stream: LiveStream = .take) throws {
         let converted = try audioConverter.resampleBuffer(buffer)
-        samples.append(contentsOf: converted)
+        _ = generation(of: stream)  // Awaaz
+        streams[stream]?.samples.append(contentsOf: converted)
     }
 
     /// Process as many complete chunks as the buffered audio allows.
-    public func processBufferedAudio() async throws {
-        try await processAvailableWindows(isFinal: false)
+    public func processBufferedAudio(of stream: LiveStream = .take) async throws {
+        try await processAvailableWindows(of: stream, isFinal: false)
     }
 
     /// Flush remaining audio and return the final transcript.
-    public func finish() async throws -> String {
+    public func finish(of stream: LiveStream = .take) async throws -> String {
         guard tokenizer != nil else { throw ASRError.notInitialized }
-        let generation = generation
-        try await processAvailableWindows(isFinal: true)
+        let generation = generation(of: stream)
+        try await processAvailableWindows(of: stream, isFinal: true)
         // Awaaz: reset under the flush, the transcript is the next take's.
-        guard generation == self.generation else { throw CancellationError() }
-        return currentTranscript()
+        guard generation == streams[stream]?.generation else { throw CancellationError() }
+        return currentTranscript(of: stream)
     }
 
-    public func getPartialTranscript() -> String {
-        currentTranscript()
+    public func getPartialTranscript(of stream: LiveStream = .take) -> String {
+        currentTranscript(of: stream)
     }
 
     /// Returns the per-token timings (start/end in seconds) accumulated since the
@@ -255,28 +272,38 @@ actor LiveUnifiedEngine {
     /// encoder frame the RNNT decoder records per emission, for downstream
     /// word→speaker attribution. The final token of a drained batch may carry a
     /// provisional one-frame `endTime` (the next emission's start is not yet known).
-    public func consumeTokenTimings() -> [TokenTiming] {
-        defer { pendingTokenTimings.removeAll(keepingCapacity: true) }
-        return pendingTokenTimings
+    public func consumeTokenTimings(of stream: LiveStream = .take) -> [TokenTiming] {
+        defer { streams[stream]?.pendingTokenTimings.removeAll(keepingCapacity: true) }
+        return streams[stream]?.pendingTokenTimings ?? []
     }
 
     // Awaaz: no `consumeWordTimings`, Awaaz reads the token timings.
 
-    public func reset() async throws {
-        await onReset?()  // Awaaz
+    /// Awaaz: `stream`'s generation, beginning the stream when it has none.
+    private func generation(of stream: LiveStream) -> Int {
+        streams[stream]?.generation ?? begin(stream)
+    }
+
+    // ADR 0002 D119
+    @discardableResult
+    private func begin(_ stream: LiveStream) -> Int {
         generation += 1
-        samples.removeAll()
-        samplesGlobalStart = 0
-        windower.reset()
-        accumulatedTokenIds.removeAll()
-        transcriptCache = ""
-        pendingTokenTimings.removeAll()
-        processedChunks = 0
-        try rnntDecoder?.reset()
+        streams[stream] = Stream(
+            windower: UnifiedStreamingWindower(config: config), generation: generation)
+        return generation
+    }
+
+    /// Awaaz: the encoder runs waiting for their turn, for tests.
+    var waitingRuns: Int { waiting.count }
+
+    public func reset(_ stream: LiveStream = .take) async throws {
+        await onReset?()  // Awaaz
+        begin(stream)
     }
 
     public func cleanup() async {
         try? await reset()
+        streams.removeAll()  // Awaaz
         encoder = nil
         decoder = nil
         jointDecision = nil
@@ -288,7 +315,7 @@ actor LiveUnifiedEngine {
 
     // MARK: - Pipeline
 
-    private func processAvailableWindows(isFinal: Bool) async throws {
+    private func processAvailableWindows(of stream: LiveStream, isFinal: Bool) async throws {
         // Awaaz: a test engine runs the windows on a fake encoder alone.
         guard swiftMel != nil, encoder != nil,
             encoderOnly || (decoder != nil && jointDecision != nil)
@@ -296,15 +323,59 @@ actor LiveUnifiedEngine {
             throw ASRError.notInitialized
         }
 
-        let generation = generation
-        while let plan = windower.nextWindow(
-            totalSamples: samplesGlobalStart + samples.count, isFinal: isFinal
-        ) {
-            try await processWindow(plan)
+        let generation = generation(of: stream)
+        while let plan = nextWindow(of: stream, generation: generation, isFinal: isFinal) {
+            try await processWindow(plan, of: stream, generation: generation)
             // Awaaz: reset meanwhile, the windows left are the next take's.
-            guard generation == self.generation else { return }
-            trimSamples()
+            guard generation == streams[stream]?.generation else { return }
+            trimSamples(of: stream)
         }
+    }
+
+    private func nextWindow(
+        of stream: LiveStream, generation: Int, isFinal: Bool
+    ) -> UnifiedStreamingWindower.WindowPlan? {
+        guard let current = streams[stream], current.generation == generation else { return nil }
+        return streams[stream]?.windower.nextWindow(
+            totalSamples: current.samplesGlobalStart + current.samples.count, isFinal: isFinal)
+    }
+
+    // ADR 0002 D190
+    private func encode(
+        _ input: any MLFeatureProvider, for stream: LiveStream
+    ) async throws -> any MLFeatureProvider {
+        guard let encoder else { throw ASRError.notInitialized }
+        if running {
+            await withCheckedContinuation { waiting.append((stream, $0)) }
+        } else {
+            running = true
+        }
+        if case .preview(let track) = stream { lastPreview = track }
+        defer { passTurn() }
+        return try await encoder.prediction(from: input)
+    }
+
+    // ADR 0002 D190
+    private func passTurn() {
+        let next =
+            waiting.firstIndex { $0.stream == .take }
+            ?? waiting.firstIndex { $0.stream != .preview(track: lastPreview ?? -1) }
+            ?? waiting.indices.first
+        guard let next else {
+            running = false
+            return
+        }
+        waiting.remove(at: next).turn.resume()
+    }
+
+    // ADR 0002 D189
+    private func decode(
+        _ encoded: MLMultiArray, frames range: Range<Int>, from offset: Int,
+        as saved: UnifiedRnntDecoder.Snapshot?, on rnntDecoder: UnifiedRnntDecoder
+    ) throws -> [UnifiedRnntDecoder.Emission] {
+        if let saved { rnntDecoder.restore(saved) } else { try rnntDecoder.reset() }
+        return try rnntDecoder.decode(
+            encoded: encoded, frameRange: range, globalFrameOffset: offset)
     }
 
     // MARK: - Peek (Awaaz)
@@ -314,30 +385,33 @@ actor LiveUnifiedEngine {
     /// shows them greyed while the committed words, which wait for their look-ahead, catch up.
     /// Runs one extra encoder window over the newest audio; the windower, the decoder state and
     /// the transcript are left exactly as they were.
-    func peek() async throws -> (text: String, wordStarts: [Double], confidence: [Float]) {
-        guard let swiftMel, let encoder, let rnntDecoder, let tokenizer else {
+    func peek(
+        of stream: LiveStream = .take
+    ) async throws -> (text: String, wordStarts: [Double], confidence: [Float]) {
+        guard let swiftMel, encoder != nil, let rnntDecoder, let tokenizer else {
             throw ASRError.notInitialized
         }
-        var probe = windower
+        guard let current = streams[stream] else { return ("", [], []) }
+        var probe = current.windower
         guard
             let plan = probe.nextWindow(
-                totalSamples: samplesGlobalStart + samples.count, isFinal: true)
+                totalSamples: current.samplesGlobalStart + current.samples.count, isFinal: true)
         else { return ("", [], []) }
-        let localStart = plan.bufferStart - samplesGlobalStart
-        let localEnd = plan.bufferEnd - samplesGlobalStart
-        guard localStart >= 0, localEnd <= samples.count, localEnd > localStart else {
+        let localStart = plan.bufferStart - current.samplesGlobalStart
+        let localEnd = plan.bufferEnd - current.samplesGlobalStart
+        guard localStart >= 0, localEnd <= current.samples.count, localEnd > localStart else {
             return ("", [], [])
         }
         let validCount = localEnd - localStart
         var buffer = [Float](repeating: 0, count: config.windowSamples)
-        samples.withUnsafeBufferPointer { src in
+        current.samples.withUnsafeBufferPointer { src in
             buffer.withUnsafeMutableBufferPointer { dst in
                 dst.baseAddress!.update(from: src.baseAddress! + localStart, count: validCount)
             }
         }
         let (mel, melLength) = try swiftMel.features(window: buffer, validCount: validCount)
-        let output = try await encoder.prediction(
-            from: UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength))
+        let output = try await encode(
+            UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength), for: stream)
         guard let encoded = output.featureValue(for: "encoder")?.multiArrayValue,
             let encodedLength = output.featureValue(for: "encoder_length")?.multiArrayValue
         else { return ("", [], []) }
@@ -345,10 +419,9 @@ actor LiveUnifiedEngine {
         guard let range = probe.decodeRange(encoderLength: encoderLength, plan: plan) else {
             return ("", [], [])
         }
-        let saved = rnntDecoder.snapshot()
-        defer { rnntDecoder.restore(saved) }
-        let emissions = try rnntDecoder.decode(
-            encoded: encoded, frameRange: range, globalFrameOffset: plan.bufferStartFrame)
+        let emissions = try decode(
+            encoded, frames: range, from: plan.bufferStartFrame, as: streams[stream]?.decoder,
+            on: rnntDecoder)
         let secondsPerFrame = Double(config.frameSamples) / Double(config.sampleRate)
         var text = ""
         var wordStarts: [Double] = []
@@ -369,15 +442,17 @@ actor LiveUnifiedEngine {
         return (text, wordStarts, confidence)
     }
 
-    private func processWindow(_ plan: UnifiedStreamingWindower.WindowPlan) async throws {
-        guard let swiftMel = swiftMel, let encoder = encoder else {
+    private func processWindow(
+        _ plan: UnifiedStreamingWindower.WindowPlan, of stream: LiveStream, generation: Int
+    ) async throws {
+        guard let swiftMel = swiftMel, encoder != nil, let before = streams[stream] else {
             throw ASRError.notInitialized
         }
 
         // 1. Assemble the zero-padded encoder window from the rolling buffer.
-        let localStart = plan.bufferStart - samplesGlobalStart
-        let localEnd = plan.bufferEnd - samplesGlobalStart
-        guard localStart >= 0, localEnd <= samples.count else {
+        let localStart = plan.bufferStart - before.samplesGlobalStart
+        let localEnd = plan.bufferEnd - before.samplesGlobalStart
+        guard localStart >= 0, localEnd <= before.samples.count else {
             throw ASRError.processingFailed(
                 "Streaming window out of range (trimmed too aggressively)")
         }
@@ -385,7 +460,7 @@ actor LiveUnifiedEngine {
 
         // 2. Window → mel (native Swift `AudioMelSpectrogram` + per_feature norm).
         var buffer = [Float](repeating: 0, count: config.windowSamples)
-        samples.withUnsafeBufferPointer { src in
+        before.samples.withUnsafeBufferPointer { src in
             buffer.withUnsafeMutableBufferPointer { dst in
                 dst.baseAddress!.update(from: src.baseAddress! + localStart, count: validCount)
             }
@@ -393,12 +468,14 @@ actor LiveUnifiedEngine {
         let (mel, melLength) = try swiftMel.features(window: buffer, validCount: validCount)
 
         // 3. Streaming encoder (chunked attention mask baked in)
-        let generation = generation
-        let encoderOutput = try await encoder.prediction(
-            from: UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength)
+        let encoderOutput = try await encode(
+            UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength), for: stream
         )
         // Awaaz: reset while the encoder ran, this window is the last take's.
-        guard generation == self.generation else { return }
+        guard streams[stream]?.generation == generation,
+            var current = streams.removeValue(forKey: stream)
+        else { return }
+        defer { streams[stream] = current }
         guard let encoded = encoderOutput.featureValue(for: "encoder")?.multiArrayValue,
             let encodedLength = encoderOutput.featureValue(for: "encoder_length")?.multiArrayValue
         else {
@@ -407,16 +484,17 @@ actor LiveUnifiedEngine {
 
         // 4. Greedy RNNT decode over the new frames only.
         let encoderLength = min(encodedLength[0].intValue, encoded.shape[2].intValue)
-        guard let range = windower.decodeRange(encoderLength: encoderLength, plan: plan),
+        guard let range = current.windower.decodeRange(encoderLength: encoderLength, plan: plan),
             let rnntDecoder = rnntDecoder
         else {
-            processedChunks += 1
+            current.processedChunks += 1
             return
         }
-        let emissions = try rnntDecoder.decode(
-            encoded: encoded, frameRange: range, globalFrameOffset: plan.bufferStartFrame
-        )
-        accumulatedTokenIds.append(contentsOf: emissions.map(\.token))
+        let emissions = try decode(
+            encoded, frames: range, from: plan.bufferStartFrame, as: current.decoder,
+            on: rnntDecoder)
+        current.decoder = rnntDecoder.snapshot()
+        current.accumulatedTokenIds.append(contentsOf: emissions.map(\.token))
         if let tokenizer = tokenizer {
             let secondsPerFrame = Double(config.frameSamples) / Double(config.sampleRate)
             for emission in emissions {
@@ -425,11 +503,11 @@ actor LiveUnifiedEngine {
                 let start = Double(emission.frame) * secondsPerFrame
                 // RNNT tokens have no intrinsic duration — back-fill the previous
                 // token's end to this token's start so durations reflect real gaps.
-                if let last = pendingTokenTimings.indices.last,
-                    pendingTokenTimings[last].endTime > start
+                if let last = current.pendingTokenTimings.indices.last,
+                    current.pendingTokenTimings[last].endTime > start
                 {
-                    let prev = pendingTokenTimings[last]
-                    pendingTokenTimings[last] = TokenTiming(
+                    let prev = current.pendingTokenTimings[last]
+                    current.pendingTokenTimings[last] = TokenTiming(
                         token: prev.token, tokenId: prev.tokenId,
                         startTime: prev.startTime, endTime: max(prev.startTime, start),
                         confidence: prev.confidence
@@ -443,29 +521,31 @@ actor LiveUnifiedEngine {
                     endTime: start + secondsPerFrame,
                     confidence: emission.prob
                 )
-                pendingTokenTimings.append(timing)
-                transcriptCache += text
+                current.pendingTokenTimings.append(timing)
+                current.transcriptCache += text
             }
         }
-        processedChunks += 1
+        current.processedChunks += 1
 
         if !emissions.isEmpty, let callback = partialCallback {
-            callback(currentTranscript())
+            callback(current.transcriptCache.trimmingCharacters(in: .whitespaces))
         }
     }
 
-    private func currentTranscript() -> String {
+    private func currentTranscript(of stream: LiveStream) -> String {
         // Awaaz: no rescored prefix, the transcript is the cache.
-        transcriptCache.trimmingCharacters(in: .whitespaces)
+        (streams[stream]?.transcriptCache ?? "").trimmingCharacters(in: .whitespaces)
     }
 
     /// Drop audio that can no longer appear in any future window.
-    private func trimSamples() {
-        let keepFrom = windower.consumedSamples - config.windowSamples
-        guard keepFrom > samplesGlobalStart else { return }
-        let dropCount = keepFrom - samplesGlobalStart
-        guard dropCount > 0, dropCount <= samples.count else { return }
-        samples.removeFirst(dropCount)
-        samplesGlobalStart = keepFrom
+    private func trimSamples(of stream: LiveStream) {
+        guard var current = streams.removeValue(forKey: stream) else { return }
+        defer { streams[stream] = current }
+        let keepFrom = current.windower.consumedSamples - config.windowSamples
+        guard keepFrom > current.samplesGlobalStart else { return }
+        let dropCount = keepFrom - current.samplesGlobalStart
+        guard dropCount > 0, dropCount <= current.samples.count else { return }
+        current.samples.removeFirst(dropCount)
+        current.samplesGlobalStart = keepFrom
     }
 }
