@@ -179,10 +179,7 @@ extension E2E {
                 E2EEnvironment.appBundle.appending(path: "Contents/MacOS/Awaaz E2E"),
                 // ADR 0013 D198
                 environment: ["CFFIXED_USER_HOME": home.path(percentEncoded: false)])
-            try await Wait.until("the bundle to refuse", timeout: .seconds(10)) {
-                !process.isRunning
-            }
-            let refused = await process.stop()
+            let refused = await process.finished(within: .seconds(10))
             #expect(refused.exited && refused.status == 64, "\(refused.report)")
             let made = try FileManager.default.contentsOfDirectory(
                 atPath: home.path(percentEncoded: false))

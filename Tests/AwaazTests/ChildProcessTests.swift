@@ -2,13 +2,14 @@ import AwaazTestSupport
 import Foundation
 import Testing
 
-// ADR 0013 D398
+// ADR 0013 D401
 @Suite nonisolated struct ChildProcessTests {
     static let owner = "AwaazTestSupport/ChildProcess.swift"
 
     static var start: Regex<AnyRegexOutput> {
-        SourceScan.regex(
-            #"(^|[^\w.])Process\s*(\.\s*init\s*)?\(|(^|[^\w.])Process\s*\.\s*run\s*\("#)
+        let called = SourceScan.name("Process") + #"\s*(?:\.\s*(?:init|run|launchedProcess)\s*)?\("#
+        let typed = #":\s*(?:(?:\#(SourceScan.modules))\s*\.\s*)?Process\s*=\s*\.\s*init\s*\("#
+        return SourceScan.regex("(?:\(called))|(?:\(typed))")
     }
 
     static func starts(in text: String) -> Int {
@@ -21,6 +22,12 @@ import Testing
         "let process = Process ()",
         #"try Process.run(URL(filePath: "/bin/sh"), arguments: [])"#,
         "running.append(Process())",
+        "let process = Foundation.Process()",
+        "let process = Foundation . Process.init()",
+        #"let ls = Process.launchedProcess(launchPath: "/bin/ls", arguments: [])"#,
+        "let process: Process = .init()",
+        "let process: Foundation.Process = .init()",
+        "let process: Process = Process()",
     ])
     func aProcessStartedByHandIsFound(code: String) {
         #expect(Self.starts(in: code) == 1, "missed: \(code)")
@@ -33,6 +40,10 @@ import Testing
         "// let process = Process()",
         #"let text = "Process()""#,
         "child.process.terminate()",
+        "let shown: ChildProcess = .init(executable)",
+        "let process: Process? = nil",
+        "let kind: ProcessInfo.ThermalState = .nominal",
+        "Mine.Process()",
     ])
     func aChildFromTheOwnerIsNotFound(code: String) {
         #expect(Self.starts(in: code) == 0, "counted: \(code)")
@@ -43,7 +54,7 @@ import Testing
             let found = Self.starts(in: try SourceScan.testText(of: file))
             if found > 0 {
                 Issue.record(
-                    "\(file) starts a Process by hand \(found) times; use ChildProcess, which keeps the child's stderr for the failure message (ADR 0013 D398)"
+                    "\(file) starts a Process by hand \(found) times; use ChildProcess, which keeps the child's stderr for the failure message (ADR 0013 D401)"
                 )
             }
         }
@@ -71,7 +82,7 @@ import Testing
         #expect(child.errors == "last words\n")
     }
 
-    @Test func moreOutputThanAPipeHoldsNeverStallsTheChild() async throws {
+    @Test(.timeLimit(.minutes(1))) func moreOutputThanAPipeHoldsNeverStallsTheChild() async throws {
         let child = try await ChildProcess.run(
             Self.shell, ["-c", "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2"])
         #expect(child.succeeded, "\(child.report.prefix(200))")
@@ -86,7 +97,7 @@ import Testing
         #expect(child.errors == child.text)
     }
 
-    @Test func aChildReadsWhatTheTestWritesAndStopsWhenAsked() async throws {
+    @Test(.timeLimit(.minutes(1))) func aChildReadsWhatTheTestWritesAndStopsWhenAsked() async throws {
         let echo = try ChildProcess(Self.shell, ["-c", "read line; echo got $line"], input: true)
         try #require(echo.input).write(contentsOf: Data("hello\n".utf8))
         let finished = await echo.finished()
@@ -97,7 +108,7 @@ import Testing
         #expect(!stopped.exited && stopped.status == SIGTERM)
     }
 
-    @Test func itsScratchFolderIsGoneOnceItFinishes() async throws {
+    @Test(.timeLimit(.minutes(1))) func itsScratchFolderIsGoneOnceItFinishes() async throws {
         let child = try ChildProcess(
             Self.shell, ["-c", "echo out; echo err >&2; read line"], input: true)
         let folder = child.folder.path(percentEncoded: false)
@@ -108,5 +119,32 @@ import Testing
         let finished = await child.finished()
         #expect(finished.succeeded, "\(finished.report)")
         #expect(!FileManager.default.fileExists(atPath: folder))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whatAChildSaidIsThereBeforeTheTestWaitsForIt() async throws {
+        let child = try ChildProcess(
+            Self.shell, ["-c", "echo early >&2; read line; exit 4"], input: true)
+        #expect(await eventually { child.errorsSoFar == "early\n" }, "\(child.errorsSoFar)")
+        #expect(child.reportSoFar == "the child is still running, its stderr so far: early\n")
+        try #require(child.input).write(contentsOf: Data("go\n".utf8))
+        let finished = await child.finished()
+        #expect(!FileManager.default.fileExists(atPath: child.folder.path(percentEncoded: false)))
+        #expect(child.errorsSoFar == "early\n")
+        #expect(child.reportSoFar == finished.report)
+        #expect(finished.report == "the child exited 4, its stderr: early\n")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aChildPastItsDeadlineIsStoppedAndSaysSo() async throws {
+        let waiting = try ChildProcess(
+            Self.shell, ["-c", "echo waiting >&2; read line"], input: true)
+        #expect(await eventually { waiting.errorsSoFar == "waiting\n" })
+        let stopped = await waiting.finished(within: .milliseconds(100))
+        #expect(stopped.stoppedPastDeadline)
+        #expect(!stopped.exited && stopped.status == SIGTERM)
+        #expect(stopped.report == "the child was stopped past its deadline 15, its stderr: waiting\n")
+        let quick = try ChildProcess(Self.shell, ["-c", "exit 0"])
+        let ended = await quick.finished(within: .seconds(50))
+        #expect(!ended.stoppedPastDeadline)
+        #expect(ended.succeeded, "\(ended.report)")
     }
 }

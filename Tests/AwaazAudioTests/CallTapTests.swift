@@ -286,6 +286,11 @@ final class Players: Sendable {
 
     func contains(_ pid: pid_t) -> Bool { pids.withLock { $0.contains(pid) } }
 
+    var reportSoFar: String {
+        running.withLock { $0 }.map { "afplay \($0.process.processIdentifier): \($0.reportSoFar)" }
+            .joined(separator: "; ")
+    }
+
     func play(_ file: URL) throws -> pid_t {
         let player = try ChildProcess(
             URL(filePath: "/usr/bin/afplay"), [file.path(percentEncoded: false)])
@@ -344,26 +349,31 @@ struct CallTapLiveTests {
         let low = try Players.tone(440, seconds: 8, in: folder)
         let high = try Players.tone(660, seconds: 5, in: folder)
         let first = try players.play(low)
-        try #require(await eventually { OtherAudioMuter.processes().contains { $0.pid == first } })
+        try #require(
+            await eventually { OtherAudioMuter.processes().contains { $0.pid == first } },
+            "\(players.reportSoFar)")
         let tap = CallTap(matching: { players.contains($0.pid) })
         let stream = try await tap.start()
         let heard = Heard()
         let listening = Task {
             for await buffer in stream { heard.add(buffer) }
         }
-        try #require(await eventually { heard.seconds >= 2 })
+        try #require(await eventually { heard.seconds >= 2 }, "\(players.reportSoFar)")
         let joined = mach_absolute_time()
         let joining = try players.play(high)
         try #require(
-            await eventually { OtherAudioMuter.processes().contains { $0.pid == joining } })
+            await eventually { OtherAudioMuter.processes().contains { $0.pid == joining } },
+            "\(players.reportSoFar)")
         try #require(
             await eventually {
                 Heard.decibels(
                     of: heard.samples(from: joined, to: .max), at: 660) > -100
-            })
+            }, "\(players.reportSoFar)")
         let rebuilt = heard.all.last?.end ?? joined
         let second = AVAudioTime.hostTime(forSeconds: 1)
-        try #require(await eventually { (heard.all.last?.end ?? 0) > rebuilt + second })
+        try #require(
+            await eventually { (heard.all.last?.end ?? 0) > rebuilt + second },
+            "\(players.reportSoFar)")
         await tap.stop()
         await listening.value
         let all = heard.all

@@ -43,17 +43,10 @@ public enum TestingHelper {
                 "--filter", filter,
             ],
             environment: environment(adding: added))
-        let deadline = Task {
-            try await Task.sleep(for: limit)
-            guard child.isRunning else { return false }
-            child.process.terminate()
-            return true
-        }
-        let finished = await child.finished()
-        deadline.cancel()
+        let finished = await child.finished(within: limit)
         return Outcome(
             exited: finished.exited, status: finished.status, errors: finished.errors,
-            timedOut: (try? await deadline.value) ?? false)
+            timedOut: finished.stoppedPastDeadline)
     }
 
     static func environment(adding added: [String: String]) -> [String: String] {
