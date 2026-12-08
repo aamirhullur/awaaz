@@ -14,7 +14,7 @@ cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at
 (ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
-                        [--skip TARGET] [--filter REGEX] [--self-test]
+                        [--skip TARGET] [--self-test]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
@@ -22,8 +22,6 @@ Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--
   --dry-run     says which targets would run, and runs nothing.
   --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
                 only the Mac that recorded them.
-  --filter R    runs only the tests whose names match R, in every target it runs, and keeps
-                no result; the flake gate runs a pull request's suites this way.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
   AWAAZ_SCRATCH_PATH  the build folder for tests, .build-verify when unset; in a worktree,
@@ -179,6 +177,14 @@ def remember(check, digest, seconds):
     (CACHE / check / digest).write_text(json.dumps({"seconds": seconds, "at": time.time()}))
 
 
+# ADR 0013 D395
+def width_environment():
+    """What caps a test bundle at TEST_WIDTH tests at once, and tells TestWidthTests the width
+    asked for; the flake gate's own `swift test` rounds take it from here too."""
+    return {"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": str(TEST_WIDTH),
+            "AWAAZ_TEST_WIDTH": str(TEST_WIDTH)}
+
+
 class Bundles:
     """Runs a built test bundle directly, as `swift test` does underneath."""
 
@@ -221,9 +227,7 @@ class Bundles:
         # ADR 0017 D18
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
-        # ADR 0013 D395
-        env["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"] = str(TEST_WIDTH)
-        env["AWAAZ_TEST_WIDTH"] = str(TEST_WIDTH)
+        env.update(width_environment())
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
@@ -295,11 +299,6 @@ def unfinished(text):
         if ended and "recorded an issue" not in line and ended.group(1) in open_tests:
             open_tests.remove(ended.group(1))
     return open_tests
-
-
-def tests_run(text):
-    """How many tests the logs' Swift Testing summaries say ran."""
-    return sum(int(count) for count in re.findall(r"Test run with (\d+) tests? ", text))
 
 
 def failures(text):
@@ -407,6 +406,13 @@ def test_report(text, marker, logs, budget):
     return shown
 
 
+# ADR 0014 D95
+def tests_ran(text):
+    """Whether a log shows at least one test run: a filter that matched none, or a bundle that
+    started nothing, still prints a "Test run with 0 tests" line."""
+    return any(int(count) > 0 for count in re.findall(r"Test run with (\d+) tests? ", text))
+
+
 def fixture(name):
     """A log under script/tests/fixtures, its non-ASCII characters kept there as \\uXXXX."""
     text = (FIXTURES / name).read_text()
@@ -465,12 +471,6 @@ def self_test():
     expect("XCTest issue", ["ATests.swift:9: error: -[AwaazTests.ATests testB]"],
            test_report(xctest, None, [Path("a.log")], [SHOWN_IN_ALL]))
 
-    counts = [tests_run("\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n"),
-              tests_run("\u2714 Test run with 1 test in 1 suite passed after 1.0 seconds.\n"
-                        "\u2714 Test run with 128 tests in 2 suites passed after 1.1 seconds.\n")]
-    if counts != [0, 129]:
-        problems.append(f"self-test: tests run: counted {counts}, not [0, 129]")
-
     many = "".join(f"\u2718 Test t{n}() recorded an issue at A.swift:1:1: Expectation failed\n"
                    + "\u21b3 detail\n" * 49 for n in range(12))
     shown = test_report(many, None, [Path("a.log")], [SHOWN_IN_ALL])
@@ -480,6 +480,16 @@ def self_test():
            shown)
     if len([line for line in shown if "..." not in line]) != SHOWN_IN_ALL:
         problems.append(f"self-test: cap: the report shows {len(shown)} lines")
+
+    for label, text, wanted in [
+        ("tests ran", "\u2714 Test run with 12 tests in 2 suites passed after 0.1 seconds.\n", True),
+        ("one test ran", "\u2714 Test run with 1 test in 1 suite passed after 0.1 seconds.\n", True),
+        ("a filter that matched none",
+         "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n", False),
+        ("a run with no result line", "warning: No matching test cases were run\n", False),
+    ]:
+        if tests_ran(text) != wanted:
+            problems.append(f"self-test: {label}: counted as {'run' if not wanted else 'not run'}")
     return problems
 
 
@@ -506,9 +516,7 @@ def verify(check, args, root_tree, targets, toolchain):
                    if target["type"] == "test" and name not in SKIPPED[check]
                    and name not in args.skip)
     digests = {name: key(check, name, root_tree, targets, toolchain) for name in tests}
-    filtered = bool(args.filter)
-    pending = [name for name in tests
-               if args.force or filtered or not passed(check, digests[name])]
+    pending = [name for name in tests if args.force or not passed(check, digests[name])]
     if not pending:
         say(f"==> {check}: every target passed before on this code, nothing to run")
         return True
@@ -539,9 +547,7 @@ def verify(check, args, root_tree, targets, toolchain):
     bundles = Bundles(config["scratch"], config["flags"])
     jobs = []
     for name in pending:
-        if filtered:
-            jobs.append((name, args.filter, logs / f"{name}.log"))
-        elif name == "AwaazUITests":
+        if name == "AwaazUITests":
             for index, filters in enumerate(shards(bundles.tests(name), UI_SHARDS)):
                 jobs.append((name, filters, logs / f"{name}-{index}.log"))
         else:
@@ -565,17 +571,13 @@ def verify(check, args, root_tree, targets, toolchain):
         # ADR 0014 D94
         crashed = [status for status in failed if status < 0]
         # ADR 0014 D95
-        ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
-        # ADR 0013 D393
-        empty = filtered and ran and tests_run(text) == 0
-        good = not hung and ran and not empty and not failed and reports == 0
+        ran = all(tests_ran(Path(log).read_text(errors="replace")) for _, _, log in runs)
+        good = not hung and ran and not failed and reports == 0
         if good:
-            if not filtered:
-                remember(check, digests[name], seconds)
+            remember(check, digests[name], seconds)
             say(f"    pass {name} in {seconds:.0f} s")
         else:
-            if not filtered:
-                forget(check, digests[name])
+            forget(check, digests[name])
             ok = False
             stuck = [test for log in hung
                      for test in unfinished(Path(log).read_text(errors="replace"))]
@@ -583,7 +585,6 @@ def verify(check, args, root_tree, targets, toolchain):
                     f"{', '.join(stuck) or 'no test, before or after the run'}" if hung
                     else f"{reports} sanitizer reports" if reports
                     else f"the tests crashed (signal {-crashed[0]})" if crashed
-                    else f"the filter matched no test: {args.filter}" if empty
                     else f"tests failed: {', '.join(failures(text)) or 'none named'}" if ran
                     else "the tests did not run")
             say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log in runs)}")
@@ -602,7 +603,6 @@ def main():
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
-    parser.add_argument("--filter", action="append", default=[], metavar="REGEX")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
