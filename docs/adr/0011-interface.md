@@ -2327,3 +2327,9 @@ When the call watch asks about a call (ADR 0017 D34), the item drops a 392 pt ca
 Where: `Sources/Awaaz/Pages/Settings/SettingsMeetingsSection.swift` (SettingsMeetingsSection), `Sources/Awaaz/Pages/Settings/SettingsTab.swift` (SettingsTab.meetings), `Sources/Awaaz/Pages/Settings/SettingsPage.swift` (SettingsTabBar), `Tests/AwaazUITests/FeatureTests.swift` (FeatureTests.eachCallRuleCanBeSetBackToAskOrNever()), `Tests/AwaazUITests/SettingsSnapshotTests.swift` (SettingsSnapshots.meetingsCallRules())
 
 Once the ask card can write Always (ADR 0017 D40), the person needs a place to take it back. The Meetings tab, between Dictionary and History, holds one card in the Never mute list's pattern (ADR 0003 D2): a Calls row that says what the rules do, with Add App, then a row per rule with the app's icon, its name, a note for a service ("In any browser") or an app no longer installed ("Not on this Mac"), and a segmented Ask, Always, Never, so every rule shows at a glance and changes in one click. A menu per row would hide the rule behind a click. A change writes `Settings.callRules` at once, and the call watch applies it to a showing ask (ADR 0017 D39). A browser service has no app icon, so its row shows a globe. Seven tab titles at the 20 pt gap overflow the tab bar at the window's minimum width and the system cut Microphone, Dictionary and Meetings to an ellipsis, so the bar falls back to a 12 pt gap when the wide one does not fit.
+
+### D389. The pill says it went idle last
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.phaseChanged)
+
+Going idle calls `wentIdle` after everything else the phase change does, announcement included. Its listener, the fix notice queue, may show a notice at once, which sets the phase again from inside this change; called any earlier, the rest of the idle change would run against the notice's phase.
