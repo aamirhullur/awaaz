@@ -173,7 +173,7 @@ import Testing
     static func selfReschedulingCalls(_ text: String) -> Int {
         let deferred = Self.deferred
         guard text.contains(deferred) else { return 0 }
-        let code = CommentLexer.swift(text).code.joined(separator: "\n")
+        let code = SourceScan.code(text)
         let bytes = Array(code.utf8)
         func offset(_ index: String.Index) -> Int {
             code.utf8.distance(from: code.startIndex, to: index)

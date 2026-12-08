@@ -5,8 +5,26 @@ import Testing
 
 // ADR 0017 D22
 @MainActor @Suite struct MeetingExcerptTests {
-    static func line(_ track: Track, at start: Double, _ text: String) -> HeardLine {
-        HeardLine(track: track, start: start, end: start + 2, words: [], text: text, level: 0.3)
+    static func line(
+        _ track: Track, at start: Double, _ text: String, phrase: Int? = nil
+    ) -> HeardLine {
+        HeardLine(
+            track: track, start: start, end: start + 2, words: [], text: text, level: 0.3,
+            phrase: phrase)
+    }
+
+    @Test func theLinesOfOnePhraseShowAsOneRowOnItsTrack() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([Self.line(.call, at: 1, "so the plan", phrase: 4)])
+        excerpt.add([Self.line(.you, at: 3, "right", phrase: 4)])
+        excerpt.add([Self.line(.call, at: 13, "is to ship friday", phrase: 4)])
+        excerpt.add([Self.line(.call, at: 20, "any questions", phrase: 5)])
+        excerpt.add([Self.line(.call, at: 24, "no phrase"), Self.line(.call, at: 25, "given")])
+        #expect(
+            excerpt.rows.map(\.content) == [
+                .line(.call, "so the plan is to ship friday"), .line(.you, "right"),
+                .line(.call, "any questions"), .line(.call, "no phrase"), .line(.call, "given"),
+            ])
     }
 
     @Test func rowsStayInTimeOrderAndEveryRowIsKept() {
