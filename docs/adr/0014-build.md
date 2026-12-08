@@ -574,9 +574,9 @@ A process a signal ended crashed, which no slow machine excuses, even once its t
 
 ### D95. A run counts only if tests ran
 
-Where: `script/verify.py` (script/verify.py result check)
+Where: `script/verify.py` (script/verify.py result check, tests_ran), `script/flake-gate.py` (suite_filter, unrun, self_test), `.github/workflows/lint.yml` (Flake gate self-test)
 
-A run counts only once its tests ran: a bundle that could not start reports no race and must never pass for it (2026-10-28: TSan bundles started without their runtime ran nothing and were taken for clean).
+A run counts only once its tests ran: a bundle that could not start reports no race and must never pass for it (2026-10-28: TSan bundles started without their runtime ran nothing and were taken for clean). Ran means a "Test run with N tests" line with N above zero, since a filter that matches nothing still prints one with 0, and `swift test` exits 0 then. The flake gate ran its changed suites with a filter that matched no test, so every round of every pull request passed without running one, until a round that should have failed passed on 2026-12-08 (`warning: No matching test cases were run`). A gate round now also fails unless each suite it asked for reports a result, and the gate's self-test, run in the lint workflow, feeds it a run that matched nothing. The other filtered runs have their own guard: `script/e2e.sh` exits 3 when its filter matches nothing (`script/e2e-verdict.py`), the UI suite's shards here count only when each ran a test, and the speaker job in `models.yml` passes only once `SpeakerPassTests` reports passed (ADR 0016 D20).
 
 ### D96. Background verify runs throttled
 

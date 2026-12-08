@@ -8,7 +8,11 @@ rig, a fixture), every test target but the UI snapshots runs three times instead
 kept busy with one process per core for every round, the load main passes ten times out of ten,
 so a test that assumes how fast the machine is fails here, before it lands.
 
+A round passes only once it ran tests and every suite asked for reported a result (ADR 0014
+D95): `swift test` exits 0 when its filter matches nothing.
+
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
+       script/flake-gate.py --self-test
 """
 import argparse
 import os
@@ -44,6 +48,55 @@ def changed_suites(base):
 
 # ADR 0013 D393
 HOGS_PER_CORE = 1
+
+
+def suite_filter(suites):
+    """The `swift test` filter for these suites. Swift Testing matches it against each test's
+    id, as in AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing(); a `\\b` in it
+    matched nothing there, so every round ran no test and passed."""
+    return "|".join(re.escape(suite) for suite in suites)
+
+
+# ADR 0014 D95
+def unrun(output, suites):
+    """What a round that exited 0 left unrun: nothing ran, or a suite asked for reported no
+    result. None when every suite ran."""
+    if not any(int(count) > 0 for count in re.findall(r"Test run with (\d+) tests? ", output)):
+        return "no test ran: the filter matched none"
+    missing = [suite for suite in suites
+               if not re.search(rf"Suite {re.escape(suite)} (?:passed|failed)", output)]
+    return f"no result for {', '.join(missing)}" if missing else None
+
+
+def self_test():
+    problems = []
+    pattern = suite_filter(["LinesFollowTests", "ModalLoopTests"])
+    for test, wanted in [("AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing()", True),
+                         ("AwaazTests.ModalLoopTests/everyNestedLoopIsReviewed()", True),
+                         ("AwaazTests.CodeRulesTests/noLibraryPrints()", False)]:
+        if bool(re.search(pattern, test)) != wanted:
+            problems.append(f"the filter {pattern} {'misses' if wanted else 'matches'} {test}")
+    if "\\b" in pattern:
+        problems.append(f"the filter {pattern} has a word boundary")
+    both = ("\u25c7 Suite LinesFollowTests started.\n\u2714 Suite LinesFollowTests passed after 0.1 s.\n"
+            "\u2714 Suite ModalLoopTests passed after 6 s.\n"
+            "\u2714 Test run with 51 tests in 2 suites passed after 6 seconds.\n")
+    for label, output, wanted in [
+        ("both suites ran", both, None),
+        ("the filter matched nothing",
+         "warning: No matching test cases were run\n", "no test ran: the filter matched none"),
+        ("zero tests", "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n",
+         "no test ran: the filter matched none"),
+        ("one suite missing", both.replace("ModalLoopTests passed", "OtherTests passed"),
+         "no result for ModalLoopTests"),
+    ]:
+        shown = unrun(output, ["LinesFollowTests", "ModalLoopTests"])
+        if shown != wanted:
+            problems.append(f"{label}: {shown!r}, not {wanted!r}")
+    for problem in problems:
+        print(f"self-test: {problem}")
+    print("self-test: passed" if not problems else "self-test: FAILED")
+    return 1 if problems else 0
 
 
 def loaded():
@@ -110,10 +163,15 @@ def whole(rounds, dry_run):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("base")
+    parser.add_argument("base", nargs="?")
+    parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.self_test:
+        return self_test()
+    if not args.base:
+        parser.error("BASE is needed unless --self-test")
     suites, shared = changed_suites(args.base)
     if shared:
         print(f"flake gate: shared test files changed ({', '.join(shared)}); every test target, "
@@ -131,14 +189,19 @@ def main():
     hogs = loaded()
     failed = []
     try:
-        pattern = r"\b(" + "|".join(suites) + r")\b"
+        pattern = suite_filter(suites)
         for round in range(1, args.rounds + 1):
             code, output, hung = run_round(
                 ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern])
+            short = unrun(output, suites) if code == 0 else None
+            if short:
+                code = 1
             print(f"round {round}: {'passed' if code == 0 else 'FAILED'}"
                   f"{f' (still running after {ROUND_LIMIT} s, stopped)' if hung else ''}")
             if code != 0:
                 failed.append(round)
+                if short:
+                    print(f"    {short}")
                 for line in (issues(output) or output.splitlines()[-40:])[:120]:
                     print(f"    {line[:300]}")
     finally:
