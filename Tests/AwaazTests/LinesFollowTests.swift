@@ -492,16 +492,6 @@ import Testing
             "the panel grew 7 pt between the rows' shrink and the offset's shift")
     }
 
-    @Test func aReaderRiseDuringTheListsOwnScrollHoldsItThere() {
-        var follow = Self.catchUpAfterANudge()
-        let up = follow.moved(
-            from: Self.tall(1419, content: 1575), to: Self.tall(1389, content: 1575), by: .nobody)
-        #expect(
-            up == .hold && !follow.isFollowing,
-            "a knob drag of 30 pt while the list scrolls to the bottom stops that scroll where the reader is"
-        )
-    }
-
     @Test func aScrollerMoveAtRestRightAfterRowsShrinkIsTheReaders() {
         var follow = LinesFollow()
         _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)

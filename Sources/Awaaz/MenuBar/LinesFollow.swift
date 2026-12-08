@@ -112,12 +112,10 @@ nonisolated struct LinesFollow: Equatable {
             shrunk = 0
             return false
         }
-        if new.offset == old.offset, new.content < old.content {
-            shrunk += old.content - new.content
-            return false
-        }
+        shrunk += max(0, old.content - new.content)
         let drop = old.offset - new.offset
-        guard new.content == old.content, drop > 0, drop < shrunk + LinesFollow.least else {
+        guard drop > 0 else { return false }
+        guard drop < shrunk + LinesFollow.least else {
             shrunk = 0
             return false
         }
