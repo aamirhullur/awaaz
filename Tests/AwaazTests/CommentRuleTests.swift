@@ -2,7 +2,10 @@ import Foundation
 import Testing
 
 @Suite nonisolated struct CommentRuleTests {
-    static let pointAt = "see the ADR pointer convention in AGENTS.md, Process"
+    static let pointAt =
+        "allowed: "
+        + CommentRule.allowed.map { "\($0.kind) in \($0.place)" }.joined(separator: "; ")
+        + "; put a reason in a docs/adr decision and an `// ADR NNNN DN` pointer beside the code"
 
     @Test func everyCommentIsAnAllowedKind() throws {
         let violations = try CommentRule.scan().violations.map(\.report)

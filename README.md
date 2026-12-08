@@ -108,7 +108,7 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 | `script/e2e.sh --i-am-away` | drives the real app end to end, while you are away from the Mac |
 | `script/release.sh` | verifies, builds and installs Awaaz |
 
-See [docs](docs/) for development, testing and releases, and [AGENTS.md](AGENTS.md) for the rules every change follows.
+The reasons behind the code are in [docs/adr](docs/adr/).
 
 ## License
 
