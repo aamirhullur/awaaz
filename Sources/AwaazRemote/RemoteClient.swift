@@ -45,7 +45,9 @@ public final class RemoteClient: Sendable {
         try self.init(path: path, heldEvents: Self.heldEvents)
     }
 
-    init(path: String, heldEvents: Int) throws(RemoteError) {
+    init(
+        path: String, heldEvents: Int, outboxLimit: Int = LineSocket.outboxLimit
+    ) throws(RemoteError) {
         let fd = try Posix.streamSocket()
         do throws(RemoteError) {
             try Posix.connect(fd, to: path)
@@ -54,7 +56,7 @@ public final class RemoteClient: Sendable {
             throw error
         }
         let socket = LineSocket(
-            fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"),
+            fd: fd, queue: DispatchQueue(label: "awaaz.remote.client"), outboxLimit: outboxLimit,
             lineLimit: LineSocket.eventLineLimit)
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self)
         let waiting = Mutex(0)
@@ -90,9 +92,21 @@ public final class RemoteClient: Sendable {
         send(line: Wire.line(request), file: file)
     }
 
+    /// Sends one request unless the connection already holds too much unsent, then drops it; false when the connection is already closed.
+    @discardableResult public func offer(_ request: Request) -> Bool {
+        guard !socket.isClosed else { return false }
+        socket.write(Wire.line(request), dropsWhenFull: true)
+        return true
+    }
+
     /// Closes the connection, which cancels a request still running.
     public func close() {
         socket.close()
+    }
+
+    /// Stops reading and closes the connection once every request sent so far has gone out, or after limit.
+    public func finish(within limit: DispatchTimeInterval) {
+        socket.finish(within: limit)
     }
 
     func send(line: [UInt8], file: Int32? = nil) {

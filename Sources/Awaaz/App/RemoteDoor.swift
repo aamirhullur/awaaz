@@ -14,6 +14,9 @@ final class RemoteDoor<Hearing: RemoteHearing> {
             // ADR 0015 D20
             let revoked = oldValue.subtracting(allowed)
             if !revoked.isEmpty { server.revoke(revoked) }
+            // ADR 0015 D29
+            let granted = allowed.subtracting(oldValue)
+            if !granted.isEmpty { server.grant(granted) }
             isOpen = !allowed.isEmpty
         }
     }

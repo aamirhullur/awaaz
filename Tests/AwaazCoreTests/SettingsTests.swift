@@ -135,6 +135,15 @@ import Testing
         #expect(Settings.load(from: defaults).otherAppsMay == [.readTakes])
     }
 
+    @Test("Names from Meet is off by default and kept once on")
+    func namesFromMeetIsKept() throws {
+        let defaults = try defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(!Settings.load(from: defaults).otherAppsMay.contains(.meetNames))
+        Settings(otherAppsMay: [.meetNames]).save(to: defaults)
+        #expect(Settings.load(from: defaults).otherAppsMay == [.meetNames])
+    }
+
     @Test("unreadable stored settings fall back to the defaults")
     func unreadableStored() throws {
         let defaults = try defaults()

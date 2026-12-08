@@ -8,6 +8,8 @@ public enum Access: String, Sendable, Codable, CaseIterable {
     case changeDictionary
     /// Start, stop, pause and mark a recording.
     case controlRecording
+    /// Hand the app who is on a Google Meet call and who speaks, from the Meet extension.
+    case meetNames
 
     /// The switch's name as Settings shows it.
     public var name: String {
@@ -16,6 +18,7 @@ public enum Access: String, Sendable, Codable, CaseIterable {
         case .readTakes: "Read takes and meetings"
         case .changeDictionary: "Change dictionary"
         case .controlRecording: "Control recording"
+        case .meetNames: "Names from Meet"
         }
     }
 }

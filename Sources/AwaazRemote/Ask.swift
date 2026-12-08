@@ -7,12 +7,14 @@ public struct Ask: Sendable, Equatable {
         case hearFile
         case listMeetings
         case readMeeting
+        case meetCall
 
         /// The switch that lets other apps do this.
         public var access: Access {
             switch self {
             case .hearFile: .hearFiles
             case .listMeetings, .readMeeting: .readTakes
+            case .meetCall: .meetNames
             }
         }
     }

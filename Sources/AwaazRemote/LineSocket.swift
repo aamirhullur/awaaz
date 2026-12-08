@@ -99,12 +99,17 @@ final class LineSocket: Sendable {
         reader?.activate()
     }
 
-    func write(_ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event) {
+    func write(
+        _ bytes: [UInt8], file: Int32? = nil, as kind: Kind = .event, dropsWhenFull: Bool = false
+    ) {
         let copy = file.map { fcntl($0, F_DUPFD_CLOEXEC, 0) }
-        queue.async { [self] in put(bytes, file: copy, as: kind) }
+        queue.async { [self] in put(bytes, file: copy, as: kind, dropsWhenFull: dropsWhenFull) }
     }
 
-    func put(_ bytes: [UInt8], file copy: Int32? = nil, as kind: Kind = .event) {
+    func put(
+        _ bytes: [UInt8], file copy: Int32? = nil, as kind: Kind = .event,
+        dropsWhenFull: Bool = false
+    ) {
         dispatchPrecondition(condition: .onQueue(queue))
         let queued = io.withLock { io -> Queued in
             guard !io.closed, !io.finishing else { return .closed }
@@ -134,6 +139,7 @@ final class LineSocket: Sendable {
             if let copy { Darwin.close(copy) }
         case .full:
             if let copy { Darwin.close(copy) }
+            guard !dropsWhenFull else { return }
             Log.remote.error("closed a connection that stopped reading")
             shut()
         }
@@ -220,6 +226,8 @@ final class LineSocket: Sendable {
     func close() {
         queue.async { [self] in shut() }
     }
+
+    var isClosed: Bool { io.withLock { $0.closed || $0.finishing } }
 
     static func send(_ bytes: ArraySlice<UInt8>, file: Int32, on fd: Int32) -> Int {
         var control = [UInt8](repeating: 0, count: headerSize + MemoryLayout<Int32>.size)
