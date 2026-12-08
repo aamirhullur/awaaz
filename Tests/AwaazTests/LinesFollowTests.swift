@@ -368,4 +368,53 @@ import Testing
             from: short, to: LinesFollow.Place(offset: 0, content: 90, visible: 133), by: .nobody)
         #expect(grew == .stay && follow.isFollowing)
     }
+
+    static func tall(_ offset: CGFloat, content: CGFloat) -> LinesFollow.Place {
+        LinesFollow.Place(offset: offset, content: content, visible: 133)
+    }
+
+    static func catchUpAfterANudge() -> LinesFollow {
+        var follow = LinesFollow()
+        _ = follow.moved(
+            from: tall(1419, content: 1552), to: tall(1416, content: 1552), by: .person)
+        #expect(follow.settled(at: tall(1416, content: 1552)) == .bottom)
+        _ = follow.moved(
+            from: tall(1416, content: 1552), to: tall(1416, content: 1575), by: .nobody)
+        _ = follow.moved(
+            from: tall(1416, content: 1575), to: tall(1419, content: 1575), by: .nobody)
+        return follow
+    }
+
+    @Test func rowsAboveMeasuredAgainInTwoStepsDuringACatchUpKeepItFollowing() {
+        var follow = Self.catchUpAfterANudge()
+        let shrank = follow.moved(
+            from: Self.tall(1419, content: 1575), to: Self.tall(1419, content: 1552), by: .nobody)
+        #expect(shrank == .stay)
+        let shifted = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1396, content: 1552), by: .nobody)
+        #expect(follow.isFollowing, "the offset moved with the rows above, the reader did not")
+        #expect(shifted == .bottom, "the catch-up goes on to the bottom")
+        let grew = follow.moved(
+            from: Self.tall(1396, content: 1552), to: Self.tall(1396, content: 1583), by: .nobody)
+        #expect(grew == .bottom)
+        _ = follow.moved(
+            from: Self.tall(1396, content: 1585), to: Self.tall(1419, content: 1585), by: .nobody)
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1585), to: Self.tall(1419, content: 1552), by: .nobody)
+        let again = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1394, content: 1552), by: .nobody)
+        #expect(
+            follow.isFollowing && again == .bottom,
+            "33 pt from the bottom before the rows were measured, 25 pt after: no further")
+    }
+
+    @Test func aRiseAfterRowsAboveAreMeasuredStillStopsFollowing() {
+        var follow = Self.catchUpAfterANudge()
+        _ = follow.moved(
+            from: Self.tall(1419, content: 1575), to: Self.tall(1419, content: 1552), by: .nobody)
+        let up = follow.moved(
+            from: Self.tall(1419, content: 1552), to: Self.tall(1300, content: 1552), by: .nobody)
+        #expect(
+            up == .stay && !follow.isFollowing, "a move further from the bottom is the reader's")
+    }
 }

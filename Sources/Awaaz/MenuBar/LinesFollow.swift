@@ -26,6 +26,11 @@ nonisolated struct LinesFollow: Equatable {
             (content != old.content || visible != old.visible) && offset >= old.offset
         }
 
+        func followsRows(from old: Place, gap: CGFloat) -> Bool {
+            content == old.content && offset != old.offset
+                && bottom - offset < gap + LinesFollow.least
+        }
+
         func rose(from old: Place) -> Bool {
             offset < old.offset && bottom - offset > old.bottom - old.offset
         }
@@ -56,15 +61,18 @@ nonisolated struct LinesFollow: Equatable {
     private var asked = Scroll.stay
     private var from: CGFloat?
     private var scrolling = false
+    private var gap: CGFloat?
 
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
+        let shifted = mover != .person && gap.map { new.followsRows(from: old, gap: $0) } == true
+        gap = new.offset == old.offset && new.content != old.content ? old.bottom - old.offset : nil
         if mover == .nobody, let from, new.offset == from, old.offset != from {
             return .stay
         }
         let held =
             mover == .nobody && !scrolling && new.offset != old.offset && !new.isAtBottom
-            && !new.grew(from: old)
-        if new.rose(from: old), !new.isAtBottom {
+            && !new.grew(from: old) && !shifted
+        if !shifted, new.rose(from: old), !new.isAtBottom {
             isFollowing = false
             asked = .stay
             from = nil
