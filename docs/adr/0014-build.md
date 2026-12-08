@@ -713,3 +713,15 @@ CI runs `swift-format lint --strict` on every Swift file in `Sources` and `Tests
 Where: `.swift-format` (NeverForceUnwrap), `.github/workflows/ci.yml` (Lint)
 
 `NeverForceUnwrap` is off. On 2026-12-08 the 25 force unwraps and casts outside the copied code could not fail: UUID and URL literals, an index of a case in its own `allCases`, keys read from the same dictionary, a first element of a list known to be non-empty, and casts to Core Foundation types, which Swift cannot check with `as?`. A `guard` with `fatalError` is the same crash in more code.
+
+### D118. Agents cannot quit or replace the person's Awaaz
+
+Where: `script/agent-guard.py` (reason), `.claude/settings.json` (PreToolUse hook)
+
+Before every Bash call an agent makes, the hook denies pkill or killall of Awaaz or Awaaz Dev and running `script/release.sh` or `script/run.sh`, with the reason and a request to ask the person instead. Those quit the app the person is dictating with, or replace it. Until 2026-12-08 only prose in the deleted process docs and the verify skill said so, and an agent text eval could not show such prose was read. A command is judged by the program each part of it runs, so reading, grepping or editing those scripts stays allowed. Other agents (Codex) get no hook; `script/release.sh` refuses them itself (D119). `--self-test` feeds sample commands both ways, and runs in the lint workflow.
+
+### D119. Release asks the person at a terminal
+
+Where: `script/release.sh` (confirm step)
+
+Release quits Awaaz and replaces /Applications/Awaaz.app, so it runs only when stdin is a terminal and the person types yes to a prompt that says so. An agent has no terminal, so any agent is refused before anything runs, while the owner pays one word. `script/agent-guard.py --self-test` runs a copy with stdin not a terminal and every command it calls stubbed, and expects a refusal with nothing run.
