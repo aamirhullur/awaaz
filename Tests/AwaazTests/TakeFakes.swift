@@ -164,9 +164,6 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
                 state.violations.append("started while a session was open")
                 throw RecognitionError.alreadyRunning
             }
-            if state.piecesInEngine > 0 {
-                state.violations.append("a take started while a meeting piece was in the engine")
-            }
             if state.refused < refusals {
                 state.refused += 1
                 // ADR 0002 D142

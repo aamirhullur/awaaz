@@ -8,7 +8,6 @@ import Testing
     static let reviewed: [String: SourceScan.Review] = [
         "Awaaz/Take/TakeCoordinator.swift": .init(
             [
-                "(ContinuousClock.now - since).milliseconds",
                 "(ContinuousClock.now - since).milliseconds", "meeting", "changed",
                 "self.settings.hotkey.logName", "reason", "id", "id", "id", "id", "id", "id",
                 "reason", "id", "reason", "id", "String(describing: event)",
