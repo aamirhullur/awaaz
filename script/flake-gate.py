@@ -8,8 +8,10 @@ rig, a fixture), every test target but the UI snapshots runs three times instead
 kept busy with one process per core for every round, the load main passes ten times out of ten,
 so a test that assumes how fast the machine is fails here, before it lands.
 
-A round passes only once it ran tests and every suite asked for reported a result (ADR 0014
-D95): `swift test` exits 0 when its filter matches nothing.
+A round passes only once every suite asked for reported a result (ADR 0014 D95): `swift test`
+exits 0 when its filter matches nothing. A suite skipped by its own condition counts as a result and
+is named in the log. The names asked for are only those `swift test list` shows as a suite, since a
+changed file can name a type inside a string, and the gate fails if none is left.
 
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
        script/flake-gate.py --self-test
@@ -52,45 +54,111 @@ HOGS_PER_CORE = 1
 
 def suite_filter(suites):
     """The `swift test` filter for these suites. Swift Testing matches it against each test's
-    id, as in AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing(); a `\\b` in it
-    matched nothing there, so every round ran no test and passed."""
-    return "|".join(re.escape(suite) for suite in suites)
+    id, as in AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing() or, nested,
+    AwaazRemoteTests.SocketTests/CommandTests/aFailureExitsWithItsCodeAndOneLine(failure:outcome:).
+    A `\\b` in it matched nothing there, so every round ran no test and passed. Each name sits
+    between the id's separators, so CommandTests does not also run MeetingsCommandTests."""
+    return f"(?:^|[./])(?:{'|'.join(re.escape(suite) for suite in suites)})(?:/|$)"
+
+
+LISTED = re.compile(r"^\w+\.([\w/]+)/[^/(\s]+\(")
+
+
+def suites_in(listing):
+    """Every suite name in `swift test list` output: each part of an id between the module and
+    the test, so an outer suite and the one nested in it both count."""
+    names = set()
+    for line in listing.splitlines():
+        match = LISTED.match(line)
+        if match:
+            names.update(match.group(1).split("/"))
+    return names
+
+
+def requested(changed, listed):
+    """The changed names that are suites, and those that are not, such as a type named in a string."""
+    return ([name for name in changed if name in listed],
+            [name for name in changed if name not in listed])
 
 
 # ADR 0014 D95
 def unrun(output, suites):
-    """What a round that exited 0 left unrun: nothing ran, or a suite asked for reported no
-    result. None when every suite ran."""
+    """What a round that exited 0 left unrun, and the suites skipped by their own condition. The
+    first is None when every suite asked for reported passed, failed or skipped. A suite whose
+    tests were all skipped one by one still reports passed, so it never reads as unrun. A suite
+    with a display name reports under that name, not its type's, so it reads as unrun: no suite
+    the gate runs has one today."""
+    verdicts = {}
+    for suite in suites:
+        found = re.search(rf"Suite {re.escape(suite)} (passed|failed|skipped)\b", output)
+        if found:
+            verdicts[suite] = found.group(1)
+    skipped = [suite for suite in suites if verdicts.get(suite) == "skipped"]
+    missing = [suite for suite in suites if suite not in verdicts]
+    if not missing:
+        return None, skipped
     if not any(int(count) > 0 for count in re.findall(r"Test run with (\d+) tests? ", output)):
-        return "no test ran: the filter matched none"
-    missing = [suite for suite in suites
-               if not re.search(rf"Suite {re.escape(suite)} (?:passed|failed)", output)]
-    return f"no result for {', '.join(missing)}" if missing else None
+        return "no test ran: the filter matched none", skipped
+    return f"no result for {', '.join(missing)}", skipped
 
 
 def self_test():
+    """Checks the gate's own rules. The filter cases check the pattern's shape with Python's
+    `re`, which is not Swift's matcher: the old `\\b` filter matches here and matched nothing
+    under swift. What swift matches is checked on a Mac (ADR 0014 D95)."""
     problems = []
-    pattern = suite_filter(["LinesFollowTests", "ModalLoopTests"])
-    for test, wanted in [("AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing()", True),
-                         ("AwaazTests.ModalLoopTests/everyNestedLoopIsReviewed()", True),
-                         ("AwaazTests.CodeRulesTests/noLibraryPrints()", False)]:
+    pattern = suite_filter(["LinesFollowTests", "CommandTests", "CardTests"])
+    for test, wanted in [
+            ("AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing()", True),
+            ("AwaazRemoteTests.SocketTests/CommandTests/aFailureExitsWithItsCodeAndOneLine()", True),
+            ("AwaazTests.CardTests", True),
+            ("AwaazRemoteTests.SocketTests/MeetingsCommandTests/listsTheMeetings()", False),
+            ("AwaazTests.AskCardTests/opensOnTheTake()", False),
+            ("AwaazTests.CodeRulesTests/noLibraryPrints()", False)]:
         if bool(re.search(pattern, test)) != wanted:
-            problems.append(f"the filter {pattern} {'misses' if wanted else 'matches'} {test}")
+            problems.append(f"the filter's shape: {pattern} {'misses' if wanted else 'matches'} {test}")
     if "\\b" in pattern:
         problems.append(f"the filter {pattern} has a word boundary")
+    listing = ("warning: 'awaaz': Invalid Exclude 'Sources/README.md': File not found.\n"
+               "AwaazTests.LinesFollowTests/aNudgeWithinTheSlackKeepsFollowing()\n"
+               "AwaazTests.MainActorTimeLimitsTests/everySuiteIsTimed()\n"
+               "AwaazRemoteTests.SocketTests/CommandTests/aFailureExitsWithItsCodeAndOneLine(failure:outcome:)\n"
+               "AwaazWritingTests.DictionaryMatcherTests/accentMisses(text:expected:)\n")
+    listed = suites_in(listing)
+    wanted = {"LinesFollowTests", "MainActorTimeLimitsTests", "SocketTests", "CommandTests",
+              "DictionaryMatcherTests"}
+    if listed != wanted:
+        problems.append(f"the listing: {sorted(listed)}, not {sorted(wanted)}")
+    kept, dropped = requested(["CardTests", "MainActorTimeLimitsTests", "SoakTests"], listed)
+    if (kept, dropped) != (["MainActorTimeLimitsTests"], ["CardTests", "SoakTests"]):
+        problems.append(f"names in a string: kept {kept}, dropped {dropped}")
     both = ("\u25c7 Suite LinesFollowTests started.\n\u2714 Suite LinesFollowTests passed after 0.1 s.\n"
             "\u2714 Suite ModalLoopTests passed after 6 s.\n"
             "\u2714 Test run with 51 tests in 2 suites passed after 6 seconds.\n")
-    for label, output, wanted in [
-        ("both suites ran", both, None),
+    suites = ["LinesFollowTests", "ModalLoopTests"]
+    for label, output, asked, wanted in [
+        ("both suites ran", both, suites, (None, [])),
         ("the filter matched nothing",
-         "warning: No matching test cases were run\n", "no test ran: the filter matched none"),
+         "warning: No matching test cases were run\n", suites,
+         ("no test ran: the filter matched none", [])),
         ("zero tests", "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n",
-         "no test ran: the filter matched none"),
-        ("one suite missing", both.replace("ModalLoopTests passed", "OtherTests passed"),
-         "no result for ModalLoopTests"),
+         suites, ("no test ran: the filter matched none", [])),
+        ("one suite missing", both.replace("ModalLoopTests passed", "OtherTests passed"), suites,
+         ("no result for ModalLoopTests", [])),
+        ("a suite skipped by its condition",
+         "\u279c Suite MeetingSoakTests skipped.\n\u2714 Suite LinesFollowTests passed after 0.1 s.\n"
+         "\u2714 Test run with 30 tests in 2 suites passed after 0.1 seconds.\n",
+         ["LinesFollowTests", "MeetingSoakTests"], (None, ["MeetingSoakTests"])),
+        ("every test of a suite skipped one by one",
+         "\u2714 Suite EnclaveKeyCustodyTests passed after 0.01 seconds.\n"
+         "\u2714 Test run with 0 tests in 1 suite passed after 0.01 seconds.\n",
+         ["EnclaveKeyCustodyTests"], (None, [])),
+        ("known limit: a suite with a display name reports under it, so it reads as unrun",
+         "\u2714 Suite \"Readable name\" passed after 0.1 s.\n"
+         "\u2714 Test run with 3 tests in 1 suite passed after 0.1 seconds.\n",
+         ["ReadableTests"], ("no result for ReadableTests", [])),
     ]:
-        shown = unrun(output, ["LinesFollowTests", "ModalLoopTests"])
+        shown = unrun(output, asked)
         if shown != wanted:
             problems.append(f"{label}: {shown!r}, not {wanted!r}")
     for problem in problems:
@@ -180,12 +248,23 @@ def main():
     if not suites:
         print("flake gate: the pull request adds or changes no test suite")
         return 0
-    print(f"flake gate: {len(suites)} suites, {args.rounds} rounds: {', '.join(suites)}")
     if args.dry_run:
+        print(f"flake gate: {len(suites)} names, {args.rounds} rounds: {', '.join(suites)} "
+              "(not yet checked against `swift test list`)")
         return 0
     started = time.monotonic()
     subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
     built = time.monotonic()
+    listing = subprocess.run(["swift", "test", "list", "--skip-build", "--scratch-path", SCRATCH],
+                             capture_output=True, text=True, check=True).stdout
+    suites, dropped = requested(suites, suites_in(listing))
+    if dropped:
+        print(f"flake gate: not a suite in `swift test list`, left out: {', '.join(dropped)}")
+    if not suites:
+        print("flake gate: FAILED: no name the pull request changes is a suite `swift test list` "
+              "shows, so there is nothing to run")
+        return 1
+    print(f"flake gate: {len(suites)} suites, {args.rounds} rounds: {', '.join(suites)}")
     hogs = loaded()
     failed = []
     try:
@@ -193,9 +272,13 @@ def main():
         for round in range(1, args.rounds + 1):
             code, output, hung = run_round(
                 ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern])
-            short = unrun(output, suites) if code == 0 else None
+            short, skipped = unrun(output, suites)
+            if code != 0:
+                short = None
             if short:
                 code = 1
+            if skipped and round == 1:
+                print(f"    skipped by their own condition, not run: {', '.join(skipped)}")
             print(f"round {round}: {'passed' if code == 0 else 'FAILED'}"
                   f"{f' (still running after {ROUND_LIMIT} s, stopped)' if hung else ''}")
             if code != 0:
