@@ -586,7 +586,7 @@ Dictionary words with made-up misheard forms of the kinds the live engine writes
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests digit test)
 
-Parakeet wrote Fivetrox as "5trox", "5 trox" and "5TROX" in one day (2026-11-16), after a fix had added fivetrox to the dictionary, and only "five trox" came out right.
+In one day (2026-11-16) Parakeet wrote a dictionary word with a number in its sound three ways, a digit glued on, a digit and a space, and all capitals, after a fix had added the word to the dictionary, and only the number spelled out came out right. The test uses a made-up word of that shape, fivetrox: "5trox", "5 trox" and "5TROX".
 
 ### D98. Replacement written side is matched
 
