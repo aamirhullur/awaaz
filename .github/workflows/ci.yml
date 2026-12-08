@@ -30,7 +30,8 @@ jobs:
         run: |
           xcrun swift-format format --configuration .swift-format -i -r Sources Tests Package.swift
           git diff --exit-code
-      # ADR 0014 D116, ADR 0014 D117
+      # ADR 0014 D116
+      # ADR 0014 D117
       - name: Lint
         run: |
           find Sources Tests -name '*.swift' -not -path '*/FluidAudio/*' -print0 \
