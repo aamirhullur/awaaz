@@ -989,6 +989,9 @@ nonisolated final class HeardOrder: Sendable {
                         && call.rig.coordinator.recognizerHolder == .nobody
                 }, "the take ended and the recognizer never put it away")
             call.play(through: 5.5)
+            try #require(
+                await eventually { call.rig.coordinator.piecesAwaitingPutAway == 1 },
+                "the phrase waits for the take to be put away")
             let stopped = Finished()
             Task {
                 await call.meetings.stop()
@@ -1002,6 +1005,47 @@ nonisolated final class HeardOrder: Sendable {
             #expect(await eventually { stopped.value })
             #expect(call.lines.isEmpty, "the phrase the stuck recognizer could not hear is lost")
             #expect(call.transcript?.meeting.state == .ready)
+        }
+    }
+
+    // ADR 0001 D74
+    @Test(.timeLimit(.minutes(3)))
+    func phrasesWaitOutAStuckRecognizerAndAreHeardOnceItComesBack() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"], finishHangs: true, holdsCancels: true, hears: { Self.heard($0) }
+        )
+        try await withCall(recognizer: recognizer) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3.5)
+            call.them.say(2, loudness: 0.4)
+            call.them.pause(3)
+            call.you.pause(11)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
+                    recognizer.cancelsWaiting == 1
+                        && call.rig.coordinator.recognizerHolder == .nobody
+                }, "the take ended and the recognizer has not put it away")
+            call.play(through: 5.5)
+            try #require(
+                await eventually { call.rig.coordinator.piecesAwaitingPutAway == 1 },
+                "the first phrase waits for the take to be put away")
+            try #require(
+                await call.rig.clock.run(budget: TakeCoordinator.stuckAfter) {
+                    call.rig.coordinator.recognizerStuck
+                }, "the take's put-away is found stuck")
+            try #require(await eventually { call.rig.coordinator.piecesAwaitingPutAway == 0 })
+            #expect(call.lines.isEmpty)
+            #expect(call.meetings.hasWindowDue, "the phrase stays queued rather than dropped")
+            recognizer.endCancels()
+            try #require(await eventually { !call.rig.coordinator.recognizerStuck })
+            call.play(through: 11)
+            #expect(await eventually { call.lines.count == 2 })
+            #expect(call.heard == ["welcome to awaz", "great let us begin"])
         }
     }
 

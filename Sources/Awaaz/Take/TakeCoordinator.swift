@@ -171,6 +171,8 @@ final class TakeCoordinator {
         case heard(HeardPiece)
         case busy
         case preparing
+        // ADR 0001 D74
+        case stuck
         case failed(String)
     }
 
@@ -178,6 +180,12 @@ final class TakeCoordinator {
     enum Dictation: Equatable {
         case began(ContinuousClock.Instant)
         case ended(ContinuousClock.Instant)
+    }
+
+    // ADR 0001 D74
+    private enum PutAway {
+        case running
+        case stuck
     }
 
     private enum RemoteUse {
@@ -189,6 +197,10 @@ final class TakeCoordinator {
     private(set) var activity: Activity = .idle
     // ADR 0001 D66
     private(set) var recognizerHolder = RecognizerHolder.nobody
+    // ADR 0001 D74
+    private var putAways: [UUID: PutAway] = [:]
+    var recognizerStuck: Bool { putAways.values.contains(.stuck) }
+    @ObservationIgnored private(set) var piecesAwaitingPutAway = 0
     var settings: Settings {
         didSet {
             if settings.hotkey != oldValue.hotkey, hotkey != nil {
@@ -427,7 +439,7 @@ final class TakeCoordinator {
     func hear(piece samples: [Float]) async -> PieceOutcome {
         guard recognizerHolder == .nobody else { return .busy }
         guard let pieces else { return .preparing }
-        await recognizerLine?.value
+        guard await takesPutAway() else { return .stuck }
         guard recognizerHolder == .nobody else { return .busy }
         do {
             return .heard(try await pieces.hear(piece: samples))
@@ -437,6 +449,38 @@ final class TakeCoordinator {
             return .preparing
         } catch {
             return .failed(String(describing: error))
+        }
+    }
+
+    // ADR 0001 D74
+    private func takesPutAway() async -> Bool {
+        piecesAwaitingPutAway += 1
+        defer { piecesAwaitingPutAway -= 1 }
+        for await putAways in Observations({ self.putAways }) {
+            if putAways.values.contains(.stuck) { return false }
+            if putAways.isEmpty { return true }
+        }
+        return true
+    }
+
+    // ADR 0001 D74
+    private func puttingAway(take id: UUID, until end: Task<Void, Never>) -> Task<Void, Never> {
+        putAways[id] = .running
+        let stuck = Task { [clock, releaseDeadline, logger] in
+            try? await clock.sleep(for: releaseDeadline)
+            guard !Task.isCancelled, putAways[id] == .running else { return }
+            logger.error(
+                "take \(id, privacy: .public) was not put away \(releaseDeadline.seconds, format: .fixed(precision: 0), privacy: .public) s after it ended: the recognizer is stuck, and meeting pieces stop waiting for it"
+            )
+            putAways[id] = .stuck
+        }
+        return Task { [logger] in
+            await end.value
+            stuck.cancel()
+            if putAways[id] == .stuck {
+                logger.notice("take \(id, privacy: .public) was put away after all")
+            }
+            putAways[id] = nil
         }
     }
 
@@ -1908,10 +1952,11 @@ final class TakeCoordinator {
         session.liveChanged?.finish()
         let captureStop = releaseCapture(take: id)
         // ADR 0002 D25
-        let recognizerEnd =
-            session.liveEnded
-            ? session.recognizerEnd ?? cancelRecognizer(of: session)
-            : cancelRecognizer(of: session)
+        let recognizerEnd = puttingAway(
+            take: id,
+            until: session.liveEnded
+                ? session.recognizerEnd ?? cancelRecognizer(of: session)
+                : cancelRecognizer(of: session))
         sessions[id] = nil
         if currentID == id { currentID = nil }
         resumeCarryIfIdle()
@@ -1965,10 +2010,11 @@ final class TakeCoordinator {
         let turns = session.turns
         turns.insert.done.finish()
         // ADR 0002 D27
-        let recognizerEnd =
-            session.liveEnded
-            ? session.recognizerEnd ?? cancelRecognizer(of: session)
-            : cancelRecognizer(of: session)
+        let recognizerEnd = puttingAway(
+            take: id,
+            until: session.liveEnded
+                ? session.recognizerEnd ?? cancelRecognizer(of: session)
+                : cancelRecognizer(of: session))
         Task {
             await recognizerEnd.value
             turns.recognizer.done.finish()
