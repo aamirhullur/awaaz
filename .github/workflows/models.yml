@@ -116,6 +116,8 @@ jobs:
           set -o pipefail
           swift build --build-tests --scratch-path .build-verify 2>&1 | tee build.log
       - name: Speaker tests
+        # ADR 0016 D24
+        timeout-minutes: 15
         env:
           # ADR 0016 D24
           SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned,warnings=suppressed
@@ -154,6 +156,8 @@ jobs:
       - name: Crash reports
         if: failure()
         run: |
+          # ADR 0016 D24: one report that cannot be copied or read must not stop the rest
+          set +e
           reports="$HOME/Library/Logs/DiagnosticReports"
           if grep -qs "unexpected signal" speaker-tests.log live-voices-bench.log; then
             sleep 45
