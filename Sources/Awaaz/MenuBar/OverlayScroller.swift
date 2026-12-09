@@ -56,12 +56,12 @@ struct OverlayScroller: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.pin() }
             }
             observers = [
-                observe(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
-                observe(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
+                listen(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
+                listen(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
             ]
         }
 
-        private func observe(
+        private func listen(
             _ name: Notification.Name, on scroll: NSScrollView, as kind: Mark.Kind
         ) -> any NSObjectProtocol {
             NotificationCenter.default.addObserver(forName: name, object: scroll, queue: nil) {
