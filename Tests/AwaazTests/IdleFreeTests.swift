@@ -43,7 +43,7 @@ import Testing
             "the minutes shown and the call window read while a meeting records, one wake a minute"
                 + " (ADR 0017 D20, D25); the quiet end of a meeting with no app on the microphone,"
                 + " a deadline that moves to the last speech and wakes only when 15 minutes since"
-                + " it could have passed, so at most about once per 15 minutes of meeting, cheaper"
+                + " it could have passed, so about two wakes per 15 minutes at worst, cheaper"
                 + " than a timer restarted on every phrase (ADR 0017 D53)"
         ),
         "Awaaz/E2E/MeetingFixture.swift": (
