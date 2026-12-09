@@ -5,10 +5,20 @@ import Synchronization
 // ADR 0013 D217
 public nonisolated final class TestClock: Clock, Sendable {
     private let beforeRegistering: @Sendable () -> Void
+    private let wakesLate: Bool
+    private let startsLate: (@Sendable (String) async -> Void)?
+    private let afterLastWake: @Sendable (TestClock, Instant) -> Void
 
     // ADR 0013 D218
-    public init(beforeRegistering: @escaping @Sendable () -> Void = {}) {
+    public init(
+        beforeRegistering: @escaping @Sendable () -> Void = {}, wakesLate: Bool = false,
+        startsLate: (@Sendable (String) async -> Void)? = nil,
+        afterLastWake: @escaping @Sendable (TestClock, Instant) -> Void = { _, _ in }
+    ) {
         self.beforeRegistering = beforeRegistering
+        self.wakesLate = wakesLate
+        self.startsLate = startsLate
+        self.afterLastWake = afterLastWake
     }
 
     public struct Instant: InstantProtocol {
@@ -39,6 +49,9 @@ public nonisolated final class TestClock: Clock, Sendable {
         var sleepers: [Sleeper] = []
         var nextID = 0
         var woken = 0
+        var advancing = 0
+        var lateWakes: [CheckedContinuation<Void, Never>] = []
+        var stopped = false
     }
 
     private let state = Mutex(State())
@@ -98,6 +111,7 @@ public nonisolated final class TestClock: Clock, Sendable {
     public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         try Task.checkCancellation()
         let setBy = Thread.callStackReturnAddresses
+        let due = await started(until: deadline, setBy: setBy)
         let id = state.withLock { state in
             defer { state.nextID += 1 }
             return state.nextID
@@ -105,10 +119,31 @@ public nonisolated final class TestClock: Clock, Sendable {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation {
                 (continuation: CheckedContinuation<Void, any Error>) in
-                register(id: id, deadline: deadline, continuation: continuation, setBy: setBy)
+                register(id: id, deadline: due, continuation: continuation, setBy: setBy)
             }
         } onCancel: {
             cancel(id: id)
+        }
+        if wakesLate { await returnAfterAdvancing() }
+    }
+
+    // ADR 0013 D409
+    private func started(until deadline: Instant, setBy: [NSNumber]) async -> Instant {
+        guard let startsLate else { return deadline }
+        let length = now.duration(to: deadline)
+        await startsLate(Self.caller(setBy))
+        return now.advanced(by: length)
+    }
+
+    // ADR 0013 D408
+    private func returnAfterAdvancing() async {
+        await withCheckedContinuation { (wake: CheckedContinuation<Void, Never>) in
+            let free = state.withLock { state -> Bool in
+                guard state.advancing > 0 else { return true }
+                state.lateWakes.append(wake)
+                return false
+            }
+            if free { wake.resume() }
         }
     }
 
@@ -119,7 +154,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         // ADR 0013 D218
         beforeRegistering()
         let ended = state.withLock { state -> Result<Void, any Error>? in
-            if Task.isCancelled { return .failure(CancellationError()) }
+            if Task.isCancelled || state.stopped { return .failure(CancellationError()) }
             guard state.now < deadline else { return .success(()) }
             state.sleepers.append(
                 Sleeper(id: id, deadline: deadline, continuation: continuation, setBy: setBy))
@@ -138,13 +173,23 @@ public nonisolated final class TestClock: Clock, Sendable {
 
     // ADR 0013 D219
     public func advance(by duration: Duration) async {
-        let target = now.advanced(by: duration)
-        while let next = wakeNext(until: target) {
+        let target = state.withLock { state -> Instant in
+            state.advancing += 1
+            return state.now.advanced(by: duration)
+        }
+        while let next = wakeNext(until: target, movingThere: true) {
             next.continuation.resume()
             await settle()
         }
-        state.withLock { $0.now = max($0.now, target) }
+        afterLastWake(self, target)
         await settle()
+        let late = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.advancing -= 1
+            guard state.advancing == 0 else { return [] }
+            defer { state.lateWakes.removeAll() }
+            return state.lateWakes
+        }
+        for wake in late { wake.resume() }
     }
 
     // ADR 0013 D220
@@ -156,7 +201,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         let real = ContinuousClock()
         let giveUp = real.now + realWorkGiveUp
         while !condition() {
-            if let next = wakeNext(until: limit) {
+            if let next = wakeNext(until: limit, movingThere: false) {
                 next.continuation.resume()
                 await settle()
                 continue
@@ -173,6 +218,7 @@ public nonisolated final class TestClock: Clock, Sendable {
     // ADR 0013 D221
     public func stop() {
         let sleepers = state.withLock { state in
+            state.stopped = true
             defer { state.sleepers.removeAll() }
             return state.sleepers
         }
@@ -185,14 +231,17 @@ public nonisolated final class TestClock: Clock, Sendable {
         state.withLock { $0.now = $0.now.advanced(by: duration) }
     }
 
-    private func wakeNext(until target: Instant) -> Sleeper? {
+    private func wakeNext(until target: Instant, movingThere: Bool) -> Sleeper? {
         state.withLock { state in
             guard
                 let index = state.sleepers.indices.min(by: {
                     state.sleepers[$0].deadline < state.sleepers[$1].deadline
                 }),
                 state.sleepers[index].deadline <= target
-            else { return nil }
+            else {
+                if movingThere { state.now = max(state.now, target) }
+                return nil
+            }
             let sleeper = state.sleepers.remove(at: index)
             state.now = max(state.now, sleeper.deadline)
             state.woken += 1
