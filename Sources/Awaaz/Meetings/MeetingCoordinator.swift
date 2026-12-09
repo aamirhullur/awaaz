@@ -841,25 +841,27 @@ final class MeetingCoordinator {
         let changes = inputUse.changes()
         return Task { [weak self] in
             for await use in changes {
-                self?.callApp(isUsingMicrophone: use.recording.contains(bundleID))
+                self?.callApp(isInCall: use.recording.union(use.playing).contains(bundleID))
             }
         }
     }
 
     // ADR 0017 D10
-    private func callApp(isUsingMicrophone using: Bool) {
+    private func callApp(isInCall: Bool) {
         guard case .recording(let recording) = phase, let live else { return }
-        self.live?.callAppLeft = !using
-        if using {
+        self.live?.callAppLeft = !isInCall
+        if isInCall {
             guard let grace = live.grace else { return }
             grace.cancel()
             self.live?.grace = nil
             logger.notice(
-                "meeting \(recording.id, privacy: .public) call app uses the microphone again")
+                "meeting \(recording.id, privacy: .public) call app is on the call again")
             return
         }
         guard live.grace == nil else { return }
-        logger.notice("meeting \(recording.id, privacy: .public) call app left the microphone")
+        logger.notice(
+            "meeting \(recording.id, privacy: .public) call app left the microphone and plays nothing"
+        )
         // ADR 0017 D19
         guard !isPaused else { return }
         startGrace(ending: recording)

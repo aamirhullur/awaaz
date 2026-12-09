@@ -163,14 +163,8 @@ final class CallWatcher {
         let apps = use.recording
         quitting.formIntersection(apps)
         // ADR 0017 D49
-        for gone in self.apps.subtracting(apps) {
-            guard var tab = tabs[gone] else { continue }
-            if tab.service == nil {
-                tabs[gone] = nil
-            } else {
-                tab.generation = -1
-                tabs[gone] = tab
-            }
+        for gone in self.apps.subtracting(apps) where tabs[gone]?.service == nil {
+            tabs[gone] = nil
         }
         self.apps = apps
         evaluate()
@@ -201,8 +195,7 @@ final class CallWatcher {
             switch browsers[id] {
             case nil: probe(user.app)
             // ADR 0017 D48
-            case true?
-            where (tabs[id]?.generation ?? -1) < 0 && seen?.unheard.contains(id) == false:
+            case true? where tabs[id] == nil && seen?.unheard.contains(id) == false:
                 readTab(of: user.app)
             default: break
             }
@@ -234,7 +227,7 @@ final class CallWatcher {
     private func readTab(of app: CallApp.OpenApp) {
         generation += 1
         let mine = generation
-        tabs[app.bundleID] = Tab(generation: mine, service: tabs[app.bundleID]?.service)
+        tabs[app.bundleID] = Tab(generation: mine)
         let site = parts.site
         Task { [weak self] in
             let host = await site(app.pid)
