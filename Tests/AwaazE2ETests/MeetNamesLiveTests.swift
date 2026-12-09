@@ -1,4 +1,5 @@
 import AppKit
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -7,16 +8,12 @@ import Testing
 extension E2E.MeetingLive {
     @MainActor final class MeetFrames {
         static let origin = "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/"
-        private let process = Process()
-        private let input = Pipe()
+        private let helper: ChildProcess
+        private var inputOpen = true
 
         init(socket: String) throws {
-            process.executableURL = E2E.RemoteMeetings.command
-            process.arguments = [Self.origin, "--socket", socket]
-            process.standardInput = input
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            try process.run()
+            helper = try ChildProcess(
+                E2E.RemoteMeetings.command, [Self.origin, "--socket", socket], input: true)
         }
 
         func send(_ message: [String: Any]) throws {
@@ -24,12 +21,31 @@ extension E2E.MeetingLive {
             let length = UInt32(body.count)
             var frame = Data((0..<4).map { UInt8(truncatingIfNeeded: length >> ($0 * 8)) })
             frame.append(body)
-            try input.fileHandleForWriting.write(contentsOf: frame)
+            try helper.write(frame)
         }
 
-        func close() {
-            try? input.fileHandleForWriting.close()
-            process.waitUntilExit()
+        // ADR 0013 D405
+        func shown(
+            _ query: AXQuery, in panel: AXElement, timeout: Duration
+        ) async throws
+            -> AXElement
+        {
+            try await Wait.value(
+                "\(query), the Meet helper: \(helper.reportSoFar)", timeout: timeout
+            ) {
+                panel.first(query)
+            }
+        }
+
+        func endInput() {
+            guard inputOpen else { return }
+            inputOpen = false
+            try? helper.closeInput()
+        }
+
+        func close() async {
+            endInput()
+            _ = await helper.finished()
         }
 
         static var now: Double { Date.now.timeIntervalSince1970 * 1000 }
@@ -68,14 +84,14 @@ extension E2E.MeetingLive {
                 FileManager.default.fileExists(atPath: socket)
             }
             let meet = try MeetFrames(socket: socket)
-            defer { meet.close() }
+            defer { meet.endInput() }
             try meet.send([
                 "type": "roster", "names": ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"],
                 "code": "abc-defg-hij",
             ])
             try meet.send(
                 ["type": "speaking", "name": "Tamsin Rook", "start": MeetFrames.now - 60_000])
-            let people = try await app.element(
+            let people = try await meet.shown(
                 .id("meeting.people"), in: panel, timeout: .seconds(10))
             let with = people.snapshot.text ?? ""
             #expect(
@@ -99,12 +115,12 @@ extension E2E.MeetingLive {
             try await app.screenshot(
                 "meeting-meet-people", window: panel, comparesWithReference: false)
 
-            _ = try await app.element(
+            _ = try await meet.shown(
                 .containing("Tamsin Rook: "), in: panel, timeout: .seconds(20))
             let switched = MeetFrames.now
             try meet.send(["type": "stopped", "name": "Tamsin Rook", "end": switched])
             try meet.send(["type": "speaking", "name": "Odile Fenwick", "start": switched])
-            _ = try await app.element(
+            _ = try await meet.shown(
                 .containing("Odile Fenwick: "), in: panel, timeout: .seconds(20))
             let rows = Self.rows(panel)
             #expect(rows.contains { $0.hasPrefix("Tamsin Rook: ") }, "\(rows)")
@@ -122,6 +138,7 @@ extension E2E.MeetingLive {
             _ = try await app.element(.containing("Odile Fenwick"), in: window)
             try await app.screenshot(
                 "meeting-meet-names-saved", window: window, comparesWithReference: false)
+            await meet.close()
         }
     }
 }
