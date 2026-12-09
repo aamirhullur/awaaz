@@ -10,7 +10,6 @@ import Testing
     static let bo: [Float] = [0, 1, 0]
     static let cy: [Float] = [0, 0, 1]
 
-    /// One window of four half-second frames from `offset`, each voice active over the frames given.
     static func window(
         at offset: Double, _ voices: [(embedding: [Float], frames: Range<Int>)]
     ) -> WindowAnalysis {

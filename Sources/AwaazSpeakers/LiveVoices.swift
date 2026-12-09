@@ -11,12 +11,9 @@ public struct LiveVoices: Sendable {
         public fileprivate(set) var speech: TimeInterval
     }
 
-    /// How long who spoke when is kept, in seconds behind the latest window.
     static let kept: TimeInterval = 300
 
-    /// The cosine distance within which a window's voice joins a voice heard before.
     let joinWithin: Double
-    /// The least speech a window's voice needs to start a voice of its own; a shorter one joins the nearest voice or is left out.
     let leastToStart: TimeInterval
 
     /// The voices heard so far, in the order they were first heard.

@@ -5,7 +5,6 @@ import Testing
 @testable import AwaazSpeakers
 
 // ADR 0016 D22
-/// Compares rules for labelling a call's lines live on made-up calls the Mac's own voices speak: each rule against the sorting at the end, how soon a line has a label, how often a label changes, and what the rule costs.
 @Suite(
     .serialized,
     .enabled(
@@ -13,11 +12,12 @@ import Testing
             && ProcessInfo.processInfo.environment["AWAAZ_LIVE_BENCH"] == "1",
         "set AWAAZ_SPEAKER_MODELS and AWAAZ_LIVE_BENCH=1 to compare the live voice rules"))
 struct LiveVoicesBenchTests {
+    static let clock = ContinuousClock()
+
     struct Line {
         var start: Double
         var end: Double
         var said: [String: Double]
-        /// When the panel shows the line: 0.6 s for its phrase to turn final, 0.3 s to hear it.
         var shown: Double { end + 0.9 }
         var speaker: String {
             said.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key ?? ""
@@ -38,7 +38,6 @@ struct LiveVoicesBenchTests {
         let seed: UInt64
     }
 
-    /// Made-up people, each spoken by one of the Mac's voices; Cy is the voice the first call teaches.
     static let scenes = [
         Scene(name: "print", seconds: 90, voices: ["Cy": "Karen", "Gus": "Fred"], seed: 9),
         Scene(name: "two", seconds: 180, voices: ["Ana": "Samantha", "Bo": "Daniel"], seed: 2),
@@ -100,17 +99,19 @@ struct LiveVoicesBenchTests {
         }
     }
 
-    /// The words in `voice`, 16 kHz mono, trimmed to the speech and set to about -26 dBFS; nil when this Mac has no such voice.
-    static func speak(_ text: String, voice: String, into file: URL) throws -> [Float]? {
+    static func speak(_ text: String, voice: String, into file: URL) async throws -> [Float]? {
         let say = Process()
         say.executableURL = URL(filePath: "/usr/bin/say")
         say.arguments = [
             "-v", voice, "-o", file.path(percentEncoded: false), "--file-format=WAVE",
             "--data-format=LEF32@16000", text,
         ]
-        try say.run()
-        say.waitUntilExit()
-        guard say.terminationStatus == 0 else { return nil }
+        let status = try await withCheckedThrowingContinuation {
+            (done: CheckedContinuation<Int32, any Error>) in
+            say.terminationHandler = { done.resume(returning: $0.terminationStatus) }
+            do { try say.run() } catch { done.resume(throwing: error) }
+        }
+        guard status == 0 else { return nil }
         let read = try AVAudioFile(
             forReading: file, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard read.processingFormat.sampleRate == 16_000,
@@ -128,8 +129,7 @@ struct LiveVoicesBenchTests {
         return said.map { $0 * 0.05 / rms }
     }
 
-    /// A call of the scene's people taking turns, with a short overlap now and then; nil when a voice is missing.
-    static func make(_ scene: Scene, in folder: URL) throws -> Call? {
+    static func make(_ scene: Scene, in folder: URL) async throws -> Call? {
         var random = Seeded(state: scene.seed)
         let rate = 16_000.0
         var audio = [Float](repeating: 0, count: Int((scene.seconds + 40) * rate))
@@ -149,7 +149,8 @@ struct LiveVoicesBenchTests {
                 words.append(sentences.randomElement(using: &random) ?? "Yeah.")
             }
             guard let voice = scene.voices[speaker],
-                let samples = try speak(words.joined(separator: " "), voice: voice, into: file)
+                let samples = try await speak(
+                    words.joined(separator: " "), voice: voice, into: file)
             else {
                 print("BENCH \(scene.name): skipped, this Mac has no voice for \(speaker)")
                 return nil
@@ -164,7 +165,6 @@ struct LiveVoicesBenchTests {
             at = end + (overlaps ? -0.3 : gap)
             last = speaker
         }
-        // A pause under 0.6 s keeps one phrase open, so turns that close make one line.
         var lines: [Line] = []
         for piece in said.sorted(by: { $0.start < $1.start }) {
             if var line = lines.last, piece.start - line.end < 0.6 {
@@ -182,7 +182,6 @@ struct LiveVoicesBenchTests {
         return Call(name: scene.name, audio: Array(audio.prefix(end)), lines: lines)
     }
 
-    /// The pass's own windows over audio as it arrives (ADR 0016 D3), keeping every window it runs.
     struct Feeder {
         static let config = OfflineDiarizerConfig.default
         let models: OfflineDiarizerModels
@@ -239,7 +238,6 @@ struct LiveVoicesBenchTests {
         var isLine: Bool { if case .line = step { true } else { false } }
     }
 
-    /// When the pass gets what: each line's audio once the line is heard, and the silence the cutter has settled every half second, never past a line not yet heard.
     static func timeline(_ lines: [Line]) -> [Event] {
         var events = lines.indices.map { Event(at: lines[$0].shown, step: .line($0)) }
         let last = (lines.last?.end ?? 0) + 12
@@ -255,9 +253,7 @@ struct LiveVoicesBenchTests {
         let call: Call
         let events: [Event]
         let analyses: [WindowAnalysis]
-        /// The windows run by the end of each event.
         let taken: [Int]
-        /// The seconds each event's windows took.
         let took: [Double]
         let sorting: SpeakerSorting
         let work: Double
@@ -271,7 +267,6 @@ struct LiveVoicesBenchTests {
         var took: [Double] = []
         var received = 0.0
         var fed = 0
-        let clock = ContinuousClock()
         var work = Duration.zero
         for event in events {
             let began = clock.now
@@ -303,11 +298,8 @@ struct LiveVoicesBenchTests {
     }
 
     enum Settle: String, CaseIterable {
-        /// A line takes the voice its windows hear most, again with each window, while it is among the latest 30.
         case follows
-        /// A line keeps the first voice it shows.
         case firstSticks = "first sticks"
-        /// A line follows its windows in the call's first minute, then keeps the first voice it shows.
         case sticksAfterAMinute = "sticks after 1 min"
     }
 
@@ -361,7 +353,6 @@ struct LiveVoicesBenchTests {
         let lines = played.call.lines
         var shown = Settle.allCases.map { Shown($0, lines: lines.count) }
         var cpu = Duration.zero
-        let clock = ContinuousClock()
         var taken = 0
         func look(at time: Double) {
             let visible = lines.indices.filter { lines[$0].shown <= time + 1e-9 }
@@ -397,7 +388,7 @@ struct LiveVoicesBenchTests {
             "BENCH | call | rule | settle | right vs script | same as end, best map | end keeps label: numbered as today, anchored, anchored keeping unsorted | label wait p50 p90 max, over 3 s, never | changes, lines, after 1 min | rule cpu s"
         )
         for scene in Self.scenes {
-            guard let call = try Self.make(scene, in: folder) else { continue }
+            guard let call = try await Self.make(scene, in: folder) else { continue }
             let played = try await Self.play(call, models: models)
             let lines = call.lines
             let end = lines.map { played.sorting.speaker(from: $0.start, to: $0.end) }
@@ -451,7 +442,6 @@ struct LiveVoicesBenchTests {
 
     static func format(_ seconds: Double) -> String { String(format: "%.2f", seconds) }
 
-    /// Numbers voices in the order their first lines come, as the saved meeting does (ADR 0016 D15).
     static func numbering(_ voices: [Int?]) -> [Int: Int] {
         var numbers: [Int: Int] = [:]
         for case let voice? in voices where numbers[voice] == nil {
@@ -460,7 +450,6 @@ struct LiveVoicesBenchTests {
         return numbers
     }
 
-    /// The end's voices numbered as the panel numbered the lines they share most, and the rest after them.
     static func anchor(_ shown: [Int?], _ end: [Int?]) -> [Int?] {
         let labels = Set(shown.compactMap { $0 }).sorted()
         let voices = Set(end.compactMap { $0 }).sorted()
@@ -483,7 +472,6 @@ struct LiveVoicesBenchTests {
         return end.map { $0.flatMap { mapped[$0] } }
     }
 
-    /// How many lines two labellings give the same person, under the best one to one map.
     static func matched(_ a: [Int?], _ b: [Int?]) -> Int {
         let left = Set(a.compactMap { $0 }).sorted()
         let right = Set(b.compactMap { $0 }).sorted()
@@ -558,7 +546,6 @@ struct LiveVoicesBenchTests {
     }
 }
 
-/// Picks, for each row, the column that makes the total weight largest, one row per column; nil where the row shares nothing with its column.
 func pairUp(_ weights: [[Double]], columns: Int) -> [Int?] {
     let size = max(weights.count, columns)
     guard size > 0 else { return [] }
@@ -575,7 +562,6 @@ func pairUp(_ weights: [[Double]], columns: Int) -> [Int?] {
     }
 }
 
-/// One way to label a call's lines while it records.
 protocol LiveRule {
     var name: String { get }
     var voices: Int { get }
@@ -583,7 +569,6 @@ protocol LiveRule {
     func voice(from start: Double, to end: Double) -> Int?
 }
 
-/// Each window's voices join the nearest voice heard so far, or start their own (LiveVoices).
 struct Join: LiveRule {
     var live: LiveVoices
     var name: String { "join within \(live.joinWithin)" }
@@ -598,7 +583,6 @@ struct Join: LiveRule {
     }
 }
 
-/// The sorting the call gets at its end, run again over the windows so far every `every` windows (0: each time the windows grow by a quarter), with Join between runs; each run takes over the numbers the lines already show.
 struct Recluster: LiveRule {
     let models: OfflineDiarizerModels
     let every: Int
