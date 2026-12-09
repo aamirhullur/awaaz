@@ -1,7 +1,6 @@
 import AppKit
 import AwaazCore
 import AwaazMeetings
-import SnapshotTesting
 import SwiftUI
 import Testing
 
@@ -386,11 +385,8 @@ extension OffscreenUI {
                     #expect(
                         Sheet.difference(Sheet.Pixels(before), Sheet.Pixels(after)).changed == 0,
                         "nothing on screen moves as lines arrive below")
-                    assertSnapshot(
-                        of: NSImage(cgImage: after, size: host.bounds.size),
-                        as: .image(
-                            precision: Snapshots.precision,
-                            perceptualPrecision: Snapshots.perceptualPrecision),
+                    Snapshots.assertImage(
+                        NSImage(cgImage: after, size: host.bounds.size),
                         named: "panel-scrolled-up-\(appearance.rawValue)")
 
                     scroll.wheel(by: -40000)
