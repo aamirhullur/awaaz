@@ -50,7 +50,7 @@ mv dist/Awaaz.app /Applications/
 open /Applications/Awaaz.app
 ```
 
-The build makes `dist/Awaaz.app`, about 23 MB. `mv` will not replace an Awaaz already in `/Applications`: quit it and move the old copy to the Trash first.
+The build makes `dist/Awaaz.app`, about 23 MB. `mv` will not replace an Awaaz already in `/Applications`: quit it and move the old copy to the Trash first. On a standard (not administrator) account, `mv` into `/Applications` fails with "Permission denied"; drag `dist/Awaaz.app` into Applications in Finder instead, which asks for an administrator's name and password.
 
 This app leaves out its English speech model. The first time it opens, it downloads the model once, 553 MB, from this repo's GitHub releases and checks it against the SHA-256 the app pins; until the model has loaded, English takes use the speech recognizer built into macOS. It also leaves out the speaker models, so a call recorded on the Meetings page keeps everyone on the other side as one voice, Them, instead of sorting them into Speaker 1, Speaker 2 and so on.
 
