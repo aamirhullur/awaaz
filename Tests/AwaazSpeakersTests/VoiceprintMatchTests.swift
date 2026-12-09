@@ -81,7 +81,10 @@ import Testing
         let ana = voiceprint(at: 0.05)
         let bo = [ana[1], ana[0]]
         let found = VoiceprintMatch.match(
-            [(voice: bo, speech: 60), (voice: ana, speech: 60), (voice: ana, speech: 10)],
+            [
+                (voice: bo, speech: 60), (voice: ana, speech: 60),
+                (voice: voiceprint(at: 0.01), speech: 10),
+            ],
             against: [[1, 0], [0, 1]])
         #expect(found == [.named(1), .named(0), .tooLittleSpeech])
     }
