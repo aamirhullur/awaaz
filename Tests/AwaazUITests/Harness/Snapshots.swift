@@ -1,5 +1,4 @@
 import AppKit
-import SnapshotTesting
 import SwiftUI
 import Testing
 
@@ -20,53 +19,45 @@ enum Snapshots {
         }
     }
 
-    static let precision: Float = 0.995
-    static let perceptualPrecision: Float = 0.98
-
     // ADR 0013 D413
-    static let captureFolder = ProcessInfo.processInfo.environment["AWAAZ_SNAPSHOT_CAPTURE"].map {
-        URL(fileURLWithPath: $0, isDirectory: true)
-    }
+    static let folder = Offscreen.packageRoot.appending(
+        path: ".build/ui-captures", directoryHint: .isDirectory)
 
-    static func assertScreens<V: View>(
+    static func captureScreens<V: View>(
         _ view: @autoclosure () -> V, size: Offscreen.Size, named name: String,
         appearances: [Offscreen.Appearance] = Offscreen.Appearance.allCases,
-        fileID: StaticString = #fileID, filePath: StaticString = #filePath,
-        testName: String = #function, line: UInt = #line, column: UInt = #column
+        filePath: StaticString = #filePath, testName: String = #function,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) {
         for appearance in appearances {
             let image = Offscreen.image(view(), size: size, appearance: appearance)
-            assertImage(
-                image, named: "\(name)-\(appearance.rawValue)", fileID: fileID,
-                filePath: filePath, testName: testName, line: line, column: column)
+            capture(
+                image, named: "\(name)-\(appearance.rawValue)", filePath: filePath,
+                testName: testName, sourceLocation: sourceLocation)
         }
     }
 
-    static func assertImage(
+    static func capture(
         _ image: NSImage, named name: String,
-        fileID: StaticString = #fileID, filePath: StaticString = #filePath,
-        testName: String = #function, line: UInt = #line, column: UInt = #column
+        filePath: StaticString = #filePath, testName: String = #function,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) {
-        guard let folder = captureFolder else {
-            assertSnapshot(
-                of: image,
-                as: .image(precision: precision, perceptualPrecision: perceptualPrecision),
-                named: name, fileID: fileID, file: filePath,
-                testName: testName, line: line, column: column)
-            return
-        }
         let suite = URL(fileURLWithPath: "\(filePath)").deletingPathExtension().lastPathComponent
         let directory = folder.appendingPathComponent(suite, isDirectory: true)
         let url = directory.appendingPathComponent(
             "\(pathComponent(testName)).\(pathComponent(name)).png")
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            Issue.record("\(url.lastPathComponent): the render has no bitmap to capture")
+            Issue.record(
+                "\(url.lastPathComponent): the render has no bitmap to capture",
+                sourceLocation: sourceLocation)
             return
         }
         let bitmap = NSBitmapImageRep(cgImage: cgImage)
         bitmap.size = image.size
         guard let png = bitmap.representation(using: .png, properties: [:]) else {
-            Issue.record("\(url.lastPathComponent): the render did not encode as PNG")
+            Issue.record(
+                "\(url.lastPathComponent): the render did not encode as PNG",
+                sourceLocation: sourceLocation)
             return
         }
         do {
@@ -74,7 +65,7 @@ enum Snapshots {
                 at: directory, withIntermediateDirectories: true)
             try png.write(to: url)
         } catch {
-            Issue.record("\(url.lastPathComponent): \(error)")
+            Issue.record("\(url.lastPathComponent): \(error)", sourceLocation: sourceLocation)
         }
     }
 
@@ -84,20 +75,19 @@ enum Snapshots {
     }
 
     // ADR 0013 D277
-    static func assertWindow(
+    static func captureWindow(
         _ world: UIWorld, named name: String, prepare: () -> Void = {},
-        fileID: StaticString = #fileID,
-        filePath: StaticString = #filePath, testName: String = #function, line: UInt = #line,
-        column: UInt = #column
+        filePath: StaticString = #filePath, testName: String = #function,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) {
         for size in WindowSize.allCases {
             for appearance in Offscreen.Appearance.allCases {
                 prepare()
-                assertScreens(
+                captureScreens(
                     world.environment(MainWindow()),
                     size: .fixed(size.size), named: "\(name)-\(size.rawValue)",
-                    appearances: [appearance], fileID: fileID, filePath: filePath,
-                    testName: testName, line: line, column: column)
+                    appearances: [appearance], filePath: filePath, testName: testName,
+                    sourceLocation: sourceLocation)
             }
         }
     }

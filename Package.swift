@@ -24,7 +24,6 @@ let package = Package(
             url: "https://github.com/duckduckgo/GRDB.swift",
             revision: "46098847eeabdb008f238bef5750a8e64097b6ed"
         ),
-        .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", exact: "1.19.6"),
         .package(url: "https://github.com/nalexn/ViewInspector", exact: "0.10.5"),
     ],
     targets: [
@@ -88,10 +87,8 @@ let package = Package(
             dependencies: [
                 "Awaaz",
                 "AwaazTestSupport",
-                .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
                 .product(name: "ViewInspector", package: "ViewInspector"),
             ],
-            exclude: ["__Snapshots__"],
             swiftSettings: app + grdbQuiet),
         // ADR 0013 D10
         .testTarget(

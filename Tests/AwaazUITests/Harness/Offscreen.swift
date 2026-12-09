@@ -122,11 +122,12 @@ enum Offscreen {
         return try write(sheet, named: name)
     }
 
+    static let packageRoot = URL(filePath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
     @discardableResult
     static func write(_ sheet: CGImage, named name: String) throws -> URL {
-        let root = URL(filePath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = root.appending(path: ".build/motion-strip/\(name).png")
+        let url = packageRoot.appending(path: ".build/motion-strip/\(name).png")
         try Sheet.write(sheet, to: url)
         return url
     }

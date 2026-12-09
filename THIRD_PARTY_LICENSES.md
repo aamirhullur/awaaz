@@ -337,4 +337,4 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Test-only packages
 
-swift-snapshot-testing, ViewInspector and the packages they pull in (swift-custom-dump, swift-issue-reporting, swift-syntax) are used only by the test targets and are not part of the app, so they are not listed here.
+ViewInspector is used only by the test targets and is not part of the app, so it is not listed here.

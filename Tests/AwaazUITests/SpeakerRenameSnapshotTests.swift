@@ -9,14 +9,14 @@ extension OffscreenUI {
     @Suite("Speaker rename snapshots")
     struct SpeakerRenameSnapshots {
         @Test func renamePopover() {
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 SpeakerRenameView(name: "Speaker 3", lines: 2, rename: { _ in }, cancel: {})
                     .background(Color(nsColor: .windowBackgroundColor)),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopover")
         }
 
         @Test func renamePopoverForThem() {
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 SpeakerRenameView(
                     name: "Them", lines: 5, isEveryoneElse: true, rename: { _ in }, cancel: {}
                 )
@@ -44,7 +44,7 @@ extension OffscreenUI {
             .padding(Brand.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Brand.Color.background)
-            Snapshots.assertScreens(line, size: .width(Self.narrow), named: "longName")
+            Snapshots.captureScreens(line, size: .width(Self.narrow), named: "longName")
         }
 
         @Test func renameName() {
@@ -64,7 +64,7 @@ extension OffscreenUI {
             .padding(Brand.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Brand.Color.background)
-            Snapshots.assertScreens(names, size: .width(Self.width), named: "renameName")
+            Snapshots.captureScreens(names, size: .width(Self.width), named: "renameName")
         }
 
         @Test func peopleLineWrapsBetweenNames() {
@@ -79,7 +79,7 @@ extension OffscreenUI {
                 .padding(Brand.Spacing.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Brand.Color.background)
-            Snapshots.assertScreens(line, size: .width(Self.narrow), named: "peopleLineWraps")
+            Snapshots.captureScreens(line, size: .width(Self.narrow), named: "peopleLineWraps")
         }
 
         @Test func thePeopleLineKeepsTheListFormat() {

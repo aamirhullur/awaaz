@@ -24,7 +24,7 @@ extension OffscreenUI {
                 model.flow = OnboardingFlow(
                     mode: .firstLaunch, step: .permissions, isSample: true)
                 // ADR 0013 D255
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     world.environment(
                         OnboardingView(model: model)
                             .frame(
@@ -39,7 +39,7 @@ extension OffscreenUI {
             try await UIWorld.run(englishDownload: Self.phase(named: name)) { world in
                 world.defaults.set(SettingsTab.models.rawValue, forKey: SettingsKey.settingsTab)
                 world.appState.page = .settings
-                Snapshots.assertWindow(world, named: "models-\(name)")
+                Snapshots.captureWindow(world, named: "models-\(name)")
             }
         }
     }

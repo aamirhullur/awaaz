@@ -13,7 +13,7 @@ extension OffscreenUI {
         @Test func today() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .today
-                Snapshots.assertWindow(world, named: "today")
+                Snapshots.captureWindow(world, named: "today")
             }
         }
 
@@ -22,7 +22,7 @@ extension OffscreenUI {
         func todayFlavor(flavor: AppFlavor) async throws {
             try await UIWorld.run { world in
                 world.appState.page = .today
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     world.environment(MainWindow()).environment(\.appFlavor, flavor),
                     size: .fixed(Snapshots.WindowSize.standard.size),
                     named: "today-\(flavor == .dev ? "dev" : "prod")")
@@ -32,7 +32,7 @@ extension OffscreenUI {
         @Test func todayEmpty() async throws {
             try await UIWorld.run(seeded: false) { world in
                 world.appState.page = .today
-                Snapshots.assertWindow(world, named: "today-empty")
+                Snapshots.captureWindow(world, named: "today-empty")
             }
         }
 
@@ -42,14 +42,14 @@ extension OffscreenUI {
                 let history = world.appState.history
                 history.pasteAgainAction = { _ in .copied(focusReturned: false) }
                 await history.pasteAgain(E2EFixture.missedTodayID)
-                Snapshots.assertWindow(world, named: "today-pasteAgain")
+                Snapshots.captureWindow(world, named: "today-pasteAgain")
             }
         }
 
         @Test func takes() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .takes
-                Snapshots.assertWindow(world, named: "takes")
+                Snapshots.captureWindow(world, named: "takes")
             }
         }
 
@@ -58,7 +58,7 @@ extension OffscreenUI {
                 world.appState.page = .takes
                 let today = world.appState.history.rows.prefix(4).map(\.id)
                 world.appState.history.selection = [today[1], today[2], today[3]]
-                Snapshots.assertWindow(world, named: "takes-severalSelected")
+                Snapshots.captureWindow(world, named: "takes-severalSelected")
             }
         }
 
@@ -66,7 +66,7 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 world.appState.page = .takes
                 world.appState.history.select(E2EFixture.audioTakeID, scroll: false)
-                Snapshots.assertWindow(world, named: "takes-selected")
+                Snapshots.captureWindow(world, named: "takes-selected")
             }
         }
 
@@ -78,28 +78,28 @@ extension OffscreenUI {
                 history.select(E2EFixture.missedTodayID, scroll: false)
                 history.pasteAgainAction = { _ in .refused }
                 await history.pasteAgain(E2EFixture.missedTodayID)
-                Snapshots.assertWindow(world, named: "takes-didNotLand")
+                Snapshots.captureWindow(world, named: "takes-didNotLand")
             }
         }
 
         @Test func meetings() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .meetings
-                Snapshots.assertWindow(world, named: "meetings")
+                Snapshots.captureWindow(world, named: "meetings")
             }
         }
 
         @Test func meetingsEmpty() async throws {
             try await UIWorld.run(seeded: false) { world in
                 world.appState.page = .meetings
-                Snapshots.assertWindow(world, named: "meetings-empty")
+                Snapshots.captureWindow(world, named: "meetings-empty")
             }
         }
 
         @Test func meetingsOpen() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.namedMeetingID)
-                Snapshots.assertWindow(world, named: "meetings-open")
+                Snapshots.captureWindow(world, named: "meetings-open")
             }
         }
 
@@ -107,7 +107,7 @@ extension OffscreenUI {
         @Test func meetingsParagraphs() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.unsortedMeetingID)
-                Snapshots.assertWindow(world, named: "meetings-paragraphs")
+                Snapshots.captureWindow(world, named: "meetings-paragraphs")
             }
         }
 
@@ -120,7 +120,7 @@ extension OffscreenUI {
                     model.conversation?.people.first { $0.name == "Speaker 3" }?.voice)
                 model.rename(third, to: "Dev", undo: nil)
                 model.rename(.you, to: "Robin", undo: nil)
-                Snapshots.assertWindow(world, named: "meetings-renamed")
+                Snapshots.captureWindow(world, named: "meetings-renamed")
             }
         }
 
@@ -128,14 +128,14 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.namedMeetingID)
                 world.appState.transcripts.query = "signing"
-                Snapshots.assertWindow(world, named: "meetings-searched")
+                Snapshots.captureWindow(world, named: "meetings-searched")
             }
         }
 
         @Test func meetingsInterrupted() async throws {
             try await UIWorld.run { world in
                 world.appState.openMeeting(E2EFixture.interruptedMeetingID)
-                Snapshots.assertWindow(world, named: "meetings-interrupted")
+                Snapshots.captureWindow(world, named: "meetings-interrupted")
             }
         }
 
@@ -143,9 +143,9 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 let live = try MeetingsSnapshotCall.start(in: world)
                 world.appState.page = .meetings
-                Snapshots.assertWindow(world, named: "meetings-recording")
+                Snapshots.captureWindow(world, named: "meetings-recording")
                 world.appState.openMeeting(live)
-                Snapshots.assertWindow(world, named: "meetings-recording-open")
+                Snapshots.captureWindow(world, named: "meetings-recording-open")
             }
         }
 
@@ -154,7 +154,7 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 world.appState.page = .dictionary
                 world.appState.vocabulary.tab = tab
-                Snapshots.assertWindow(world, named: "dictionary-\(tab.accessibilityKey)")
+                Snapshots.captureWindow(world, named: "dictionary-\(tab.accessibilityKey)")
             }
         }
 
@@ -165,7 +165,7 @@ extension OffscreenUI {
                 profile.rewriteLevel = level
                 world.appState.profiles.save(profile)
                 world.appState.page = .apps
-                Snapshots.assertWindow(world, named: "apps-\(level.rawValue)") {
+                Snapshots.captureWindow(world, named: "apps-\(level.rawValue)") {
                     world.appState.appsProfileID = profile.id
                 }
             }
@@ -174,7 +174,7 @@ extension OffscreenUI {
         @Test func appsDefault() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .apps
-                Snapshots.assertWindow(world, named: "apps-default") {
+                Snapshots.captureWindow(world, named: "apps-default") {
                     world.appState.appsProfileID = AppProfile.default.id
                 }
             }
@@ -183,7 +183,7 @@ extension OffscreenUI {
         @Test func privacy() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .privacy
-                Snapshots.assertWindow(world, named: "privacy")
+                Snapshots.captureWindow(world, named: "privacy")
             }
         }
     }

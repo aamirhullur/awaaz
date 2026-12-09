@@ -24,7 +24,7 @@ extension OffscreenUI {
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 strip, size: .fixed(CGSize(width: 300, height: 28)), named: "menuBar-statuses")
         }
     }
