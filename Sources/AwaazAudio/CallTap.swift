@@ -17,6 +17,12 @@ public final class CallTap: TrackCapturing {
         self.init(matching: { $0.belongs(to: bundleID) })
     }
 
+    // ADR 0003 D221
+    /// A tap on every process but Awaaz's own: all the sound this Mac plays, for a meeting started with no app to name.
+    public static func everyApp() -> CallTap {
+        CallTap(matching: { _ in true })
+    }
+
     init(
         matching matches: @escaping @Sendable (AudioProcess) -> Bool, ownPID: pid_t = getpid(),
         lists: @escaping @Sendable () -> AsyncStream<[AudioProcess]> = CallTap.processLists,

@@ -2152,7 +2152,7 @@ While a meeting starts, records or finishes, Delete All stays off and its row sa
 
 Where: `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu), `Sources/Awaaz/MenuBar/MenuContent.swift` (MenuContent.meeting)
 
-Below the listening toggle the menu offers Record <App> Call for each app using a microphone (ADR 0010 D102) while nothing records. While a meeting records it shows one line, Recording <App> call with the time since it started as of when the menu opened, and Stop Recording. While a meeting starts or finishes its line says so, without a button, and a meeting that failed to start says why until the next try. Titles follow the menu's title case.
+Below the listening toggle the menu offers Record <App> Call for each app using a microphone (ADR 0010 D102) while nothing records, then a start by hand, Record Meeting in <App> or Record Meeting (ADR 0017 D50). While a meeting records it shows one line, Recording <App> call with the time since it started as of when the menu opened, and Stop Recording. While a meeting starts or finishes its line says so, without a button, and a meeting that failed to start says why until the next try. Titles follow the menu's title case.
 
 ### D360. Announce the missed take count with Today
 

@@ -52,7 +52,8 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
     }
 
     static func title(of meeting: MeetingRecord) -> String {
-        meeting.title ?? "\(meeting.appName ?? "Unknown") call"
+        // ADR 0017 D50
+        meeting.title ?? meeting.appName.map { "\($0) call" } ?? "Meeting"
     }
 
     static func durationLabel(_ duration: TimeInterval) -> String {
