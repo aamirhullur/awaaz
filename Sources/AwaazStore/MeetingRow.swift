@@ -35,16 +35,10 @@ struct MeetingRow: Codable, FetchableRecord, PersistableRecord {
         guard let state = MeetingRecord.State(rawValue: state) else {
             throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting state \(state)")
         }
-        let ended: MeetingRecord.Ending? = try ending.map { ending in
-            guard let known = MeetingRecord.Ending(rawValue: ending) else {
-                throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting ending \(ending)")
-            }
-            return known
-        }
         return MeetingRecord(
             id: uuid, startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
             endedAt: endedAt.map(Date.init(timeIntervalSinceReferenceDate:)), title: title,
             appBundleID: appBundleID, appName: appName, state: state, locale: locale,
-            ending: ended)
+            ending: ending.flatMap(MeetingRecord.Ending.init(rawValue:)))
     }
 }
