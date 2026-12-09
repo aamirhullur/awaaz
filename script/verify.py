@@ -68,6 +68,11 @@ TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "threa
 TEST_WIDTH = 16
 # ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
+# ADR 0013 D399
+WARM_TEST = "warmsTheTextReader"
+WARM_KEY = "AWAAZ_WARM_TEXT_READER"
+WARMED = "TextCheckWarmUp: the text reader read a line"
+COMPILE_FAILED = "create_precompiled_compute_operation"
 # ADR 0014 D112
 SHOWN_PER_FAILURE = 40
 SHOWN_IN_ALL = 400
@@ -234,12 +239,13 @@ class Bundles:
             env["DYLD_INSERT_LIBRARIES"] = ":".join(str(runtime) for runtime in runtimes)
         return env
 
-    def run(self, name, filters, log, limit):
+    def run(self, name, filters, log, limit, extra=None):
         """The bundle's exit status and seconds; a status of None when it ran past `limit`
         seconds and was stopped."""
         started = time.monotonic()
         with open(log, "w") as output:
-            process = subprocess.Popen(self.command(name, filters), env=self.environment(name),
+            process = subprocess.Popen(self.command(name, filters),
+                                       env={**self.environment(name), **(extra or {})},
                                        cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
                 status = process.wait(timeout=limit)
@@ -259,6 +265,46 @@ class Bundles:
                     process.wait()
                 return None, time.monotonic() - started
         return status, time.monotonic() - started
+
+
+def warm_failure(status, text, limit):
+    """What a warm-up that read no text did instead, for its FAIL line."""
+    if status is None:
+        return f"hung past {limit} s and was stopped"
+    if COMPILE_FAILED in text:
+        return f"failed in its Core ML compile ({COMPILE_FAILED}), exit status {status}"
+    if status < 0:
+        return f"crashed (signal {-status})"
+    ran = re.search(r"Test run with (\d+) tests? ", text)
+    if not ran or ran.group(1) == "0":
+        return f"ran no test, exit status {status}"
+    if status:
+        return f"failed, exit status {status}: {', '.join(failures(text)) or 'no test named'}"
+    return f"passed without reading any text, as it does when {WARM_KEY} is not set"
+
+
+# ADR 0013 D399
+def warm_text_reader(bundles, logs, limit):
+    """Reads text once in a process of its own before the UI shards start, so the shards find
+    the text reader's model compiled: None once it has read, else what each try did instead.
+    The first compile on a Mac can fail in Core ML and a new process then finds the model
+    compiled, so a try that failed in that compile is tried once more, and nothing else is."""
+    tries = []
+    for attempt in (1, 2):
+        log = logs / f"AwaazUITests-warm-{attempt}.log"
+        status, _ = bundles.run("AwaazUITests", [WARM_TEST], log, limit, {WARM_KEY: "1"})
+        text = Path(log).read_text(errors="replace")
+        if status == 0 and WARMED in text:
+            return None
+        what = warm_failure(status, text, limit)
+        tries.append(f"try {attempt} {what}, log {log}")
+        again = attempt == 1 and COMPILE_FAILED in text
+        say(f"    the text reader's warm-up {what}"
+            f"{', trying once more in a new process' if again else ''}: {log}")
+        if not again:
+            break
+    return ("the text reader's warm-up read nothing, so the UI shards did not start: "
+            + "; ".join(tries))
 
 
 def tree_of(pid):
@@ -548,8 +594,13 @@ def verify(check, args, root_tree, targets, toolchain):
         return False
     say(f"    built in {time.monotonic() - started:.0f} s")
     bundles = Bundles(config["scratch"], config["flags"])
+    unwarmed = None
+    if "AwaazUITests" in pending:
+        unwarmed = warm_text_reader(bundles, logs, TIME_LIMITS[check])
     jobs = []
     for name in pending:
+        if name == "AwaazUITests" and unwarmed:
+            continue
         if name == "AwaazUITests":
             for index, filters in enumerate(shards(bundles.tests(name), UI_SHARDS)):
                 jobs.append((name, filters, logs / f"{name}-{index}.log"))
@@ -565,6 +616,11 @@ def verify(check, args, root_tree, targets, toolchain):
             results.setdefault(name, []).append((status, seconds, log))
     ok = True
     for name in pending:
+        if name == "AwaazUITests" and unwarmed:
+            forget(check, digests[name])
+            ok = False
+            say(f"    FAIL {name}: {unwarmed}")
+            continue
         runs = results[name]
         seconds = max(seconds for _, seconds, _ in runs)
         text = "".join(Path(log).read_text(errors="replace") for _, _, log in runs)

@@ -21,8 +21,7 @@ final class PreviewModel {
     var contentSize = CGSize.zero
     var isPresented = false
     // ADR 0011 D237
-    var dispatchProgress: Double = 0
-    var dispatchOpacity: Double = 1
+    var dispatch = DispatchFrame.still
     var textHeight: CGFloat = 0
     // ADR 0011 D238
     var dispatchTarget: CGPoint?
@@ -58,6 +57,10 @@ final class PreviewModel {
     @ObservationIgnored private var noticeElapsed: (() -> Duration)?
     // ADR 0013 D74
     @ObservationIgnored var wordClock: () -> Date = { .now }
+    // ADR 0011 D392
+    @ObservationIgnored var reduceMotion: () -> Bool = {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let stopwatch: () -> () -> Duration
 
@@ -140,8 +143,7 @@ final class PreviewModel {
 
     func dispatchFinished() {
         leavesByDispatch = false
-        dispatchProgress = 0
-        dispatchOpacity = 1
+        dispatch = .still
     }
 
     private func textChanged() {
@@ -213,8 +215,8 @@ final class PreviewModel {
             if isShown || phase != .nothingHeard {
                 show()
             }
-            if autoHides, let duration = phase.hold {
-                let dispatches = phase.dispatches && dispatchTarget != nil
+            let dispatches = phase.dispatches && dispatchTarget != nil
+            if autoHides, let duration = phase.hold(dispatching: dispatches && !reduceMotion()) {
                 let next: PreviewPhase = phase == .carryMissed ? .carrying : .idle
                 hold = Task {
                     try? await clock.sleep(for: duration)
