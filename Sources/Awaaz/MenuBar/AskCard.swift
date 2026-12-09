@@ -13,6 +13,7 @@ struct AskCard: View {
         var takesAlways = true
 
         var title: String { event.map { "Keep \($0) as text?" } ?? "Keep this \(call) as text?" }
+        var alwaysTitle: String { "Always for \(ruleName)" }
         var neverHelp: String {
             let never = "Awaaz will not ask about \(ruleName) calls again"
             guard !takesAlways else { return never }
@@ -20,6 +21,9 @@ struct AskCard: View {
                 "\(never). A call Awaaz can name in \(ruleName), such as Google Meet, still asks."
         }
     }
+
+    static let promise = "Words and screens stay on this Mac. No audio."
+    static let neverTitle = "Never ask"
 
     let ask: Ask
     let icon: NSImage?
@@ -65,6 +69,7 @@ struct AskCard: View {
             }
             .frame(width: Brand.Meeting.askIconSize, height: Brand.Meeting.askIconSize)
             .accessibilityHidden(true)
+            .layoutProbe("icon")
             VStack(alignment: .leading, spacing: Brand.Meeting.cardTextGap) {
                 Text(ask.title)
                     .font(Brand.Meeting.title)
@@ -72,22 +77,25 @@ struct AskCard: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("meeting.ask.title")
-                Text("Words and screens stay on this Mac. No audio.")
+                    .layoutProbe("title")
+                Text(Self.promise)
                     .font(Brand.Meeting.cardDetail)
                     .foregroundStyle(Brand.Color.textSecondary)
+                    .layoutProbe("promise")
                 HStack(spacing: Brand.Meeting.cardButtonGap) {
                     // ADR 0017 D35
                     if ask.takesAlways {
-                        Toggle("Always for \(ask.ruleName)", isOn: $always)
+                        Toggle(ask.alwaysTitle, isOn: $always)
                             .toggleStyle(Check())
                             .font(Brand.Meeting.cardDetail)
                             .foregroundStyle(Brand.Color.textSecondary)
                             .lineLimit(1)
                             .accessibilityIdentifier("meeting.ask.always")
+                            .layoutProbe("always")
                     }
                     Spacer(minLength: Brand.Meeting.cardButtonGap)
                     // ADR 0011 D387
-                    Button("Never ask", action: never)
+                    Button(Self.neverTitle, action: never)
                         .buttonStyle(.plain)
                         .font(Brand.Meeting.cardDetail)
                         .foregroundStyle(Brand.Color.textSecondary)
@@ -95,13 +103,16 @@ struct AskCard: View {
                         .help(ask.neverHelp)
                         .accessibilityLabel("Never ask about \(ask.ruleName) calls")
                         .accessibilityIdentifier("meeting.ask.never")
+                        .layoutProbe("never")
                     Button("Not now", action: notNow)
                         .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
                         .fixedSize()
+                        .layoutProbe("notNow")
                     Button("Keep") { keep(always && ask.takesAlways) }
                         .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))
                         .fixedSize()
                         .accessibilityHint("Keeps this call as text")
+                        .layoutProbe("keep")
                 }
                 .padding(.top, Brand.Meeting.askRowGap)
             }
@@ -111,6 +122,8 @@ struct AskCard: View {
         .padding(.top, Brand.Meeting.padding)
         .padding(.bottom, Brand.Meeting.cardPaddingBottom)
         .frame(width: Brand.Meeting.askWidth)
+        // ADR 0013 D285
+        .layoutProbe("card")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting.ask")
     }
@@ -142,6 +155,7 @@ struct AskCard: View {
                         .frame(
                             width: Brand.Meeting.askCheckSize, height: Brand.Meeting.askCheckSize)
                     configuration.label
+                        .layoutProbe("always.label")
                 }
                 .contentShape(Rectangle())
             }
