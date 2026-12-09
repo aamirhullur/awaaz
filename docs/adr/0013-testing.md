@@ -1288,9 +1288,9 @@ Moves the clock on from one sleep's deadline to the next, at most `budget` in al
 
 ### D221. Stop ends sleeps to free captures
 
-Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.stop)
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.stop, TestClock.register), `Tests/AwaazTests/TestClockStopTests.swift` (TestClockStopTests)
 
-Ends every sleep still waiting, as cancelled, for a test that is over: a task asleep on a clock no test will move again would hold what it captured, a coordinator and its store, until the process exits.
+Ends every sleep still waiting, as cancelled, for a test that is over: a task asleep on a clock no test will move again would hold what it captured, a coordinator and its store, until the process exits. A sleep that starts after `stop` ends the same way at once: `stop` marks the clock stopped under the lock a sleep registers with, and the sleep reads the mark there. Before this, a task that went back to sleep after the test was over, which a sleep ended by `stop` and caught with `try?` can do, was listed on the clock and never woken; `TestClockStopTests` starts a sleep on a stopped clock, which was left waiting every time before this. Code that catches the end of a sleep and sleeps again in a loop, with no other way out and on a clock that no longer moves, now spins instead of waiting forever; on 2026-12-09 the only such loop under Sources/ is `MicrophoneCapture.stop`'s wait for the release tail, and no test that drives it stops its clock.
 
 ### D222. Regex made at each use
 

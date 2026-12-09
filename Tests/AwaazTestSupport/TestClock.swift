@@ -51,6 +51,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         var woken = 0
         var advancing = 0
         var lateWakes: [CheckedContinuation<Void, Never>] = []
+        var stopped = false
     }
 
     private let state = Mutex(State())
@@ -153,7 +154,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         // ADR 0013 D218
         beforeRegistering()
         let ended = state.withLock { state -> Result<Void, any Error>? in
-            if Task.isCancelled { return .failure(CancellationError()) }
+            if Task.isCancelled || state.stopped { return .failure(CancellationError()) }
             guard state.now < deadline else { return .success(()) }
             state.sleepers.append(
                 Sleeper(id: id, deadline: deadline, continuation: continuation, setBy: setBy))
@@ -217,6 +218,7 @@ public nonisolated final class TestClock: Clock, Sendable {
     // ADR 0013 D221
     public func stop() {
         let sleepers = state.withLock { state in
+            state.stopped = true
             defer { state.sleepers.removeAll() }
             return state.sleepers
         }
