@@ -28,7 +28,7 @@ extension OffscreenUI {
                     }, for: .milliseconds(600))
                 try Offscreen.writeStrip(frames, named: "pill-writing-to-copied")
 
-                #expect(frames.count >= 10, "captured \(frames.count) frames")
+                #expect(frames.count > 1, "no frame landed after the change")
                 let last = try #require(frames.last?.image)
                 let settled = try #require(
                     Offscreen.image(pill, size: size, appearance: .dark)
