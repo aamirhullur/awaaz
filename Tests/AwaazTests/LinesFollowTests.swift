@@ -577,4 +577,125 @@ import Testing
             measured == .stay && rested == .hold && !follow.isFollowing,
             "rows measured again below the reader pull nothing back down")
     }
+
+    static func readingAbove(_ offset: CGFloat, content: CGFloat) -> LinesFollow {
+        var follow = LinesFollow()
+        let read = tall(offset, content: content)
+        _ = follow.moved(from: tall(content - 133, content: content), to: read, by: .person)
+        #expect(follow.settled(at: read) == .hold)
+        return follow
+    }
+
+    @Test func aWheelNotchDuringLatestsJumpStopsFollowingThoughItsReportCarriesTheJump() {
+        var follow = Self.readingAbove(30_000, content: 104_700)
+        #expect(follow.jump(at: Self.tall(30_000, content: 104_700)) == .end)
+        let flying = Self.tall(31_500, content: 104_700)
+        _ = follow.moved(from: Self.tall(30_000, content: 104_700), to: flying, by: .list)
+        let notch = follow.marked(.live, at: flying)
+        let after = Self.tall(50_550, content: 104_700)
+        let merged = follow.moved(from: flying, to: after, by: .person)
+        let idle = follow.settled(at: after)
+        #expect(notch == .stay && merged == .stay && idle == .stay)
+        #expect(
+            !follow.isFollowing,
+            "the notch's live scroll began before its report, which still went down with the jump")
+        let ended = follow.liveEnded(at: after)
+        #expect(ended == .hold && !follow.isFollowing, "nothing takes the list on to the bottom")
+    }
+
+    @Test func aKnobDragWhosePhaseGoesIdleWhileHeldLeavesTheListWhereTheKnobPutsIt() {
+        var follow = Self.readingAbove(31_000, content: 104_000)
+        _ = follow.jump(at: Self.tall(31_000, content: 104_000))
+        let flying = Self.tall(45_000, content: 104_000)
+        _ = follow.moved(from: Self.tall(31_000, content: 104_000), to: flying, by: .list)
+        let down = follow.marked(.live, at: flying)
+        let interacting = follow.marked(.phase, at: flying)
+        let idle = follow.settled(at: flying)
+        #expect(down == .stay && interacting == .stay)
+        #expect(
+            idle == .stay && !follow.isFollowing,
+            "the knob is still held, so its phase going idle asks nothing")
+        var at = flying
+        for step in 1...6 {
+            let next = Self.tall(45_000 - CGFloat(step) * 1_000, content: 104_000)
+            let drag = follow.moved(from: at, to: next, by: .nobody)
+            #expect(
+                drag == .stay && !follow.isFollowing, "each drag is the person's, with no phase")
+            at = next
+        }
+        let up = follow.liveEnded(at: at)
+        #expect(up == .hold && !follow.isFollowing, "let go, the list stays where the knob left it")
+    }
+
+    @Test func aScrollerSetDuringLatestsJumpStopsTheJumpWhereTheSetLeftTheList() {
+        var follow = Self.readingAbove(31_200, content: 104_600)
+        _ = follow.jump(at: Self.tall(31_200, content: 104_600))
+        let flying = Self.tall(31_400, content: 104_600)
+        _ = follow.moved(from: Self.tall(31_200, content: 104_600), to: flying, by: .list)
+        let set = Self.tall(52_300, content: 104_600)
+        let marked = follow.marked(.scroller, at: set)
+        #expect(
+            marked == .hold && !follow.isFollowing,
+            "Accessibility's set stops the jump's animation where it left the list")
+        let report = follow.moved(from: flying, to: set, by: .list)
+        let rested = follow.settled(at: set)
+        #expect(report == .stay && rested == .hold && !follow.isFollowing)
+    }
+
+    @Test func aScrollerSetDuringACatchUpStopsItsAnimationWhereTheSetLeftTheList() {
+        for landed in [false, true] {
+            var follow = LinesFollow()
+            let grew = Self.tall(102_353, content: 102_534)
+            let asked = follow.moved(
+                from: Self.tall(102_353, content: 102_486), to: grew, by: .nobody)
+            #expect(asked == .bottom)
+            var here = Self.tall(102_375, content: 102_534)
+            _ = follow.moved(from: grew, to: here, by: .nobody)
+            if landed {
+                let bottom = Self.tall(102_401, content: 102_534)
+                _ = follow.moved(from: here, to: bottom, by: .nobody)
+                here = bottom
+            }
+            let set = Self.tall(51_190, content: 102_534)
+            let marked = follow.marked(.scroller, at: set)
+            #expect(
+                marked == .hold && !follow.isFollowing,
+                "the catch-up's animation, still in flight, stops where the set left the list")
+            let report = follow.moved(from: here, to: set, by: .nobody)
+            #expect(report != .bottom && !follow.isFollowing)
+            let back = follow.moved(
+                from: set, to: Self.tall(102_401, content: 102_534), by: .nobody)
+            #expect(
+                back == .stay && !follow.isFollowing,
+                "a move with no marker never turns following back on (landed \(landed))")
+        }
+    }
+
+    @Test func aLoadedRemeasureCycleWithNobodyScrollingNeverStopsFollowing() {
+        var follow = LinesFollow()
+        let grew = Self.tall(1_444, content: 1_650)
+        #expect(
+            follow.moved(from: Self.tall(1_444, content: 1_577), to: grew, by: .nobody) == .bottom)
+        var here = Self.tall(1_517, content: 1_650)
+        let landed = follow.moved(from: grew, to: here, by: .nobody)
+        #expect(landed == .stay && follow.isFollowing, "the catch-up reached the bottom")
+        for bounce: CGFloat in [26, 73, 131, 40, 104, 55, 88, 31, 117, 62] {
+            let shrank = Self.tall(here.offset, content: 1_650 - bounce)
+            let shifted = Self.tall(here.offset - bounce - 12, content: 1_650 - bounce)
+            let regrown = Self.tall(shifted.offset, content: 1_650)
+            for (old, new) in [(here, shrank), (shrank, shifted), (shifted, regrown)] {
+                let request = follow.moved(from: old, to: new, by: .nobody)
+                #expect(
+                    follow.isFollowing && request != .hold,
+                    "rows measured again by \(bounce) pt before the rest are not a reader")
+            }
+            here = Self.tall(1_517, content: 1_650)
+            _ = follow.moved(from: regrown, to: here, by: .list)
+        }
+        let short = Self.tall(1_480, content: 1_650)
+        let rested = follow.settled(at: short)
+        #expect(
+            rested == .bottom && follow.isFollowing,
+            "at rest short of the bottom, the list goes the rest of the way")
+    }
 }
