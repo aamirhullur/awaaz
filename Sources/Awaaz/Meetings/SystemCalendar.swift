@@ -2,7 +2,6 @@ import AwaazCore
 import AwaazMeetings
 import EventKit
 import Foundation
-import Synchronization
 import os
 
 // ADR 0017 D29
@@ -50,17 +49,11 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         }
     }
 
-    // ADR 0017 D54
-    private static let shared = Mutex(EKEventStore())
-
     private static func readNow(from start: Date, to end: Date) -> [CalendarEvent] {
-        shared.withLock { store in
-            let own = store.defaultCalendarForNewEvents?.calendarIdentifier
-            let overlapping = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-            return store.events(matching: overlapping).map {
-                CalendarEvent($0, defaultCalendar: own)
-            }
-        }
+        let store = EKEventStore()
+        let own = store.defaultCalendarForNewEvents?.calendarIdentifier
+        let overlapping = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        return store.events(matching: overlapping).map { CalendarEvent($0, defaultCalendar: own) }
     }
 }
 
