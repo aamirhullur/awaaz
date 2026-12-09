@@ -5,8 +5,8 @@ import Testing
 @Suite struct ScreenWordsTests {
 
     @Test func uncommonWordsCountWhereverTheyStand() {
-        let screen = ScreenWords(text: "Vresk\nopen the mobbin page for the aevon repo")
-        #expect(Set(screen.names) == ["Vresk", "mobbin", "aevon"])
+        let screen = ScreenWords(text: "Dresk\nopen the mobbin page for the aevon repo")
+        #expect(Set(screen.names) == ["Dresk", "mobbin", "aevon"])
     }
 
     @Test func aCommonWordCountsOnlyCapitalisedInsideASentence() {
@@ -77,18 +77,18 @@ import Testing
     }
 
     @Test func anUncommonHeardWordTheScreenAlsoShowsStays() {
-        let screen = "the vresc tool and the vresc tool beside the Vresk bot"
-        #expect(corrected("use vresc now", screen: screen) == "use vresc now")
+        let screen = "the dresc tool and the dresc tool beside the Dresk bot"
+        #expect(corrected("use dresc now", screen: screen) == "use dresc now")
     }
 
     @Test func aNearMissOfAnUncommonScreenWordIsFixed() {
-        let screen = "Like the Vresk bot or Tamsel notes"
-        #expect(corrected("similar to the vresc bot", screen: screen) == "similar to the Vresk bot")
+        let screen = "Like the Dresk bot or Tamsel notes"
+        #expect(corrected("similar to the dresc bot", screen: screen) == "similar to the Dresk bot")
     }
 
     @Test func aPossessiveNearMissKeepsItsEnding() {
-        let screen = "Like the Vresk bot or Tamsel notes"
-        #expect(corrected("open vresc's reply", screen: screen) == "open Vresk's reply")
+        let screen = "Like the Dresk bot or Tamsel notes"
+        #expect(corrected("open dresc's reply", screen: screen) == "open Dresk's reply")
     }
 
     @Test func aContractionIsNeverAScreenWord() {
@@ -165,7 +165,7 @@ import Testing
         "syllables",
         arguments: [
             ("cloud", 1), ("claude", 1), ("clawed", 1), ("sonnet", 2), ("sent", 1),
-            ("signed", 1), ("evan", 2), ("aevon", 2), ("vresk", 1), ("omar", 2),
+            ("signed", 1), ("evan", 2), ("aevon", 2), ("dresk", 1), ("omar", 2),
         ])
     func syllables(word: String, count: Int) {
         #expect(DictionaryMatcher.syllables(word) == count)
@@ -194,8 +194,8 @@ import Testing
     }
 
     @Test func aNameKeepsTheSpellingItHasAsAName() {
-        let screen = "the vresk bot pasted, so ask the Vresk bot again"
-        #expect(ScreenWords(text: screen).names == ["Vresk"])
+        let screen = "the dresk bot pasted, so ask the Dresk bot again"
+        #expect(ScreenWords(text: screen).names == ["Dresk"])
     }
 
     @Test func aCommonWordAfterAnotherNameStays() {
@@ -211,8 +211,8 @@ import Testing
     // ADR 0017 D25
     @Test func knownNamesCountWhereverTheyStandAheadOfTheScreens() {
         let screen = ScreenWords(
-            known: ["Velsar Okonji", "Okonji's team"], adding: ScreenWords(text: "Vresk\nOkonji"))
-        #expect(screen.names == ["Velsar", "Okonji", "Vresk"])
+            known: ["Velsar Okonji", "Okonji's team"], adding: ScreenWords(text: "Dresk\nOkonji"))
+        #expect(screen.names == ["Velsar", "Okonji", "Dresk"])
         #expect(screen.known == ["Velsar", "Okonji", "team"])
         #expect(ScreenWords(known: [], adding: ScreenWords()) == ScreenWords())
         #expect(ScreenWords(known: ["2026", "Q3"]).names == ["Q3"])

@@ -125,9 +125,9 @@ import Testing
 
     @Test func aPhraseOfEverydayWordsIsPlural() {
         let word = outcome(
-            .addedWord, pasted: "a mirror", typed: "Amire", spoken: "a mirror", written: "Amire")
-        let line = lines("ask a mirror", outcomes: [word], words: ["Amire"]).first
-        #expect(line?.text.contains("a mirror are everyday words, so") == true)
+            .addedWord, pasted: "a carrot", typed: "Acare", spoken: "a carrot", written: "Acare")
+        let line = lines("ask a carrot", outcomes: [word], words: ["Acare"]).first
+        #expect(line?.text.contains("a carrot are everyday words, so") == true)
         #expect(line?.underlines == [NSRange(location: 4, length: 8)])
     }
 

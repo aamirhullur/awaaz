@@ -10,7 +10,7 @@ import Testing
         words: ["GRDB", "awaaz"],
         replacements: [
             Replacement(spoken: "tech tips", written: "tech debt"),
-            Replacement(spoken: "a mirror", written: "Amire"),
+            Replacement(spoken: "a carrot", written: "Acare"),
         ],
         snippets: [
             Snippet(trigger: "my email", text: "name@example.com"),
@@ -21,7 +21,7 @@ import Testing
         let rows = DictionaryRows.replacements(from: vocabulary)
         #expect(
             rows == [
-                DictionaryRow(heard: "a mirror", written: "Amire"),
+                DictionaryRow(heard: "a carrot", written: "Acare"),
                 DictionaryRow(heard: "awaaz", written: "awaaz"),
                 DictionaryRow(heard: "GRDB", written: "GRDB"),
                 DictionaryRow(heard: "tech tips", written: "tech debt"),
@@ -250,16 +250,16 @@ import Testing
                 words: ["GRDB"],
                 replacements: [
                     Replacement(spoken: "Edne", written: "Aedne"),
-                    Replacement(spoken: "a mirror", written: "Amire"),
+                    Replacement(spoken: "a carrot", written: "Acare"),
                     Replacement(spoken: "tech tips", written: "tech debt"),
                 ],
                 learned: ["Edne"]),
             records: [
                 Self.record("Edne", "Aedne", .learned, at: Self.now, app: "Slack", fired: 6),
-                Self.record("a mirror", "Amire", .typed, at: nil, fired: 31),
+                Self.record("a carrot", "Acare", .typed, at: nil, fired: 31),
                 Self.record("tech tips", "tech debt", .typed, at: Self.now, fired: 2),
             ])
-        #expect(rows.map(\.heard) == ["a mirror", "Edne", "GRDB", "tech tips"])
+        #expect(rows.map(\.heard) == ["a carrot", "Edne", "GRDB", "tech tips"])
         #expect(rows.map(\.isLearned) == [false, true, false, false])
         #expect(
             rows.map(DictionaryRows.fired)
@@ -471,10 +471,10 @@ import Testing
     }
 
     @Test func searchMatchesEitherSideIgnoringCase() {
-        let row = DictionaryRow(heard: "a mirror", written: "Amire")
+        let row = DictionaryRow(heard: "a carrot", written: "Acare")
         #expect(row.matches(""))
-        #expect(row.matches("MIRROR"))
-        #expect(row.matches("ami"))
+        #expect(row.matches("CARROT"))
+        #expect(row.matches("aca"))
         #expect(!row.matches("debt"))
     }
 }

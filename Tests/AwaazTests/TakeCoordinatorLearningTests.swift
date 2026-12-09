@@ -870,8 +870,8 @@ import Testing
     @Test func aLearnedRuleIsAnnouncedAfterNoticesGoQuiet() async throws {
         let words = [
             ("this is thick enough for now", "this is theek enough for now", "theek"),
-            ("ping Rita about the release plan", "ping Ritha about the release plan", "Ritha"),
-            ("tell a mirror the build is ready now", "tell Amire the build is ready now", "Amire"),
+            ("ping Atlas about the release plan", "ping Athlas about the release plan", "Athlas"),
+            ("tell a carrot the build is ready now", "tell Acare the build is ready now", "Acare"),
             (
                 "the post grass server is down again today",
                 "the Postgres server is down again today", "Postgres"

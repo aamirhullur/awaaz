@@ -980,7 +980,7 @@ The words it knows; none by default, so a heard word counts as a mishearing.
 
 ### D163. Awaaz heard with a v
 
-Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.realFixesOfAwaazFromTheFirstTry)
+Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.fixesLikeTheFirstTryOfAwaaz)
 
 Real fixes, 2026-10-04: the engine hears "awaaz" with a "v". The test's other two fixes use made-up words of the same shape.
 
@@ -1186,7 +1186,7 @@ two fixes and one take left as heard is not enough.
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.closeSpelling)
 
-One in three lets name variants through, Rita and Ritha, and little else.
+One in three lets name variants through, as the made-up "Athlas" for "Atlas", and little else.
 
 ### D198. Single word pastes never teach
 
@@ -1198,7 +1198,7 @@ A single-word paste changes all of itself, so it never teaches: too little conte
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.mostWords)
 
-a mishearing spans a word or a short phrase ("a mirror" for "Amire"), never a clause.
+a mishearing spans a word or a short phrase ("a carrot" for "Acare"), never a clause.
 
 ### D200. Learner errs toward learning nothing, stays pure
 
