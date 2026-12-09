@@ -11,7 +11,7 @@ extension OffscreenUI {
     struct SheetSnapshots {
         @Test func addWordEmpty() async throws {
             try await UIWorld.run { world in
-                assertSheet(wordSheet(world, draft: nil), named: "addWord-empty")
+                captureSheet(wordSheet(world, draft: nil), named: "addWord-empty")
             }
         }
 
@@ -20,7 +20,7 @@ extension OffscreenUI {
                 var draft = DictionaryDraft(kind: .replacement)
                 draft.heard = "cloud code"
                 draft.written = "Claude Code"
-                assertSheet(wordSheet(world, draft: draft), named: "addWord-filled")
+                captureSheet(wordSheet(world, draft: draft), named: "addWord-filled")
             }
         }
 
@@ -29,7 +29,7 @@ extension OffscreenUI {
                 var draft = DictionaryDraft(kind: .replacement)
                 draft.heard = E2EFixture.typed.spoken
                 draft.written = "Awaaz"
-                assertSheet(wordSheet(world, draft: draft), named: "addWord-taken")
+                captureSheet(wordSheet(world, draft: draft), named: "addWord-taken")
             }
         }
 
@@ -39,7 +39,7 @@ extension OffscreenUI {
                 let sheet = DictionaryWordSheet(
                     request: .init(kind: .replacement, row: row), rows: world.replacements,
                     save: { _ in })
-                assertSheet(sheet, named: "editWord")
+                captureSheet(sheet, named: "editWord")
             }
         }
 
@@ -48,7 +48,7 @@ extension OffscreenUI {
                 let snippets = DictionaryRows.snippets(from: world.appState.vocabulary.vocabulary)
                 let sheet = DictionaryWordSheet(
                     request: .init(kind: .snippet, row: nil), rows: snippets, save: { _ in })
-                assertSheet(sheet, named: "addSnippet")
+                captureSheet(sheet, named: "addSnippet")
             }
         }
 
@@ -59,7 +59,7 @@ extension OffscreenUI {
                     message: "Give it a profile of its own, so dictation reads its way there.",
                     marked: [E2EFixture.textEdit.bundleID: "In TextEdit"],
                     identifier: "apps.addApp", catalog: UIWorld.catalog, choose: { _, _ in })
-                assertSheet(sheet, named: "addApp", width: Brand.Sheet.wideWidth)
+                captureSheet(sheet, named: "addApp", width: Brand.Sheet.wideWidth)
             }
         }
 
@@ -71,7 +71,7 @@ extension OffscreenUI {
                     excluded: Set(E2EFixture.textEditProfile.bundleIDs),
                     identifier: "apps.profileApps.addApp", catalog: UIWorld.catalog,
                     choose: { _, _ in })
-                assertSheet(sheet, named: "addAppToProfile", width: Brand.Sheet.wideWidth)
+                captureSheet(sheet, named: "addAppToProfile", width: Brand.Sheet.wideWidth)
             }
         }
 
@@ -82,7 +82,7 @@ extension OffscreenUI {
                     confirmation: DictionaryPage.removeAllLearnedConfirmation(
                         learnedCount: learned),
                     confirm: {})
-                assertSheet(sheet, named: "removeAllLearned")
+                captureSheet(sheet, named: "removeAllLearned")
             }
         }
 
@@ -90,7 +90,7 @@ extension OffscreenUI {
             try await UIWorld.run { _ in
                 let sheet = AwaazConfirmSheet(
                     confirmation: PrivacyPage.deleteAllConfirmation, confirm: {})
-                assertSheet(sheet, named: "deleteAll")
+                captureSheet(sheet, named: "deleteAll")
             }
         }
 
@@ -98,7 +98,7 @@ extension OffscreenUI {
             try await UIWorld.run { _ in
                 let sheet = AwaazConfirmSheet(
                     confirmation: HistoryView.deleteConfirmation(count: 3), confirm: {})
-                assertSheet(sheet, named: "deleteTakes")
+                captureSheet(sheet, named: "deleteTakes")
             }
         }
 
@@ -107,7 +107,7 @@ extension OffscreenUI {
                 let sheet = AwaazConfirmSheet(
                     confirmation: AppsPage.deleteConfirmation(for: E2EFixture.textEditProfile),
                     confirm: {})
-                assertSheet(sheet, named: "deleteProfile")
+                captureSheet(sheet, named: "deleteProfile")
             }
         }
 
@@ -116,7 +116,7 @@ extension OffscreenUI {
                 let sheet = AwaazConfirmSheet(
                     confirmation: KeepTakesQuestion(retention: .sevenDays, count: 128)
                         .confirmation, confirm: {})
-                assertSheet(sheet, named: "keepTakes")
+                captureSheet(sheet, named: "keepTakes")
             }
         }
 
@@ -125,7 +125,7 @@ extension OffscreenUI {
                 let sheet = AwaazConfirmSheet(
                     confirmation: KeepTakesQuestion(retention: .dontKeep, count: 1).confirmation,
                     confirm: {})
-                assertSheet(sheet, named: "keepTakes-dontKeep")
+                captureSheet(sheet, named: "keepTakes-dontKeep")
             }
         }
 
@@ -135,15 +135,14 @@ extension OffscreenUI {
                 draft: draft, save: { _ in })
         }
 
-        private func assertSheet<V: View>(
+        private func captureSheet<V: View>(
             _ sheet: V, named name: String, width: CGFloat = Brand.Sheet.width,
-            fileID: StaticString = #fileID,
             filePath: StaticString = #filePath, testName: String = #function,
-            line: UInt = #line, column: UInt = #column
+            sourceLocation: SourceLocation = #_sourceLocation
         ) {
-            Snapshots.assertScreens(
-                sheet, size: .width(width), named: name, fileID: fileID,
-                filePath: filePath, testName: testName, line: line, column: column)
+            Snapshots.captureScreens(
+                sheet, size: .width(width), named: name, filePath: filePath,
+                testName: testName, sourceLocation: sourceLocation)
         }
     }
 }

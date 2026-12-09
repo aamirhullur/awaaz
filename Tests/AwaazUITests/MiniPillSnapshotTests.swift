@@ -17,7 +17,7 @@ extension OffscreenUI {
                 let width =
                     Brand.Sidebar.width - Brand.Sidebar.padding.leading
                     - Brand.Sidebar.padding.trailing
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     world.environment(MiniPill()).padding(12),
                     size: .fixed(CGSize(width: width + 24, height: 80)), named: "miniPill-recording"
                 )

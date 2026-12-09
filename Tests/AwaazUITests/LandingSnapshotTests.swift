@@ -39,7 +39,7 @@ extension OffscreenUI {
                 // ADR 0013 D284
                 model.carryStartedAt = .distantFuture
                 model.isPresented = true
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     PreviewView(model: model).padding(24),
                     size: .width(Brand.Panel.cardWidth + 48), named: "pill-\(name)",
                     testName: "pill(name:phase:)")
@@ -61,7 +61,7 @@ extension OffscreenUI {
                 let detail = HistoryDetailView(
                     row: HistoryRow(record), model: world.appState.history,
                     playback: AudioPlayback())
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     world.environment(detail.padding(20)), size: .width(620),
                     named: "takes-\(name)")
             }

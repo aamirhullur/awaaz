@@ -32,7 +32,7 @@ PICTURE_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tiff", ".icns",
     ".mov", ".mp4", ".m4v",
 }
-PICTURE_FOLDERS = ("/__Snapshots__/", "Tests/AwaazE2ETests/References/")
+PICTURE_FOLDERS = ("Tests/AwaazE2ETests/References/",)
 PICTURE_ALLOWED = {
     "assets/*.png": "README screenshots of the fixture's made-up takes, and the icon",
     "Sources/Awaaz/Resources/menubar*.png": "menu bar icons the app ships",
@@ -50,10 +50,6 @@ PERSONAL_ALLOWED = {
 EMAIL_DOMAINS_ALLOWED = {
     "zoom.us": "a call service's own host: the meeting tests show an address there is no call link",
     "meet.google.com": "a call service's own host: the meeting tests show an address there is no call link",
-}
-
-ENV_ALLOWED = {
-    "SNAPSHOT_TESTING_RECORD": "read by the swift-snapshot-testing package, not by this repo",
 }
 
 ADR_SCANNED = ("Sources/", "Tests/", "script/", ".github/", ".claude/", "Extensions/", "Package.swift")
@@ -490,7 +486,7 @@ def check_media(repo):
                 continue
             if any(fnmatch.fnmatchcase(path, pattern) for pattern in PICTURE_ALLOWED):
                 continue
-            problems.append(problem(path, 1, "media", "image or movie outside snapshot and reference folders; upload screenshots to the PR instead"))
+            problems.append(problem(path, 1, "media", "image or movie outside the reference folders; upload screenshots to the PR instead"))
     return problems
 
 
@@ -617,7 +613,7 @@ def span_problems(repo, span, test_words, code_words, env_cache, in_fence):
         if env:
             name = env.group(1)
             if name not in env_cache:
-                env_cache[name] = name in code_words or name in ENV_ALLOWED
+                env_cache[name] = name in code_words
             if not env_cache[name]:
                 yield f"`{name}` is not used anywhere in the code"
             continue
@@ -798,7 +794,7 @@ def self_test():
         ("paragraph", {"docs/a.md": "One line.\n\n- item\n  more\n\n```\ncode\ncode\n```\n"}, {"docs/a.md": "One line\nwrapped.\n"}),
         ("personal", {"docs/a.md": "~/Library and /home/runner/work and a" + at + "example.com\n"}, {"docs/a.md": "see " + home + "someone/x\n"}),
         ("personal", {"docs/a.md": "1+someone" + at + "users.noreply.github.com\n"}, {"script/a.sh": "#!/bin/sh\n# someone" + at + "mail.co\n"}),
-        ("media", {"Tests/AwaazSpeakersTests/Fixtures/synth.flac": None, "Tests/AwaazUITests/__Snapshots__/A/a.png": None}, {"Tests/Fixtures/take.wav": None}),
+        ("media", {"Tests/AwaazSpeakersTests/Fixtures/synth.flac": None, "Tests/AwaazE2ETests/References/a.png": None}, {"Tests/Fixtures/take.wav": None}),
         ("media", {"assets/icon.png": None}, {"docs/shot.png": None}),
         ("md-placement", {"docs/adr/0001-area.md": "# Area\n", "README.md": "# Readme\n"}, {"notes/plan.md": "# Plan\n"}),
         ("md-placement", {}, {"docs/testing.md": "# Testing\n"}),
@@ -809,7 +805,7 @@ def self_test():
         ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "See `MissingTests`.\n"}),
         ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
-        ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
+        ("doc-refs", {"docs/a.md": "Set `AWAAZ_SOME_FLAG=all`.\n", "script/a.sh": "#!/bin/sh\necho \"$AWAAZ_SOME_FLAG\"\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
         ("personal", {"Tests/A.swift": "let notes = \"help" + at + "zoom.us, someone" + at + "meet.google.com\"\n"}, {"Tests/A.swift": "let notes = \"help" + at + "notzoom.us\"\n"}),
         ("personal", {"script/a.sh": "#!/bin/sh\ngit" + at + "github.com:owner/repo\n"}, {"script/a.sh": "#!/bin/sh\necho " + "/ho" + "me/someone/x\n"}),
         ("adr", {}, {"docs/adr/0001-other.md": "### D9. Nine\n"}),

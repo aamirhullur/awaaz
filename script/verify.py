@@ -8,7 +8,7 @@ passed on the same code).
 
 The bundles run straight from the build, in parallel, with the helper `swift test` itself
 uses: `swift test` holds a lock on the build folder and spends about 20 s per call before a
-test runs, so several of it can neither overlap nor be cheap. The UI snapshot suite, all main
+test runs, so several of it can neither overlap nor be cheap. The UI suite, all main
 thread rendering, is split across processes, and is left out of the sanitized runs, where it
 cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at once
 (ADR 0013 D395).
@@ -20,8 +20,7 @@ Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--
                 post-commit hook.
   --force       runs every target, cached or not.
   --dry-run     says which targets would run, and runs nothing.
-  --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
-                only the Mac that recorded them.
+  --skip T      leaves the test target T out.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
   AWAAZ_SCRATCH_PATH  the build folder for tests, .build-verify when unset; in a worktree,

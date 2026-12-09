@@ -1,9 +1,9 @@
 #!/usr/bin/env -S python3 -I
 """Runs AwaazUITests round after round on one machine, the way script/verify.py runs it (the
-text reader's warm-up, then the shards at verify.py's width and job count), with
-AWAAZ_SNAPSHOT_CAPTURE set, so each snapshot test writes its render instead of comparing it
-with a reference. Unlike verify.py it runs the shards even when the warm-up read nothing, so
-a round says what every test does. It builds nothing: build the tests first.
+text reader's warm-up, then the shards at verify.py's width and job count), and keeps each
+round's captures (.build/ui-captures) and motion strips (.build/motion-strip). Unlike
+verify.py it runs the shards even when the warm-up read nothing, so a round says what every
+test does. It builds nothing: build the tests first.
 
 Usage: script/ui-rounds.py ROUNDS OUT
   ROUNDS  how many rounds to run, one after another
@@ -26,7 +26,6 @@ import verify  # noqa: E402
 
 # ADR 0013 D413
 TARGET = "AwaazUITests"
-CAPTURE_KEY = "AWAAZ_SNAPSHOT_CAPTURE"
 READER = re.compile(r"e5rt|nilError|create_precompiled_compute_operation")
 ENDED = re.compile(
     r"^\S+ Test (?!run with |case )(.+?)(?: with \d+ test cases?)?"
@@ -49,7 +48,9 @@ def first_issue(lines):
 def one_round(bundles, groups, folder, limit, jobs):
     folder.mkdir(parents=True, exist_ok=True)
     captures = folder / "captures"
+    rendered = ROOT / ".build/ui-captures"
     strips = ROOT / ".build/motion-strip"
+    shutil.rmtree(rendered, ignore_errors=True)
     shutil.rmtree(strips, ignore_errors=True)
     began = time.monotonic()
     if verify.on_hosted_runner():
@@ -59,13 +60,14 @@ def one_round(bundles, groups, folder, limit, jobs):
         warm = "read a line" if unwarmed is None else unwarmed
         label = "read" if unwarmed is None else "read nothing"
     warm_seconds = time.monotonic() - began
-    extra = {CAPTURE_KEY: str(captures.resolve())}
     logs = [folder / f"{TARGET}-{index}.log" for index in range(len(groups))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        futures = [pool.submit(bundles.run, TARGET, filters, log, limit, extra)
+        futures = [pool.submit(bundles.run, TARGET, filters, log, limit)
                    for filters, log in zip(groups, logs)]
         runs = [future.result() for future in futures]
     seconds = time.monotonic() - began
+    if rendered.exists():
+        shutil.copytree(rendered, captures)
     if strips.exists():
         shutil.copytree(strips, folder / "motion-strip")
     texts = [log.read_text(errors="replace") for log in logs]

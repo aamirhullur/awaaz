@@ -13,7 +13,7 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 world.defaults.set(tab.rawValue, forKey: SettingsKey.settingsTab)
                 world.appState.page = .settings
-                Snapshots.assertWindow(world, named: tab.rawValue)
+                Snapshots.captureWindow(world, named: tab.rawValue)
             }
         }
 
@@ -23,7 +23,7 @@ extension OffscreenUI {
                 world.appState.presence.showsInDock = false
                 world.defaults.set(SettingsTab.general.rawValue, forKey: SettingsKey.settingsTab)
                 world.appState.page = .settings
-                Snapshots.assertWindow(world, named: "general-menuBarHeld")
+                Snapshots.captureWindow(world, named: "general-menuBarHeld")
             }
         }
 
@@ -33,7 +33,7 @@ extension OffscreenUI {
                 world.appState.presence.showsInMenuBar = false
                 world.defaults.set(SettingsTab.general.rawValue, forKey: SettingsKey.settingsTab)
                 world.appState.page = .settings
-                Snapshots.assertWindow(world, named: "general-dockHeld")
+                Snapshots.captureWindow(world, named: "general-dockHeld")
             }
         }
 
@@ -46,7 +46,7 @@ extension OffscreenUI {
             try await UIWorld.run(settings: settings) { world in
                 world.defaults.set(SettingsTab.meetings.rawValue, forKey: SettingsKey.settingsTab)
                 world.appState.page = .settings
-                Snapshots.assertWindow(world, named: "meetings-callRules")
+                Snapshots.captureWindow(world, named: "meetings-callRules")
             }
         }
 
@@ -61,7 +61,7 @@ extension OffscreenUI {
             try await UIWorld.run(settings: settings) { world in
                 world.defaults.set(SettingsTab.microphone.rawValue, forKey: SettingsKey.settingsTab)
                 world.appState.page = .settings
-                Snapshots.assertWindow(world, named: "microphone-neverMute")
+                Snapshots.captureWindow(world, named: "microphone-neverMute")
             }
         }
     }

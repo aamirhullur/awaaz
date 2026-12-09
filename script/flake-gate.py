@@ -4,15 +4,15 @@ failure (ADR 0013 D393). The suites are read from the code of each Swift file un
 pull request adds or changes, its strings and comments left out: every type named `...Tests` it
 declares, and every one it extends with something of its own, a test or a helper. An extension
 that only nests suites asks for those, not for every suite in the outer one. The suites of other
-test files that name a changed suite run too, since they use its helpers. The UI snapshots, whose
-references match only the Mac that recorded them, and the end-to-end tests, which need the built
-app, are left out. When the pull request changes a shared test file (anything in
-`Tests/AwaazTestSupport`, a changed test file that declares no suite: a fake, a rig, a fixture,
-or one whose braces the gate cannot balance), every test target but the UI snapshots runs three
-times instead. The machine is kept busy with two processes per core for every round, the load
-main passes ten times out of ten, and each round runs at most as many tests at once as
-script/verify.py asks of every bundle (ADR 0013 D395), so a test that assumes how fast the
-machine is fails here, before it lands.
+test files that name a changed suite run too, since they use its helpers. The end-to-end tests,
+which need the built app, are left out. When the pull request changes a shared test file
+(anything in `Tests/AwaazTestSupport`, a changed test file that declares no suite: a fake, a rig,
+a fixture, or one whose braces the gate cannot balance) or any file of the UI tests, whose suites
+carry display names a round cannot match to their types, every test target script/verify.py
+runs, the UI tests among them, runs three times instead. The machine is kept busy with two
+processes per core for every round, the load main passes ten times out of ten, and each round
+runs at most as many tests at once as script/verify.py asks of every bundle (ADR 0013 D395), so
+a test that assumes how fast the machine is fails here, before it lands.
 
 A round passes only once every suite asked for reported a result (ADR 0014 D95): a test bundle
 exits 0 when its filter matches nothing. A suite skipped by its own condition counts as a result and
@@ -52,7 +52,8 @@ import threading
 import time
 
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
-LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
+LEFT_OUT = ("Tests/AwaazE2ETests/",)
+WHOLE = ("Tests/AwaazTestSupport/", "Tests/AwaazUITests/")
 SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
 ROUND_LIMIT = 15 * 60
 # ADR 0014 D124
@@ -260,7 +261,7 @@ def changed_suites(base):
     shared = []
     for name in changed:
         found = suites_of(files[name])
-        if (name.startswith("Tests/AwaazTestSupport/") or found is None
+        if (name.startswith(WHOLE) or found is None
                 or not TESTS.search(code_only(files[name]))):
             shared.append(name)
         else:
@@ -931,7 +932,7 @@ def whole(rounds, dry_run):
     try:
         for round in range(1, rounds + 1):
             result = subprocess.run(
-                ["script/verify.py", "tests", "--force", "--skip", "AwaazUITests"],
+                ["script/verify.py", "tests", "--force"],
                 env={**os.environ, "AWAAZ_TESTS_LIMIT": "900"})
             print(f"round {round}: {'passed' if result.returncode == 0 else 'FAILED'}")
             if result.returncode != 0:

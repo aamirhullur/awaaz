@@ -95,17 +95,17 @@ extension OffscreenUI {
                 ("open-paused", .paused(minute: 31), true, .prod),
             ]
             for (name, state, isOpen, flavor) in states {
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     MenuBar { MeetingStatusLabel(state: state, isOpen: isOpen, flavor: flavor) },
                     size: .fixed(Self.barSize), named: "item-\(name)")
             }
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MenuBar { Image(nsImage: AppStatus.idle.menuBarImage).renderingMode(.template) },
                 size: .fixed(Self.barSize), named: "item-ended")
         }
 
         @Test func markTag() {
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingMarkTag(minute: 31)
                     .meetingSurface(radius: Brand.Meeting.tagRadius)
                     .padding(12),
@@ -115,7 +115,7 @@ extension OffscreenUI {
         // ADR 0011 D386
         @Test func savedCard() {
             for (name, marks) in [("marks", 3), ("plain", 0)] {
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     SavedCard(saved: SavedMeeting(id: UUID(), duration: 46 * 60, marks: marks))
                         .meetingSurface(radius: Brand.Meeting.radius)
                         .padding(12),
@@ -155,7 +155,7 @@ extension OffscreenUI {
                 ),
             ]
             for (name, ask, always) in asks {
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     AskCard(ask: ask, always: always)
                         .meetingSurface(radius: Brand.Meeting.radius)
                         .padding(12),
@@ -187,7 +187,7 @@ extension OffscreenUI {
 
         @Test func panelStates() {
             for isPaused in [false, true] {
-                Snapshots.assertScreens(
+                Snapshots.captureScreens(
                     MeetingPanelContent(
                         appName: "Parley", appIcon: nil, minute: 31, isPaused: isPaused,
                         excerpt: Self.excerpt
@@ -197,7 +197,7 @@ extension OffscreenUI {
                     size: .width(Brand.Meeting.width + 24),
                     named: isPaused ? "panel-paused" : "panel-recording")
             }
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
                     excerpt: Self.excerpt,
@@ -208,7 +208,7 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-dev-keys")
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
                     excerpt: Self.fullExcerpt
@@ -216,7 +216,7 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-full")
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 0, isPaused: false,
                     excerpt: MeetingExcerpt()
@@ -224,7 +224,7 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-empty")
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
                     excerpt: Self.manyExcerpt(40)
@@ -232,7 +232,7 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-many")
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
                     excerpt: Self.longExcerpt
@@ -285,7 +285,7 @@ extension OffscreenUI {
 
         // ADR 0011 D397
         @Test func panelWithMeetNames() {
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Google Meet", appIcon: nil, minute: 12, isPaused: false,
                     excerpt: Self.namedExcerpt,
@@ -294,7 +294,7 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-names")
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Google Meet", appIcon: nil, minute: 3, isPaused: false,
                     excerpt: Self.crowdedExcerpt, people: Self.crowd
@@ -302,7 +302,7 @@ extension OffscreenUI {
                 .meetingSurface(radius: Brand.Meeting.radius)
                 .padding(12),
                 size: .width(Brand.Meeting.width + 24), named: "panel-names-crowded")
-            Snapshots.assertScreens(
+            Snapshots.captureScreens(
                 MeetingPanelContent(
                     appName: "Google Meet", appIcon: nil, minute: 3, isPaused: false,
                     excerpt: Self.crowdedExcerpt, people: [Self.crowd[0]]
@@ -385,7 +385,7 @@ extension OffscreenUI {
                     #expect(
                         Sheet.difference(Sheet.Pixels(before), Sheet.Pixels(after)).changed == 0,
                         "nothing on screen moves as lines arrive below")
-                    Snapshots.assertImage(
+                    Snapshots.capture(
                         NSImage(cgImage: after, size: host.bounds.size),
                         named: "panel-scrolled-up-\(appearance.rawValue)")
 

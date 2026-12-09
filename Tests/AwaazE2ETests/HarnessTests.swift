@@ -613,7 +613,7 @@ import Testing
         #expect(PointerScan.flaggedByName("script/press.scptd/Contents/Resources/main.scpt"))
         #expect(PointerScan.flaggedByName("script/Press.SCPTD/Contents/Info.plist"))
         #expect(!PointerScan.flaggedByName("script/crashes.sh"))
-        #expect(PointerScan.isKnownBinary("Tests/AwaazUITests/__Snapshots__/a.png"))
+        #expect(PointerScan.isKnownBinary("Tests/AwaazE2ETests/References/a.png"))
         #expect(PointerScan.isKnownBinary("Tests/Fixtures/voice.flac"))
         #expect(!PointerScan.isKnownBinary("script/press"))
         #expect(!PointerScan.isKnownBinary("script/press.py"))
