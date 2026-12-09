@@ -135,6 +135,11 @@ nonisolated final class CallWindow: AccessibilityReading {
             call.meetings.settings.usesScreenWords = usesScreenWords
             twoLines(call)
             try await call.start()
+            try #require(
+                await eventually {
+                    window.reads == (usesScreenWords ? 1 : 0) && !call.meetings.readsCallWindow
+                },
+                "the first read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -166,6 +171,8 @@ nonisolated final class CallWindow: AccessibilityReading {
             #expect(window.reads == 1)
             await clock.advance(by: .seconds(1))
             try #require(await eventually { window.reads == 2 })
+            try #require(
+                await eventually { !call.meetings.readsCallWindow }, "the minute's read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -225,6 +232,8 @@ nonisolated final class CallWindow: AccessibilityReading {
             #expect(window.waiting == 1)
             #expect(call.lines.first?.text == "so Velsar shared the deck")
             window.release()
+            try #require(
+                await eventually { !call.meetings.readsCallWindow }, "the minute's read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -320,6 +329,9 @@ nonisolated final class CallWindow: AccessibilityReading {
             window.text = Self.tiles
             call.meetings.pause()
             call.meetings.resume()
+            try #require(
+                await eventually { window.reads == 2 && !call.meetings.readsCallWindow },
+                "the resume's read has landed")
             call.play(through: 12.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -355,6 +367,9 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             twoLines(call)
             try await call.start()
+            try #require(
+                await eventually { window.reads == 1 && !call.meetings.readsCallWindow },
+                "the first read has landed")
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
             #expect(call.lines.first?.text == "so Velsar shared the deck")
@@ -422,6 +437,9 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             lines(call, [0.6])
             try await call.start()
+            try #require(
+                await eventually { window.reads == 1 && !call.meetings.readsCallWindow },
+                "the first read has landed")
             call.play(through: 5.5)
             #expect(await eventually { call.lines.count == 1 })
             await call.meetings.stop()
@@ -479,6 +497,9 @@ nonisolated final class CallWindow: AccessibilityReading {
             #expect(call.lines.first?.text == "so vilsar shared the deck")
             window.text = "Orlen Pask\nBenkat Ruhl"
             call.meetings.resume()
+            try #require(
+                await eventually { window.reads == 2 && !call.meetings.readsCallWindow },
+                "the resume's read has landed")
             call.play(through: 15.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -500,6 +521,8 @@ nonisolated final class CallWindow: AccessibilityReading {
             call.meetings.resume()
             window.release()
             try #require(await eventually { window.reads == 2 }, "the window is read again")
+            try #require(
+                await eventually { !call.meetings.readsCallWindow }, "the second read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()

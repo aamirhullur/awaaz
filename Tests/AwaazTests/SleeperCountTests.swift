@@ -3,7 +3,9 @@ import Testing
 // ADR 0013 D407
 @Suite nonisolated struct SleeperCountTests {
     static var counted: Regex<AnyRegexOutput> {
-        SourceScan.regex(#"\.\s*sleeping\b(?!\s*(?:==|!=|<=|>=|<|>)\s*\d)"#)
+        SourceScan.regex(
+            #"\.\s*(?:sleeping|(?:deadlines|pending)\s*\.\s*count)\b(?!\s*(?:==|!=|<=|>=|<|>)\s*\d)"#
+        )
     }
 
     static func counts(in text: String) -> [String] {
@@ -15,6 +17,8 @@ import Testing
         "try #require(await eventually { call.rig.clock.sleeping == resting + 1 })",
         "#expect(await eventually { clock.sleeping > idle })",
         "#expect(\n    clock.sleeping\n        == resting)",
+        "try #require(await eventually { clock.deadlines.count == resting + 1 })",
+        "let before = clock.pending.count",
     ])
     func aCountTakenBeforeIsFound(code: String) {
         #expect(Self.counts(in: code).count == 1, "missed: \(code)")
@@ -24,6 +28,7 @@ import Testing
         "#expect(clock.sleeping == 0)",
         "#expect(await eventually { clock.sleeping == 1 || microphone.stops > 0 })",
         "try #require(await eventually { clock.deadlines.contains(minute) })",
+        "#expect(clock.deadlines.count == 0)",
         #"let note = "clock.sleeping == resting""#,
         "public var sleeping: Int { state.withLock { $0.sleepers.count } }",
     ])
