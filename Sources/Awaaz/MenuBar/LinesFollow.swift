@@ -119,8 +119,18 @@ nonisolated struct LinesFollow: Equatable {
             return .hold
         }
         if mover == .list {
-            from = nil
-            return .stay
+            if new.offset != from {
+                from = nil
+            }
+            if scrolling {
+                if new.offset > old.offset, !new.isAtBottom {
+                    return .stay
+                }
+                scrolling = false
+            }
+            if !isFollowing {
+                return .stay
+            }
         }
         if let from, new.offset == from, old.offset != from {
             return .stay
