@@ -6,7 +6,7 @@ import Testing
 
 @Suite struct PromptBuilderTests {
     private let builder = PromptBuilder()
-    private let vocabulary = ["cvix", "Awaaz", "Tidefield", "hertz", "Karan"]
+    private let vocabulary = ["cvix", "Awaaz", "Tidefield", "hertz", "Zovek"]
 
     private let base = PromptBuilder.bakeoffSystemPrompt
 
@@ -28,7 +28,7 @@ import Testing
     @Test("dictation in the terminal: no lists, plain tone, light edits")
     func terminalDictation() {
         let request = WriteRequest(
-            shaped: "ping Karan about the cvix pane",
+            shaped: "ping Zovek about the cvix pane",
             profile: .terminal,
             context: TakeContext(appBundleID: "com.apple.Terminal", appName: "Terminal"),
             vocabulary: vocabulary)
@@ -40,9 +40,9 @@ import Testing
                 + "Keep edits light: remove fillers and fix punctuation, but leave sentence "
                 + "structure alone.")
         #expect(
-            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, hertz, Karan\n\n"
+            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, hertz, Zovek\n\n"
                 + "Context:\nApp: Terminal\n\n"
-                + "Dictation:\nping Karan about the cvix pane")
+                + "Dictation:\nping Zovek about the cvix pane")
     }
 
     @Test("dictation in docs: lists allowed, window, field text and clipboard in the context")
@@ -56,7 +56,7 @@ import Testing
                 windowTitle: "Launch plan",
                 fieldText: "Plan for tomorrow:\n",
                 clipboard: "https://example.com/timeline"),
-            vocabulary: ["Maya"])
+            vocabulary: ["Yenza"])
         let prompt = builder.prompt(for: request)
         #expect(
             prompt.system == base + "\n"
@@ -64,7 +64,7 @@ import Testing
                 + "Edit freely for readability: split run-on sentences and break paragraphs, "
                 + "without changing the speaker's word choices.")
         #expect(
-            prompt.user == "Vocabulary: Maya\n\n"
+            prompt.user == "Vocabulary: Yenza\n\n"
                 + "Context:\nApp: Notes\nWindow: Launch plan\n"
                 + "Field text:\nPlan for tomorrow:\n"
                 + "Clipboard:\nhttps://example.com/timeline\n\n"
@@ -101,7 +101,7 @@ import Testing
                 + "Where the wording leaves room, keep it casual and conversational, as in a "
                 + "chat message.")
         #expect(
-            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, hertz, Karan\n\n"
+            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, hertz, Zovek\n\n"
                 + "Context:\nApp: Slack\nWindow: #launch\n\n"
                 + "Selection:\nI think we could maybe try to ship on Thursday?\n\n"
                 + "Instruction:\nmake this shorter and more confident")

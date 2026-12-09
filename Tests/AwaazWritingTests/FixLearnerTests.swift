@@ -77,14 +77,14 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.learn(heard: "avas", written: "awaaz", kind: .oneFix)])
         #expect(
             decide(
-                "the only reason is the codec computer use",
-                "the only reason is the codex computer use",
-                spelling: FakeSpellChecker(known: ["codec"]))
-                == [.pending(heard: "codec", written: "codex", reason: .needsSecondFix)])
+                "we only kept it for the gimbal sync step",
+                "we only kept it for the gimbax sync step",
+                spelling: FakeSpellChecker(known: ["gimbal"]))
+                == [.pending(heard: "gimbal", written: "gimbax", reason: .needsSecondFix)])
         #expect(
             decide(
-                "I am trying to reword the word Abbas but I don't think anything is happening",
-                "I am trying to reword the word awaaz but I don't think anything is happening")
+                "so the app name came out as Abyss again in my last note",
+                "so the app name came out as awaaz again in my last note")
                 == [.reject(.addWrittenAsWord("awaaz", because: .commonHeard))])
     }
 

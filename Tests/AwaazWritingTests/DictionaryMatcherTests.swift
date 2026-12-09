@@ -41,13 +41,13 @@ import Testing
     @Test(
         "a name passed in as an extra word catches the engine's near spellings of it",
         arguments: [
-            ("Nattan said hi", "Natan said hi"),
-            ("Natton said hi", "Natan said hi"),
-            ("natan said hi", "Natan said hi"),
-            ("Natan said hi", "Natan said hi"),
+            ("Fettan said hi", "Fetan said hi"),
+            ("Fetton said hi", "Fetan said hi"),
+            ("fetan said hi", "Fetan said hi"),
+            ("Fetan said hi", "Fetan said hi"),
         ])
     func extraNames(text: String, expected: String) {
-        #expect(DictionaryMatcher(words: ["Natan"]).correct(text) == expected)
+        #expect(DictionaryMatcher(words: ["Fetan"]).correct(text) == expected)
     }
 
     // ADR 0008 D97
@@ -118,7 +118,7 @@ import Testing
             ("What's the status of Avas?", "What's the status of awaaz?"),
             ("another trial of Avaz", "another trial of awaaz"),
             ("the word avas", "the word awaaz"),
-            ("the word Abbas", "the word Abbas"),
+            ("the word Abyss", "the word Abyss"),
             ("it was a vase", "it was a vase"),
             ("Avas is ready. Avas works", "Awaaz is ready. Awaaz works"),
             ("an email from Aidne", "an email from Aidne"),
@@ -136,8 +136,8 @@ import Testing
             ("and flat.md too", "and flayt.md too"),
             ("Float.md first", "Flayt.md first"),
             ("is float.md's rule", "is flayt.md's rule"),
-            ("building.md", "building.md"), ("agents.md", "agents.md"),
-            ("longjobs.md", "longjobs.md"), ("float/md", "float/md"), ("float.mdx", "float.mdx"),
+            ("harbor.md", "harbor.md"), ("agents.md", "agents.md"),
+            ("teacups.md", "teacups.md"), ("float/md", "float/md"), ("float.mdx", "float.mdx"),
             ("float.com", "float.com"), ("fright.md", "fright.md"),
             ("see Flayt.md", "see Flayt.md"),
             ("see/vix", "see/vix"), ("see.vix", "see.vix"),

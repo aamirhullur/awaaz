@@ -12,7 +12,7 @@ import Testing
         Replacement(spoken: "post grass", written: "Postgres"),
         Replacement(spoken: "um", written: ""),
         Replacement(spoken: "aedne", written: "Aedne Health"),
-        Replacement(spoken: "karan", written: "Karan"),
+        Replacement(spoken: "zovek", written: "Zovek"),
         Replacement(spoken: "dont", written: "don't"),
     ]
     private let shaper = Shaper(
@@ -26,7 +26,7 @@ import Testing
         "first line new line second line new paragraph third",
         "Hello there. this is wrong scratch that Right.",
         "scratch that",
-        "ping karan, i dont know what see vix is",
+        "ping zovek, i dont know what see vix is",
         "So Q7 desk and claude code, then the Flayt MD file",
         "ask M.D.A. about it, then MDA's notes um",
         "caf\u{E9} \u{1F600} um emoji \u{1F1EE}\u{1F1F3} flags new line done",
@@ -148,10 +148,10 @@ import Testing
 
     @Test func theDictionaryChangesAreTheRuleAndMatcherSpans() {
         let shaped = shaper.shapedWithProvenance(
-            "um the post grass box in Edne, ask karan, see vix, to my email", mode: .dictate,
+            "um the post grass box in Edne, ask zovek, see vix, to my email", mode: .dictate,
             dictionary: matcher)
         #expect(
-            shaped.text == "the Postgres box in Aedne Health, ask Karan, cvix, to name@example.com"
+            shaped.text == "the Postgres box in Aedne Health, ask Zovek, cvix, to name@example.com"
         )
         #expect(
             shaped.dictionaryChanges == [
@@ -163,13 +163,13 @@ import Testing
                     origin: .replacement(
                         Replacement(spoken: "aedne", written: "Aedne Health"))),
                 DictionaryChange(
-                    heard: "karan", written: "Karan", range: 38..<43,
-                    origin: .replacement(Replacement(spoken: "karan", written: "Karan"))),
+                    heard: "zovek", written: "Zovek", range: 38..<43,
+                    origin: .replacement(Replacement(spoken: "zovek", written: "Zovek"))),
                 DictionaryChange(
                     heard: "see vix", written: "cvix", range: 45..<49,
                     origin: .matcher(term: "cvix")),
             ])
-        let same = shaper.shapedWithProvenance("ask Karan", mode: .dictate, dictionary: nil)
+        let same = shaper.shapedWithProvenance("ask Zovek", mode: .dictate, dictionary: nil)
         #expect(same.dictionaryChanges.isEmpty)
     }
 

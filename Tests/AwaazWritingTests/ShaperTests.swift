@@ -10,7 +10,7 @@ import Testing
             Replacement(spoken: "ah waz", written: "Awaaz"),
             Replacement(spoken: "tide field", written: "Tidefield"),
             Replacement(spoken: "hertz", written: "hertz"),
-            Replacement(spoken: "karan", written: "Karan"),
+            Replacement(spoken: "zovek", written: "Zovek"),
             Replacement(spoken: "new york", written: "New York"),
             Replacement(spoken: "new york times", written: "NYT"),
             Replacement(spoken: "field", written: "Field"),
@@ -21,7 +21,7 @@ import Testing
             Replacement(spoken: "foo", written: "foo bar"),
             Replacement(spoken: "bar", written: "baz"),
             Replacement(spoken: "e-mail", written: "email"),
-            Replacement(spoken: "ML", written: "Emil"),
+            Replacement(spoken: "MV", written: "Emvee"),
             Replacement(spoken: "aton", written: "aevon"),
         ],
         snippets: [
@@ -35,9 +35,9 @@ import Testing
         "replacements and snippets apply whole-word, case-insensitively, longest first",
         arguments: [
             (
-                "ping karan about the see vix pane and the ah waz build, also check tide field on "
+                "ping zovek about the see vix pane and the ah waz build, also check tide field on "
                     + "hertz before the demo, it's at eleven thirty",
-                "ping Karan about the cvix pane and the Awaaz build, also check Tidefield on "
+                "ping Zovek about the cvix pane and the Awaaz build, also check Tidefield on "
                     + "hertz before the demo, it's at 11:30"
             ),
             ("Hertz is up", "Hertz is up"),
@@ -45,7 +45,7 @@ import Testing
             ("See vix is open", "Cvix is open"),
             ("SEE VIX is open", "CVIX is open"),
             ("TIDE FIELD is down", "Tidefield is down"),
-            ("KARAN called", "Karan called"),
+            ("ZOVEK called", "Zovek called"),
             ("hertzes and thertz and hertz2 stay", "hertzes and thertz and hertz2 stay"),
             ("open see  vix now", "open cvix now"),
             ("see, vix", "see, vix"),
@@ -69,10 +69,10 @@ import Testing
             ("Eleven thirty sharp", "11:30 sharp"),
             ("send an e-mail and an e - mail", "send an email and an email"),
             ("  hertz\n", "  hertz\n"),
-            ("use ML's design skills", "use Emil's design skills"),
-            ("use ml's skills and ML", "use Emil's skills and Emil"),
+            ("use MV's layout notes", "use Emvee's layout notes"),
+            ("use mv's notes and MV", "use Emvee's notes and Emvee"),
             ("ATON'S build and Aton's", "AEVON'S build and Aevon's"),
-            ("um's and karan'll stay", "um's and karan'll stay"),
+            ("um's and zovek'll stay", "um's and zovek'll stay"),
             ("hertz's", "hertz's"),
             ("", ""),
             ("nothing to do here", "nothing to do here"),
@@ -121,12 +121,12 @@ import Testing
         "commands apply in every mode, replacements and snippets only outside raw",
         arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
     func modeSplit(mode: TakeMode) {
-        let transcript = "ping karan about see vix. New paragraph. My email, scratch that. Done."
+        let transcript = "ping zovek about see vix. New paragraph. My email, scratch that. Done."
         let shaped = shaper.shape(transcript, mode: mode)
         if mode == .raw {
-            #expect(shaped == "ping karan about see vix.\n\nDone.")
+            #expect(shaped == "ping zovek about see vix.\n\nDone.")
         } else {
-            #expect(shaped == "ping Karan about cvix.\n\nDone.")
+            #expect(shaped == "ping Zovek about cvix.\n\nDone.")
         }
     }
 
@@ -140,14 +140,14 @@ import Testing
 
     @Test("a replacement cannot undo a scratched sentence")
     func scratchedTextIsGone() {
-        #expect(shaper.shape("hertz is down, scratch that. Karan", mode: .dictate) == "Karan")
+        #expect(shaper.shape("hertz is down, scratch that. Zovek", mode: .dictate) == "Zovek")
     }
 
     @Test(
         "a meeting line keeps spoken commands as the words that were said",
         arguments: [
             "Keep this. Scratch that. Done.",
-            "hertz is down, scratch that. Karan",
+            "hertz is down, scratch that. Zovek",
             "First point. New paragraph. Second point.",
             "Item one new line Item two",
         ])
@@ -159,15 +159,15 @@ import Testing
     @Test("a meeting line applies replacements and the dictionary, and never a snippet")
     func meetingLineRules() {
         let line = shaper.shapedLine(
-            "ask karan about see vix, then send my email to natan",
-            dictionary: DictionaryMatcher(words: ["Natan"]))
-        #expect(line.text == "ask Karan about cvix, then send my email to Natan")
-        #expect(line.heard == "ask karan about see vix, then send my email to natan")
+            "ask zovek about see vix, then send my email to fetan",
+            dictionary: DictionaryMatcher(words: ["Fetan"]))
+        #expect(line.text == "ask Zovek about cvix, then send my email to Fetan")
+        #expect(line.heard == "ask zovek about see vix, then send my email to fetan")
         #expect(
             line.spans.map(\.origin).filter { $0 != .heard } == [
-                .replacement(Replacement(spoken: "karan", written: "Karan")),
+                .replacement(Replacement(spoken: "zovek", written: "Zovek")),
                 .replacement(Replacement(spoken: "see vix", written: "cvix")),
-                .matcher(term: "Natan"),
+                .matcher(term: "Fetan"),
             ])
     }
 

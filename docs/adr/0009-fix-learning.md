@@ -526,7 +526,7 @@ A case-only change is a rule only for a written form that is not ordinary Englis
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:in:knowing:))
 
-Adding the written word is the answer once. When it already is a dictionary word, the matcher has had its chance and never rewrites common words ("Evan" for "ayvon"), so the fix counts toward a rule as other common heard words do. The word must sound like what was heard, at most one sound apart ("Abbas" for awaaz), and not be a typo: a dictionary word is kept wherever the engine writes it, so a stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
+Adding the written word is the answer once. When it already is a dictionary word, the matcher has had its chance and never rewrites common words ("Evan" for "ayvon"), so the fix counts toward a rule as other common heard words do. The word must sound like what was heard, at most one sound apart ("Abyss" for awaaz), and not be a typo: a dictionary word is kept wherever the engine writes it, so a stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
 
 ### D88. Resplits and common words need repeated fixes
 
@@ -544,7 +544,7 @@ Fixes made again and again may be one sound apart: "march" for "merge".
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:in:knowing:))
 
-A heard word that is real English, if not a common one, may have been meant: "codec" is the word for an audio format as often as a mishearing of "Codex". Only a heard word the spell checker does not know ("Avas", "Zersell") learns at once.
+A heard word that is real English, if not a common one, may have been meant: "gimbal" is the word for a camera mount as often as a mishearing of a tool called "gimbax". Only a heard word the spell checker does not know ("Avas", "Zersell") learns at once.
 
 ### D91. Common heard words learn only with a neighbour
 
@@ -982,7 +982,7 @@ The words it knows; none by default, so a heard word counts as a mishearing.
 
 Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.realFixesOfAwaazFromTheFirstTry)
 
-Real fixes, 2026-10-04: the engine hears "awaaz" with a "v".
+Real fixes, 2026-10-04: the engine hears "awaaz" with a "v". The test's other two fixes use made-up words of the same shape.
 
 ### D164. Run together words learn nothing from one fix
 
