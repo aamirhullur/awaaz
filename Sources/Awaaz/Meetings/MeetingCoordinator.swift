@@ -25,6 +25,10 @@ final class MeetingCoordinator {
         var callName: String {
             appName.map { "\($0) call" } ?? "meeting"
         }
+
+        var callTitle: String {
+            appName.map { "\($0) call" } ?? "Meeting"
+        }
     }
 
     // ADR 0017 D50
@@ -252,7 +256,7 @@ final class MeetingCoordinator {
     @ObservationIgnored var takeBegins: (() -> Void)?
 
     @ObservationIgnored private let takes: TakeCoordinator
-    @ObservationIgnored private let callTrack: (String) -> any TrackCapturing
+    @ObservationIgnored private let callTrack: (String?) -> any TrackCapturing
     @ObservationIgnored private let youTrack: ([String]) -> any TrackCapturing
     @ObservationIgnored private let inputUse: any InputUseWatching
     @ObservationIgnored private let route: () -> OutputRoute

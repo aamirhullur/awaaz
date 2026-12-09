@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import Awaaz
@@ -46,10 +47,10 @@ import Testing
 
     // ADR 0011 D357
     @Test(arguments: [
-        (false, false, TakeCoordinator.Activity.idle, MiniPillStatus.recording(app: "Zoom")),
-        (true, false, .idle, .recording(app: "Zoom")),
-        (false, true, .idle, .recording(app: "Zoom")),
-        (false, false, .error("Microphone unavailable"), .recording(app: "Zoom")),
+        (false, false, TakeCoordinator.Activity.idle, MiniPillStatus.recording(call: "Zoom call")),
+        (true, false, .idle, .recording(call: "Zoom call")),
+        (false, true, .idle, .recording(call: "Zoom call")),
+        (false, false, .error("Microphone unavailable"), .recording(call: "Zoom call")),
         (true, false, .listening, .listening),
         (false, false, .writing, .writing),
     ])
@@ -60,15 +61,32 @@ import Testing
         #expect(
             MiniPillStatus(
                 isPaused: isPaused, permissionsMissing: permissionsMissing, activity: activity,
-                recording: "Zoom") == expected)
+                recording: Self.recording(app: "Zoom")) == expected)
     }
 
     @Test func recordingNamesTheCallAndIgnoresAClick() {
-        let status = MiniPillStatus.recording(app: "Zoom")
+        let status = MiniPillStatus(
+            isPaused: false, permissionsMissing: false, activity: .idle,
+            recording: Self.recording(app: "Zoom"))
         #expect(status.title == "Recording")
         #expect(status.hint(keyName: "Fn", toggles: false) == "Zoom call")
         #expect(status.click == .none)
         #expect(status.traceStyle == .live)
+    }
+
+    // ADR 0017 D50
+    @Test func aMeetingWithNoAppStillShowsAsRecording() {
+        let status = MiniPillStatus(
+            isPaused: true, permissionsMissing: false, activity: .idle,
+            recording: Self.recording(app: nil))
+        #expect(status.title == "Recording")
+        #expect(status.hint(keyName: "Fn", toggles: false) == "Meeting")
+    }
+
+    static func recording(app: String?) -> MeetingCoordinator.Recording {
+        MeetingCoordinator.Recording(
+            id: UUID(), appBundleID: app.map { "com.example.\($0.lowercased())" }, appName: app,
+            startedAt: Date(timeIntervalSince1970: 0))
     }
 
     @Test func pausedSaysHowToComeBack() {

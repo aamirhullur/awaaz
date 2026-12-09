@@ -45,7 +45,7 @@ final class FrontCallApp {
 
     struct Parts {
         var workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
-        var front: () -> Front? = { NSWorkspace.shared.frontmostApplication.flatMap(Front.init) }
+        var front: () -> Front? = { NSWorkspace.shared.frontmostApplication.flatMap { Front($0) } }
         var read: (NSRunningApplication) -> Front? = { Front($0) }
         var isBrowser: (String, pid_t) async -> Bool = { await Browsers.contains($0, pid: $1) }
 

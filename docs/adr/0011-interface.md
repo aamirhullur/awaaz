@@ -2140,7 +2140,7 @@ A notice waits while the pointer is on the card, so it can be read and its butto
 
 Where: `Sources/Awaaz/Preview/MiniPillStatus.swift` (MiniPillStatus.recording)
 
-D225 extended: while a meeting records, the mini pill says Recording with the call app's name, unless a take is in flight, which wins as it does over Paused, so a take mid-call shows as the take and the pill goes back to Recording when it ends. Recording wins over Ready and Paused, and over the permissions nudge, so the person always sees that a call is being written down. The pill does nothing on a click while recording: one stray click would end the transcript, and Stop sits in the menu. It shows no running time, which would need a timer (ADR 0012 D62).
+D225 extended: while a meeting records, the mini pill says Recording with the call app's name, or Meeting for a meeting started with no app to name (ADR 0017 D50), unless a take is in flight, which wins as it does over Paused, so a take mid-call shows as the take and the pill goes back to Recording when it ends. Recording wins over Ready and Paused, and over the permissions nudge, so the person always sees that a call is being written down. The pill does nothing on a click while recording: one stray click would end the transcript, and Stop sits in the menu. It shows no running time, which would need a timer (ADR 0012 D62).
 
 ### D358. Delete All waits while a meeting records
 
