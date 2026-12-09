@@ -100,7 +100,7 @@ extension E2E {
             try await withApp { app in
                 try await app.show(.dictionary)
                 let field = try await Self.searchField(app)
-                try app.enter("scale", into: field)
+                try app.enter("field", into: field)
                 try await Wait.until("one match") {
                     Self.rows(app).count == 1 && Self.rows(app)[0].hasPrefix("tide field")
                 }
