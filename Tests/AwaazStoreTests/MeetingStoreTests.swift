@@ -749,6 +749,7 @@ import Testing
         }
     }
 
+    // ADR 0007 D115
     @Test func aNameSourceThisBuildDoesNotKnowReadsAsNone() throws {
         try withStore { store in
             let speaker = MeetingSpeakerRecord(label: 1, name: "Wren", nameSource: .person)
@@ -767,6 +768,7 @@ import Testing
         }
     }
 
+    // ADR 0007 D115
     @Test func aMeetingNameFromASourceThisBuildDoesNotKnowIsLeftOut() throws {
         try withStore { store in
             let meeting = Self.meeting(state: .ready)
