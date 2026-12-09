@@ -10,6 +10,7 @@ struct OverlayScroller: NSViewRepresentable {
             case liveStarted
             case liveEnded
             case scroller
+            case key
         }
 
         let kind: Kind

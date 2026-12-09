@@ -45,6 +45,7 @@ nonisolated struct LinesFollow: Equatable {
         case live
         case phase
         case scroller
+        case key
     }
 
     enum Scroll {
