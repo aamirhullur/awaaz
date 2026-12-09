@@ -2,6 +2,8 @@ name: UI capture
 
 # ADR 0013 D413
 on:
+  push:
+    branches: [test/ui-on-ci]
   workflow_dispatch:
     inputs:
       rounds:
@@ -37,7 +39,7 @@ jobs:
       - name: Rounds
         env:
           AWAAZ_TESTS_LIMIT: "900"
-          ROUNDS: ${{ inputs.rounds }}
+          ROUNDS: ${{ inputs.rounds || '5' }}
         run: script/ui-rounds.py "$ROUNDS" .build-verify/ui-rounds
       - name: Upload
         if: ${{ !cancelled() }}
