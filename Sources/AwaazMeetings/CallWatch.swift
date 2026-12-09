@@ -61,7 +61,7 @@ public struct CallWatch: Sendable {
         case start(Call)
         /// Take back the ask showing: a meeting started, its service changed or its rule became Never.
         case withdraw(Call)
-        /// The call left the microphone: start the end grace, then tell `graceEnded(_:)`.
+        /// The call left the microphone: start the end grace, then tell `graceEnded(_:rules:)`.
         case grace(Call)
         /// The call took the microphone back inside its grace: cancel the grace.
         case resume(Call)
@@ -129,7 +129,7 @@ public struct CallWatch: Sendable {
     }
 
     /// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
-    public mutating func graceEnded(_ call: Call) -> [Decision] {
+    public mutating func graceEnded(_ call: Call, rules: [String: CallRule]) -> [Decision] {
         guard ending.remove(call.id) != nil, known.removeValue(forKey: call.id) != nil else {
             return []
         }
@@ -141,7 +141,7 @@ public struct CallWatch: Sendable {
 
     // ADR 0017 D34
     /// Takes an app quitting: its calls are over at once, with no grace, so a relaunch is a new call.
-    public mutating func quit(_ bundleID: String) -> [Decision] {
+    public mutating func quit(_ bundleID: String, rules: [String: CallRule]) -> [Decision] {
         let over = known.values.filter { $0.bundleID == bundleID }.sorted { $0.id < $1.id }
         for call in over {
             known[call.id] = nil
@@ -155,7 +155,7 @@ public struct CallWatch: Sendable {
     }
 
     /// Takes whether a meeting is starting or recording, and returns the ask it takes back, or once none is, the ask for the next call waiting.
-    public mutating func meeting(isRunning: Bool) -> [Decision] {
+    public mutating func meeting(isRunning: Bool, rules: [String: CallRule]) -> [Decision] {
         meetingRuns = isRunning
         guard isRunning else { return next() }
         // ADR 0017 D34
