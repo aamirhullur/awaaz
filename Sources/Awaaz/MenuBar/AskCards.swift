@@ -18,6 +18,7 @@ final class AskCards {
     private let watcher: CallWatcher
     private var shown: CallWatch.Call?
     private var waiting: CallWatch.Call?
+    private var menuIsOpen = false
 
     init(watcher: CallWatcher, card: DropCard = DropCard()) {
         self.watcher = watcher
@@ -35,6 +36,7 @@ final class AskCards {
     }
 
     func menuOpens() {
+        menuIsOpen = true
         if let waiting {
             self.waiting = nil
             return answers(waiting, .notNow)
@@ -43,7 +45,14 @@ final class AskCards {
         card.dismiss()
     }
 
-    func menuCloses() {}
+    // ADR 0011 D387
+    func menuCloses() {
+        menuIsOpen = false
+        guard let call = waiting, !card.isShown else { return }
+        waiting = nil
+        guard watcher.asking == call else { return }
+        show(call)
+    }
 
     private func follow() {
         withObservationTracking {
@@ -60,7 +69,7 @@ final class AskCards {
             return card.dismiss()
         }
         // ADR 0011 D387
-        guard shown != nil || !card.isShown else {
+        guard shown != nil || !card.isShown, !menuIsOpen else {
             waiting = asking
             return
         }
@@ -90,7 +99,7 @@ final class AskCards {
     }
 
     private func free() {
-        guard let call = waiting else { return }
+        guard !menuIsOpen, let call = waiting else { return }
         waiting = nil
         guard watcher.asking == call, !card.isShown else { return }
         show(call)

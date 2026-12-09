@@ -498,6 +498,7 @@ final class CardRig {
 
     final class Log {
         var opens = 0
+        var closes = 0
         var moves = 0
         var lit: [Bool] = []
     }
@@ -505,6 +506,7 @@ final class CardRig {
     func anchor(_ log: Log, window: @escaping () -> NSWindow?) -> CardAnchor {
         let anchor = CardAnchor(menu: menu, center: center, window: window)
         anchor.menuOpens = { log.opens += 1 }
+        anchor.menuCloses = { log.closes += 1 }
         anchor.itemMoves = { log.moves += 1 }
         anchor.highlight = { log.lit.append($0) }
         return anchor
@@ -519,10 +521,12 @@ final class CardRig {
         anchor.light(false)
         #expect(log.lit == [true])
         center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(log.closes == 1)
         anchor.light(false)
         #expect(log.lit == [true, false])
         center.post(name: NSMenu.didBeginTrackingNotification, object: NSMenu())
-        #expect(log.opens == 1)
+        center.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+        #expect(log.opens == 1 && log.closes == 1)
     }
 
     @Test func theCardFollowsOnlyTheItemsWindow() {
