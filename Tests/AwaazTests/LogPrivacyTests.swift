@@ -20,9 +20,9 @@ import Testing
                 "(ContinuousClock.now - session.pressedAt).milliseconds", "id", "id", "id", "id",
                 "step", "(ContinuousClock.now - released).milliseconds", "id", "id", "id", "id",
                 "id", "screen.names.count", "(ContinuousClock.now - started).milliseconds", "id",
-                "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id",
+                "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id", "id",
                 "reason", "id", "id", "reason", "way.caption", "way.caption", "way.caption",
-                "way.caption", "field.print.role", "self.focus.snapshot()?.role ?? \"nothing\"",
+                "way.caption", "field.print.role", "stayed ?? \"nothing\"", "id",
                 "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
                 "Self.name(of: session.machine.phase)", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
@@ -59,13 +59,20 @@ import Testing
                 "context.people.count", "context.companies.count", "recording.id", "recording.id",
                 "recording.id", "recording.id", "left, format: .fixed(precision: 1)",
                 "Self.heldLimit", "lost, format: .fixed(precision: 1)",
-                "left, format: .fixed(precision: 1)",
+                "left, format: .fixed(precision: 1)", "recording.id", "recording.id",
+                "meet.everyone.count", "meet.turns.count",
             ],
-            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, seconds of call audio left unheard or lost, and the held-audio limit"
+            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, how many names and speaking marks a Meet call had, seconds of call audio left unheard or lost, and the held-audio limit"
         ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
-            ["meeting", "assignment.speakers.count", "meeting", "meeting"],
-            "meeting ids and speaker counts"),
+            [
+                "meeting", "assignment.speakers.count", "named(.meet)", "named(.voiceprint)",
+                "meeting", "meeting", "meeting",
+            ],
+            "meeting ids, speaker counts and how many speakers Meet and voiceprints named"),
+        "Awaaz/Meetings/MeetCalls.swift": .init(
+            ["record?.roster.count ?? 0", "record?.turns.count ?? 0"],
+            "how many names and speaking marks a Meet call had, counts only"),
         "Awaaz/Meetings/SpeakerWorker.swift": .init(
             [
                 "PieceQueue.limit", "dropped.seconds, format: .fixed(precision: 1)",

@@ -57,6 +57,10 @@ import Testing
         "AwaazSpeakersTests/RealCallTests.swift": .init(
             ["let clock = ContinuousClock()"],
             "times the speaker pass over an hour of a real call and prints it; nothing waits on it"),
+        "AwaazSpeakersTests/LiveVoicesBenchTests.swift": .init(
+            ["static let clock = ContinuousClock()"],
+            "times the speaker pass and each live voice rule on made-up calls and prints it, only when the bench is asked for; nothing waits on it"
+        ),
         "AwaazHotkeyTests/KeyEdgeReaderTests.swift": .init(
             ["static let seen = ContinuousClock.now"],
             "a timestamp the reader carries, never waited on"),

@@ -1274,9 +1274,11 @@ A cancel sets the task's flag and then runs its handler, which takes the clock's
 
 ### D219. Advance lets main actor run per wake
 
-Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:))
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:), TestClock.wakeNext, TestClock.init), `Tests/AwaazTests/TestClockAdvanceTests.swift` (TestClockAdvanceTests)
 
-Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is woken too. It lets them run by yielding a fixed 20 times, because Swift Concurrency has no public way to learn that every task a wake resumed has suspended again or finished: the executor is opaque, and the only hooks into it (`swift_task_enqueueGlobal_hook`) are private runtime API that changes scheduling for the whole test process. A test that asserts after a wake should use `run(until:)`, which waits on its condition rather than on the yields (issue #48, closed for this reason).
+Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is usually woken too. It lets them run by yielding a fixed 20 times, because Swift Concurrency has no public way to learn that every task a wake resumed has suspended again or finished: the executor is opaque, and the only hooks into it (`swift_task_enqueueGlobal_hook`) are private runtime API that changes scheduling for the whole test process (issue #48, closed for this reason). The yields are a courtesy, not a promise: on a loaded runner the woken task can run after `advance` has returned. So a test that checks what a wake did waits for it, with `eventually` on the effect or with `run(until:)`, and reads state right after an `advance` only to check that nothing has happened yet while nothing is due (D408). A source scan cannot hold tests to this: a check that nothing has happened yet reads the same as a check of what a wake did (`#expect(preview.phase == .inserted)` 1 ms before a hold ends, `#expect(preview.phase == .idle)` after it), and of the 88 `advance` calls under Tests/ on 2026-12-09, 42 are followed by a plain read of the first kind or of the clock itself. `TestClock(wakesLate: true)` (D408) holds a suite to it instead.
+
+When nothing more is due by the target, the same lock that found nothing moves the clock to the target. `advance` used to look and move under two separate locks, and a sleep that started between them, due at or before the target, was listed against the old time and then left waiting past its deadline until the clock moved again. `TestClock(afterLastWake:)` runs a closure at that point, and `TestClockAdvanceTests` starts a sleep there that is due at the target, which was left waiting every time before this and now ends at once.
 
 ### D220. TestClock.run never jumps during real work
 
@@ -1286,9 +1288,9 @@ Moves the clock on from one sleep's deadline to the next, at most `budget` in al
 
 ### D221. Stop ends sleeps to free captures
 
-Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.stop)
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.stop, TestClock.register), `Tests/AwaazTests/TestClockStopTests.swift` (TestClockStopTests)
 
-Ends every sleep still waiting, as cancelled, for a test that is over: a task asleep on a clock no test will move again would hold what it captured, a coordinator and its store, until the process exits.
+Ends every sleep still waiting, as cancelled, for a test that is over: a task asleep on a clock no test will move again would hold what it captured, a coordinator and its store, until the process exits. A sleep that starts after `stop` ends the same way at once: `stop` marks the clock stopped under the lock a sleep registers with, and the sleep reads the mark there. Before this, a task that went back to sleep after the test was over, which a sleep ended by `stop` and caught with `try?` can do, was listed on the clock and never woken; `TestClockStopTests` starts a sleep on a stopped clock, which was left waiting every time before this. Code that catches the end of a sleep and sleeps again in a loop, with no other way out and on a clock that no longer moves, now spins instead of waiting forever; on 2026-12-09 the only such loop under Sources/ is `MicrophoneCapture.stop`'s wait for the release tail, and no test that drives it stops its clock.
 
 ### D222. Regex made at each use
 
@@ -2099,9 +2101,9 @@ Every check reads the source through `SourceScan`, and a check's patterns are co
 
 ### D358. The E2E stand-in call can be a known call that is asked about
 
-Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts, MeetingFixture.askFlag)
+Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts, MeetingFixture.askFlag, MeetingFixture.isBrowser), `Sources/Awaaz/App/AppState.swift` (AppState.init)
 
-The stand-in call app is made up, so it is on no call table and is never asked about. With `--e2e-ask-call` the E2E build reports it as a browser on a Meet tab, which the call watch knows, so the ask card's E2E tests see a real ask from the real watch, while every other E2E test keeps a call that is only offered.
+The stand-in call app is made up, so it is on no call table and is never asked about. With `--e2e-ask-call` the E2E build reports it as a browser on a Meet tab, which the call watch knows, so the ask card's E2E tests see a real ask from the real watch, while every other E2E test keeps a call that is only offered. The meeting is told the same, so a call kept from that ask is a browser call that reads Meet's names (ADR 0017 D45), as a real Meet call is; the call watch and the meeting each decide whether a call is in a browser, and the stand-in answers both alike.
 
 ### D355. The presence check reads the session's idle clock, not the HID system clock
 
@@ -2192,3 +2194,17 @@ Each screen words test presses the key, waits until the take's ten buffers are f
 Where: `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.Announcements, HotkeyTakeTests.withRig), `Tests/AwaazTests/StuckRecognizerTests.swift` (aTakeWhileTheRecognizerIsStuckSaysSoAtOnce, aTakeWaitingOnATurnThatGetsStuckSaysSo)
 
 The hotkey take rig's preview runs on the real clock, so an error caption leaves after its 3 s hold (`Brand.Timing.errorHold`) whether or not a test polling for it has looked yet. Under Address Sanitizer on a GitHub runner a take that waited on a stuck turn was refused and showed "The speech engine is stuck", and `aTakeWaitingOnATurnThatGetsStuckSaysSo` still gave up after 120 s without seeing the caption (run 48181520351), and on plain CI the same test failed the same way on another pull request's test job (run 48216733416). The rig now keeps every line the preview announces, which the preview says once for each caption it shows and which stays, and the two stuck tests wait for the caption there, so a slow poll can no longer miss it. The rig also stops posting those lines to VoiceOver on the machine running the tests. The rig's preview stays on the real clock: only what the stuck tests wait on changes.
+
+### D408. A clock can hold a woken sleep until the advance that woke it returns
+
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.init, TestClock.returnAfterAdvancing, TestClock.advance(by:)), `Tests/AwaazTests/PreviewModelHoldTests.swift` (PreviewModelHoldTests.lateClock)
+
+`advance` yields 20 times after each wake (D219), which usually lets the woken task run before `advance` returns, but nothing makes it run: on the flake gate for #109 (run 48229434522, round 4 of 10, 2026-12-09) `insertedHoldsShorterOnlyWhenTheCardFlies` read `preview.phase` right after the advance that ended the hold and found the pill not yet idle, because the hold's task had not run yet. A test that reads what a woken task did, right after the advance, passes only when the machine is idle enough. `TestClock(wakesLate: true)` makes such a read fail every time: a sleep it wakes during an `advance` returns only once that advance has returned, which is what a loaded runner does at random. A check of what a wake did then has to wait for it (`eventually` on the effect, or `run(until:)`), while a check that nothing happened yet, made while nothing is due, stays a plain read. Every clock in PreviewModelHoldTests wakes late, so a read there that does not wait fails on its first run instead of once in a while. The mode suits a suite whose woken tasks start no sleep that is due within the same advance: such a sleep starts only after the advance has moved the clock to its target, so it would be due later than the code asks.
+
+The six tests in PreviewModelHoldTests that check a hold's end read the pill right after the advance that ended it, which the late clock fails every time; they now wait for the pill with `eventually`. No other read right after an `advance` under Tests/ checks what a wake did: each of the 42 left checks that nothing has happened yet, or reads the clock itself (D219).
+
+### D409. A test that moves the clock past a timer first waits for the timer to start
+
+Where: `Tests/AwaazTests/StuckRecognizerTests.swift` (HotkeyTakeTests.aTakeWaitingOnATurnThatGetsStuckSaysSo, HotkeyTakeTests.putAwayTimer, HotkeyTakeTests.Gate), `Tests/AwaazTestSupport/TestClock.swift` (TestClock.init, TestClock.started), `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.withRig)
+
+`aTakeWaitingOnATurnThatGetsStuckSaysSo` ends a take the recognizer never puts away, moves the clock 45 s on, starts a second take, and then lets the clock run at most 6 s more for the put-away to pass its 50 s deadline (`TakeCoordinator.stuckAfter`). The put-away's timer is a task of its own (`TakeCoordinator.puttingAway`), and the test moved the clock as soon as the first take had ended, which does not mean that task has started its sleep yet: when it starts after the move, its 50 s count from the new time, the 6 s never reach it, and the test gives up after 2 minutes. `TestClock(startsLate:)` is handed the name of the function that starts each sleep, as `pending` names it (D390), and a sleep starts only when that closure returns, counting its length from then. The test holds the put-away's timer that way until the first take has ended, which is the order a loaded runner can take, so the old test failed it every time. The test now waits until `pending` lists a sleep set by `TakeCoordinator.puttingAway` before it moves the clock.

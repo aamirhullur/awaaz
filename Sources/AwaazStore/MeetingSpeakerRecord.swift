@@ -22,16 +22,28 @@ public struct MeetingSpeakerRecord: Sendable, Equatable, Codable, Identifiable {
     public var nameSource: NameSource?
     /// The saved voiceprint this voice matched or taught; nil without one.
     public var voiceprintID: UUID?
+    // ADR 0007 D114
+    /// What the voice sounds like, the speaker pass's embedding of it; nil for a speaker no pass heard. Never exported.
+    public var voice: [Float]?
+    /// Seconds of speech the pass heard from the voice; nil with no voice.
+    public var speech: TimeInterval?
 
     /// Creates a record.
     public init(
         id: UUID = UUID(), label: Int, name: String? = nil, nameSource: NameSource? = nil,
-        voiceprintID: UUID? = nil
+        voiceprintID: UUID? = nil, voice: [Float]? = nil, speech: TimeInterval? = nil
     ) {
         self.id = id
         self.label = label
         self.name = name
         self.nameSource = nameSource
         self.voiceprintID = voiceprintID
+        self.voice = voice
+        self.speech = speech
+    }
+
+    // ADR 0007 D114
+    private enum CodingKeys: String, CodingKey {
+        case id, label, name, nameSource, voiceprintID
     }
 }

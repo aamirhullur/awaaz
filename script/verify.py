@@ -720,6 +720,9 @@ def verify(check, args, root_tree, targets, toolchain):
         say(f"error: the {check} build ran past {bounded.limit()} s and was stopped"
             " (AWAAZ_HEAVY_TIMEOUT)")
         return False
+    if build.returncode == bounded.LEFT_RUNNING:
+        say(f"error: a process of the {check} build could not be stopped; the error above names it")
+        return False
     if build.returncode != 0:
         build_log = logs / "build.log"
         build_log.write_text(build.stdout + build.stderr)
