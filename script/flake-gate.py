@@ -37,6 +37,7 @@ import contextlib
 import functools
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
@@ -45,6 +46,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
@@ -566,6 +568,32 @@ def failed_round_self_test():
     if log != wanted:
         problems.append("failed round: an ordinary failing test prints as before; it printed:\n"
                         + "\n".join(log))
+    flaky = "flake gate: FAILED in rounds [1, 2, 3]; a test that fails under load is flaky"
+    killed = ("flake gate: FAILED in rounds [1, 2, 3]; something killed the test process "
+              "(SIGKILL), possibly the system under memory pressure, not a test")
+    for label, code, output, wanted, unwanted in [
+        ("a bundle whose filter matched nothing exits 69, and D95 says so", 69, "",
+         ["    no test ran: the filter matched none", flaky], ["status 69", "exit cleanly"]),
+        ("a failed test is reported as one, with the bad exit noted", -6, failing,
+         [f"    {issue}", "exited with signal 6 (SIGABRT)", flaky, died], []),
+        ("SIGKILL reads as killed, maybe by the system, not as a sure bug", -9, tests + passed,
+         ["exited with signal 9 (SIGKILL)", killed], ["bug to fix", "flaky"]),
+    ]:
+        log = failed_rounds(listing, suites, output, code)
+        missing = [line for line in wanted if not any(line in each for each in log)]
+        found = [line for line in unwanted if any(line in each for each in log)]
+        if missing or found:
+            problems.append(f"failed round: {label}: missing {missing}, has {found}; it printed:\n"
+                            + "\n".join(log[-12:]))
+    for label, code, looks in [("SIGPIPE, which writes no crash report", -13, 0),
+                               ("SIGKILL, which writes no crash report", -9, 0),
+                               ("SIGABRT, which writes one", -6, 3)]:
+        calls = []
+        failed_rounds(listing, suites, tests + passed, code,
+                      crashes=lambda *args, calls=calls: calls.append(args) or [])
+        if len(calls) != looks:
+            problems.append(f"failed round: a round ended by {label} looked for a crash report "
+                            f"{len(calls)} times in 3 rounds, not {looks}")
     return problems + crash_self_test(listing, suites, tests + passed, died)
 
 
@@ -578,14 +606,14 @@ def crash_self_test(listing, suites, output, died):
     with tempfile.TemporaryDirectory() as folder:
         reports, kept = pathlib.Path(folder, "reports"), pathlib.Path(folder, "kept")
         reports.mkdir()
-        written = []
+        written, late = [], []
 
         def crashing(pattern, target=None):
-            report = reports / f"swiftpm-testing-helper-{len(written) + 1}.ips"
-            shutil.copyfile(verify.FIXTURES / "asan-pool-thread.ips", report)
-            now = time.time()
-            os.utime(report, (now, now))
-            written.append(report)
+            pid = 1001 + len(written)
+            late.append(write_report(reports, pid, "swiftpm-testing-helper",
+                                     0.6 if pid == 1001 else 0))
+            write_report(reports, 4000 + pid, "SomeOtherApp", 0)
+            written.append(pid)
             return -6, output, False
         home, verify.CRASH_REPORTS = verify.CRASH_REPORTS, reports
         try:
@@ -593,22 +621,63 @@ def crash_self_test(listing, suites, output, died):
                                 crashes=functools.partial(crash_lines, kept=str(kept)))
         finally:
             verify.CRASH_REPORTS = home
+            for timer in late:
+                timer.join()
     wanted = ["    AwaazTests: every test passed but the test process exited with signal 6 (SIGABRT)",
-              f"    crash report: {kept / 'swiftpm-testing-helper-2.ips'} "
-              "(swiftpm-testing-helper, pid 2227)",
+              f"    crash report: {kept / 'swiftpm-testing-helper-1002.ips'} "
+              "(swiftpm-testing-helper, pid 1002)",
               "        #0 readAfterFree() Buffer.swift:5", died]
     missing = [line for line in wanted if line not in log]
-    reported = [line for line in log if "crash report:" in line]
-    if missing or len(reported) != 3:
-        return [f"failed round: a signal after every test passed: {missing or reported}; "
-                "it printed:\n" + "\n".join(log[-16:])]
+    order = [line[len("round "):].split(":")[0] if line.startswith("round ") else
+             line.split("pid ")[-1].rstrip(")") for line in log
+             if line.startswith("round ") or "crash report:" in line]
+    if missing or order != ["1", "1001", "2", "1002", "3", "1003"]:
+        return [f"failed round: each round names its own process's crash report: "
+                f"{missing or order}; it printed:\n" + "\n".join(log[-16:])]
     return []
 
 
-def failed_rounds(listing, suites, output="", run=None, crashes=None):
-    """The gate's log for three rounds that each exit 1 with output, or that run runs."""
+def write_report(folder, pid, process, after):
+    """Writes the fixture's crash report as one for process pid into folder, after seconds from
+    now, as ReportCrash writes one a moment after the process dies; the thread that writes it."""
+    verify = verify_script()
+    header, body = (verify.FIXTURES / "asan-pool-thread.ips").read_text().split("\n", 1)
+    report = json.loads(body)
+    report.update(pid=pid, procName=process)
+
+    def write():
+        path = pathlib.Path(folder, f"{process}-{pid}.ips")
+        path.write_text(header + "\n" + json.dumps(report))
+        now = time.time()
+        os.utime(path, (now, now))
+    timer = threading.Timer(after, write)
+    timer.start()
+    if not after:
+        timer.join()
+    return timer
+
+
+def whole_logs_self_test():
+    """A round of every target keeps verify.py's logs, which verify.py clears at its next run,
+    in a folder of its own."""
+    keep = globals().get("keep_round_logs")
+    if keep is None:
+        return ["whole rounds: verify.py's logs are not kept per round, so only the last survives"]
+    with tempfile.TemporaryDirectory() as folder:
+        source, kept = pathlib.Path(folder, "verify-logs"), pathlib.Path(folder, "kept")
+        source.mkdir()
+        (source / "AwaazTests.log").write_text("round two")
+        keep(2, str(source), str(kept))
+        copied = kept / "round-2" / "AwaazTests.log"
+        if not copied.exists() or copied.read_text() != "round two":
+            return [f"whole rounds: round 2's verify.py logs are not in {copied}"]
+    return []
+
+
+def failed_rounds(listing, suites, output="", code=1, run=None, crashes=None):
+    """The gate's log for three rounds that each exit with code and output, or that run runs."""
     def exits(pattern, target=None):
-        return 1, output, False
+        return code, output, False
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
         gate(suites, listing, 3, run or exits, crashes)
@@ -730,6 +799,7 @@ def self_test():
             problems.append(f"round: {label}: {shown!r}, not {wanted!r}")
     problems += gate_self_test(both, skipping)
     problems += failed_round_self_test()
+    problems += whole_logs_self_test()
     problems += suites_self_test()
     problems += runner_self_test()
     for problem in problems:

@@ -723,7 +723,12 @@ def self_test():
         ("a signal ended the process in a test", -11, started,
          "the test process exited with signal 11 (SIGSEGV) before its run ended, running a()"),
         ("tests failed, then a signal ended the process", -6, failed,
-         "tests failed, and the test process exited with signal 6 (SIGABRT)"),
+         "the test process exited with signal 6 (SIGABRT) after its tests failed"),
+        ("a filter that matched nothing exits 69", 69, "",
+         "no test matched the filter (status 69)"),
+        ("SIGKILL after every test passed", -9, passed,
+         "every test passed but the test process exited with signal 9 (SIGKILL); something "
+         "killed it, possibly the system under memory pressure"),
         ("no test ran and the process exited 3", 3,
          "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n",
          "no test ran, and the test process exited with status 3"),
