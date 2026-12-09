@@ -58,7 +58,9 @@ struct MeetingExcerpt: Equatable {
         for index in calls {
             var row = rows[index]
             let name = marks.name(from: row.start, to: row.end, lag: lag)
-            let sure = closed.name(from: row.start, to: row.end, lag: lag)
+            let sure =
+                marks.isOpen(from: row.start, to: row.end, lag: lag)
+                ? nil : closed.name(from: row.start, to: row.end, lag: lag)
             if let held = row.provisional, !marks.speaking.contains(held) { row.provisional = nil }
             if let sure { row.settled = sure }
             if let name { row.provisional = name == sure ? nil : name }

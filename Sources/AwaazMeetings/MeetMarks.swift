@@ -64,6 +64,7 @@ public struct MeetMarks: Sendable, Equatable {
     // ADR 0017 D45
     /// The names whose mark is still open.
     public let speaking: Set<String>
+    private let opened: [Mark]
     private let named: [String: [Mark]]
 
     /// Marks from their parts.
@@ -72,7 +73,8 @@ public struct MeetMarks: Sendable, Equatable {
             ($0.start, $0.end, $0.name) < ($1.start, $1.end, $1.name)
         }
         self.marks = marks
-        speaking = Set(marks.filter { $0.open }.map(\.name))
+        opened = marks.filter { $0.open }
+        speaking = Set(opened.map(\.name))
         var named = Dictionary(grouping: marks, by: \.name).mapValues(Self.joined)
         while let stuck = Self.stuck(in: named) { named[stuck] = nil }
         self.named = named
@@ -96,6 +98,12 @@ public struct MeetMarks: Sendable, Equatable {
     /// The marks without those still open.
     public var closed: MeetMarks {
         speaking.isEmpty ? self : MeetMarks(marks.filter { !$0.open })
+    }
+
+    // ADR 0017 D45
+    /// Whether a mark still open overlaps `start` to `end`, the marks shifted back by `lag`.
+    public func isOpen(from start: Double, to end: Double, lag: Double) -> Bool {
+        opened.contains { $0.start < end + lag && $0.end > start + lag }
     }
 
     // ADR 0017 D42
