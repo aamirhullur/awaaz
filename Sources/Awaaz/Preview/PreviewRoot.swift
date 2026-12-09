@@ -22,7 +22,6 @@ struct PreviewRoot: View {
                 value: model.caption
             )
             .animation(grow, value: model.isCard)
-            .transaction(value: model.isCard) { $0.panelGrowth = growth }
             .animation(grow, value: model.textHeight)
     }
 
