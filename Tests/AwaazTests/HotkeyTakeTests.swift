@@ -15,9 +15,15 @@ import Testing
     // ADR 0013 D231
     static let hotkey = Hotkey.modifierKeys([.rightControl])
 
+    // ADR 0013 D406
+    final class Announcements {
+        var said: [String] = []
+    }
+
     struct Rig {
         let coordinator: TakeCoordinator
         let preview: PreviewModel
+        let announcements: Announcements
         let key: PostedHotkey
         let recognizer: FakeRecognizer
         let vocabulary: VocabularyModel
@@ -85,6 +91,8 @@ import Testing
         parts.clock = clock
         let profiles = ProfilesModel()
         let preview = PreviewModel()
+        let announcements = Announcements()
+        preview.announce = { announcements.said.append($0) }
         let vocabulary = VocabularyModel()
         let coordinator = TakeCoordinator(
             preview: preview, history: HistoryModel(profiles: profiles),
@@ -98,8 +106,9 @@ import Testing
         defer { coordinator.stopHotkey() }
         try #require(key.isActive)
         let rig = Rig(
-            coordinator: coordinator, preview: preview, key: key, recognizer: recognizer,
-            vocabulary: vocabulary, store: store, custody: custody, clock: clock, pastes: pastes)
+            coordinator: coordinator, preview: preview, announcements: announcements, key: key,
+            recognizer: recognizer, vocabulary: vocabulary, store: store, custody: custody,
+            clock: clock, pastes: pastes)
         try await body(rig)
         #expect(await eventually { rig.isAtRest })
     }

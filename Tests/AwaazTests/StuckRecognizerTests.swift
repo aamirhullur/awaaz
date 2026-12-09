@@ -38,7 +38,7 @@ extension HotkeyTakeTests {
             try await stickTheRecognizer(rig)
             rig.key.press(at: 10)
             rig.key.release(at: 11)
-            let told = await eventually { rig.preview.phase == .error(Self.stuckCaption) }
+            let told = await eventually { rig.announcements.said.contains(Self.stuckCaption) }
             let started = recognizer.sessionsStarted
             recognizer.endCancels()
             #expect(told, "the take says the engine is stuck without waiting on it")
@@ -70,7 +70,7 @@ extension HotkeyTakeTests {
             try #require(
                 await rig.clock.run(budget: .seconds(6)) { rig.coordinator.recognizerStuck },
                 "the earlier take's put-away passed its deadline")
-            let told = await eventually { rig.preview.phase == .error(Self.stuckCaption) }
+            let told = await eventually { rig.announcements.said.contains(Self.stuckCaption) }
             let started = recognizer.sessionsStarted
             recognizer.endCancels()
             #expect(told, "the take waiting in line says the engine is stuck once it is")
