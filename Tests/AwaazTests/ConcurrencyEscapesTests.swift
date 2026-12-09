@@ -16,6 +16,7 @@ import Testing
         "Awaaz/Meetings/MeetingsModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/FocusReturn.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Meetings/CallWatcher.swift": (2, "notification observers on queue .main"),
+        "Awaaz/Meetings/FrontCallApp.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Hotkey/HotkeyRecorderModel.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Window/ListScrollWatch.swift": (
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
