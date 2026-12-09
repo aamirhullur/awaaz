@@ -62,10 +62,12 @@ nonisolated struct LinesFollow: Equatable {
     private var reading = false
     private var live = false
     private var bottomed = false
+    private var readAt: CGFloat = 0
 
     var probe: String {
         "following \(isFollowing) asked \(asked) from \(from.map { "\($0)" } ?? "nil")"
             + " scrolling \(scrolling) reading \(reading) live \(live) bottomed \(bottomed)"
+            + " assisted \(assisted)"
     }
 
     func showsLatest(at place: Place) -> Bool {
@@ -78,7 +80,7 @@ nonisolated struct LinesFollow: Equatable {
         scrolling = false
         if marker == .scroller {
             if reading {
-                bottomed = place.isAtBottom
+                read(to: place)
             } else {
                 isFollowing = place.isAtBottom
             }
@@ -87,6 +89,7 @@ nonisolated struct LinesFollow: Equatable {
         if !reading {
             reading = true
             bottomed = place.isAtBottom
+            readAt = place.offset
         }
         live = live || marker == .live
         isFollowing = false
@@ -95,6 +98,7 @@ nonisolated struct LinesFollow: Equatable {
 
     mutating func liveEnded(at place: Place) -> Scroll {
         guard live else { return .stay }
+        read(to: place)
         return ended(at: place)
     }
 
@@ -103,8 +107,15 @@ nonisolated struct LinesFollow: Equatable {
             _ = marked(.phase, at: old)
         }
         if reading {
-            if new.offset != old.offset { bottomed = new.isAtBottom }
+            read(to: new)
             return .stay
+        }
+        if assisted, isFollowing, new.offset < old.offset, new.offset != from, !new.isAtBottom {
+            asked = .stay
+            from = nil
+            scrolling = false
+            isFollowing = false
+            return .hold
         }
         if mover == .list {
             from = nil
@@ -135,7 +146,10 @@ nonisolated struct LinesFollow: Equatable {
 
     mutating func settled(at place: Place) -> Scroll {
         if live { return .stay }
-        if reading { return ended(at: place) }
+        if reading {
+            read(to: place)
+            return ended(at: place)
+        }
         asked = .stay
         from = nil
         scrolling = false
@@ -150,6 +164,15 @@ nonisolated struct LinesFollow: Equatable {
         asked = place.isFlush ? .stay : .end
         scrolling = asked == .end
         return asked
+    }
+
+    private mutating func read(to place: Place) {
+        if place.offset < readAt {
+            bottomed = place.isAtBottom
+        } else if place.offset > readAt, place.isAtBottom {
+            bottomed = true
+        }
+        readAt = place.offset
     }
 
     private mutating func ended(at place: Place) -> Scroll {
