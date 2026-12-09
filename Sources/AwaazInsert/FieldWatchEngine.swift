@@ -22,7 +22,6 @@ final class FieldWatchEngine {
     static let inputWindow = 1.0
     // ADR 0005 D80
     static let ownWriteWindow = 1.0
-    static let ownInputSlack = 0.05
     // ADR 0005 D81
     static let failedReadLimit = 8
     // ADR 0005 D82
@@ -121,7 +120,7 @@ final class FieldWatchEngine {
     private var pending: [Pending] = []
     private var watches: [Watch] = []
     private var nextID = 0
-    private var lastOwnInput = -Double.infinity
+    private var lastOwnWrite = -Double.infinity
 
     // ADR 0005 D85
     init(
@@ -195,7 +194,7 @@ final class FieldWatchEngine {
 
     // ADR 0005 D89
     func ownWrite(pid: pid_t?, at time: Double) {
-        lastOwnInput = max(lastOwnInput, time)
+        lastOwnWrite = max(lastOwnWrite, time)
         for index in watches.indices where pid == nil || watches[index].pid == pid {
             watches[index].ownWriteUntil = time + Self.ownWriteWindow
         }
@@ -454,9 +453,8 @@ final class FieldWatchEngine {
 
     // ADR 0005 D96
     private func isUserInput(now: Double) -> Bool {
-        let since = clock.secondsSinceInput()
-        guard since <= Self.inputWindow else { return false }
-        return now - since > lastOwnInput + Self.ownInputSlack
+        let last = clock.lastInput()
+        return now - last <= Self.inputWindow && last > lastOwnWrite
     }
 
     private func suspend(_ id: Int) {

@@ -110,7 +110,9 @@ final class FakeCall {
     var them = Voice()
     var you = Voice()
     private(set) var meeting: UUID?
-    private var played = 0.0
+    private(set) var played = 0.0
+    // ADR 0017 D47
+    private(set) var recordedFrom = 0.0
 
     init(
         rig: HotkeyTakeTests.Rig, meetings: MeetingCoordinator, callTrack: FakeTrack,
@@ -127,6 +129,7 @@ final class FakeCall {
     func start(app: String = FakeCall.app) async throws {
         try #require(await meetings.start(app: app, name: "Call"))
         meeting = meetings.recording?.id
+        recordedFrom = played
     }
 
     func play(through seconds: Double) {
@@ -263,6 +266,9 @@ nonisolated final class HeardOrder: Sendable {
         releaseHolds: () -> Void = {},
         window: CallWindow? = nil,
         calendar: any MeetingCalendar = NoCalendar(),
+        systemAudio: @escaping @Sendable () async -> Bool? = { true },
+        open: @escaping (URL) -> Void = { _ in },
+        callApps: Set<String> = [FakeCall.app],
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -271,7 +277,7 @@ nonisolated final class HeardOrder: Sendable {
         ) { rig in
             let callTrack = FakeTrack()
             let youTrack = FakeTrack()
-            let inputUse = FakeInputUse([FakeCall.app])
+            let inputUse = FakeInputUse(callApps)
             let host = HostNow()
             let speakers = Speakers(route)
             var parts = MeetingCoordinator.Parts()
@@ -284,6 +290,8 @@ nonisolated final class HeardOrder: Sendable {
             parts.voices = voices
             parts.process = { _ in window.map { _ in CallWindow.pid } }
             parts.calendar = calendar
+            parts.systemAudio = systemAudio
+            parts.open = open
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
@@ -461,12 +469,11 @@ nonisolated final class HeardOrder: Sendable {
             call.you.pause(15)
             call.you.say(1.5, loudness: 0.2)
             call.you.pause(3.5)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(graceEnds) })
             call.play(through: 20)
             try #require(
                 await eventually { call.heard == ["yes I hear you"] },
@@ -486,24 +493,26 @@ nonisolated final class HeardOrder: Sendable {
             call.them.say(2, loudness: 0.3)
             call.them.pause(1)
             call.you.pause(3)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
-            await call.rig.clock.advance(by: .seconds(10))
+            try #require(await eventually { clock.deadlines.contains(graceEnds) })
+            await clock.advance(by: .seconds(10))
             call.inputUse.post([FakeCall.app, "com.example.other"])
-            #expect(await eventually { call.rig.clock.sleeping == resting })
+            #expect(await eventually { !clock.deadlines.contains(graceEnds) })
             call.play(through: 3)
             #expect(await eventually { call.rig.recognizer.piecesHeard == 1 })
-            #expect(call.rig.clock.sleeping == resting, "call speech alone starts no grace")
-            await call.rig.clock.advance(by: .seconds(60))
+            #expect(
+                !clock.deadlines.contains(clock.now.advanced(by: MeetingCoordinator.endGrace)),
+                "call speech alone starts no grace")
+            await clock.advance(by: .seconds(60))
             #expect(call.isRecording)
             #expect(call.callTrack.isRunning)
+            let nextGraceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
-            await call.rig.clock.advance(by: .seconds(15))
+            try #require(await eventually { clock.deadlines.contains(nextGraceEnds) })
+            await clock.advance(by: .seconds(15))
             #expect(await eventually { call.meetings.phase == .idle })
         }
     }
@@ -516,20 +525,20 @@ nonisolated final class HeardOrder: Sendable {
                 call.them.pause(1)
             }
             call.you.pause(15)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(graceEnds) })
             for turn in 1...5 {
                 call.play(through: Double(turn) * 3)
+                let restartedEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
                 try #require(
                     await eventually {
                         call.rig.recognizer.piecesHeard == turn
-                            && call.rig.clock.sleeping == resting + 1
+                            && clock.deadlines.contains(restartedEnds)
                     })
-                await call.rig.clock.advance(by: .seconds(14))
+                await clock.advance(by: .seconds(14))
                 try #require(call.isRecording, "still talking after \(turn * 14) s off the mic")
             }
             #expect(await eventually { call.heard.count == 5 })
@@ -543,21 +552,22 @@ nonisolated final class HeardOrder: Sendable {
             call.them.say(2, loudness: 0.3)
             call.them.pause(1)
             call.you.pause(4)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
-            await call.rig.clock.advance(by: .seconds(10))
+            try #require(await eventually { clock.deadlines.contains(graceEnds) })
+            await clock.advance(by: .seconds(10))
+            let restartedEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.play(through: 4)
             try #require(
                 await eventually {
-                    call.rig.recognizer.piecesHeard == 1 && call.rig.clock.sleeping == resting + 1
+                    call.rig.recognizer.piecesHeard == 1
+                        && clock.deadlines.contains(restartedEnds)
                 })
-            await call.rig.clock.advance(by: .seconds(14))
+            await clock.advance(by: .seconds(14))
             #expect(call.isRecording, "the call spoke 14 s ago")
-            await call.rig.clock.advance(by: .seconds(1))
+            await clock.advance(by: .seconds(1))
             #expect(await eventually { call.meetings.phase == .idle })
             #expect(call.heard == ["welcome to awaz"])
             #expect(call.transcript?.meeting.state == .ready)
@@ -571,21 +581,22 @@ nonisolated final class HeardOrder: Sendable {
             call.them.say(2, loudness: 0.3)
             call.them.pause(1)
             call.you.pause(4)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
-            await call.rig.clock.advance(by: .seconds(10))
+            try #require(await eventually { clock.deadlines.contains(graceEnds) })
+            await clock.advance(by: .seconds(10))
+            let restartedEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.play(through: 4)
             try #require(
                 await eventually {
-                    call.rig.recognizer.piecesHeard == 1 && call.rig.clock.sleeping == resting + 1
+                    call.rig.recognizer.piecesHeard == 1
+                        && clock.deadlines.contains(restartedEnds)
                 })
             call.inputUse.post([FakeCall.app])
-            #expect(await eventually { call.rig.clock.sleeping == resting })
-            await call.rig.clock.advance(by: .seconds(60))
+            #expect(await eventually { !clock.deadlines.contains(restartedEnds) })
+            await clock.advance(by: .seconds(60))
             #expect(call.isRecording)
             #expect(call.callTrack.isRunning)
         }
@@ -639,7 +650,7 @@ nonisolated final class HeardOrder: Sendable {
     // ADR 0017 D9
     @Test func nothingRunsBeforeOrAfterAMeeting() async throws {
         try await withCall { call in
-            let resting = call.rig.clock.sleeping
+            #expect(call.rig.clock.sleeping == 0)
             #expect(call.inputUse.watchers == 0)
             #expect(call.callTrack.starts == 0 && call.youTrack.starts == 0)
             #expect(call.rig.coordinator.dictating == nil)
@@ -648,7 +659,7 @@ nonisolated final class HeardOrder: Sendable {
             #expect(call.rig.coordinator.dictating != nil)
             await call.meetings.stop()
             #expect(await eventually { call.inputUse.watchers == 0 })
-            #expect(call.rig.clock.sleeping == resting)
+            #expect(call.rig.clock.sleeping == 0)
             #expect(call.rig.coordinator.dictating == nil)
             #expect(!call.callTrack.isRunning && !call.youTrack.isRunning)
             #expect(call.meetings.recording == nil)
@@ -664,24 +675,24 @@ nonisolated final class HeardOrder: Sendable {
                 call.them.pause(1)
             }
             call.you.pause(13)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.inputUse.post([])
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(graceEnds) })
             call.meetings.pause()
             #expect(
-                await eventually { call.rig.clock.sleeping == resting },
+                await eventually { !clock.deadlines.contains(graceEnds) },
                 "paused, Awaaz cannot hear whether the call went quiet")
             call.play(through: 13)
-            await call.rig.clock.advance(by: .seconds(30))
+            await clock.advance(by: .seconds(30))
             #expect(call.isRecording, "the call talked on, unheard, while paused")
+            let resumedGraceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
             call.meetings.resume()
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
-            await call.rig.clock.advance(by: .seconds(14))
+            try #require(await eventually { clock.deadlines.contains(resumedGraceEnds) })
+            await clock.advance(by: .seconds(14))
             #expect(call.isRecording)
-            await call.rig.clock.advance(by: .seconds(1))
+            await clock.advance(by: .seconds(1))
             #expect(await eventually { call.meetings.phase == .idle })
             #expect(call.rig.recognizer.piecesHeard == 0, "nothing said while paused is heard")
         }
@@ -850,13 +861,12 @@ nonisolated final class HeardOrder: Sendable {
             call.them.say(2, loudness: 0.3)
             call.them.pause(3.5)
             call.you.pause(6)
-            let resting = clock.sleeping
             await call.meetings.mark()
             try await call.start()
             let id = try #require(call.meeting)
-            try #require(await eventually { clock.sleeping == resting + 1 })
             call.play(through: 4)
             try #require(await eventually { call.lines.count == 1 })
+            let tagEnds = clock.now.advanced(by: MeetingCoordinator.tagHold)
             await call.meetings.mark()
             let marks = try call.rig.store.bookmarks(of: id)
             #expect(marks.count == 1)
@@ -864,7 +874,7 @@ nonisolated final class HeardOrder: Sendable {
             #expect(call.meetings.markedMinute == 0)
             let line = try #require(call.meetings.excerpt.rows.first)
             #expect(call.meetings.excerpt.flagged == [line.id])
-            try #require(await eventually { clock.sleeping == resting + 2 })
+            try #require(await eventually { clock.deadlines.contains(tagEnds) })
             await clock.advance(by: .milliseconds(1499))
             #expect(call.meetings.markedMinute == 0)
             await clock.advance(by: .milliseconds(1))
@@ -875,7 +885,7 @@ nonisolated final class HeardOrder: Sendable {
             #expect(call.meetings.markedMinute == nil)
             await call.meetings.stop()
             #expect(try call.rig.store.bookmarks(of: id).count == 1)
-            #expect(clock.sleeping == resting)
+            #expect(clock.sleeping == 0)
         }
     }
 
@@ -901,21 +911,22 @@ nonisolated final class HeardOrder: Sendable {
     @Test func theMinuteCountsOnlyWhileAMeetingRecords() async throws {
         try await withCall { call in
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let firstMinute = clock.now.advanced(by: .seconds(60))
             try await call.start()
             #expect(call.meetings.minute == 0)
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(firstMinute) })
             await clock.advance(by: .seconds(59))
             #expect(call.meetings.minute == 0)
             await clock.advance(by: .seconds(1))
             #expect(await eventually { call.meetings.minute == 1 })
             call.meetings.pause()
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            let secondMinute = firstMinute.advanced(by: .seconds(60))
+            try #require(await eventually { clock.deadlines.contains(secondMinute) })
             await clock.advance(by: .seconds(60))
             #expect(await eventually { call.meetings.minute == 2 }, "paused, the call goes on")
             call.meetings.resume()
             await call.meetings.stop()
-            #expect(clock.sleeping == resting)
+            #expect(clock.sleeping == 0)
             let woken = clock.woken
             await clock.advance(by: .seconds(600))
             #expect(clock.woken == woken, "nothing wakes between calls")
@@ -1358,12 +1369,12 @@ nonisolated final class HeardOrder: Sendable {
             call.them.say(3, loudness: 0.3)
             call.you.pause(3.5)
             try await call.start()
-            let resting = call.rig.clock.sleeping
             recognizer.holdPieces()
             call.play(through: 3.5)
+            let drainEnds = call.rig.clock.now.advanced(by: MeetingCoordinator.quitDrain)
             let drain = try #require(call.meetings.drainAtQuit())
             try #require(await eventually { recognizer.piecesInEngine == 1 })
-            try #require(await eventually { call.rig.clock.sleeping > resting })
+            try #require(await eventually { call.rig.clock.deadlines.contains(drainEnds) })
             await call.rig.clock.advance(by: MeetingCoordinator.quitDrain)
             await drain.value
             call.meetings.endAtQuit()

@@ -9,6 +9,8 @@ import Synchronization
 // ADR 0013 D327
 nonisolated enum MeetingFixture {
     static let flag = "--e2e-meeting"
+    // ADR 0013 D401
+    static let unheardFlag = "--e2e-meeting-unheard"
     static let bundleID = "com.example.parley"
     static let appName = "Parley"
     static let theirLines = [
@@ -35,17 +37,33 @@ nonisolated enum MeetingFixture {
         parts.open = { [CallApp.OpenApp(pid: 0, bundleID: bundleID, policy: .regular)] }
         parts.name = { _ in appName }
         // ADR 0013 D358
-        let asks = CommandLine.arguments.contains(askFlag)
+        let asks = isBrowser
         parts.isBrowser = { _, _ in asks }
         parts.site = { _ in asks ? askHost : nil }
         return parts
     }
 
     static let askFlag = "--e2e-ask-call"
+    static var isBrowser: Bool { CommandLine.arguments.contains(askFlag) }
     static let askHost = "meet.google.com"
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)
+    }
+
+    static var unheard: Bool {
+        enabled && CommandLine.arguments.contains(unheardFlag)
+    }
+
+    // ADR 0013 D401
+    static func openedLog(in root: URL) -> URL {
+        root.appending(path: "opened.txt")
+    }
+
+    static func open(_ url: URL, in root: URL) {
+        let log = openedLog(in: root)
+        let earlier = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        try? Data((earlier + url.absoluteString + "\n").utf8).write(to: log, options: .atomic)
     }
 
     // ADR 0013 D340

@@ -5,6 +5,8 @@ struct MeetingMenu: Equatable {
     enum Item: Equatable {
         case line(String)
         case record(CallApp)
+        // ADR 0017 D46
+        case audioSettings
         case stop
         case useCalendar
     }
@@ -13,7 +15,7 @@ struct MeetingMenu: Equatable {
 
     init(
         phase: MeetingCoordinator.Phase, callApps: [CallApp], failure: String?,
-        calendar: CalendarAccess, hasMeetings: Bool, now: Date
+        calendar: CalendarAccess, hasMeetings: Bool, now: Date, callUnheard: Bool = false
     ) {
         let call: [Item]
         switch phase {
@@ -23,7 +25,9 @@ struct MeetingMenu: Equatable {
             call = [.line("Starting to record \(appName)")]
         case .recording(let recording):
             let elapsed = Self.elapsed(now.timeIntervalSince(recording.startedAt))
-            call = [.line("Recording \(recording.appName) call, \(elapsed)"), .stop]
+            call =
+                [.line("Recording \(recording.appName) call, \(elapsed)")]
+                + (callUnheard ? [.line(Self.unheardLine), .audioSettings] : []) + [.stop]
         case .stopping(let recording), .sorting(let recording):
             call = [.line("Finishing \(recording.appName) call")]
         }
@@ -37,6 +41,10 @@ struct MeetingMenu: Equatable {
     }
 
     static let stopTitle = "Stop Recording"
+
+    static let unheardLine = "Awaaz can't hear the call."
+
+    static let audioSettingsTitle = "Turn On System Audio Recording..."
 
     static let calendarTitle = "Name Meetings from Calendar..."
 

@@ -10,6 +10,7 @@ struct MeetingPanelContent: View {
         var pause: () -> Void = {}
         var end: () -> Void = {}
         var menu: () -> Void = {}
+        var audioSettings: () -> Void = {}
     }
 
     let appName: String
@@ -17,13 +18,26 @@ struct MeetingPanelContent: View {
     let minute: Int
     let isPaused: Bool
     let excerpt: MeetingExcerpt
+    var callUnheard = false
+    // ADR 0011 D397
+    var people: [String] = []
     var markKeys = MarkKeys.standard
     var actions = Actions()
+    @State private var hoveringUnheard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.bottom, Brand.Meeting.sectionGap - 1)
+                .padding(.bottom, people.isEmpty ? Brand.Meeting.sectionGap - 1 : 0)
+            if !people.isEmpty {
+                MeetingPanelPeople(people: people, names: names)
+                    .padding(.top, Brand.Meeting.peopleGap)
+                    .padding(.bottom, Brand.Meeting.sectionGap - 1)
+            }
+            if callUnheard {
+                section { unheard }
+                    .padding(.bottom, Brand.Meeting.sectionGap - 1)
+            }
             section(inset: false) { lines }
             section { controls }
         }
@@ -82,8 +96,45 @@ struct MeetingPanelContent: View {
         }
     }
 
+    // ADR 0011 D396
+    private var unheard: some View {
+        Button(action: actions.audioSettings) {
+            HStack(alignment: .firstTextBaseline, spacing: Brand.Meeting.headerGap) {
+                Image(systemName: Brand.Symbol.meetingUnheard)
+                    .font(Brand.Meeting.unheardGlyph)
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .frame(width: Brand.Meeting.appIconSize)
+                VStack(alignment: .leading, spacing: Brand.Meeting.lineSpacing) {
+                    Text(MeetingMenu.unheardLine)
+                        .foregroundStyle(Brand.Color.textPrimary)
+                    HStack(spacing: Brand.Meeting.keycapGap * 2) {
+                        Text("Turn on System Audio Recording")
+                        Image(systemName: Brand.Symbol.meetingOpenSettings)
+                            .font(Brand.Meeting.divider.weight(.semibold))
+                    }
+                    .foregroundStyle(Brand.Color.textSecondary)
+                }
+                .font(Brand.Meeting.line)
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .frame(height: Brand.Meeting.unheardHeight, alignment: .top)
+            .contentShape(.rect)
+        }
+        .buttonStyle(UnheardRowStyle(hovering: hoveringUnheard))
+        .onHover { hoveringUnheard = $0 }
+        .accessibilityLabel("Awaaz can't hear the call. Turn on System Audio Recording")
+        .accessibilityIdentifier("meeting.unheard")
+    }
+
+    private var names: ShortNames {
+        ShortNames(people + excerpt.rows.compactMap(\.speaker))
+    }
+
     private var lines: some View {
-        MeetingPanelLines(excerpt: excerpt, isPaused: isPaused)
+        MeetingPanelLines(
+            excerpt: excerpt, isPaused: isPaused,
+            shorter: callUnheard ? Brand.Meeting.unheardSection : 0, names: names)
     }
 
     private var controls: some View {
@@ -136,6 +187,76 @@ struct MeetingPanelContent: View {
                 RoundedRectangle(cornerRadius: Brand.Meeting.keycapRadius, style: .continuous)
                     .strokeBorder(Brand.Color.hairline, lineWidth: 0.5)
             }
+    }
+}
+
+// ADR 0011 D396
+private struct UnheardRowStyle: ButtonStyle {
+    let hovering: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: Brand.Meeting.unheardRadius, style: .continuous)
+                    .fill(
+                        configuration.isPressed
+                            ? Brand.Meeting.highlight
+                            : hovering ? Brand.Color.selection : .clear
+                    )
+                    .padding(-Brand.Meeting.unheardInset)
+            }
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// ADR 0011 D397
+struct MeetingPanelPeople: View {
+    let people: [String]
+    let names: ShortNames
+
+    var body: some View {
+        let shown = people.map { names[$0] }
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.counts(of: shown.count), id: \.self) { count in
+                Text(Self.line(shown, showing: count))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            HStack(spacing: 0) {
+                Text("With \(shown.first ?? "")")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let others = Self.others(shown.count - 1) {
+                    Text(" and \(others)")
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
+        .font(Brand.Meeting.people)
+        .foregroundStyle(Brand.Color.textSecondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("With \(people.formatted(.list(type: .and)))")
+        .accessibilityIdentifier("meeting.people")
+    }
+
+    static func counts(of total: Int) -> [Int] {
+        Array((1...max(1, min(total, Brand.Meeting.peopleShown))).reversed())
+    }
+
+    static func line(_ names: [String], showing count: Int) -> String {
+        guard let others = Self.others(names.count - count) else {
+            return "With \(names.formatted(.list(type: .and)))"
+        }
+        return "With \((names.prefix(count) + [others]).formatted(.list(type: .and)))"
+    }
+
+    static func others(_ more: Int) -> String? {
+        guard more > 0 else { return nil }
+        return more == 1 ? "1 other" : "\(more) others"
     }
 }
 

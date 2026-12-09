@@ -11,7 +11,7 @@ extension TakeCoordinator.Parts {
         // ADR 0013 D59
         let clipboard: any PasteboardWriting =
             carries ? PrivateClipboard() : GeneralPasteboardWriter()
-        hotkey = { PostedHotkey(hotkey: $0, listens: true) }
+        hotkey = { hotkey, _ in PostedHotkey(hotkey: hotkey, listens: true) }
         capture = ToneCapture()
         recognizer = FixedRecognizer(words: heard)
         focus = outside
@@ -20,7 +20,7 @@ extension TakeCoordinator.Parts {
         paster = { Paster(events: log, pasteboard: log, writes: $0, copyPasteboard: clipboard) }
         undoer = { Undoer(field: outside, events: log, writes: $0) }
         fieldEditor = outside
-        watcher = { _ in outside }
+        watcher = { _, _ in outside }
         otherAudio = outside
         rawShortcutHeld = { false }
         frontApp = { nil }

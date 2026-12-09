@@ -1,26 +1,13 @@
 #!/usr/bin/env bash
 # ADR 0014 D56
+# ADR 0014 D123
 set -uo pipefail
 
-reason=""
-if [ "$(uname -s)" != Darwin ]; then
-  reason="this is $(uname -s), not macOS"
-elif [ "$(uname -m)" != arm64 ]; then
-  reason="this Mac is $(uname -m), not Apple Silicon"
-elif [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 27 ]; then
-  reason="this is macOS $(sw_vers -productVersion), not 27"
-elif ! xcrun --find swift >/dev/null 2>&1; then
-  reason="Xcode's Swift toolchain is missing"
-fi
-
-if [ -n "$reason" ]; then
-  echo "Awaaz checks: none can run here ($reason). Edit only, and report every change as not verified, naming the checks it still needs."
-  exit 0
-fi
-
-echo "Awaaz checks: script/verify.py tests runs here; the sanitizers run nightly in CI and in script/release.sh."
-if [ -n "${SSH_CONNECTION:-}" ]; then
-  echo "This is an SSH session: the app's window cannot be driven, so nothing can be proven live."
+echo "Awaaz checks run on GitHub CI, not on this machine: never run anything that invokes swift, swiftc or xcodebuild here, directly or through a script (swift build, swift test, script/build.sh, script/check.sh, script/verify.py, script/fetch-models.sh). script/release.sh, script/e2e.sh and the other tools AGENTS.md lists are the maintainer's, run at a terminal."
+echo "Run them: a pull request runs Lint on every change, CI unless only Markdown, docs or other files no test reads changed, and E2E when the app changes. On any pushed branch: gh workflow run CI --ref <branch> (add -f gate_base=<sha> for the flake gate) and gh workflow run E2E --ref <branch>. A push with no pull request starts nothing."
+echo "Read them: gh pr checks <number>, gh run list --branch <branch>, gh run view <run-id> --log-failed."
+if [ "$(uname -s)" = Darwin ] && xcrun --find swift-format >/dev/null 2>&1; then
+  echo "Lint here, which builds nothing: python3 -I script/lint-repo.py, and for the Swift files you changed xcrun swift-format format --configuration .swift-format -i <files> then git diff --exit-code, and xcrun swift-format lint --strict --configuration .swift-format <files>."
 else
-  echo "Live proof: script/e2e.sh for the window and menu bar, Awaaz Dev for the hotkey and take path."
+  echo "Lint here, which builds nothing: python3 -I script/lint-repo.py. swift-format needs Xcode, so CI runs it."
 fi

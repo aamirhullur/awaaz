@@ -36,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -82,7 +83,19 @@ DIAGNOSTIC = re.compile(r"\S.*?:\d+(?::\d+)?: (error|warning|note): ")
 PROGRESS = re.compile(r"\[\d+\s*/\s*\d+\]|\[[A-Z][^\]]*\]$|(?:error|warning): ")
 GUTTER = re.compile(r"\s*\d*\s*\|")
 ISSUE = re.compile(r"\S+ Test (.+?) recorded an issue\b")
+# ADR 0014 D121
+FRAMES_SHOWN = 10
+RUNNING_SHOWN = 5
+FRAME = re.compile(r"\s*#(\d+) 0x[0-9a-f]+ in (.+)$")
+SANITIZERS = {"thread": "ThreadSanitizer", "address": "AddressSanitizer"}
+CRASH_REPORTS = Path.home() / "Library/Logs/DiagnosticReports"
+CRASH_WAIT = 30
 XCTEST_ISSUE = re.compile(r"\S.*?:\d+: error: -\[(\S+) (\S+)\] : ")
+# ADR 0014 D124
+SUMMARY = re.compile(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)\b")
+NO_TESTS = 69
+CRASH_SIGNALS = {signal.SIGABRT, signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGTRAP,
+                 signal.SIGFPE, signal.SIGSYS}
 
 
 def run(args, check=False, **kwargs):
@@ -185,7 +198,7 @@ def remember(check, digest, seconds):
 # ADR 0013 D395
 def width_environment():
     """What caps a test bundle at TEST_WIDTH tests at once, and tells TestWidthTests the width
-    asked for; the flake gate's own `swift test` rounds take it from here too."""
+    asked for; the flake gate's rounds run through Bundles, so they take it from here too."""
     return {"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": str(TEST_WIDTH),
             "AWAAZ_TEST_WIDTH": str(TEST_WIDTH)}
 
@@ -240,8 +253,8 @@ class Bundles:
         return env
 
     def run(self, name, filters, log, limit, extra=None):
-        """The bundle's exit status and seconds; a status of None when it ran past `limit`
-        seconds and was stopped."""
+        """The bundle's exit status, seconds and process id; a status of None when it ran past
+        `limit` seconds and was stopped."""
         started = time.monotonic()
         with open(log, "w") as output:
             process = subprocess.Popen(self.command(name, filters),
@@ -263,8 +276,8 @@ class Bundles:
                         except ProcessLookupError:
                             pass
                     process.wait()
-                return None, time.monotonic() - started
-        return status, time.monotonic() - started
+                return None, time.monotonic() - started, process.pid
+        return status, time.monotonic() - started, process.pid
 
 
 def warm_failure(status, text, limit):
@@ -292,7 +305,7 @@ def warm_text_reader(bundles, logs, limit):
     tries = []
     for attempt in (1, 2):
         log = logs / f"AwaazUITests-warm-{attempt}.log"
-        status, _ = bundles.run("AwaazUITests", [WARM_TEST], log, limit, {WARM_KEY: "1"})
+        status, _, _ = bundles.run("AwaazUITests", [WARM_TEST], log, limit, {WARM_KEY: "1"})
         text = Path(log).read_text(errors="replace")
         if status == 0 and WARMED in text:
             return None
@@ -345,6 +358,84 @@ def unfinished(text):
         if ended and "recorded an issue" not in line and ended.group(1) in open_tests:
             open_tests.remove(ended.group(1))
     return open_tests
+
+
+# ADR 0014 D124
+def ended(status):
+    """A test process's exit as a report says it: `status 3`, or `signal 6 (SIGABRT)` for one a
+    signal ended, which subprocess gives as a negative status."""
+    if status >= 0:
+        return f"status {status}"
+    try:
+        return f"signal {-status} ({signal.Signals(-status).name})"
+    except ValueError:
+        return f"signal {-status}"
+
+
+# ADR 0014 D124
+def crash_signal(status):
+    """Whether a process that ended with status died on a signal macOS writes a crash report
+    for; SIGKILL, SIGTERM, SIGINT, SIGPIPE, SIGHUP, SIGALRM and the user signals write none."""
+    return status is not None and status < 0 and -status in CRASH_SIGNALS
+
+
+# ADR 0014 D124
+def ending(status, text):
+    """What a report says of a test process that exited with `status`, not 0, and printed
+    `text`, when a failed test does not explain it: the filter matched no test, which Swift
+    Testing says with NO_TESTS, every test passed and the process still exited badly, the process
+    ended before its run did and in which tests, or a signal ended it after tests failed. None
+    when tests failed and the process exited as a failed run does. A SIGKILL is said to come
+    from outside, maybe the system short of memory, not from the code."""
+    if status == NO_TESTS:
+        return f"no test matched the filter (status {NO_TESTS})"
+    how = ended(status)
+    runs = SUMMARY.findall(text)
+    if not runs:
+        running = unfinished(text)
+        more = len(running) - RUNNING_SHOWN
+        said = (f"the test process exited with {how} before its run ended"
+                + (f", running {', '.join(running[:RUNNING_SHOWN])}" if running else "")
+                + (f" and {more} more" if more > 0 else ""))
+    elif all(verdict == "passed" for _, verdict in runs):
+        said = (f"every test passed but the test process exited with {how}"
+                if any(int(count) for count, _ in runs)
+                else f"no test ran, and the test process exited with {how}")
+    elif status < 0:
+        said = f"the test process exited with {how} after its tests failed"
+    else:
+        return None
+    if status == -signal.SIGKILL:
+        said += "; something killed it, possibly the system under memory pressure"
+    return said
+
+
+# ADR 0014 D94
+# ADR 0014 D124
+def what_failed(runs, reports, limit):
+    """Why a target whose runs did not all pass failed, for its FAIL line. runs holds each run's
+    (status, log, text), a status of None for one stopped past limit seconds. A hang names the
+    tests it was in, sanitizer reports are counted, and otherwise the failed tests are named,
+    then how each run ended that did not end as a failed run does (ending), its log named when
+    the target ran in more than one, so a shard that passed and exited badly never hides another
+    shard's failed tests."""
+    text = "".join(each for _, _, each in runs)
+    hung = [each for status, _, each in runs if status is None]
+    if hung:
+        stuck = [test for each in hung for test in unfinished(each)]
+        return (f"hung past {limit} s and was stopped, still in: "
+                f"{', '.join(stuck) or 'no test, before or after the run'}")
+    if reports:
+        return f"{reports} sanitizer reports"
+    notes = []
+    for status, log, each in runs:
+        said = ending(status, each) if status else None
+        if said:
+            notes.append(f"{Path(log).name}: {said}" if len(runs) > 1 else said)
+    names = failures(text)
+    if names or any(verdict == "failed" for _, verdict in SUMMARY.findall(text)):
+        return "; ".join([f"tests failed: {', '.join(names) or 'none named'}", *notes])
+    return "; ".join(notes) or "the tests did not run"
 
 
 def failures(text):
@@ -437,13 +528,126 @@ def build_report(stdout, stderr, log, budget):
     return excerpt(errors, [log], budget)
 
 
-def test_report(text, marker, logs, budget):
+def first_report(text, marker):
+    """The sanitizer's first report in a log: its error line, the line saying what was
+    accessed, its stack's frames (none when the sanitizer could not walk it), and the tests
+    started and not ended before it."""
+    lines = text.splitlines()
+    start = next(index for index, line in enumerate(lines) if marker in line)
+    rest = iter(lines[start + 1:])
+    access = next((line.strip() for line in rest if line.strip()), "")
+    frames = []
+    for line in rest:
+        found = FRAME.match(line)
+        if not found:
+            break
+        frames.append(f"#{found.group(1)} {found.group(2)}")
+    return lines[start].strip(), access, frames, unfinished("\n".join(lines[:start]))
+
+
+# ADR 0014 D121
+def crash_frames(report):
+    """The faulting thread's frames in a macOS crash report (.ips), from the first one past the
+    sanitizer's runtime and the system libraries that stopped the process."""
+    try:
+        data = json.loads(report.split("\n", 1)[1])
+    except (IndexError, ValueError):
+        return []
+    images = [image.get("name", "?") for image in data.get("usedImages", [])]
+    thread = next((each for each in data.get("threads", []) if each.get("triggered")), {})
+    frames = []
+    for frame in thread.get("frames", []):
+        index = frame.get("imageIndex", -1)
+        image = images[index] if 0 <= index < len(images) else "?"
+        if not frames and image.startswith(("libclang_rt.", "libsystem_")):
+            continue
+        symbol = frame.get("symbol", f"{image}+{frame.get('imageOffset', 0)}")
+        where = (f"{frame['sourceFile']}:{frame['sourceLine']}"
+                 if frame.get("sourceFile") and frame.get("sourceLine") else f"({image})")
+        frames.append(f"#{len(frames)} {symbol} {where}")
+    return frames
+
+
+def crash_report(pid, since, wait=CRASH_WAIT):
+    """The crash report macOS wrote for the test process `pid`, which ended after `since`, or
+    None. ReportCrash writes it a moment after the process dies, so it is waited for, up to
+    `wait` seconds."""
+    give_up = time.monotonic() + wait
+    while True:
+        for path in sorted(CRASH_REPORTS.glob("*.ips"), reverse=True):
+            try:
+                if path.stat().st_mtime < since:
+                    continue
+                text = path.read_text(errors="replace")
+                if json.loads(text.split("\n", 1)[1]).get("pid") == pid:
+                    return path
+            except (OSError, IndexError, ValueError):
+                continue
+        if time.monotonic() > give_up:
+            return None
+        time.sleep(0.5)
+
+
+# ADR 0014 D124
+def crash_lines(pid, since, kept):
+    """For a test process a crash signal ended: the crash report macOS wrote for it, found by
+    its pid and waited for, copied to kept, with its process and the top frames of its crashed
+    thread; or a line saying none came."""
+    found = crash_report(pid, since, CRASH_WAIT)
+    if not found:
+        return [f"no crash report for pid {pid} came within {CRASH_WAIT} s"]
+    shutil.copyfile(found, kept)
+    report = Path(kept).read_text(errors="replace")
+    try:
+        process = json.loads(report.split("\n", 1)[1]).get("procName", "?")
+    except (IndexError, ValueError):
+        process = "?"
+    return ([f"crash report: {kept} ({process}, pid {pid})"]
+            + [f"    {frame}" for frame in crash_frames(report)[:FRAMES_SHOWN]])
+
+
+def sanitizer_report(text, marker, crash=None):
+    """The sanitizer's first report as printed under a FAIL line: what it found, the first
+    FRAMES_SHOWN frames, and the tests that were running. A thread the sanitizer never
+    registered, as Swift concurrency's pool threads are, has no stack in the report, since on
+    macOS it can only walk a stack whose bounds it knows; then the frames come from `crash`,
+    the text of the process's crash report, which has them with file and line."""
+    error, access, frames, running = first_report(text, marker)
+    shown = [error, access]
+    if not frames:
+        frames = crash_frames(crash) if crash else []
+        shown.append("the sanitizer could not walk this thread's stack; "
+                     + ("the crash report's frames:" if frames else "no crash report was found"))
+    shown += frames[:FRAMES_SHOWN]
+    if running:
+        more = len(running) - RUNNING_SHOWN
+        shown.append("running at the report: " + ", ".join(running[:RUNNING_SHOWN])
+                     + (f" and {more} more" if more > 0 else ""))
+    return ["        " + line[:SHOWN_WIDTH] for line in shown]
+
+
+def annotation(check, text, marker, crash=None):
+    """The GitHub workflow command that puts the sanitizer's finding in the run's summary as an
+    error of its own, apart from failed tests."""
+    error, _, frames, running = first_report(text, marker)
+    frames = frames or (crash_frames(crash) if crash else [])
+    found = re.search(re.escape(marker) + r":? *(.+?)(?= on | \(|$)", error)
+    message = found.group(1) if found else error
+    if frames:
+        message += " at " + frames[0].split(" ", 1)[1]
+    if running:
+        message += ", running " + ", ".join(running[:RUNNING_SHOWN])
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::error title={SANITIZERS.get(check, check)}::{message[:SHOWN_WIDTH]}"
+
+
+def test_report(text, marker, logs, budget, crash=None):
     """What a failed test bundle prints under its FAIL line: the sanitizer's first report when
     `marker` is set, every issue each test recorded, or else the log's first line."""
     lines = text.splitlines()
     shown = []
     if marker:
-        shown.append("        " + next(line for line in lines if marker in line)[:SHOWN_WIDTH])
+        shown += sanitizer_report(text, marker, crash)
     issues = test_issues(text)
     if issues:
         shown += excerpt(issues, logs, budget)
@@ -517,6 +721,42 @@ def self_test():
     expect("XCTest issue", ["ATests.swift:9: error: -[AwaazTests.ATests testB]"],
            test_report(xctest, None, [Path("a.log")], [SHOWN_IN_ALL]))
 
+    # ADR 0014 D121
+    marker = MARKERS["address"]
+    main_actor = fixture("asan-main-actor.log")
+    shown = test_report(main_actor, marker, [Path("a.log")], [SHOWN_IN_ALL])
+    expect("address report", [
+        "ERROR: AddressSanitizer: heap-use-after-free on address",
+        "READ of size 8 at 0x604000002a98 thread T0",
+        "#0 readAfterFree() Buffer.swift:5",
+        "#2 MainBufferTests.aFreedBufferIsReadOnTheMainActor() BufferTests.swift:16",
+        "running at the report: aFreedBufferIsReadOnTheMainActor()"], shown)
+    if any("Shadow" in line or "freed by thread" in line for line in shown):
+        problems.append("self-test: address report: the report shows more than the access:\n"
+                        + "\n".join(shown))
+    pool = fixture("asan-pool-thread.log")
+    crash = fixture("asan-pool-thread.ips")
+    shown = test_report(pool, marker, [Path("a.log")], [SHOWN_IN_ALL], crash)
+    expect("address report, pool thread", [
+        "READ of size 8 at 0x60400000fe58 thread T-1",
+        "could not walk this thread's stack; the crash report's frames:",
+        "#0 readAfterFree() Buffer.swift:5",
+        "#2 BufferTests.aFreedBufferIsReadBack() BufferTests.swift:10",
+        "running at the report: aFreedBufferIsReadBack()"], shown)
+    if any(word in line for line in shown
+           for word in ("aWrittenBufferReadsBack", "pthread_kill", "__asan", "#10 ")):
+        problems.append("self-test: address report, pool thread: it shows other lines:\n"
+                        + "\n".join(shown))
+    expect("address report, no crash report", ["no crash report was found",
+                                                "running at the report: aFreedBufferIsReadBack()"],
+           test_report(pool, marker, [Path("a.log")], [SHOWN_IN_ALL]))
+    expect("address annotation", [
+        "::error title=AddressSanitizer::heap-use-after-free at readAfterFree() Buffer.swift:5, "
+        "running aFreedBufferIsReadBack()"], [annotation("address", pool, marker, crash)])
+    expect("address annotation, main actor", [
+        "::error title=AddressSanitizer::heap-use-after-free at readAfterFree() Buffer.swift:5, "
+        "running aFreedBufferIsReadOnTheMainActor()"], [annotation("address", main_actor, marker)])
+
     many = "".join(f"\u2718 Test t{n}() recorded an issue at A.swift:1:1: Expectation failed\n"
                    + "\u21b3 detail\n" * 49 for n in range(12))
     shown = test_report(many, None, [Path("a.log")], [SHOWN_IN_ALL])
@@ -526,6 +766,56 @@ def self_test():
            shown)
     if len([line for line in shown if "..." not in line]) != SHOWN_IN_ALL:
         problems.append(f"self-test: cap: the report shows {len(shown)} lines")
+
+    # ADR 0014 D124
+    passed = "\u2714 Test run with 3 tests in 1 suite passed after 0.1 seconds.\n"
+    started = "\u25c7 Test run started.\n\u25c7 Test a() started.\n"
+    failed = "\u2718 Test run with 3 tests in 1 suite failed after 0.1 seconds with 1 issue.\n"
+    for label, status, text, wanted in [
+        ("every test passed, then the process exited 3", 3, passed,
+         "every test passed but the test process exited with status 3"),
+        ("every test passed, then a signal ended the process", -6, passed,
+         "every test passed but the test process exited with signal 6 (SIGABRT)"),
+        ("a signal ended the process in a test", -11, started,
+         "the test process exited with signal 11 (SIGSEGV) before its run ended, running a()"),
+        ("tests failed, then a signal ended the process", -6, failed,
+         "the test process exited with signal 6 (SIGABRT) after its tests failed"),
+        ("a filter that matched nothing exits 69", 69, "",
+         "no test matched the filter (status 69)"),
+        ("SIGKILL after every test passed", -9, passed,
+         "every test passed but the test process exited with signal 9 (SIGKILL); something "
+         "killed it, possibly the system under memory pressure"),
+        ("no test ran and the process exited 3", 3,
+         "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n",
+         "no test ran, and the test process exited with status 3"),
+        ("tests failed and the process exited 1, as a failed run does", 1, failed, None),
+    ]:
+        if ending(status, text) != wanted:
+            problems.append(f"self-test: ending: {label}: {ending(status, text)!r}, not {wanted!r}")
+    for status, wanted in [(-6, True), (-11, True), (-int(signal.SIGBUS), True),
+                           (-9, False), (-15, False), (-13, False), (-1, False), (-14, False),
+                           (3, False), (None, False)]:
+        if crash_signal(status) != wanted:
+            problems.append(f"self-test: crash_signal({status}) is {not wanted}")
+    named = "\u2718 Test a() failed after 0.1 seconds with 1 issue.\n" + failed
+    for label, runs, wanted in [
+        ("a run that passed every test and exited 3", [(3, "a.log", passed)],
+         "every test passed but the test process exited with status 3"),
+        ("a shard that exited badly does not hide another shard's failed test",
+         [(1, "s-0.log", named), (3, "s-1.log", passed)],
+         "tests failed: a(); s-1.log: every test passed but the test process exited with status 3"),
+        ("a failed test, then a signal", [(-6, "a.log", named)],
+         "tests failed: a(); the test process exited with signal 6 (SIGABRT) after its tests "
+         "failed"),
+        ("a filter that matched nothing", [(NO_TESTS, "a.log", "")],
+         f"no test matched the filter (status {NO_TESTS})"),
+        ("a run that hung", [(None, "a.log", started)],
+         "hung past 300 s and was stopped, still in: a()"),
+        ("a run that exited 0 having run nothing", [(0, "a.log", "")], "the tests did not run"),
+    ]:
+        if what_failed(runs, 0, 300) != wanted:
+            problems.append(f"self-test: FAIL line: {label}: {what_failed(runs, 0, 300)!r}, "
+                            f"not {wanted!r}")
 
     for label, text, wanted in [
         ("tests ran", "\u2714 Test run with 12 tests in 2 suites passed after 0.1 seconds.\n", True),
@@ -582,6 +872,9 @@ def verify(check, args, root_tree, targets, toolchain):
         say(f"error: the {check} build ran past {bounded.limit()} s and was stopped"
             " (AWAAZ_HEAVY_TIMEOUT)")
         return False
+    if build.returncode == bounded.LEFT_RUNNING:
+        say(f"error: a process of the {check} build could not be stopped; the error above names it")
+        return False
     if build.returncode != 0:
         build_log = logs / "build.log"
         build_log.write_text(build.stdout + build.stderr)
@@ -604,13 +897,14 @@ def verify(check, args, root_tree, targets, toolchain):
         else:
             jobs.append((name, [], logs / f"{name}.log"))
     results = {}
+    began = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = {pool.submit(bundles.run, name, filters, log, TIME_LIMITS[check]): (name, log)
                    for name, filters, log in jobs}
         for future in concurrent.futures.as_completed(futures):
             name, log = futures[future]
-            status, seconds = future.result()
-            results.setdefault(name, []).append((status, seconds, log))
+            status, seconds, pid = future.result()
+            results.setdefault(name, []).append((status, seconds, log, pid))
     ok = True
     for name in pending:
         if name == "AwaazUITests" and unwarmed:
@@ -619,15 +913,16 @@ def verify(check, args, root_tree, targets, toolchain):
             say(f"    FAIL {name}: {unwarmed}")
             continue
         runs = results[name]
-        seconds = max(seconds for _, seconds, _ in runs)
-        text = "".join(Path(log).read_text(errors="replace") for _, _, log in runs)
+        seconds = max(seconds for _, seconds, _, _ in runs)
+        texts = [(status, log, Path(log).read_text(errors="replace"))
+                 for status, _, log, _ in runs]
+        text = "".join(each for _, _, each in texts)
         reports = text.count(MARKERS[check]) if check in MARKERS else 0
-        hung = [log for status, _, log in runs if status is None]
-        failed = [status for status, _, _ in runs if status != 0 and status is not None]
+        hung = [log for status, _, log, _ in runs if status is None]
         # ADR 0014 D94
-        crashed = [status for status in failed if status < 0]
+        failed = [status for status, _, _, _ in runs if status != 0 and status is not None]
         # ADR 0014 D95
-        ran = all(tests_ran(Path(log).read_text(errors="replace")) for _, _, log in runs)
+        ran = all(tests_ran(each) for _, _, each in texts)
         good = not hung and ran and not failed and reports == 0
         if good:
             remember(check, digests[name], seconds)
@@ -635,18 +930,30 @@ def verify(check, args, root_tree, targets, toolchain):
         else:
             forget(check, digests[name])
             ok = False
-            stuck = [test for log in hung
-                     for test in unfinished(Path(log).read_text(errors="replace"))]
-            what = (f"hung past {TIME_LIMITS[check]} s and was stopped, still in: "
-                    f"{', '.join(stuck) or 'no test, before or after the run'}" if hung
-                    else f"{reports} sanitizer reports" if reports
-                    else f"the tests crashed (signal {-crashed[0]})" if crashed
-                    else f"tests failed: {', '.join(failures(text)) or 'none named'}" if ran
-                    else "the tests did not run")
-            say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log in runs)}")
+            what = what_failed(texts, reports, TIME_LIMITS[check])
+            say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log, _ in runs)}")
             marker = MARKERS.get(check) if reports else None
-            for line in test_report(text, marker, [log for _, _, log in runs], budget):
+            # ADR 0014 D124
+            crashed = [] if marker else [(log, pid) for status, _, log, pid in runs
+                                         if crash_signal(status)]
+            for log, pid in crashed:
+                for line in crash_lines(pid, began, Path(log).with_suffix(".crash.ips")):
+                    say(f"    {line}")
+            crash = None
+            # ADR 0014 D121
+            if marker and not first_report(text, marker)[2]:
+                for _, _, log, pid in runs:
+                    found = crash_report(pid, began)
+                    if found:
+                        kept = Path(log).with_suffix(".crash.ips")
+                        shutil.copyfile(found, kept)
+                        say(f"    crash report: {kept}")
+                        crash = kept.read_text(errors="replace")
+                        break
+            for line in test_report(text, marker, [log for _, _, log, _ in runs], budget, crash):
                 say(line)
+            if marker and os.environ.get("GITHUB_ACTIONS") == "true":
+                say(annotation(check, text, marker, crash))
     say(f"==> {check}: {'passed' if ok else 'FAILED'} in {time.monotonic() - started:.0f} s")
     return ok
 

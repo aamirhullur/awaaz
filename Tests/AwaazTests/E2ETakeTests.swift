@@ -93,7 +93,7 @@ import Testing
         defer { clock.stop() }
         var parts = TakeCoordinator.Parts()
         parts.e2e(root: root, heard: "hello there")
-        parts.hotkey = { _ in key }
+        parts.hotkey = { _, _ in key }
         parts.clock = clock
         let profiles = ProfilesModel()
         let preview = PreviewModel()
