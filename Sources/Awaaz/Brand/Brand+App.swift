@@ -62,7 +62,65 @@ extension Brand.Motion {
     static let easeOutControlPoints: (Float, Float, Float, Float) = (0.23, 1, 0.32, 1)
 }
 
+extension Brand.Motion {
+    // ADR 0011 D390
+    struct Growth: Equatable {
+        let width: Animation
+        let height: Animation
+        // ADR 0011 D395
+        let words: Animation
+
+        static func panel(opening: Bool, reduceMotion: Bool) -> Growth {
+            guard !reduceMotion else { return Reduced.panelGrowth }
+            return opening ? panelOpen : panelClose
+        }
+    }
+
+    static let panelOpen = Growth(
+        width: .spring(response: 0.23, dampingFraction: 1.0), height: panelGrow,
+        words: fade.delay(0.1))
+    static let panelClose = CardClose.growth
+
+    // ADR 0011 D395
+    enum CardClose {
+        struct Move {
+            let spring: Spring
+            let delay: Double
+
+            var animation: Animation {
+                let move = Animation.spring(spring)
+                return delay > 0 ? move.delay(delay) : move
+            }
+
+            func progress(at elapsed: Double) -> Double {
+                min(1, max(0, spring.value(target: 1.0, time: max(0, elapsed - delay))))
+            }
+        }
+
+        struct Frame {
+            let width: Double
+            let height: Double
+            let words: Double
+        }
+
+        static let wait = 0.06
+        static let width = Move(spring: Spring(response: 0.20, dampingRatio: 1.0), delay: wait)
+        static let height = Move(spring: Spring(response: 0.24, dampingRatio: 1.0), delay: wait)
+        static let words = Move(spring: contentOut, delay: 0)
+        static let growth = Growth(
+            width: width.animation, height: height.animation, words: words.animation)
+
+        static func frame(at elapsed: Double) -> Frame {
+            Frame(
+                width: width.progress(at: elapsed), height: height.progress(at: elapsed),
+                words: 1 - words.progress(at: elapsed))
+        }
+    }
+}
+
 extension Brand.Motion.Reduced {
+    static let panelGrowth = Brand.Motion.Growth(
+        width: panelGrow, height: panelGrow, words: panelGrow)
     static let stepChange: Animation = .easeInOut(duration: 0.15)
     static let dayChange: Animation = .easeInOut(duration: 0.15)
     static let rowChange: Animation = .easeInOut(duration: 0.15)
