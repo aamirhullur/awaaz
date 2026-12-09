@@ -5,10 +5,12 @@ import Synchronization
 // ADR 0013 D217
 public nonisolated final class TestClock: Clock, Sendable {
     private let beforeRegistering: @Sendable () -> Void
+    private let wakesLate: Bool
 
     // ADR 0013 D218
-    public init(beforeRegistering: @escaping @Sendable () -> Void = {}) {
+    public init(beforeRegistering: @escaping @Sendable () -> Void = {}, wakesLate: Bool = false) {
         self.beforeRegistering = beforeRegistering
+        self.wakesLate = wakesLate
     }
 
     public struct Instant: InstantProtocol {
@@ -39,6 +41,8 @@ public nonisolated final class TestClock: Clock, Sendable {
         var sleepers: [Sleeper] = []
         var nextID = 0
         var woken = 0
+        var advancing = 0
+        var lateWakes: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state = Mutex(State())
@@ -110,6 +114,19 @@ public nonisolated final class TestClock: Clock, Sendable {
         } onCancel: {
             cancel(id: id)
         }
+        if wakesLate { await returnAfterAdvancing() }
+    }
+
+    // ADR 0013 D408
+    private func returnAfterAdvancing() async {
+        await withCheckedContinuation { (wake: CheckedContinuation<Void, Never>) in
+            let free = state.withLock { state -> Bool in
+                guard state.advancing > 0 else { return true }
+                state.lateWakes.append(wake)
+                return false
+            }
+            if free { wake.resume() }
+        }
     }
 
     private func register(
@@ -138,13 +155,23 @@ public nonisolated final class TestClock: Clock, Sendable {
 
     // ADR 0013 D219
     public func advance(by duration: Duration) async {
-        let target = now.advanced(by: duration)
+        let target = state.withLock { state -> Instant in
+            state.advancing += 1
+            return state.now.advanced(by: duration)
+        }
         while let next = wakeNext(until: target) {
             next.continuation.resume()
             await settle()
         }
         state.withLock { $0.now = max($0.now, target) }
         await settle()
+        let late = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.advancing -= 1
+            guard state.advancing == 0 else { return [] }
+            defer { state.lateWakes.removeAll() }
+            return state.lateWakes
+        }
+        for wake in late { wake.resume() }
     }
 
     // ADR 0013 D220

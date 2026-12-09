@@ -7,8 +7,11 @@ import Testing
 
 // ADR 0011 D340
 @Suite struct PreviewModelHoldTests {
+    // ADR 0013 D408
+    static func lateClock() -> TestClock { TestClock(wakesLate: true) }
+
     @Test func aSecondCopiedRestartsTheHoldAndAnnouncesAgain() async throws {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         var announced: [String] = []
@@ -29,7 +32,7 @@ import Testing
     }
 
     @Test func aNoticeHoldWakesOnceWhileThePointerIsAway() async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         let notice = PreviewNotice.removed
@@ -41,7 +44,7 @@ import Testing
     }
 
     @Test func aNoticeWaitsWhileThePointerIsOnTheCard() async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         let notice = PreviewNotice.removed
@@ -60,7 +63,7 @@ import Testing
     }
 
     @Test func aNoticeShownUnderThePointerWaitsForItToGo() async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         let notice = PreviewNotice.removed
@@ -76,7 +79,7 @@ import Testing
 
     // ADR 0011 D341
     @Test func aMissGoesBackToCarrying() async throws {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         preview.phase = .carrying
@@ -120,7 +123,7 @@ import Testing
     func insertedHoldsShorterOnlyWhenTheCardFlies(
         hasTarget: Bool, reduceMotion: Bool, hold: Duration
     ) async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         preview.reduceMotion = { reduceMotion }
