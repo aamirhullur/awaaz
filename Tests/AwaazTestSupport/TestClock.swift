@@ -6,15 +6,18 @@ import Synchronization
 public nonisolated final class TestClock: Clock, Sendable {
     private let beforeRegistering: @Sendable () -> Void
     private let wakesLate: Bool
+    private let startsLate: (@Sendable (String) async -> Void)?
     private let afterLastWake: @Sendable (TestClock, Instant) -> Void
 
     // ADR 0013 D218
     public init(
         beforeRegistering: @escaping @Sendable () -> Void = {}, wakesLate: Bool = false,
+        startsLate: (@Sendable (String) async -> Void)? = nil,
         afterLastWake: @escaping @Sendable (TestClock, Instant) -> Void = { _, _ in }
     ) {
         self.beforeRegistering = beforeRegistering
         self.wakesLate = wakesLate
+        self.startsLate = startsLate
         self.afterLastWake = afterLastWake
     }
 
@@ -107,6 +110,7 @@ public nonisolated final class TestClock: Clock, Sendable {
     public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         try Task.checkCancellation()
         let setBy = Thread.callStackReturnAddresses
+        let due = await started(until: deadline, setBy: setBy)
         let id = state.withLock { state in
             defer { state.nextID += 1 }
             return state.nextID
@@ -114,12 +118,20 @@ public nonisolated final class TestClock: Clock, Sendable {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation {
                 (continuation: CheckedContinuation<Void, any Error>) in
-                register(id: id, deadline: deadline, continuation: continuation, setBy: setBy)
+                register(id: id, deadline: due, continuation: continuation, setBy: setBy)
             }
         } onCancel: {
             cancel(id: id)
         }
         if wakesLate { await returnAfterAdvancing() }
+    }
+
+    // ADR 0013 D409
+    private func started(until deadline: Instant, setBy: [NSNumber]) async -> Instant {
+        guard let startsLate else { return deadline }
+        let length = now.duration(to: deadline)
+        await startsLate(Self.caller(setBy))
+        return now.advanced(by: length)
     }
 
     // ADR 0013 D408

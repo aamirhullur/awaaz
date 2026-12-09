@@ -3,12 +3,40 @@ import AwaazStore
 import AwaazTestSupport
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 @testable import Awaaz
 
 extension HotkeyTakeTests {
     static let stuckCaption = "The speech engine is stuck. Quit and reopen Awaaz."
+
+    // ADR 0013 D409
+    static let putAwayTimer = "Awaaz.TakeCoordinator.puttingAway"
+
+    nonisolated final class Gate: Sendable {
+        private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>(
+            (false, []))
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let open = state.withLock { state in
+                    if !state.open { state.waiting.append(continuation) }
+                    return state.open
+                }
+                if open { continuation.resume() }
+            }
+        }
+
+        func open() {
+            let waiting = state.withLock { state in
+                state.open = true
+                defer { state.waiting = [] }
+                return state.waiting
+            }
+            for continuation in waiting { continuation.resume() }
+        }
+    }
 
     func endATakeTheRecognizerNeverPutsAway(_ rig: Rig) async throws {
         rig.key.press(at: 0)
@@ -61,8 +89,14 @@ extension HotkeyTakeTests {
         let recognizer = FakeRecognizer(
             takes: ["hello there", "and again"], finishHangs: true, slowFinishes: 1,
             holdsCancels: true)
-        try await withRig(recognizer: recognizer) { rig in
+        let putAway = Gate()
+        let timer = Self.putAwayTimer
+        let clock = TestClock(startsLate: { setBy in
+            if setBy == timer { await putAway.wait() }
+        })
+        try await withRig(recognizer: recognizer, clock: clock) { rig in
             try await endATakeTheRecognizerNeverPutsAway(rig)
+            putAway.open()
             await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(5))
             rig.key.press(at: 10)
             try #require(await eventually { rig.coordinator.hasTakeInFlight })
