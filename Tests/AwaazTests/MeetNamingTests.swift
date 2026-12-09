@@ -36,21 +36,33 @@ import Testing
         } ?? []
     }
 
+    // ADR 0017 D47
     private func mark(
         _ call: FakeCall, _ turns: [(String, Double, Double)], late: Double = 0.3
-    ) throws {
+    ) async throws {
         guard !turns.isEmpty else { return }
         let start = try #require(call.meetings.recording).startedAt
+        let meet = call.meetings.meet
         func time(_ seconds: Double) -> Int64 {
             Int64(((start.timeIntervalSince1970 + seconds + late) * 1000).rounded())
         }
-        call.meetings.meet.receive(
-            .roster(
-                names: ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"], code: "abc-defg-hij"),
-            call: 1)
+        func arrival(_ seconds: Double) -> Date {
+            start.addingTimeInterval(max(seconds, call.played - call.recordedFrom) + late)
+        }
+        await AppClock.freeze(at: start) {
+            meet.receive(
+                .roster(
+                    names: ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"],
+                    code: "abc-defg-hij"),
+                call: 1)
+        }
         for (name, from, to) in turns {
-            call.meetings.meet.receive(.speaking(name: name, start: time(from)), call: 1)
-            call.meetings.meet.receive(.stopped(name: name, end: time(to)), call: 1)
+            await AppClock.freeze(at: arrival(from)) {
+                meet.receive(.speaking(name: name, start: time(from)), call: 1)
+            }
+            await AppClock.freeze(at: arrival(to)) {
+                meet.receive(.stopped(name: name, end: time(to)), call: 1)
+            }
         }
     }
 
@@ -65,7 +77,7 @@ import Testing
         let base = call.them.at
         threeCallLines(call)
         try await call.start(app: app)
-        try mark(call, turns)
+        try await mark(call, turns)
         call.play(through: base + 14.5)
         try #require(await eventually { call.lines.count == 4 })
         if let voices { try #require(await eventually { voices.added.count == 3 }) }
@@ -112,7 +124,7 @@ import Testing
             call.them.pause(3)
             call.you.pause(5)
             try await call.start(app: Self.browser)
-            try mark(
+            try await mark(
                 call, Self.turns + [("Odile Fenwick", 14.5, 15.0), ("Tamsin Rook", 15.0, 17)])
             call.play(through: 19.5)
             try #require(await eventually { call.lines.count == 5 && voices.added.count == 4 })
@@ -234,7 +246,7 @@ import Testing
         try await MeetingCoordinatorTests().withCall(callApps: [Self.browser]) { call in
             threeCallLines(call)
             try await call.start(app: Self.browser)
-            try mark(call, Self.turns)
+            try await mark(call, Self.turns)
             #expect(call.meetings.people == ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"])
             call.play(through: 14.5)
             try #require(await eventually { call.meetings.excerpt.rows.count == 4 })
@@ -255,9 +267,11 @@ import Testing
             try #require(await eventually { call.meetings.excerpt.rows.count == 4 })
             let rows = call.meetings.excerpt.rows
             #expect(rows.allSatisfy { $0.speaker == nil })
-            try mark(call, [("Odile Fenwick", 5.0, 7.0)])
+            try await mark(call, [("Odile Fenwick", 5.0, 7.0)])
             #expect(call.meetings.excerpt.rows.map(\.id) == rows.map(\.id))
-            #expect(call.meetings.excerpt.rows.map(\.speaker) == [nil, nil, "Odile Fenwick", nil])
+            #expect(
+                call.meetings.excerpt.rows.map(\.speaker) == [nil, nil, "Odile Fenwick", nil],
+                "both marks came at 14.8 s: Odile's turn ran to then until its end came at 7.3 s")
         }
     }
 
@@ -265,7 +279,7 @@ import Testing
         try await MeetingCoordinatorTests().withCall { call in
             threeCallLines(call)
             try await call.start()
-            try mark(call, Self.turns)
+            try await mark(call, Self.turns)
             call.play(through: 14.5)
             try #require(await eventually { call.meetings.excerpt.rows.count == 4 })
             #expect(call.meetings.people.isEmpty)
@@ -321,7 +335,7 @@ import Testing
     }
 
     // ADR 0007 D114
-    @Test func aVoiceAVoiceprintNamedNeverJoinsTheVoiceOfMeetsSpeakerOfThatName() throws {
+    @Test func aVoiceprintNeverGivesANameMeetGaveAnotherVoice() throws {
         func line(_ id: Int64, _ start: Double, _ end: Double) -> MeetingLineRecord {
             MeetingLineRecord(id: id, track: .call, start: start, end: end, heard: "", text: "")
         }
@@ -343,10 +357,10 @@ import Testing
         let assigned = SpeakerAssignment(
             [line(1, 0, 2), line(2, 3, 5), line(3, 6, 8), line(4, 9, 11)], by: sorting,
             marks: marks, voiceprints: prints)
-        #expect(assigned.speakers.map(\.name) == ["Bram Kessler", "Wren Halloway"])
-        #expect(assigned.lines[1] == assigned.lines[2] && assigned.lines[3] == assigned.lines[4])
+        #expect(assigned.speakers.map(\.name) == ["Bram Kessler", nil, "Wren Halloway"])
+        #expect(assigned.lines[1] != assigned.lines[2] && assigned.lines[3] == assigned.lines[4])
         #expect(
-            assigned.speakers.map(\.nameSource) == [.meet, .voiceprint],
+            assigned.speakers.map(\.nameSource) == [.meet, nil, .voiceprint],
             "Wren's voice was named by a voiceprint; only a line no voice covers was Meet's")
         let bram = try #require(assigned.speakers.first)
         #expect(
