@@ -13,10 +13,15 @@ struct CallRuleRow: Equatable, Identifiable {
     let kind: Kind
     let name: String
     let note: String?
+    // ADR 0017 D35
+    let options = CallRule.allCases
 
     var id: String { key }
 
-    init(key: String, appName: (String) -> String?) {
+    init(
+        key: String, appName: (String) -> String?,
+        isBrowser: (String) -> Bool = { Browsers.contains($0) }
+    ) {
         self.key = key
         if let service = CallApps.Service(rawValue: key) {
             kind = .service(service)
@@ -30,8 +35,14 @@ struct CallRuleRow: Equatable, Identifiable {
         }
     }
 
-    static func rows(_ rules: [String: CallRule], appName: (String) -> String?) -> [CallRuleRow] {
-        sorted(rules.keys.map { CallRuleRow(key: $0, appName: appName) })
+    // ADR 0017 D35
+    func shown(_ rule: CallRule) -> CallRule { rule }
+
+    static func rows(
+        _ rules: [String: CallRule], appName: (String) -> String?,
+        isBrowser: (String) -> Bool = { Browsers.contains($0) }
+    ) -> [CallRuleRow] {
+        sorted(rules.keys.map { CallRuleRow(key: $0, appName: appName, isBrowser: isBrowser) })
     }
 
     private static func sorted(_ rows: [CallRuleRow]) -> [CallRuleRow] {
