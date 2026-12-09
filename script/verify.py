@@ -14,14 +14,17 @@ cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at
 (ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
-                        [--skip TARGET] [--self-test]
+                        [--skip TARGET] [--capture DIR] [--self-test]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
   --force       runs every target, cached or not.
   --dry-run     says which targets would run, and runs nothing.
-  --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
-                only the Mac that recorded them.
+  --skip T      leaves the test target T out.
+  --capture DIR  the UI tests write each render into DIR in place of comparing it with its
+                reference, which matches only the Mac that recorded it; CI passes it. A pass
+                that captured is cached apart from one that compared, so it never stands in
+                for one.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
   AWAAZ_SCRATCH_PATH  the build folder for tests, .build-verify when unset; in a worktree,
@@ -72,6 +75,8 @@ MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanit
 # ADR 0013 D399
 WARM_TEST = "warmsTheTextReader"
 WARM_KEY = "AWAAZ_WARM_TEXT_READER"
+# ADR 0013 D413
+CAPTURE_KEY = "AWAAZ_SNAPSHOT_CAPTURE"
 WARMED = "TextCheckWarmUp: the text reader read a line"
 COMPILE_FAILED = "create_precompiled_compute_operation"
 # ADR 0013 D414
@@ -172,9 +177,9 @@ def inputs(name, targets):
     return sorted(folders | set(EXTRA_TREES.get(name, [])))
 
 
-def key(check, name, root_tree, targets, toolchain):
+def key(check, name, root_tree, targets, toolchain, mode=""):
     digest = hashlib.sha256()
-    for part in [check, name, toolchain]:
+    for part in [check, name, toolchain, mode]:
         digest.update(part.encode() + b"\0")
     # ADR 0014 D90
     digest.update(hashlib.sha256(Path(__file__).read_bytes()).digest())
@@ -251,7 +256,7 @@ class Bundles:
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
         # ADR 0013 D413
-        env.pop("AWAAZ_SNAPSHOT_CAPTURE", None)
+        env.pop(CAPTURE_KEY, None)
         env.update(width_environment())
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
@@ -903,7 +908,12 @@ def verify(check, args, root_tree, targets, toolchain):
     tests = sorted(name for name, target in targets.items()
                    if target["type"] == "test" and name not in SKIPPED[check]
                    and name not in args.skip)
-    digests = {name: key(check, name, root_tree, targets, toolchain) for name in tests}
+    # ADR 0013 D8
+    capture = ({CAPTURE_KEY: str(Path(args.capture).resolve())}
+               if getattr(args, "capture", None) else {})
+    modes = {name: "capture" if capture and name == "AwaazUITests" else "" for name in tests}
+    digests = {name: key(check, name, root_tree, targets, toolchain, modes[name])
+               for name in tests}
     pending = [name for name in tests if args.force or not passed(check, digests[name])]
     if not pending:
         say(f"==> {check}: every target passed before on this code, nothing to run")
@@ -951,7 +961,8 @@ def verify(check, args, root_tree, targets, toolchain):
     results = {}
     began = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(bundles.run, name, filters, log, TIME_LIMITS[check]): (name, log)
+        futures = {pool.submit(bundles.run, name, filters, log, TIME_LIMITS[check],
+                               capture if modes[name] else None): (name, log)
                    for name, filters, log in jobs}
         for future in concurrent.futures.as_completed(futures):
             name, log = futures[future]
@@ -1026,6 +1037,7 @@ def main():
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
+    parser.add_argument("--capture", metavar="DIR")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()

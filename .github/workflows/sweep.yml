@@ -94,7 +94,7 @@ jobs:
           hogs=$(( $(sysctl -n hw.ncpu) * 2 ))
           for _ in $(seq "$hogs"); do yes > /dev/null & done
           trap 'kill $(jobs -p) 2>/dev/null' EXIT
-          script/verify.py tests --force --skip AwaazAudioTests --skip AwaazContextTests --skip AwaazCoreTests --skip AwaazHotkeyTests --skip AwaazInsertTests --skip AwaazMeetingsTests --skip AwaazParakeetTests --skip AwaazRelaunchTests --skip AwaazRemoteTests --skip AwaazSpeakersTests --skip AwaazStoreTests --skip AwaazTests --skip AwaazWritingTests
+          script/verify.py tests --force --capture .build/ui-captures --skip AwaazAudioTests --skip AwaazContextTests --skip AwaazCoreTests --skip AwaazHotkeyTests --skip AwaazInsertTests --skip AwaazMeetingsTests --skip AwaazParakeetTests --skip AwaazRelaunchTests --skip AwaazRemoteTests --skip AwaazSpeakersTests --skip AwaazStoreTests --skip AwaazTests --skip AwaazWritingTests
       - name: Logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

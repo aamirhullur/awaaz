@@ -990,6 +990,7 @@ import Testing
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
         folder, logs, ran, said = Path(sys.argv[2]), json.loads(sys.argv[3]), [], []
+        captured = []
         verify.say = said.append
         verify.CACHE = folder / "cache"
         verify.CHECKS = {"tests": {"scratch": str(folder / "scratch"), "flags": []}}
@@ -1000,20 +1001,32 @@ import Testing
             def tests(self, name):
                 return [] if logs.get("listed") == "none" else ["AwaazUITests.OffscreenUI/aPage()"]
             def run(self, name, filters, log, limit, extra=None):
-                ran.append("warm-up" if extra else name)
-                Path(log).write_text(logs["warm-up" if extra else "passed"])
-                return (int(logs.get("warm-status", "1")) if extra else 0), 0.5, 4242
+                warm = verify.WARM_KEY in (extra or {})
+                ran.append("warm-up" if warm else name)
+                if verify.CAPTURE_KEY in (extra or {}):
+                    captured.append(["warm-up" if warm else name, extra[verify.CAPTURE_KEY]])
+                Path(log).write_text(logs["warm-up" if warm else "passed"])
+                return (int(logs.get("warm-status", "1")) if warm else 0), 0.5, 4242
         verify.Bundles = StandIn
         targets = {name: {"type": "test", "path": f"Tests/{name}", "dependencies": []}
                    for name in ["AwaazTests", "AwaazUITests"]}
-        args = argparse.Namespace(skip=[], force=True, dry_run=False, jobs=2)
-        ok = verify.verify("tests", args, {}, targets, "toolchain")
-        print(json.dumps({"ok": ok, "ran": sorted(ran), "said": said}))
+        def arguments(mode):
+            return argparse.Namespace(
+                skip=[], force="before" not in logs, dry_run=False, jobs=2,
+                capture=str(folder / "captures") if mode == "capture" else None)
+        if "before" in logs:
+            verify.verify("tests", arguments(logs["before"]), {}, targets, "toolchain")
+            ran.clear()
+            captured.clear()
+            said.clear()
+        ok = verify.verify("tests", arguments(logs.get("mode")), {}, targets, "toolchain")
+        print(json.dumps({"ok": ok, "ran": sorted(ran), "captured": captured, "said": said}))
         """#
 
     nonisolated struct Verified: Decodable {
         let ok: Bool
         let ran: [String]
+        let captured: [[String]]
         let said: [String]
     }
 
@@ -1086,5 +1099,39 @@ import Testing
             "\(verified.said)")
         #expect(
             verified.said.contains { $0.hasPrefix("    pass AwaazTests in ") }, "\(verified.said)")
+    }
+
+    // ADR 0013 D8
+    @Test(.timeLimit(.minutes(1)))
+    func aRunThatCapturesHandsItsFolderToTheUIShardsAlone() async throws {
+        let verified = try await Self.verified([
+            "warm-up": Self.noNeuralEngine.log, "warm-status": "0", "passed": Self.passedLog,
+            "mode": "capture",
+        ])
+        #expect(verified.ok)
+        #expect(verified.ran == ["AwaazTests", "AwaazUITests", "warm-up"], "\(verified.ran)")
+        #expect(verified.captured.map(\.first) == ["AwaazUITests"], "\(verified.captured)")
+        #expect(
+            verified.captured.allSatisfy { $0.last?.hasSuffix("/captures") == true },
+            "\(verified.captured)")
+    }
+
+    // ADR 0013 D8
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [
+            ("capture", ["AwaazUITests", "warm-up"]),
+            ("compare", []),
+        ])
+    func aUIPassThatCapturedNeverStandsInForOneThatCompares(
+        before: String, rerun: [String]
+    ) async throws {
+        let verified = try await Self.verified([
+            "warm-up": Self.noNeuralEngine.log, "warm-status": "0", "passed": Self.passedLog,
+            "before": before, "mode": "compare",
+        ])
+        #expect(verified.ok)
+        #expect(verified.ran == rerun, "\(verified.ran)")
+        #expect(verified.captured.isEmpty, "\(verified.captured)")
     }
 }

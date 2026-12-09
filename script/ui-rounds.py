@@ -29,7 +29,6 @@ import verify  # noqa: E402
 
 # ADR 0013 D413
 TARGET = "AwaazUITests"
-CAPTURE_KEY = "AWAAZ_SNAPSHOT_CAPTURE"
 READER = re.compile(r"e5rt|nilError|create_precompiled_compute_operation")
 ENDED = re.compile(
     r"^\S+ Test (?!run with |case )(.+?)(?: with \d+ test cases?)?"
@@ -100,7 +99,7 @@ def one_round(bundles, groups, folder, limit, jobs):
         warm_up = "skipped"
         warm = f"skipped, as every test that reads text does: {verify.NO_READER}"
     warm_seconds = time.monotonic() - began
-    extra = {CAPTURE_KEY: str(captures.resolve())}
+    extra = {verify.CAPTURE_KEY: str(captures.resolve())}
     logs = [folder / f"{TARGET}-{index}.log" for index in range(len(groups))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         futures = [pool.submit(bundles.run, TARGET, filters, log, limit, extra)
