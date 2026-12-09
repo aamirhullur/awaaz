@@ -15,7 +15,6 @@ import Testing
     static let browser = "com.google.Chrome"
     static let bothApps: Set<String> = [browser, FakeCall.app]
 
-    /// Three lines from the call, at 0.5 to 2.5 s, 5 to 7 s and 9.5 to 11.5 s of the meeting, and one of yours.
     private func threeCallLines(_ call: FakeCall) {
         call.them.pause(0.5)
         call.them.say(2, loudness: 0.3)
@@ -37,7 +36,6 @@ import Testing
         } ?? []
     }
 
-    /// Meet lists its roster and marks each name speaking over its span, in seconds of the meeting, `late` seconds late.
     private func mark(
         _ call: FakeCall, _ turns: [(String, Double, Double)], late: Double = 0.3
     ) throws {
@@ -60,7 +58,6 @@ import Testing
         ("Tamsin Rook", 0.5, 2.5), ("Odile Fenwick", 5.0, 7.0), ("Tamsin Rook", 9.5, 11.5),
     ]
 
-    /// Records one meeting of the three lines, Meet marking `turns`, and ends it.
     private func record(
         app: String = browser, voices: FakeVoices?, turns: [(String, Double, Double)] = turns,
         in call: FakeCall
@@ -352,11 +349,12 @@ import Testing
             assigned.speakers.map(\.nameSource) == [.meet, .voiceprint],
             "Wren's voice was named by a voiceprint; only a line no voice covers was Meet's")
         let bram = try #require(assigned.speakers.first)
-        #expect(bram.voice == [1, 0] && bram.speech == 40, "Meet's voice alone, so a match never teaches")
+        #expect(
+            bram.voice == [1, 0] && bram.speech == 40,
+            "Meet's voice alone, so a match never teaches")
     }
 }
 
-/// Hands out one fake pass per meeting, in order.
 nonisolated final class Voices: Sendable {
     private let passes: [FakeVoices]
     private let taken = Mutex(0)

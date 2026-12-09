@@ -51,7 +51,6 @@ extension MeetingCoordinator {
     }
 
     // ADR 0017 D44
-    /// Stores the names a Meet call showed and when it showed each speaking, with the meeting.
     @concurrent
     nonisolated static func keep(
         _ meet: MeetSignals, _ marks: MeetMarks, of meeting: UUID, in store: TakeStore

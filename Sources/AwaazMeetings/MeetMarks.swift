@@ -57,7 +57,6 @@ public struct MeetMarks: Sendable, Equatable {
 
     /// The marks, in the order they began.
     public let marks: [Mark]
-    /// The marks that name lines, each name's joined where they overlap, in the order they began.
     private let named: [String: [Mark]]
 
     /// Marks from their parts.
@@ -160,7 +159,6 @@ public struct MeetMarks: Sendable, Equatable {
         return Naming(voices: voices, lines: own)
     }
 
-    /// One name's marks, in the order they began, joined where they overlap or touch, so each ends before the next begins.
     private static func joined(_ marks: [Mark]) -> [Mark] {
         var joined: [Mark] = []
         for mark in marks {
@@ -175,7 +173,6 @@ public struct MeetMarks: Sendable, Equatable {
     }
 
     // ADR 0017 D42
-    /// The name marked through `mostShared` of the time any other name is, once the others are marked `leastOthers` seconds, the most shared first: an indicator that stuck on, or a microphone left open in a noisy room, marks everyone's turns and so tells no one apart.
     private static func stuck(in named: [String: [Mark]]) -> String? {
         var edges: [(time: Double, change: Int, name: String)] = []
         for mark in named.values.joined() {
@@ -189,7 +186,9 @@ public struct MeetMarks: Sendable, Equatable {
         var last = edges.first?.time ?? 0
         for edge in edges {
             if !open.isEmpty { anyone += edge.time - last }
-            if open.count == 1, let only = open.first { alone[only, default: 0] += edge.time - last }
+            if open.count == 1, let only = open.first {
+                alone[only, default: 0] += edge.time - last
+            }
             last = edge.time
             if edge.change > 0 { open.insert(edge.name) } else { open.remove(edge.name) }
         }
@@ -206,7 +205,6 @@ public struct MeetMarks: Sendable, Equatable {
         return most?.name
     }
 
-    /// The first of `marks`, which each end before the next begins, that ends after `time`.
     private static func firstEnding(after time: Double, in marks: [Mark]) -> Int {
         var low = 0
         var high = marks.count

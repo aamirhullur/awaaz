@@ -42,6 +42,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- An `awaaz transcribe` request always ends. If the speech engine never finished hearing the file and nothing cancelled the request, the command waited forever and a recorded call's lines waited behind it; now the request is stopped 50 seconds past the length of its audio, and the command says the speech engine got stuck.
 - Deleting several takes, or removing every learned word, no longer shows "Delete 0 takes?" or "The 0 rules" as its sheet closes, and the takes deleted are always the ones the sheet named.
 - Opening the menu from a recording call's panel no longer stops the call. While the menu stayed open, Awaaz looked frozen to its own freeze check, which restarted the app after 5 seconds and marked the meeting as stopped early. The history filter, the dictionary's menus and the Choose Folder and Choose App windows are started the same safe way.
 - The live meeting panel no longer stops short of the newest line after a small scroll up near the bottom: it goes back to the bottom and keeps following, instead of resting a few lines up with Latest showing.
