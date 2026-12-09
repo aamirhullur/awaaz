@@ -160,7 +160,9 @@ struct MeetingDetailView: View {
                         MeetingTurnView(
                             turn: turn, isRevealed: turn.lines.contains { $0.id == model.revealed },
                             voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen,
-                            suggestion: suggestion(for: turn.voice)
+                            suggestion: SpeakerSuggestion(
+                                for: turn.voice, in: model.suggestions,
+                                canRename: model.canRenameOpen, accept: accept)
                         ) { name in
                             rename(turn.voice, name)
                         }
@@ -221,14 +223,6 @@ struct MeetingDetailView: View {
             }
         }
         .padding(.leading, Brand.Journal.timeColumnWidth + Brand.Journal.columnGap)
-    }
-
-    // ADR 0011 D398
-    private func suggestion(for voice: MeetingConversation.Voice) -> SpeakerSuggestion? {
-        guard model.canRenameOpen, case .speaker(let id) = voice,
-            let name = model.suggestions[id]
-        else { return nil }
-        return SpeakerSuggestion(name: name) { accept(id) }
     }
 
     private var results: some View {

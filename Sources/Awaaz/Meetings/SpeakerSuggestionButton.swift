@@ -6,6 +6,18 @@ struct SpeakerSuggestion {
     let accept: () -> Void
 }
 
+extension SpeakerSuggestion {
+    init?(
+        for voice: MeetingConversation.Voice, in suggestions: [UUID: String], canRename: Bool,
+        accept: @escaping (UUID) -> Void
+    ) {
+        guard canRename, case .speaker(let id) = voice, let name = suggestions[id] else {
+            return nil
+        }
+        self.init(name: name) { accept(id) }
+    }
+}
+
 // ADR 0011 D398
 struct SpeakerSuggestionButton: View {
     let suggestion: SpeakerSuggestion
@@ -19,9 +31,9 @@ struct SpeakerSuggestionButton: View {
                 .frame(maxWidth: Brand.Meetings.suggestionWidth, alignment: .leading)
         }
         .buttonStyle(SpeakerSuggestionStyle())
-        .padding(.leading, Brand.Spacing.xs)
-        .help("Sounds like \(suggestion.name). Click to name \(speaker) \(suggestion.name).")
-        .accessibilityLabel("Name \(speaker) \(suggestion.name)")
+        .padding(.leading, Brand.Meetings.nameWash + Brand.Spacing.sm)
+        .help("Sounds like \(suggestion.name). Click to name \(speaker) as \(suggestion.name).")
+        .accessibilityLabel("Name \(speaker) as \(suggestion.name)")
         .accessibilityHint("This voice sounds like \(suggestion.name).")
         .accessibilityIdentifier("meetings.suggestion")
     }
@@ -38,6 +50,7 @@ struct SpeakerSuggestionStyle: ButtonStyle {
         @State private var isHovered = false
 
         var body: some View {
+            let reach = Brand.Meetings.nameReach
             configuration.label
                 .foregroundStyle(Brand.Color.accent)
                 .padding(.horizontal, Brand.Meetings.nameWash)
@@ -45,11 +58,11 @@ struct SpeakerSuggestionStyle: ButtonStyle {
                     RoundedRectangle(
                         cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
                     )
-                    .fill(
-                        isHovered || configuration.isPressed
-                            ? Brand.Color.picked : Brand.Color.hover)
+                    .fill(isHovered || configuration.isPressed ? Brand.Color.hover : Color.clear)
                 }
+                .padding(.vertical, reach)
                 .contentShape(Rectangle())
+                .padding(.vertical, -reach)
                 .scaleEffect(
                     configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
                 )

@@ -23,19 +23,20 @@ extension TakeStore {
     public static let voiceprintSpeech: TimeInterval = 30
 
     // ADR 0007 D114
-    /// One voiceprint per name, sorted by name: the stored voices the person gave that name, once they hold `voiceprintSpeech`, and until then those and the voices Meet gave it; a name with under `voiceprintSpeech` of speech has none.
+    /// One voiceprint per name, sorted by name: the stored voices the person gave that name, by typing it or taking a voiceprint's offer, once they hold `voiceprintSpeech`, and until then those and the voices Meet gave it; a name with under `voiceprintSpeech` of speech has none.
     public func voiceprints() throws -> [Voiceprint] {
         let rows = try queue.read { db in
             try Row.fetchAll(
                 db,
                 sql: """
                     SELECT name, nameSource, voice, speechSeconds FROM meeting_speakers
-                    WHERE voice IS NOT NULL AND name IS NOT NULL AND nameSource IN (?, ?)
+                    WHERE voice IS NOT NULL AND name IS NOT NULL AND nameSource IN (?, ?, ?)
                     ORDER BY name, id
                     """,
                 arguments: [
                     MeetingSpeakerRecord.NameSource.meet.rawValue,
                     MeetingSpeakerRecord.NameSource.person.rawValue,
+                    MeetingSpeakerRecord.NameSource.accepted.rawValue,
                 ])
         }
         struct Learned {
@@ -58,7 +59,10 @@ extension TakeStore {
                 let unit = Self.unit(voice), speech > 0
             else { continue }
             all[name, default: Learned()].add(unit, speech: speech)
-            if row["nameSource"] == MeetingSpeakerRecord.NameSource.person.rawValue {
+            let source: String? = row["nameSource"]
+            if source == MeetingSpeakerRecord.NameSource.person.rawValue
+                || source == MeetingSpeakerRecord.NameSource.accepted.rawValue
+            {
                 given[name, default: Learned()].add(unit, speech: speech)
             }
         }

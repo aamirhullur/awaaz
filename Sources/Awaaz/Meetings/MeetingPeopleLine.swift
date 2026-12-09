@@ -26,7 +26,9 @@ struct MeetingPeopleLine: View {
                     }
                     if let index = item.person, people.indices.contains(index) {
                         let person = people[index]
-                        let offered = suggestion(for: person.voice)
+                        let offered = SpeakerSuggestion(
+                            for: person.voice, in: suggestions, canRename: canRename,
+                            accept: accept)
                         SpeakerNameButton(
                             name: person.name, trailing: offered == nil ? item.after : "",
                             isEveryoneElse: person.voice == .them,
@@ -51,14 +53,6 @@ struct MeetingPeopleLine: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("With \(people.map(\.name).formatted(.list(type: .and)))")
-    }
-
-    // ADR 0011 D398
-    private func suggestion(for voice: MeetingConversation.Voice) -> SpeakerSuggestion? {
-        guard canRename, case .speaker(let id) = voice, let name = suggestions[id] else {
-            return nil
-        }
-        return SpeakerSuggestion(name: name) { accept(id) }
     }
 
     private func binding(for voice: MeetingConversation.Voice) -> Binding<Bool> {

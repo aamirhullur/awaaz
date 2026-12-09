@@ -35,6 +35,8 @@ final class MeetingsModel {
     private(set) var found: [MeetingConversation.Turn] = []
     // ADR 0011 D398
     private(set) var suggestions: [UUID: String] = [:]
+    @ObservationIgnored private(set) var suggesting: Task<Void, Never>?
+    @ObservationIgnored var announce: @MainActor (String) -> Void = SavedCards.post
     private(set) var revealed: Int64?
     var scrollRequest: Int64?
     private(set) var error: String?
@@ -91,6 +93,7 @@ final class MeetingsModel {
             conversation = nil
             found = []
             suggestions = [:]
+            suggesting = nil
             return
         }
         do {
@@ -127,6 +130,7 @@ final class MeetingsModel {
         query = ""
         found = []
         suggestions = [:]
+        suggesting = nil
         revealed = nil
     }
 
@@ -209,29 +213,25 @@ final class MeetingsModel {
 
     // ADR 0011 D398
     func accept(_ speaker: UUID, undo: UndoManager?) {
-        guard let name = suggestions[speaker] else { return }
-        rename(.speaker(speaker), to: name, source: .voiceprint, undo: undo)
+        guard let name = suggestions[speaker],
+            let was = conversation?.name(of: .speaker(speaker))
+        else { return }
+        rename(.speaker(speaker), to: name, source: .accepted, undo: undo)
+        if self.conversation?.name(of: .speaker(speaker)) == name {
+            announce("\(was) named \(name)")
+        }
     }
 
     // ADR 0011 D398
-    static func suggestions(
+    nonisolated static func suggestions(
         for transcript: MeetingTranscript, voiceprints: [Voiceprint]
     ) -> [UUID: String] {
         let held = Set(transcript.speakers.compactMap(\.name))
-        let unnamed = transcript.speakers.compactMap {
-            speaker -> (id: UUID, voice: [Float], speech: TimeInterval)? in
-            guard speaker.name == nil, let voice = speaker.voice, let speech = speaker.speech
-            else { return nil }
-            return (speaker.id, voice, speech)
-        }
-        guard !unnamed.isEmpty, !voiceprints.isEmpty else { return [:] }
-        let matches = VoiceprintMatch.match(
-            unnamed.map { (voice: $0.voice, speech: $0.speech) },
-            against: voiceprints.map(\.embedding),
-            taken: Set(voiceprints.indices.filter { held.contains(voiceprints[$0].name) }))
+        let embeddings = voiceprints.map(\.embedding)
         var suggestions: [UUID: String] = [:]
-        for (speaker, match) in zip(unnamed, matches) {
-            switch match {
+        for speaker in transcript.speakers where speaker.name == nil {
+            guard let voice = speaker.voice, let speech = speaker.speech else { continue }
+            switch VoiceprintMatch.match(voice, speech: speech, against: embeddings) {
             case .named(let index), .ask(let index, _):
                 let name = voiceprints[index].name
                 if !held.contains(name) { suggestions[speaker.id] = name }
@@ -304,19 +304,35 @@ final class MeetingsModel {
         if conversation != self.conversation {
             self.conversation = conversation
             found = conversation.found(query)
-            suggestions = isOpenSettled ? suggest(for: transcript, from: store) : [:]
+            suggest(for: transcript, from: store)
         }
     }
 
     // ADR 0011 D398
-    private func suggest(
-        for transcript: MeetingTranscript, from store: TakeStore
-    ) -> [UUID: String] {
-        guard transcript.speakers.contains(where: { $0.name == nil && $0.voice != nil }) else {
-            return [:]
+    private func suggest(for transcript: MeetingTranscript, from store: TakeStore) {
+        let held = Set(transcript.speakers.compactMap(\.name))
+        let unnamed = Set(transcript.speakers.filter { $0.name == nil }.map(\.id))
+        suggestions = suggestions.filter { unnamed.contains($0.key) && !held.contains($0.value) }
+        guard isOpenSettled,
+            transcript.speakers.contains(where: { $0.name == nil && $0.voice != nil })
+        else {
+            suggestions = [:]
+            suggesting = nil
+            return
         }
+        suggesting = Task { [weak self] in
+            let offers = await Self.suggestions(for: transcript, in: store)
+            guard let self, self.conversation?.transcript == transcript else { return }
+            self.suggestions = offers
+        }
+    }
+
+    @concurrent
+    private nonisolated static func suggestions(
+        for transcript: MeetingTranscript, in store: TakeStore
+    ) async -> [UUID: String] {
         do {
-            return Self.suggestions(for: transcript, voiceprints: try store.voiceprints())
+            return suggestions(for: transcript, voiceprints: try store.voiceprints())
         } catch {
             Logger.app.error("voiceprints not read, no name is suggested: \(error)")
             return [:]

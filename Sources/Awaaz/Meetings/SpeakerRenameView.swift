@@ -33,12 +33,11 @@ struct SpeakerRenameView: View {
                     Text("Sounds like \(suggestion.name)")
                         .font(Brand.Font.historyMeta)
                         .foregroundStyle(Brand.Color.textSecondary)
-                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Button("Use", action: suggestion.accept)
                         .buttonStyle(.awaaz)
-                        .accessibilityLabel("Name it \(suggestion.name)")
+                        .accessibilityLabel("Name \(name) as \(suggestion.name)")
                         .accessibilityIdentifier("meetings.rename.suggestion")
                 }
             }
