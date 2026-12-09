@@ -67,6 +67,11 @@ public enum ANEMemoryUtils {
         let alignedBytes = max(
             aneAlignment, ((bytesNeeded + aneAlignment - 1) / aneAlignment) * aneAlignment)
 
+        if ProcessInfo.processInfo.environment["AWAAZ_GUARD_INPUTS"] == "1" {
+            return try guardedArray(
+                shape: shape, dataType: dataType, strides: strides, bytes: bytesNeeded)
+        }
+
         // Allocate page-aligned memory for ANE DMA
         var alignedPointer: UnsafeMutableRawPointer?
         let result = posix_memalign(&alignedPointer, aneAlignment, alignedBytes)
@@ -93,6 +98,30 @@ public enum ANEMemoryUtils {
         )
 
         return array
+    }
+
+    static func guardedArray(
+        shape: [NSNumber], dataType: MLMultiArrayDataType, strides: [NSNumber], bytes: Int
+    ) throws -> MLMultiArray {
+        let page = Int(getpagesize())
+        let used = max(aneAlignment, (bytes + aneAlignment - 1) / aneAlignment * aneAlignment)
+        let dataPages = (used + page - 1) / page * page
+        let total = dataPages + page
+        guard let base = mmap(nil, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+            base != UnsafeMutableRawPointer(bitPattern: -1)
+        else { throw ANEMemoryError.allocationFailed }
+        let guardPage = base + dataPages
+        guard mprotect(guardPage, page, PROT_NONE) == 0 else {
+            munmap(base, total)
+            throw ANEMemoryError.allocationFailed
+        }
+        let start = guardPage - used
+        let baseAddress = Int(bitPattern: base)
+        return try MLMultiArray(
+            dataPointer: start, shape: shape, dataType: dataType, strides: strides,
+            deallocator: { _ in
+                munmap(UnsafeMutableRawPointer(bitPattern: baseAddress), total)
+            })
     }
 
     /// Calculate optimal strides for ANE tile processing

@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Throwaway: runs the speaker test bundle with the models again and again until a run ends badly.
 
-Usage: script/stress-speakers.py <scratch> <minutes> <jobs> [<filter>] [--sanitize=address]
+Usage: script/stress-speakers.py <scratch> <minutes> <jobs> [--sanitize=address] [--scribble]
+                                 [--env NAME=VALUE]...
 """
 
 import concurrent.futures
@@ -15,12 +16,19 @@ import verify  # noqa: E402
 
 scratch, minutes, jobs = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
 rest = sys.argv[4:]
-flags = [each for each in rest if each.startswith("--")]
-filters = [each for each in rest if not each.startswith("--")] or ["AwaazSpeakersTests"]
+flags = [each for each in rest if each.startswith("--sanitize")]
+scribble = "--scribble" in rest
+extra = {"AWAAZ_SPEAKER_MODELS": os.environ["AWAAZ_SPEAKER_MODELS"]}
+for index, each in enumerate(rest):
+    if each == "--env":
+        name, value = rest[index + 1].split("=", 1)
+        extra[name] = value
+filters = ["AwaazSpeakersTests"]
 bundles = verify.Bundles(scratch, flags)
+tag = os.environ.get("STRESS_TAG", "loop")
 logs = Path("stress-logs")
 logs.mkdir(exist_ok=True)
-extra = {"AWAAZ_SPEAKER_MODELS": os.environ["AWAAZ_SPEAKER_MODELS"]}
+print(f"stress {tag}: {jobs} at once for {minutes} min, env {extra}, scribble {scribble}", flush=True)
 # Every other process runs with the allocator's scribbling and guard pages, so a use after free
 # or an overrun of a large buffer is likelier to fault where it happens.
 scribbled = {"MallocScribble": "1", "MallocPreScribble": "1", "MallocGuardEdges": "1"}
@@ -33,8 +41,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         rounds = []
         for slot in range(jobs):
             number = ran + slot + 1
-            env = dict(extra, **(scribbled if slot % 2 else {}))
-            log = logs / f"round-{number}{'-scribbled' if slot % 2 else ''}.log"
+            scribbling = scribble and slot % 2 == 1
+            env = dict(extra, **(scribbled if scribbling else {}))
+            log = logs / f"{tag}-{number}{'-scribbled' if scribbling else ''}.log"
             rounds.append((number, log, pool.submit(
                 bundles.run, "AwaazSpeakersTests", filters, log, 600, env)))
         for number, log, future in rounds:
@@ -57,5 +66,5 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         ran += jobs
         if bad:
             break
-print(f"stress: {ran} runs, {bad} ended badly", flush=True)
+print(f"stress {tag}: {ran} runs, {bad} ended badly", flush=True)
 sys.exit(1 if bad else 0)

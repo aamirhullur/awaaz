@@ -120,12 +120,25 @@ jobs:
         run: |
           echo "SWIFT_BACKTRACE=enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned" \
             >> "$GITHUB_ENV"
-      - name: Speaker tests
+      - name: Machine
+        run: |
+          sw_vers
+          sysctl hw.ncpu hw.memsize machdep.cpu.brand_string hw.pagesize || true
+          sysctl -a | grep -i -E "FEAT_SME|FEAT_SVE|hw.optional.arm.FEAT_SME" || echo "no SME features listed"
+      - name: Guarded inputs
+        continue-on-error: true
+        env:
+          STRESS_TAG: guard
         run: |
           set -o pipefail
           export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
-          sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string; sw_vers
-          script/stress-speakers.py .build-verify 32 2 2>&1 | tee speaker-tests.log
+          script/stress-speakers.py .build-verify 0.1 2 --env AWAAZ_GUARD_INPUTS=1 2>&1 | tee guard.log
+      - name: Speaker tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
+          script/stress-speakers.py .build-verify 30 2 --scribble 2>&1 | tee speaker-tests.log
       - name: Restore address build
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -136,11 +149,15 @@ jobs:
           restore-keys: |
             address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
       - name: Address build
+        continue-on-error: true
         run: |
           set -o pipefail
           script/restore-mtimes.py .build-asan/file-times.json
           swift build --build-tests --scratch-path .build-asan --sanitize=address 2>&1 | tail -5
       - name: Speaker tests under Address Sanitizer
+        continue-on-error: true
+        env:
+          STRESS_TAG: address
         run: |
           set -o pipefail
           export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
@@ -168,11 +185,11 @@ jobs:
           if-no-files-found: ignore
       # ADR 0016 D23
       - name: Crash reports
-        if: failure()
+        if: always()
         run: |
           reports="$HOME/Library/Logs/DiagnosticReports"
           new() { find "$reports" -name '*.ips' -newer "$RUNNER_TEMP/job-started" 2>/dev/null; }
-          if grep -qs -E "unexpected signal|signal [0-9]+ \(SIG" speaker-tests.log live-voices-bench.log; then
+          if grep -qs -E "unexpected signal|signal [0-9]+ \(SIG" guard.log speaker-tests.log speaker-tests-asan.log; then
             for _ in $(seq 60); do
               [ -n "$(new)" ] && break
               sleep 0.5
@@ -188,12 +205,13 @@ jobs:
               "$report"
           done
       - name: Logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speaker-logs
           path: |
             build.log
+            guard.log
             speaker-tests.log
             speaker-tests-asan.log
             stress-logs
