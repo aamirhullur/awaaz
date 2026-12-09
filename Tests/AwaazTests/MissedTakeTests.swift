@@ -178,7 +178,10 @@ import Testing
         }
         parts.focusReturn = focusReturn
         parts.rawShortcutHeld = { false }
-        let preview = PreviewModel()
+        let clock = TestClock()
+        defer { clock.stop() }
+        // ADR 0013 D410
+        let preview = PreviewModel(clock: clock)
         let profiles = ProfilesModel()
         let history = HistoryModel(profiles: profiles)
         history.store = store

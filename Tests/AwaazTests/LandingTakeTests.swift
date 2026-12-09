@@ -93,11 +93,16 @@ import Testing
         let outline = FakeOutline()
         parts.carryOutline = { outline }
         parts.landingSettle = landingSettle
+        // ADR 0013 D410
+        parts.carryDuration = .seconds(3600)
         let ownWindow = OwnWindowCover()
         parts.pointer = { Self.pointer }
         parts.ownWindowCovers = { _ in ownWindow.covers }
         let profiles = ProfilesModel()
-        let preview = PreviewModel()
+        let clock = TestClock()
+        defer { clock.stop() }
+        // ADR 0013 D410
+        let preview = PreviewModel(clock: clock)
         let coordinator = TakeCoordinator(
             preview: preview, history: HistoryModel(profiles: profiles),
             vocabulary: VocabularyModel(), profiles: profiles, settings: settings, parts: parts)
