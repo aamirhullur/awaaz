@@ -13,6 +13,8 @@ struct MeetingRow: Codable, FetchableRecord, PersistableRecord {
     var appName: String?
     var state: String
     var locale: String
+    // ADR 0007 D115
+    var ending: String?
 
     init(_ record: MeetingRecord) {
         id = record.id.uuidString
@@ -23,6 +25,7 @@ struct MeetingRow: Codable, FetchableRecord, PersistableRecord {
         appName = record.appName
         state = record.state.rawValue
         locale = record.locale
+        ending = record.ending?.rawValue
     }
 
     func record() throws -> MeetingRecord {
@@ -32,9 +35,16 @@ struct MeetingRow: Codable, FetchableRecord, PersistableRecord {
         guard let state = MeetingRecord.State(rawValue: state) else {
             throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting state \(state)")
         }
+        let ended: MeetingRecord.Ending? = try ending.map { ending in
+            guard let known = MeetingRecord.Ending(rawValue: ending) else {
+                throw TakeStoreError.corruptRow(id: id, reason: "unknown meeting ending \(ending)")
+            }
+            return known
+        }
         return MeetingRecord(
             id: uuid, startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
             endedAt: endedAt.map(Date.init(timeIntervalSinceReferenceDate:)), title: title,
-            appBundleID: appBundleID, appName: appName, state: state, locale: locale)
+            appBundleID: appBundleID, appName: appName, state: state, locale: locale,
+            ending: ended)
     }
 }

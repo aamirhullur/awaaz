@@ -57,7 +57,7 @@ struct MeetingMenu: Equatable {
     static func recordTitle(_ start: ManualStart) -> String {
         switch start {
         case .app(let app): "Record Meeting in \(app.name)"
-        case .everyApp: "Record Meeting"
+        case .everyApp: "Record Meeting, All Sound"
         }
     }
 

@@ -35,7 +35,7 @@ import Testing
             phase: .idle, callApps: [], byHand: .everyApp, failure: nil, calendar: .denied,
             hasMeetings: false, now: Self.start)
         #expect(menu.items == [.recordByHand(.everyApp)])
-        #expect(MeetingMenu.recordTitle(.everyApp) == "Record Meeting")
+        #expect(MeetingMenu.recordTitle(.everyApp) == "Record Meeting, All Sound")
     }
 
     // ADR 0017 D50
