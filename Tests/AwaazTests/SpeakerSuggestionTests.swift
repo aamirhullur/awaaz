@@ -78,7 +78,7 @@ import Testing
         }
     }
 
-    @Test func acceptingTheNameGivesItFromTheVoiceprintAndUndoTakesItBack() async throws {
+    @Test func acceptingTheNameTeachesItsVoiceprintAndUndoTakesItBack() async throws {
         try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
             try Self.learn(["Cy", "Dee"], in: store)
             let unsure = Self.unnamed(1, near: 0, at: 0.35)
@@ -93,13 +93,16 @@ import Testing
             #expect(model.error == nil)
             let stored = try #require(try store.meeting(id: meeting)?.speakers.first)
             #expect(stored.name == "Cy")
-            #expect(stored.nameSource == .voiceprint)
+            #expect(stored.nameSource != .voiceprint, "a name the person took is theirs")
             #expect(model.conversation?.turns.first?.speaker == "Cy")
             #expect(model.suggestions.isEmpty)
-            #expect(try store.voiceprints().first { $0.name == "Cy" }?.speech == 60)
+            #expect(
+                try store.voiceprints().first { $0.name == "Cy" }?.speech == 100,
+                "taking the offer teaches Cy's voiceprint this voice")
 
             undo.undo()
             #expect(model.conversation?.turns.first?.speaker == "Speaker 1")
+            #expect(try store.voiceprints().first { $0.name == "Cy" }?.speech == 60)
             #expect(model.suggestions == [unsure.id: "Cy"])
         }
     }
