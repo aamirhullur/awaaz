@@ -31,6 +31,7 @@ READER = re.compile(r"e5rt|nilError|create_precompiled_compute_operation")
 ENDED = re.compile(
     r"^\S+ Test (?!run with |case )(.+?)(?: with \d+ test cases?)?"
     r" (?:(passed|failed) after |(skipped)\b)", re.MULTILINE)
+SKIPPED = re.compile(r'^\S+ Test (.+?) skipped(?:: "(.*)")?', re.MULTILINE)
 SHOWN = 300
 
 
@@ -51,7 +52,12 @@ def one_round(bundles, groups, folder, limit, jobs):
     strips = ROOT / ".build/motion-strip"
     shutil.rmtree(strips, ignore_errors=True)
     began = time.monotonic()
-    unwarmed = verify.warm_text_reader(bundles, folder, limit)
+    if verify.on_hosted_runner():
+        unwarmed, warm, label = None, "skipped on GitHub's hosted runner", "skipped"
+    else:
+        unwarmed = verify.warm_text_reader(bundles, folder, limit)
+        warm = "read a line" if unwarmed is None else unwarmed
+        label = "read" if unwarmed is None else "read nothing"
     warm_seconds = time.monotonic() - began
     extra = {CAPTURE_KEY: str(captures.resolve())}
     logs = [folder / f"{TARGET}-{index}.log" for index in range(len(groups))]
@@ -79,13 +85,16 @@ def one_round(bundles, groups, folder, limit, jobs):
               for (status, spent, _), log in zip(runs, logs)]
     return {
         "warmed": unwarmed is None,
-        "warm": "read a line" if unwarmed is None else unwarmed,
+        "warm": warm,
+        "warm_label": label,
         "warm_seconds": round(warm_seconds, 1),
         "seconds": round(seconds, 1),
         "shards": shards,
         "passed": sum(1 for outcome in ended.values() if outcome == "passed"),
         "failed": failed,
         "skipped": sum(1 for outcome in ended.values() if outcome == "skipped"),
+        "skipped_names": sorted({f"{name}: {why or 'no reason given'}"[:SHOWN]
+                                 for name, why in SKIPPED.findall(text)}),
         "issues": {name: first_issue(issues[name]) for name in failed if name in issues},
         "reader": reader,
         "captures": len(list(captures.rglob("*.png"))) if captures.exists() else 0,
@@ -117,7 +126,7 @@ def summary(rounds, stable, limit):
         slowest = max((shard["seconds"] for shard in found["shards"]), default=0)
         lines.append(
             f"| {number} | {'pass' if found['ok'] else 'FAIL'} | "
-            f"{'read' if found['warmed'] else 'read nothing'} ({found['warm_seconds']} s) | "
+            f"{found['warm_label']} ({found['warm_seconds']} s) | "
             f"{found['passed']} | {len(found['failed'])} | {found['skipped']} | "
             f"{found['captures']} | {found['seconds']} | {slowest} | {len(found['reader'])} |")
     lines.append("")
@@ -136,6 +145,8 @@ def summary(rounds, stable, limit):
             lines.append(f"- failed `{name}`: {found['issues'].get(name, 'no issue line')}")
         for line in found["reader"]:
             lines.append(f"- text reader: {line}")
+        for name in found["skipped_names"]:
+            lines.append(f"- skipped `{name}`")
         lines.append("")
     lines.append(f"Captures the same byte for byte in every round: {stable['same']}; "
                  f"different between rounds: {len(stable['varied'])}; "

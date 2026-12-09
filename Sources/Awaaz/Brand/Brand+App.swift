@@ -76,27 +76,33 @@ extension Brand.Motion {
         }
     }
 
-    static let panelOpen = Growth(
-        width: .spring(response: 0.23, dampingFraction: 1.0), height: panelGrow,
-        words: fade.delay(0.1))
+    static let panelOpen = CardOpen.growth
     static let panelClose = CardClose.growth
+
+    struct Move {
+        let spring: Spring
+        let delay: Double
+
+        var animation: Animation {
+            let move = Animation.spring(spring)
+            return delay > 0 ? move.delay(delay) : move
+        }
+
+        func progress(at elapsed: Double) -> Double {
+            min(1, max(0, spring.value(target: 1.0, time: max(0, elapsed - delay))))
+        }
+    }
+
+    // ADR 0011 D390
+    enum CardOpen {
+        static let width = Move(spring: Spring(response: 0.23, dampingRatio: 1.0), delay: 0)
+        static let height = Move(spring: panelGrowSpring, delay: 0)
+        static let growth = Growth(
+            width: width.animation, height: height.animation, words: fade.delay(0.1))
+    }
 
     // ADR 0011 D395
     enum CardClose {
-        struct Move {
-            let spring: Spring
-            let delay: Double
-
-            var animation: Animation {
-                let move = Animation.spring(spring)
-                return delay > 0 ? move.delay(delay) : move
-            }
-
-            func progress(at elapsed: Double) -> Double {
-                min(1, max(0, spring.value(target: 1.0, time: max(0, elapsed - delay))))
-            }
-        }
-
         struct Frame {
             let width: Double
             let height: Double

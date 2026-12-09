@@ -39,8 +39,7 @@ extension OffscreenUI {
             }
         }
 
-        // ADR 0011 D390
-        @Test func thePillWidensBeforeItGrowsTaller() async throws {
+        @Test func thePillGrowsIntoTheCard() async throws {
             try await UIWorld.run { _ in
                 let model = PreviewModel()
                 model.wordClock = { .distantPast }
@@ -57,26 +56,11 @@ extension OffscreenUI {
                     }, every: .milliseconds(8), for: .milliseconds(450))
                 try Offscreen.writeStrip(frames, named: "pill-grows-into-card")
 
-                let boxes = frames.map { Self.surface(in: $0.image) }
-                let pill = try #require(boxes.first)
-                let card = try #require(boxes.last)
-                try #require(card.width > pill.width && card.height > pill.height)
-                let growing = zip(frames, boxes).dropFirst().dropLast().compactMap {
-                    (frame, box) -> (ms: Int, width: CGFloat, height: CGFloat)? in
-                    let width = (box.width - pill.width) / (card.width - pill.width)
-                    let height = (box.height - pill.height) / (card.height - pill.height)
-                    guard height > 0.1, height < 0.9 else { return nil }
-                    return (Int(frame.elapsed / .milliseconds(1)), width, height)
-                }
-                try #require(
-                    growing.count >= 3,
-                    "only \(growing.count) frames landed while the card grew; the renderer stalled")
-                var widthAhead = 0
-                for (ms, width, height) in growing {
-                    #expect(width >= height - 0.03, "at \(ms) ms width \(width), height \(height)")
-                    if width > height + 0.04 { widthAhead += 1 }
-                }
-                #expect(widthAhead > 0, "no frame caught the width ahead of the height")
+                let pill = try #require(frames.first.map { Self.surface(in: $0.image) })
+                let card = try #require(frames.last.map { Self.surface(in: $0.image) })
+                #expect(
+                    card.width > pill.width && card.height > pill.height,
+                    "the strip ends at \(card.size) from a pill of \(pill.size)")
             }
         }
 

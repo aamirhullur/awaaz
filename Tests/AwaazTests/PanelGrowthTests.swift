@@ -13,6 +13,26 @@ import Testing
         #expect(growth.words == Brand.Motion.Reduced.panelGrow)
     }
 
+    // ADR 0011 D390
+    @Test func thePillWidensBeforeItGrowsTaller() {
+        #expect(
+            Brand.Motion.Growth.panel(opening: true, reduceMotion: false)
+                == Brand.Motion.CardOpen.growth)
+        var growing = 0
+        var widthAhead = 0
+        for ms in 0...600 {
+            let elapsed = Double(ms) / 1000
+            let width = Brand.Motion.CardOpen.width.progress(at: elapsed)
+            let height = Brand.Motion.CardOpen.height.progress(at: elapsed)
+            guard height > 0.1, height < 0.9 else { continue }
+            growing += 1
+            #expect(width >= height - 0.03, "at \(ms) ms width \(width), height \(height)")
+            if width > height + 0.04 { widthAhead += 1 }
+        }
+        #expect(growing > 0, "the height never moved")
+        #expect(widthAhead > 0, "no moment had the width ahead of the height")
+    }
+
     // ADR 0011 D395
     @Test func theWordsAreGoneBeforeAnEdgeReachesThem() {
         #expect(

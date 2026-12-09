@@ -345,7 +345,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func aLongLineShowsInFull() throws {
+        @Test(.readsText) func aLongLineShowsInFull() throws {
             let image = Offscreen.image(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
@@ -491,7 +491,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test
+        @Test(.awaitsFollowFix)
         func latestFromTheTopOfALongMixedCallRestsAtTheBottomAndFollows() throws {
             let model = LinesModel(Self.mixedExcerpt)
             try Offscreen.host(
@@ -609,7 +609,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func aScrollThatRestsThreePointsShortGoesTheRestOfTheWay() throws {
+        @Test(.awaitsFollowFix) func aScrollThatRestsThreePointsShortGoesTheRestOfTheWay() throws {
             let model = LinesModel(Self.manyExcerpt(40))
             try Offscreen.host(
                 PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),

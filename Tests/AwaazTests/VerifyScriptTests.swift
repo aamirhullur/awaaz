@@ -964,6 +964,8 @@ import Testing
         spec.loader.exec_module(verify)
         folder, logs, ran, said = Path(sys.argv[2]), json.loads(sys.argv[3]), [], []
         verify.say = said.append
+        hosted = sys.argv[4] == "hosted"
+        verify.on_hosted_runner = lambda environment=None: hosted
         verify.CACHE = folder / "cache"
         verify.CHECKS = {"tests": {"scratch": str(folder / "scratch"), "flags": []}}
         verify.bounded.run = lambda command, limit, **kwargs: subprocess.CompletedProcess(command, 0, "", "")
@@ -990,9 +992,7 @@ import Testing
         let said: [String]
     }
 
-    // ADR 0013 D399
-    @Test(.timeLimit(.minutes(1)))
-    func aWarmUpThatReadsNothingFailsOnlyTheUITestsAndTheOtherTargetsRun() async throws {
+    static func verified(hosted: Bool) async throws -> Verified {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-verify-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1005,10 +1005,17 @@ import Testing
             "-c", Self.verifyDriver, Self.scripts + "/verify.py",
             folder.path(percentEncoded: false),
             String(decoding: try JSONEncoder().encode(logs), as: UTF8.self),
+            hosted ? "hosted" : "local",
         ])
         try #require(ran.status == 0, "\(ran.output)")
         let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
-        let verified = try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+        return try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+    }
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatReadsNothingFailsOnlyTheUITestsAndTheOtherTargetsRun() async throws {
+        let verified = try await Self.verified(hosted: false)
         #expect(!verified.ok)
         #expect(verified.ran == ["AwaazTests", "warm-up", "warm-up"], "\(verified.ran)")
         #expect(
@@ -1017,5 +1024,42 @@ import Testing
             verified.said.contains {
                 $0.hasPrefix("    FAIL AwaazUITests: the text reader's warm-up read nothing")
             }, "\(verified.said)")
+    }
+
+    // ADR 0013 D414
+    @Test(.timeLimit(.minutes(1)))
+    func onGitHubsHostedRunnerTheUIShardsRunWithoutAWarmUp() async throws {
+        let verified = try await Self.verified(hosted: true)
+        #expect(verified.ok)
+        #expect(verified.ran == ["AwaazTests", "AwaazUITests"], "\(verified.ran)")
+        #expect(
+            verified.said.contains { $0.contains("warm-up is skipped on GitHub's hosted runner") },
+            "\(verified.said)")
+    }
+
+    static let hostedDriver = #"""
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        print("true" if verify.on_hosted_runner(json.loads(sys.argv[2])) else "false")
+        """#
+
+    // ADR 0013 D414
+    @Test(arguments: [
+        ["GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"],
+        ["GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"],
+        ["GITHUB_ACTIONS": "true"],
+        ["RUNNER_ENVIRONMENT": "github-hosted"],
+        [:],
+    ])
+    func verifyKnowsTheHostedRunnerAsTheTestsDo(environment: [String: String]) async throws {
+        let ran = try await Self.python([
+            "-c", Self.hostedDriver, Self.scripts + "/verify.py",
+            String(decoding: try JSONEncoder().encode(environment), as: UTF8.self),
+        ])
+        try #require(ran.status == 0, "\(ran.output)")
+        let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
+        #expect(String(last) == String(HostedRunner.hosted(environment)), "\(ran.output)")
     }
 }

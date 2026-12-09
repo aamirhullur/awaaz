@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Carbon
 import CoreGraphics
 import Foundation
@@ -227,7 +228,7 @@ nonisolated enum Pointer {
     private static func senses(mayListen: Bool) -> Presence.Senses {
         Presence.Senses(
             now: ProcessInfo.processInfo.systemUptime,
-            idle: Presence.idle(onRunner: E2EEnvironment.onHostedRunner) {
+            idle: Presence.idle(onRunner: HostedRunner.isCurrent) {
                 CGEventSource.secondsSinceLastEventType(
                     .combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
             },
