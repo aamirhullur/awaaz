@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import CryptoKit
 import Foundation
 import Testing
@@ -227,28 +228,16 @@ import Testing
     }
 
     private func bash(_ arguments: [String], in root: URL) async throws -> (Int32, String) {
-        let process = Process()
-        process.executableURL = URL(filePath: "/bin/bash")
-        process.currentDirectoryURL = root
-        process.arguments = arguments
         let directory = root.path(percentEncoded: false)
-        process.environment = [
-            "HOME": directory,
-            "TMPDIR": directory,
-            "AWAAZ_MODELS_DIR": root.appending(path: "models").path(percentEncoded: false),
-            "PATH": "\(directory):/usr/bin:/bin:/usr/sbin:/sbin",
-        ]
-        let log = root.appending(path: "log")
-        try Data().write(to: log)
-        let output = try FileHandle(forWritingTo: log)
-        defer { try? output.close() }
-        process.standardOutput = output
-        process.standardError = output
-        let status = try await withCheckedThrowingContinuation {
-            (done: CheckedContinuation<Int32, any Error>) in
-            process.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try process.run() } catch { done.resume(throwing: error) }
-        }
-        return (status, try String(contentsOf: log, encoding: .utf8))
+        let bash = try await ChildProcess.run(
+            URL(filePath: "/bin/bash"), arguments,
+            environment: [
+                "HOME": directory,
+                "TMPDIR": directory,
+                "AWAAZ_MODELS_DIR": root.appending(path: "models").path(percentEncoded: false),
+                "PATH": "\(directory):/usr/bin:/bin:/usr/sbin:/sbin",
+            ],
+            directory: root, errorsInOutput: true)
+        return (bash.status, bash.text)
     }
 }

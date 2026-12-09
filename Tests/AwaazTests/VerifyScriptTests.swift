@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -7,30 +8,22 @@ import Testing
             path: "awaaz-verify-log-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: file) }
         try log.write(to: file, atomically: true, encoding: .utf8)
-        let python = Process()
-        python.executableURL = URL(filePath: "/usr/bin/python3")
-        python.arguments = [
-            "-I", "-c",
-            """
-            import importlib.util, json, sys
-            spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
-            verify = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(verify)
-            print(json.dumps(verify.failures(open(sys.argv[2], encoding="utf-8").read())))
-            """,
-            SourceScan.root.appending(path: "script/verify.py").path(percentEncoded: false),
-            file.path(percentEncoded: false),
-        ]
-        let output = Pipe()
-        python.standardOutput = output
-        let status = try await withCheckedThrowingContinuation {
-            (done: CheckedContinuation<Int32, any Error>) in
-            python.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try python.run() } catch { done.resume(throwing: error) }
-        }
-        try #require(status == 0)
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        return try JSONDecoder().decode([String].self, from: data)
+        let python = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/python3"),
+            [
+                "-I", "-c",
+                """
+                import importlib.util, json, sys
+                spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
+                verify = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(verify)
+                print(json.dumps(verify.failures(open(sys.argv[2], encoding="utf-8").read())))
+                """,
+                SourceScan.root.appending(path: "script/verify.py").path(percentEncoded: false),
+                file.path(percentEncoded: false),
+            ])
+        try #require(python.succeeded, "\(python.report)")
+        return try JSONDecoder().decode([String].self, from: python.output)
     }
 
     @Test func failedTestsAreNamedOnce() async throws {
@@ -61,22 +54,13 @@ import Testing
     static func python(
         _ arguments: [String], environment: [String: String] = [:]
     ) async throws -> (status: Int32, output: String) {
-        let python = Process()
-        python.executableURL = URL(filePath: "/usr/bin/python3")
-        python.arguments = ["-I"] + arguments
-        python.environment = ProcessInfo.processInfo.environment.filter {
-            $0.key != "AWAAZ_HEAVY_TIMEOUT"
-        }.merging(environment) { $1 }
-        let output = Pipe()
-        python.standardOutput = output
-        python.standardError = output
-        let status = try await withCheckedThrowingContinuation {
-            (done: CheckedContinuation<Int32, any Error>) in
-            python.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try python.run() } catch { done.resume(throwing: error) }
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        return (status, String(decoding: data, as: UTF8.self))
+        let python = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/python3"), ["-I"] + arguments,
+            environment: ProcessInfo.processInfo.environment.filter {
+                $0.key != "AWAAZ_HEAVY_TIMEOUT"
+            }.merging(environment) { $1 },
+            errorsInOutput: true)
+        return (python.status, python.text)
     }
 
     static let bounded = SourceScan.root.appending(path: "script/bounded.py").path(
