@@ -7,8 +7,11 @@ import Testing
 
 // ADR 0011 D340
 @Suite struct PreviewModelHoldTests {
+    // ADR 0013 D408
+    static func lateClock() -> TestClock { TestClock(wakesLate: true) }
+
     @Test func aSecondCopiedRestartsTheHoldAndAnnouncesAgain() async throws {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         var announced: [String] = []
@@ -25,23 +28,26 @@ import Testing
         #expect(announced == ["Copied", "Copied"])
 
         await clock.advance(by: hold)
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 
     @Test func aNoticeHoldWakesOnceWhileThePointerIsAway() async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         let notice = PreviewNotice.removed
         preview.phase = .notice(notice)
         #expect(await eventually { clock.sleeping == 1 })
+        #expect(
+            clock.deadlines == [clock.now.advanced(by: notice.hold)],
+            "the hold sleeps once, for the whole hold")
         await clock.advance(by: notice.hold)
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
         #expect(clock.woken == 1)
     }
 
     @Test func aNoticeWaitsWhileThePointerIsOnTheCard() async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         let notice = PreviewNotice.removed
@@ -56,11 +62,11 @@ import Testing
         await clock.advance(by: notice.hold / 2 - .milliseconds(1))
         #expect(preview.phase == .notice(notice))
         await clock.advance(by: .milliseconds(1))
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 
     @Test func aNoticeShownUnderThePointerWaitsForItToGo() async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         let notice = PreviewNotice.removed
@@ -71,12 +77,12 @@ import Testing
         preview.isPointerOnCard = false
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: notice.hold)
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 
     // ADR 0011 D341
     @Test func aMissGoesBackToCarrying() async throws {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         preview.phase = .carrying
@@ -88,7 +94,7 @@ import Testing
         #expect(restarted > started)
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: PreviewPhase.carryMissedHold)
-        #expect(preview.phase == .carrying)
+        #expect(await eventually { preview.phase == .carrying })
         #expect(preview.carryStartedAt == restarted, "the ring runs on from the miss")
     }
 
@@ -120,7 +126,7 @@ import Testing
     func insertedHoldsShorterOnlyWhenTheCardFlies(
         hasTarget: Bool, reduceMotion: Bool, hold: Duration
     ) async {
-        let clock = TestClock()
+        let clock = Self.lateClock()
         defer { clock.stop() }
         let preview = PreviewModel(clock: clock)
         preview.reduceMotion = { reduceMotion }
@@ -130,6 +136,6 @@ import Testing
         await clock.advance(by: hold - .milliseconds(1))
         #expect(preview.phase == .inserted)
         await clock.advance(by: .milliseconds(1))
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 }
