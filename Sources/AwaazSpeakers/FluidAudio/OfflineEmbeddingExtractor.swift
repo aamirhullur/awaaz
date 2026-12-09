@@ -957,6 +957,17 @@ struct OfflineEmbeddingExtractor {
                 )
             }
             recenterOnSignal(featureArray, audio: audioArrays[index])
+            if ProcessInfo.processInfo.environment["AWAAZ_GUARD_INPUTS"] == "1" {
+                let bytes =
+                    featureArray.strides[0].intValue * featureArray.shape[0].intValue
+                    * ANEMemoryUtils.getElementSize(for: featureArray.dataType)
+                let copy = try ANEMemoryUtils.guardedArray(
+                    shape: featureArray.shape, dataType: featureArray.dataType,
+                    strides: featureArray.strides, bytes: bytes)
+                copy.dataPointer.copyMemory(from: featureArray.dataPointer, byteCount: bytes)
+                results.append(copy)
+                continue
+            }
             results.append(featureArray)
         }
 
