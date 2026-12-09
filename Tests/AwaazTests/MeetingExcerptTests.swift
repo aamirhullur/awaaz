@@ -89,3 +89,65 @@ import Testing
         #expect(excerpt.flagged == [three.id], "its line is still in the panel")
     }
 }
+
+// ADR 0017 D45
+@MainActor @Suite struct MeetingExcerptNamingTests {
+    typealias Mark = MeetMarks.Mark
+
+    private func line(_ track: Track, at start: Double, phrase: Int? = nil) -> HeardLine {
+        HeardLine(
+            track: track, start: start, end: start + 2, words: [], text: "words", level: 0.3,
+            phrase: phrase)
+    }
+
+    @Test func aCallRowTakesTheNameMarkedOverItAndYourRowsNone() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 1), line(.you, at: 4), line(.call, at: 7)])
+        let marks = MeetMarks([
+            Mark(name: "Tamsin Rook", start: 1.4, end: 3.4),
+            Mark(name: "Odile Fenwick", start: 4, end: 9.4),
+        ])
+        let named1 = excerpt.name(by: marks)
+        #expect(named1)
+        #expect(excerpt.rows.map(\.speaker) == ["Tamsin Rook", nil, "Odile Fenwick"])
+        let again = excerpt.name(by: marks)
+        #expect(!again, "naming again changes nothing")
+    }
+
+    @Test func aRowNamedLaterChangesInPlaceAndKeepsItsNameWhenMarksGoQuiet() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 1)])
+        let id = excerpt.rows[0].id
+        let named2 = excerpt.name(by: MeetMarks([]))
+        #expect(!named2)
+        #expect(excerpt.rows[0].speaker == nil)
+        let named3 = excerpt.name(by: MeetMarks([Mark(name: "Bram Kessler", start: 1, end: 3)]))
+        #expect(named3)
+        #expect(excerpt.rows.map(\.id) == [id])
+        #expect(excerpt.rows[0].speaker == "Bram Kessler")
+        let named4 = excerpt.name(by: MeetMarks([Mark(name: "Bram Kessler", start: 1, end: 1.2)]))
+        #expect(!named4)
+        #expect(
+            excerpt.rows[0].speaker == "Bram Kessler", "too little to name is no reason to unname")
+        let named5 = excerpt.name(by: MeetMarks([Mark(name: "Juno Achterberg", start: 1, end: 3)]))
+        #expect(named5)
+        #expect(excerpt.rows[0].speaker == "Juno Achterberg")
+    }
+
+    @Test func aPhraseHeardInPiecesIsNamedOverItsWholeSpan() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 1, phrase: 3)])
+        excerpt.add([line(.call, at: 3, phrase: 3)])
+        #expect(excerpt.rows.count == 1 && excerpt.rows[0].end == 5)
+        _ = excerpt.name(by: MeetMarks([Mark(name: "Wren Halloway", start: 2.5, end: 5)]))
+        #expect(excerpt.rows[0].speaker == "Wren Halloway")
+    }
+
+    @Test func onlyTheLatestCallRowsAreNamedAgain() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add((0..<40).map { line(.call, at: Double($0) * 3) })
+        _ = excerpt.name(by: MeetMarks([Mark(name: "Tamsin Rook", start: 0, end: 120)]))
+        #expect(excerpt.rows.filter { $0.speaker == nil }.count == 40 - MeetMarks.lagLines)
+        #expect(excerpt.rows.suffix(MeetMarks.lagLines).allSatisfy { $0.speaker == "Tamsin Rook" })
+    }
+}

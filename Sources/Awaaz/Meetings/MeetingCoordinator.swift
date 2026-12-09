@@ -52,6 +52,8 @@ final class MeetingCoordinator {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?
                 .processIdentifier
         }
+        // ADR 0017 D25
+        var isBrowser: (String, pid_t?) async -> Bool = { await Browsers.contains($0, pid: $1) }
         // ADR 0017 D29
         var calendar: any MeetingCalendar = NoCalendar()
     }
@@ -158,6 +160,8 @@ final class MeetingCoordinator {
     private(set) var minute = 0
     private(set) var markedMinute: Int?
     private(set) var excerpt = MeetingExcerpt()
+    // ADR 0017 D45
+    private(set) var people: [String] = []
     var settings: Settings
     // ADR 0017 D12
     private(set) var store: TakeStore?
@@ -177,6 +181,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
     @ObservationIgnored private let voices: @Sendable () -> sending (any VoiceSorting)?
     @ObservationIgnored private let process: (String) -> pid_t?
+    @ObservationIgnored private let isBrowser: (String, pid_t?) async -> Bool
     @ObservationIgnored private let calendar: any MeetingCalendar
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?
@@ -193,7 +198,9 @@ final class MeetingCoordinator {
         hostTime = parts.hostTime
         voices = parts.voices
         process = parts.process
+        isBrowser = parts.isBrowser
         calendar = parts.calendar
+        meet.changed = { [weak self] in self?.nameLiveLines() }
     }
 
     var hasRunningSpeakerWorker: Bool { speakerWorker?.isRunning == true }
@@ -230,7 +237,7 @@ final class MeetingCoordinator {
         phase = .starting(appName: name)
         failure = nil
         // ADR 0017 D25
-        let callIsBrowser = await Browsers.contains(bundleID, pid: process(bundleID))
+        let callIsBrowser = await isBrowser(bundleID, process(bundleID))
         let call = callTrack(bundleID)
         let you = youTrack(settings.microphonePriority)
         let anchor = hostTime(.now)
@@ -285,10 +292,12 @@ final class MeetingCoordinator {
         minute = 0
         markedMinute = nil
         excerpt = MeetingExcerpt()
+        people = []
         takes.dictating = { [weak self] in self?.dictation($0) }
         phase = .recording(recording)
         logger.notice("meeting \(meeting.id, privacy: .public) recording")
         readCallWindow()
+        nameLiveLines()
         return true
     }
 
@@ -427,6 +436,7 @@ final class MeetingCoordinator {
         let callIsBrowser = live?.callIsBrowser == true
         takes.dictating = nil
         live = nil
+        people = []
         // ADR 0017 D22
         excerpt = MeetingExcerpt()
         var saved: SavedMeeting?
@@ -483,6 +493,20 @@ final class MeetingCoordinator {
         let sorting = await speaker?.awaitSorting(until: deadline)
         guard phase == .sorting(recording) else { return }
         await Self.completeSorting(of: recording.id, with: sorting, marks: marks, in: store)
+    }
+
+    // ADR 0017 D45
+    private func nameLiveLines() {
+        guard case .recording(let recording) = phase, live?.callIsBrowser == true else { return }
+        let now = AppClock.now
+        guard let call = meet.record(from: recording.startedAt, to: now) else { return }
+        let roster = call.roster.filter { $0 != MeetingConversation.you }
+        if roster != people { people = roster }
+        guard !call.turns.isEmpty else { return }
+        var named = excerpt
+        if named.name(by: MeetMarks(call, since: recording.startedAt, now: now)) {
+            excerpt = named
+        }
     }
 
     // ADR 0017 D44
@@ -612,14 +636,14 @@ final class MeetingCoordinator {
         let events = await calendar.events(
             from: recording.startedAt,
             to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60))
-        let isBrowser =
+        let callIsBrowser =
             live?.id == recording.id
             ? live?.callIsBrowser == true
-            : await Browsers.contains(recording.appBundleID, pid: process(recording.appBundleID))
+            : await isBrowser(recording.appBundleID, process(recording.appBundleID))
         guard
             let event = EventMatch.event(
                 recordingAt: recording.startedAt, in: recording.appBundleID,
-                isBrowser: isBrowser, among: events)
+                isBrowser: callIsBrowser, among: events)
         else {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return
@@ -922,7 +946,10 @@ final class MeetingCoordinator {
         do {
             try await Self.appendOff(lines, to: meeting, in: store)
             linesStored += lines.count
-            if live?.id == meeting { excerpt.add(lines) }
+            if live?.id == meeting {
+                excerpt.add(lines)
+                nameLiveLines()
+            }
         } catch {
             logger.error("meeting \(meeting, privacy: .public) lines not stored: \(error)")
         }
