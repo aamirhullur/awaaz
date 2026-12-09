@@ -5,7 +5,6 @@ import Testing
 @testable import Awaaz
 
 extension E2E.MeetingLive {
-    /// The Meet extension's side of the `awaaz` helper: native-messaging frames on its standard input.
     @MainActor final class MeetFrames {
         static let origin = "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/"
         private let process = Process()
@@ -20,7 +19,6 @@ extension E2E.MeetingLive {
             try process.run()
         }
 
-        /// Sends one message as Chrome does: its length as 4 little-endian bytes, then its JSON.
         func send(_ message: [String: Any]) throws {
             let body = try JSONSerialization.data(withJSONObject: message)
             let length = UInt32(body.count)
@@ -34,12 +32,11 @@ extension E2E.MeetingLive {
             process.waitUntilExit()
         }
 
-        /// Now in milliseconds since 1970, as the extension stamps its signals.
         static var now: Double { Date.now.timeIntervalSince1970 * 1000 }
     }
 
     // ADR 0017 D45
-    // ADR 0011 D389
+    // ADR 0011 D397
     @Test func aMeetCallShowsWhoSaidEachLineLiveAndInTheSavedMeeting() async throws {
         let root = E2E.RemoteMeetings.shortRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -63,7 +60,8 @@ extension E2E.MeetingLive {
             _ = try await app.element(
                 .containing(MeetingFixture.theirLines[0]), in: panel, timeout: .seconds(20))
             let before = try #require(panel.frame)
-            #expect(panel.first(.id("meeting.people")) == nil, "no one is listed before Meet's roster")
+            #expect(
+                panel.first(.id("meeting.people")) == nil, "no one is listed before Meet's roster")
 
             let socket = E2E.RemoteMeetings.socket(in: root)
             try await Wait.until("the socket", timeout: .seconds(10)) {
@@ -95,7 +93,9 @@ extension E2E.MeetingLive {
                     && inside.contains(end)
             }
             let after = try #require(panel.frame)
-            #expect(abs(after.minY - before.minY) < 1, "it hangs from the same spot: \(before) then \(after)")
+            #expect(
+                abs(after.minY - before.minY) < 1,
+                "it hangs from the same spot: \(before) then \(after)")
             try await app.screenshot(
                 "meeting-meet-people", window: panel, comparesWithReference: false)
 

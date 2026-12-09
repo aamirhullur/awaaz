@@ -19,7 +19,6 @@ struct MeetingExcerpt: Equatable {
         var content: Content
         var phrase: Int?
         // ADR 0017 D45
-        /// The name Meet marked speaking over the line, nil until it has one.
         var speaker: String?
     }
 
@@ -46,7 +45,6 @@ struct MeetingExcerpt: Equatable {
     }
 
     // ADR 0017 D45
-    /// Names the latest call rows from the marks Meet has sent so far, lined up as the call's are after it ends (ADR 0017 D42); a row keeps its name until the marks give it another. Returns whether a row changed.
     mutating func name(by marks: MeetMarks) -> Bool {
         let calls = rows.indices.filter { rows[$0].content.track == .call }
             .suffix(MeetMarks.lagLines)

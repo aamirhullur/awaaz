@@ -17,7 +17,7 @@ struct MeetingPanelContent: View {
     let minute: Int
     let isPaused: Bool
     let excerpt: MeetingExcerpt
-    // ADR 0011 D389
+    // ADR 0011 D397
     var people: [String] = []
     var markKeys = MarkKeys.standard
     var actions = Actions()
@@ -150,8 +150,7 @@ struct MeetingPanelContent: View {
     }
 }
 
-// ADR 0011 D389
-/// Who is on the call, in name order: as many first names as fit on one line, then how many more; when not even one name fits beside the count, the name is cut and the count kept.
+// ADR 0011 D397
 struct MeetingPanelPeople: View {
     let people: [String]
     let names: ShortNames
@@ -183,7 +182,6 @@ struct MeetingPanelPeople: View {
         .accessibilityIdentifier("meeting.people")
     }
 
-    /// The counts of names tried, most first: all of them when they are few, else the first `peopleShown`.
     static func counts(of total: Int) -> [Int] {
         Array((1...max(1, min(total, Brand.Meeting.peopleShown))).reversed())
     }
@@ -195,7 +193,6 @@ struct MeetingPanelPeople: View {
         return "With \((names.prefix(count) + [others]).formatted(.list(type: .and)))"
     }
 
-    /// The people past the names shown, as the line counts them; nil when there are none.
     static func others(_ more: Int) -> String? {
         guard more > 0 else { return nil }
         return more == 1 ? "1 other" : "\(more) others"

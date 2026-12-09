@@ -198,7 +198,6 @@ final class AwaazStatusItem: NSObject {
     }
 
     // ADR 0011 D380
-    /// Hangs the open panel again at its content's new height, so a people line that arrives or leaves while it is open is neither clipped nor a gap.
     private func rehang(_ window: MeetingWindow) {
         guard panel === window, let host = window.contentView else { return }
         place(window, size: host.fittingSize)

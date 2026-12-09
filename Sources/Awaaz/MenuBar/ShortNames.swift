@@ -1,7 +1,6 @@
 import Foundation
 
-// ADR 0011 D389
-/// The names the meeting panel shows: each person's first name, with their last name's initial when another person on the call shares it, and the whole name when even that is shared.
+// ADR 0011 D397
 nonisolated struct ShortNames: Equatable {
     private let short: [String: String]
 

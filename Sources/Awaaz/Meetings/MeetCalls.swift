@@ -17,7 +17,6 @@ final class MeetCalls {
     private(set) var meetings: [Key: MeetSignals] = [:]
     @ObservationIgnored var now: () -> Date = Date.init
     // ADR 0017 D45
-    /// Told after each signal is applied, so a meeting recording beside the call can name its lines.
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored private var keys: [Int: Key] = [:]
     @ObservationIgnored private var members: [Key: Set<Int>] = [:]

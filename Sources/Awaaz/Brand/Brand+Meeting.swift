@@ -29,7 +29,7 @@ extension Brand {
         static let headerGap: CGFloat = 7
         static let sectionGap: CGFloat = 9
         static let rowGap: CGFloat = 7
-        // ADR 0011 D389
+        // ADR 0011 D397
         static let speakerWidth: CGFloat = 62
         static let speakerGap: CGFloat = 6
         static let people: SwiftUI.Font = .system(size: 11.5)

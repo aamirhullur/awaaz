@@ -17,7 +17,7 @@ struct MeetingPanelRow: View {
         }
     }
 
-    // ADR 0011 D389
+    // ADR 0011 D397
     private func speaker(_ track: Track) -> (shown: String, spoken: String) {
         if track == .you { return ("You", "You") }
         guard let name = row.speaker else { return ("Them", "Them") }

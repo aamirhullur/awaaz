@@ -2,7 +2,7 @@ import Testing
 
 @testable import Awaaz
 
-// ADR 0011 D389
+// ADR 0011 D397
 @Suite struct ShortNamesTests {
     @Test func eachPersonIsTheirFirstNameUnlessAnotherShares() {
         let names = ShortNames([

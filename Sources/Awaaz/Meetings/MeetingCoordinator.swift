@@ -52,6 +52,8 @@ final class MeetingCoordinator {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?
                 .processIdentifier
         }
+        // ADR 0017 D25
+        var isBrowser: (String, pid_t?) async -> Bool = { await Browsers.contains($0, pid: $1) }
         // ADR 0017 D29
         var calendar: any MeetingCalendar = NoCalendar()
     }
@@ -159,7 +161,6 @@ final class MeetingCoordinator {
     private(set) var markedMinute: Int?
     private(set) var excerpt = MeetingExcerpt()
     // ADR 0017 D45
-    /// The names on the Meet call beside the meeting, the person's own You left out.
     private(set) var people: [String] = []
     var settings: Settings
     // ADR 0017 D12
@@ -180,6 +181,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
     @ObservationIgnored private let voices: @Sendable () -> sending (any VoiceSorting)?
     @ObservationIgnored private let process: (String) -> pid_t?
+    @ObservationIgnored private let isBrowser: (String, pid_t?) async -> Bool
     @ObservationIgnored private let calendar: any MeetingCalendar
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?
@@ -196,6 +198,7 @@ final class MeetingCoordinator {
         hostTime = parts.hostTime
         voices = parts.voices
         process = parts.process
+        isBrowser = parts.isBrowser
         calendar = parts.calendar
         meet.changed = { [weak self] in self?.nameLiveLines() }
     }
@@ -234,7 +237,7 @@ final class MeetingCoordinator {
         phase = .starting(appName: name)
         failure = nil
         // ADR 0017 D25
-        let callIsBrowser = await Browsers.contains(bundleID, pid: process(bundleID))
+        let callIsBrowser = await isBrowser(bundleID, process(bundleID))
         let call = callTrack(bundleID)
         let you = youTrack(settings.microphonePriority)
         let anchor = hostTime(.now)
@@ -493,7 +496,6 @@ final class MeetingCoordinator {
     }
 
     // ADR 0017 D45
-    /// Shows who is on a browser call and names its latest call lines from Meet's marks so far.
     private func nameLiveLines() {
         guard case .recording(let recording) = phase, live?.callIsBrowser == true else { return }
         let now = AppClock.now
@@ -634,14 +636,14 @@ final class MeetingCoordinator {
         let events = await calendar.events(
             from: recording.startedAt,
             to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60))
-        let isBrowser =
+        let callIsBrowser =
             live?.id == recording.id
             ? live?.callIsBrowser == true
-            : await Browsers.contains(recording.appBundleID, pid: process(recording.appBundleID))
+            : await isBrowser(recording.appBundleID, process(recording.appBundleID))
         guard
             let event = EventMatch.event(
                 recordingAt: recording.startedAt, in: recording.appBundleID,
-                isBrowser: isBrowser, among: events)
+                isBrowser: callIsBrowser, among: events)
         else {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return

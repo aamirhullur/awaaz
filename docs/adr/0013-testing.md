@@ -2099,9 +2099,9 @@ Every check reads the source through `SourceScan`, and a check's patterns are co
 
 ### D358. The E2E stand-in call can be a known call that is asked about
 
-Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts, MeetingFixture.askFlag)
+Where: `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.callParts, MeetingFixture.askFlag, MeetingFixture.isBrowser), `Sources/Awaaz/App/AppState.swift` (AppState.init)
 
-The stand-in call app is made up, so it is on no call table and is never asked about. With `--e2e-ask-call` the E2E build reports it as a browser on a Meet tab, which the call watch knows, so the ask card's E2E tests see a real ask from the real watch, while every other E2E test keeps a call that is only offered.
+The stand-in call app is made up, so it is on no call table and is never asked about. With `--e2e-ask-call` the E2E build reports it as a browser on a Meet tab, which the call watch knows, so the ask card's E2E tests see a real ask from the real watch, while every other E2E test keeps a call that is only offered. The meeting is told the same, so a call kept from that ask is a browser call that reads Meet's names (ADR 0017 D45), as a real Meet call is; the call watch and the meeting each decide whether a call is in a browser, and the stand-in answers both alike.
 
 ### D355. The presence check reads the session's idle clock, not the HID system clock
 

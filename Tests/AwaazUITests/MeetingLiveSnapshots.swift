@@ -221,7 +221,7 @@ extension OffscreenUI {
                 size: .width(Brand.Meeting.width + 24), named: "panel-long-line")
         }
 
-        // ADR 0011 D389
+        // ADR 0011 D397
         static var namedExcerpt: MeetingExcerpt {
             var excerpt = Self.excerpt
             excerpt.add([line(.call, at: 20, "And the release notes go out on Tuesday.")])
@@ -262,7 +262,7 @@ extension OffscreenUI {
             return excerpt
         }
 
-        // ADR 0011 D389
+        // ADR 0011 D397
         @Test func panelWithMeetNames() {
             Snapshots.assertScreens(
                 MeetingPanelContent(
@@ -291,7 +291,7 @@ extension OffscreenUI {
                 size: .width(Brand.Meeting.width + 24), named: "panel-names-one-long")
         }
 
-        // ADR 0011 D389
+        // ADR 0011 D397
         @Test func aNameArrivingChangesOnlyTheName() throws {
             for scrolledUp in [false, true] {
                 let model = LinesModel(Self.manyExcerpt(40))
