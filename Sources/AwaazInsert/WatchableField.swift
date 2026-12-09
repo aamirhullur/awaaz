@@ -49,7 +49,8 @@ protocol InputClock: AnyObject, Sendable {
     // ADR 0005 D156
     var now: Double { get }
     // ADR 0005 D157
-    func secondsSinceInput() -> Double
+    func lastInput() -> Double
     // ADR 0005 D158
     func keyDownCount() -> UInt32
+    func watchKeys(_ watched: Bool)
 }

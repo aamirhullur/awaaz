@@ -1,3 +1,4 @@
+import AwaazCore
 import Darwin
 import Foundation
 import Synchronization
@@ -152,10 +153,10 @@ final class FakeWatchSystem: FieldWatchSystem {
 final class FakeInputClock: InputClock, Sendable {
     private struct State {
         var now: Double
-        var lastInput = -1000.0
-        var keyDowns: UInt32 = 0
+        var lastClick = -Double.infinity
     }
 
+    let keys = PersonKeys()
     private let state: Mutex<State>
 
     init(now: Double = 1000) {
@@ -171,24 +172,23 @@ final class FakeInputClock: InputClock, Sendable {
     }
 
     func press() {
-        let now = now
-        state.withLock {
-            $0.lastInput = now
-            $0.keyDowns &+= 1
-        }
+        keys.keyDown(userData: 0, at: now)
     }
 
     func click() {
         let now = now
-        state.withLock { $0.lastInput = now }
+        state.withLock { $0.lastClick = now }
     }
 
-    func secondsSinceInput() -> Double {
-        let now = now
-        return state.withLock { now - $0.lastInput }
+    func lastInput() -> Double {
+        max(keys.lastDown, state.withLock { $0.lastClick })
     }
 
     func keyDownCount() -> UInt32 {
-        state.withLock { $0.keyDowns }
+        keys.downs
+    }
+
+    func watchKeys(_ watched: Bool) {
+        keys.watch(watched)
     }
 }
