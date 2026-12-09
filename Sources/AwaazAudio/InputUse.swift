@@ -83,6 +83,7 @@ public struct InputUse: InputUseWatching {
 struct HAL: Sendable {
     typealias Listener =
         @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
+    typealias Action = @Sendable () -> Void
 
     struct Signal: Hashable, Sendable {
         let object: AudioObjectID
@@ -107,6 +108,8 @@ struct HAL: Sendable {
     var uptime: @Sendable () -> Duration
     var listen: @Sendable (Signal, DispatchQueue, @escaping Listener) -> OSStatus
     var unlisten: @Sendable (Signal, DispatchQueue, @escaping Listener) -> Void
+    // ADR 0003 D221
+    var every: @Sendable (Duration, DispatchQueue, @escaping Action) -> Action
 
     static let live = HAL(
         processes: { OtherAudioMuter.processes() },
@@ -123,7 +126,32 @@ struct HAL: Sendable {
         unlisten: { signal, queue, listener in
             var address = signal.address
             AudioObjectRemovePropertyListenerBlock(signal.object, &address, queue, listener)
+        },
+        every: { interval, queue, action in
+            let ticker = Ticker(every: interval, on: queue, action)
+            return { ticker.stop() }
         })
+}
+
+// ADR 0003 D221
+private final class Ticker: Sendable {
+    private let timer: Mutex<(any DispatchSourceTimer)?>
+
+    init(every interval: Duration, on queue: DispatchQueue, _ action: @escaping HAL.Action) {
+        let step = DispatchTimeInterval.milliseconds(Int(interval / .milliseconds(1)))
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now() + step, repeating: step, leeway: .milliseconds(100))
+        source.setEventHandler { action() }
+        source.activate()
+        timer = Mutex(source)
+    }
+
+    func stop() {
+        timer.withLock { source in
+            source?.cancel()
+            source = nil
+        }
+    }
 }
 
 // ADR 0003 D201

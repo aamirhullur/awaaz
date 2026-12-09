@@ -337,7 +337,76 @@ import Testing
         #expect(await eventually { watching.reports == [first] })
         #expect(hal.listeners > 0)
         watching.stop()
-        #expect(await eventually { hal.listeners == 0 })
+        #expect(await eventually { hal.listeners == 0 && hal.ticking.isEmpty })
+    }
+
+    // ADR 0003 D221
+    @Test func anAppTheHALNeverAnnouncesIsFoundWithinASecondWhileAMicrophoneRuns() async throws {
+        let hal = FakeHAL([Self.zoom, Self.ember(isRecording: false)], devices: [Self.microphone])
+        let watching = Self.watch(hal)
+        defer { watching.stop() }
+        try #require(await eventually { watching.reports == [Self.zoomFirst] })
+        try #require(hal.ticking == [.seconds(1)], "a running microphone is read every second")
+        hal.change(processes: [Self.zoom, Self.ember(isRecording: true)])
+        hal.tick()
+        let found = AudioUse(
+            recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos", Self.emberApp])
+        #expect(await eventually { watching.reports == [Self.zoomFirst, found] })
+    }
+
+    // ADR 0003 D221
+    @Test func nothingWakesTheWatchWhileNoMicrophoneRuns() async throws {
+        let hal = FakeHAL([Self.ember(isRecording: false)], devices: [Self.microphone])
+        let watching = Self.watch(hal)
+        defer { watching.stop() }
+        try #require(await eventually { watching.reports == [AudioUse()] })
+        #expect(hal.ticking.isEmpty, "no microphone runs, so nothing wakes the watch")
+        hal.change(
+            processes: [Self.ember(isRecording: true)],
+            notifying: Start.microphoneRunsSomewhere.signal)
+        try #require(await eventually { watching.reports.count == 2 })
+        #expect(hal.ticking == [.seconds(1)], "a microphone runs, so it is read every second")
+        hal.change(
+            processes: [Self.ember(isRecording: false)],
+            notifying: Start.microphoneRunsSomewhere.signal)
+        try #require(await eventually { watching.reports.count == 3 })
+        #expect(hal.ticking.isEmpty, "the reads every second stop with the microphone")
+    }
+
+    // ADR 0003 D201
+    @Test func aListenerTheHALRefusesIsAskedForAgainAtTheNextRead() async throws {
+        let hal = FakeHAL([Self.ember(isRecording: false)], devices: [Self.microphone])
+        hal.refuse(Start.processRunsIO.signal)
+        let watching = Self.watch(hal)
+        defer { watching.stop() }
+        try #require(await eventually { watching.reports == [AudioUse()] })
+        #expect(!hal.isListening(to: Start.processRunsIO.signal))
+        hal.change(
+            processes: [Self.ember(isRecording: true)],
+            notifying: Start.processInputDevicesChange.signal)
+        try #require(await eventually { watching.reports.count == 2 })
+        #expect(hal.isListening(to: Start.processRunsIO.signal), "the next read asks again")
+    }
+
+    // ADR 0003 D221
+    @Test func aReadOfThisMacsAudioTakesFarLessThanTheSecondBetweenReads() {
+        let hal = HAL.live
+        var took: [Duration] = []
+        var objects = 0
+        for _ in 0..<50 {
+            let began = hal.uptime()
+            let processes = hal.processes()
+            let devices = hal.inputDevices()
+            _ = InputUse.apps(of: processes, ownPID: getpid(), isRunning: { _ in false })
+            took.append(hal.uptime() - began)
+            objects = processes.count + devices.count
+        }
+        took.sort()
+        let median = took[took.count / 2]
+        print(
+            "input use read: median \(median), slowest \(took.last ?? .zero), over \(took.count) reads of \(objects) audio processes and input devices"
+        )
+        #expect(median < .milliseconds(100))
     }
 
     @Test func theFakeReportsNowThenEachChangeAndForgetsAWatcherThatLeaves() async throws {
