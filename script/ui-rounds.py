@@ -1,0 +1,183 @@
+#!/usr/bin/env -S python3 -I
+"""Runs AwaazUITests round after round on one machine, the way script/verify.py runs it (the
+text reader's warm-up, then the shards at verify.py's width and job count), with
+AWAAZ_SNAPSHOT_CAPTURE set, so each snapshot test writes its render instead of comparing it
+with a reference. Unlike verify.py it runs the shards even when the warm-up read nothing, so
+a round says what every test does. It builds nothing: build the tests first.
+
+Usage: script/ui-rounds.py ROUNDS OUT
+  ROUNDS  how many rounds to run, one after another
+  OUT     where each round's logs, captures and motion strips go, and summary.md
+"""
+
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "script"))
+import verify  # noqa: E402
+
+# ADR 0013 D413
+TARGET = "AwaazUITests"
+CAPTURE_KEY = "AWAAZ_SNAPSHOT_CAPTURE"
+READER = re.compile(r"e5rt|nilError|create_precompiled_compute_operation")
+ENDED = re.compile(
+    r"^\S+ Test (?!run with |case )(.+?)(?: with \d+ test cases?)?"
+    r" (?:(passed|failed) after |(skipped)\b)", re.MULTILINE)
+SHOWN = 300
+
+
+def first_issue(lines):
+    """The first issue line of a test and the detail lines under it that say what failed."""
+    head = lines[0].split(" recorded an issue ", 1)[-1]
+    details = []
+    for line in lines[1:]:
+        if " recorded an issue " in line or len(details) == 3:
+            break
+        details.append(line.strip())
+    return " | ".join([head, *details])[:SHOWN]
+
+
+def one_round(bundles, groups, folder, limit, jobs):
+    folder.mkdir(parents=True, exist_ok=True)
+    captures = folder / "captures"
+    strips = ROOT / ".build/motion-strip"
+    shutil.rmtree(strips, ignore_errors=True)
+    began = time.monotonic()
+    unwarmed = verify.warm_text_reader(bundles, folder, limit)
+    warm_seconds = time.monotonic() - began
+    extra = {CAPTURE_KEY: str(captures.resolve())}
+    logs = [folder / f"{TARGET}-{index}.log" for index in range(len(groups))]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(bundles.run, TARGET, filters, log, limit, extra)
+                   for filters, log in zip(groups, logs)]
+        runs = [future.result() for future in futures]
+    seconds = time.monotonic() - began
+    if strips.exists():
+        shutil.copytree(strips, folder / "motion-strip")
+    texts = [log.read_text(errors="replace") for log in logs]
+    text = "\n".join(texts)
+    warm_text = "\n".join(log.read_text(errors="replace")
+                          for log in sorted(folder.glob(f"{TARGET}-warm-*.log")))
+    ended = {}
+    for name, done, skipped in ENDED.findall(text):
+        ended[name] = done or skipped
+    issues = dict(verify.test_issues(text))
+    failed = verify.failures(text)
+    reader = []
+    for line in (warm_text + "\n" + text).splitlines():
+        if READER.search(line) and line.strip()[:SHOWN] not in reader:
+            reader.append(line.strip()[:SHOWN])
+    shards = [{"status": status, "seconds": round(spent, 1), "log": log.name}
+              for (status, spent, _), log in zip(runs, logs)]
+    return {
+        "warmed": unwarmed is None,
+        "warm": "read a line" if unwarmed is None else unwarmed,
+        "warm_seconds": round(warm_seconds, 1),
+        "seconds": round(seconds, 1),
+        "shards": shards,
+        "passed": sum(1 for outcome in ended.values() if outcome == "passed"),
+        "failed": failed,
+        "skipped": sum(1 for outcome in ended.values() if outcome == "skipped"),
+        "issues": {name: first_issue(issues[name]) for name in failed if name in issues},
+        "reader": reader,
+        "captures": len(list(captures.rglob("*.png"))) if captures.exists() else 0,
+        "ok": unwarmed is None and not failed
+              and all(shard["status"] == 0 for shard in shards),
+    }
+
+
+def stability(out, count):
+    """How many captures came out byte for byte the same in every round."""
+    digests = {}
+    for number in range(1, count + 1):
+        captures = out / f"round-{number}" / "captures"
+        for png in sorted(captures.rglob("*.png")) if captures.exists() else []:
+            name = str(png.relative_to(captures))
+            digests.setdefault(name, []).append(hashlib.sha256(png.read_bytes()).hexdigest())
+    complete = {name: found for name, found in digests.items() if len(found) == count}
+    same = sorted(name for name, found in complete.items() if len(set(found)) == 1)
+    varied = sorted(name for name, found in complete.items() if len(set(found)) > 1)
+    partial = sorted(name for name, found in digests.items() if len(found) != count)
+    return {"same": len(same), "varied": varied, "partial": partial}
+
+
+def summary(rounds, stable, limit):
+    lines = ["| Round | Result | Warm-up | Passed | Failed | Skipped | Captures | Round s | "
+             "Slowest shard s | Text reader lines |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for number, found in enumerate(rounds, 1):
+        slowest = max((shard["seconds"] for shard in found["shards"]), default=0)
+        lines.append(
+            f"| {number} | {'pass' if found['ok'] else 'FAIL'} | "
+            f"{'read' if found['warmed'] else 'read nothing'} ({found['warm_seconds']} s) | "
+            f"{found['passed']} | {len(found['failed'])} | {found['skipped']} | "
+            f"{found['captures']} | {found['seconds']} | {slowest} | {len(found['reader'])} |")
+    lines.append("")
+    lines.append(f"Each shard's limit was {limit} s; CI's own limit for a test bundle is 300 s.")
+    lines.append("")
+    for number, found in enumerate(rounds, 1):
+        lines.append(f"Round {number}:")
+        if not found["warmed"]:
+            lines.append(f"- warm-up: {found['warm']}")
+        for shard in found["shards"]:
+            if shard["status"] != 0:
+                lines.append(f"- shard {shard['log']}: status {shard['status']} after "
+                             f"{shard['seconds']} s")
+        for name in found["failed"]:
+            lines.append(f"- failed `{name}`: {found['issues'].get(name, 'no issue line')}")
+        for line in found["reader"]:
+            lines.append(f"- text reader: {line}")
+        lines.append("")
+    lines.append(f"Captures the same byte for byte in every round: {stable['same']}; "
+                 f"different between rounds: {len(stable['varied'])}; "
+                 f"missing from some round: {len(stable['partial'])}.")
+    for name in stable["varied"]:
+        lines.append(f"- varied: {name}")
+    for name in stable["partial"]:
+        lines.append(f"- missing from some round: {name}")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    if len(sys.argv) != 3 or not sys.argv[1].isdigit() or int(sys.argv[1]) < 1:
+        print(__doc__)
+        return 2
+    count, out = int(sys.argv[1]), Path(sys.argv[2])
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    limit = verify.TIME_LIMITS["tests"]
+    jobs = max(2, (os.cpu_count() or 4) // 2)
+    bundles = verify.Bundles(verify.CHECKS["tests"]["scratch"], verify.CHECKS["tests"]["flags"])
+    groups = verify.shards(bundles.tests(TARGET), verify.UI_SHARDS)
+    print(f"{len(groups)} shards, {jobs} at a time, {limit} s each, {count} rounds", flush=True)
+    rounds = []
+    for number in range(1, count + 1):
+        print(f"== round {number}", flush=True)
+        found = one_round(bundles, groups, out / f"round-{number}", limit, jobs)
+        rounds.append(found)
+        print(json.dumps({key: found[key] for key in
+                          ("ok", "warm", "seconds", "passed", "failed", "skipped", "captures")}),
+              flush=True)
+    stable = stability(out, count)
+    text = summary(rounds, stable, limit)
+    (out / "summary.md").write_text(text)
+    (out / "summary.json").write_text(json.dumps({"rounds": rounds, "stability": stable},
+                                                 indent=2))
+    print(text)
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        with open(step, "a") as handle:
+            handle.write(text)
+    return 0 if all(found["ok"] for found in rounds) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
