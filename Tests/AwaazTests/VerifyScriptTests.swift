@@ -265,6 +265,140 @@ import Testing
         #expect(said.hasSuffix("gone"), "\(said)")
     }
 
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aSecondSignalDuringAStopLeavesThatStopToFinish() async throws {
+        let said = try await Self.driven(
+            """
+            import fcntl, os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            lock, pid = os.path.join(sys.argv[2], "lock"), os.path.join(sys.argv[2], "pid")
+            child = "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open(sys.argv[1], 'w').write(str(os.getpid()) + ' ' + str(os.getppid())); time.sleep(50)"
+            runner = '''
+            import os, signal, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            marker, real, fired = sys.argv[2], bounded.alive, []
+            def alive(each):
+                if not fired and each == int(open(marker).read().split()[1]):
+                    while real(each):
+                        time.sleep(0.05)
+                    fired.append(each)
+                    os.kill(os.getpid(), signal.SIGINT)
+                return real(each)
+            bounded.alive = alive
+            sys.argv = ["bounded.py"] + sys.argv[3:]
+            sys.exit(bounded.main())
+            '''
+            started = subprocess.Popen([sys.executable, "-I", "-c", runner, sys.argv[1], pid, "--lock", lock, "60",
+                                        "/bin/sh", "-c", sys.executable + ' -c "$0" "$1" & wait', child, pid])
+            while not (os.path.exists(pid) and len(open(pid).read().split()) == 2):
+                time.sleep(0.05)
+            started.send_signal(signal.SIGTERM)
+            holder = open(lock, "a")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            command = int(open(pid).read().split()[0])
+            running = bounded.alive(command)
+            if running:
+                os.kill(command, signal.SIGKILL)
+            print("alive" if running else "gone", started.wait())
+            """)
+        #expect(said.hasSuffix("gone 143"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aProcessStartedDuringTheGraceWhoseStarterEndedIsStopped() async throws {
+        let said = try await Self.driven(
+            """
+            import os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            ready, late = os.path.join(sys.argv[2], "ready"), os.path.join(sys.argv[2], "late")
+            helper = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(50)"
+            command = '''
+            import os, signal, subprocess, sys, time
+            def ended(*_):
+                subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2]])
+                while not (os.path.exists(sys.argv[2]) and open(sys.argv[2]).read()):
+                    time.sleep(0.01)
+                os._exit(0)
+            signal.signal(signal.SIGTERM, ended)
+            open(sys.argv[3], "w").close()
+            time.sleep(50)
+            '''
+            process = subprocess.Popen([sys.executable, "-c", command, helper, late, ready],
+                                       start_new_session=True)
+            while not os.path.exists(ready):
+                time.sleep(0.05)
+            real = bounded.alive
+            def alive(each):
+                while each == process.pid and real(each):
+                    time.sleep(0.05)
+                return real(each)
+            bounded.alive, bounded.GRACE = alive, 0.01
+            bounded.stop(process)
+            started = int(open(late).read())
+            running = real(started)
+            if running:
+                os.kill(started, signal.SIGKILL)
+            print("alive" if running else "gone")
+            """)
+        #expect(said.hasSuffix("gone"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func anOrphanLeftInTheCommandsGroupIsStopped() async throws {
+        let said = try await Self.driven(
+            """
+            import os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            pid = os.path.join(sys.argv[2], "pid")
+            orphan = "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(50)"
+            process = subprocess.Popen(["/bin/sh", "-c", "( " + sys.executable + ' -c "$0" "$1" & ); exec /bin/sleep 50', orphan, pid],
+                                       start_new_session=True)
+            while not (os.path.exists(pid) and open(pid).read()):
+                time.sleep(0.05)
+            left = int(open(pid).read())
+            while subprocess.run(["ps", "-o", "ppid=", "-p", str(left)], text=True, capture_output=True).stdout.strip() != "1":
+                time.sleep(0.05)
+            real = bounded.alive
+            def alive(each):
+                while each == process.pid and real(each):
+                    time.sleep(0.05)
+                return real(each)
+            bounded.alive, bounded.GRACE = alive, 0.01
+            bounded.stop(process)
+            running = real(left)
+            if running:
+                os.kill(left, signal.SIGKILL)
+            print("alive" if running else "gone")
+            """)
+        #expect(said.hasSuffix("gone"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aProcessLeftRunningWhenTheCommandEndsIsStoppedAndNamed() async throws {
+        let said = try await Self.driven(
+            """
+            import fcntl, os, signal, subprocess, sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            lock, pid = os.path.join(sys.argv[2], "lock"), os.path.join(sys.argv[2], "pid")
+            status = subprocess.call([sys.executable, "-I", os.path.join(sys.argv[1], "bounded.py"), "--lock", lock,
+                                      "60", "/bin/sh", "-c", "/bin/sleep 30 & echo $! > " + pid])
+            holder = open(lock, "a")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            left = int(open(pid).read())
+            running = bounded.alive(left)
+            if running:
+                os.kill(left, signal.SIGKILL)
+            print(status, "alive" if running else "gone", left)
+            """)
+        let pid = said.split(separator: " ").last.map(String.init) ?? ""
+        #expect(said.hasSuffix("0 gone \(pid)"), "\(said)")
+        #expect(said.contains("left process \(pid) (/bin/sleep) running"), "\(said)")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aCommandWithinItsBoundKeepsItsStatus() async throws {
         let ran = try await Self.python([Self.bounded, "30", "/bin/sh", "-c", "exit 3"])
