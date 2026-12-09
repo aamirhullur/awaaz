@@ -15,7 +15,8 @@ struct PageHeader<Title: View, Actions: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: Brand.Spacing.lg) {
+        // ADR 0011 D398
+        TitleFirst(spacing: Brand.Spacing.lg) {
             VStack(alignment: .leading, spacing: 0) {
                 title
                     .font(Brand.PageHeader.title)
@@ -35,9 +36,43 @@ struct PageHeader<Title: View, Actions: View>: View {
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 actions
             }
-            .fixedSize()
         }
         .padding(.bottom, Brand.PageHeader.bottom)
+    }
+}
+
+// ADR 0011 D398
+struct TitleFirst: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let (title, actions) = sizes(width: proposal.width, subviews)
+        let width = proposal.width ?? title.width + spacing + actions.width
+        return CGSize(width: width, height: max(title.height, actions.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        guard subviews.count == 2 else { return }
+        let (_, actions) = sizes(width: bounds.width, subviews)
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+            proposal: ProposedViewSize(
+                width: max(0, bounds.width - spacing - actions.width), height: nil))
+        subviews[1].place(
+            at: CGPoint(x: bounds.maxX, y: bounds.maxY), anchor: .bottomTrailing,
+            proposal: ProposedViewSize(actions))
+    }
+
+    private func sizes(width: CGFloat?, _ subviews: Subviews) -> (title: CGSize, actions: CGSize) {
+        let title = subviews[0].sizeThatFits(.unspecified)
+        let ideal = subviews[1].sizeThatFits(.unspecified)
+        guard let width else { return (title, ideal) }
+        let room = max(0, width - title.width - spacing)
+        guard ideal.width > room else { return (title, ideal) }
+        return (title, subviews[1].sizeThatFits(ProposedViewSize(width: room, height: nil)))
     }
 }
 

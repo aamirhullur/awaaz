@@ -6,40 +6,49 @@ struct MeetingStartControl: Equatable {
         case record(CallApp)
         case recordByHand(ManualStart)
         case stop
+
+        var source: MeetingCoordinator.Source? {
+            switch self {
+            case .record(let app): .found(app: app.bundleID, name: app.name)
+            case .recordByHand(let start): start.source
+            case .stop: nil
+            }
+        }
     }
 
     struct Start: Equatable {
         let title: String
         let press: Press?
         let hint: String?
+        // ADR 0017 D52
+        var failure: String? = nil
     }
 
-    let main: Start
+    private(set) var main: Start
     // ADR 0017 D50
-    let byHand: Start?
+    private(set) var byHand: Start?
     let line: String
-    let failure: String?
     let opensMicrophoneSettings: Bool
 
     init(
         phase: MeetingCoordinator.Phase, callApps: [CallApp], byHand: ManualStart,
-        failure: MeetingCoordinator.StartFailure?, minute: Int
+        failed: MeetingCoordinator.Failed?, minute: Int
     ) {
-        self.failure = phase == .idle ? failure?.message : nil
-        opensMicrophoneSettings = phase == .idle && failure == .microphone
+        let shown = phase == .idle ? failed : nil
+        opensMicrophoneSettings = shown?.failure == .microphone
         switch phase {
         case .idle:
             let start = Self.start(byHand)
             if let found = Self.found(callApps, byHand: byHand) {
                 main = Start(
-                    title: "Record \(Self.short(found.title))", press: .record(found),
+                    title: "Record \(found.title)", press: .record(found),
                     hint: Self.records(found.name))
                 self.byHand = byHand.duplicates(callApps) ? nil : start
-                line = Self.records(Self.short(found.name))
+                line = Self.records(found.name)
             } else {
                 main = start
                 self.byHand = nil
-                line = Self.records(byHand, short: true)
+                line = Self.records(byHand)
             }
         case .starting(let appName):
             main = Start(title: "Starting...", press: nil, hint: nil)
@@ -56,25 +65,17 @@ struct MeetingStartControl: Equatable {
             self.byHand = nil
             line = "Finishing \(recording.callName)"
         }
-    }
-
-    static let longestName = 24
-
-    static func short(_ name: String) -> String {
-        guard name.count > longestName else { return name }
-        let head = name.prefix(longestName - 3)
-        let words = head.lastIndex(of: " ").map { head[..<$0] } ?? head
-        return words.trimmingCharacters(in: .whitespaces) + "..."
+        guard let shown else { return }
+        if let byHand = self.byHand, byHand.press?.source == shown.source {
+            self.byHand?.failure = shown.failure.message
+        } else {
+            main.failure = shown.failure.message
+        }
     }
 
     private static func start(_ byHand: ManualStart) -> Start {
-        let shown: ManualStart =
-            switch byHand {
-            case .app(let app): .app(CallApp(bundleID: app.bundleID, name: short(app.name)))
-            case .everyApp: .everyApp
-            }
-        return Start(
-            title: MeetingMenu.recordTitle(shown), press: .recordByHand(byHand),
+        Start(
+            title: MeetingMenu.recordTitle(byHand), press: .recordByHand(byHand),
             hint: records(byHand))
     }
 
@@ -87,9 +88,9 @@ struct MeetingStartControl: Equatable {
         return callApps.first
     }
 
-    private static func records(_ start: ManualStart, short: Bool = false) -> String {
+    private static func records(_ start: ManualStart) -> String {
         switch start {
-        case .app(let app): records(short ? Self.short(app.name) : app.name)
+        case .app(let app): records(app.name)
         case .everyApp: "Records all sound on this Mac and your microphone"
         }
     }
