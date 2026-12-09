@@ -13,7 +13,7 @@ import Testing
     static let other = FieldElement(AXUIElementCreateApplication(2))
 
     func undoer(_ editor: FakeFieldEditor, _ events: FakeKeyEvents) -> Undoer {
-        Undoer(field: editor, events: events)
+        Undoer(field: editor, events: events, clock: TestClock())
     }
 
     func editor(
@@ -124,14 +124,15 @@ import Testing
         editor.update { $0.field?.element = nil }
         let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
         #expect(outcome == .refused(reason: "The field changed before the deletion."))
-        #expect(log.actions == [.select(4..<16)])
+        #expect(log.actions.isEmpty)
     }
 
     @Test func ownWriteIsAnnouncedBeforeTheSelection() async {
         var receipt = receipt
         receipt.pid = 9
         let undoer = Undoer(
-            field: editor(), events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log))
+            field: editor(), events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log),
+            clock: TestClock())
         #expect(await undoer.undo(receipt) == .undone)
         #expect(log.actions == [.ownWrite(9), .select(4..<16), .replaceSelection("")])
     }
@@ -139,7 +140,8 @@ import Testing
     @Test func aRefusedUndoAnnouncesNoWrite() async {
         let editor = editor(value: "Hi. Hello, there. More")
         let undoer = Undoer(
-            field: editor, events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log))
+            field: editor, events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log),
+            clock: TestClock())
         _ = await undoer.undo(receipt)
         #expect(log.actions.isEmpty)
     }
@@ -184,5 +186,65 @@ import Testing
         let outcome = await undoer(editor(settable: false), events).undo(receipt)
         #expect(outcome == .refused(reason: "The Delete key could not be sent."))
         #expect(log.actions == [.select(4..<16)])
+    }
+
+    @Test func anUndoInAnotherAppNeverAsksItOnTheMainThread() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor()
+        #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
+        #expect(editor.asks > 0)
+        #expect(editor.mainThreadAsks == 0)
+        #expect(editor.swiftPoolAsks == 0)
+    }
+
+    @Test func anUndoInAwaazItselfAsksOnTheMainThread() async {
+        var receipt = receipt
+        receipt.pid = getpid()
+        let editor = editor()
+        editor.update { $0.field?.element = Self.awaaz }
+        #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
+        #expect(editor.asks > 0)
+        #expect(editor.mainThreadAsks == editor.asks)
+        #expect(editor.swiftPoolAsks == 0)
+    }
+
+    static let awaaz = FieldElement(AXUIElementCreateApplication(getpid()))
+
+    @Test func theDeletionGoesToTheFieldItCheckedThoughTheFocusMovesRightAfter() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor()
+        let other = Self.other
+        editor.update { $0.afterRead = (2, { $0.field?.element = other }) }
+        #expect(await undoer(editor, FakeKeyEvents(log: log)).undo(receipt) == .undone)
+        #expect(editor.replacedIn == [Self.focused])
+    }
+
+    @Test func awaazComingForwardAfterTheLastCheckPostsNoDelete() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor(web: true)
+        editor.update { $0.afterRead = (2, { $0.bundleID = "com.razah.awaaz" }) }
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        #expect(outcome == .refused(reason: "The field changed before the deletion."))
+        #expect(log.actions == [.select(4..<16)])
+    }
+
+    @Test func awaazComingForwardWhileTheSelectionIsPendingIsNeverAskedOffTheMainThread() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let editor = editor()
+        let awaaz = Self.awaaz
+        editor.update {
+            $0.onSelect = {
+                $0.bundleID = "com.razah.awaaz"
+                $0.field?.element = awaaz
+            }
+        }
+        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
+        #expect(outcome == .refused(reason: "The field changed before the deletion."))
+        #expect(log.actions == [.select(4..<16)])
+        #expect(editor.ownAsksOffMain == 0)
     }
 }
