@@ -33,6 +33,13 @@ import Testing
         #expect(match([0.9, 0.64]) == .ask(1))
     }
 
+    @Test func onlyAVoiceNearItsVoiceprintIsNamed() {
+        #expect(match([0.19]) == .named(0))
+        #expect(match([0.21]) != .named(0))
+        #expect(match([0.35]) != .named(0))
+        #expect(match([0.39]) != .named(0))
+    }
+
     @Test func aFarVoiceIsUnknown() {
         #expect(match([0.66]) == .unknown)
         #expect(match([1.5, 0.7]) == .unknown)
