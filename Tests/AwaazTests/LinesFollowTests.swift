@@ -877,4 +877,71 @@ import Testing
         let line = Self.place(867, content: 1040)
         #expect(follow.moved(from: Self.bottom, to: line, by: .nobody) == .bottom)
     }
+
+    @Test func latestsJumpThatLandsWhileThePhaseStaysAnimatingFollowsTheNextLine() {
+        var follow = Self.readingAbove(30_000, content: 104_700)
+        #expect(follow.jump(at: Self.tall(30_000, content: 104_700)) == .end)
+        let flying = Self.tall(31_500, content: 104_700)
+        _ = follow.moved(from: Self.tall(30_000, content: 104_700), to: flying, by: .list)
+        let landed = Self.tall(104_567, content: 104_700)
+        let end = follow.moved(from: flying, to: landed, by: .list)
+        #expect(end == .stay && follow.isFollowing)
+        let line = Self.tall(104_567, content: 104_740)
+        let next = follow.moved(from: landed, to: line, by: .list)
+        #expect(
+            next == .bottom && follow.isFollowing,
+            "the phase never left animating, and the next line is still caught up")
+        let caught = Self.tall(104_607, content: 104_740)
+        #expect(follow.moved(from: line, to: caught, by: .list) == .stay)
+        let after = Self.tall(104_607, content: 104_780)
+        #expect(
+            follow.moved(from: caught, to: after, by: .list) == .bottom,
+            "and so is every line after it")
+    }
+
+    @Test func aCatchUpCutShortWhileThePhaseStaysAnimatingIsAskedForAgain() {
+        var follow = Self.catchingUp()
+        let on = Self.tall(1_480, content: 1_650)
+        let step = follow.moved(from: Self.tall(1_444, content: 1_650), to: on, by: .list)
+        #expect(step == .stay, "a step on toward the bottom is the catch-up on its way")
+        let shifted = Self.tall(1_454, content: 1_624)
+        let cut = follow.moved(from: on, to: shifted, by: .list)
+        #expect(
+            cut == .bottom && follow.isFollowing,
+            "rows above measured shorter moved the list up with no marker, so it asks again")
+        let line = Self.tall(1_454, content: 1_664)
+        let next = follow.moved(from: shifted, to: line, by: .list)
+        #expect(
+            next == .bottom && follow.isFollowing,
+            "the catch-up asked again never moved, and the next line asks once more")
+    }
+
+    @Test func aMarkedMoveWhileThePhaseStaysAnimatingStillStopsFollowing() {
+        for marker in [LinesFollow.Marker.key, .scroller, .live] {
+            var follow = LinesFollow()
+            let line = Self.tall(1_517, content: 1_690)
+            _ = follow.moved(from: Self.tall(1_517, content: 1_650), to: line, by: .list)
+            let on = Self.tall(1_530, content: 1_690)
+            _ = follow.moved(from: line, to: on, by: .list)
+            let up = Self.tall(1_397, content: 1_690)
+            let stop: LinesFollow.Scroll
+            let report: LinesFollow.Scroll
+            if marker == .live {
+                _ = follow.marked(.live, at: on)
+                report = follow.moved(from: on, to: up, by: .list)
+                stop = follow.liveEnded(at: up)
+            } else {
+                stop = follow.marked(marker, at: up)
+                report = follow.moved(from: on, to: up, by: .list)
+            }
+            let next = Self.tall(1_397, content: 1_730)
+            let after = follow.moved(from: up, to: next, by: .list)
+            #expect(
+                stop == .hold && report == .stay && after == .stay,
+                "the \(marker) move holds where it left the list, with the phase still animating")
+            #expect(
+                !follow.isFollowing && follow.showsLatest(at: next),
+                "the next line pulls nothing back")
+        }
+    }
 }
