@@ -48,27 +48,18 @@ extension E2E {
 
         // ADR 0013 D415
         static func openPanel(_ app: AppSession) async throws -> AXElement {
-            if let open = await panelLeftOpen(app) { return open }
+            if let open = window(app, holding: "meeting.panel") { return open }
             try #require(app.statusItem).press()
             return try await Wait.value("the meeting panel") {
                 window(app, holding: "meeting.panel")
             }
         }
 
-        // ADR 0013 D415
-        static func panelLeftOpen(_ app: AppSession) async -> AXElement? {
-            guard window(app, holding: "meeting.panel") != nil else { return nil }
-            try? await Task.sleep(for: pastTheLift)
-            return window(app, holding: "meeting.panel")
-        }
-
-        static let pastTheLift: Duration = .seconds(1)
-
         // ADR 0011 D382
         // ADR 0013 D415
         static func openPanelOnceTheTakeIsStored(_ app: AppSession) async throws -> AXElement {
             for _ in 0..<5 {
-                if let open = await panelLeftOpen(app) { return open }
+                if let open = window(app, holding: "meeting.panel") { return open }
                 try #require(app.statusItem).press()
                 if let panel = try? await Wait.value(
                     "the meeting panel", timeout: .seconds(1),
@@ -266,10 +257,11 @@ extension E2E {
                 let first = try await Self.openPanel(app)
                 let second = try await Self.openPanel(app)
                 #expect(CFEqual(first.raw, second.raw), "the same panel")
-                try await Task.sleep(for: Self.pastTheLift)
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let still = Self.window(app, holding: "meeting.panel")
                 #expect(
-                    Self.window(app, holding: "meeting.panel") != nil,
-                    "the panel is still open after the second open")
+                    still.map { CFEqual($0.raw, first.raw) } == true,
+                    "the first panel is still open after the second open")
             }
         }
 
@@ -296,6 +288,7 @@ extension E2E {
             let panel = try await Self.openPanel(app)
             try await Self.lineFromThem(in: panel, timeout: .seconds(20))
             try await app.press(.button("Mark"), in: panel)
+            _ = try await Wait.value("the mark tag") { Self.window(app, holding: "meeting.marked") }
             try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
                 Self.window(app, holding: "meeting.marked") == nil
             }
