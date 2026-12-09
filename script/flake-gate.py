@@ -454,6 +454,62 @@ def gate_self_test(both, skipping):
     return problems
 
 
+def failed_round_self_test():
+    """What a failed round prints, on canned rounds that each exit 1: one in which every test
+    passed says the process failed, not a test, and never calls it flaky; a line naming a signal
+    far above the end of the output is shown; an ordinary failing test prints as it always has."""
+    problems = []
+    listing = "AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n"
+    suites = ["LinesFollowTests", "ModalLoopTests"]
+    passed = ("\u2714 Suite LinesFollowTests passed after 0.1 seconds.\n"
+              "\u2714 Suite ModalLoopTests passed after 0.1 seconds.\n"
+              "\u2714 Test run with 32 tests in 2 suites passed after 0.1 seconds.\n"
+              "Note: Some test targets reported failures:\n  - AwaazTests (Swift Testing)\n")
+    tests = "".join(f"\u25c7 Test t{n}() started.\n\u2714 Test t{n}() passed after 0.1 seconds.\n"
+                    for n in range(30))
+    issue = ("\u2718 Test a() recorded an issue at LinesFollowTests.swift:9:5: Expectation failed: "
+             "(line \u2192 3) == 4")
+    failing = (f"\u25c7 Test a() started.\n{issue}\n    the value under the issue\n"
+               "\u2718 Test a() failed after 0.1 seconds with 1 issue.\n"
+               "\u2718 Suite LinesFollowTests failed after 0.1 seconds with 1 issue.\n"
+               "\u2714 Suite ModalLoopTests passed after 0.1 seconds.\n"
+               "\u2718 Test run with 2 tests in 2 suites failed after 0.1 seconds with 1 issue.\n")
+    died = ("flake gate: FAILED in rounds [1, 2, 3]; the test process did not exit cleanly, "
+            "which is a bug to fix, not a flaky test")
+    for label, output, wanted in [
+        ("every test passed but the process exited 1", tests + passed,
+         ["every test passed but the test process exited with status 1", died]),
+        ("a signal line far above the end of the output",
+         "error: Exited with unexpected signal code 11\n" + tests + passed,
+         ["    error: Exited with unexpected signal code 11", died]),
+    ]:
+        log = failed_rounds(listing, suites, output)
+        missing = [line for line in wanted if not any(line in each for each in log)]
+        if missing or any("flaky test" not in line and "flaky" in line for line in log):
+            problems.append(f"failed round: {label}: {missing or 'calls it flaky'}; it printed:\n"
+                            + "\n".join(log[-12:]))
+    shown = [f"    {issue}", "        the value under the issue"]
+    wanted = (["flake gate: 2 suites, 3 rounds: LinesFollowTests, ModalLoopTests"]
+              + [line for round in (1, 2, 3) for line in [f"round {round}: FAILED", *shown]]
+              + ["flake gate: 3 rounds 0 s",
+                 "flake gate: FAILED in rounds [1, 2, 3]; a test that fails under load is flaky"])
+    log = failed_rounds(listing, suites, failing)
+    if log != wanted:
+        problems.append("failed round: an ordinary failing test prints as before; it printed:\n"
+                        + "\n".join(log))
+    return problems
+
+
+def failed_rounds(listing, suites, output):
+    """The gate's log for three rounds that each exit 1 with output."""
+    def run(pattern, target=None):
+        return 1, output, False
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        gate(suites, listing, 3, run)
+    return log.getvalue().splitlines()
+
+
 # ADR 0013 D395
 def width_self_test():
     """A round's process sees both width variables, at the one width script/verify.py sets."""
@@ -552,6 +608,7 @@ def self_test():
         if shown != wanted:
             problems.append(f"round: {label}: {shown!r}, not {wanted!r}")
     problems += gate_self_test(both, skipping)
+    problems += failed_round_self_test()
     problems += suites_self_test()
     problems += width_self_test()
     for problem in problems:
