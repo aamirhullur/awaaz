@@ -36,14 +36,14 @@ final class CallWatcher {
     }
 
     private struct Silent: InputUseWatching {
-        func changes() -> AsyncStream<Set<String>> {
+        func changes() -> AsyncStream<AudioUse> {
             AsyncStream { $0.finish() }
         }
     }
 
     private struct Tab {
         var generation: Int
-        var service: CallApps.Service?
+        var service: CallApps.Service? = nil
     }
 
     private(set) var calls: [CallWatch.Call] = []
@@ -56,8 +56,7 @@ final class CallWatcher {
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var watch: CallWatch
     @ObservationIgnored private var apps: Set<String> = []
-    @ObservationIgnored private var looked = false
-    @ObservationIgnored private var before: Set<String> = []
+    @ObservationIgnored private var seen: AudioUse?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var browsers: [String: Bool] = [:]
     @ObservationIgnored private var probing: Set<String> = []
@@ -81,7 +80,7 @@ final class CallWatcher {
         guard following == nil else { return }
         let changes = parts.inputUse.changes()
         following = Task { [weak self] in
-            for await apps in changes { self?.saw(apps) }
+            for await use in changes { self?.saw(use) }
         }
         observers = [
             parts.workspace.addObserver(
@@ -113,8 +112,7 @@ final class CallWatcher {
         for grace in graces.values { grace.cancel() }
         graces = [:]
         tabs = [:]
-        looked = false
-        before = []
+        seen = nil
     }
 
     var isFollowing: Bool { following != nil }
@@ -159,11 +157,12 @@ final class CallWatcher {
     }
 
     // ADR 0017 D39
-    private func saw(_ apps: Set<String>) {
+    private func saw(_ use: AudioUse) {
+        guard use.recording != seen?.recording || use.unheard != seen?.unheard else { return }
+        seen = use
+        let apps = use.recording
         quitting.formIntersection(apps)
-        // ADR 0017 D48
-        before = looked ? before.intersection(apps) : apps
-        looked = true
+        // ADR 0017 D49
         for gone in self.apps.subtracting(apps) {
             guard var tab = tabs[gone] else { continue }
             if tab.service == nil {
@@ -184,7 +183,6 @@ final class CallWatcher {
     func quit(_ bundleID: String) {
         if apps.contains(bundleID) { quitting.insert(bundleID) }
         tabs[bundleID] = nil
-        before.remove(bundleID)
         act(on: watch.quit(bundleID))
         calls = watch.calls
     }
@@ -202,7 +200,9 @@ final class CallWatcher {
             let id = user.app.bundleID
             switch browsers[id] {
             case nil: probe(user.app)
-            case true? where (tabs[id]?.generation ?? -1) < 0 && !before.contains(id):
+            // ADR 0017 D48
+            case true?
+            where (tabs[id]?.generation ?? -1) < 0 && seen?.unheard.contains(id) == false:
                 readTab(of: user.app)
             default: break
             }

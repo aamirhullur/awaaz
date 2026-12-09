@@ -122,11 +122,8 @@ nonisolated enum MeetingFixture {
     }
 
     struct Input: InputUseWatching {
-        func changes() -> AsyncStream<Set<String>> {
-            AsyncStream { calls in
-                calls.yield([])
-                calls.yield([bundleID])
-            }
+        func changes() -> AsyncStream<AudioUse> {
+            AsyncStream { $0.yield(AudioUse(recording: [bundleID])) }
         }
     }
 

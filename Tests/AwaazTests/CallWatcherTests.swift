@@ -21,6 +21,7 @@ import Testing
     final class Tabs {
         var sites: [pid_t: String] = [:]
         var reads = 0
+        var probes = 0
         var holding = false
         var held: [CheckedContinuation<Void, Never>] = []
 
@@ -64,7 +65,10 @@ import Testing
                 ]
             }
             parts.name = { $0.pid == 10 ? "zoom.us" : "Ember" }
-            parts.isBrowser = { id, _ in id == ember }
+            parts.isBrowser = { [tabs] id, _ in
+                tabs.probes += 1
+                return id == ember
+            }
             parts.site = { [tabs] pid in await tabs.read(pid) }
             watcher = CallWatcher(ownBundleID: "com.example.awaaz", parts: parts)
             watcher.rules = { [unowned self] in self.rules }
@@ -141,17 +145,35 @@ import Testing
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls == [Self.emberCall] })
         rig.switchTab(to: "app.slack.com")
-        for _ in 0..<20 { await Task.yield() }
-        #expect(rig.watcher.calls == [Self.emberCall])
-        #expect(rig.watcher.asking == nil)
+        rig.microphone.post([Self.ember, "us.zoom.xos"])
+        #expect(await eventually { rig.watcher.calls.count == 2 })
+        #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
+        #expect(rig.tabs.reads == 1)
+        #expect(rig.watcher.asking == Self.zoom)
     }
 
+    // ADR 0017 D48
     @Test func aBrowserOnTheMicrophoneBeforeTheWatchStartsIsNotNamedByItsFrontTab() async {
         let rig = Rig(onMicrophone: [Self.ember], site: "app.slack.com")
-        #expect(await eventually { rig.watcher.calls == [Self.emberCall] })
-        for _ in 0..<20 { await Task.yield() }
-        #expect(rig.watcher.calls == [Self.emberCall])
-        #expect(rig.watcher.asking == nil)
+        #expect(await eventually { rig.tabs.probes == 1 })
+        rig.microphone.post([Self.ember, "us.zoom.xos"])
+        #expect(await eventually { rig.watcher.calls.count == 2 })
+        #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
+        #expect(rig.tabs.reads == 0)
+        #expect(rig.watcher.asking == Self.zoom)
+    }
+
+    // ADR 0017 D48
+    @Test func aBrowserTheWatchDidNotHearTakeTheMicrophoneIsNotNamedOrStarted() async {
+        let rig = Rig(rules: ["meet": .always])
+        rig.site = "meet.google.com"
+        rig.microphone.post([Self.ember], unheard: [Self.ember])
+        #expect(await eventually { rig.tabs.probes == 1 })
+        rig.microphone.post([Self.ember, "us.zoom.xos"])
+        #expect(await eventually { rig.watcher.calls.count == 2 })
+        #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
+        #expect(rig.tabs.reads == 0)
+        #expect(rig.started.isEmpty)
     }
 
     @Test func theAskGoesOnlyOnceTheCallHasBeenOffTheMicrophoneForTheGrace() async {
@@ -164,23 +186,6 @@ import Testing
         #expect(rig.watcher.asking == Self.zoom)
         await rig.clock.advance(by: .seconds(1))
         #expect(await eventually { rig.watcher.asking == nil })
-    }
-
-    @Test func aMicrophoneRetakenDuringATabReadKeepsTheCallAndAsksNoMore() async {
-        let rig = Rig()
-        #expect(await rig.callOn("meet.google.com"))
-        rig.watcher.answered(Self.meet)
-        rig.microphone.post([])
-        #expect(await eventually { rig.clock.sleeping == 1 })
-        rig.tabs.holding = true
-        rig.microphone.post([Self.ember])
-        #expect(await eventually { rig.tabs.held.count == 1 })
-        #expect(await eventually { rig.clock.sleeping == 0 })
-        await rig.clock.advance(by: MeetingCoordinator.endGrace)
-        rig.tabs.release()
-        #expect(await eventually { rig.tabs.reads == 2 && rig.watcher.calls == [Self.meet] })
-        for _ in 0..<20 { await Task.yield() }
-        #expect(rig.watcher.asking == nil)
     }
 
     @Test func aBrowserThatLeavesTheMicrophoneDuringItsTabReadDoesNotStartAlways() async {
@@ -197,16 +202,28 @@ import Testing
         #expect(rig.watcher.calls.isEmpty)
     }
 
-    @Test func aTabMovingToAnotherServiceIsANewCallUnderItsRule() async {
+    // ADR 0017 D49
+    @Test func aRetakeInsideTheGraceKeepsTheCallsServiceAndAfterTheGraceIsANewCall() async {
         let rig = Rig(rules: ["zoom": .always])
         #expect(await rig.callOn("meet.google.com"))
+        rig.watcher.answered(Self.meet)
         rig.microphone.post([])
         #expect(await eventually { rig.clock.sleeping == 1 })
         rig.site = "app.zoom.us"
         rig.microphone.post([Self.ember])
+        #expect(await eventually { rig.clock.sleeping == 0 })
+        #expect(rig.watcher.calls == [Self.meet])
+        #expect(rig.tabs.reads == 1)
+        #expect(rig.started.isEmpty)
+        #expect(rig.watcher.asking == nil)
+        rig.microphone.post([])
+        #expect(await eventually { rig.clock.sleeping == 1 })
+        await rig.clock.advance(by: MeetingCoordinator.endGrace)
+        #expect(await eventually { rig.watcher.calls.isEmpty })
+        rig.microphone.post([Self.ember])
         let zoomTab = CallWatch.Call(bundleID: Self.ember, appName: "Ember", service: .zoom)
         #expect(await eventually { rig.started == [zoomTab] })
-        #expect(rig.watcher.asking == nil)
+        #expect(rig.tabs.reads == 2)
     }
 
     @Test func anAppThatQuitsEndsItsCallAtOnce() async {

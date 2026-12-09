@@ -20,6 +20,10 @@ final class FakeHAL: Sendable {
 
     var listeners: Int { state.withLock { $0.listeners.count } }
 
+    func isListening(to signal: HAL.Signal) -> Bool {
+        state.withLock { $0.listeners[signal] != nil }
+    }
+
     var hal: HAL {
         HAL(
             processes: { self.state.withLock { $0.processes } },

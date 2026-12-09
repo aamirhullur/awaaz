@@ -840,8 +840,8 @@ final class MeetingCoordinator {
     private func watch(callApp bundleID: String) -> Task<Void, Never> {
         let changes = inputUse.changes()
         return Task { [weak self] in
-            for await apps in changes {
-                self?.callApp(isUsingMicrophone: apps.contains(bundleID))
+            for await use in changes {
+                self?.callApp(isUsingMicrophone: use.recording.contains(bundleID))
             }
         }
     }
