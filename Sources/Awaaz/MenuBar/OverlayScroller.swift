@@ -3,14 +3,33 @@ import SwiftUI
 
 // ADR 0011 D384
 struct OverlayScroller: NSViewRepresentable {
-    func makeNSView(context: Context) -> Pin {
-        Pin()
+    var marked: (Mark) -> Void = { _ in }
+
+    struct Mark {
+        enum Kind {
+            case liveStarted
+            case liveEnded
+            case scroller
+        }
+
+        let kind: Kind
+        let offset: CGFloat
     }
 
-    func updateNSView(_ view: Pin, context: Context) {}
+    func makeNSView(context: Context) -> Pin {
+        let pin = Pin()
+        pin.marked = marked
+        return pin
+    }
+
+    func updateNSView(_ view: Pin, context: Context) {
+        view.marked = marked
+    }
 
     final class Pin: NSView {
+        var marked: (Mark) -> Void = { _ in }
         private var watch: NSKeyValueObservation?
+        private var observers: [any NSObjectProtocol] = []
         private weak var watched: NSScrollView?
 
         override func viewDidMoveToSuperview() {
@@ -25,24 +44,101 @@ struct OverlayScroller: NSViewRepresentable {
 
         private func watchScroll() {
             guard let scroll = enclosingScrollView else {
-                watch = nil
-                watched = nil
+                stop()
                 return
             }
             pin()
             PanelProbe.watch(scroll)
             guard scroll !== watched else { return }
+            stop()
             watched = scroll
             watch = scroll.observe(\.scrollerStyle) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.pin() }
             }
+            observers = [
+                observe(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
+                observe(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
+            ]
         }
+
+        private func observe(
+            _ name: Notification.Name, on scroll: NSScrollView, as kind: Mark.Kind
+        ) -> any NSObjectProtocol {
+            NotificationCenter.default.addObserver(forName: name, object: scroll, queue: nil) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.send(kind) }
+            }
+        }
+
+        private func stop() {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers = []
+            watch = nil
+            watched = nil
+        }
+
+        private func send(_ kind: Mark.Kind) {
+            guard let scroll = enclosingScrollView else { return }
+            marked(Mark(kind: kind, offset: scroll.contentView.bounds.origin.y))
+        }
+
+        isolated deinit { stop() }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         private func pin() {
-            guard let scroll = enclosingScrollView, scroll.scrollerStyle != .overlay else { return }
-            scroll.scrollerStyle = .overlay
+            guard let scroll = enclosingScrollView else { return }
+            if scroll.scrollerStyle != .overlay {
+                scroll.scrollerStyle = .overlay
+            }
+            let scroller: LinesScroller
+            if let ours = scroll.verticalScroller as? LinesScroller {
+                scroller = ours
+            } else {
+                scroller = LinesScroller()
+                if let theirs = scroll.verticalScroller {
+                    scroller.controlSize = theirs.controlSize
+                    scroller.knobStyle = theirs.knobStyle
+                }
+                PanelProbe.note(
+                    "scroller \(scroll.verticalScroller.map { "\(type(of: $0))" } ?? "none")"
+                        + " replaced in \(type(of: scroll))")
+                scroll.verticalScroller = scroller
+            }
+            scroller.moved = { [weak self] in self?.send(.scroller) }
         }
+    }
+}
+
+// ADR 0011 D384
+final class LinesScroller: NSScroller {
+    var moved: () -> Void = {}
+
+    override class var isCompatibleWithOverlayScrollers: Bool { self == LinesScroller.self }
+
+    override func setAccessibilityValue(_ value: Any?) {
+        super.setAccessibilityValue(value)
+        PanelProbe.note("scroller value set \(value.map { "\($0)" } ?? "nil")")
+        moved()
+    }
+
+    override func accessibilityPerformIncrement() -> Bool {
+        defer { moved() }
+        PanelProbe.note("scroller increment")
+        return super.accessibilityPerformIncrement()
+    }
+
+    override func accessibilityPerformDecrement() -> Bool {
+        defer { moved() }
+        PanelProbe.note("scroller decrement")
+        return super.accessibilityPerformDecrement()
+    }
+
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        defer { moved() }
+        PanelProbe.note("scroller action \(hitPart.rawValue)")
+        return super.sendAction(action, to: target)
     }
 }
