@@ -94,6 +94,8 @@ XCTEST_ISSUE = re.compile(r"\S.*?:\d+: error: -\[(\S+) (\S+)\] : ")
 # ADR 0014 D124
 SUMMARY = re.compile(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)\b")
 NO_TESTS = 69
+# ADR 0013 D413
+CASE = re.compile(r"case passing \d+ arguments? ")
 CRASH_SIGNALS = {signal.SIGABRT, signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGTRAP,
                  signal.SIGFPE, signal.SIGSYS}
 
@@ -245,6 +247,8 @@ class Bundles:
         # ADR 0017 D18
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
+        # ADR 0013 D413
+        env.pop("AWAAZ_SNAPSHOT_CAPTURE", None)
         env.update(width_environment())
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
@@ -360,10 +364,11 @@ def unfinished(text):
     for line in text.splitlines():
         started = re.match(r"\S+ Test (.+) started\.$", line)
         # ADR 0014 D92
-        if started and started.group(1) != "run":
+        if started and started.group(1) != "run" and not CASE.match(started.group(1)):
             open_tests.append(started.group(1))
             continue
-        ended = re.match(r"\S+ Test (.+?) (?:passed|failed|skipped|recorded)", line)
+        ended = re.match(r"\S+ Test (.+?)(?: with \d+ test cases?)? "
+                         r"(?:passed|failed|skipped|recorded)", line)
         if ended and "recorded an issue" not in line and ended.group(1) in open_tests:
             open_tests.remove(ended.group(1))
     return open_tests
@@ -801,6 +806,30 @@ def self_test():
     ]:
         if ending(status, text) != wanted:
             problems.append(f"self-test: ending: {label}: {ending(status, text)!r}, not {wanted!r}")
+    # ADR 0013 D413
+    crashed = ("\u25c7 Test run started.\n"
+               "\u25c7 Test filters(filter:keys:) started.\n"
+               "\u25c7 Test case passing 2 arguments filter \u2192 .words, keys \u2192 [] to "
+               "filters(filter:keys:) started.\n"
+               "\u25c7 Test case passing 2 arguments filter \u2192 .rules, keys \u2192 [] to "
+               "filters(filter:keys:) started.\n"
+               "\u2714 Test filters(filter:keys:) with 2 test cases passed after 0.9 seconds.\n"
+               "\u2714 Suite \"Take text focus\" passed after 1.2 seconds.\n"
+               "\u25c7 Test today() started.\n")
+    if unfinished(crashed) != ["today()"]:
+        problems.append(f"self-test: unfinished: a parameterized test that ended still shows as "
+                        f"running: {unfinished(crashed)}")
+    wanted = ("the test process exited with signal 6 (SIGABRT) before its run ended, "
+              "running today()")
+    if ending(-6, crashed) != wanted:
+        problems.append(f"self-test: ending: a crash after a parameterized test: "
+                        f"{ending(-6, crashed)!r}, not {wanted!r}")
+    bundles = Bundles.__new__(Bundles)
+    bundles.env = {"AWAAZ_SNAPSHOT_CAPTURE": "/somewhere/captures", "PATH": "/usr/bin"}
+    bundles.products = Path("/nonexistent")
+    if "AWAAZ_SNAPSHOT_CAPTURE" in bundles.environment("AwaazUITests"):
+        problems.append("self-test: a leftover AWAAZ_SNAPSHOT_CAPTURE reaches a comparing run, "
+                        "which would then write its renders and pass without comparing one")
     for status, wanted in [(-6, True), (-11, True), (-int(signal.SIGBUS), True),
                            (-9, False), (-15, False), (-13, False), (-1, False), (-14, False),
                            (3, False), (None, False)]:
