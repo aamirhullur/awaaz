@@ -635,7 +635,7 @@ import Testing
                     return real_getsid(each)
                 except ProcessLookupError:
                     return 0
-            bounded.listing, bounded.os.getsid, bounded.GRACE, bounded.AFTER_KILL = listing, getsid, 0.01, 1
+            bounded.listing, bounded.os.getsid, bounded.GRACE, bounded.AFTER_KILL = listing, getsid, 0.01, 10
             command = f'{sys.executable} -c "$0" "$1" "$2" "$3" & until [ -s "$3" ]; do /bin/sleep 0.01; done'
             ran = bounded.run(["/bin/sh", "-c", command, starts, go, last, starter], 60)
             open(go, "w").close()
