@@ -1,13 +1,14 @@
 import AppKit
-import AwaazAudio
 import AwaazCore
 import AwaazMeetings
 import AwaazStore
 import AwaazTestSupport
+import CoreAudio
 import Synchronization
 import Testing
 
 @testable import Awaaz
+@testable import AwaazAudio
 
 // ADR 0017 D39
 @MainActor
@@ -48,6 +49,58 @@ import Testing
         }
     }
 
+    // ADR 0003 D221
+    nonisolated final class TickingHAL: Sendable {
+        private struct State {
+            var processes: [AudioProcess]
+            var now: Duration = .zero
+            var tick: (queue: DispatchQueue, action: HAL.Action)?
+        }
+
+        static let microphone: AudioObjectID = 0x7FFF_0030
+        private let state: Mutex<State>
+
+        init(_ processes: [AudioProcess]) {
+            state = Mutex(State(processes: processes))
+        }
+
+        var hal: HAL {
+            HAL(
+                processes: { self.state.withLock { $0.processes } },
+                inputDevices: { [HAL.Device(object: Self.microphone, isRunning: true)] },
+                uptime: { self.state.withLock { $0.now } },
+                listen: { _, _, _ in 0 },
+                unlisten: { _, _, _ in },
+                every: { _, queue, action in
+                    self.state.withLock { $0.tick = (queue, action) }
+                    return { self.state.withLock { $0.tick = nil } }
+                })
+        }
+
+        var isTicking: Bool { state.withLock { $0.tick != nil } }
+
+        func silently(_ processes: [AudioProcess]) {
+            state.withLock { $0.processes = processes }
+        }
+
+        func tick() {
+            let tick = state.withLock { state in
+                state.now += .seconds(1)
+                return state.tick
+            }
+            guard let tick else { return }
+            tick.queue.async { tick.action() }
+        }
+
+        static func process(
+            _ object: AudioObjectID, pid: pid_t, app: String, isRecording: Bool
+        ) -> AudioProcess {
+            AudioProcess(
+                object: object, pid: pid, bundleID: app + ".helper", app: app, isPlaying: false,
+                isRecording: isRecording)
+        }
+    }
+
     final class Rig {
         let microphone: FakeInputUse
         let clock = TestClock()
@@ -60,13 +113,13 @@ import Testing
 
         init(
             rules: [String: CallRule] = [:], onMicrophone: Set<String> = [], site: String? = nil,
-            calendar: any MeetingCalendar = NoCalendar()
+            calendar: any MeetingCalendar = NoCalendar(), inputUse: (any InputUseWatching)? = nil
         ) {
             self.rules = rules
             microphone = FakeInputUse(onMicrophone)
             tabs.sites[CallWatcherTests.own] = site
             var parts = CallWatcher.Parts.quiet
-            parts.inputUse = microphone
+            parts.inputUse = inputUse ?? microphone
             parts.clock = clock
             parts.workspace = workspace
             parts.calendar = calendar
@@ -155,6 +208,21 @@ import Testing
         await rig.clock.advance(by: CallWatcher.hold)
         for _ in 0..<20 { await Task.yield() }
         #expect(rig.watcher.asking == nil)
+    }
+
+    // ADR 0003 D221
+    @Test func aMeetTakeOnlyTheSecondsReadFindsIsNamedGoogleMeetFromItsTab() async throws {
+        let zoom = TickingHAL.process(0x7FFF_0013, pid: 130, app: "us.zoom.xos", isRecording: true)
+        let ember = { TickingHAL.process(0x7FFF_0020, pid: 200, app: Self.ember, isRecording: $0) }
+        let mac = TickingHAL([zoom, ember(false)])
+        let rig = Rig(
+            site: "meet.google.com",
+            inputUse: InputUse(ownPID: 1, hal: mac.hal, isRunning: { _ in false }))
+        try #require(await eventually { rig.watcher.calls == [Self.zoom] && mac.isTicking })
+        mac.silently([zoom, ember(true)])
+        mac.tick()
+        #expect(await eventually { rig.watcher.calls.contains(Self.meet) })
+        #expect(rig.tabs.reads == 1)
     }
 
     @Test func alwaysStartsTheMeetingWithoutAsking() async {
