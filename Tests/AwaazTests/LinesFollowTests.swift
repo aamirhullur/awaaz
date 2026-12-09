@@ -596,4 +596,77 @@ import Testing
             up == .hold && !follow.isFollowing,
             "with no scroll of the list's own under way, only the reader moves the list")
     }
+
+    static func catchingUp() -> LinesFollow {
+        var follow = LinesFollow()
+        let asked = follow.moved(
+            from: tall(1444, content: 1577), to: tall(1444, content: 1650), by: .nobody)
+        #expect(asked == .bottom, "a new line at the bottom starts a catch-up")
+        return follow
+    }
+
+    @Test func aShiftBiggerThanTheShrinkItReportedKeepsACatchUpFollowing() {
+        var follow = Self.catchingUp()
+        _ = follow.moved(
+            from: Self.tall(1444, content: 1650), to: Self.tall(1444, content: 1577), by: .nobody)
+        _ = follow.moved(
+            from: Self.tall(1444, content: 1577), to: Self.tall(1371, content: 1577), by: .nobody)
+        let merged = follow.moved(
+            from: Self.tall(1444, content: 1576), to: Self.tall(1369, content: 1576), by: .nobody)
+        #expect(
+            follow.isFollowing && merged == .bottom,
+            "the rows shrank 73 pt, then one report fell 75 from a place it never reported")
+    }
+
+    @Test func aNewLineInTheSameReportAsARemeasureKeepsACatchUpFollowing() {
+        var follow = Self.catchingUp()
+        _ = follow.moved(
+            from: Self.tall(1444, content: 1650), to: Self.tall(1480, content: 1650), by: .nobody)
+        let merged = follow.moved(
+            from: Self.tall(1480, content: 1650), to: Self.tall(1454, content: 1664), by: .nobody)
+        #expect(
+            follow.isFollowing && merged == .bottom,
+            "rows above shrank 26 pt as a 40 pt line came, so the list grew 14 and fell 26")
+    }
+
+    @Test func aShiftThatComesBeforeTheRestOfItsShrinkKeepsACatchUpFollowing() {
+        var follow = Self.catchingUp()
+        _ = follow.moved(
+            from: Self.tall(1444, content: 1650), to: Self.tall(1444, content: 1640), by: .nobody)
+        let shifted = follow.moved(
+            from: Self.tall(1444, content: 1640), to: Self.tall(1418, content: 1640), by: .nobody)
+        let rest = follow.moved(
+            from: Self.tall(1418, content: 1640), to: Self.tall(1418, content: 1624), by: .nobody)
+        #expect(
+            follow.isFollowing && shifted == .bottom && rest == .bottom,
+            "a shrink of 26 reported as 10, then the whole shift, then the other 16")
+    }
+
+    @Test func aStepBackOfLatestsOwnScrollKeepsItFollowing() {
+        var follow = LinesFollow()
+        let top = Self.tall(0, content: 2000)
+        _ = follow.moved(from: Self.tall(1867, content: 2000), to: top, by: .person)
+        #expect(follow.jump(at: top) == .end)
+        _ = follow.moved(from: top, to: Self.tall(1200, content: 2000), by: .list)
+        let back = follow.moved(
+            from: Self.tall(1200, content: 2000), to: Self.tall(1177.5, content: 2000), by: .list)
+        #expect(
+            follow.isFollowing && back == .stay,
+            "Latest's own scroll stepped back 22.5 pt as rows on its way were measured")
+    }
+
+    @Test func aPersonsScrollUpDuringARemeasureStillStopsFollowing() {
+        var follow = Self.catchingUp()
+        _ = follow.moved(
+            from: Self.tall(1444, content: 1650), to: Self.tall(1444, content: 1577), by: .nobody)
+        let up = follow.moved(
+            from: Self.tall(1444, content: 1577), to: Self.tall(1404, content: 1577), by: .person)
+        #expect(up == .stay && !follow.isFollowing, "a wheel notch reports a person's phase")
+        let measured = follow.moved(
+            from: Self.tall(1404, content: 1577), to: Self.tall(1404, content: 1650), by: .nobody)
+        let rested = follow.settled(at: Self.tall(1404, content: 1650))
+        #expect(
+            measured == .stay && rested == .hold && !follow.isFollowing,
+            "rows measured again below the reader pull nothing back down")
+    }
 }
