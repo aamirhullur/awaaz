@@ -28,7 +28,7 @@ import Testing
         #expect(announced == ["Copied", "Copied"])
 
         await clock.advance(by: hold)
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 
     @Test func aNoticeHoldWakesOnceWhileThePointerIsAway() async {
@@ -39,7 +39,7 @@ import Testing
         preview.phase = .notice(notice)
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: notice.hold)
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
         #expect(clock.woken == 1)
     }
 
@@ -59,7 +59,7 @@ import Testing
         await clock.advance(by: notice.hold / 2 - .milliseconds(1))
         #expect(preview.phase == .notice(notice))
         await clock.advance(by: .milliseconds(1))
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 
     @Test func aNoticeShownUnderThePointerWaitsForItToGo() async {
@@ -74,7 +74,7 @@ import Testing
         preview.isPointerOnCard = false
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: notice.hold)
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 
     // ADR 0011 D341
@@ -91,7 +91,7 @@ import Testing
         #expect(restarted > started)
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: PreviewPhase.carryMissedHold)
-        #expect(preview.phase == .carrying)
+        #expect(await eventually { preview.phase == .carrying })
         #expect(preview.carryStartedAt == restarted, "the ring runs on from the miss")
     }
 
@@ -133,6 +133,6 @@ import Testing
         await clock.advance(by: hold - .milliseconds(1))
         #expect(preview.phase == .inserted)
         await clock.advance(by: .milliseconds(1))
-        #expect(preview.phase == .idle)
+        #expect(await eventually { preview.phase == .idle })
     }
 }
