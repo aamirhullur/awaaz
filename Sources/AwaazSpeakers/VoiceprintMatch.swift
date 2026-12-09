@@ -4,15 +4,16 @@ import Foundation
 public enum VoiceprintMatch: Equatable, Sendable {
     /// Surely the person with this voiceprint, by index.
     case named(Int)
-    /// Maybe the person with this voiceprint, by index: ask before naming.
-    case ask(Int)
+    /// Maybe the person with this voiceprint, by index, at this cosine distance: ask before naming.
+    case ask(Int, distance: Double)
     /// Close to no voiceprint.
     case unknown
     /// Too little speech to judge.
     case tooLittleSpeech
 
     // ADR 0016 D10
-    static let nameWithin = 0.40
+    // ADR 0016 D23
+    static let nameWithin = 0.20
     static let nameMargin = 0.25
     static let askWithin = 0.65
     static let leastSpeech: TimeInterval = 30
@@ -31,7 +32,33 @@ public enum VoiceprintMatch: Equatable, Sendable {
         if best.distance <= nameWithin, runnerUp - best.distance >= nameMargin {
             return .named(best.index)
         }
-        return best.distance <= askWithin ? .ask(best.index) : .unknown
+        return best.distance <= askWithin ? .ask(best.index, distance: best.distance) : .unknown
+    }
+
+    // ADR 0016 D23
+    /// Matches each voice of one call as `match` does, naming at most one voice by a voiceprint, the nearest, and none by one in `taken`; a voice that loses its name is asked about.
+    public static func match(
+        _ voices: [(voice: [Float], speech: TimeInterval)], against voiceprints: [[Float]],
+        taken: Set<Int> = []
+    ) -> [VoiceprintMatch] {
+        let found = voices.map { match($0.voice, speech: $0.speech, against: voiceprints) }
+        let named = found.indices.compactMap {
+            voice -> (voice: Int, index: Int, distance: Double)? in
+            guard case .named(let index) = found[voice],
+                let distance = Self.distance(voices[voice].voice, voiceprints[index])
+            else { return nil }
+            return (voice, index, distance)
+        }
+        var matches = found
+        for claim in named {
+            let nearer = named.contains {
+                $0.index == claim.index && ($0.distance, $0.voice) < (claim.distance, claim.voice)
+            }
+            if nearer || taken.contains(claim.index) {
+                matches[claim.voice] = .ask(claim.index, distance: claim.distance)
+            }
+        }
+        return matches
     }
 
     /// The voice scaled to length one, nil unless it is finite and nonzero.

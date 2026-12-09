@@ -335,7 +335,7 @@ import Testing
     }
 
     // ADR 0007 D114
-    @Test func aVoiceAVoiceprintNamedNeverJoinsTheVoiceOfMeetsSpeakerOfThatName() throws {
+    @Test func aVoiceprintNeverGivesANameMeetGaveAnotherVoice() throws {
         func line(_ id: Int64, _ start: Double, _ end: Double) -> MeetingLineRecord {
             MeetingLineRecord(id: id, track: .call, start: start, end: end, heard: "", text: "")
         }
@@ -357,10 +357,10 @@ import Testing
         let assigned = SpeakerAssignment(
             [line(1, 0, 2), line(2, 3, 5), line(3, 6, 8), line(4, 9, 11)], by: sorting,
             marks: marks, voiceprints: prints)
-        #expect(assigned.speakers.map(\.name) == ["Bram Kessler", "Wren Halloway"])
-        #expect(assigned.lines[1] == assigned.lines[2] && assigned.lines[3] == assigned.lines[4])
+        #expect(assigned.speakers.map(\.name) == ["Bram Kessler", nil, "Wren Halloway"])
+        #expect(assigned.lines[1] != assigned.lines[2] && assigned.lines[3] == assigned.lines[4])
         #expect(
-            assigned.speakers.map(\.nameSource) == [.meet, .voiceprint],
+            assigned.speakers.map(\.nameSource) == [.meet, nil, .voiceprint],
             "Wren's voice was named by a voiceprint; only a line no voice covers was Meet's")
         let bram = try #require(assigned.speakers.first)
         #expect(
