@@ -6,7 +6,8 @@ extension Trait where Self == ConditionTrait {
     static var readsText: Self {
         .disabled(
             if: HostedRunner.isCurrent,
-            "Vision's text reader reads nothing on GitHub's hosted runner; script/release.sh runs it")
+            "Vision's text reader reads nothing on GitHub's hosted runner; script/release.sh runs it"
+        )
     }
 
     static var awaitsFollowFix: Self {
