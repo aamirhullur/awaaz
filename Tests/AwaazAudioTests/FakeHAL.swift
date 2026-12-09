@@ -9,6 +9,7 @@ final class FakeHAL: Sendable {
     private struct State {
         var processes: [AudioProcess]
         var devices: [AudioObjectID]
+        var uptime: Duration = .zero
         var listeners: [HAL.Signal: (DispatchQueue, HAL.Listener)] = [:]
     }
 
@@ -27,7 +28,13 @@ final class FakeHAL: Sendable {
     var hal: HAL {
         HAL(
             processes: { self.state.withLock { $0.processes } },
-            inputDevices: { self.state.withLock { $0.devices } },
+            inputDevices: {
+                self.state.withLock { state in
+                    let isRunning = state.processes.contains(where: \.isRecording)
+                    return state.devices.map { HAL.Device(object: $0, isRunning: isRunning) }
+                }
+            },
+            uptime: { self.state.withLock { $0.uptime } },
             listen: { signal, queue, listener in
                 self.state.withLock { $0.listeners[signal] = (queue, listener) }
                 return noErr
@@ -39,11 +46,12 @@ final class FakeHAL: Sendable {
 
     func change(
         processes: [AudioProcess]? = nil, devices: [AudioObjectID]? = nil,
-        notifying notified: HAL.Signal
+        after wait: Duration = .seconds(5), notifying notified: HAL.Signal
     ) {
         let heard = state.withLock { state in
             if let processes { state.processes = processes }
             if let devices { state.devices = devices }
+            state.uptime += wait
             return state.listeners.filter { Self.hears($0.key, notified) }.map(\.value)
         }
         for (queue, listener) in heard {

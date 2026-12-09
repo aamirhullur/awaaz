@@ -95,16 +95,27 @@ struct HAL: Sendable {
         }
     }
 
+    struct Device: Hashable, Sendable {
+        let object: AudioObjectID
+        let isRunning: Bool
+    }
+
     static let system = AudioObjectID(kAudioObjectSystemObject)
 
     var processes: @Sendable () -> [AudioProcess]
-    var inputDevices: @Sendable () -> [AudioObjectID]
+    var inputDevices: @Sendable () -> [Device]
+    var uptime: @Sendable () -> Duration
     var listen: @Sendable (Signal, DispatchQueue, @escaping Listener) -> OSStatus
     var unlisten: @Sendable (Signal, DispatchQueue, @escaping Listener) -> Void
 
     static let live = HAL(
         processes: { OtherAudioMuter.processes() },
-        inputDevices: { AudioDevices.inputIDs() },
+        inputDevices: {
+            AudioDevices.inputIDs().map {
+                Device(object: $0, isRunning: AudioDevices.isRunningSomewhere($0))
+            }
+        },
+        uptime: { .nanoseconds(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) },
         listen: { signal, queue, listener in
             var address = signal.address
             return AudioObjectAddPropertyListenerBlock(signal.object, &address, queue, listener)
@@ -119,10 +130,19 @@ struct HAL: Sendable {
 private final class InputWatch: Sendable {
     private struct State {
         var listening: [HAL.Signal: HAL.Listener] = [:]
-        var listed: Set<AudioObjectID> = []
+        var last: Read?
         var told: AudioUse?
         var isCancelled = false
     }
+
+    private struct Read {
+        let listed: Set<AudioObjectID>
+        let running: Set<AudioObjectID>
+        let at: Duration
+    }
+
+    // ADR 0003 D220
+    static let tie: Duration = .seconds(1)
 
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input-use")
     private let state = Mutex(State())
@@ -161,7 +181,8 @@ private final class InputWatch: Sendable {
     private func look(after trigger: HAL.Signal?) {
         guard !state.withLock({ $0.isCancelled }) else { return }
         let listed = hal.processes()
-        let wanted = Self.signals(of: listed, devices: hal.inputDevices())
+        let devices = hal.inputDevices()
+        let wanted = Self.signals(of: listed, devices: devices.map(\.object))
         let (added, removed) = state.withLock { state in
             (
                 wanted.subtracting(state.listening.keys),
@@ -182,11 +203,15 @@ private final class InputWatch: Sendable {
         }
         // ADR 0003 D202
         let found = added.isEmpty ? listed : hal.processes()
+        let read = Read(
+            listed: Set(found.map(\.object)),
+            running: Set(devices.filter(\.isRunning).map(\.object)), at: hal.uptime())
         let use = state.withLock { state -> AudioUse? in
             state.listening.merge(made) { _, new in new }
             for signal in removed.keys { state.listening[signal] = nil }
-            defer { state.listed = Set(found.map(\.object)) }
-            let use = report(of: found, after: trigger, told: state.told, listed: state.listed)
+            defer { state.last = read }
+            let use = report(
+                of: found, in: read, after: trigger, told: state.told, last: state.last)
             guard use != state.told else { return nil }
             state.told = use
             return use
@@ -198,8 +223,8 @@ private final class InputWatch: Sendable {
 
     // ADR 0003 D220
     private func report(
-        of found: [AudioProcess], after trigger: HAL.Signal?, told: AudioUse?,
-        listed: Set<AudioObjectID>
+        of found: [AudioProcess], in read: Read, after trigger: HAL.Signal?, told: AudioUse?,
+        last: Read?
     ) -> AudioUse {
         let app: (AudioProcess) -> String? = {
             InputUse.app(of: $0, ownPID: self.ownPID, isRunning: self.isRunning)
@@ -208,12 +233,12 @@ private final class InputWatch: Sendable {
         let playing = Set(found.filter(\.isPlaying).compactMap(app))
         let started = recording.subtracting(told?.recording ?? [])
         let heard = started.filter { name in
-            guard let trigger else { return false }
+            guard let trigger, let last else { return false }
             if trigger.object == HAL.system,
                 trigger.selector == kAudioHardwarePropertyProcessObjectList
             {
                 return found.contains {
-                    $0.isRecording && !listed.contains($0.object) && app($0) == name
+                    $0.isRecording && !last.listed.contains($0.object) && app($0) == name
                 }
             }
             guard trigger.selector != kAudioDevicePropertyDeviceIsRunningSomewhere,
@@ -237,7 +262,6 @@ private final class InputWatch: Sendable {
         for process in processes {
             signals.formUnion([
                 HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunningInput),
-                HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunningOutput),
                 HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunning),
                 HAL.Signal(
                     object: process.object, selector: kAudioProcessPropertyDevices,

@@ -542,6 +542,36 @@ nonisolated final class HeardOrder: Sendable {
     }
 
     // ADR 0017 D10
+    @Test func aCallAppThatOnlyPlaysEndsTheMeetingTwoQuietMinutesAfterTheCallWasHeard()
+        async throws
+    {
+        try await withCall { call in
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(1)
+            call.you.pause(3)
+            let clock = call.rig.clock
+            try await call.start()
+            let quiet = Duration.seconds(120)
+            let heldEnds = clock.now.advanced(by: quiet + MeetingCoordinator.endGrace)
+            call.inputUse.post([], playing: [FakeCall.app])
+            try #require(
+                await eventually { clock.deadlines.contains(heldEnds) },
+                "off the microphone, playing holds the meeting two minutes past the last speech")
+            await clock.advance(by: .seconds(60))
+            call.play(through: 3)
+            let afterSpeech = clock.now.advanced(by: quiet + MeetingCoordinator.endGrace)
+            try #require(
+                await eventually {
+                    call.rig.recognizer.piecesHeard == 1 && clock.deadlines.contains(afterSpeech)
+                }, "speech on the call track starts the two minutes over")
+            await clock.advance(by: quiet + MeetingCoordinator.endGrace - .seconds(1))
+            #expect(call.isRecording)
+            await clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.phase == .idle })
+        }
+    }
+
+    // ADR 0017 D10
     @Test func aMutedCallThatKeepsTalkingNeverEnds() async throws {
         try await withCall { call in
             for _ in 0..<5 {

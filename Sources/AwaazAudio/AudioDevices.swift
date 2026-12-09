@@ -162,6 +162,14 @@ public struct AudioDevices: Sendable {
         return id
     }
 
+    static func isRunningSomewhere(_ device: AudioDeviceID) -> Bool {
+        var address = address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr
+            && value != 0
+    }
+
     static func transport(of device: AudioDeviceID) -> AudioDevice.Transport {
         var address = address(kAudioDevicePropertyTransportType)
         var value: UInt32 = 0

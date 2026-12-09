@@ -209,19 +209,59 @@ import Testing
         #expect(await eventually { watching.reports == [first, both] })
     }
 
-    // ADR 0003 D220
-    @Test func anAppFoundRecordingByAnotherAppsSignalIsUnheard() async {
-        let zoom = Self.recording(
-            0x7FFF_0013, pid: 130, bundleID: "us.zoom.xos", app: "us.zoom.xos", isRecording: false)
-        let hal = FakeHAL([zoom, Self.ember(isRecording: false)])
-        let watching = Self.watch(hal)
+    enum Untied: String, CaseIterable, CustomTestStringConvertible {
+        case anotherAppsProcess, microphoneAlreadyRunning, deviceList, processListItWasOnBefore
+
+        var signal: HAL.Signal {
+            switch self {
+            case .anotherAppsProcess:
+                HAL.Signal(
+                    object: InputUseTests.zoom.object, selector: kAudioProcessPropertyIsRunning)
+            case .microphoneAlreadyRunning: Start.microphoneRunsSomewhere.signal
+            case .deviceList:
+                HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyDevices)
+            case .processListItWasOnBefore:
+                HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList)
+            }
+        }
+
+        var testDescription: String { rawValue }
+    }
+
+    static let zoomFirst = AudioUse(recording: ["us.zoom.xos"], unheard: ["us.zoom.xos"])
+
+    static func zoomThenEmber(
+        after wait: Duration, notifying signal: HAL.Signal
+    ) async -> [AudioUse] {
+        let hal = FakeHAL([zoom, ember(isRecording: false)], devices: [microphone])
+        let watching = watch(hal)
         defer { watching.stop() }
-        #expect(await eventually { watching.reports == [AudioUse()] })
+        guard await eventually({ watching.reports == [zoomFirst] }) else { return watching.reports }
         hal.change(
-            processes: [zoom, Self.ember(isRecording: true)],
-            notifying: HAL.Signal(object: zoom.object, selector: kAudioProcessPropertyIsRunning))
-        let found = AudioUse(recording: [Self.emberApp], unheard: [Self.emberApp])
-        #expect(await eventually { watching.reports == [AudioUse(), found] })
+            processes: [zoom, ember(isRecording: true)], after: wait, notifying: signal)
+        _ = await eventually { watching.reports.count == 2 }
+        return watching.reports
+    }
+
+    // ADR 0003 D220
+    @Test(arguments: Untied.allCases)
+    func anAppFoundByASignalNotTiedToItsStartIsUnheard(_ untied: Untied) async {
+        let found = AudioUse(
+            recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos", Self.emberApp])
+        #expect(
+            await Self.zoomThenEmber(after: .seconds(5), notifying: untied.signal) == [
+                Self.zoomFirst, found,
+            ])
+    }
+
+    // ADR 0003 D220
+    @Test func anAppFoundWithinASecondOfAReadThatSawItOffIsHeardWhateverTheSignal() async {
+        let joined = AudioUse(recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos"])
+        #expect(
+            await Self.zoomThenEmber(
+                after: .milliseconds(5), notifying: Untied.microphoneAlreadyRunning.signal) == [
+                    Self.zoomFirst, joined,
+                ])
     }
 
     // ADR 0003 D220
@@ -251,7 +291,8 @@ import Testing
         hal.change(
             processes: [Self.ember(isRecording: false, isPlaying: true)],
             notifying: HAL.Signal(
-                object: Self.emberHelper, selector: kAudioProcessPropertyIsRunningOutput))
+                object: Self.emberHelper, selector: kAudioProcessPropertyDevices,
+                scope: kAudioObjectPropertyScopeOutput))
         #expect(
             await eventually {
                 watching.reports == [AudioUse(), AudioUse(playing: [Self.emberApp])]
