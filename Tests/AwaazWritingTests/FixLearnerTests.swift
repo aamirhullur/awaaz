@@ -84,7 +84,7 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "so the app name came out as Abyss again in my last note",
-                "I am trying to reword the word awaaz but I don't think anything is happening")
+                "so the app name came out as awaaz again in my last note")
                 == [.reject(.addWrittenAsWord("awaaz", because: .commonHeard))])
     }
 

@@ -544,7 +544,7 @@ Fixes made again and again may be one sound apart: "march" for "merge".
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:in:knowing:))
 
-A heard word that is real English, if not a common one, may have been meant: "codec" is the word for an audio format as often as a mishearing of "Codex". Only a heard word the spell checker does not know ("Avas", "Zersell") learns at once.
+A heard word that is real English, if not a common one, may have been meant: "gimbal" is the word for a camera mount as often as a mishearing of a tool called "gimbax". Only a heard word the spell checker does not know ("Avas", "Zersell") learns at once.
 
 ### D91. Common heard words learn only with a neighbour
 
@@ -982,7 +982,7 @@ The words it knows; none by default, so a heard word counts as a mishearing.
 
 Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.realFixesOfAwaazFromTheFirstTry)
 
-Real fixes, 2026-10-04: the engine hears "awaaz" with a "v".
+Real fixes, 2026-10-04: the engine hears "awaaz" with a "v". The test's other two fixes use made-up words of the same shape.
 
 ### D164. Run together words learn nothing from one fix
 
