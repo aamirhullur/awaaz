@@ -72,7 +72,7 @@ import Testing
         }
         parts.undoer = { Undoer(field: field, events: pastes, writes: $0, clock: clock) }
         parts.fieldEditor = field
-        parts.watcher = { onResult in made.make(onResult) }
+        parts.watcher = { _, onResult in made.make(onResult) }
         parts.spellChecker = KnowingSpellChecker()
         parts.defaults = defaults
         parts.rawShortcutHeld = { false }
