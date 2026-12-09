@@ -752,9 +752,11 @@ import Testing
     // ADR 0007 D115
     @Test func aNameSourceThisBuildDoesNotKnowReadsAsNone() throws {
         try withStore { store in
-            let speaker = MeetingSpeakerRecord(label: 1, name: "Wren", nameSource: .person)
+            let speaker = MeetingSpeakerRecord(
+                label: 1, name: "Wren", nameSource: .person, voice: [1, 0], speech: 60)
             let meeting = Self.meeting(state: .ready)
             try store.createMeeting(meeting, speakers: [speaker])
+            #expect(try store.voiceprints().map(\.name) == ["Wren"])
             try store.queue.write { db in
                 try db.execute(
                     sql: "UPDATE meeting_speakers SET nameSource = ? WHERE id = ?",
@@ -764,7 +766,9 @@ import Testing
             #expect(read.speakers.map(\.name) == ["Wren"])
             #expect(read.speakers.map(\.nameSource) == [nil])
             #expect(try store.meetings(limit: 10).map(\.meeting.id) == [meeting.id])
-            #expect(try store.voiceprints().isEmpty)
+            #expect(
+                try store.voiceprints().isEmpty, "a source this build does not know teaches nothing"
+            )
         }
     }
 
