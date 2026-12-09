@@ -341,7 +341,9 @@ import Testing
     }
 
     // ADR 0003 D221
-    @Test func anAppTheHALNeverAnnouncesIsFoundWithinASecondWhileAMicrophoneRuns() async throws {
+    @Test func anAppTheHALNeverAnnouncesIsFoundWithinASecondAndHeardTakingTheMicrophone()
+        async throws
+    {
         let hal = FakeHAL([Self.zoom, Self.ember(isRecording: false)], devices: [Self.microphone])
         let watching = Self.watch(hal)
         defer { watching.stop() }
@@ -349,9 +351,14 @@ import Testing
         try #require(hal.ticking == [.seconds(1)], "a running microphone is read every second")
         hal.change(processes: [Self.zoom, Self.ember(isRecording: true)])
         hal.tick()
-        let found = AudioUse(
-            recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos", Self.emberApp])
+        let found = AudioUse(recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos"])
         #expect(await eventually { watching.reports == [Self.zoomFirst, found] })
+        hal.change(
+            processes: [Self.zoom, Self.ember(isRecording: true)],
+            notifying: Start.processRunsInput.signal)
+        hal.tick()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(watching.reports == [Self.zoomFirst, found], "a late notice changes nothing")
     }
 
     // ADR 0003 D221
