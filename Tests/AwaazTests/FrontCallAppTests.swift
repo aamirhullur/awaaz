@@ -112,9 +112,9 @@ import Testing
     @Test func anAppThatQuitsIsForgottenAndAnotherQuittingIsNot() {
         let front = Self.tracker()
         front.activated(Self.facetime)
-        front.quit(Self.inkpad.bundleID)
+        front.quit(Self.inkpad)
         #expect(front.start == .app(Self.app(Self.facetime)))
-        front.quit(Self.facetime.bundleID)
+        front.quit(Self.facetime)
         #expect(front.start == .everyApp)
     }
 
