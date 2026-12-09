@@ -46,6 +46,9 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- While a Google Meet call records, a line in the panel no longer keeps the name of someone whose turn ended before it. When Meet's speaking marks reached Awaaz late and all at once, as from a hidden tab, a turn not yet ended named every line heard since it began, and a line after that turn kept the name; now the line goes back to the name Meet's ended turns give it, or to Them. A line two people split about evenly can show the name of whoever is still speaking for a moment, then Them.
+- Learning from your fixes now tells Awaaz's own paste keystroke from your keys by marking the keys Awaaz sends, instead of by timing. A fix made with a key held through the paste, such as holding Delete, counts as yours from its first repeat; before, keys in the first 50 ms after a paste were taken as Awaaz's. A paste keystroke that lands late on a busy Mac is no longer taken as yours, so the app's own change to the pasted text, such as an emoji conversion, is not learned as your fix.
+- Holding a push-to-talk key such as Fn while Awaaz is still pasting your last take no longer drops the new take. Awaaz's own paste keystroke counted as another key pressed with it, as if the push-to-talk key were part of some other shortcut.
 - A fix notice such as "Added to your dictionary" that waits for a take to end now shows the moment the pill is free; before, Awaaz checked ten times a second while it waited and showed it up to a tenth of a second later.
 - The small build of the app can get its English model. The release it pointed to was never published, so the download failed every time and English stayed on Apple's recognizer; it now points to the published model.
 - An `awaaz transcribe` request always ends. If the speech engine never finished hearing the file and nothing cancelled the request, the command waited forever and a recorded call's lines waited behind it; now the request is stopped 50 seconds past the length of its audio, and the command says the speech engine got stuck.
@@ -64,7 +67,6 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 - The English model is ready about 2 s after launch instead of 30 s to 2 minutes. Every launch, and the prewarm before it, copied the model again and the Neural Engine compiled it from scratch, so a take or a call started soon after launch waited for it, and each launch left about 35 MB more in the app's caches.
 - The Takes day stays where you set it when you click Previous day or Next day. The list could jump back to Today as it scrolled into place.
 - Assistive technology reads the missed take count on the Today sidebar item.
-
 - A take's playhead on the Takes page moves smoothly with every frame while it plays, and does no work while paused; before, it stepped ten times a second.
 - A carried take's ring around the box under the pointer now follows the pointer as it moves, and costs nothing while the pointer is still; before, it redrew ten times a second the whole time a take was carried.
 - On Takes, scrolling right after picking a day or opening a take from Today now moves the day in the header at once; before, the list ignored your scroll for almost a second.

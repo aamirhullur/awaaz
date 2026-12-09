@@ -211,16 +211,34 @@ import Testing
         #expect(!result.isAllUser)
     }
 
-    @Test func awaazsOwnPasteKeyStrokeIsNotThePersonsInput() throws {
+    @Test func aKeyHeldFromBeforeThePasteMakesNoLaterChangeThePersons() throws {
         let watch = WatchHarness()
         // ADR 0005 D176
         watch.clock.press()
+        watch.clock.advance(by: 0.1)
         watch.paste("Hello :smile:")
         watch.clock.advance(by: 0.3)
         watch.appReplaces(watch.range(of: ":smile:"), with: "\u{FFFC}")
         watch.takeStartsElsewhere()
         let result = try #require(watch.results.first)
         #expect(!result.isAllUser)
+    }
+
+    @Test func aKeyHeldThroughThePasteIsThePersonsWheneverItRepeats() throws {
+        let watch = WatchHarness()
+        watch.clock.press()
+        watch.paste("ask about Edneee")
+        for _ in 0..<2 {
+            watch.clock.advance(by: 0.03)
+            watch.clock.press()
+            let end = watch.field.text.utf16.count
+            watch.field.delete((end - 1)..<end)
+            watch.notify()
+        }
+        watch.takeStartsElsewhere()
+        let result = try #require(watch.results.first)
+        #expect(result.final == "ask about Edne")
+        #expect(result.isAllUser)
     }
 
     @Test func anEditStraddlingTheEdgeEndsTheWatchWithoutAResult() {
