@@ -160,6 +160,30 @@ import Testing
         #expect(card.windows.count == 1 && asked.announced.isEmpty)
     }
 
+    @Test func theNextAskWaitsForTheMenuItsAnswerOpenedToClose() async throws {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        asked.cards.answers = { call, _ in rig.watcher.answered(call) }
+        rig.microphone.post(["us.zoom.xos"])
+        try #require(await rig.holdsTheMicrophone())
+        try #require(await eventually { card.card.isShown })
+        rig.microphone.post(["us.zoom.xos", CallWatcherTests.parley])
+        try #require(await eventually { rig.watcher.calls.count == 2 })
+        try #require(await rig.holdsTheMicrophone())
+        for _ in 0..<20 { await Task.yield() }
+        try #require(rig.watcher.asking == Self.zoom)
+        asked.cards.menuOpens()
+        #expect(await eventually { rig.watcher.asking == CallWatcherTests.parleyCall })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!card.card.isShown, "no ask beside the open menu")
+        #expect(asked.announced.count == 1)
+        asked.cards.menuCloses()
+        #expect(await eventually { card.card.isShown })
+        #expect(asked.announced.count == 2)
+    }
+
     static func review(at location: String?) -> CalendarEvent {
         let now = Date.now
         return CalendarEvent(

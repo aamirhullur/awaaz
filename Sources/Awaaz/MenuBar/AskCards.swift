@@ -43,6 +43,8 @@ final class AskCards {
         card.dismiss()
     }
 
+    func menuCloses() {}
+
     private func follow() {
         withObservationTracking {
             sync(watcher.asking)

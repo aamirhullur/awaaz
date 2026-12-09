@@ -236,7 +236,7 @@ Which apps carry calls is data, not conditionals: `CallApps.calls` maps each cal
 
 ### D34. A call is asked about once, from any app that holds a microphone for 2 s, never while a meeting records, and ends 15 s after it leaves the microphone
 
-Where: `Sources/AwaazMeetings/CallWatch.swift` (CallWatch, CallWatch.MicUser.isSteady, CallWatch.Call.id, CallWatch.micUsers(_:rules:), CallWatch.graceEnded(_:), CallWatch.quit(_:), CallWatch.meeting(isRunning:), CallWatch.answered(_:keeps:rules:), CallWatch.next()), `Tests/AwaazMeetingsTests/CallWatchTests.swift` (CallWatchTests)
+Where: `Sources/AwaazMeetings/CallWatch.swift` (CallWatch, CallWatch.MicUser.isSteady, CallWatch.Call.id, CallWatch.micUsers(_:rules:), CallWatch.graceEnded(_:rules:), CallWatch.quit(_:rules:), CallWatch.meeting(isRunning:rules:), CallWatch.answered(_:keeps:rules:), CallWatch.next()), `Tests/AwaazMeetingsTests/CallWatchTests.swift` (CallWatchTests)
 
 The watch is a value: it takes the apps using a microphone, as the app reads them from InputUse (ADR 0003 D200, which already folds a browser's helpers into the browser and leaves Awaaz's own process out), and the person's rules, and returns what to do: ask, start, take back an ask, wait out a call's end, resume it, or end it. Nothing in it reads hardware, a clock or the screen, so every rule is tested with plain values; the app sleeps the grace and tells the watch when it ran out (D39).
 

@@ -146,7 +146,7 @@ import Testing
         _ = ends.micUsers([zoom], rules: [:])
         _ = ends.micUsers([zoom, parley], rules: [:])
         #expect(ends.micUsers([parley], rules: [:]) == [.grace(zoomCall)])
-        #expect(ends.graceEnded(zoomCall) == [.ended(zoomCall), .ask(parleyCall)])
+        #expect(ends.graceEnded(zoomCall, rules: [:]) == [.ended(zoomCall), .ask(parleyCall)])
         var never = CallWatch(ownBundleID: own)
         _ = never.micUsers([zoom], rules: [:])
         _ = never.micUsers([zoom, parley], rules: [:])
@@ -156,7 +156,7 @@ import Testing
         var quits = CallWatch(ownBundleID: own)
         _ = quits.micUsers([zoom], rules: [:])
         _ = quits.micUsers([zoom, parley], rules: [:])
-        #expect(quits.quit(zoom.bundleID) == [.ended(zoomCall), .ask(parleyCall)])
+        #expect(quits.quit(zoom.bundleID, rules: [:]) == [.ended(zoomCall), .ask(parleyCall)])
     }
 
     // ADR 0017 D34
@@ -188,14 +188,71 @@ import Testing
         _ = kept.micUsers([zoom, parley], rules: [:])
         #expect(kept.answered(zoomCall, keeps: true, rules: [:]) == [])
         #expect(kept.micUsers([zoom, parley], rules: [:]) == [])
-        #expect(kept.meeting(isRunning: true) == [])
-        #expect(kept.meeting(isRunning: false) == [])
+        #expect(kept.meeting(isRunning: true, rules: [:]) == [])
+        #expect(kept.meeting(isRunning: false, rules: [:]) == [])
         #expect(kept.micUsers([zoom, parley], rules: [:]) == [])
         var failed = CallWatch(ownBundleID: own)
         _ = failed.micUsers([zoom], rules: [:])
         _ = failed.micUsers([zoom, parley], rules: [:])
         #expect(failed.answered(zoomCall, keeps: true, rules: [:]) == [])
-        #expect(failed.meeting(isRunning: false) == [.ask(parleyCall)])
+        #expect(failed.meeting(isRunning: false, rules: [:]) == [.ask(parleyCall)])
+    }
+
+    // ADR 0017 D34
+    @Test func aCallWaitingThatLetsGoOfTheMicrophoneForAMomentIsAskedOnceItHoldsItAgain() {
+        let zoomCall = call(zoom, .zoom)
+        let parleyCall = call(parley, nil)
+        let parleyBack = User(bundleID: parley.bundleID, name: parley.name)
+        var after = CallWatch(ownBundleID: own)
+        _ = after.micUsers([zoom], rules: [:])
+        #expect(after.micUsers([zoom, parley], rules: [:]) == [])
+        #expect(after.micUsers([zoom], rules: [:]) == [.grace(parleyCall)])
+        #expect(after.micUsers([zoom, parleyBack], rules: [:]) == [.resume(parleyCall)])
+        #expect(after.answered(zoomCall, rules: [:]) == [])
+        #expect(after.micUsers([zoom, parley], rules: [:]) == [.ask(parleyCall)])
+        var during = CallWatch(ownBundleID: own)
+        _ = during.micUsers([zoom], rules: [:])
+        _ = during.micUsers([zoom, parley], rules: [:])
+        _ = during.micUsers([zoom], rules: [:])
+        #expect(during.answered(zoomCall, rules: [:]) == [])
+        #expect(
+            during.micUsers([zoom, parley], rules: [:]) == [.resume(parleyCall), .ask(parleyCall)])
+    }
+
+    // ADR 0017 D34
+    @Test func anAlwaysStartThatFailsAsksTheCallsWaitingAndThoseThatHeldTheMicrophoneMeanwhile() {
+        let zoomCall = call(zoom, .zoom)
+        let parleyCall = call(parley, nil)
+        let rules: [String: CallRule] = [slack.bundleID: .always]
+        var watch = CallWatch(ownBundleID: own)
+        #expect(watch.micUsers([zoom], rules: rules) == [.ask(zoomCall)])
+        #expect(watch.micUsers([zoom, slack], rules: rules) == [])
+        #expect(watch.micUsers([zoom, slack, parley], rules: rules) == [])
+        #expect(watch.answered(zoomCall, rules: rules) == [.start(call(slack, .slackHuddle))])
+        #expect(watch.micUsers([zoom, slack, parley, chromeOnMeet], rules: rules) == [])
+        #expect(watch.asking == nil, "nothing is asked while the start is under way")
+        #expect(watch.meeting(isRunning: false, rules: rules) == [.ask(parleyCall)])
+        #expect(watch.answered(parleyCall, rules: rules) == [.ask(call(chromeOnMeet, .meet))])
+    }
+
+    // ADR 0017 D34
+    @Test func theCallWaitingIsAskedUnderTheRulesAsTheyStandWhenItsTurnComes() {
+        let zoomCall = call(zoom, .zoom)
+        let never: [String: CallRule] = [parley.bundleID: .never]
+        var ends = CallWatch(ownBundleID: own)
+        _ = ends.micUsers([zoom], rules: [:])
+        _ = ends.micUsers([zoom, parley], rules: [:])
+        _ = ends.micUsers([parley], rules: [:])
+        #expect(ends.graceEnded(zoomCall, rules: never) == [.ended(zoomCall)])
+        var quits = CallWatch(ownBundleID: own)
+        _ = quits.micUsers([zoom], rules: [:])
+        _ = quits.micUsers([zoom, parley], rules: [:])
+        #expect(quits.quit(zoom.bundleID, rules: never) == [.ended(zoomCall)])
+        var failed = CallWatch(ownBundleID: own)
+        _ = failed.micUsers([zoom], rules: [:])
+        _ = failed.micUsers([zoom, parley], rules: [:])
+        _ = failed.answered(zoomCall, keeps: true, rules: [:])
+        #expect(failed.meeting(isRunning: false, rules: never) == [])
     }
 
     @Test func aSecondCallAppWhileOneRecordsStartsNoSecondMeeting() {
@@ -203,7 +260,7 @@ import Testing
         let rules: [String: CallRule] = [zoom.bundleID: .always, slack.bundleID: .always]
         #expect(watch.micUsers([zoom], rules: rules) == [.start(call(zoom, .zoom))])
         #expect(watch.micUsers([zoom, slack], rules: rules) == [])
-        #expect(watch.meeting(isRunning: true) == [])
+        #expect(watch.meeting(isRunning: true, rules: [:]) == [])
         #expect(watch.micUsers([zoom, slack, chromeOnMeet], rules: [:]) == [])
     }
 
@@ -219,9 +276,9 @@ import Testing
         #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
         #expect(watch.micUsers([], rules: [:]) == [])
         #expect(watch.asking == zoomCall)
-        #expect(watch.graceEnded(zoomCall) == [.ended(zoomCall)])
+        #expect(watch.graceEnded(zoomCall, rules: [:]) == [.ended(zoomCall)])
         #expect(watch.asking == nil)
-        #expect(watch.graceEnded(zoomCall) == [])
+        #expect(watch.graceEnded(zoomCall, rules: [:]) == [])
         #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
     }
 
@@ -232,19 +289,19 @@ import Testing
         watch.answered(zoomCall, rules: [:])
         #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
         #expect(watch.micUsers([zoom], rules: [:]) == [.resume(zoomCall)])
-        #expect(watch.graceEnded(zoomCall) == [])
+        #expect(watch.graceEnded(zoomCall, rules: [:]) == [])
         #expect(watch.micUsers([zoom], rules: [:]) == [])
     }
 
     @Test func anAskIsTakenBackWhenARecordingStarts() {
         var watch = CallWatch(ownBundleID: own)
         _ = watch.micUsers([zoom], rules: [:])
-        #expect(watch.meeting(isRunning: true) == [.withdraw(call(zoom, .zoom))])
+        #expect(watch.meeting(isRunning: true, rules: [:]) == [.withdraw(call(zoom, .zoom))])
     }
 
     @Test func aMeetingStillStartingHoldsAsksBack() {
         var watch = CallWatch(ownBundleID: own)
-        _ = watch.meeting(isRunning: true)
+        _ = watch.meeting(isRunning: true, rules: [:])
         #expect(watch.micUsers([zoom], rules: [zoom.bundleID: .always]) == [])
         #expect(watch.asking == nil)
     }
@@ -254,11 +311,11 @@ import Testing
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
         watch.answered(zoomCall, rules: [:])
-        _ = watch.meeting(isRunning: true)
-        _ = watch.meeting(isRunning: false)
+        _ = watch.meeting(isRunning: true, rules: [:])
+        _ = watch.meeting(isRunning: false, rules: [:])
         #expect(watch.micUsers([zoom], rules: [:]) == [])
         #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
-        #expect(watch.graceEnded(zoomCall) == [.ended(zoomCall)])
+        #expect(watch.graceEnded(zoomCall, rules: [:]) == [.ended(zoomCall)])
         #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
     }
 
@@ -291,8 +348,8 @@ import Testing
         _ = watch.micUsers([zoom], rules: [:])
         watch.answered(zoomCall, rules: [:])
         #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
-        #expect(watch.quit(zoom.bundleID) == [.ended(zoomCall)])
-        #expect(watch.graceEnded(zoomCall) == [])
+        #expect(watch.quit(zoom.bundleID, rules: [:]) == [.ended(zoomCall)])
+        #expect(watch.graceEnded(zoomCall, rules: [:]) == [])
         #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
     }
 

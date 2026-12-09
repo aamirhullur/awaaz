@@ -70,7 +70,7 @@ import Testing
         case recorderToolWithNoOpenApp, backgroundOnlyApp, coreSpeech, avconferencedForFaceTime
         case awaazDev, voiceMemos, granolaTakingNotes, krispBesideASlackCall
         case recorderWhoseIdHasOtherCapitals, siri, dictationAndVoiceControl
-        case speechRecognitionServer, screenRecorders, musicApps
+        case speechRecognitionServer, screenRecorders, musicApps, mainStage, setappBuilds
 
         var testDescription: String { rawValue }
     }
@@ -177,6 +177,20 @@ import Testing
                 mac.onMicrophone(id, inside: name, at: "Contents/MacOS/\(name)")
             }
             expected = []
+        case .mainStage:
+            let id = "com.apple.mainstage3"
+            try mac.open("MainStage", id: id)
+            mac.onMicrophone(id, inside: "MainStage", at: "Contents/MacOS/MainStage")
+            expected = []
+        case .setappBuilds:
+            for (name, id) in [
+                ("CleanShot X", "pl.maketheweb.cleanshotx-setapp"),
+                ("Softphone", "com.example.softphone-setapp"),
+            ] {
+                try mac.open(name, id: id)
+                mac.onMicrophone(id, inside: name, at: "Contents/MacOS/\(name)")
+            }
+            expected = ["Record Softphone Call"]
         }
         #expect(mac.offered() == expected)
     }

@@ -78,7 +78,7 @@ final class CallWatcher {
     @ObservationIgnored private var holding: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var steady: Set<String> = []
     @ObservationIgnored private var reads: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var schedules: [String: [CalendarEvent]] = [:]
+    @ObservationIgnored private(set) var schedules: [String: [CalendarEvent]] = [:]
     @ObservationIgnored private let logger = Logger.app
 
     init(ownBundleID: String = AppFlavor.prodBundleID, parts: Parts = Parts()) {
@@ -139,7 +139,7 @@ final class CallWatcher {
 
     func meeting(isRunning: Bool) {
         guard starting == nil, held == nil else { return }
-        act(on: watch.meeting(isRunning: isRunning))
+        act(on: watch.meeting(isRunning: isRunning, rules: rules()))
     }
 
     func answered(_ call: CallWatch.Call) {
@@ -173,7 +173,7 @@ final class CallWatcher {
         held = nil
         guard kept || rules()[call.ruleKey] == .always else {
             logger.notice("call watch: a held start's rule is no longer Always")
-            act(on: watch.meeting(isRunning: meetingRuns()))
+            act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
             return
         }
         start(call)
@@ -221,7 +221,7 @@ final class CallWatcher {
         letGo(bundleID)
         tabs[bundleID] = nil
         forgets.removeValue(forKey: bundleID)?.cancel()
-        act(on: watch.quit(bundleID))
+        act(on: watch.quit(bundleID, rules: rules()))
         calls = watch.calls
     }
 
@@ -360,7 +360,7 @@ final class CallWatcher {
                 if asking == call { ask(nil) }
                 if held?.call == call {
                     held = nil
-                    act(on: watch.meeting(isRunning: meetingRuns()))
+                    act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
                 }
                 graces.removeValue(forKey: call.id)?.cancel()
                 if !apps.contains(call.bundleID) { tabs[call.bundleID] = nil }
@@ -388,7 +388,7 @@ final class CallWatcher {
             guard let self else { return }
             starting = nil
             if !started { logger.error("call watch: a call its rule records did not start") }
-            act(on: watch.meeting(isRunning: meetingRuns()))
+            act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
         }
     }
 
@@ -411,7 +411,7 @@ final class CallWatcher {
             try? await clock.sleep(for: MeetingCoordinator.endGrace)
             guard !Task.isCancelled, let self else { return }
             graces[call.id] = nil
-            act(on: watch.graceEnded(call))
+            act(on: watch.graceEnded(call, rules: rules()))
         }
     }
 }
