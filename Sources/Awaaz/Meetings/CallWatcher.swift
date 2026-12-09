@@ -24,6 +24,8 @@ final class CallWatcher {
         }
         var workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
         var clock: any Clock<Duration> = ContinuousClock()
+        // ADR 0017 D50
+        var calendar: any MeetingCalendar = NoCalendar()
 
         static var quiet: Parts {
             var parts = Parts()
@@ -40,6 +42,9 @@ final class CallWatcher {
             AsyncStream { $0.finish() }
         }
     }
+
+    // ADR 0017 D34
+    static let hold: Duration = .seconds(2)
 
     private struct Tab {
         var generation: Int
