@@ -19,6 +19,36 @@ extension E2E {
             case axScroll
             case axStep
             case axPage
+            case keyPageUp
+            case keyPageDown
+            case keyUp
+            case keyDown
+            case keyHome
+            case keyEnd
+            case keySpace
+            case keyShiftSpace
+
+            var key: (code: CGKeyCode, flags: CGEventFlags)? {
+                switch self {
+                case .keyPageUp: (code: 116, flags: [])
+                case .keyPageDown: (code: 121, flags: [])
+                case .keyUp: (code: 126, flags: [])
+                case .keyDown: (code: 125, flags: [])
+                case .keyHome: (code: 115, flags: [])
+                case .keyEnd: (code: 119, flags: [])
+                case .keySpace: (code: 49, flags: [])
+                case .keyShiftSpace: (code: 49, flags: .maskShift)
+                default: nil
+                }
+            }
+
+            static var keys: [Input] { allCases.filter { $0.key != nil } }
+        }
+
+        enum Session: String {
+            case plain
+            case assisted
+            case keyboard
         }
 
         enum State: String, CaseIterable {
@@ -40,8 +70,10 @@ extension E2E {
 
         static let unmarked: [Input] = [.axScroll, .axPage]
 
-        static func plan(loaded: Bool, assisted: Bool) -> [(State, Input, Int)] {
-            let inputs: [Input] = assisted ? unmarked : Input.allCases
+        static func plan(loaded: Bool, _ kind: Session) -> [(State, Input, Int)] {
+            guard kind != .keyboard else { return [] }
+            let assisted = kind == .assisted
+            let inputs: [Input] = assisted ? unmarked : Input.allCases.filter { $0.key == nil }
             let moves: [Input] = assisted ? unmarked : moving
             let rest: [(State, Input, Int)] = inputs.map { (State.rest, $0, 0) }
             let jump: [(State, Input, Int)] = [0, 100].flatMap { delay in
@@ -58,6 +90,16 @@ extension E2E {
                 repeating: (State.resume, Input.notch, 0), count: assisted ? 0 : 2)
             let pages: [(State, Input, Int)] = [(State.pages, Input.axPage, 0)]
             return rest + jump + catchUp + idle + resume + pages
+        }
+
+        static func keyPlan(_ keys: [Input], rounds: Int) -> [(State, Input, Int)] {
+            let rest: [(State, Input, Int)] = keys.map { (State.rest, $0, 0) }
+            let jump: [(State, Input, Int)] = [0, 100].flatMap { delay in
+                keys.map { (State.jump, $0, delay) }
+            }
+            let once: [(State, Input, Int)] = keys.map { (State.catchUp, $0, 0) }
+            let catchUp = Array(repeating: once, count: rounds).flatMap { $0 }
+            return rest + jump + catchUp
         }
 
         static var swipe: [Pointer.Wheel] {
@@ -83,14 +125,15 @@ extension E2E {
             try FileManager.default.createDirectory(
                 at: Self.folder, withIntermediateDirectories: true)
             let record = Record(file: Self.folder.appending(path: "inputs.log"))
-            for assisted in [false, true] {
-                try await Self.session(assisted: assisted, record)
+            for kind in [Session.plain, .assisted, .keyboard] {
+                try await Self.session(kind, record)
             }
         }
 
-        static func session(assisted: Bool, _ record: Record) async throws {
-            let appLog = folder.appending(path: assisted ? "app-assisted.log" : "app.log")
-            record.note("session assisted \(assisted)")
+        static func session(_ kind: Session, _ record: Record) async throws {
+            let appLog = folder.appending(
+                path: kind == .plain ? "app.log" : "app-\(kind.rawValue).log")
+            record.note("session \(kind.rawValue)")
             try await withApp(
                 opensWindow: false,
                 arguments: { _ in
@@ -98,7 +141,8 @@ extension E2E {
                         MeetingFixture.flag, E2EMode.heardFlag, MeetingLive.heard,
                         E2EMode.holdToTalkFlag, PanelProbe.flag,
                         appLog.path(percentEncoded: false), PanelProbe.seedFlag,
-                    ] + (assisted ? [PanelProbe.assistedFlag] : [])
+                    ] + (kind == .assisted ? [PanelProbe.assistedFlag] : [])
+                        + (kind == .keyboard ? ["-AppleKeyboardUIMode", "2"] : [])
                 }
             ) { app in
                 try #require(app.statusItem).press()
@@ -129,12 +173,31 @@ extension E2E {
                     "actions area \(lines.role ?? "none") \(lines.actions)"
                         + " bar \(bar.role ?? "none") \(bar.actions)"
                         + " row \(Self.rowAbove(probe)?.actions ?? [])")
+                var keys: [Input] = []
+                do {
+                    switch kind {
+                    case .plain:
+                        keys = try await Self.scan(probe, ["opened", "clicked"], Input.keys)
+                    case .keyboard:
+                        let quiet = Input.keys.filter { ![.keySpace, .keyShiftSpace].contains($0) }
+                        keys = try await Self.scan(
+                            probe, ["opened", "tab 1", "tab 2", "tab 3", "tab 4"], quiet,
+                            stopsAtFirst: true)
+                    case .assisted:
+                        break
+                    }
+                } catch {
+                    record.note("scan error \(error)")
+                }
                 var refusal: Presence.Refusal?
                 for loaded in [false, true] where refusal == nil {
+                    let trials =
+                        Self.plan(loaded: loaded, kind)
+                        + Self.keyPlan(keys, rounds: kind == .keyboard ? 1 : 2)
+                    if trials.isEmpty { continue }
                     let burners = try loaded ? Self.burners() : []
                     record.note("load \(loaded) burners \(burners.count)")
-                    for (state, input, delay) in Self.plan(loaded: loaded, assisted: assisted)
-                    where refusal == nil {
+                    for (state, input, delay) in trials where refusal == nil {
                         do {
                             try await Self.trial(state, input, delay, loaded: loaded, probe)
                         } catch {
@@ -304,7 +367,63 @@ extension E2E {
                 }
             case .axPage:
                 page("AXScrollUpByPage", probe)
+            case .keyPageUp, .keyPageDown, .keyUp, .keyDown, .keyHome, .keyEnd, .keySpace,
+                .keyShiftSpace:
+                press(input, probe)
             }
+        }
+
+        static func press(_ input: Input, _ probe: Panel) {
+            guard let key = input.key else { return }
+            probe.record.note(
+                "input key \(input.rawValue) keys \(MeetingLive.holdsTheKeys(probe.app))")
+            Keyboard.press(key.code, flags: key.flags, to: probe.app.pid)
+        }
+
+        static func scan(
+            _ probe: Panel, _ focuses: [String], _ keys: [Input], stopsAtFirst: Bool = false
+        ) async throws -> [Input] {
+            var movers: [Input] = []
+            for focus in focuses {
+                if focus == "clicked" {
+                    probe.record.note("click a line at \(probe.middle)")
+                    try Pointer.move(to: probe.middle)
+                    try Pointer.mouse(.leftMouseDown, at: probe.middle)
+                    try await pause(60)
+                    try Pointer.mouse(.leftMouseUp, at: probe.middle)
+                    try await pause(200)
+                } else if focus.hasPrefix("tab") {
+                    probe.record.note("press tab")
+                    Keyboard.press(Keyboard.tab, to: probe.app.pid)
+                    try await pause(300)
+                }
+                for input in keys {
+                    try probe.bar.set("AXValue", 0.5 as NSNumber)
+                    _ = try await probe.tail.quiet(for: 300, timeout: 3000)
+                    let before = MeetingLive.position(probe.bar)
+                    press(input, probe)
+                    var moved = false
+                    var said = "no key note"
+                    for _ in 0..<70 {
+                        for line in probe.tail.lines() {
+                            if line.contains(" key moves ") {
+                                said = String(line.split(separator: "|").first ?? "")
+                            }
+                            if line.contains("key moves true") || line.contains(" clip clip y ") {
+                                moved = true
+                            }
+                        }
+                        try await pause(10)
+                    }
+                    probe.record.note(
+                        "scan \(focus) \(input.rawValue) moved \(moved) from \(before)"
+                            + " to \(MeetingLive.position(probe.bar)) app \(said)")
+                    if moved, !movers.contains(input) { movers.append(input) }
+                }
+                if stopsAtFirst, !movers.isEmpty { break }
+            }
+            probe.record.note("scan movers \(movers.map(\.rawValue))")
+            return movers
         }
 
         static func page(_ action: String, _ probe: Panel) {
