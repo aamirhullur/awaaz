@@ -160,4 +160,19 @@ import Testing
         #expect(result.final == "Hello \u{FFFC} to Edne")
         #expect(!result.isAllUser)
     }
+
+    @Test(arguments: EventStamp.allCases)
+    func aPersonsKeyEventIsRecordedAtTheTimeTheTapReadsFromIt(_ stamp: EventStamp) throws {
+        let keys = PersonKeys()
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
+        let wentDown = ProcessInfo.processInfo.systemUptime - 2
+        let events = try SystemKeyEvents.events(for: .delete, in: nil)
+        for event in events {
+            event.setIntegerValueField(.eventSourceUserData, value: 0)
+            event.timestamp = stamp.at(uptime: wentDown)
+            monitor.handle(HotkeyMonitor.TapEvent(event, type: event.type))
+        }
+        #expect(keys.downs == 1)
+        #expect(abs(keys.lastDown - wentDown) < 0.001)
+    }
 }
