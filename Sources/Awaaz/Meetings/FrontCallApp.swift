@@ -62,6 +62,7 @@ final class FrontCallApp {
     var start: ManualStart { app.map(ManualStart.app) ?? .everyApp }
 
     @ObservationIgnored private let parts: Parts
+    @ObservationIgnored private var following: pid_t?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var reading: Task<Void, Never>?
 
@@ -93,7 +94,7 @@ final class FrontCallApp {
     private func noticed(_ app: NSRunningApplication, quit: Bool) {
         guard let front = parts.read(app) else { return }
         if quit {
-            self.quit(front.bundleID)
+            self.quit(front)
         } else {
             activated(front)
         }
@@ -106,8 +107,9 @@ final class FrontCallApp {
         reading = nil
     }
 
-    func quit(_ bundleID: String) {
-        guard app?.bundleID == bundleID else { return }
+    func quit(_ front: Front) {
+        guard following == front.pid else { return }
+        following = nil
         reading?.cancel()
         reading = nil
         app = nil
@@ -117,6 +119,7 @@ final class FrontCallApp {
         guard !AppFlavor.isAwaaz(front.bundleID) else { return }
         reading?.cancel()
         reading = nil
+        following = front.pid
         let app = CallApp(bundleID: front.bundleID, name: front.name)
         guard !CallApp.neverCallIDs.contains(front.bundleID.lowercased()) else {
             self.app = nil
