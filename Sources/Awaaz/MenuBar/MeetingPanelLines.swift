@@ -55,6 +55,7 @@ struct MeetingPanelLines: View {
             old, new in
             place = new
             if follow.assisted != Self.assistive { follow.assisted = Self.assistive }
+            let jumping = follow.isJumping
             let request = follow.moved(from: old, to: new, by: mover)
             PanelProbe.note(
                 "moved \(mover) \(Self.probe(old)) -> \(Self.probe(new)) req \(request)"
@@ -63,7 +64,7 @@ struct MeetingPanelLines: View {
                 landing = false
                 scroll(follow.settled(at: new), at: new)
             } else {
-                scroll(request, at: new)
+                scroll(request, at: new, replacing: jumping)
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) {
@@ -186,6 +187,7 @@ struct MeetingPanelLines: View {
     private func marked(_ mark: OverlayScroller.Mark) {
         var here = place
         here.offset = mark.offset
+        let jumping = follow.isJumping
         let request =
             switch mark.kind {
             case .liveStarted: follow.marked(.live, at: here)
@@ -196,7 +198,7 @@ struct MeetingPanelLines: View {
         PanelProbe.note(
             "mark \(mark.kind) at \(Self.probe(here)) req \(request)"
                 + " byUser \(position.isPositionedByUser) \(follow.probe)")
-        scroll(request, at: here)
+        scroll(request, at: here, replacing: jumping)
     }
 
     private static func probe(_ place: LinesFollow.Place) -> String {
@@ -211,23 +213,32 @@ struct MeetingPanelLines: View {
             || PanelProbe.assisted
     }
 
-    private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
+    private func scroll(
+        _ request: LinesFollow.Scroll, at here: LinesFollow.Place, replacing jumping: Bool = false
+    ) {
         if request != .stay {
             PanelProbe.note(
                 "scroll \(request) at \(Self.probe(here)) byUser \(position.isPositionedByUser)"
-                    + " systemReduceMotion \(systemReduceMotion) animated \(!reduceMotion)")
+                    + " systemReduceMotion \(systemReduceMotion) animated \(!reduceMotion)"
+                    + " jumping \(jumping)")
         }
         switch request {
         case .stay:
             break
         case .hold:
             guard !position.isPositionedByUser else { break }
-            withTransaction(Transaction(animation: nil)) {
-                position.scrollTo(y: here.offset)
+            if jumping, !reduceMotion {
+                withAnimation(Brand.Meeting.holdMove) {
+                    position.scrollTo(y: here.offset)
+                }
+            } else {
+                withTransaction(Transaction(animation: nil)) {
+                    position.scrollTo(y: here.offset)
+                }
             }
         case .bottom:
-            landing = reduceMotion
-            withAnimation(reduceMotion ? nil : Brand.Meeting.rowMove) {
+            landing = true
+            withTransaction(Transaction(animation: nil)) {
                 position.scrollTo(y: here.bottom)
             }
         case .end:
