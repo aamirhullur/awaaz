@@ -4,6 +4,8 @@ import SwiftUI
 struct MeetingPanelLines: View {
     let excerpt: MeetingExcerpt
     let isPaused: Bool
+    // ADR 0011 D396
+    var shorter: CGFloat = 0
     var names = ShortNames([])
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
@@ -63,7 +65,7 @@ struct MeetingPanelLines: View {
         .accessibilityIdentifier("meeting.lines")
         .frame(
             height: Brand.Meeting.linesHeight + Brand.Meeting.sectionGap
-                + Brand.Meeting.linesEnd
+                + Brand.Meeting.linesEnd - shorter
         )
         .mask { edges }
         .overlay {

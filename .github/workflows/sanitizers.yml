@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# ADR 0014 D121
+concurrency:
+  group: sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ADR 0014 D6
   gate:
@@ -53,8 +58,9 @@ jobs:
         run: script/restore-mtimes.py .build-tsan/file-times.json
       - name: Thread Sanitizer
         run: script/verify.py thread
+      # ADR 0014 D4
       - name: Save build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -67,3 +73,43 @@ jobs:
         with:
           name: thread-logs
           path: .build-tsan/verify-logs
+
+  # ADR 0014 D121
+  address:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-asan
+            ~/Library/Caches/awaaz-verify
+          key: address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        run: script/restore-mtimes.py .build-asan/file-times.json
+      - name: Address Sanitizer
+        run: script/verify.py address
+      # ADR 0014 D4
+      - name: Save build
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-asan
+            ~/Library/Caches/awaaz-verify
+          key: address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: address-logs
+          path: .build-asan/verify-logs
