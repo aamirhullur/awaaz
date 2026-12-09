@@ -49,6 +49,17 @@ final class MeetingWindow: NSPanel {
     override var canBecomeKey: Bool { reach == .keys }
     override var canBecomeMain: Bool { false }
 
+    // ADR 0011 D384
+    static let keyGoes = Notification.Name("MeetingWindow.keyGoes")
+    static let keyWent = Notification.Name("MeetingWindow.keyWent")
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        NotificationCenter.default.post(name: Self.keyGoes, object: self)
+        super.sendEvent(event)
+        NotificationCenter.default.post(name: Self.keyWent, object: self)
+    }
+
     override func cancelOperation(_ sender: Any?) {
         closes()
     }

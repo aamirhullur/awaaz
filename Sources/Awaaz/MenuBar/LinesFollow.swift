@@ -79,7 +79,7 @@ nonisolated struct LinesFollow: Equatable {
         asked = .stay
         from = nil
         scrolling = false
-        if marker == .scroller {
+        if marker == .scroller || marker == .key {
             if reading {
                 read(to: place)
             } else {
