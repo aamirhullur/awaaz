@@ -372,6 +372,7 @@ final class TakeCoordinator {
         learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }
         learning.latestPaste = { [weak self] in self?.latestPaste }
         learning.outcomesChanged = { [weak history] in history?.reload() }
+        preview.wentIdle = { [weak learning] in learning?.showWhenFree() }
         history.pasteAgainAction = { [weak self] id in
             await self?.pasteAgain(take: id) ?? .failed("awaaz is not ready to paste")
         }
@@ -2067,6 +2068,7 @@ final class TakeCoordinator {
         sessions[id] = nil
         if currentID == id { currentID = nil }
         resumeCarryIfIdle()
+        learning.showWhenFree()
         Signposts.takes.endInterval("take", session.interval)
         let turns = session.turns
         let captureTask = session.captureTask
@@ -2114,6 +2116,7 @@ final class TakeCoordinator {
         sessions[id] = nil
         if currentID == id { currentID = nil }
         resumeCarryIfIdle()
+        learning.showWhenFree()
         let turns = session.turns
         turns.insert.done.finish()
         // ADR 0002 D27

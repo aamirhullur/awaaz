@@ -1,5 +1,6 @@
 import AVFAudio
 import AwaazSpeech
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -46,13 +47,9 @@ import Testing
         let url = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-speech-\(UUID().uuidString).aiff")
         defer { try? FileManager.default.removeItem(at: url) }
-        let say = Process()
-        say.executableURL = URL(filePath: "/usr/bin/say")
-        say.arguments = ["-o", url.path(percentEncoded: false), sentence]
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-            say.terminationHandler = { _ in done.resume() }
-            do { try say.run() } catch { done.resume(throwing: error) }
-        }
+        let say = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/say"), ["-o", url.path(percentEncoded: false), sentence])
+        guard say.succeeded else { throw ChildProcess.Failed(say) }
         let file = try AVAudioFile(forReading: url)
         guard
             let read = AVAudioPCMBuffer(
