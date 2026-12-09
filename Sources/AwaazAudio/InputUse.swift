@@ -94,6 +94,15 @@ struct HAL: Sendable {
             AudioObjectPropertyAddress(
                 mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
         }
+
+        // ADR 0003 D201
+        var name: String { "object \(object) \(Self.code(selector)) in \(Self.code(scope))" }
+
+        static func code(_ value: UInt32) -> String {
+            let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }
+            guard bytes.allSatisfy({ (0x20..<0x7F).contains($0) }) else { return String(value) }
+            return "'" + String(decoding: bytes, as: UTF8.self) + "'"
+        }
     }
 
     struct Device: Hashable, Sendable {
@@ -161,6 +170,8 @@ private final class InputWatch: Sendable {
         var last: Read?
         var told: AudioUse?
         var isCancelled = false
+        var ticking: HAL.Action?
+        var refused: Set<HAL.Signal> = []
     }
 
     private struct Read {
@@ -171,6 +182,8 @@ private final class InputWatch: Sendable {
 
     // ADR 0003 D220
     static let tie: Duration = .milliseconds(250)
+    // ADR 0003 D221
+    static let again: Duration = .seconds(1)
 
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input-use")
     private let state = Mutex(State())
@@ -195,14 +208,18 @@ private final class InputWatch: Sendable {
 
     func cancel() {
         queue.async { [self] in
-            let listening = state.withLock { state in
+            let (listening, ticking) = state.withLock { state in
                 state.isCancelled = true
-                defer { state.listening = [:] }
-                return state.listening
+                defer {
+                    state.listening = [:]
+                    state.ticking = nil
+                }
+                return (state.listening, state.ticking)
             }
             for (signal, listener) in listening {
                 hal.unlisten(signal, queue, listener)
             }
+            ticking?()
         }
     }
 
@@ -210,6 +227,7 @@ private final class InputWatch: Sendable {
         guard !state.withLock({ $0.isCancelled }) else { return }
         let listed = hal.processes()
         let devices = hal.inputDevices()
+        tick(whileRunning: devices.contains(where: \.isRunning))
         let wanted = Self.signals(of: listed, devices: devices.map(\.object))
         let (added, removed) = state.withLock { state in
             (
@@ -218,19 +236,31 @@ private final class InputWatch: Sendable {
             )
         }
         var made: [HAL.Signal: HAL.Listener] = [:]
+        var refused: [HAL.Signal: OSStatus] = [:]
         for signal in added {
             let listener: HAL.Listener = { [weak self] _, _ in self?.look(after: signal) }
             let status = hal.listen(signal, queue, listener)
-            if status != noErr {
-                Log.audio.error("input use listener failed: \(status, privacy: .public)")
+            // ADR 0003 D201
+            guard status == noErr else {
+                refused[signal] = status
+                continue
             }
             made[signal] = listener
         }
         for (signal, listener) in removed {
             hal.unlisten(signal, queue, listener)
         }
+        let unlogged = state.withLock { state in
+            defer { state.refused = Set(refused.keys) }
+            return refused.filter { !state.refused.contains($0.key) }
+        }
+        for (signal, status) in unlogged {
+            Log.audio.error(
+                "input use listener failed on \(signal.name, privacy: .public): \(status, privacy: .public)"
+            )
+        }
         // ADR 0003 D202
-        let found = added.isEmpty ? listed : hal.processes()
+        let found = made.isEmpty ? listed : hal.processes()
         let read = Read(
             listed: Set(found.map(\.object)),
             running: Set(devices.filter(\.isRunning).map(\.object)), at: hal.uptime())
@@ -247,6 +277,19 @@ private final class InputWatch: Sendable {
         if let use {
             tell(use)
         }
+    }
+
+    // ADR 0003 D221
+    private func tick(whileRunning running: Bool) {
+        let stop = state.withLock { state -> HAL.Action? in
+            guard !running else { return nil }
+            defer { state.ticking = nil }
+            return state.ticking
+        }
+        stop?()
+        guard running, state.withLock({ $0.ticking == nil && !$0.isCancelled }) else { return }
+        let ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: nil) }
+        state.withLock { $0.ticking = ticking }
     }
 
     // ADR 0003 D220
