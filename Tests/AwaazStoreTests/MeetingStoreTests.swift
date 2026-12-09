@@ -305,6 +305,24 @@ import Testing
         }
     }
 
+    // ADR 0007 D115
+    @Test func anEndingThisBuildDoesNotKnowReadsAsNoReason() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            let end = Self.day.addingTimeInterval(1800)
+            try store.endMeeting(id: meeting.id, at: end, state: .ready, ending: .quiet)
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meetings SET ending = 'overtime' WHERE id = ?",
+                    arguments: [meeting.id.uuidString])
+            }
+            #expect(try store.meetingRecord(id: meeting.id)?.ending == nil)
+            #expect(try store.meeting(id: meeting.id)?.meeting.ending == nil)
+            #expect(try store.meetings(limit: 10).map(\.meeting.id) == [meeting.id])
+        }
+    }
+
     @Test func theListIsNewestFirstInPagesWithLengthLinesAndSpeakers() throws {
         try withStore { store in
             let ended = Self.meeting(startedAt: Self.day, state: .ready)
