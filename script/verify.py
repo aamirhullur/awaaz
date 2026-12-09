@@ -10,7 +10,8 @@ The bundles run straight from the build, in parallel, with the helper `swift tes
 uses: `swift test` holds a lock on the build folder and spends about 20 s per call before a
 test runs, so several of it can neither overlap nor be cheap. The UI snapshot suite, all main
 thread rendering, is split across processes, and is left out of the sanitized runs, where it
-cost minutes and can find no race.
+cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at once
+(ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
                         [--skip TARGET] [--self-test]
@@ -63,6 +64,8 @@ UI_SHARDS = 4
 # ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
                "address": 15 * 60}
+# ADR 0013 D395
+TEST_WIDTH = 16
 # ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
 # ADR 0013 D399
@@ -179,6 +182,14 @@ def remember(check, digest, seconds):
     (CACHE / check / digest).write_text(json.dumps({"seconds": seconds, "at": time.time()}))
 
 
+# ADR 0013 D395
+def width_environment():
+    """What caps a test bundle at TEST_WIDTH tests at once, and tells TestWidthTests the width
+    asked for; the flake gate's own `swift test` rounds take it from here too."""
+    return {"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": str(TEST_WIDTH),
+            "AWAAZ_TEST_WIDTH": str(TEST_WIDTH)}
+
+
 class Bundles:
     """Runs a built test bundle directly, as `swift test` does underneath."""
 
@@ -221,6 +232,7 @@ class Bundles:
         # ADR 0017 D18
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
+        env.update(width_environment())
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
