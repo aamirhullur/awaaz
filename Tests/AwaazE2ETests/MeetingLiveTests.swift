@@ -138,6 +138,53 @@ extension E2E {
             }
         }
 
+        // ADR 0011 D398
+        @Test func aMeetingStartsAndStopsFromTheMeetingsPage() async throws {
+            try await withApp(
+                #function,
+                arguments: { root in
+                    [
+                        MeetingFixture.flag, E2EMode.heardFlag, heard, E2EMode.holdToTalkFlag,
+                        E2EMode.exportFlag,
+                        root.appending(path: "export").path(percentEncoded: false),
+                    ]
+                }
+            ) { app in
+                try await app.show(.meetings)
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                #expect(
+                    try await app.text(.id("meetings.recordLine"))
+                        == "Records Parley and your microphone")
+                try await app.screenshot(
+                    "meetings-page-record", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                try await app.press(record)
+                _ = try await app.element(record.with(text: .exact(MeetingMenu.stopTitle)))
+                try await Wait.until("the recording item") {
+                    Self.item(app).contains("recording a call, 0 minutes")
+                }
+                _ = try await app.element(
+                    AXQuery.id("meetings.recordLine").with(text: .exact("Recording Parley call")))
+                try await app.screenshot(
+                    "meetings-page-recording", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                try await app.press(record)
+                try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
+                try await Wait.until("the page offers a start again") {
+                    let title = app.elements(.id("meetings.record")).first?.snapshot.text
+                    return title?.hasPrefix("Record ") == true
+                }
+                let call = try await Self.exportedCall(app)
+                let lines = call["lines"] as? [[String: Any]] ?? []
+                #expect(
+                    lines.contains {
+                        ($0["text"] as? String)?.contains("Offline mode") == true
+                    }, "the call's lines, stopped from the page")
+            }
+        }
+
         @Test func aCallLivesInTheMenuBarFromStartToEnd() async throws {
             try await Self.withCall { app in
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "nothing pops up")
