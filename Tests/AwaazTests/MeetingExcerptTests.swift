@@ -178,6 +178,19 @@ import Testing
         #expect(excerpt.rows[0].speaker == "Tamsin Rook")
     }
 
+    @Test func aRowAnOpenTurnOverlapsTakesNoNameFromEndedTurnsUntilItEnds() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 8)])
+        let odile = Mark(name: "Odile Fenwick", start: 0, end: 9.1)
+        _ = excerpt.name(
+            by: MeetMarks([odile, Mark(name: "Tamsin Rook", start: 9, end: 12, open: true)]))
+        #expect(excerpt.rows[0].speaker == nil, "Tamsin's open turn covers half the line")
+        _ = excerpt.name(by: MeetMarks([odile, Mark(name: "Tamsin Rook", start: 9, end: 12)]))
+        #expect(
+            excerpt.rows[0].speaker == nil,
+            "both turns ended, the line is still too evenly split to name")
+    }
+
     @Test func aPhraseHeardInPiecesIsNamedOverItsWholeSpan() {
         var excerpt = MeetingExcerpt()
         excerpt.add([line(.call, at: 1, phrase: 3)])
