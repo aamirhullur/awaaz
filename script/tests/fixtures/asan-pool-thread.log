@@ -1,0 +1,16 @@
+\u25c7 Test run started.
+\u21b3 Testing Library Version: 2084
+\u21b3 Target Platform: arm64e-apple-macos14.0
+\u25c7 Suite BufferTests started.
+\u25c7 Test aWrittenBufferReadsBack() started.
+\u2714 Test aWrittenBufferReadsBack() passed after 0.001 seconds.
+\u25c7 Test aFreedBufferIsReadBack() started.
+=================================================================
+==2227==ERROR: AddressSanitizer: heap-use-after-free on address 0x60400000fe58 at pc 0x00010027762c bp 0x00016fe4e690 sp 0x00016fe4e688
+READ of size 8 at 0x60400000fe58 thread T-1
+    <empty stack>
+
+0x60400000fe58 is located 8 bytes inside of 32-byte region [0x60400000fe50,0x60400000fe70)
+AddressSanitizer: CHECK failed: asan_descriptions.cpp:176 "((id)) != (0)" (0x0, 0x0) (tid=10592)
+    <empty stack>
+

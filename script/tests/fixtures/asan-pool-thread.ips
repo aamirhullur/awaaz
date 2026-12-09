@@ -1,0 +1,212 @@
+{"app_name": "swiftpm-testing-helper", "bug_type": "309"}
+{
+  "procName": "swiftpm-testing-helper",
+  "pid": 2227,
+  "exception": {
+    "type": "EXC_CRASH",
+    "signal": "SIGABRT"
+  },
+  "threads": [
+    {
+      "id": 10583,
+      "queue": "com.apple.main-thread",
+      "frames": [
+        {
+          "imageIndex": 0,
+          "imageOffset": 3104,
+          "symbol": "mach_msg2_trap",
+          "symbolLocation": 8
+        },
+        {
+          "imageIndex": 0,
+          "imageOffset": 80096,
+          "symbol": "mach_msg2_internal",
+          "symbolLocation": 76
+        }
+      ]
+    },
+    {
+      "id": 10592,
+      "triggered": true,
+      "queue": "com.apple.root.default-qos.cooperative",
+      "frames": [
+        {
+          "imageIndex": 0,
+          "imageOffset": 38480,
+          "symbol": "__pthread_kill",
+          "symbolLocation": 8
+        },
+        {
+          "imageIndex": 1,
+          "imageOffset": 27004,
+          "symbol": "pthread_kill",
+          "symbolLocation": 296
+        },
+        {
+          "imageIndex": 2,
+          "imageOffset": 504920,
+          "symbol": "abort",
+          "symbolLocation": 148
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 427196,
+          "symbol": "__sanitizer::Abort()",
+          "symbolLocation": 84
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 424628,
+          "symbol": "__sanitizer::Die()",
+          "symbolLocation": 108
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 424908,
+          "symbol": "__sanitizer::CheckFailed(char const*, int, char const*, unsigned long long, unsigned long long)",
+          "symbolLocation": 156
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 547208,
+          "symbol": "<deduplicated_symbol>",
+          "symbolLocation": 36
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 43568,
+          "symbol": "__asan::HeapAddressDescription::Print() const",
+          "symbolLocation": 1088
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 55784,
+          "symbol": "__asan::ErrorGeneric::Print()",
+          "symbolLocation": 388
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 297640,
+          "symbol": "__asan::ScopedInErrorReport::~ScopedInErrorReport()",
+          "symbolLocation": 92
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 294772,
+          "symbol": "__asan::ReportGenericError(unsigned long, unsigned long, unsigned long, unsigned long, bool, unsigned long, unsigned int, bool)",
+          "symbolLocation": 1636
+        },
+        {
+          "imageIndex": 3,
+          "imageOffset": 301260,
+          "symbol": "__asan_report_load8",
+          "symbolLocation": 64
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 63020,
+          "symbol": "readAfterFree()",
+          "symbolLocation": 400,
+          "sourceFile": "Buffer.swift",
+          "sourceLine": 5
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 36224,
+          "symbol": "freestanding macro expansion #1 of expect in module DemoTests file BufferTests.swift line 10 column 9",
+          "symbolLocation": 648,
+          "sourceFile": "@__swiftmacro_9DemoTests0022BufferTestsswift_tiAIefMX9_8_6expectfMf_.swift",
+          "sourceLine": 1
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 36224,
+          "symbol": "BufferTests.aFreedBufferIsReadBack()",
+          "symbolLocation": 948,
+          "sourceFile": "BufferTests.swift",
+          "sourceLine": 10
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 33116,
+          "symbol": "$s9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_7__localfMu0_ #1 @Sendable (_:) in static BufferTests.$s9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_17Z588c55e38603f41afMu_@Sendable ()",
+          "symbolLocation": 356,
+          "sourceFile": "@__swiftmacro_9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_.swift",
+          "sourceLine": 5
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 29353,
+          "symbol": "static BufferTests.$s9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_17Z588c55e38603f41afMu_@Sendable ()",
+          "symbolLocation": 1,
+          "sourceFile": "@__swiftmacro_9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_.swift",
+          "sourceLine": 7
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 39261,
+          "symbol": "implicit closure #1 in static BufferTests.$s9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_25generator588c55e38603f41afMu_@Sendable ()",
+          "symbolLocation": 1,
+          "sourceFile": "@__swiftmacro_9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_.swift"
+        },
+        {
+          "imageIndex": 4,
+          "imageOffset": 60489,
+          "symbol": "partial apply for implicit closure #1 in static BufferTests.$s9DemoTests06BufferB0V06aFreedC10IsReadBack4TestfMp_25generator588c55e38603f41afMu_@Sendable ()",
+          "symbolLocation": 1,
+          "sourceFile": "/<compiler-generated>"
+        },
+        {
+          "imageIndex": 5,
+          "imageOffset": 1060497,
+          "symbol": "specialized static Runner._applyScopingTraits(for:testCase:_:)",
+          "symbolLocation": 1
+        },
+        {
+          "imageIndex": 5,
+          "imageOffset": 1068937,
+          "symbol": "specialized closure #1 in closure #1 in closure #1 in static Runner._runSingleTestCaseIteration(_:within:)",
+          "symbolLocation": 1
+        },
+        {
+          "imageIndex": 5,
+          "imageOffset": 1021897,
+          "symbol": "closure #1 in closure #1 in static Runner._runSingleTestCaseIteration(_:within:)",
+          "symbolLocation": 1
+        },
+        {
+          "imageIndex": 5,
+          "imageOffset": 314549,
+          "symbol": "<deduplicated_symbol>",
+          "symbolLocation": 1
+        },
+        {
+          "imageIndex": 5,
+          "imageOffset": 860637,
+          "symbol": "specialized static Issue.withErrorRecording(at:configuration:isolation:_:)",
+          "symbolLocation": 1
+        }
+      ]
+    }
+  ],
+  "usedImages": [
+    {
+      "name": "libsystem_kernel.dylib"
+    },
+    {
+      "name": "libsystem_pthread.dylib"
+    },
+    {
+      "name": "libsystem_c.dylib"
+    },
+    {
+      "name": "libclang_rt.asan_osx_dynamic.dylib"
+    },
+    {
+      "name": "DemoTests"
+    },
+    {
+      "name": "Testing"
+    }
+  ]
+}

@@ -30,15 +30,20 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
 
     private let state = Mutex(State())
     private let speakers: [Int?]
+    private let centroids: [[Float]]
+    private let speech: [TimeInterval]?
     private let addFails: Bool
     private let finishFails: Bool
     private let onCancel: @Sendable () -> Void
 
     init(
-        speakers: [Int?] = [], addFails: Bool = false, finishFails: Bool = false,
+        speakers: [Int?] = [], centroids: [[Float]] = [], speech: [TimeInterval]? = nil,
+        addFails: Bool = false, finishFails: Bool = false,
         onCancel: @escaping @Sendable () -> Void = {}
     ) {
         self.speakers = speakers
+        self.centroids = centroids
+        self.speech = speech
         self.addFails = addFails
         self.finishFails = finishFails
         self.onCancel = onCancel
@@ -136,7 +141,8 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             spans.filter { $0.speaker == voice }.reduce(0) { $0 + $1.end - $1.start }
         }
         return SpeakerSorting(
-            spans: spans, speech: speech, centroids: Array(repeating: [], count: voices))
+            spans: spans, speech: self.speech ?? speech,
+            centroids: (0..<voices).map { centroids.indices.contains($0) ? centroids[$0] : [] })
     }
 
     private func cancelled() {

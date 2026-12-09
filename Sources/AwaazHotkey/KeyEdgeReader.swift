@@ -23,7 +23,7 @@ public struct KeyEdgeReader: Sendable, Equatable {
     }
 
     // ADR 0004 D82
-    /// Whether keystrokes count, which is when the monitor needs to see them at all.
+    /// Whether keystrokes count, which is when the take needs the monitor to see them.
     public var watchesKeys: Bool {
         isHeld || watched || read < sent
     }

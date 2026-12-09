@@ -135,6 +135,11 @@ nonisolated final class CallWindow: AccessibilityReading {
             call.meetings.settings.usesScreenWords = usesScreenWords
             twoLines(call)
             try await call.start()
+            try #require(
+                await eventually {
+                    window.reads == (usesScreenWords ? 1 : 0) && !call.meetings.readsCallWindow
+                },
+                "the first read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -151,18 +156,23 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             twoLines(call, second: 0.3)
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let minute = clock.now.advanced(by: .seconds(60))
             try await call.start()
             try #require(await eventually { window.reads == 1 })
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
             #expect(call.lines.first?.text == "so vilsar shared the deck")
             window.text = Self.tiles
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            try #require(
+                await eventually {
+                    !call.meetings.readsCallWindow && clock.deadlines.contains(minute)
+                }, "the first read has landed and the minute's wake is set")
             await clock.advance(by: .seconds(59))
             #expect(window.reads == 1)
             await clock.advance(by: .seconds(1))
             try #require(await eventually { window.reads == 2 })
+            try #require(
+                await eventually { !call.meetings.readsCallWindow }, "the minute's read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -199,27 +209,31 @@ nonisolated final class CallWindow: AccessibilityReading {
     }
 
     @Test func aLineHeardWhileTheWindowIsReadAgainIsCorrectedWithTheWordsReadBefore() async throws {
-        let window = CallWindow(Self.tiles)
+        let window = CallWindow(Self.tiles, held: true)
         try await MeetingCoordinatorTests().withCall(
             recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
         ) { call in
             twoLines(call)
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let minute = clock.now.advanced(by: .seconds(60))
             try await call.start()
-            try #require(await eventually { window.reads == 1 })
+            try #require(await eventually { window.waiting == 1 })
+            window.release()
+            try #require(
+                await eventually { !call.meetings.readsCallWindow },
+                "the first read has landed, so the minute's wake does not skip its read")
             window.hold()
             window.text = "Orlen Pask\nBenkat Ruhl"
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(minute) })
             await clock.advance(by: .seconds(60))
-            try #require(
-                await eventually { window.waiting == 1 },
-                "the minute's read starts only once the first one landed")
+            try #require(await eventually { window.waiting == 1 }, "the minute's read starts")
             call.play(through: 5.5)
             #expect(await eventually { call.lines.count == 1 }, "no line waits for the read")
             #expect(window.waiting == 1)
             #expect(call.lines.first?.text == "so Velsar shared the deck")
             window.release()
+            try #require(
+                await eventually { !call.meetings.readsCallWindow }, "the minute's read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -285,11 +299,11 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             twoLines(call, second: 0.3)
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let minute = clock.now.advanced(by: .seconds(60))
             try await call.start()
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(minute) })
             call.meetings.pause()
             await clock.advance(by: .seconds(60))
             try #require(await eventually { call.meetings.minute == 1 })
@@ -315,6 +329,9 @@ nonisolated final class CallWindow: AccessibilityReading {
             window.text = Self.tiles
             call.meetings.pause()
             call.meetings.resume()
+            try #require(
+                await eventually { window.reads == 2 && !call.meetings.readsCallWindow },
+                "the resume's read has landed")
             call.play(through: 12.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -350,6 +367,9 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             twoLines(call)
             try await call.start()
+            try #require(
+                await eventually { window.reads == 1 && !call.meetings.readsCallWindow },
+                "the first read has landed")
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
             #expect(call.lines.first?.text == "so Velsar shared the deck")
@@ -417,6 +437,9 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             lines(call, [0.6])
             try await call.start()
+            try #require(
+                await eventually { window.reads == 1 && !call.meetings.readsCallWindow },
+                "the first read has landed")
             call.play(through: 5.5)
             #expect(await eventually { call.lines.count == 1 })
             await call.meetings.stop()
@@ -474,6 +497,9 @@ nonisolated final class CallWindow: AccessibilityReading {
             #expect(call.lines.first?.text == "so vilsar shared the deck")
             window.text = "Orlen Pask\nBenkat Ruhl"
             call.meetings.resume()
+            try #require(
+                await eventually { window.reads == 2 && !call.meetings.readsCallWindow },
+                "the resume's read has landed")
             call.play(through: 15.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()
@@ -495,6 +521,8 @@ nonisolated final class CallWindow: AccessibilityReading {
             call.meetings.resume()
             window.release()
             try #require(await eventually { window.reads == 2 }, "the window is read again")
+            try #require(
+                await eventually { !call.meetings.readsCallWindow }, "the second read has landed")
             call.play(through: 10.5)
             #expect(await eventually { call.lines.count == 2 })
             await call.meetings.stop()

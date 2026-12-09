@@ -11,8 +11,8 @@ import os
 public final class HotkeyMonitor: Sendable {
     private struct State {
         var tap: CFMachPort?
-        var escapeTap: CFMachPort?
-        var escapeSource: CFRunLoopSource?
+        var keyTap: CFMachPort?
+        var keySource: CFRunLoopSource?
         var runLoop: CFRunLoop?
         var continuation: AsyncStream<KeyEdge>.Continuation?
         var reader: KeyEdgeReader
@@ -20,15 +20,51 @@ public final class HotkeyMonitor: Sendable {
         var stopping = false
     }
 
+    // ADR 0013 D398
+    struct TapEvent {
+        var type: CGEventType
+        var keyCode: Int64 = 0
+        var flags: CGEventFlags = []
+        var isAutorepeat = false
+        var userData: Int64 = 0
+        var timestamp: UInt64 = 0
+    }
+
+    // ADR 0004 D87
+    struct KeyTime: Equatable, Sendable {
+        enum Unit: String, Sendable {
+            case nanoseconds
+            case hostTicks = "host ticks"
+        }
+
+        let seconds: Double
+        let unit: Unit
+    }
+
+    struct Timebase: Sendable {
+        let numer: UInt64
+        let denom: UInt64
+
+        static let host: Timebase = {
+            var info = mach_timebase_info_data_t()
+            mach_timebase_info(&info)
+            return Timebase(numer: UInt64(info.numer), denom: UInt64(info.denom))
+        }()
+    }
+
     // ADR 0004 D36
     static let hotkeyMask = mask(of: .flagsChanged)
-    static let escapeMask = mask(of: .keyDown)
+    static let keyMask = mask(of: .keyDown)
+    static let keyTimeWindow: UInt64 = 10_000_000_000
 
     private let hotkey: Hotkey
+    private let keys: PersonKeys
     private let state: Mutex<State>
 
-    public init(hotkey: Hotkey) {
+    /// A monitor for the key that records the person's key downs into keys.
+    public init(hotkey: Hotkey, keys: PersonKeys) {
         self.hotkey = hotkey
+        self.keys = keys
         state = Mutex(State(reader: KeyEdgeReader(hotkey: hotkey)))
     }
 
@@ -69,6 +105,7 @@ public final class HotkeyMonitor: Sendable {
             return stream
         }
         continuation.onTermination = { [weak self] _ in self?.stop() }
+        keys.onWatchChange { [weak self] in self?.pasteWatchChanged() }
         let thread = Thread { [self] in run() }
         thread.name = "com.razah.awaaz.hotkey"
         thread.qualityOfService = .userInteractive
@@ -84,7 +121,7 @@ public final class HotkeyMonitor: Sendable {
             state.stopping = true
             state.comboTask?.cancel()
             state.comboTask = nil
-            Self.removeEscapeTap(&state)
+            Self.removeKeyTap(&state)
             if let tap = state.tap {
                 CGEvent.tapEnable(tap: tap, enable: false)
                 CFMachPortInvalidate(tap)
@@ -106,7 +143,7 @@ public final class HotkeyMonitor: Sendable {
     public func watchKeys(_ watched: Bool, read: Int) {
         state.withLock { state in
             state.reader.watch(watched, read: read)
-            syncEscapeTap(&state)
+            syncKeyTap(&state)
         }
     }
 
@@ -118,7 +155,7 @@ public final class HotkeyMonitor: Sendable {
             CFRunLoopAddSource(runLoop, source, .commonModes)
             state.runLoop = runLoop
             // ADR 0004 D38
-            syncEscapeTap(&state)
+            syncKeyTap(&state)
             return true
         }
         guard ready else { return }
@@ -126,29 +163,77 @@ public final class HotkeyMonitor: Sendable {
         Log.hotkey.debug("hotkey tap thread finished")
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) {
-        switch type {
+    func handle(_ event: TapEvent) {
+        // ADR 0004 D87
+        if event.type == .keyDown, !recordKeyDown(event) {
+            return
+        }
+        switch event.type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             Log.hotkey.notice("the system disabled a hotkey tap, re-enabling it")
             state.withLock { state in
-                for tap in [state.tap, state.escapeTap].compactMap(\.self) {
+                for tap in [state.tap, state.keyTap].compactMap(\.self) {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }
-        case .keyDown where event.getIntegerValueField(.keyboardEventAutorepeat) != 0:
+        case .keyDown where event.isAutorepeat:
             break
         default:
-            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            let flags = event.flags
             // ADR 0004 D39
             let time = ProcessInfo.processInfo.systemUptime
             let seen = ContinuousClock.now
             state.withLock { state in
                 let edge = state.reader.edge(
-                    keyCode: keyCode, flags: flags, type: type, at: time, seen: seen)
+                    keyCode: event.keyCode, flags: event.flags, type: event.type, at: time,
+                    seen: seen)
                 deliver(edge, &state)
             }
         }
+    }
+
+    private func recordKeyDown(_ event: TapEvent) -> Bool {
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let time = Self.uptime(of: event.timestamp, at: now)
+        guard keys.keyDown(userData: event.userData, at: time?.seconds) else {
+            Log.hotkey.debug("a key Awaaz posted reached the key tap")
+            return false
+        }
+        if let unit = time?.unit.rawValue {
+            Log.hotkey.debug("a person's key, stamped in \(unit, privacy: .public)")
+        } else {
+            Log.hotkey.debug("a person's key, stamped in neither unit within 10 s: no input")
+        }
+        return true
+    }
+
+    // ADR 0004 D87
+    static func uptime(
+        of timestamp: UInt64, at now: UInt64, timebase: Timebase = .host
+    ) -> KeyTime? {
+        var readings: [(nanoseconds: UInt64, unit: KeyTime.Unit)] = [(timestamp, .nanoseconds)]
+        let (ticks, overflow) = timestamp.multipliedReportingOverflow(by: timebase.numer)
+        if !overflow {
+            readings.append((ticks / timebase.denom, .hostTicks))
+        }
+        let recent = readings.filter {
+            $0.nanoseconds <= now && now - $0.nanoseconds <= keyTimeWindow
+        }
+        guard let reading = recent.min(by: { $0.nanoseconds < $1.nanoseconds }) else {
+            return nil
+        }
+        return KeyTime(seconds: Double(reading.nanoseconds) / 1e9, unit: reading.unit)
+    }
+
+    // ADR 0013 D398
+    func untappedEdges() -> AsyncStream<KeyEdge> {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: KeyEdge.self, bufferingPolicy: .unbounded)
+        stop()
+        state.withLock { state in
+            state.continuation = continuation
+            state.stopping = false
+        }
+        return stream
     }
 
     private func comboKey(isDown: Bool) {
@@ -162,16 +247,21 @@ public final class HotkeyMonitor: Sendable {
 
     // ADR 0004 D40
     private func deliver(_ edge: KeyEdge?, _ state: inout State) {
-        syncEscapeTap(&state)
+        syncKeyTap(&state)
         guard let edge else { return }
         state.continuation?.yield(edge)
     }
 
-    private func syncEscapeTap(_ state: inout State) {
-        if state.reader.watchesKeys {
-            addEscapeTap(&state)
+    private func pasteWatchChanged() {
+        state.withLock { syncKeyTap(&$0) }
+    }
+
+    // ADR 0004 D87
+    private func syncKeyTap(_ state: inout State) {
+        if state.reader.watchesKeys || keys.isWatched {
+            addKeyTap(&state)
         } else {
-            Self.removeEscapeTap(&state)
+            Self.removeKeyTap(&state)
         }
     }
 
@@ -183,28 +273,29 @@ public final class HotkeyMonitor: Sendable {
     }
 
     // ADR 0004 D41
-    private func addEscapeTap(_ state: inout State) {
-        guard state.escapeTap == nil, let runLoop = state.runLoop else { return }
-        guard let escapeTap = tap(for: Self.escapeMask) else {
-            Log.hotkey.error("the Escape tap could not be created, Escape is off for this take")
+    private func addKeyTap(_ state: inout State) {
+        guard state.keyTap == nil, let runLoop = state.runLoop else { return }
+        guard let keyTap = tap(for: Self.keyMask) else {
+            Log.hotkey.error(
+                "the key tap could not be created, Escape and the person's keys go unseen")
             return
         }
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, escapeTap, 0)
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, keyTap, 0)
         CFRunLoopAddSource(runLoop, source, .commonModes)
-        state.escapeTap = escapeTap
-        state.escapeSource = source
+        state.keyTap = keyTap
+        state.keySource = source
     }
 
-    private static func removeEscapeTap(_ state: inout State) {
-        if let escapeTap = state.escapeTap {
-            CGEvent.tapEnable(tap: escapeTap, enable: false)
-            CFMachPortInvalidate(escapeTap)
+    private static func removeKeyTap(_ state: inout State) {
+        if let keyTap = state.keyTap {
+            CGEvent.tapEnable(tap: keyTap, enable: false)
+            CFMachPortInvalidate(keyTap)
         }
-        if let source = state.escapeSource, let runLoop = state.runLoop {
+        if let source = state.keySource, let runLoop = state.runLoop {
             CFRunLoopRemoveSource(runLoop, source, .commonModes)
         }
-        state.escapeTap = nil
-        state.escapeSource = nil
+        state.keyTap = nil
+        state.keySource = nil
     }
 
     private static func mask(of type: CGEventType) -> CGEventMask {
@@ -217,7 +308,19 @@ private func hotkeyTapCallback(
 ) -> Unmanaged<CGEvent>? {
     if let userInfo {
         Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
-            .handle(type: type, event: event)
+            .handle(HotkeyMonitor.TapEvent(event, type: type))
     }
     return Unmanaged.passUnretained(event)
+}
+
+extension HotkeyMonitor.TapEvent {
+    init(_ event: CGEvent, type: CGEventType) {
+        self.init(
+            type: type,
+            keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+            flags: event.flags,
+            isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+            userData: event.getIntegerValueField(.eventSourceUserData),
+            timestamp: event.timestamp)
+    }
 }

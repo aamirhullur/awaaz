@@ -59,7 +59,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
         self.toggles = toggles
     }
 
-    /// Whether Escape counts, which is when the tap needs to see keystrokes at all.
+    /// Whether Escape counts, which is when the take needs the tap to see keystrokes.
     public var watchesEscape: Bool {
         isHeld || isLocked
     }

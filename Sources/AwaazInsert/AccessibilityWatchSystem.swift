@@ -1,4 +1,5 @@
 import ApplicationServices
+import AwaazCore
 import CoreGraphics
 import Foundation
 import os
@@ -146,20 +147,30 @@ private func accessibilityWatchCallback(
 }
 
 final class SystemInputClock: InputClock {
-    init() {}
+    private let keys: PersonKeys
+
+    init(keys: PersonKeys) {
+        self.keys = keys
+    }
 
     var now: Double {
         ProcessInfo.processInfo.systemUptime
     }
 
-    func secondsSinceInput() -> Double {
-        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown]
-        return types.map {
-            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
-        }.min() ?? .infinity
+    func lastInput() -> Double {
+        let types: [CGEventType] = [.leftMouseDown, .rightMouseDown]
+        let sinceClick =
+            types.map {
+                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+            }.min() ?? .infinity
+        return max(keys.lastDown, now - sinceClick)
     }
 
     func keyDownCount() -> UInt32 {
-        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        keys.downs
+    }
+
+    func watchKeys(_ watched: Bool) {
+        keys.watch(watched)
     }
 }

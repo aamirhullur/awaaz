@@ -24,6 +24,8 @@ import Testing
         preview.showAlone(.copied)
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: .milliseconds(200))
+        // ADR 0013 D411
+        #expect(clock.woken == 0, "the first hold was cancelled and the second has time left")
         #expect(preview.phase == .copied)
         #expect(announced == ["Copied", "Copied"])
 
@@ -56,10 +58,13 @@ import Testing
         await clock.advance(by: notice.hold / 2)
         preview.isPointerOnCard = true
         await clock.advance(by: .seconds(10))
+        // ADR 0013 D411
+        #expect(clock.woken == 0, "the pointer paused the hold before it ran out")
         #expect(preview.phase == .notice(notice))
         preview.isPointerOnCard = false
         #expect(await eventually { clock.sleeping == 1 })
         await clock.advance(by: notice.hold / 2 - .milliseconds(1))
+        #expect(clock.woken == 0, "the rest of the hold has a millisecond left")
         #expect(preview.phase == .notice(notice))
         await clock.advance(by: .milliseconds(1))
         #expect(await eventually { preview.phase == .idle })
@@ -73,6 +78,10 @@ import Testing
         preview.isPointerOnCard = true
         preview.phase = .notice(notice)
         await clock.advance(by: .seconds(10))
+        // ADR 0013 D411
+        #expect(
+            clock.sleeping == 0 && clock.woken == 0,
+            "no hold runs while the pointer is on the card: \(clock.pending)")
         #expect(preview.phase == .notice(notice))
         preview.isPointerOnCard = false
         #expect(await eventually { clock.sleeping == 1 })

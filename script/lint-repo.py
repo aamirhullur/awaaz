@@ -392,6 +392,62 @@ def check_paragraphs(repo):
     return problems
 
 
+def front_matter_end(lines):
+    if lines and lines[0] == "---":
+        return next((i for i in range(1, len(lines)) if lines[i] == "---"), 0) + 1
+    return 0
+
+
+def prose_lines(lines):
+    fence = None
+    for index in range(front_matter_end(lines), len(lines)):
+        opener = re.match(r"\s*(```+|~~~+)", lines[index])
+        if fence:
+            if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence):
+                fence = None
+            continue
+        if opener:
+            fence = opener.group(1)
+            continue
+        yield index, lines[index]
+
+
+def check_heading_blanks(repo):
+    problems = []
+    for path in repo.paths:
+        if not path.endswith(".md"):
+            continue
+        lines = (repo.text(path) or "").split("\n")
+        start = front_matter_end(lines)
+        for index, line in prose_lines(lines):
+            if not re.match(r"#{1,6}(\s|$)", line):
+                continue
+            if index > start and lines[index - 1].strip():
+                problems.append(problem(path, index + 1, "heading-blank", "no blank line before this heading; a merge that joins two additions drops it"))
+            if index + 1 < len(lines) and lines[index + 1].strip():
+                problems.append(problem(path, index + 1, "heading-blank", "no blank line after this heading"))
+    return problems
+
+
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s")
+
+
+def check_changelog_lists(repo):
+    if "CHANGELOG.md" not in repo.paths:
+        return []
+    lines = (repo.text("CHANGELOG.md") or "").split("\n")
+    problems = []
+    last_item = None
+    for index, line in prose_lines(lines):
+        if not line.strip():
+            continue
+        item = LIST_ITEM.match(line) is not None
+        if item and last_item is not None and index > last_item + 1 and not any(lines[i].strip() for i in range(last_item + 1, index)):
+            problems.append(problem("CHANGELOG.md", last_item + 2, "changelog-list", "a blank line splits one section's list; delete it so the items stay one list"))
+        last_item = index if item else None
+    return problems
+
+
 
 HOME_PATH = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
@@ -701,6 +757,8 @@ TREE_RULES = {
     "adr": check_adr,
     "ascii": check_ascii,
     "paragraph": check_paragraphs,
+    "heading-blank": check_heading_blanks,
+    "changelog-list": check_changelog_lists,
     "personal": check_personal,
     "media": check_media,
     "md-placement": check_markdown_placement,
@@ -771,6 +829,10 @@ def self_test():
         ("doc-refs", {"docs/a.md": "See [b](b.md), [run](../script/run.sh#L1), [web](https://example.com) and [top](#top).\n", "docs/b.md": "# B\n"}, {"docs/a.md": "See [gone](gone.md).\n"}),
         ("doc-refs", {}, {"README.md": "<img src=\"assets/gone.png\">\n"}),
         ("python-isolated", {"script/a.sh": "#!/bin/sh\npython3 -I x.py\ncommand -v python3\n"}, {"script/a.sh": "#!/bin/sh\npython3 x.py\n"}),
+        ("heading-blank", {"docs/a.md": "---\nname: a\n---\n# A\n\nText.\n\n```sh\n# a comment\nls\n```\n\n    # indented code\n\n#hashtag\n"}, {"docs/adr/0001-area.md": "# Area\n\n### D1. One\n\nWhy.\n### D2. Two\n\nWhy.\n"}),
+        ("heading-blank", {}, {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n- One.\n"}),
+        ("changelog-list", {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- One.\n- Two.\n\n### Fixed\n\n- Three.\n", "docs/a.md": "- loose\n\n- list\n"}, {"CHANGELOG.md": "# Changelog\n\n### Added\n\n- One.\n\n- Two.\n"}),
+        ("changelog-list", {"CHANGELOG.md": "- One.\n\n```\ncode\n```\n\n- Two.\n"}, {"CHANGELOG.md": "1. One.\n\n\n2. Two.\n"}),
     ]
     failures = []
     for rule, good, bad in cases:

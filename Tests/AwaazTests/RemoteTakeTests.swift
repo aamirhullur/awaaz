@@ -323,6 +323,11 @@ extension HotkeyTakeTests {
                 await eventually {
                     rig.coordinator.recognizerHolder == .remote && recognizer.finishesWaiting == 1
                 }, "the whole file is fed and the recognizer is slow to finish it")
+            // ADR 0013 D411
+            let due = rig.clock.now.advanced(by: .seconds(30) + TakeCoordinator.stuckAfter)
+            try #require(
+                await eventually { rig.clock.deadlines.contains(due) },
+                "the margin runs the file's 30 s and the take's own: \(rig.clock.pending)")
             await rig.clock.advance(by: TakeCoordinator.stuckAfter + .seconds(10))
             #expect(answer.value == nil, "the file is longer than the take's margin alone")
             #expect(rig.coordinator.recognizerHolder == .remote)
@@ -368,6 +373,11 @@ extension HotkeyTakeTests {
                 await eventually {
                     recognizer.sessionsStarted == 2 && recognizer.finishesWaiting == 1
                 }, "the request is heard once the take ahead is put away")
+            // ADR 0013 D411
+            let due = rig.clock.now.advanced(by: .seconds(1) + TakeCoordinator.stuckAfter)
+            try #require(
+                await eventually { rig.clock.deadlines.contains(due) },
+                "the margin runs from when the request is heard: \(rig.clock.pending)")
             await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(4))
             #expect(answer.value == nil, "the time in line does not count against its margin")
             #expect(rig.coordinator.recognizerHolder == .remote)

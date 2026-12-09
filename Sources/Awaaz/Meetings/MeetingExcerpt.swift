@@ -15,8 +15,14 @@ struct MeetingExcerpt: Equatable {
 
         let id: Int
         let start: Double
+        var end: Double
         var content: Content
         var phrase: Int?
+        // ADR 0017 D45
+        var settled: String?
+        var provisional: String?
+
+        var speaker: String? { provisional ?? settled }
     }
 
     private(set) var rows: [Row] = []
@@ -32,14 +38,41 @@ struct MeetingExcerpt: Equatable {
                 case .line(let track, let text) = rows[index].content
             {
                 rows[index].content = .line(track, text + " " + line.text)
+                rows[index].end = max(rows[index].end, line.end)
                 continue
             }
-            insert(start: line.start, content: .line(line.track, line.text), phrase: line.phrase)
+            insert(
+                start: line.start, end: line.end, content: .line(line.track, line.text),
+                phrase: line.phrase)
         }
     }
 
+    // ADR 0017 D45
+    mutating func name(by marks: MeetMarks) -> Bool {
+        let calls = rows.indices.filter { rows[$0].content.track == .call }
+            .suffix(MeetMarks.lagLines)
+        let lag = marks.lag(
+            over: calls.map { MeetMarks.Line(start: rows[$0].start, end: rows[$0].end) })
+        let closed = marks.closed
+        var changed = false
+        for index in calls {
+            var row = rows[index]
+            let name = marks.name(from: row.start, to: row.end, lag: lag)
+            let sure =
+                marks.isOpen(from: row.start, to: row.end, lag: lag)
+                ? nil : closed.name(from: row.start, to: row.end, lag: lag)
+            if let held = row.provisional, !marks.speaking.contains(held) { row.provisional = nil }
+            if let sure { row.settled = sure }
+            if let name { row.provisional = name == sure ? nil : name }
+            guard row != rows[index] else { continue }
+            rows[index] = row
+            changed = true
+        }
+        return changed
+    }
+
     mutating func add(dictationAt start: Double) {
-        insert(start: start, content: .dictation)
+        insert(start: start, end: start, content: .dictation)
     }
 
     mutating func mark(at offset: Double) {
@@ -53,7 +86,9 @@ struct MeetingExcerpt: Equatable {
             })
     }
 
-    private mutating func insert(start: Double, content: Row.Content, phrase: Int? = nil) {
+    private mutating func insert(
+        start: Double, end: Double, content: Row.Content, phrase: Int? = nil
+    ) {
         let index = rows.lastIndex { $0.start <= start }.map { $0 + 1 } ?? 0
         if content == .dictation {
             let before = index > 0 ? rows[index - 1].content : nil
@@ -61,6 +96,7 @@ struct MeetingExcerpt: Equatable {
             guard before != .dictation, after != .dictation else { return }
         }
         made += 1
-        rows.insert(Row(id: made, start: start, content: content, phrase: phrase), at: index)
+        rows.insert(
+            Row(id: made, start: start, end: end, content: content, phrase: phrase), at: index)
     }
 }

@@ -24,6 +24,17 @@ import Testing
         #expect(follow.isFollowing)
     }
 
+    // ADR 0011 D396
+    @Test func aShorterViewWhileFollowingStillEndsAtTheNewestLine() {
+        var follow = LinesFollow()
+        let shorter = LinesFollow.Place(offset: 867, content: 1000, visible: 81)
+        #expect(follow.moved(from: Self.bottom, to: shorter, by: .nobody) == .bottom)
+        var back = LinesFollow()
+        let wasShort = LinesFollow.Place(offset: 919, content: 1000, visible: 81)
+        #expect(back.moved(from: wasShort, to: Self.bottom, by: .nobody) == .stay)
+        #expect(back.isFollowing, "the taller view is at the bottom and keeps following")
+    }
+
     @Test func scrollingUpStopsFollowingAndNewLinesLeaveThePlaceAlone() {
         var follow = LinesFollow()
         let up = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)

@@ -36,6 +36,29 @@ import Testing
         #expect(MeetingMenu.stopTitle == "Stop Recording")
     }
 
+    // ADR 0017 D46
+    @Test func aCallAwaazCannotHearSaysSoAndOffersTheSettingAboveStop() {
+        let menu = MeetingMenu(
+            phase: .recording(Self.recording), callApps: [], failure: nil, calendar: .undecided,
+            hasMeetings: true, now: Self.start.addingTimeInterval(12), callUnheard: true)
+        #expect(
+            menu.items == [
+                .line("Recording zoom.us call, 0:12"), .line("Awaaz can't hear the call."),
+                .audioSettings, .stop, .useCalendar,
+            ])
+        #expect(MeetingMenu.audioSettingsTitle == "Turn On System Audio Recording...")
+        for phase in [
+            MeetingCoordinator.Phase.idle, .starting(appName: "zoom.us"), .stopping(Self.recording),
+            .sorting(Self.recording),
+        ] {
+            #expect(
+                !MeetingMenu(
+                    phase: phase, callApps: [], failure: nil, calendar: .denied, hasMeetings: false,
+                    now: Self.start, callUnheard: true
+                ).items.contains(.audioSettings))
+        }
+    }
+
     @Test func startingAndFinishingHaveNoButton() {
         #expect(
             MeetingMenu(

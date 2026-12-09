@@ -48,6 +48,11 @@ final class ProcessTap: CaptureSource {
         stop()
     }
 
+    var format: AudioStreamBasicDescription? {
+        AudioProperty.value(
+            kAudioTapPropertyFormat, of: tap, initial: AudioStreamBasicDescription())
+    }
+
     func start(
         into sink: @escaping @Sendable (CapturedBuffer) -> Void,
         ended: @escaping @Sendable (DeviceInput.Ending) -> Void
