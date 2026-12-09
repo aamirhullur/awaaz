@@ -7,7 +7,7 @@ public struct LiveVoices: Sendable {
     public struct Voice: Sendable, Equatable {
         /// The sum of its windows' unit embeddings: its direction is the voice, to compare with voiceprints.
         public fileprivate(set) var embedding: [Float]
-        /// Seconds of speech heard from it, each moment counted once however many windows cover it.
+        /// Seconds of speech heard from it, each moment counted at most once however many windows cover it.
         public fileprivate(set) var speech: TimeInterval
     }
 

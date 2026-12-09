@@ -107,19 +107,31 @@ struct LiveVoicesBenchTests {
                 "-v", voice, "-o", file.path(percentEncoded: false), "--file-format=WAVE",
                 "--data-format=LEF32@16000", text,
             ])
-        guard ran.succeeded else { return nil }
+        guard ran.succeeded else {
+            print("BENCH | say -v \(voice) failed: \(ran.report)")
+            return nil
+        }
         let read = try AVAudioFile(
             forReading: file, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard read.processingFormat.sampleRate == 16_000,
             let buffer = AVAudioPCMBuffer(
                 pcmFormat: read.processingFormat, frameCapacity: AVAudioFrameCount(read.length))
-        else { return nil }
+        else {
+            print("BENCH | say -v \(voice) wrote \(read.processingFormat.sampleRate) Hz, not 16000")
+            return nil
+        }
         try read.read(into: buffer)
-        guard let channel = buffer.floatChannelData?[0] else { return nil }
+        guard let channel = buffer.floatChannelData?[0] else {
+            print("BENCH | say -v \(voice) wrote no float samples")
+            return nil
+        }
         let all = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         guard let first = all.firstIndex(where: { abs($0) > 0.003 }),
             let last = all.lastIndex(where: { abs($0) > 0.003 })
-        else { return nil }
+        else {
+            print("BENCH | say -v \(voice) wrote only silence")
+            return nil
+        }
         let said = all[first...last]
         let rms = (said.reduce(Float(0)) { $0 + $1 * $1 } / Float(said.count)).squareRoot()
         return said.map { $0 * 0.05 / rms }
@@ -148,7 +160,7 @@ struct LiveVoicesBenchTests {
                 let samples = try await speak(
                     words.joined(separator: " "), voice: voice, into: file)
             else {
-                print("BENCH \(scene.name): skipped, this Mac has no voice for \(speaker)")
+                print("BENCH | \(scene.name) | no call: \(speaker)'s line could not be spoken")
                 return nil
             }
             let first = Int(at * rate)
@@ -387,12 +399,16 @@ struct LiveVoicesBenchTests {
             "BENCH | call | rule | settle | right vs script | same as end, best map | end keeps label: numbered as today, anchored, anchored keeping unsorted | label wait behind earlier work p50 p90 max, over 3 s, never | changes, lines, after 1 min | rule time s"
         )
         for scene in Self.scenes {
-            guard let call = try await Self.make(scene, in: folder) else { continue }
+            guard let call = try await Self.make(scene, in: folder) else {
+                Issue.record("the bench could not make the \(scene.name) call")
+                continue
+            }
             let played = try await Self.play(call, models: models)
             let lines = call.lines
             let end = lines.map { played.sorting.speaker(from: $0.start, to: $0.end) }
+            let windows = played.analyses.reduce(0) { $0 + $1.masks.count }
             print(
-                "BENCH | \(call.name) | \(lines.count) lines, \(Set(lines.map(\.speaker)).count) people, \(played.analyses.count) windows | pass work \(Self.format(played.work)) s, finish \(Self.format(played.finish)) s | end sort: \(played.sorting.speakers) voices, \(Self.right(lines, end)) right vs script"
+                "BENCH | \(call.name) | \(lines.count) lines, \(Set(lines.map(\.speaker)).count) people, \(windows) windows in \(played.analyses.count) batches | pass work \(Self.format(played.work)) s, finish \(Self.format(played.finish)) s | end sort: \(played.sorting.speakers) voices, \(Self.right(lines, end)) right vs script"
             )
             if scene.name == "print" {
                 let cy = lines.filter { $0.speaker == "Cy" }
@@ -503,17 +519,21 @@ struct LiveVoicesBenchTests {
         var live = LiveVoices()
         var named: [Int: (name: String, at: Double, distance: Double)] = [:]
         var taken = 0
+        var busy = 0.0
         for (index, event) in played.events.enumerated() {
+            let start = max(event.at, busy)
+            let began = clock.now
             while taken < played.taken[index] {
                 live.take(played.analyses[taken])
                 taken += 1
             }
+            busy = start + played.took[index] + (clock.now - began) / .seconds(1)
             for (voice, heard) in live.voices.enumerated() where named[voice] == nil {
                 if case .named(let which) = VoiceprintMatch.match(
                     heard.embedding, speech: heard.speech, against: prints.map(\.voice))
                 {
                     let distance = VoiceprintMatch.distance(heard.embedding, prints[which].voice)
-                    named[voice] = (prints[which].name, event.at, distance ?? -1)
+                    named[voice] = (prints[which].name, busy, distance ?? -1)
                 }
             }
         }
@@ -608,8 +628,12 @@ struct Recluster: LiveRule {
 
     mutating func take(_ analysis: WindowAnalysis, after all: ArraySlice<WindowAnalysis>) throws {
         live.take(analysis)
-        let due = every > 0 ? all.count - last >= every : all.count - last >= max(15, last / 4)
-        if due { try recluster(all) }
+        let since = live.windows - last
+        let due = every > 0 ? since >= every : since >= max(15, last / 4)
+        if due {
+            last = live.windows
+            try recluster(all)
+        }
         for voice in live.voices.indices where fromLive[voice] == nil {
             fromLive[voice] = made
             made += 1
@@ -622,7 +646,6 @@ struct Recluster: LiveRule {
         let manager = OfflineDiarizerManager(config: .default)
         manager.initialize(models: models)
         let end = (all.last?.offsets.last ?? 0) + 10
-        last = all.count
         guard let result = try? manager.cluster(findings.prepared) else { return }
         let fresh = SpeakerSorting(result, until: end)
         runs += 1
