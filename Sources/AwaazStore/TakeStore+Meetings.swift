@@ -660,13 +660,12 @@ extension TakeStore {
         try Row.fetchAll(
             db, sql: "SELECT name, source FROM meeting_names WHERE meetingID = ? ORDER BY name",
             arguments: [meeting.uuidString]
-        ).map { row in
+        ).compactMap { row -> MeetingName? in
+            // ADR 0007 D115
             let source: String = row["source"]
-            guard let parsed = MeetingName.Source(rawValue: source) else {
-                throw TakeStoreError.corruptRow(
-                    id: meeting.uuidString, reason: "unknown name source \(source)")
+            return MeetingName.Source(rawValue: source).map {
+                MeetingName(name: row["name"], source: $0)
             }
-            return MeetingName(name: row["name"], source: parsed)
         }
     }
 

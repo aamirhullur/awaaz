@@ -7,6 +7,7 @@ struct MeetingDetailView: View {
     @Bindable var model: MeetingsModel
     let delete: () -> Void
     var rename: (MeetingConversation.Voice, String) -> Void = { _, _ in }
+    let accept: (UUID) -> Void
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
     @State private var atBottom = true
@@ -158,7 +159,10 @@ struct MeetingDetailView: View {
                     ForEach(conversation.turns) { turn in
                         MeetingTurnView(
                             turn: turn, isRevealed: turn.lines.contains { $0.id == model.revealed },
-                            voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen
+                            voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen,
+                            suggestion: SpeakerSuggestion(
+                                for: turn.voice, in: model.suggestions,
+                                canRename: model.canRenameOpen, accept: accept)
                         ) { name in
                             rename(turn.voice, name)
                         }
@@ -201,10 +205,13 @@ struct MeetingDetailView: View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             MeetingPeopleLine(
                 people: conversation.people, lines: conversation.lineCounts,
-                canRename: model.canRenameOpen, rename: rename
+                canRename: model.canRenameOpen, rename: rename, suggestions: model.suggestions,
+                accept: accept
             )
             .font(Brand.Journal.meta)
             .foregroundStyle(Brand.Color.textSecondary)
+            // ADR 0011 D398
+            .animation(Brand.Motion.fade, value: model.suggestions)
             .accessibilityIdentifier("meetings.people")
             if let note = conversation.note {
                 Label {

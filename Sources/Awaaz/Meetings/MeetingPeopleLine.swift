@@ -11,6 +11,9 @@ struct MeetingPeopleLine: View {
     var lines: [MeetingConversation.Voice: Int] = [:]
     let canRename: Bool
     let rename: (MeetingConversation.Voice, String) -> Void
+    // ADR 0011 D398
+    var suggestions: [UUID: String] = [:]
+    let accept: (UUID) -> Void
     @State private var renaming: MeetingConversation.Voice?
 
     var body: some View {
@@ -23,13 +26,20 @@ struct MeetingPeopleLine: View {
                     }
                     if let index = item.person, people.indices.contains(index) {
                         let person = people[index]
+                        let offered = SpeakerSuggestion(
+                            for: person.voice, in: suggestions, canRename: canRename,
+                            accept: accept)
                         SpeakerNameButton(
-                            name: person.name, trailing: item.after,
+                            name: person.name, trailing: offered == nil ? item.after : "",
                             isEveryoneElse: person.voice == .them,
                             lines: lines[person.voice] ?? 0, canRename: canRename,
-                            isRenaming: binding(for: person.voice)
+                            isRenaming: binding(for: person.voice), suggestion: offered
                         ) { name in
                             rename(person.voice, name)
+                        }
+                        if let offered {
+                            SpeakerSuggestionButton(
+                                suggestion: offered, speaker: person.name, trailing: item.after)
                         }
                     } else if !item.after.isEmpty {
                         Text(item.after)

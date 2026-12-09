@@ -5,6 +5,7 @@ struct SpeakerRenameView: View {
     let name: String
     let lines: Int
     var isEveryoneElse = false
+    var suggestion: SpeakerSuggestion?
     let rename: (String) -> Void
     let cancel: () -> Void
     @State private var draft: String
@@ -12,11 +13,13 @@ struct SpeakerRenameView: View {
 
     init(
         name: String, lines: Int, isEveryoneElse: Bool = false,
+        suggestion: SpeakerSuggestion? = nil,
         rename: @escaping (String) -> Void, cancel: @escaping () -> Void
     ) {
         self.name = name
         self.lines = lines
         self.isEveryoneElse = isEveryoneElse
+        self.suggestion = suggestion
         self.rename = rename
         self.cancel = cancel
         _draft = State(initialValue: name)
@@ -24,6 +27,20 @@ struct SpeakerRenameView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
+            // ADR 0011 D398
+            if let suggestion {
+                HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
+                    Text("Sounds like \(suggestion.name)")
+                        .font(Brand.Font.historyMeta)
+                        .foregroundStyle(Brand.Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Use", action: suggestion.accept)
+                        .buttonStyle(.awaaz)
+                        .accessibilityLabel("Name \(name) as \(suggestion.name)")
+                        .accessibilityIdentifier("meetings.rename.suggestion")
+                }
+            }
             TextField("Name", text: $draft)
                 .awaazField(focused: focused)
                 .focused($focused)

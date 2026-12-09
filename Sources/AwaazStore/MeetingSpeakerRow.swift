@@ -47,12 +47,8 @@ struct MeetingSpeakerRow: Codable, FetchableRecord, PersistableRecord {
         guard let uuid = UUID(uuidString: id) else {
             throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
         }
-        let source = try nameSource.map {
-            guard let source = MeetingSpeakerRecord.NameSource(rawValue: $0) else {
-                throw TakeStoreError.corruptRow(id: id, reason: "unknown name source \($0)")
-            }
-            return source
-        }
+        // ADR 0007 D115
+        let source = nameSource.flatMap(MeetingSpeakerRecord.NameSource.init(rawValue:))
         return MeetingSpeakerRecord(
             id: uuid, label: label, name: name, nameSource: name == nil ? nil : source,
             voiceprintID: voiceprintID.flatMap(UUID.init(uuidString:)),

@@ -749,6 +749,54 @@ import Testing
         }
     }
 
+    // ADR 0007 D115
+    @Test func aNameSourceThisBuildDoesNotKnowReadsAsNone() throws {
+        try withStore { store in
+            let speaker = MeetingSpeakerRecord(
+                label: 1, name: "Wren", nameSource: .person, voice: [1, 0], speech: 60)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting, speakers: [speaker])
+            #expect(try store.voiceprints().map(\.name) == ["Wren"])
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meeting_speakers SET nameSource = ? WHERE id = ?",
+                    arguments: ["someday", speaker.id.uuidString])
+            }
+            let read = try #require(try store.meeting(id: meeting.id))
+            #expect(read.speakers.map(\.name) == ["Wren"])
+            #expect(read.speakers.map(\.nameSource) == [nil])
+            #expect(try store.meetings(limit: 10).map(\.meeting.id) == [meeting.id])
+            #expect(
+                try store.voiceprints().isEmpty, "a source this build does not know teaches nothing"
+            )
+        }
+    }
+
+    // ADR 0007 D115
+    @Test func aMeetingNameFromASourceThisBuildDoesNotKnowIsLeftOut() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting)
+            try store.addMeetingNames(
+                [
+                    MeetingName(name: "Wren", source: .meet),
+                    MeetingName(name: "Juno", source: .invite),
+                ],
+                to: meeting.id)
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meeting_names SET source = ? WHERE name = ?",
+                    arguments: ["someday", "Wren"])
+            }
+            #expect(
+                try store.meetingNames(of: meeting.id) == [
+                    MeetingName(name: "Juno", source: .invite)
+                ]
+            )
+            #expect(try store.storedMeeting(id: meeting.id)?.names.map(\.name) == ["Juno"])
+        }
+    }
+
     @Test func deletingAMeetingTakesEverythingStoredForItAndNothingElse() throws {
         try withStore { store in
             let take = TakeRecord(

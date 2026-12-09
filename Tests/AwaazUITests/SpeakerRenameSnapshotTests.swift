@@ -33,8 +33,10 @@ extension OffscreenUI {
                 MeetingConversation.Person(voice: .them, name: "Them"),
             ]
             let line = VStack(alignment: .leading, spacing: Brand.Spacing.lg) {
-                MeetingPeopleLine(people: people, canRename: true) { _, _ in }
-                    .font(Brand.Journal.meta)
+                MeetingPeopleLine(
+                    people: people, canRename: true, rename: { _, _ in }, accept: { _ in }
+                )
+                .font(Brand.Journal.meta)
                 Button(long) {}
                     .buttonStyle(SpeakerNameButtonStyle(name: long, isOpen: true))
                     .font(Brand.Meetings.speaker)
@@ -73,12 +75,14 @@ extension OffscreenUI {
                     MeetingConversation.Person(
                         voice: index == 0 ? .you : .speaker(UUID()), name: name)
                 }
-            let line = MeetingPeopleLine(people: people, canRename: true) { _, _ in }
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textSecondary)
-                .padding(Brand.Spacing.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Brand.Color.background)
+            let line = MeetingPeopleLine(
+                people: people, canRename: true, rename: { _, _ in }, accept: { _ in }
+            )
+            .font(Brand.Journal.meta)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .padding(Brand.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brand.Color.background)
             Snapshots.assertScreens(line, size: .width(Self.narrow), named: "peopleLineWraps")
         }
 
@@ -100,6 +104,73 @@ extension OffscreenUI {
                 ])
         }
 
+        // ADR 0011 D398
+        @Test func renamePopoverWithASuggestion() {
+            let long =
+                "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
+            Snapshots.assertScreens(
+                SpeakerRenameView(
+                    name: "Speaker 2", lines: 4,
+                    suggestion: SpeakerSuggestion(name: long) {}, rename: { _ in }, cancel: {}
+                )
+                .background(Color(nsColor: .windowBackgroundColor)),
+                size: .width(Brand.Meetings.renameWidth), named: "renamePopoverSuggestion")
+        }
+
+        // ADR 0011 D398
+        @Test func suggestionsInThePeopleLine() {
+            let long =
+                "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
+            let names = [
+                "You", "Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4", "Dee", "Them",
+            ]
+            let people = names.enumerated().map { index, name in
+                MeetingConversation.Person(
+                    voice: index == 0 ? .you : index == names.count - 1 ? .them : .speaker(UUID()),
+                    name: name)
+            }
+            var suggestions: [UUID: String] = [:]
+            for (person, name) in zip(people[1...4], ["Cy", "Cy", long, Self.accented]) {
+                if case .speaker(let id) = person.voice { suggestions[id] = name }
+            }
+            let line = MeetingPeopleLine(
+                people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions,
+                accept: { _ in }
+            )
+            .font(Brand.Journal.meta)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .padding(Brand.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brand.Color.page)
+            Snapshots.assertScreens(line, size: .width(Self.narrow), named: "peopleLineSuggestions")
+        }
+
+        // ADR 0011 D398
+        @Test func twentyVoicesWithSuggestions() {
+            let people =
+                [MeetingConversation.Person(voice: .you, name: "You")]
+                + (1...20).map {
+                    MeetingConversation.Person(voice: .speaker(UUID()), name: "Speaker \($0)")
+                }
+            var suggestions: [UUID: String] = [:]
+            for (index, person) in people.enumerated() where index.isMultiple(of: 2) {
+                if case .speaker(let id) = person.voice {
+                    suggestions[id] = index == 10 ? Self.accented : "Person \(index)"
+                }
+            }
+            let line = MeetingPeopleLine(
+                people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions,
+                accept: { _ in }
+            )
+            .font(Brand.Journal.meta)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .padding(Brand.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brand.Color.page)
+            Snapshots.assertScreens(line, size: .width(Self.width), named: "twentyVoices")
+        }
+
+        private static let accented = "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard"
         private static let width: CGFloat = 320
         private static let narrow: CGFloat = 260
     }

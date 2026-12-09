@@ -8,6 +8,7 @@ struct SpeakerNameButton: View {
     let lines: Int
     let canRename: Bool
     @Binding var isRenaming: Bool
+    var suggestion: SpeakerSuggestion?
     let rename: (String) -> Void
 
     var body: some View {
@@ -21,8 +22,15 @@ struct SpeakerNameButton: View {
         .disabled(!canRename)
         .help(canRename ? "Rename \(name)" : "You can rename speakers once the call stops")
         .popover(isPresented: $isRenaming, arrowEdge: .bottom) {
-            SpeakerRenameView(name: name, lines: lines, isEveryoneElse: isEveryoneElse) {
-                newName in
+            SpeakerRenameView(
+                name: name, lines: lines, isEveryoneElse: isEveryoneElse,
+                suggestion: suggestion.map { suggestion in
+                    SpeakerSuggestion(name: suggestion.name) {
+                        isRenaming = false
+                        suggestion.accept()
+                    }
+                }
+            ) { newName in
                 isRenaming = false
                 rename(newName)
             } cancel: {
