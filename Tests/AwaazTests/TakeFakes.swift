@@ -405,7 +405,6 @@ nonisolated final class Asks: Sendable {
     }
 }
 
-/// Holds the reads that reach it while it is closed; release lets every held read go on, and close holds the next ones again.
 nonisolated final class Gate: Sendable {
     private nonisolated struct State {
         var holding = false

@@ -1,7 +1,6 @@
 import ApplicationServices
 
 // ADR 0005 D251
-/// Each time an element posts one of some Accessibility notifications, until the stream is dropped.
 final class ElementChanges: @unchecked Sendable {
     private let observer: AXObserver
     private let element: AXUIElement
@@ -9,10 +8,9 @@ final class ElementChanges: @unchecked Sendable {
     private let pid: pid_t
     private let sink: ElementChangeSink
 
-    /// Each notification element posts from the list; it ends at once when none can be watched. Adding them asks element's app, so call it where AccessibilityRequests puts that app's requests.
-    static func stream(of element: AXUIElement, posting notifications: [String]) -> AsyncStream<
-        Void
-    > {
+    static func stream(
+        of element: AXUIElement, posting notifications: [String]
+    ) -> AsyncStream<Void> {
         let (changes, changed) = AsyncStream<Void>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
         guard
