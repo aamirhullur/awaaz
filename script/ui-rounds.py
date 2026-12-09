@@ -126,7 +126,8 @@ def summary(rounds, stable, limit):
     for number, found in enumerate(rounds, 1):
         lines.append(f"Round {number}:")
         if not found["warmed"]:
-            lines.append(f"- warm-up: {found['warm']}")
+            lines.append(f"- warm-up, where verify.py would stop and this script goes on: "
+                         f"{found['warm']}")
         for shard in found["shards"]:
             if shard["status"] != 0:
                 lines.append(f"- shard {shard['log']}: status {shard['status']} after "
