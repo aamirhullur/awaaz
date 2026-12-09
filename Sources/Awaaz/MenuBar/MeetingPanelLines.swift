@@ -37,8 +37,11 @@ struct MeetingPanelLines: View {
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollIndicatorsFlash(onAppear: true)
-        .onScrollPhaseChange { _, phase, context in
+        .onScrollPhaseChange { old, phase, context in
             mover = LinesFollow.Mover(phase)
+            PanelProbe.note(
+                "phase \(old) -> \(phase) at \(Self.probe(LinesFollow.Place(context.geometry)))"
+                    + " \(follow.probe)")
             if phase == .idle {
                 let here = LinesFollow.Place(context.geometry)
                 scroll(follow.settled(at: here), at: here)
@@ -48,6 +51,9 @@ struct MeetingPanelLines: View {
             old, new in
             place = new
             let request = follow.moved(from: old, to: new, by: mover)
+            PanelProbe.note(
+                "moved \(mover) \(Self.probe(old)) -> \(Self.probe(new)) req \(request)"
+                    + " landing \(landing) byUser \(position.isPositionedByUser) \(follow.probe)")
             if landing, new.offset != old.offset {
                 landing = false
                 scroll(follow.settled(at: new), at: new)
@@ -163,12 +169,21 @@ struct MeetingPanelLines: View {
     }
 
     private func jumpToLatest() {
+        PanelProbe.note("latest pressed at \(Self.probe(place))")
         scroll(follow.jump(at: place), at: place)
+    }
+
+    private static func probe(_ place: LinesFollow.Place) -> String {
+        "\(place.offset)/\(place.content) vis \(place.visible)"
     }
 
     private static let end = "meeting.lines.end"
 
     private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
+        if request != .stay {
+            PanelProbe.note(
+                "scroll \(request) at \(Self.probe(here)) byUser \(position.isPositionedByUser)")
+        }
         switch request {
         case .stay:
             break

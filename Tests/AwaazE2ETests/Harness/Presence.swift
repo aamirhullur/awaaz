@@ -236,13 +236,53 @@ nonisolated enum Pointer {
     }
 
     private static func send(_ types: [CGEventType], at point: CGPoint) -> Presence.Refusal? {
-        sequence(types, make: { event($0, at: point) }) { events in
-            presence.withLock { state in
-                state.sends(events.count, sense: { senses(mayListen: true) }) {
-                    events[$0].post(tap: .cghidEventTap)
-                }
+        sequence(types, make: { event($0, at: point) }, send: deliver)
+    }
+
+    private static func deliver(_ events: [CGEvent]) -> Presence.Refusal? {
+        presence.withLock { state in
+            state.sends(events.count, sense: { senses(mayListen: true) }) {
+                events[$0].post(tap: .cghidEventTap)
             }
         }
+    }
+
+    struct Wheel: CustomStringConvertible {
+        var lines: Int32 = 0
+        var pixels: Int32 = 0
+        var phase: Int64 = 0
+        var momentum: Int64 = 0
+
+        var description: String {
+            lines != 0
+                ? "wheel lines \(lines)"
+                : "wheel pixels \(pixels) phase \(phase) momentum \(momentum)"
+        }
+    }
+
+    // ADR 0011 D384
+    static func scroll(_ wheel: Wheel, at point: CGPoint) throws {
+        let refusal = sequence(
+            [CGEventType.scrollWheel], make: { _ in wheelEvent(wheel, at: point) }, send: deliver)
+        if let refusal { try Skip.becausePointerRefused(refusal) }
+    }
+
+    // ADR 0011 D384
+    static func mouse(_ type: CGEventType, at point: CGPoint) throws {
+        if let refusal = send([type], at: point) { try Skip.becausePointerRefused(refusal) }
+    }
+
+    private static func wheelEvent(_ wheel: Wheel, at point: CGPoint) -> CGEvent? {
+        let continuous = wheel.lines == 0
+        let event = CGEvent(
+            scrollWheelEvent2Source: nil, units: continuous ? .pixel : .line, wheelCount: 1,
+            wheel1: continuous ? wheel.pixels : wheel.lines, wheel2: 0, wheel3: 0)
+        event?.location = point
+        event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: continuous ? 1 : 0)
+        event?.setIntegerValueField(.scrollWheelEventScrollPhase, value: wheel.phase)
+        event?.setIntegerValueField(.scrollWheelEventMomentumPhase, value: wheel.momentum)
+        event?.setIntegerValueField(.eventSourceUserData, value: Presence.marker)
+        return event
     }
 
     private static func event(_ type: CGEventType, at point: CGPoint) -> CGEvent? {

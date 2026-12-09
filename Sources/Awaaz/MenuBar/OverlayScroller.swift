@@ -30,6 +30,7 @@ struct OverlayScroller: NSViewRepresentable {
                 return
             }
             pin()
+            PanelProbe.watch(scroll)
             guard scroll !== watched else { return }
             watched = scroll
             watch = scroll.observe(\.scrollerStyle) { [weak self] _, _ in

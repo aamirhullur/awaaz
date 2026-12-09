@@ -20,6 +20,9 @@ import Testing
         "Awaaz/Window/ListScrollWatch.swift": (
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
         ),
+        "Awaaz/E2E/PanelProbe.swift": (
+            1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
+        ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
             1, "a key-value observation of a scroll view's scroller style, set on the main thread"
         ),
