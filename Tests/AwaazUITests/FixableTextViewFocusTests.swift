@@ -16,7 +16,6 @@ extension OffscreenUI {
 
         @Test func anOpeningWindowFocusesTheTextWhenItBecomesKey() {
             let (window, view) = Self.textView(in: Windows.plain())
-            defer { window.close() }
             view.wantsFocus = true
             #expect(window.firstResponder !== view)
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)

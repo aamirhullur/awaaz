@@ -70,7 +70,7 @@ struct PreviewView: View {
         } else {
             content
                 .transaction { [growthProbe] transaction in
-                    transaction.animation = transaction.panelGrowth?.width ?? transaction.animation
+                    transaction.animation = transaction.panelGrowth?.height ?? transaction.animation
                     growthProbe?.saw(
                         .horizontal, transaction.animation,
                         fromGrowth: transaction.panelGrowth != nil)
