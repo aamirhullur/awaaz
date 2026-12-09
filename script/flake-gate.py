@@ -611,6 +611,22 @@ def failed_round_self_test():
         if len(calls) != looks:
             problems.append(f"failed round: a round ended by {label} looked for a crash report "
                             f"{len(calls)} times in 3 rounds, not {looks}")
+    asked = []
+
+    def each_target(pattern, target=None):
+        asked.append(target)
+        if target == "AwaazCoreTests":
+            return 69, "", False
+        return 0, ("\u2714 Suite LinesFollowTests passed after 0.1 seconds.\n"
+                   "\u2714 Test run with 1 test in 1 suite passed after 0.1 seconds.\n"), False
+    log = failed_rounds("AwaazTests.LinesFollowTests/a()\nAwaazCoreTests.ModalLoopTests/b()\n",
+                        suites, run=each_target)
+    missing = [line for line in ["    no result for ModalLoopTests", flaky]
+               if not any(line in each for each in log)]
+    if asked != ["AwaazCoreTests", "AwaazTests"] * 3 or missing:
+        problems.append("failed round: each target runs as itself, and the one whose filter "
+                        f"matched nothing has no result: ran {asked}, missing {missing}; it "
+                        "printed:\n" + "\n".join(log[-12:]))
     return problems + crash_self_test(listing, suites, tests + passed, died)
 
 
