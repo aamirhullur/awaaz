@@ -26,10 +26,12 @@ final class AskCards {
         follow()
     }
 
-    static func ask(for call: CallWatch.Call, event: String? = nil) -> AskCard.Ask {
+    static func ask(
+        for call: CallWatch.Call, event: String? = nil, takesAlways: Bool = true
+    ) -> AskCard.Ask {
         AskCard.Ask(
             bundleID: call.bundleID, call: call.service?.inSentence ?? "\(call.appName) call",
-            ruleName: call.service?.title ?? call.appName, event: event)
+            ruleName: call.service?.title ?? call.appName, event: event, takesAlways: takesAlways)
     }
 
     func menuOpens() {
@@ -65,7 +67,8 @@ final class AskCards {
 
     private func show(_ call: CallWatch.Call) {
         settleItem()
-        let ask = Self.ask(for: call, event: watcher.askingEvent)
+        let ask = Self.ask(
+            for: call, event: watcher.askingEvent, takesAlways: watcher.takesAlways(call))
         let content = AskCard(
             ask: ask, icon: icon(call.bundleID),
             keep: { [weak self] in self?.answered(call, .keep(always: $0)) },

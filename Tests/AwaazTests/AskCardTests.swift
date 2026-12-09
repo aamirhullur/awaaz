@@ -160,18 +160,20 @@ import Testing
         #expect(card.windows.count == 1 && asked.announced.isEmpty)
     }
 
-    // ADR 0017 D54
-    @Test func anEventOfTheirsUnderWayNamesTheAsk() async throws {
+    static func review(at location: String?) -> CalendarEvent {
         let now = Date.now
-        let review = CalendarEvent(
+        return CalendarEvent(
             title: "Design review", start: now.addingTimeInterval(-300),
-            end: now.addingTimeInterval(1500), origin: .own,
+            end: now.addingTimeInterval(1500), origin: .own, location: location,
             attendees: [
                 CalendarEvent.Attendee(
                     name: "Rowan Fairley", email: "rowan@example.com", isYou: true),
                 CalendarEvent.Attendee(name: "Wren Halloway", email: "wren@example.com"),
             ])
-        let calendar = FakeCalendar(access: .granted, events: { _ in [review] })
+    }
+
+    static func announced(with event: CalendarEvent) async throws -> [String] {
+        let calendar = FakeCalendar(access: .granted, events: { _ in [event] })
         let rig = Rig(calendar: calendar)
         let card = CardRig()
         defer { card.clock.stop() }
@@ -180,9 +182,41 @@ import Testing
         try #require(await eventually { calendar.answered == 1 })
         for _ in 0..<20 { await Task.yield() }
         try #require(await rig.holdsTheMicrophone())
-        #expect(await eventually { card.card.isShown })
-        #expect(asked.announced == ["Keep Design review as text? Awaaz asks from the menu bar."])
+        try #require(await eventually { card.card.isShown })
         #expect(card.windows.count == 1)
+        return asked.announced
+    }
+
+    // ADR 0017 D54
+    @Test func anEventOfTheirsWithTheCallsLinkNamesTheAsk() async throws {
+        let zoom = Self.review(at: "https://example.zoom.us/j/81234567890")
+        #expect(
+            try await Self.announced(with: zoom) == [
+                "Keep Design review as text? Awaaz asks from the menu bar."
+            ])
+    }
+
+    // ADR 0017 D54
+    @Test(arguments: [nil, "Room 4", "https://meet.google.com/abc-defg-hij"])
+    func anEventWithNoLinkToTheCallDoesNotNameTheAsk(_ location: String?) async throws {
+        #expect(
+            try await Self.announced(with: Self.review(at: location)) == [
+                "Keep this Zoom call as text? Awaaz asks from the menu bar."
+            ])
+    }
+
+    // ADR 0017 D35
+    @Test func anAskAboutABrowserCallWithNoServiceOffersNoAlwaysAndSaysWhatNeverCovers() {
+        let plain = CallWatcherTests.emberCall
+        let ask = AskCards.ask(for: plain, takesAlways: false)
+        #expect(!ask.takesAlways)
+        #expect(
+            ask.neverHelp
+                == "Awaaz will not ask about Ember calls again. A call Awaaz can name in Ember, "
+                + "such as Google Meet, still asks.")
+        #expect(AskCards.ask(for: Self.zoom).takesAlways)
+        #expect(
+            AskCards.ask(for: Self.zoom).neverHelp == "Awaaz will not ask about Zoom calls again")
     }
 
     @Test func theAskNamesTheServiceAndItsRule() {
