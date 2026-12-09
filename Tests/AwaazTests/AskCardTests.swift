@@ -160,7 +160,7 @@ import Testing
         #expect(card.windows.count == 1 && asked.announced.isEmpty)
     }
 
-    // ADR 0017 D50
+    // ADR 0017 D54
     @Test func anEventOfTheirsUnderWayNamesTheAsk() async throws {
         let now = Date.now
         let review = CalendarEvent(

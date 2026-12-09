@@ -188,7 +188,7 @@ final class AppState {
             meetingParts.isBrowser = { _, _ in isBrowser }
             callParts = MeetingFixture.callParts
         }
-        // ADR 0017 D50
+        // ADR 0017 D54
         callParts.calendar = meetingParts.calendar
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,

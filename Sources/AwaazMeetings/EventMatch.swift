@@ -13,7 +13,7 @@ public enum EventMatch {
     public static let longest: TimeInterval = 4 * 3600
     /// How far apart two starts may be and still count as equally near the recording.
     public static let sameStart: TimeInterval = 120
-    // ADR 0017 D50
+    // ADR 0017 D54
     /// How long after a call is asked about an event may begin and still name the ask.
     public static let askLead: TimeInterval = 120
 
