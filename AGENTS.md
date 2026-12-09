@@ -13,7 +13,7 @@ Builds and tests run on GitHub's macOS runners (ADR 0014 D123). An agent never r
 
 ## What only the maintainer runs
 
-Some checks need the maintainer's own Mac, data, grants or display. They run only when the maintainer runs them at a terminal, never by an agent, so a pull request's CI proof does not include them:
+Some checks need the maintainer's own Mac, data, grants or display. They run only when the maintainer runs them at a terminal, or asks an agent at that moment to run one for him, so a pull request's CI proof does not include them:
 
 - `script/release.sh`, the one local build of the app. It refuses without a terminal, and before it installs it runs every test suite, AwaazUITests included, and both sanitizers.
 - The post-commit hook `script/install-hooks.sh` installs, which runs the tests in the background after each of the maintainer's commits to main in the main checkout.
