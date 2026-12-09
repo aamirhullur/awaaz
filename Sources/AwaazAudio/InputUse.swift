@@ -3,37 +3,53 @@ import Foundation
 import Synchronization
 import os
 
-/// Which apps are using a microphone: `InputUse` in the app, fakes in tests.
+/// Which apps use audio: `InputUse` in the app, fakes in tests.
 public protocol InputUseWatching: Sendable {
-    /// The apps using a microphone now, by bundle id, then the set again each time it changes.
-    func changes() -> AsyncStream<Set<String>>
+    /// What the apps do with audio now, then again each time it changes.
+    func changes() -> AsyncStream<AudioUse>
+}
+
+// ADR 0003 D220
+/// What the apps on this Mac do with audio, by bundle id, as one report of the watch.
+public struct AudioUse: Equatable, Sendable {
+    /// The apps running a microphone.
+    public var recording: Set<String>
+    /// The apps playing sound.
+    public var playing: Set<String>
+    /// The apps in `recording` the watch did not hear take a microphone: on one before it began, or found by a read another app's signal set off.
+    public var unheard: Set<String>
+
+    /// A report; `unheard` keeps only apps in `recording`.
+    public init(
+        recording: Set<String> = [], playing: Set<String> = [], unheard: Set<String> = []
+    ) {
+        self.recording = recording
+        self.playing = playing
+        self.unheard = unheard.intersection(recording)
+    }
 }
 
 // ADR 0003 D200
-/// Follows which apps run a microphone from the HAL's own events, never polling: helpers fold into their app and awaaz leaves itself out.
+/// Follows which apps run a microphone or play sound from the HAL's own events, never polling: helpers fold into their app and awaaz leaves itself out.
 public struct InputUse: InputUseWatching {
     private let ownPID: pid_t
-    private let processes: @Sendable () -> [AudioProcess]
+    private let hal: HAL
     private let isRunning: @Sendable (String) -> Bool
 
     /// Watches this Mac's processes; `isRunning` says whether an app with a bundle id is open.
     public init(isRunning: @escaping @Sendable (String) -> Bool) {
-        self.init(
-            ownPID: getpid(), processes: { OtherAudioMuter.processes() }, isRunning: isRunning)
+        self.init(ownPID: getpid(), hal: .live, isRunning: isRunning)
     }
 
-    init(
-        ownPID: pid_t, processes: @escaping @Sendable () -> [AudioProcess],
-        isRunning: @escaping @Sendable (String) -> Bool
-    ) {
+    init(ownPID: pid_t, hal: HAL, isRunning: @escaping @Sendable (String) -> Bool) {
         self.ownPID = ownPID
-        self.processes = processes
+        self.hal = hal
         self.isRunning = isRunning
     }
 
-    public func changes() -> AsyncStream<Set<String>> {
+    public func changes() -> AsyncStream<AudioUse> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let watch = InputWatch(ownPID: ownPID, processes: processes, isRunning: isRunning) {
+            let watch = InputWatch(ownPID: ownPID, hal: hal, isRunning: isRunning) {
                 continuation.yield($0)
             }
             continuation.onTermination = { _ in watch.cancel() }
@@ -46,116 +62,218 @@ public struct InputUse: InputUseWatching {
         of processes: [AudioProcess], ownPID: pid_t, isRunning: (String) -> Bool
     ) -> Set<String> {
         Set(
-            processes.compactMap { process in
-                guard process.isRecording, process.pid != ownPID else { return nil }
-                if process.bundleID.hasPrefix(AudioProcess.webKit) { return AudioProcess.safari }
-                if !process.app.isEmpty { return process.app }
-                // ADR 0003 D208
-                guard !process.bundleID.isEmpty, isRunning(process.bundleID) else { return nil }
-                return process.bundleID
+            processes.filter(\.isRecording).compactMap {
+                app(of: $0, ownPID: ownPID, isRunning: isRunning)
             })
+    }
+
+    static func app(
+        of process: AudioProcess, ownPID: pid_t, isRunning: (String) -> Bool
+    ) -> String? {
+        guard process.pid != ownPID else { return nil }
+        if process.bundleID.hasPrefix(AudioProcess.webKit) { return AudioProcess.safari }
+        if !process.app.isEmpty { return process.app }
+        // ADR 0003 D208
+        guard !process.bundleID.isEmpty, isRunning(process.bundleID) else { return nil }
+        return process.bundleID
     }
 }
 
 // ADR 0003 D201
-private final class InputWatch: Sendable {
+struct HAL: Sendable {
     typealias Listener =
         @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
 
+    struct Signal: Hashable, Sendable {
+        let object: AudioObjectID
+        let selector: AudioObjectPropertySelector
+        var scope = kAudioObjectPropertyScopeGlobal
+
+        var address: AudioObjectPropertyAddress {
+            AudioObjectPropertyAddress(
+                mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        }
+    }
+
+    struct Device: Hashable, Sendable {
+        let object: AudioObjectID
+        let isRunning: Bool
+    }
+
+    static let system = AudioObjectID(kAudioObjectSystemObject)
+
+    var processes: @Sendable () -> [AudioProcess]
+    var inputDevices: @Sendable () -> [Device]
+    var uptime: @Sendable () -> Duration
+    var listen: @Sendable (Signal, DispatchQueue, @escaping Listener) -> OSStatus
+    var unlisten: @Sendable (Signal, DispatchQueue, @escaping Listener) -> Void
+
+    static let live = HAL(
+        processes: { OtherAudioMuter.processes() },
+        inputDevices: {
+            AudioDevices.inputIDs().map {
+                Device(object: $0, isRunning: AudioDevices.isRunningSomewhere($0))
+            }
+        },
+        uptime: { .nanoseconds(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) },
+        listen: { signal, queue, listener in
+            var address = signal.address
+            return AudioObjectAddPropertyListenerBlock(signal.object, &address, queue, listener)
+        },
+        unlisten: { signal, queue, listener in
+            var address = signal.address
+            AudioObjectRemovePropertyListenerBlock(signal.object, &address, queue, listener)
+        })
+}
+
+// ADR 0003 D201
+private final class InputWatch: Sendable {
     private struct State {
-        var listener: Listener?
-        var watched: Set<AudioObjectID> = []
-        var told: Set<String>?
+        var listening: [HAL.Signal: HAL.Listener] = [:]
+        var last: Read?
+        var told: AudioUse?
         var isCancelled = false
     }
 
-    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private struct Read {
+        let listed: Set<AudioObjectID>
+        let running: Set<AudioObjectID>
+        let at: Duration
+    }
+
+    // ADR 0003 D220
+    static let tie: Duration = .milliseconds(250)
+
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input-use")
     private let state = Mutex(State())
     private let ownPID: pid_t
-    private let processes: @Sendable () -> [AudioProcess]
+    private let hal: HAL
     private let isRunning: @Sendable (String) -> Bool
-    private let tell: @Sendable (Set<String>) -> Void
+    private let tell: @Sendable (AudioUse) -> Void
 
     init(
-        ownPID: pid_t, processes: @escaping @Sendable () -> [AudioProcess],
-        isRunning: @escaping @Sendable (String) -> Bool,
-        tell: @escaping @Sendable (Set<String>) -> Void
+        ownPID: pid_t, hal: HAL, isRunning: @escaping @Sendable (String) -> Bool,
+        tell: @escaping @Sendable (AudioUse) -> Void
     ) {
         self.ownPID = ownPID
-        self.processes = processes
+        self.hal = hal
         self.isRunning = isRunning
         self.tell = tell
     }
 
     func start() {
-        let listener: Listener = { [weak self] _, _ in self?.look() }
-        state.withLock { $0.listener = listener }
-        queue.async { [self] in
-            var address = Self.address(kAudioHardwarePropertyProcessObjectList)
-            let status = AudioObjectAddPropertyListenerBlock(
-                Self.system, &address, queue, listener)
-            if status != noErr {
-                Log.audio.error("input use listener failed: \(status)")
-            }
-            look()
-        }
+        queue.async { [self] in look(after: nil) }
     }
 
     func cancel() {
         queue.async { [self] in
-            let (listener, watched) = state.withLock { state in
+            let listening = state.withLock { state in
                 state.isCancelled = true
-                defer {
-                    state.listener = nil
-                    state.watched = []
-                }
-                return (state.listener, state.watched)
+                defer { state.listening = [:] }
+                return state.listening
             }
-            guard let listener else { return }
-            var address = Self.address(kAudioHardwarePropertyProcessObjectList)
-            AudioObjectRemovePropertyListenerBlock(Self.system, &address, queue, listener)
-            for object in watched {
-                var input = Self.address(kAudioProcessPropertyIsRunningInput)
-                AudioObjectRemovePropertyListenerBlock(object, &input, queue, listener)
+            for (signal, listener) in listening {
+                hal.unlisten(signal, queue, listener)
             }
         }
     }
 
-    private func look() {
-        guard let listener = state.withLock({ $0.isCancelled ? nil : $0.listener }) else { return }
-        let listed = processes()
-        let objects = Set(listed.map(\.object))
+    private func look(after trigger: HAL.Signal?) {
+        guard !state.withLock({ $0.isCancelled }) else { return }
+        let listed = hal.processes()
+        let devices = hal.inputDevices()
+        let wanted = Self.signals(of: listed, devices: devices.map(\.object))
         let (added, removed) = state.withLock { state in
-            defer { state.watched = objects }
-            return (objects.subtracting(state.watched), state.watched.subtracting(objects))
+            (
+                wanted.subtracting(state.listening.keys),
+                state.listening.filter { !wanted.contains($0.key) }
+            )
         }
-        for object in added {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            AudioObjectAddPropertyListenerBlock(object, &address, queue, listener)
+        var made: [HAL.Signal: HAL.Listener] = [:]
+        for signal in added {
+            let listener: HAL.Listener = { [weak self] _, _ in self?.look(after: signal) }
+            let status = hal.listen(signal, queue, listener)
+            if status != noErr {
+                Log.audio.error("input use listener failed: \(status, privacy: .public)")
+            }
+            made[signal] = listener
         }
-        for object in removed {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            AudioObjectRemovePropertyListenerBlock(object, &address, queue, listener)
+        for (signal, listener) in removed {
+            hal.unlisten(signal, queue, listener)
         }
         // ADR 0003 D202
-        let found = added.isEmpty ? listed : processes()
-        let apps = InputUse.apps(of: found, ownPID: ownPID, isRunning: isRunning)
-        let changed = state.withLock { state -> Bool in
-            guard state.told != apps else { return false }
-            state.told = apps
-            return true
+        let found = added.isEmpty ? listed : hal.processes()
+        let read = Read(
+            listed: Set(found.map(\.object)),
+            running: Set(devices.filter(\.isRunning).map(\.object)), at: hal.uptime())
+        let use = state.withLock { state -> AudioUse? in
+            state.listening.merge(made) { _, new in new }
+            for signal in removed.keys { state.listening[signal] = nil }
+            defer { state.last = read }
+            let use = report(
+                of: found, in: read, after: trigger, told: state.told, last: state.last)
+            guard use != state.told else { return nil }
+            state.told = use
+            return use
         }
-        if changed {
-            tell(apps)
+        if let use {
+            tell(use)
         }
     }
 
-    private static func address(
-        _ selector: AudioObjectPropertySelector
-    ) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
+    // ADR 0003 D220
+    private func report(
+        of found: [AudioProcess], in read: Read, after trigger: HAL.Signal?, told: AudioUse?,
+        last: Read?
+    ) -> AudioUse {
+        let app: (AudioProcess) -> String? = {
+            InputUse.app(of: $0, ownPID: self.ownPID, isRunning: self.isRunning)
+        }
+        let recording = Set(found.filter(\.isRecording).compactMap(app))
+        let playing = Set(found.filter(\.isPlaying).compactMap(app))
+        let started = recording.subtracting(told?.recording ?? [])
+        let heard = started.filter { name in
+            guard let trigger, let last else { return false }
+            if read.at - last.at <= Self.tie { return true }
+            switch trigger.selector {
+            case kAudioHardwarePropertyProcessObjectList where trigger.object == HAL.system:
+                return found.contains {
+                    $0.isRecording && !last.listed.contains($0.object) && app($0) == name
+                }
+            case kAudioDevicePropertyDeviceIsRunningSomewhere:
+                return !last.running.contains(trigger.object)
+                    && read.running.contains(trigger.object)
+            default:
+                return trigger.object != HAL.system
+                    && found.contains { $0.object == trigger.object && app($0) == name }
+            }
+        }
+        return AudioUse(
+            recording: recording, playing: playing,
+            unheard: (told?.unheard ?? []).union(started.subtracting(heard)))
+    }
+
+    // ADR 0003 D219
+    private static func signals(
+        of processes: [AudioProcess], devices: [AudioObjectID]
+    ) -> Set<HAL.Signal> {
+        var signals: Set<HAL.Signal> = [
+            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList),
+            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyDevices),
+        ]
+        for process in processes {
+            signals.formUnion([
+                HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunningInput),
+                HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunning),
+                HAL.Signal(
+                    object: process.object, selector: kAudioProcessPropertyDevices,
+                    scope: kAudioObjectPropertyScopeWildcard),
+            ])
+        }
+        for device in devices {
+            signals.insert(
+                HAL.Signal(object: device, selector: kAudioDevicePropertyDeviceIsRunningSomewhere))
+        }
+        return signals
     }
 }
