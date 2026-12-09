@@ -78,6 +78,7 @@ public struct CallWatch: Sendable {
     private var known: [String: Call] = [:]
     private var ending: Set<String> = []
     private var meetingRuns = false
+    private var starting = false
     private var waiting: [String] = []
     private var steady: Set<String> = []
     private var unnamedInBrowser: Set<String> = []
@@ -130,6 +131,7 @@ public struct CallWatch: Sendable {
 
     /// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
     public mutating func graceEnded(_ call: Call, rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         guard ending.remove(call.id) != nil, known.removeValue(forKey: call.id) != nil else {
             return []
         }
@@ -142,6 +144,7 @@ public struct CallWatch: Sendable {
     // ADR 0017 D34
     /// Takes an app quitting: its calls are over at once, with no grace, so a relaunch is a new call.
     public mutating func quit(_ bundleID: String, rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         let over = known.values.filter { $0.bundleID == bundleID }.sorted { $0.id < $1.id }
         for call in over {
             known[call.id] = nil
@@ -154,9 +157,11 @@ public struct CallWatch: Sendable {
         return over.map(Decision.ended) + next()
     }
 
-    /// Takes whether a meeting is starting or recording, and returns the ask it takes back, or once none is, the ask for the next call waiting.
+    /// Takes whether a meeting is starting or recording, as it stands once a start the watch asked for or the person kept has begun or failed, and returns the ask it takes back while one runs, or else the ask for the next call waiting.
     public mutating func meeting(isRunning: Bool, rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         meetingRuns = isRunning
+        starting = false
         guard isRunning else { return next() }
         // ADR 0017 D34
         waiting = []
@@ -175,7 +180,7 @@ public struct CallWatch: Sendable {
         self.rules = rules
         // ADR 0017 D40
         if keeps {
-            meetingRuns = true
+            starting = true
             return []
         }
         return next()
@@ -187,18 +192,21 @@ public struct CallWatch: Sendable {
 
     // ADR 0017 D34
     private mutating func next() -> [Decision] {
-        while asking == nil, !meetingRuns, !waiting.isEmpty {
-            let id = waiting.removeFirst()
+        guard asking == nil, !meetingRuns, !starting else { return [] }
+        var index = waiting.startIndex
+        while index < waiting.endIndex {
+            let id = waiting[index]
             guard steady.contains(id), let call = calls.first(where: { $0.id == id }) else {
+                index += 1
                 continue
             }
+            waiting.remove(at: index)
             switch rule(for: call) {
             case .ask:
                 asking = call
                 return [.ask(call)]
             case .always:
-                meetingRuns = true
-                waiting = []
+                starting = true
                 return [.start(call)]
             case .never:
                 continue
