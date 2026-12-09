@@ -138,6 +138,8 @@ final class CallWatcher {
     var isFollowing: Bool { following != nil }
 
     func meeting(isRunning: Bool) {
+        // ADR 0017 D54
+        if isRunning { dropReads() }
         guard starting == nil, held == nil else { return }
         act(on: watch.meeting(isRunning: isRunning, rules: rules()))
     }
@@ -159,6 +161,7 @@ final class CallWatcher {
     // ADR 0017 D40
     func keep(_ call: CallWatch.Call) {
         answer(call, keeps: true)
+        dropReads()
         guard canStart() else {
             logger.notice("call watch: holds a kept call until the store opens")
             held = (call, true)
@@ -259,13 +262,19 @@ final class CallWatcher {
         let calendar = parts.calendar
         let now = AppClock.now
         reads[bundleID] = Task { [weak self] in
-            guard await calendar.access() == .granted else { return }
+            guard await calendar.access() == .granted, !Task.isCancelled else { return }
             let events = await calendar.events(
                 from: now, to: now.addingTimeInterval(EventMatch.askLead + 60))
             guard !Task.isCancelled, let self else { return }
             reads[bundleID] = nil
             schedules[bundleID] = events
         }
+    }
+
+    // ADR 0017 D54
+    private func dropReads() {
+        for read in reads.values { read.cancel() }
+        reads = [:]
     }
 
     // ADR 0017 D54
@@ -305,7 +314,7 @@ final class CallWatcher {
         act(on: watch.micUsers(micUsers, rules: rules()))
         calls = watch.calls
         // ADR 0017 D54
-        guard !meetingRuns() else { return }
+        guard !meetingRuns(), starting == nil, held == nil else { return }
         for call in calls
         where holding[call.bundleID] != nil && reads[call.bundleID] == nil
             && schedules[call.bundleID] == nil
@@ -365,6 +374,7 @@ final class CallWatcher {
                 graces.removeValue(forKey: call.id)?.cancel()
                 if !apps.contains(call.bundleID) { tabs[call.bundleID] = nil }
             case .start(let call):
+                dropReads()
                 guard canStart() else {
                     logger.notice("call watch: holds a start until the store opens")
                     held = (call, false)
