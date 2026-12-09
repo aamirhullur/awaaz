@@ -25,7 +25,7 @@ import Testing
         }
     }
 
-    @Test func anAppChosenByHandThatNeverTakesTheMicrophoneRecordsUntilStop() async throws {
+    @Test func anAppChosenByHandEndsByTheMicrophoneOnlyOnceSeenThere() async throws {
         try await MeetingCoordinatorTests().withCall(callApps: []) { call in
             call.them.pause(3)
             call.you.pause(3)
@@ -47,7 +47,7 @@ import Testing
         }
     }
 
-    @Test func aMeetingOfEverythingTapsEveryAppFollowsNoAppAndEndsOnlyAtStop() async throws {
+    @Test func aMeetingOfEverythingTapsEveryAppAndFollowsNoApp() async throws {
         try await MeetingCoordinatorTests().withCall(callApps: []) { call in
             call.them.pause(0.5)
             call.them.say(2, loudness: 0.3)
@@ -68,6 +68,92 @@ import Testing
             await call.meetings.stop()
             #expect(call.meetings.phase == .idle)
             #expect(call.transcript?.meeting.state == .ready)
+        }
+    }
+
+    // ADR 0017 D53
+    @Test func aMeetingNoOneSpeaksInForFifteenMinutesEndsOnItsOwnAndSaysWhy() async throws {
+        let shown = Shown()
+        try await MeetingCoordinatorTests().withCall(callApps: []) { call in
+            call.meetings.saved = { shown.saved = $0 }
+            let clock = call.rig.clock
+            try await call.start(.everyApp)
+            let quietEnds = clock.now.advanced(by: MeetingCoordinator.quietEnd)
+            try #require(await eventually { clock.deadlines.contains(quietEnds) })
+            await clock.advance(by: MeetingCoordinator.quietEnd - .seconds(1))
+            #expect(call.isRecording)
+            await clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.transcript?.meeting.ending == .quiet)
+            #expect(call.transcript?.meeting.state == .ready)
+            #expect(shown.saved?.ending == .quiet)
+        }
+    }
+
+    // ADR 0017 D53
+    @Test func speechOnEitherTrackHoldsOffTheQuietEnd() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: []) { call in
+            call.them.pause(6)
+            call.you.pause(1)
+            call.you.say(2, loudness: 0.5)
+            call.you.pause(3)
+            let clock = call.rig.clock
+            try await call.start(.everyApp)
+            await clock.advance(by: .seconds(10 * 60))
+            call.play(through: 6)
+            try #require(await eventually { call.lines.count == 1 }, "the person spoke at 10 min")
+            await clock.advance(by: .seconds(10 * 60))
+            #expect(call.isRecording, "20 min in, but only 10 since the person spoke")
+            await clock.advance(by: .seconds(5 * 60))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.transcript?.meeting.ending == .quiet)
+        }
+    }
+
+    // ADR 0017 D53
+    @Test func anAppSeenOnTheMicrophoneEndsByTheMicrophoneNotByQuiet() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: []) { call in
+            let clock = call.rig.clock
+            try await call.start(.chosen(app: Self.ember, name: "Ember"))
+            let quietEnds = clock.now.advanced(by: MeetingCoordinator.quietEnd)
+            try #require(await eventually { clock.deadlines.contains(quietEnds) })
+            call.inputUse.post([Self.ember])
+            #expect(
+                await eventually { !clock.deadlines.contains(quietEnds) },
+                "seen on the microphone, the app's own end takes over")
+            await clock.advance(by: .seconds(20 * 60))
+            #expect(call.isRecording)
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.ending == nil)
+        }
+    }
+
+    // ADR 0017 D52
+    @Test func aStartWhenTheMicrophoneWasNeverAskedAsksAndRecordsOnceAllowed() async throws {
+        let asks = Asks(allow: true)
+        try await MeetingCoordinatorTests().withCall(
+            callApps: [], youFails: .microphoneNotAuthorized(.notDetermined), youFailures: 1,
+            askMicrophone: { asks.ask() }
+        ) { call in
+            try await call.start(.everyApp)
+            #expect(asks.count == 1)
+            #expect(call.meetings.failure == nil)
+            #expect(call.youTrack.isRunning)
+            await call.meetings.stop()
+        }
+    }
+
+    // ADR 0017 D52
+    @Test func aMicrophoneRefusedAtTheFirstAskSaysHowToAllowIt() async throws {
+        let asks = Asks(allow: false)
+        try await MeetingCoordinatorTests().withCall(
+            callApps: [], youFails: .microphoneNotAuthorized(.notDetermined),
+            askMicrophone: { asks.ask() }
+        ) { call in
+            #expect(!(await call.meetings.start(.everyApp)))
+            #expect(asks.count == 1)
+            #expect(call.meetings.phase == .idle)
+            #expect(call.meetings.failure == .microphone)
         }
     }
 
@@ -112,5 +198,23 @@ import Testing
                     == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
             )
         }
+    }
+}
+
+@MainActor final class Shown {
+    var saved: SavedMeeting?
+}
+
+@MainActor final class Asks {
+    let allow: Bool
+    var count = 0
+
+    init(allow: Bool) {
+        self.allow = allow
+    }
+
+    func ask() -> Bool {
+        count += 1
+        return allow
     }
 }
