@@ -96,26 +96,6 @@ import Testing
         }
     }
 
-    // ADR 0011 D398
-    @Test func aNameTakenFromAnOfferTeachesAsATypedOneDoes() throws {
-        try withStore { store in
-            let id = try meeting(
-                in: store,
-                [
-                    MeetingSpeakerRecord(
-                        label: 1, name: "Wren", nameSource: .accepted, voice: [1, 0], speech: 20),
-                    MeetingSpeakerRecord(
-                        label: 2, name: "Wren", nameSource: .person, voice: [1, 0], speech: 15),
-                    MeetingSpeakerRecord(
-                        label: 3, name: "Wren", nameSource: .meet, voice: [0, 1], speech: 200),
-                ])
-            #expect(try store.meeting(id: id)?.speakers.first?.nameSource == .accepted)
-            let wren = try #require(try store.voiceprints().first)
-            #expect(wren.speech == 35, "a taken offer is the person's own, so Meet cannot blend in")
-            #expect(wren.embedding == [1, 0])
-        }
-    }
-
     @Test func aNameWithTooLittleSpeechHasNoVoiceprint() throws {
         try withStore { store in
             _ = try meeting(

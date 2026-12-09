@@ -49,7 +49,8 @@ extension OffscreenUI {
                 #expect(rows.count == 3)
                 try #require(rows.first).button().tap()
                 #expect(model.openID == E2EFixture.namedMeetingID)
-                let detail = world.environment(MeetingDetailView(model: model, delete: {}))
+                let detail = world.environment(
+                    MeetingDetailView(model: model, delete: {}, accept: { _ in }))
                 try detail.inspect().find(viewWithAccessibilityIdentifier: "meetings.back")
                     .button().tap()
                 #expect(model.openID == nil)
@@ -66,12 +67,14 @@ extension OffscreenUI {
                 model.reload()
                 model.open(live.id)
                 var deleted = 0
-                let detail = world.environment(MeetingDetailView(model: model) { deleted += 1 })
+                let detail = world.environment(
+                    MeetingDetailView(model: model, delete: { deleted += 1 }, accept: { _ in }))
                 let button = try detail.inspect().find(
                     viewWithAccessibilityIdentifier: "meetings.delete")
                 #expect(button.isDisabled())
                 model.open(E2EFixture.namedMeetingID)
-                let ready = world.environment(MeetingDetailView(model: model) { deleted += 1 })
+                let ready = world.environment(
+                    MeetingDetailView(model: model, delete: { deleted += 1 }, accept: { _ in }))
                 let enabled = try ready.inspect().find(
                     viewWithAccessibilityIdentifier: "meetings.delete")
                 #expect(!enabled.isDisabled())
@@ -98,7 +101,8 @@ extension OffscreenUI {
                 model.reload()
                 model.open(meeting.id)
                 Offscreen.host(
-                    world.environment(MeetingDetailView(model: model, delete: {})),
+                    world.environment(
+                        MeetingDetailView(model: model, delete: {}, accept: { _ in })),
                     size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
                 ) { host in
                     Self.pump(0.2)

@@ -13,7 +13,7 @@ struct MeetingPeopleLine: View {
     let rename: (MeetingConversation.Voice, String) -> Void
     // ADR 0011 D398
     var suggestions: [UUID: String] = [:]
-    var accept: (UUID) -> Void = { _ in }
+    let accept: (UUID) -> Void
     @State private var renaming: MeetingConversation.Voice?
 
     var body: some View {
@@ -38,10 +38,8 @@ struct MeetingPeopleLine: View {
                             rename(person.voice, name)
                         }
                         if let offered {
-                            SpeakerSuggestionButton(suggestion: offered, speaker: person.name)
-                            if !item.after.isEmpty {
-                                Text(item.after)
-                            }
+                            SpeakerSuggestionButton(
+                                suggestion: offered, speaker: person.name, trailing: item.after)
                         }
                     } else if !item.after.isEmpty {
                         Text(item.after)

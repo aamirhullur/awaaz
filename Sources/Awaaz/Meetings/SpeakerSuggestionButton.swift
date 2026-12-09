@@ -22,16 +22,34 @@ extension SpeakerSuggestion {
 struct SpeakerSuggestionButton: View {
     let suggestion: SpeakerSuggestion
     let speaker: String
+    var trailing = ""
+    @State private var isHovered = false
 
     var body: some View {
+        let wash = Brand.Meetings.nameWash
         Button(action: suggestion.accept) {
-            Text(suggestion.name + "?")
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: Brand.Meetings.suggestionWidth, alignment: .leading)
+            HStack(spacing: 0) {
+                Text(suggestion.name + "?")
+                    .foregroundStyle(Brand.Color.accent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: Brand.Meetings.suggestionWidth, alignment: .leading)
+                    .background {
+                        RoundedRectangle(
+                            cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
+                        )
+                        .fill(isHovered ? Brand.Color.hover : Color.clear)
+                        .padding(.horizontal, -wash)
+                    }
+                if !trailing.isEmpty {
+                    Text(trailing)
+                }
+            }
         }
         .buttonStyle(SpeakerSuggestionStyle())
-        .padding(.leading, Brand.Meetings.nameWash + Brand.Spacing.sm)
+        .onHover { isHovered = $0 }
+        .animation(Brand.Motion.fade, value: isHovered)
+        .padding(.leading, 2 * wash + Brand.Spacing.sm)
         .help("Sounds like \(suggestion.name). Click to name \(speaker) as \(suggestion.name).")
         .accessibilityLabel("Name \(speaker) as \(suggestion.name)")
         .accessibilityHint("This voice sounds like \(suggestion.name).")
@@ -47,27 +65,16 @@ struct SpeakerSuggestionStyle: ButtonStyle {
     private struct Styled: View {
         let configuration: Configuration
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var isHovered = false
 
         var body: some View {
             let reach = Brand.Meetings.nameReach
             configuration.label
-                .foregroundStyle(Brand.Color.accent)
-                .padding(.horizontal, Brand.Meetings.nameWash)
-                .background {
-                    RoundedRectangle(
-                        cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
-                    )
-                    .fill(isHovered || configuration.isPressed ? Brand.Color.hover : Color.clear)
-                }
                 .padding(.vertical, reach)
                 .contentShape(Rectangle())
                 .padding(.vertical, -reach)
                 .scaleEffect(
                     configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
                 )
-                .onHover { isHovered = $0 }
-                .animation(Brand.Motion.fade, value: isHovered)
                 .animation(Brand.Control.press, value: configuration.isPressed)
         }
     }

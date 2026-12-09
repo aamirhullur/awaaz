@@ -7,7 +7,7 @@ struct MeetingDetailView: View {
     @Bindable var model: MeetingsModel
     let delete: () -> Void
     var rename: (MeetingConversation.Voice, String) -> Void = { _, _ in }
-    var accept: (UUID) -> Void = { _ in }
+    let accept: (UUID) -> Void
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
     @State private var atBottom = true

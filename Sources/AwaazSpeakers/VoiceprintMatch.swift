@@ -16,7 +16,8 @@ public enum VoiceprintMatch: Equatable, Sendable {
     static let nameWithin = 0.20
     static let nameMargin = 0.25
     static let askWithin = 0.65
-    static let leastSpeech: TimeInterval = 30
+    /// The least speech a voice is judged on; a voice with less is `tooLittleSpeech`.
+    public static let leastSpeech: TimeInterval = 30
 
     /// Matches a voice with `speech` seconds of speech against one voiceprint per person.
     public static func match(

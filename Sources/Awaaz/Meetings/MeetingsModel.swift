@@ -3,6 +3,7 @@ import AwaazSpeakers
 import AwaazStore
 import Foundation
 import Observation
+import SwiftUI
 import os
 
 // ADR 0011 D364
@@ -37,6 +38,9 @@ final class MeetingsModel {
     private(set) var suggestions: [UUID: String] = [:]
     @ObservationIgnored private(set) var suggesting: Task<Void, Never>?
     @ObservationIgnored var announce: @MainActor (String) -> Void = SavedCards.post
+    @ObservationIgnored var readVoiceprints: @Sendable (TakeStore) throws -> [Voiceprint] = {
+        try $0.voiceprints()
+    }
     private(set) var revealed: Int64?
     var scrollRequest: Int64?
     private(set) var error: String?
@@ -93,6 +97,7 @@ final class MeetingsModel {
             conversation = nil
             found = []
             suggestions = [:]
+            suggesting?.cancel()
             suggesting = nil
             return
         }
@@ -130,6 +135,7 @@ final class MeetingsModel {
         query = ""
         found = []
         suggestions = [:]
+        suggesting?.cancel()
         suggesting = nil
         revealed = nil
     }
@@ -184,10 +190,7 @@ final class MeetingsModel {
     }
 
     // ADR 0011 D373
-    func rename(
-        _ voice: MeetingConversation.Voice, to name: String,
-        source: MeetingSpeakerRecord.NameSource = .person, undo: UndoManager?
-    ) {
+    func rename(_ voice: MeetingConversation.Voice, to name: String, undo: UndoManager?) {
         guard let store, let conversation, canRenameOpen else { return }
         let name = Self.speakerName(name)
         guard !name.isEmpty, name != conversation.name(of: voice) else { return }
@@ -195,7 +198,7 @@ final class MeetingsModel {
         do {
             switch voice {
             case .speaker(let id):
-                try store.renameSpeaker(id: id, to: name, source: source)
+                try store.renameSpeaker(id: id, to: name)
             case .you:
                 try store.nameUnsortedLines(
                     of: meeting, track: .you, speaker: conversation.you, to: name)
@@ -216,7 +219,7 @@ final class MeetingsModel {
         guard let name = suggestions[speaker],
             let was = conversation?.name(of: .speaker(speaker))
         else { return }
-        rename(.speaker(speaker), to: name, source: .accepted, undo: undo)
+        rename(.speaker(speaker), to: name, undo: undo)
         if self.conversation?.name(of: .speaker(speaker)) == name {
             announce("\(was) named \(name)")
         }
@@ -310,29 +313,36 @@ final class MeetingsModel {
 
     // ADR 0011 D398
     private func suggest(for transcript: MeetingTranscript, from store: TakeStore) {
+        suggesting?.cancel()
+        suggesting = nil
         let held = Set(transcript.speakers.compactMap(\.name))
         let unnamed = Set(transcript.speakers.filter { $0.name == nil }.map(\.id))
         suggestions = suggestions.filter { unnamed.contains($0.key) && !held.contains($0.value) }
-        guard isOpenSettled,
-            transcript.speakers.contains(where: { $0.name == nil && $0.voice != nil })
-        else {
+        let judged = transcript.speakers.contains {
+            $0.name == nil && $0.voice != nil && ($0.speech ?? 0) >= VoiceprintMatch.leastSpeech
+        }
+        guard isOpenSettled, judged else {
             suggestions = [:]
-            suggesting = nil
             return
         }
+        let read = readVoiceprints
         suggesting = Task { [weak self] in
-            let offers = await Self.suggestions(for: transcript, in: store)
-            guard let self, self.conversation?.transcript == transcript else { return }
-            self.suggestions = offers
+            let offers = await Self.suggestions(for: transcript, in: store, read: read)
+            guard let offers, !Task.isCancelled, let self,
+                self.conversation?.transcript == transcript
+            else { return }
+            withAnimation(Brand.Motion.fade) { self.suggestions = offers }
         }
     }
 
     @concurrent
     private nonisolated static func suggestions(
-        for transcript: MeetingTranscript, in store: TakeStore
-    ) async -> [UUID: String] {
+        for transcript: MeetingTranscript, in store: TakeStore,
+        read: @Sendable (TakeStore) throws -> [Voiceprint]
+    ) async -> [UUID: String]? {
+        guard !Task.isCancelled else { return nil }
         do {
-            return suggestions(for: transcript, voiceprints: try store.voiceprints())
+            return suggestions(for: transcript, voiceprints: try read(store))
         } catch {
             Logger.app.error("voiceprints not read, no name is suggested: \(error)")
             return [:]

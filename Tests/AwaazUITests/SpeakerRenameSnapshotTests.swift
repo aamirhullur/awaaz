@@ -33,8 +33,10 @@ extension OffscreenUI {
                 MeetingConversation.Person(voice: .them, name: "Them"),
             ]
             let line = VStack(alignment: .leading, spacing: Brand.Spacing.lg) {
-                MeetingPeopleLine(people: people, canRename: true) { _, _ in }
-                    .font(Brand.Journal.meta)
+                MeetingPeopleLine(
+                    people: people, canRename: true, rename: { _, _ in }, accept: { _ in }
+                )
+                .font(Brand.Journal.meta)
                 Button(long) {}
                     .buttonStyle(SpeakerNameButtonStyle(name: long, isOpen: true))
                     .font(Brand.Meetings.speaker)
@@ -73,12 +75,14 @@ extension OffscreenUI {
                     MeetingConversation.Person(
                         voice: index == 0 ? .you : .speaker(UUID()), name: name)
                 }
-            let line = MeetingPeopleLine(people: people, canRename: true) { _, _ in }
-                .font(Brand.Journal.meta)
-                .foregroundStyle(Brand.Color.textSecondary)
-                .padding(Brand.Spacing.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Brand.Color.background)
+            let line = MeetingPeopleLine(
+                people: people, canRename: true, rename: { _, _ in }, accept: { _ in }
+            )
+            .font(Brand.Journal.meta)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .padding(Brand.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brand.Color.background)
             Snapshots.assertScreens(line, size: .width(Self.narrow), named: "peopleLineWraps")
         }
 
@@ -130,13 +134,14 @@ extension OffscreenUI {
                 if case .speaker(let id) = person.voice { suggestions[id] = name }
             }
             let line = MeetingPeopleLine(
-                people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions
+                people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions,
+                accept: { _ in }
             )
             .font(Brand.Journal.meta)
             .foregroundStyle(Brand.Color.textSecondary)
             .padding(Brand.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Brand.Color.background)
+            .background(Brand.Color.page)
             Snapshots.assertScreens(line, size: .width(Self.narrow), named: "peopleLineSuggestions")
         }
 
@@ -154,13 +159,14 @@ extension OffscreenUI {
                 }
             }
             let line = MeetingPeopleLine(
-                people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions
+                people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions,
+                accept: { _ in }
             )
             .font(Brand.Journal.meta)
             .foregroundStyle(Brand.Color.textSecondary)
             .padding(Brand.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Brand.Color.background)
+            .background(Brand.Color.page)
             Snapshots.assertScreens(line, size: .width(Self.width), named: "twentyVoices")
         }
 

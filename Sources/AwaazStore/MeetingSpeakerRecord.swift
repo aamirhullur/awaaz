@@ -12,9 +12,6 @@ public struct MeetingSpeakerRecord: Sendable, Equatable, Codable, Identifiable {
         case voiceprint
         /// The person typed it.
         case person
-        // ADR 0011 D398
-        /// The person took the name a voiceprint offered, which teaches as a typed name does.
-        case accepted
     }
 
     public var id: UUID

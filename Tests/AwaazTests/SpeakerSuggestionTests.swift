@@ -1,6 +1,7 @@
 import AwaazStore
 import Foundation
 import Testing
+import os
 
 @testable import Awaaz
 
@@ -72,6 +73,15 @@ import Testing
     static func open(_ meeting: UUID, in model: MeetingsModel) async {
         model.open(meeting)
         await model.suggesting?.value
+    }
+
+    static func countReads(of model: MeetingsModel) -> OSAllocatedUnfairLock<Int> {
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        model.readVoiceprints = { store in
+            reads.withLock { $0 += 1 }
+            return try store.voiceprints()
+        }
+        return reads
     }
 
     func withOffers(
@@ -255,6 +265,7 @@ import Testing
             let unsure = Self.unnamed(1, near: 0, at: 0.3)
             let other = Self.unnamed(2, near: 1, at: 0.05)
             let meeting = try Self.call([unsure, other], in: store)
+            let reads = Self.countReads(of: model)
             let undo = UndoManager()
             undo.groupsByEvent = false
             model.open(meeting)
@@ -274,6 +285,19 @@ import Testing
             await renamed.value
             await undone.value
             #expect(model.suggestions == [unsure.id: "Cy"])
+            #expect(reads.withLock { $0 } == 1, "a read replaced before it ran never scans")
+        }
+    }
+
+    @Test func voicesTooShortToJudgeReadNoVoiceprints() async throws {
+        try await withOffers { model, store, _ in
+            try Self.learn(["Cy"], in: store)
+            let reads = Self.countReads(of: model)
+            let meeting = try Self.call([Self.unnamed(1, near: 0, at: 0.1, speech: 29)], in: store)
+            await Self.open(meeting, in: model)
+            #expect(model.suggesting == nil)
+            #expect(model.suggestions.isEmpty)
+            #expect(reads.withLock { $0 } == 0)
         }
     }
 
