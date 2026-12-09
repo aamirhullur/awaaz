@@ -56,7 +56,9 @@ public enum EventMatch {
     public static func askedEvent(
         at now: Date, in bundleID: String, isBrowser: Bool, among events: [CalendarEvent]
     ) -> CalendarEvent? {
-        event(recordingAt: now, in: bundleID, isBrowser: isBrowser, among: events, lead: askLead)
+        event(
+            recordingAt: now, in: bundleID, isBrowser: isBrowser,
+            among: events.filter { !$0.services.isEmpty }, lead: askLead)
     }
 
     static func isMeeting(_ event: CalendarEvent) -> Bool {
