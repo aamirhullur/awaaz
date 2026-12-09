@@ -152,7 +152,7 @@ import Testing
     }
 
     func withRig(
-        returnsFocus: Bool = true, focus: any FocusReading = FakeFocus(),
+        returnsFocus: Bool = true, focus: any FocusReading = FakeFocus(), front: FrontApp? = nil,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -164,6 +164,7 @@ import Testing
         let focusReturn = FakeFocusReturn(returns: returnsFocus)
         var parts = TakeCoordinator.Parts()
         parts.quietLanding()
+        parts.frontApp = { front }
         // ADR 0013 D233
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = FakeCapture()
@@ -210,6 +211,22 @@ import Testing
             #expect(rig.history.missedTodayCount == 0)
             #expect(rig.coordinator.canUndo)
             #expect(rig.preview.phase == .inserted)
+        }
+    }
+
+    // ADR 0005 D254
+    @Test func pasteAgainNeverAsksAnotherAppOnTheMainThread() async throws {
+        let focus = FakeFocus()
+        let notes = FrontApp(pid: 42, bundleID: "com.apple.Notes", name: "Notes")
+        try await withRig(focus: focus, front: notes) { rig in
+            let take = Self.record()
+            try rig.store.save(take, audioData: nil)
+            focus.asks.clear()
+            #expect(await rig.coordinator.pasteAgain(take: take.id) == .pasted)
+            #expect(rig.pastes.strokes == 1)
+            #expect(focus.asks.all > 0)
+            #expect(focus.asks.onMain == 0)
+            #expect(focus.asks.onSwiftPool == 0)
         }
     }
 
