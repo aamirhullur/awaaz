@@ -28,7 +28,7 @@ import Testing
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
                 "Self.name(of: session.machine.phase)", "id", "id", "user", "user", "request",
-                "request",
+                "request", "request.id", "releaseDeadline.seconds, format: .fixed(precision: 0)",
                 "failed",
             ],
             "\(ids), timings, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"
