@@ -1610,6 +1610,8 @@ Where: `Tests/AwaazUITests/Harness/Snapshots.swift` (Snapshots)
 
 Compares offscreen renders with the PNGs under `__Snapshots__`, one per test, name and appearance, at 1x. A missing reference is written and the test fails once, so a new screen is looked at before it is kept. To rewrite every reference after a deliberate change, run `SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests` and review what git shows changed with `script/snapshot-review.sh`, which also shows a change under the tolerance. A pixel may drift a little (antialiasing, a font revision); a moved or recoloured element fails.
 
+Since ADR 0014 D123 agents do not run `swift test`: a pull request that changes a view says in its Verification that its references are not re-recorded and names the snapshot tests it affects, and the maintainer re-records them on the Mac that keeps them before the next `script/release.sh` run.
+
 ### D277. prepare runs before each render
 
 Where: `Tests/AwaazUITests/Harness/Snapshots.swift` (assertWindow)
@@ -1820,6 +1822,8 @@ Where: `script/snapshot-review.sh` (script/snapshot-review.sh)
 
 Writes one review sheet for every snapshot under Tests/AwaazUITests/__Snapshots__ that differs between two versions: before | after | diff, each at 3x with nearest neighbour sampling, the changed pixels' box outlined on all three. A new image shows after only. Snapshots are 1x and the comparison forgives 0.5% of pixels, so a 2 pt change passes the tests and is invisible at a normal size (2026-11-12: Done sat on the countdown bar); the sheets are what a reviewer looks at before the PR opens. Usage: script/snapshot-review.sh [\<base ref>] [\<head ref>] base defaults to origin/main; with no head the working tree is the after side. Sheets go to .build/snapshot-review/, one path printed per sheet.
 
+Since ADR 0014 D123 a pull request that changes a view opens without re-recorded references or sheets, and the maintainer re-records the references and reviews their sheets before the next `script/release.sh` run.
+
 ### D312. Stopwatch keeps instants inside the clock's type
 
 Where: `Sources/AwaazAudio/Clock+Stopwatch.swift` (Clock.stopwatch())
@@ -2020,11 +2024,15 @@ Where: `Tests/AwaazE2ETests/Harness/AppSession.swift` (AppSession.screenshot), `
 
 The references come from the owner's 2x display. The runner captures at 1x on a 1024x768 display, so every compared screenshot came out a pixel shorter or taller than its reference once scaled (28 issues in Visual on 2026-12-07). A second set recorded on the runner would not be stable either: across two runner machines running the same commit, 17 of 48 screenshots differed in height by 1 px and 3 meeting panels exceeded the tolerance because the stand-in call's lines arrived in a different order. The runner still captures every screenshot into screens/, uploaded with the run, and Visual still runs its layout checks; only the comparison waits for the owner's Mac, as for the UI snapshots (D8). Each screenshot that would have been compared is written to uncompared.tsv, and verdict.txt says how many were not compared and why, so a green run never reads as a compared one. It does not change the exit status.
 
+Since ADR 0014 D123 only the maintainer runs `script/e2e.sh`, at a terminal, so the comparison runs only then, and a pull request's E2E run never includes it.
+
 ### D345. Leaks skips on the runner
 
 Where: `Tests/AwaazE2ETests/LeaksTests.swift` (Leaks.everyPageTwiceLeaksNothing)
 
 On the runner `leaks` reports about 415 leaks, every one inside three retain cycles of the system's own NSXPCConnection to `com.apple.linkd.autoShortcut` (App Intents), none in Awaaz code. It is the same with the app signed ad hoc or with a certificate, and linkd is running there (2026-12-07). Until that is understood the test skips on the runner with that reason, which the verdict lists, and still runs on the owner's Mac.
+
+Since ADR 0014 D123 only the maintainer runs `script/e2e.sh`, at a terminal, so this test runs only then, and a pull request's E2E run never covers it.
 
 ### D346. E2E runs on PRs and pushes that touch the app
 
@@ -2037,6 +2045,8 @@ The whole suite runs on every pull request and every push to main that changes t
 Where: `.github/e2e-expected-skips.tsv`, `.github/workflows/e2e.yml` (E2E step), `script/e2e-verdict.py` (main), `script/e2e.sh` (--expected-skips)
 
 The harness turns "the effect did not show in time" into a skip, so passing every skip would let a PR that breaks Return, Escape or Undo at a call site that passes today go green. The runner instead passes `--expected-skips` with a checked-in list: one line per test, its id without the file and line, a tab, and the reason group it is expected to skip with. The verdict fails with exit 4 when a test skips that is not on the list, or skips for another reason than the one listed, when a listed test ran, and when a listed test is in no test of the run, so the list stays exactly the tests that cannot run there. `--expected-skips` checks a whole run, so it refuses `--filter`. Seven are on it: Leaks (D345) and six that skip on every runner run because the app is driven in the background and never takes the focus, so Undo and Delete find no key window and arrow keys posted to the app's process alone are dropped (D302). Those six run only on a local run. A failure still exits 1, and an unfinished stream still 4. `--expected-skips` and `--allow-skips` do not go together. A list line with no tab, an empty or space-padded test or reason, or a test listed twice is a usage error (exit 2) naming the line, checked before anything is built; Windows line ends read the same as Unix ones.
+
+Since ADR 0014 D123 a local run is one the maintainer starts at a terminal, so the seven listed tests run only then, and a pull request's E2E proof leaves them out.
 
 ### D348. E2E artifacts upload as one archive
 
