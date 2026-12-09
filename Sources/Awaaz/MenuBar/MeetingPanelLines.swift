@@ -32,19 +32,22 @@ struct MeetingPanelLines: View {
             }
             .padding(.top, Brand.Meeting.sectionGap)
             .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
-            .background { OverlayScroller() }
+            .background { OverlayScroller(marked: marked) }
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollIndicatorsFlash(onAppear: true)
         .onScrollPhaseChange { old, phase, context in
             mover = LinesFollow.Mover(phase)
-            PanelProbe.note(
-                "phase \(old) -> \(phase) at \(Self.probe(LinesFollow.Place(context.geometry)))"
-                    + " \(follow.probe)")
-            if phase == .idle {
-                let here = LinesFollow.Place(context.geometry)
+            let here = LinesFollow.Place(context.geometry)
+            PanelProbe.note("phase \(old) -> \(phase) at \(Self.probe(here)) \(follow.probe)")
+            switch mover {
+            case .person:
+                scroll(follow.marked(.phase, at: here), at: here)
+            case .nobody where phase == .idle:
                 scroll(follow.settled(at: here), at: here)
+            default:
+                break
             }
         }
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
@@ -82,11 +85,13 @@ struct MeetingPanelLines: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if !follow.isFollowing {
+            if showsLatest {
                 latest.transition(latestTransition)
             }
         }
     }
+
+    private var showsLatest: Bool { follow.showsLatest(at: place) }
 
     private var reduceMotion: Bool { systemReduceMotion && PanelProbe.file == nil }
 
@@ -106,7 +111,7 @@ struct MeetingPanelLines: View {
                 }
                 Color.black
                 fade(from: .bottom).overlay {
-                    Color.black.opacity(follow.isFollowing ? 1 : 0)
+                    Color.black.opacity(showsLatest ? 0 : 1)
                 }
             }
             RadialGradient(
@@ -119,10 +124,10 @@ struct MeetingPanelLines: View {
             )
             .padding(.bottom, Brand.Meeting.latestInset - Brand.Meeting.latestClear)
             .blendMode(.destinationOut)
-            .opacity(follow.isFollowing ? 0 : 1)
+            .opacity(showsLatest ? 1 : 0)
         }
         .compositingGroup()
-        .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: follow.isFollowing)
+        .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: showsLatest)
     }
 
     private static let latestReach = Brand.Meeting.latestSize / 2
@@ -173,6 +178,22 @@ struct MeetingPanelLines: View {
     private func jumpToLatest() {
         PanelProbe.note("latest pressed at \(Self.probe(place))")
         scroll(follow.jump(at: place), at: place)
+    }
+
+    // ADR 0011 D384
+    private func marked(_ mark: OverlayScroller.Mark) {
+        var here = place
+        here.offset = mark.offset
+        let request =
+            switch mark.kind {
+            case .liveStarted: follow.marked(.live, at: here)
+            case .liveEnded: follow.liveEnded(at: here)
+            case .scroller: follow.marked(.scroller, at: here)
+            }
+        PanelProbe.note(
+            "mark \(mark.kind) at \(Self.probe(here)) req \(request)"
+                + " byUser \(position.isPositionedByUser) \(follow.probe)")
+        scroll(request, at: here)
     }
 
     private static func probe(_ place: LinesFollow.Place) -> String {
