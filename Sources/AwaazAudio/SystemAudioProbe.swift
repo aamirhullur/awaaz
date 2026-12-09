@@ -1,4 +1,5 @@
 import AVFAudio
+import AwaazCore
 import CoreAudio
 import Foundation
 import Synchronization
@@ -28,7 +29,10 @@ public enum SystemAudioProbe {
         }
         lines.append("check heard: \(trace.line)")
         if let own = SystemAudioGrant.processObject(of: getpid()) {
-            lines += steps(for: [own], named: "own tap")
+            // ADR 0012 D65
+            lines += await Blocking.run(on: SystemAudioGrant.checking) {
+                steps(for: [own], named: "own tap")
+            }
         } else {
             lines.append("own tap: no process object")
         }
@@ -136,7 +140,10 @@ public enum SystemAudioProbe {
             return ["other app: afplay \(pid) ended before it had an audio process"]
         }
         var lines = ["other app: afplay of a 440 Hz tone at -90 dBFS, pid \(pid)"]
-        lines += steps(for: [object], named: "other tap")
+        // ADR 0012 D65
+        lines += await Blocking.run(on: SystemAudioGrant.checking) {
+            steps(for: [object], named: "other tap")
+        }
         lines.append("other tap read: \(await read(object, during: .seconds(1.5)))")
         return lines
     }
@@ -145,13 +152,17 @@ public enum SystemAudioProbe {
         let counts = Counts()
         let tap: ProcessTap
         do {
-            tap = try ProcessTap(processes: [object])
-            try tap.start(into: { counts.add($0.buffer) }, ended: { _ in })
+            // ADR 0012 D65
+            tap = try await Blocking.run(on: SystemAudioGrant.checking) { () throws -> ProcessTap in
+                let made = try ProcessTap(processes: [object])
+                try made.start(into: { counts.add($0.buffer) }, ended: { _ in })
+                return made
+            }
         } catch {
             return "no read (\(error))"
         }
         try? await Task.sleep(for: duration)
-        tap.stop()
+        await Blocking.run(on: SystemAudioGrant.checking) { tap.stop() }
         return counts.line
     }
 

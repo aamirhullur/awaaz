@@ -1,4 +1,6 @@
 import AVFAudio
+import AudioToolbox
+import AwaazCore
 import CoreAudio
 import Foundation
 import Synchronization
@@ -16,6 +18,9 @@ public enum SystemAudioGrant {
     // ADR 0003 D216
     /// Seconds of reads the check waits for its tone to start, and then for it to keep playing, before it answers unknown.
     public static let giveUp = 1.5
+    // ADR 0012 D65
+    static let checking = DispatchQueue(label: "com.razah.awaaz.audio.system-audio-check")
+    static let toneBuffers = DispatchQueue(label: "com.razah.awaaz.audio.system-audio-tone")
 
     enum Heard: Equatable, Sendable {
         case outputChanged
@@ -69,9 +74,10 @@ public enum SystemAudioGrant {
 
     struct Parts {
         var output: () -> AudioStreamBasicDescription?
-        var play: (AsyncStream<Heard>.Continuation, Rendered) throws -> Playing
+        var play: (AsyncStream<Heard>.Continuation, Rendered) async throws -> Playing
         var tap:
-            (AsyncStream<Heard>.Continuation, @escaping @Sendable () -> Double) throws -> () -> Void
+            (AsyncStream<Heard>.Continuation, @escaping @Sendable () -> Double) async throws ->
+                () -> Void
 
         static var live: Parts {
             Parts(output: outputFormat, play: playTone, tap: tapOwnProcess)
@@ -100,7 +106,7 @@ public enum SystemAudioGrant {
         let rendered = Rendered()
         let stopTap: () -> Void
         do {
-            stopTap = try parts.tap(signal) { rendered.seconds(at: rate) }
+            stopTap = try await parts.tap(signal) { rendered.seconds(at: rate) }
         } catch {
             Log.audio.error("system audio check: no tap (\(error))")
             return nil
@@ -119,7 +125,7 @@ public enum SystemAudioGrant {
             // ADR 0003 D216
             guard playing == nil else { continue }
             do {
-                playing = try parts.play(signal, rendered)
+                playing = try await parts.play(signal, rendered)
             } catch {
                 Log.audio.error("system audio check: no tone (\(error))")
                 return nil
@@ -151,67 +157,44 @@ public enum SystemAudioGrant {
         ).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
     }
 
+    // ADR 0003 D53
+    // ADR 0012 D65
     static func playTone(
         _ heard: AsyncStream<Heard>.Continuation, rendered: Rendered
-    ) throws -> Playing {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
-            throw CaptureError.engineFailed("no tone format")
+    ) async throws -> Playing {
+        let tone = try await Blocking.run(on: checking) { () throws -> Tone in
+            try Tone(heard: heard, rendered: rendered)
         }
-        let engine = AVAudioEngine()
-        // ADR 0003 D216
-        let source = AVAudioSourceNode(format: format) { _, timestamp, frames, list in
-            let start = timestamp.pointee.mSampleTime
-            for buffer in UnsafeMutableAudioBufferListPointer(list) {
-                guard let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                for index in 0..<Int(frames) {
-                    let phase = 2 * Double.pi * frequency * (start + Double(index)) / rate
-                    data[index] = level * Float(sin(phase))
-                }
-            }
-            rendered.add(frames)
-            return noErr
-        }
-        engine.attach(source)
-        engine.connect(source, to: engine.mainMixerNode, format: format)
-        let observer = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { _ in heard.yield(.outputChanged) }
-        do {
-            try engine.start()
-        } catch {
-            NotificationCenter.default.removeObserver(observer)
-            throw error
-        }
-        return Playing(
-            stop: {
-                NotificationCenter.default.removeObserver(observer)
-                engine.stop()
-            }, running: { engine.isRunning })
+        return Playing(stop: { checking.async { tone.stop() } }, running: { tone.running })
     }
 
+    // ADR 0012 D65
     static func tapOwnProcess(
         _ heard: AsyncStream<Heard>.Continuation, rendered: @escaping @Sendable () -> Double
-    ) throws -> () -> Void {
-        guard let own = processObject(of: getpid()) else {
-            throw CaptureError.engineFailed("no process object")
+    ) async throws -> () -> Void {
+        let tap = try await Blocking.run(on: checking) { () throws -> ProcessTap in
+            guard let own = processObject(of: getpid()) else {
+                throw CaptureError.engineFailed("no process object")
+            }
+            let made = try ProcessTap(processes: [own])
+            let output = outputFormat().map(describe) ?? "unknown"
+            let tapped = made.format.map(describe) ?? "unknown"
+            Log.audio.notice(
+                "system audio check: output \(output, privacy: .public), tap \(tapped, privacy: .public)"
+            )
+            try made.start(
+                into: { captured in
+                    let buffer = captured.buffer
+                    heard.yield(
+                        .read(
+                            sounds: buffer.hasSound,
+                            seconds: Double(buffer.frameLength) / buffer.format.sampleRate,
+                            rendered: rendered()))
+                },
+                ended: { _ in heard.yield(.ended) })
+            return made
         }
-        let tap = try ProcessTap(processes: [own])
-        let output = outputFormat().map(describe) ?? "unknown"
-        let tapped = tap.format.map(describe) ?? "unknown"
-        Log.audio.notice(
-            "system audio check: output \(output, privacy: .public), tap \(tapped, privacy: .public)"
-        )
-        try tap.start(
-            into: { captured in
-                let buffer = captured.buffer
-                heard.yield(
-                    .read(
-                        sounds: buffer.hasSound,
-                        seconds: Double(buffer.frameLength) / buffer.format.sampleRate,
-                        rendered: rendered()))
-            },
-            ended: { _ in heard.yield(.ended) })
-        return { tap.stop() }
+        return { checking.async { tap.stop() } }
     }
 
     static func processObject(of pid: pid_t) -> AudioObjectID? {
@@ -231,7 +214,6 @@ public enum SystemAudioGrant {
 
 extension SystemAudioGrant {
     // ADR 0003 D216
-    /// The frames of tone rendered so far: the tone adds to it on the audio thread, and the tap stamps each read with it.
     final class Rendered: Sendable {
         private let frames = Atomic<Int>(0)
 
@@ -241,6 +223,102 @@ extension SystemAudioGrant {
 
         func seconds(at rate: Double) -> Double {
             Double(frames.load(ordering: .relaxed)) / rate
+        }
+    }
+
+    // ADR 0003 D53
+    // ADR 0003 D216
+    final class Tone: Sendable {
+        static let frames = 1024
+        static let primed = 3
+        static let outputDevice = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+
+        private let audioQueue = Mutex<AudioQueueRef?>(nil)
+        private let written = Atomic<Int>(0)
+        private let ended = Atomic<Bool>(false)
+        private let outputChanged:
+            @Sendable @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
+
+        init(heard: AsyncStream<Heard>.Continuation, rendered: Rendered) throws(CaptureError) {
+            outputChanged = { _, _ in heard.yield(.outputChanged) }
+            let returned:
+                @Sendable @convention(block) (AudioQueueRef, AudioQueueBufferRef) -> Void = {
+                    [self] output, buffer in
+                    rendered.add(AVAudioFrameCount(Tone.frames))
+                    guard !ended.load(ordering: .relaxed) else { return }
+                    fill(buffer)
+                    AudioQueueEnqueueBuffer(output, buffer, 0, nil)
+                }
+            var address = Tone.outputDevice
+            let watching = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, SystemAudioGrant.toneBuffers,
+                outputChanged)
+            if watching != noErr {
+                Log.audio.error("system audio check: output not watched (\(watching))")
+            }
+            var format = AudioStreamBasicDescription(
+                mSampleRate: SystemAudioGrant.rate, mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+                mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 1,
+                mBitsPerChannel: 32, mReserved: 0)
+            let status = audioQueue.withLock { output -> OSStatus in
+                var status = AudioQueueNewOutputWithDispatchQueue(
+                    &output, &format, 0, SystemAudioGrant.toneBuffers, returned)
+                guard status == noErr, let made = output else { return status }
+                for _ in 0..<Tone.primed {
+                    var buffer: AudioQueueBufferRef?
+                    status = AudioQueueAllocateBuffer(
+                        made, UInt32(Tone.frames * MemoryLayout<Float>.size), &buffer)
+                    guard status == noErr, let buffer else { return status }
+                    fill(buffer)
+                    status = AudioQueueEnqueueBuffer(made, buffer, 0, nil)
+                    guard status == noErr else { return status }
+                }
+                return AudioQueueStart(made, nil)
+            }
+            guard status == noErr else {
+                stop()
+                throw .engineFailed("tone not started (\(status))")
+            }
+        }
+
+        var running: Bool {
+            audioQueue.withLock { output -> Bool in
+                guard let made = output else { return false }
+                var value: UInt32 = 0
+                var size = UInt32(MemoryLayout<UInt32>.size)
+                let status = AudioQueueGetProperty(
+                    made, kAudioQueueProperty_IsRunning, &value, &size)
+                return status == noErr && value != 0
+            }
+        }
+
+        func stop() {
+            guard !ended.exchange(true, ordering: .relaxed) else { return }
+            var address = Tone.outputDevice
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, SystemAudioGrant.toneBuffers,
+                outputChanged)
+            audioQueue.withLock { output in
+                guard let made = output else { return }
+                AudioQueueStop(made, true)
+                AudioQueueDispose(made, true)
+                output = nil
+            }
+        }
+
+        private func fill(_ buffer: AudioQueueBufferRef) {
+            let first = written.wrappingAdd(Tone.frames, ordering: .relaxed).oldValue
+            let data = buffer.pointee.mAudioData.assumingMemoryBound(to: Float.self)
+            for index in 0..<Tone.frames {
+                let phase =
+                    2 * Double.pi * SystemAudioGrant.frequency * Double(first + index)
+                    / SystemAudioGrant.rate
+                data[index] = SystemAudioGrant.level * Float(sin(phase))
+            }
+            buffer.pointee.mAudioDataByteSize = UInt32(Tone.frames * MemoryLayout<Float>.size)
         }
     }
 }
