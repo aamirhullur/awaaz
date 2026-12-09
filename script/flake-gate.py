@@ -454,6 +454,23 @@ def gate_self_test(both, skipping):
     return problems
 
 
+# ADR 0013 D395
+def width_self_test():
+    """A round's process sees both width variables, at the one width script/verify.py sets."""
+    width = width_environment()
+    names = ["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH", "AWAAZ_TEST_WIDTH"]
+    if sorted(width) != sorted(names) or len(set(width.values())) != 1 \
+            or not all(value.isdigit() and int(value) > 0 for value in width.values()):
+        return [f"width: script/verify.py sets {width!r}, not both names at one width"]
+    code, output, hung = run_round(
+        [sys.executable, "-I", "-c",
+         f"import os; print(' '.join(os.environ.get(name, '-') for name in {names!r}))"], width)
+    seen = output.split()
+    if code != 0 or hung or seen != [width[name] for name in names]:
+        return [f"width: a round's process saw {seen}, not {[width[name] for name in names]}"]
+    return []
+
+
 def self_test():
     """Checks the gate's own rules. The filter cases check the pattern's shape with Python's
     `re`, which is not Swift's matcher: the old `\\b` filter matches here and matched nothing
@@ -536,6 +553,7 @@ def self_test():
             problems.append(f"round: {label}: {shown!r}, not {wanted!r}")
     problems += gate_self_test(both, skipping)
     problems += suites_self_test()
+    problems += width_self_test()
     for problem in problems:
         print(f"self-test: {problem}")
     print("self-test: passed" if not problems else "self-test: FAILED")
@@ -550,7 +568,7 @@ def loaded():
 # ADR 0013 D395
 def width_environment():
     """The width every bundle runs at, from script/verify.py, its one owner, for the rounds
-    the gate runs with `swift test` itself."""
+    the gate runs with `swift test` itself. Read once per gate, not once per round."""
     spec = importlib.util.spec_from_file_location(
         "verify", os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify.py"))
     verify = importlib.util.module_from_spec(spec)
@@ -558,12 +576,12 @@ def width_environment():
     return verify.width_environment()
 
 
-def run_round(command):
+def run_round(command, width):
     """Runs one round with a time limit, so a test that hangs under load fails its round with
-    what it printed instead of being cut off silently by the job's own limit."""
+    what it printed instead of being cut off silently by the job's own limit. The round runs
+    with width, the variables that cap how many tests run at once."""
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, start_new_session=True,
-                               env={**os.environ, **width_environment()})
+                               text=True, start_new_session=True, env={**os.environ, **width})
     try:
         output, _ = process.communicate(timeout=ROUND_LIMIT)
         return process.returncode, output, False
@@ -644,10 +662,12 @@ def main():
     print(f"flake gate: build {time.monotonic() - started:.0f} s")
     listing = subprocess.run(["swift", "test", "list", "--skip-build", "--scratch-path", SCRATCH],
                              capture_output=True, text=True, check=True).stdout
+    width = width_environment()
     hogs = loaded()
     try:
         return gate(suites, listing, args.rounds, lambda pattern: run_round(
-            ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern]))
+            ["swift", "test", "--skip-build", "--scratch-path", SCRATCH, "--filter", pattern],
+            width))
     finally:
         for hog in hogs:
             hog.kill()
