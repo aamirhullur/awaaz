@@ -43,17 +43,6 @@ import Testing
         "AwaazAudioTests/CallTapTests.swift": (
             1, "a test process that does not link the app, so no ModalLoop block can be waiting"
         ),
-        "AwaazRemoteTests/AccessKindsTests.swift": (
-            2, "a test process that does not link the app, so no ModalLoop block can be waiting"
-        ),
-        "AwaazE2ETests/VisualTests.swift": (
-            1,
-            "the E2E process drives the app from outside, one test at a time, and starts no ModalLoop"
-        ),
-        "AwaazE2ETests/LeaksTests.swift": (
-            1,
-            "the E2E process drives the app from outside, one test at a time, and starts no ModalLoop"
-        ),
         "AwaazTests/BlockingCallsTests.swift": (1, "the blocking-call scan's own pattern"),
         "AwaazTests/ModalLoopTests.swift": (
             19,

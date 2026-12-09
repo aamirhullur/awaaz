@@ -1,3 +1,4 @@
+import AppKit
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
@@ -471,6 +472,102 @@ import Testing
             #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
             // ADR 0009 D139
             #expect(rig.notice?.showsKeys == false)
+        }
+    }
+
+    @Test func aWaitingNoticeShowsWhenThePillGoesIdle() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.preview.phase = .finalizing
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            await rig.clock.advance(by: .milliseconds(300))
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            rig.preview.phase = .idle
+            #expect(await eventually { rig.notice != nil })
+        }
+    }
+
+    @Test func aWaitingNoticeShowsWhenTheTakeEnds() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == fed + 10 })
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            await rig.clock.advance(by: .milliseconds(300))
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { rig.notice != nil })
+        }
+    }
+
+    @Test func aWaitingNoticeShowsWhenABackgroundTakeFinishes() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == fed + 10 })
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            rig.coordinator.hotkeyEvent(.up)
+            rig.coordinator.hotkeyEvent(.down)
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(rig.preview.phase == .idle)
+            #expect(rig.coordinator.takePhases.contains("finalizing"))
+            #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 2 })
+            #expect(await eventually { rig.notice != nil })
+            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+        }
+    }
+
+    // ADR 0011 D389
+    @Test func theNoticeShowsAfterThePillsWindowHides() async throws {
+        try await withRig { rig in
+            let panel = PreviewPanel(model: rig.preview)
+            defer { panel.orderOut(nil) }
+            panel.fixedFrame = CGRect(
+                origin: CGPoint(x: -30_000, y: -30_000), size: panel.frame.size)
+            try await speak(rig)
+            rig.preview.setTranscript(committed: Self.edne, volatile: "")
+            rig.preview.phase = .finalizing
+            #expect(await eventually { rig.preview.isPresented })
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            let preview = rig.preview
+            var presentedAsTheNoticeShowed: [Bool] = []
+            preview.announce = { _ in
+                guard preview.phase.notice != nil else { return }
+                presentedAsTheNoticeShowed.append(preview.isPresented)
+            }
+            rig.preview.phase = .idle
+            #expect(rig.notice == nil)
+            #expect(await eventually { rig.notice != nil })
+            #expect(presentedAsTheNoticeShowed == [false])
+            #expect(await eventually { rig.preview.isPresented })
+        }
+    }
+
+    // ADR 0011 D389
+    @Test func aPhaseSetRightAfterIdleLeavesTheNoticeWaiting() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.preview.phase = .finalizing
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            await rig.coordinator.learning.weighed()
+            #expect(rig.records.count == 1)
+            #expect(rig.notice == nil)
+            PreviewDemo.armed.apply(to: rig.preview)
+            #expect(rig.preview.phase == .armed)
+            rig.preview.phase = .idle
+            #expect(await eventually { rig.notice != nil })
         }
     }
 

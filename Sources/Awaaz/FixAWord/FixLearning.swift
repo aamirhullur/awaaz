@@ -37,7 +37,6 @@ final class FixLearning {
     static let noticesBeforeQuiet = 3
     static let quietWindow: TimeInterval = 10 * 60
     static let revertsBeforeRemoval = 2
-    static let queueTick: Duration = .milliseconds(100)
     static let firstNoticeKey = "learn.firstNoticeShown"
 
     private enum Subject {
@@ -141,11 +140,9 @@ final class FixLearning {
     private var gathering: [UUID: Queued] = [:]
     private var weighs: [UUID: Task<Void, Never>] = [:]
     private var queued: [Queued] = []
-    private var queueTask: Task<Void, Never>?
     private var shown: Shown?
     private var noticeStep: UUID?
     private let logger = Logger.learn
-    private let clock: any Clock<Duration>
 
     // ADR 0009 D17
     init(
@@ -165,7 +162,6 @@ final class FixLearning {
         let focus = parts.focus
         self.focus = { focus.snapshot() }
         defaults = parts.defaults
-        clock = parts.clock
     }
 
     func matcherReplacements(_ vocabulary: Vocabulary) -> [Replacement] {
@@ -263,7 +259,6 @@ final class FixLearning {
         takes.removeAll()
         gathering.removeAll()
         queued.removeAll()
-        queueTask?.cancel()
     }
 
     private func startWatcher() -> any FieldWatching {
@@ -339,6 +334,7 @@ final class FixLearning {
         for part in gathered.parts where part.subject != nil {
             queue(part)
         }
+        showWhenFree()
     }
 
     // ADR 0009 D23
@@ -480,17 +476,16 @@ final class FixLearning {
             return
         }
         queued.append(notice)
-        showWhenFree()
-    }
-
-    private func showWhenFree() {
-        queueTask?.cancel()
-        queueTask = Task { await waitForThePill() }
     }
 
     // ADR 0009 D31
-    private func waitForThePill() async {
-        while let next = queued.first, !Task.isCancelled {
+    func showWhenFree() {
+        // ADR 0011 D389
+        Task { [weak self] in self?.showQueued() }
+    }
+
+    private func showQueued() {
+        while let next = queued.first {
             guard Date.now.timeIntervalSince(next.endedAt) < Self.freshFor,
                 let bundleID = next.bundleID, frontmostBundleID() == bundleID
             else {
@@ -502,12 +497,9 @@ final class FixLearning {
                 if next.hasShown { setNoticed(false, takes: next.takes) }
                 continue
             }
-            if !isTakeRunning(), preview.phase == .idle {
-                queued.removeFirst()
-                show(next)
-                continue
-            }
-            try? await clock.sleep(for: Self.queueTick)
+            guard !isTakeRunning(), preview.phase == .idle else { return }
+            queued.removeFirst()
+            show(next)
         }
     }
 

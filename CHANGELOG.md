@@ -40,6 +40,8 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A fix notice such as "Added to your dictionary" that waits for a take to end now shows the moment the pill is free; before, Awaaz checked ten times a second while it waited and showed it up to a tenth of a second later.
+- The small build of the app can get its English model. The release it pointed to was never published, so the download failed every time and English stayed on Apple's recognizer; it now points to the published model.
 - An `awaaz transcribe` request always ends. If the speech engine never finished hearing the file and nothing cancelled the request, the command waited forever and a recorded call's lines waited behind it; now the request is stopped 50 seconds past the length of its audio, and the command says the speech engine got stuck.
 - Deleting several takes, or removing every learned word, no longer shows "Delete 0 takes?" or "The 0 rules" as its sheet closes, and the takes deleted are always the ones the sheet named.
 - Opening the menu from a recording call's panel no longer stops the call. While the menu stayed open, Awaaz looked frozen to its own freeze check, which restarted the app after 5 seconds and marked the meeting as stopped early. The history filter, the dictionary's menus and the Choose Folder and Choose App windows are started the same safe way.
