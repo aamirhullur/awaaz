@@ -30,10 +30,13 @@ import os
         }
     }
 
-    static func learn(_ names: [String], size: Int = 3, in store: TakeStore) throws {
+    static func learn(
+        _ names: [String], size: Int = 3, from source: MeetingSpeakerRecord.NameSource = .person,
+        in store: TakeStore
+    ) throws {
         let speakers = names.enumerated().map { index, name in
             MeetingSpeakerRecord(
-                label: index + 1, name: name, nameSource: .person,
+                label: index + 1, name: name, nameSource: source,
                 voice: voiceprint(of: index, size: size), speech: 60)
         }
         try store.createMeeting(
@@ -136,6 +139,29 @@ import os
             #expect(model.conversation?.turns.first?.speaker == "Speaker 1")
             #expect(try store.voiceprints().first { $0.name == "Cy" }?.speech == 60)
             #expect(model.suggestions == [unsure.id: "Cy"])
+        }
+    }
+
+    @Test func takingANameOnlyMeetTaughtRelearnsItFromTheTakenVoice() async throws {
+        try await withOffers { model, store, _ in
+            try Self.learn(["Cy"], from: .meet, in: store)
+            let unsure = Self.unnamed(1, near: 0, at: 0.35)
+            let meeting = try Self.call([unsure], in: store)
+            await Self.open(meeting, in: model)
+            #expect(model.suggestions == [unsure.id: "Cy"])
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            model.accept(unsure.id, undo: undo)
+            undo.endUndoGrouping()
+
+            let cy = try #require(try store.voiceprints().first { $0.name == "Cy" })
+            #expect(cy.speech == 40, "the person's own naming replaces what Meet taught")
+            let taken = try #require(unsure.voice)
+            #expect(zip(cy.embedding, taken).allSatisfy { abs($0 - $1) < 1e-5 })
+
+            undo.undo()
+            #expect(try store.voiceprints().first { $0.name == "Cy" }?.speech == 60)
         }
     }
 

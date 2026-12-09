@@ -210,6 +210,8 @@ struct MeetingDetailView: View {
             )
             .font(Brand.Journal.meta)
             .foregroundStyle(Brand.Color.textSecondary)
+            // ADR 0011 D398
+            .animation(Brand.Motion.fade, value: model.suggestions)
             .accessibilityIdentifier("meetings.people")
             if let note = conversation.note {
                 Label {

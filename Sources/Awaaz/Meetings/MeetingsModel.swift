@@ -3,7 +3,6 @@ import AwaazSpeakers
 import AwaazStore
 import Foundation
 import Observation
-import SwiftUI
 import os
 
 // ADR 0011 D364
@@ -331,7 +330,7 @@ final class MeetingsModel {
             guard let offers, !Task.isCancelled, let self,
                 self.conversation?.transcript == transcript
             else { return }
-            withAnimation(Brand.Motion.fade) { self.suggestions = offers }
+            self.suggestions = offers
         }
     }
 
