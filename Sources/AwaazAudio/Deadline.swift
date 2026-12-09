@@ -1,4 +1,4 @@
-// ADR 0017 D42
+// ADR 0017 D46
 /// Waits for whichever comes first: `work`'s answer, or `limit` on `clock`.
 public enum Deadline {
     /// `work`'s answer, or nil once `limit` has passed; `work` is cancelled but never awaited, so one that ignores cancellation cannot hold the caller.

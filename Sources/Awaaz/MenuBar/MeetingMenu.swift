@@ -5,7 +5,7 @@ struct MeetingMenu: Equatable {
     enum Item: Equatable {
         case line(String)
         case record(CallApp)
-        // ADR 0017 D42
+        // ADR 0017 D46
         case audioSettings
         case stop
         case useCalendar

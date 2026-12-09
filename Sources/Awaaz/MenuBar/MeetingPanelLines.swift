@@ -6,6 +6,7 @@ struct MeetingPanelLines: View {
     let isPaused: Bool
     // ADR 0011 D396
     var shorter: CGFloat = 0
+    var names = ShortNames([])
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
     @State private var position = ScrollPosition()
@@ -21,7 +22,8 @@ struct MeetingPanelLines: View {
             LazyVStack(alignment: .leading, spacing: Brand.Meeting.rowGap) {
                 ForEach(excerpt.rows) { row in
                     MeetingPanelRow(
-                        row: row, isFlagged: flagged.contains(row.id), isPaused: isPaused
+                        row: row, isFlagged: flagged.contains(row.id), isPaused: isPaused,
+                        names: names
                     )
                     .transition(arrival)
                 }

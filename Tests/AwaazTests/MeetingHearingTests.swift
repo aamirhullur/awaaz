@@ -80,7 +80,7 @@ nonisolated final class FakeGrant: Sendable {
     var urls: [URL] = []
 }
 
-// ADR 0017 D42
+// ADR 0017 D46
 @MainActor @Suite struct MeetingHearingTests {
     static let settings = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")

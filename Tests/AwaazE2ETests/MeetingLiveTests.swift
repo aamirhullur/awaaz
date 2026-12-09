@@ -202,7 +202,7 @@ extension E2E {
             }
         }
 
-        // ADR 0017 D42
+        // ADR 0017 D46
         @Test func aCallAwaazCannotHearSaysSoInThePanelAndMenu() async throws {
             try await Self.withCall(opensWindow: false, unheard: true) { app in
                 let panel = try await Self.openPanel(app)

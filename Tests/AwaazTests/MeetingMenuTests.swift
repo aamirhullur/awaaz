@@ -36,7 +36,7 @@ import Testing
         #expect(MeetingMenu.stopTitle == "Stop Recording")
     }
 
-    // ADR 0017 D42
+    // ADR 0017 D46
     @Test func aCallAwaazCannotHearSaysSoAndOffersTheSettingAboveStop() {
         let menu = MeetingMenu(
             phase: .recording(Self.recording), callApps: [], failure: nil, calendar: .undecided,

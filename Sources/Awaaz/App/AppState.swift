@@ -183,6 +183,9 @@ final class AppState {
             meetingParts.systemAudio = { !unheard }
             meetingParts.youTrack = { _ in MeetingFixture.Audio(loudness: 0.2) }
             meetingParts.route = { .headphones }
+            // ADR 0013 D358
+            let isBrowser = MeetingFixture.isBrowser
+            meetingParts.isBrowser = { _, _ in isBrowser }
             callParts = MeetingFixture.callParts
         }
         coordinator = TakeCoordinator(

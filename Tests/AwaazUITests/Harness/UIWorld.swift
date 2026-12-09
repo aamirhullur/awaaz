@@ -10,7 +10,7 @@ import Synchronization
 
 @testable import Awaaz
 
-// ADR 0017 D42
+// ADR 0017 D46
 nonisolated final class GrantAnswer: Sendable {
     private let answer = Mutex<Bool?>(true)
 
