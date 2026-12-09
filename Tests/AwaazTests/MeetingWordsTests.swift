@@ -199,7 +199,7 @@ nonisolated final class CallWindow: AccessibilityReading {
     }
 
     @Test func aLineHeardWhileTheWindowIsReadAgainIsCorrectedWithTheWordsReadBefore() async throws {
-        let window = CallWindow(Self.tiles)
+        let window = CallWindow(Self.tiles, held: true)
         try await MeetingCoordinatorTests().withCall(
             recognizer: Self.recognizer(), releaseHolds: { window.release() }, window: window
         ) { call in
@@ -208,10 +208,11 @@ nonisolated final class CallWindow: AccessibilityReading {
             let resting = clock.sleeping
             try await call.start()
             try #require(await eventually { window.reads == 1 })
-            window.hold()
             window.text = "Orlen Pask\nBenkat Ruhl"
             try #require(await eventually { clock.sleeping == resting + 1 })
             await clock.advance(by: .seconds(60))
+            window.release()
+            window.hold()
             try #require(
                 await eventually { window.waiting == 1 },
                 "the minute's read starts only once the first one landed")
