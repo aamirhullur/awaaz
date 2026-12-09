@@ -1335,7 +1335,7 @@ A report also names the apps playing sound, from each process's IsRunningOutput 
 
 Two watches run while a meeting records, the call watch's and the meeting's own, and each reads every process again on each signal, including when any app starts or stops playing sound: one read each, 9 to 13 ms for 34 processes (D207), off the main thread.
 
-### D221. A meeting of every app taps every process but Awaaz's own and the spared ones
+### D222. A meeting of every app taps every process but Awaaz's own and the spared ones
 
 Where: `Sources/AwaazAudio/CallTap.swift` (CallTap.everyApp(), CallTap.everyAppMatches), `Sources/AwaazAudio/OtherAudioMuter.swift` (AudioProcess.isSpared, MuteDecision.spared), `Tests/AwaazAudioTests/CallTapTests.swift` (CallTapTests.aTapOfEveryAppLeavesOutVoiceOverAndSpokenContent)
 
