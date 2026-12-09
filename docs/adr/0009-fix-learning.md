@@ -980,7 +980,7 @@ The words it knows; none by default, so a heard word counts as a mishearing.
 
 ### D163. Awaaz heard with a v
 
-Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.realFixesOfAwaazFromTheFirstTry)
+Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.fixesLikeTheFirstTryOfAwaaz)
 
 Real fixes, 2026-10-04: the engine hears "awaaz" with a "v". The test's other two fixes use made-up words of the same shape.
 

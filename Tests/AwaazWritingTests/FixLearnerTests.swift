@@ -63,7 +63,7 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     // ADR 0009 D163
-    @Test func realFixesOfAwaazFromTheFirstTry() {
+    @Test func fixesLikeTheFirstTryOfAwaaz() {
         #expect(
             decide(
                 "So you're saying now this should work with Avas",

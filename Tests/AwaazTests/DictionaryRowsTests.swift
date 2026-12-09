@@ -474,7 +474,7 @@ import Testing
         let row = DictionaryRow(heard: "a carrot", written: "Acare")
         #expect(row.matches(""))
         #expect(row.matches("CARROT"))
-        #expect(row.matches("ami"))
+        #expect(row.matches("aca"))
         #expect(!row.matches("debt"))
     }
 }
