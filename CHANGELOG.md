@@ -28,6 +28,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 
+- The pill widens a little ahead of growing taller as it becomes the card, and its words fade in once there is room for them. When the card flies to where the text went or goes back to the pill, the words fade first and the card follows, and the finished check leaves a little sooner. With Reduce Motion on, the card still only fades as it leaves.
 - Every browser built on Chromium counts as a browser, listed or not: Dia and Chromium now get the Never mute note that every tab keeps playing, and a Chromium browser Awaaz does not list remembers boxes per site and never has its window read during a meeting.
 - A recorded call's lines are corrected with the names in the call app's window, as a take is with the window you dictate into: a name on a video tile or in the call's chat fixes a sound-alike heard for it, such as vilsar for Velsar. A word in the window never replaces a common English word that was heard, so "the cloud costs" stays as said while Claude is on screen. The window is read as the recording starts, again each minute and at Resume, never while paused, and never for a call in a browser, whose front window is often another page. What is read is kept only in memory until the call ends and never stored, and Settings, Dictionary, Use names on screen turns it off.
 - Export All also writes meetings.json beside takes.json, and Delete All also deletes meetings, so both cover the text of recorded meetings as Awaaz starts keeping them. A meeting's audio is never stored.
@@ -40,6 +41,9 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A fix notice such as "Added to your dictionary" that waits for a take to end now shows the moment the pill is free; before, Awaaz checked ten times a second while it waited and showed it up to a tenth of a second later.
+- The small build of the app can get its English model. The release it pointed to was never published, so the download failed every time and English stayed on Apple's recognizer; it now points to the published model.
+- An `awaaz transcribe` request always ends. If the speech engine never finished hearing the file and nothing cancelled the request, the command waited forever and a recorded call's lines waited behind it; now the request is stopped 50 seconds past the length of its audio, and the command says the speech engine got stuck.
 - Deleting several takes, or removing every learned word, no longer shows "Delete 0 takes?" or "The 0 rules" as its sheet closes, and the takes deleted are always the ones the sheet named.
 - Opening the menu from a recording call's panel no longer stops the call. While the menu stayed open, Awaaz looked frozen to its own freeze check, which restarted the app after 5 seconds and marked the meeting as stopped early. The history filter, the dictionary's menus and the Choose Folder and Choose App windows are started the same safe way.
 - The live meeting panel no longer stops short of the newest line after a small scroll up near the bottom: it goes back to the bottom and keeps following, instead of resting a few lines up with Latest showing.

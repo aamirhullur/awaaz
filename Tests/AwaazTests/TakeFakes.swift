@@ -88,6 +88,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         // ADR 0002 D138
         var refused = 0
         var fed = 0
+        var fedWaiters: [(count: Int, waiter: CheckedContinuation<Void, Never>)] = []
         var format: AVAudioFormat?
         var cancelled = false
         var violations: [String] = []
@@ -154,6 +155,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     var engine: [String] { state.withLock { $0.engine } }
     var violations: [String] { state.withLock { $0.violations } }
     var cancelsWaiting: Int { state.withLock { $0.heldCancels.count } }
+    var finishesWaiting: Int { state.withLock { $0.slowFinishWaiters.count } }
 
     func start(
         locale: Locale, vocabulary: [String]
@@ -193,6 +195,24 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
                 state.violations.append("format changed mid-session")
             }
             state.format = state.format ?? buffer.buffer.format
+        }
+        let reached = state.withLock { state in
+            let fed = state.fed
+            defer { state.fedWaiters.removeAll { $0.count <= fed } }
+            return state.fedWaiters.filter { $0.count <= fed }.map(\.waiter)
+        }
+        for waiter in reached { waiter.resume() }
+    }
+
+    // ADR 0013 D404
+    func waitUntilFed(_ count: Int) async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                guard state.fed < count else { return true }
+                state.fedWaiters.append((count: count, waiter: waiter))
+                return false
+            }
+            if reached { waiter.resume() }
         }
     }
 

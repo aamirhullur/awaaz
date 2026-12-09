@@ -1,4 +1,5 @@
 import AwaazRemote
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -17,28 +18,8 @@ extension E2E {
         }
 
         static func awaaz(_ arguments: [String]) async throws -> Run {
-            let process = Process()
-            let (output, errors) = (Pipe(), Pipe())
-            process.executableURL = command
-            process.arguments = arguments
-            process.standardOutput = output
-            process.standardError = errors
-            let (finished, sink) = AsyncStream.makeStream(of: Run.self)
-            process.terminationHandler = { process in
-                sink.yield(
-                    Run(
-                        status: process.terminationStatus,
-                        output: String(
-                            decoding: output.fileHandleForReading.readDataToEndOfFile(),
-                            as: UTF8.self),
-                        errors: String(
-                            decoding: errors.fileHandleForReading.readDataToEndOfFile(),
-                            as: UTF8.self)))
-                sink.finish()
-            }
-            try process.run()
-            for await run in finished { return run }
-            throw E2EError("awaaz \(arguments.joined(separator: " ")) never ended")
+            let ran = try await ChildProcess.run(command, arguments)
+            return Run(status: ran.status, output: ran.text, errors: ran.errors)
         }
 
         static func shortRoot() -> URL {

@@ -61,9 +61,8 @@ struct PreviewDemoTake {
         model.dispatchTarget = target()
         model.phase = .inserted
         Logger.app.info("demo take inserted")
-        let gone =
-            writing + Self.insertAfter + Brand.Timing.insertedHold.seconds
-            + Brand.Timing.dispatch.seconds + 0.4
+        let hold = PreviewPhase.inserted.hold(dispatching: true) ?? .zero
+        let gone = writing + Self.insertAfter + (hold + DispatchFrame.duration).seconds + 0.4
         try? await clock.sleep(until: start.advanced(by: .seconds(gone)))
     }
 

@@ -111,4 +111,25 @@ import Testing
         #expect(!PreviewModel.standsAside(pointer: CGPoint(x: 420, y: 10), card: card, done: done))
         #expect(!PreviewModel.standsAside(pointer: CGPoint(x: 600, y: 50), card: card, done: done))
     }
+
+    // ADR 0011 D392
+    @Test(arguments: [
+        (true, false, Brand.Timing.dispatchHold), (true, true, Brand.Timing.insertedHold),
+        (false, false, Brand.Timing.insertedHold),
+    ])
+    func insertedHoldsShorterOnlyWhenTheCardFlies(
+        hasTarget: Bool, reduceMotion: Bool, hold: Duration
+    ) async {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let preview = PreviewModel(clock: clock)
+        preview.reduceMotion = { reduceMotion }
+        preview.dispatchTarget = hasTarget ? CGPoint(x: 100, y: 100) : nil
+        preview.phase = .inserted
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: hold - .milliseconds(1))
+        #expect(preview.phase == .inserted)
+        await clock.advance(by: .milliseconds(1))
+        #expect(preview.phase == .idle)
+    }
 }

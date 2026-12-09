@@ -412,7 +412,7 @@ Panel appears: opacity, scale 0.96 to 1 and blur, anchored at the bottom centre.
 
 Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.panelGrow)
 
-Pill to card, width and height only, and every height change as lines are added.
+Every height change of the card as lines are added, size only. The swap between pill and card is D390, where each side moves on its own spring.
 
 ### D69. Row swap timing and its test
 
@@ -1424,9 +1424,9 @@ What the panel draws: the last phase that was not idle, so a leaving panel keeps
 
 ### D237. Dispatch progress runs from 0 to 1
 
-Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.dispatchProgress)
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.dispatch)
 
-How far the dispatch has gone, 0 to 1; the view scales toward the target on it.
+How far the dispatch has gone, 0 to 1, with the card's and the words' opacity (D391); the view scales toward the target on it.
 
 ### D238. Dispatch target uses AppKit screen coordinates
 
@@ -2327,3 +2327,49 @@ When the call watch asks about a call (ADR 0017 D34), the item drops a 392 pt ca
 Where: `Sources/Awaaz/Pages/Settings/SettingsMeetingsSection.swift` (SettingsMeetingsSection), `Sources/Awaaz/Pages/Settings/SettingsTab.swift` (SettingsTab.meetings), `Sources/Awaaz/Pages/Settings/SettingsPage.swift` (SettingsTabBar), `Tests/AwaazUITests/FeatureTests.swift` (FeatureTests.eachCallRuleCanBeSetBackToAskOrNever()), `Tests/AwaazUITests/SettingsSnapshotTests.swift` (SettingsSnapshots.meetingsCallRules())
 
 Once the ask card can write Always (ADR 0017 D40), the person needs a place to take it back. The Meetings tab, between Dictionary and History, holds one card in the Never mute list's pattern (ADR 0003 D2): a Calls row that says what the rules do, with Add App, then a row per rule with the app's icon, its name, a note for a service ("In any browser") or an app no longer installed ("Not on this Mac"), and a segmented Ask, Always, Never, so every rule shows at a glance and changes in one click. A menu per row would hide the rule behind a click. A change writes `Settings.callRules` at once, and the call watch applies it to a showing ask (ADR 0017 D39). A browser service has no app icon, so its row shows a globe. Seven tab titles at the 20 pt gap overflow the tab bar at the window's minimum width and the system cut Microphone, Dictionary and Meetings to an ellipsis, so the bar falls back to a 12 pt gap when the wide one does not fit.
+
+### D389. A notice shows a turn after the pill goes idle
+
+Where: `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.phaseChanged), `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.showWhenFree), `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.theNoticeShowsAfterThePillsWindowHides(), TakeCoordinatorLearningTests.aPhaseSetRightAfterIdleLeavesTheNoticeWaiting())
+
+Going idle calls `wentIdle` last, after everything else the phase change does. Its listener, the fix notice queue, looks one main-actor turn later, never inside the call, and so do its other wakes (a notice queued, a take ending, a take starting over a notice; ADR 0009 D31). The pill's window acts on a phase change a turn after it (D267), so it sees the idle phase and starts its hide, or a Pasted card's flight, and then shows the notice with its show animation (D268), as it did when the queue looked on a 100 ms tick. Shown inside the idle change, the notice was all the window saw: it skipped both its hide and its show, so a Pasted card that timed out turned into the notice in place, and two notices from one message replaced each other without a hide. The tick let the hide run for up to 100 ms first; the turn lets it start, then the show takes over at once. A phase set straight after idle, in the same turn, as the preview demo does, leaves a waiting notice queued, since the pill is no longer idle when the queue looks; the notice shows at the next idle.
+
+### D390. Pill widens before it grows taller
+
+Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.Growth, Brand.Motion.panelOpen, Brand.Motion.panelClose), `Sources/Awaaz/Preview/PreviewView.swift` (PanelLength), `Sources/Awaaz/Preview/PreviewRoot.swift` (Transaction.panelGrowth), `Tests/AwaazTests/PanelGrowthTests.swift` (PanelGrowthTests.reduceMotionTablePicksReducedGrow(opening:)), `Tests/AwaazUITests/MotionStripTests.swift` (MotionStrips.thePillWidensBeforeItGrowsTaller())
+
+When the pill becomes the card its width moves on a 0.23 s spring and its height on panelGrow (0.28 s); back to the pill, both wait 60 ms for the words to leave (D395), then the width moves on a 0.20 s spring and the height on a 0.24 s one, both held in Motion.CardClose. The close height is its own spring, not panelHide: panelHide hides the whole panel (D67) and the two can be tuned apart. All are critically damped, so the shape leads with its width and never overshoots: measured offscreen 107 ms in, the width was 77% of the way and the height 68%. Each side is its own animatable frame, PanelLength, which takes its animation from a transaction value set only when the pill and card swap, so a height change as lines are added keeps panelGrow (D68). A scoped transaction around a plain frame did not change how the clipped surface moved, even forced to a 1 s linear curve, so each side interpolates its own length. The corner radius stays fixed (D90). Under Reduce Motion both sides take Reduced.panelGrow. PanelGrowthTests.reduceMotionTablePicksReducedGrow is a table check only: it reads which animations Growth.panel picks under Reduce Motion and does not watch a side move. The width leading on screen is checked by the offscreen motion test thePillWidensBeforeItGrowsTaller, which samples the render on the wall clock and first requires at least 3 frames while the card grows, so a stalled render fails by saying so; it is in AwaazUITests, which CI skips on pull requests (the test job and the flake gate).
+
+### D391. Words leave before the card flies
+
+Where: `Sources/Awaaz/Preview/DispatchFrame.swift` (DispatchFrame.at), `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.contentOut, Brand.Timing.dispatchLead)
+
+When the card flies to the insertion point (D76), its words and check fade first, on a critically damped 0.09 s spring, and the card waits 70 ms, by when they are under 5%, before it shrinks and fades over Timing.dispatch; by the time the card is 5% smaller they are under 2%. Shrinking with the words in it drew a smudge of tiny text on the way out, and a 40 ms wait with a 0.16 s spring still left them readable at a quarter strength in a card 85% of its size. The empty card still flies, so it still shows where the words went. The frame is worked out from the elapsed time on each display frame of the dispatch, and nothing runs outside one.
+
+### D392. Inserted holds 350 ms when the card flies
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.dispatchHold), `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.hold(dispatching:)), `Sources/Awaaz/Preview/PreviewModel.swift` (PreviewModel.reduceMotion)
+
+Inserted holds 350 ms instead of insertedHold's 420 when the card will fly to the insertion point. The check comes in on the row swap (D69), 60 ms late and on a spring, so it reads solid (above 0.9) from about 196 ms; holding 350 ms and then letting the words leave first (D391) keeps it solid for about 160 ms, and the words are unreadable (under 30%) about 385 ms after Inserted instead of about 590; the empty card is gone at 660 ms, as before. A 160 ms hold was tried and dropped: the check never passed 0.8 before it left. insertedHold stays where nothing flies: an outcome shown alone, a field that reported no position, Reduce Motion, where the card fades on Reduced.dispatch, and the fix mark (D121), which shares it. The model reads Reduce Motion the way the panel does, so the shorter hold comes only with the flight.
+
+### D393. Card rows arrive without a stagger
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content)
+
+The card's growth is its entrance: what arrives in it does not stagger or come in from a scale or a blur. The written words already arrive word by word (D73) and the microphone hint waits for the card to have room (D11), and the only other row is the caption row, which was the pill. The pill opens from the dictation key many times a day, where a stagger would slow every take.
+
+### D394. No Starting caption
+
+Where: `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.caption)
+
+The pill says Listening from the moment it shows, with no Starting caption for a slow start, because Listening is true from the press: the microphone stays ready between takes (ADR 0003 D8) and a ready one keeps the audio from before the press (ADR 0003 D156), a Bluetooth start is covered by the Mac's microphone (ADR 0003 D1), and a closed one opens in about 70 ms (ADR 0003 D12), inside the 150 ms the pill waits before it shows (D83). A Starting caption would tell people to wait when nothing they say is lost.
+
+### D395. Words wait for room and leave first
+
+Where: `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content), `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Motion.Growth.words, Brand.Motion.CardClose), `Tests/AwaazTests/PanelGrowthTests.swift` (PanelGrowthTests.theWordsAreGoneBeforeAnEdgeReachesThem())
+
+The written words show only while the panel is the card. When the pill grows into the card they fade in on Motion.fade after 100 ms, once the card is about two thirds of the way taller, so the rising top edge never cuts through the first line. Without that the first line showed cut by the card's top edge for about 30 ms on every take.
+
+When the card goes back to the pill, at Undo or at a new take during the Inserted hold, the words fade at once on Motion.contentOut and every edge that can cut them waits 60 ms (Motion.CardClose.wait) before it moves. Three edges can: the card's right edge, the card's top edge, and the top of the text block itself, which shrinks as the text is cleared. The text block takes the card's height animation from the same transaction value, so it waits too. Worked out from the springs for a two-line transcript: the words are under 10% at 56 ms and at 7.9% when the edges start; the right edge reaches a full line at about 69 ms with the words at 4.6%, and the card's top edge reaches the first line at about 95 ms with them at 1%. Starting together, the right edge reached a full line about 9 ms in with the words still at 86%, and the text block's top, falling at once on panelGrow, was 7 pt into the first line at 33 ms with the words at 33%. The wait makes the close settle about 60 ms later, the height at about 314 ms instead of 254; a longer wait would only hold an empty card. Motion.CardClose owns the close: each of the width, the height and the words is a Move, a spring and the delay before it starts, and the same Move gives both the animation that ships and the progress at a time after the close starts, the way SwiftUI runs a spring after a delay. CardClose builds the close Growth from its three Moves and panelClose is that Growth, so slowing the words, dropping the wait or changing a spring changes what PanelGrowthTests.theWordsAreGoneBeforeAnEdgeReachesThem samples. That test first checks that Growth.panel picks CardClose's Growth for a close with motion on, then samples every millisecond with the narrowest pill and fails if an edge still moving inside the text's bounds meets words at 10% or more; it fails with the old simultaneous start from the first millisecond. It checks the timing, not the view. The wiring in PreviewView.content that applies it is checked by no test CI runs: the unscoped transaction that gives the text block the card's height animation, the scoped transaction that gives the words' opacity the words animation, and PanelLength taking each side's animation. Deleting any of them leaves CI green. The only offscreen strip, thePillWidensBeforeItGrowsTaller in AwaazUITests, which CI skips on pull requests, watches the grow, not the close, so on the close that wiring is checked only by watching the app.
+
+The opacity and the text block take their animation from the same transaction value as the card's sides, so a line added while the card is open does not fade or wait. Under Reduce Motion the words and both sides ease together with Reduced.panelGrow, with no wait.

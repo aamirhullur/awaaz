@@ -10,7 +10,8 @@ The bundles run straight from the build, in parallel, with the helper `swift tes
 uses: `swift test` holds a lock on the build folder and spends about 20 s per call before a
 test runs, so several of it can neither overlap nor be cheap. The UI snapshot suite, all main
 thread rendering, is split across processes, and is left out of the sanitized runs, where it
-cost minutes and can find no race.
+cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at once
+(ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
                         [--skip TARGET] [--self-test]
@@ -63,8 +64,15 @@ UI_SHARDS = 4
 # ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
                "address": 15 * 60}
+# ADR 0013 D395
+TEST_WIDTH = 16
 # ADR 0014 D87
 MARKERS = {"thread": "WARNING: ThreadSanitizer", "address": "ERROR: AddressSanitizer"}
+# ADR 0013 D399
+WARM_TEST = "warmsTheTextReader"
+WARM_KEY = "AWAAZ_WARM_TEXT_READER"
+WARMED = "TextCheckWarmUp: the text reader read a line"
+COMPILE_FAILED = "create_precompiled_compute_operation"
 # ADR 0014 D112
 SHOWN_PER_FAILURE = 40
 SHOWN_IN_ALL = 400
@@ -174,6 +182,14 @@ def remember(check, digest, seconds):
     (CACHE / check / digest).write_text(json.dumps({"seconds": seconds, "at": time.time()}))
 
 
+# ADR 0013 D395
+def width_environment():
+    """What caps a test bundle at TEST_WIDTH tests at once, and tells TestWidthTests the width
+    asked for; the flake gate's own `swift test` rounds take it from here too."""
+    return {"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": str(TEST_WIDTH),
+            "AWAAZ_TEST_WIDTH": str(TEST_WIDTH)}
+
+
 class Bundles:
     """Runs a built test bundle directly, as `swift test` does underneath."""
 
@@ -216,18 +232,20 @@ class Bundles:
         # ADR 0017 D18
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
+        env.update(width_environment())
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
             env["DYLD_INSERT_LIBRARIES"] = ":".join(str(runtime) for runtime in runtimes)
         return env
 
-    def run(self, name, filters, log, limit):
+    def run(self, name, filters, log, limit, extra=None):
         """The bundle's exit status and seconds; a status of None when it ran past `limit`
         seconds and was stopped."""
         started = time.monotonic()
         with open(log, "w") as output:
-            process = subprocess.Popen(self.command(name, filters), env=self.environment(name),
+            process = subprocess.Popen(self.command(name, filters),
+                                       env={**self.environment(name), **(extra or {})},
                                        cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
                 status = process.wait(timeout=limit)
@@ -247,6 +265,46 @@ class Bundles:
                     process.wait()
                 return None, time.monotonic() - started
         return status, time.monotonic() - started
+
+
+def warm_failure(status, text, limit):
+    """What a warm-up that read no text did instead, for its FAIL line."""
+    if status is None:
+        return f"hung past {limit} s and was stopped"
+    if COMPILE_FAILED in text:
+        return f"failed in its Core ML compile ({COMPILE_FAILED}), exit status {status}"
+    if status < 0:
+        return f"crashed (signal {-status})"
+    ran = re.search(r"Test run with (\d+) tests? ", text)
+    if not ran or ran.group(1) == "0":
+        return f"ran no test, exit status {status}"
+    if status:
+        return f"failed, exit status {status}: {', '.join(failures(text)) or 'no test named'}"
+    return f"passed without reading any text, as it does when {WARM_KEY} is not set"
+
+
+# ADR 0013 D399
+def warm_text_reader(bundles, logs, limit):
+    """Reads text once in a process of its own before the UI shards start, so the shards find
+    the text reader's model compiled: None once it has read, else what each try did instead.
+    The first compile on a Mac can fail in Core ML and a new process then finds the model
+    compiled, so a try that failed in that compile is tried once more, and nothing else is."""
+    tries = []
+    for attempt in (1, 2):
+        log = logs / f"AwaazUITests-warm-{attempt}.log"
+        status, _ = bundles.run("AwaazUITests", [WARM_TEST], log, limit, {WARM_KEY: "1"})
+        text = Path(log).read_text(errors="replace")
+        if status == 0 and WARMED in text:
+            return None
+        what = warm_failure(status, text, limit)
+        tries.append(f"try {attempt} {what}, log {log}")
+        again = attempt == 1 and COMPILE_FAILED in text
+        say(f"    the text reader's warm-up {what}"
+            f"{', trying once more in a new process' if again else ''}: {log}")
+        if not again:
+            break
+    return ("the text reader's warm-up read nothing, so the UI shards did not start: "
+            + "; ".join(tries))
 
 
 def tree_of(pid):
@@ -394,6 +452,13 @@ def test_report(text, marker, logs, budget):
     return shown
 
 
+# ADR 0014 D95
+def tests_ran(text):
+    """Whether a log shows at least one test run: a filter that matched none, or a bundle that
+    started nothing, still prints a "Test run with 0 tests" line."""
+    return any(int(count) > 0 for count in re.findall(r"Test run with (\d+) tests? ", text))
+
+
 def fixture(name):
     """A log under script/tests/fixtures, its non-ASCII characters kept there as \\uXXXX."""
     text = (FIXTURES / name).read_text()
@@ -461,6 +526,16 @@ def self_test():
            shown)
     if len([line for line in shown if "..." not in line]) != SHOWN_IN_ALL:
         problems.append(f"self-test: cap: the report shows {len(shown)} lines")
+
+    for label, text, wanted in [
+        ("tests ran", "\u2714 Test run with 12 tests in 2 suites passed after 0.1 seconds.\n", True),
+        ("one test ran", "\u2714 Test run with 1 test in 1 suite passed after 0.1 seconds.\n", True),
+        ("a filter that matched none",
+         "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n", False),
+        ("a run with no result line", "warning: No matching test cases were run\n", False),
+    ]:
+        if tests_ran(text) != wanted:
+            problems.append(f"self-test: {label}: counted as {'run' if not wanted else 'not run'}")
     return problems
 
 
@@ -516,8 +591,13 @@ def verify(check, args, root_tree, targets, toolchain):
         return False
     say(f"    built in {time.monotonic() - started:.0f} s")
     bundles = Bundles(config["scratch"], config["flags"])
+    unwarmed = None
+    if "AwaazUITests" in pending:
+        unwarmed = warm_text_reader(bundles, logs, TIME_LIMITS[check])
     jobs = []
     for name in pending:
+        if name == "AwaazUITests" and unwarmed:
+            continue
         if name == "AwaazUITests":
             for index, filters in enumerate(shards(bundles.tests(name), UI_SHARDS)):
                 jobs.append((name, filters, logs / f"{name}-{index}.log"))
@@ -533,6 +613,11 @@ def verify(check, args, root_tree, targets, toolchain):
             results.setdefault(name, []).append((status, seconds, log))
     ok = True
     for name in pending:
+        if name == "AwaazUITests" and unwarmed:
+            forget(check, digests[name])
+            ok = False
+            say(f"    FAIL {name}: {unwarmed}")
+            continue
         runs = results[name]
         seconds = max(seconds for _, seconds, _ in runs)
         text = "".join(Path(log).read_text(errors="replace") for _, _, log in runs)
@@ -542,7 +627,7 @@ def verify(check, args, root_tree, targets, toolchain):
         # ADR 0014 D94
         crashed = [status for status in failed if status < 0]
         # ADR 0014 D95
-        ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
+        ran = all(tests_ran(Path(log).read_text(errors="replace")) for _, _, log in runs)
         good = not hung and ran and not failed and reports == 0
         if good:
             remember(check, digests[name], seconds)

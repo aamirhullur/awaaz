@@ -1,4 +1,5 @@
 import AwaazRemote
+import AwaazTestSupport
 import Darwin
 import Foundation
 import Testing
@@ -17,10 +18,8 @@ extension SocketTests {
         }
 
         final class Command: Sendable {
-            let process = Process()
-            let finished: AsyncStream<Run>
-            private let output = Pipe()
-            private let errors = Pipe()
+            let child: ChildProcess
+            private let screen: Int32?
 
             static func screen() throws -> (screen: Int32, output: FileHandle) {
                 var screen: Int32 = 0
@@ -49,33 +48,18 @@ extension SocketTests {
             init(_ arguments: [String], in directory: URL? = nil, onTerminal: Bool = false) throws {
                 let executable = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
                     .appending(path: "AwaazCommand")
-                let (finished, sink) = AsyncStream.makeStream(of: Run.self)
-                self.finished = finished
-                process.executableURL = executable
-                process.arguments = arguments
-                process.currentDirectoryURL = directory
                 let terminal = onTerminal ? try Self.screen() : nil
-                process.standardOutput = terminal?.output ?? output
-                process.standardError = errors
-                let (output, errors) = (output, errors)
-                let screen = terminal?.screen
-                process.terminationHandler = { process in
-                    sink.yield(
-                        Run(
-                            status: process.terminationStatus,
-                            output: screen.map(Self.shown(on:))
-                                ?? String(
-                                    decoding: output.fileHandleForReading.readDataToEndOfFile(),
-                                    as: UTF8.self),
-                            errors: String(
-                                decoding: errors.fileHandleForReading.readDataToEndOfFile(),
-                                as: UTF8.self)))
-                    sink.finish()
-                }
-                try process.run()
+                screen = terminal?.screen
+                child = try ChildProcess(
+                    executable, arguments, directory: directory, output: terminal?.output)
             }
 
-            func run() async -> Run? { await finished.first() }
+            func run() async -> Run? {
+                let finished = await child.finished()
+                return Run(
+                    status: finished.status, output: screen.map(Self.shown(on:)) ?? finished.text,
+                    errors: finished.errors)
+            }
         }
 
         let heard = Transcript(text: "Hello world.", heard: .seconds(2), engine: .parakeet)
@@ -238,7 +222,7 @@ extension SocketTests {
                 "--socket", rig.path, "transcribe", file.path(percentEncoded: false),
             ])
             let call = try #require(await rig.nextCall())
-            command.process.interrupt()
+            command.child.process.interrupt()
             #expect(await call.ending.first() == .failed(.cancelled))
             let run = try #require(await command.run())
             #expect(run.status == Outcome.cancelled.rawValue)

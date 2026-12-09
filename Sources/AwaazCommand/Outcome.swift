@@ -31,7 +31,8 @@ enum Outcome: Int32 {
         case .off: off(.hearFiles)
         case .modelsPreparing: "Awaaz is still preparing its models; try again shortly."
         case .cancelled: "Cancelled."
-        case .stuck: "The speech engine in Awaaz is stuck; quit and reopen Awaaz, then try again."
+        case .stuck:
+            "The speech engine in Awaaz got stuck; try again, and if it is still stuck, quit and reopen Awaaz."
         case .fileUnreadable: "Awaaz could not read the file it was sent."
         case .unsupportedAudio: "Awaaz cannot hear this kind of audio file."
         case .unsupportedLocale: "Awaaz cannot hear \(locale ?? "its own language") on this Mac."

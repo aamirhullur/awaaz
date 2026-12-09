@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -7,30 +8,22 @@ import Testing
             path: "awaaz-verify-log-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: file) }
         try log.write(to: file, atomically: true, encoding: .utf8)
-        let python = Process()
-        python.executableURL = URL(filePath: "/usr/bin/python3")
-        python.arguments = [
-            "-I", "-c",
-            """
-            import importlib.util, json, sys
-            spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
-            verify = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(verify)
-            print(json.dumps(verify.failures(open(sys.argv[2], encoding="utf-8").read())))
-            """,
-            SourceScan.root.appending(path: "script/verify.py").path(percentEncoded: false),
-            file.path(percentEncoded: false),
-        ]
-        let output = Pipe()
-        python.standardOutput = output
-        let status = try await withCheckedThrowingContinuation {
-            (done: CheckedContinuation<Int32, any Error>) in
-            python.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try python.run() } catch { done.resume(throwing: error) }
-        }
-        try #require(status == 0)
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        return try JSONDecoder().decode([String].self, from: data)
+        let python = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/python3"),
+            [
+                "-I", "-c",
+                """
+                import importlib.util, json, sys
+                spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
+                verify = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(verify)
+                print(json.dumps(verify.failures(open(sys.argv[2], encoding="utf-8").read())))
+                """,
+                SourceScan.root.appending(path: "script/verify.py").path(percentEncoded: false),
+                file.path(percentEncoded: false),
+            ])
+        try #require(python.succeeded, "\(python.report)")
+        return try JSONDecoder().decode([String].self, from: python.output)
     }
 
     @Test func failedTestsAreNamedOnce() async throws {
@@ -61,22 +54,13 @@ import Testing
     static func python(
         _ arguments: [String], environment: [String: String] = [:]
     ) async throws -> (status: Int32, output: String) {
-        let python = Process()
-        python.executableURL = URL(filePath: "/usr/bin/python3")
-        python.arguments = ["-I"] + arguments
-        python.environment = ProcessInfo.processInfo.environment.filter {
-            $0.key != "AWAAZ_HEAVY_TIMEOUT"
-        }.merging(environment) { $1 }
-        let output = Pipe()
-        python.standardOutput = output
-        python.standardError = output
-        let status = try await withCheckedThrowingContinuation {
-            (done: CheckedContinuation<Int32, any Error>) in
-            python.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try python.run() } catch { done.resume(throwing: error) }
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        return (status, String(decoding: data, as: UTF8.self))
+        let python = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/python3"), ["-I"] + arguments,
+            environment: ProcessInfo.processInfo.environment.filter {
+                $0.key != "AWAAZ_HEAVY_TIMEOUT"
+            }.merging(environment) { $1 },
+            errorsInOutput: true)
+        return (python.status, python.text)
     }
 
     static let bounded = SourceScan.root.appending(path: "script/bounded.py").path(
@@ -240,5 +224,225 @@ import Testing
         #expect(
             verify.contains(#"build = bounded.run(["swift", "build", "--build-tests""#),
             "script/verify.py builds its tests without a bound (ADR 0014 D114)")
+    }
+
+    nonisolated struct Outcome: Encodable, Sendable {
+        var status: Int32?
+        var log: String
+        var read = false
+    }
+
+    nonisolated struct WarmUp: Decodable {
+        nonisolated struct Run: Decodable {
+            let name: String
+            let filters: [String]
+            let extra: [String: String]
+        }
+
+        let failure: String?
+        let runs: [Run]
+        let said: [String]
+        let warmed: String
+    }
+
+    static let warmDriver = #"""
+        import importlib.util, json, sys
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        outcomes, runs, said = json.loads(sys.argv[3]), [], []
+        verify.say = said.append
+        class StandIn:
+            def run(self, name, filters, log, limit, extra=None):
+                outcome = outcomes[len(runs)]
+                runs.append({"name": name, "filters": filters, "extra": extra or {}})
+                Path(log).write_text(outcome["log"] + (verify.WARMED + "\n" if outcome["read"] else ""))
+                return outcome.get("status"), 0.5
+        failure = verify.warm_text_reader(StandIn(), Path(sys.argv[2]), 300)
+        print(json.dumps({"failure": failure, "runs": runs, "said": said, "warmed": verify.WARMED}))
+        """#
+
+    static func warmUp(_ outcomes: [Outcome]) async throws -> WarmUp {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-warm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ran = try await python([
+            "-c", warmDriver, scripts + "/verify.py", folder.path(percentEncoded: false),
+            String(decoding: try JSONEncoder().encode(outcomes), as: UTF8.self),
+        ])
+        try #require(ran.status == 0, "\(ran.output)")
+        let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
+        return try JSONDecoder().decode(WarmUp.self, from: Data(last.utf8))
+    }
+
+    static let began = "\u{25C7} Test run started.\n\u{25C7} Test warmsTheTextReader() started.\n"
+    static let reads = Outcome(
+        status: 0,
+        log: began + "\u{2714} Test warmsTheTextReader() passed after 0.630 seconds.\n"
+            + "\u{2714} Test run with 1 test in 2 suites passed after 0.631 seconds.\n",
+        read: true)
+    static func failed(_ issue: String) -> Outcome {
+        Outcome(
+            status: 1,
+            log: began
+                + "\u{2718} Test warmsTheTextReader() recorded an issue at TextCheckWarmUp.swift:27:28: \(issue)\n"
+                + "\u{2718} Test warmsTheTextReader() failed after 14.100 seconds with 1 issue.\n"
+                + "\u{2718} Test run with 1 test in 2 suites failed after 14.101 seconds with 1 issue.\n"
+        )
+    }
+    static let compileFailed = failed(
+        "Caught error: e5rtError(create_precompiled_compute_operation: compile failed, 13)")
+    static let readsNothing: [(Outcome, String)] = [
+        (
+            failed("Expectation failed: read.contains(\"shows in full\")"),
+            "failed, exit status 1: warmsTheTextReader()"
+        ),
+        (
+            failed("Caught error: e5rtError(load_program: no such file, 2)"),
+            "failed, exit status 1: warmsTheTextReader()"
+        ),
+        (
+            Outcome(
+                status: 0,
+                log:
+                    "\u{25C7} Test run started.\n\u{2714} Test run with 0 tests in 0 suites passed after 0.001 seconds.\n"
+            ),
+            "ran no test, exit status 0"
+        ),
+        (Outcome(status: 6, log: "\u{25C7} Test run started.\n"), "ran no test, exit status 6"),
+        (
+            Outcome(
+                status: 0,
+                log:
+                    "\u{25C7} Test run started.\n\u{279C} Test warmsTheTextReader() skipped: \"only script/verify.py runs it\"\n\u{2714} Test run with 1 test in 2 suites passed after 0.001 seconds.\n"
+            ),
+            "passed without reading any text"
+        ),
+        (Outcome(status: nil, log: began), "hung past 300 s and was stopped"),
+    ]
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatReadsPassesAtOnceAsTheWarmUpTestItNames() async throws {
+        let warm = try await Self.warmUp([Self.reads])
+        #expect(warm.failure == nil)
+        try #require(warm.runs.count == 1)
+        let run = warm.runs[0]
+        let source = try String(
+            contentsOf: SourceScan.root.appending(path: "Tests/AwaazUITests/TextCheckWarmUp.swift"),
+            encoding: .utf8)
+        #expect(run.name == "AwaazUITests")
+        let test = try #require(run.filters.first, "\(run.filters)")
+        #expect(run.filters.count == 1)
+        #expect(
+            source.contains("func \(test)()"),
+            "verify.py runs \(test), which the warm-up suite lacks")
+        let key = try #require(run.extra.keys.first, "\(run.extra)")
+        #expect(run.extra.count == 1)
+        #expect(
+            source.contains("static let key = \"\(key)\""),
+            "verify.py sets \(key), which the warm-up does not read")
+        #expect(
+            source.contains("static let warmed = \"\(warm.warmed)\""),
+            "verify.py waits for \(warm.warmed), which the warm-up does not write")
+    }
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatFailsInItsCompileIsTriedOnceMore() async throws {
+        let warm = try await Self.warmUp([Self.compileFailed, Self.reads])
+        #expect(warm.failure == nil)
+        #expect(warm.runs.count == 2)
+        #expect(warm.said.count == 1, "\(warm.said)")
+        #expect(warm.said.first?.contains("trying once more") == true, "\(warm.said)")
+    }
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatFailsInItsCompileTwiceFails() async throws {
+        let warm = try await Self.warmUp([Self.compileFailed, Self.compileFailed])
+        #expect(warm.runs.count == 2)
+        let failure = try #require(warm.failure)
+        #expect(failure.contains("UI shards did not start"), "\(failure)")
+        #expect(failure.contains("try 1 failed in its Core ML compile"), "\(failure)")
+        #expect(failure.contains("try 2 failed in its Core ML compile"), "\(failure)")
+        #expect(failure.contains("AwaazUITests-warm-2.log"), "\(failure)")
+    }
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)), arguments: VerifyScriptTests.readsNothing)
+    func aWarmUpThatReadsNothingOtherwiseFailsWithoutAnotherTry(
+        outcome: Outcome, said: String
+    ) async throws {
+        let warm = try await Self.warmUp([outcome])
+        #expect(warm.runs.count == 1)
+        let failure = try #require(warm.failure)
+        #expect(failure.contains("try 1 \(said)"), "\(failure)")
+        #expect(failure.contains("AwaazUITests-warm-1.log"), "\(failure)")
+    }
+
+    static let verifyDriver = #"""
+        import argparse, importlib.util, json, subprocess, sys
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        folder, logs, ran, said = Path(sys.argv[2]), json.loads(sys.argv[3]), [], []
+        verify.say = said.append
+        verify.CACHE = folder / "cache"
+        verify.CHECKS = {"tests": {"scratch": str(folder / "scratch"), "flags": []}}
+        verify.bounded.run = lambda command, limit, **kwargs: subprocess.CompletedProcess(command, 0, "", "")
+        class StandIn:
+            def __init__(self, scratch, flags):
+                pass
+            def tests(self, name):
+                return ["AwaazUITests.OffscreenUI/aPage()"]
+            def run(self, name, filters, log, limit, extra=None):
+                ran.append("warm-up" if extra else name)
+                Path(log).write_text(logs["warm-up" if extra else "passed"])
+                return (1 if extra else 0), 0.5
+        verify.Bundles = StandIn
+        targets = {name: {"type": "test", "path": f"Tests/{name}", "dependencies": []}
+                   for name in ["AwaazTests", "AwaazUITests"]}
+        args = argparse.Namespace(skip=[], force=True, dry_run=False, jobs=2)
+        ok = verify.verify("tests", args, {}, targets, "toolchain")
+        print(json.dumps({"ok": ok, "ran": sorted(ran), "said": said}))
+        """#
+
+    nonisolated struct Verified: Decodable {
+        let ok: Bool
+        let ran: [String]
+        let said: [String]
+    }
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatReadsNothingFailsOnlyTheUITestsAndTheOtherTargetsRun() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-verify-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let logs = [
+            "warm-up": Self.compileFailed.log,
+            "passed": "\u{2714} Test run with 1 test in 1 suite passed after 0.100 seconds.\n",
+        ]
+        let ran = try await Self.python([
+            "-c", Self.verifyDriver, Self.scripts + "/verify.py",
+            folder.path(percentEncoded: false),
+            String(decoding: try JSONEncoder().encode(logs), as: UTF8.self),
+        ])
+        try #require(ran.status == 0, "\(ran.output)")
+        let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
+        let verified = try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+        #expect(!verified.ok)
+        #expect(verified.ran == ["AwaazTests", "warm-up", "warm-up"], "\(verified.ran)")
+        #expect(
+            verified.said.contains { $0.hasPrefix("    pass AwaazTests in ") }, "\(verified.said)")
+        #expect(
+            verified.said.contains {
+                $0.hasPrefix("    FAIL AwaazUITests: the text reader's warm-up read nothing")
+            }, "\(verified.said)")
     }
 }

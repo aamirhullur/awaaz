@@ -7,9 +7,9 @@ import Testing
         "AwaazTestSupport/TestClock.swift": .init(
             ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(2))"],
             "run waits on real time only while the awaited work is real, up to its timeout"),
-        "AwaazTestSupport/TestingHelper.swift": .init(
-            ["try await Task.sleep(for: limit)"],
-            "the deadline on a child test run: past it the child is stopped and the run counts as failed; nothing waits on it when the child exits first"
+        "AwaazTestSupport/ChildProcess.swift": .init(
+            ["try await Task.sleep(for: limit)", "try? await Task.sleep(for: grace)"],
+            "the deadline on a child, as a test run of the testing helper: past it the child is stopped and its report says so; and the grace between a stop's SIGTERM and its SIGKILL, which only a child that ignores SIGTERM reaches, and no test result waits on; nothing waits on either when the child exits first"
         ),
         "AwaazTestSupport/Eventually.swift": .init(
             [

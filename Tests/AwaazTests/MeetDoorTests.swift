@@ -109,26 +109,21 @@ import Testing
         #expect(try await events.next(isolation: #isolation) == .failed(.off))
         #expect(await !AppHearing(app: app).allows(Ask(.listMeetings, caller: nil)))
 
-        let helper = Process()
-        let input = Pipe()
-        helper.executableURL = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
-            .appending(path: "AwaazCommand")
-        helper.arguments = [
-            "chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/", "--socket", socket,
-        ]
-        helper.standardInput = input
-        try helper.run()
-        let writer = input.fileHandleForWriting
-        try writer.write(
-            contentsOf: Self.frame(
+        let helper = try ChildProcess(
+            Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
+                .appending(path: "AwaazCommand"),
+            ["chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/", "--socket", socket],
+            input: true)
+        try helper.write(
+            Self.frame(
                 #"{"type":"roster","code":"abc-defg-hij","names":["Rin Kato","Ada Ode"]}"#)
                 + Self.frame(#"{"type":"muted","value":true}"#)
                 + Self.frame(#"{"type":"speaking","name":"Ada Ode","start":1796406303411}"#)
                 + Self.frame(#"{"type":"stopped","name":"Ada Ode","end":1796406304213}"#)
                 + Self.frame(#"{"type":"speaking","name":"Rin Kato","start":1796406305000}"#))
         let calls = app.meetings.meet
-        #expect(await eventually { calls.live?.turns.count == 2 })
-        let live = try #require(calls.live)
+        #expect(await eventually { calls.live?.turns.count == 2 }, "\(helper.reportSoFar)")
+        let live = try #require(calls.live, "\(helper.reportSoFar)")
         #expect(live.roster == ["Ada Ode", "Rin Kato"])
         #expect(live.code == "abc-defg-hij")
         #expect(live.muted == true)
@@ -138,13 +133,14 @@ import Testing
                     name: "Ada Ode", start: Date(timeIntervalSince1970: 1_796_406_303.411),
                     end: Date(timeIntervalSince1970: 1_796_406_304.213)))
         #expect(live.turns.last?.end == nil)
-        try writer.write(contentsOf: Self.frame(#"{"type":"left"}"#))
-        #expect(await eventually { calls.live == nil })
-        let ended = try #require(calls.meetings.values.first)
+        try helper.write(Self.frame(#"{"type":"left"}"#))
+        #expect(await eventually { calls.live == nil }, "\(helper.reportSoFar)")
+        let ended = try #require(calls.meetings.values.first, "\(helper.reportSoFar)")
         #expect(ended.leftAt != nil)
         #expect(ended.turns.allSatisfy { $0.end != nil })
-        #expect(await eventually { !helper.isRunning })
-        #expect(helper.terminationStatus == 0)
+        #expect(await eventually { !helper.isRunning }, "\(helper.reportSoFar)")
+        let exit = await helper.stop()
+        #expect(exit.succeeded, "\(exit.report)")
         door.allowed = []
         await door.settled?.value
     }

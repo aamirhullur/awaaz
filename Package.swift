@@ -95,7 +95,8 @@ let package = Package(
             swiftSettings: app + grdbQuiet),
         // ADR 0013 D10
         .testTarget(
-            name: "AwaazE2ETests", dependencies: ["Awaaz"], exclude: ["References"],
+            name: "AwaazE2ETests", dependencies: ["Awaaz", "AwaazTestSupport"],
+            exclude: ["References"],
             swiftSettings: app),
         .testTarget(
             name: "AwaazCoreTests", dependencies: ["AwaazCore", "AwaazTestSupport"],
@@ -121,7 +122,8 @@ let package = Package(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
             swiftSettings: library),
         .testTarget(
-            name: "AwaazRemoteTests", dependencies: ["AwaazRemote", "AwaazCommand"],
+            name: "AwaazRemoteTests",
+            dependencies: ["AwaazRemote", "AwaazCommand", "AwaazTestSupport"],
             swiftSettings: library),
         .testTarget(
             name: "AwaazMeetingsTests", dependencies: ["AwaazMeetings"], swiftSettings: library),

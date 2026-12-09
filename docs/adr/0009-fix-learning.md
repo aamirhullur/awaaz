@@ -188,9 +188,9 @@ Logs a candidate's decision code. The Dev build names the heard and written word
 
 ### D31. Notices show only while fresh and in front
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.waitForThePill)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.showWhenFree)
 
-Shows the queued notices one at a time, each once no take is running and the pill is idle, while its message was sent under ten seconds ago and its app is still in front; otherwise its words are learned quietly. A take running meanwhile only delays it.
+Shows the queued notices one at a time, each once no take is running and the pill is idle, while its message was sent under ten seconds ago and its app is still in front; otherwise its words are learned quietly. A take running meanwhile only delays it. The queue looks again only when a notice is queued, the pill goes idle, a take ends or a take starts over a shown notice, never on a tick, so freshness and the app in front are judged at the moment the pill is free. It looks one main-actor turn after the event that woke it, never inside it (ADR 0011 D389).
 
 ### D32. A shown notice put back clears noticed
 
