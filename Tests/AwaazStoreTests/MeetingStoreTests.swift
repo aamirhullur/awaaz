@@ -264,6 +264,23 @@ import Testing
         }
     }
 
+    // ADR 0007 D115
+    @Test func aMeetingKeepsWhyItEndedOnItsOwn() throws {
+        try withStore { store in
+            let quiet = Self.meeting()
+            let stopped = Self.meeting()
+            try store.createMeeting(quiet)
+            try store.createMeeting(stopped)
+            let end = Self.day.addingTimeInterval(1800)
+            try store.endMeeting(id: quiet.id, at: end, state: .sorting, ending: .quiet)
+            try store.setMeetingState(id: quiet.id, to: .ready)
+            try store.endMeeting(id: stopped.id, at: end, state: .ready)
+            #expect(try store.meetingRecord(id: quiet.id)?.ending == .quiet)
+            #expect(try store.meetingRecord(id: quiet.id)?.state == .ready)
+            #expect(try store.meetingRecord(id: stopped.id)?.ending == nil)
+        }
+    }
+
     @Test func theListIsNewestFirstInPagesWithLengthLinesAndSpeakers() throws {
         try withStore { store in
             let ended = Self.meeting(startedAt: Self.day, state: .ready)

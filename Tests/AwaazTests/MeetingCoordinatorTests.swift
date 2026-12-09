@@ -283,6 +283,8 @@ nonisolated final class HeardOrder: Sendable {
         open: @escaping (URL) -> Void = { _ in },
         callApps: Set<String> = [FakeCall.app],
         youFails: CaptureError? = nil,
+        youFailures: Int = .max,
+        askMicrophone: @escaping () async -> Bool = { false },
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -290,7 +292,7 @@ nonisolated final class HeardOrder: Sendable {
             accessibility: window ?? FakeAccessibility()
         ) { rig in
             let callTrack = FakeTrack()
-            let youTrack = FakeTrack(failing: youFails)
+            let youTrack = FakeTrack(failing: youFails, times: youFailures)
             let inputUse = FakeInputUse(callApps)
             let host = HostNow()
             let speakers = Speakers(route)
@@ -310,6 +312,7 @@ nonisolated final class HeardOrder: Sendable {
             parts.calendar = calendar
             parts.systemAudio = systemAudio
             parts.open = open
+            parts.askMicrophone = askMicrophone
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
