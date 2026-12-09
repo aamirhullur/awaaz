@@ -8,7 +8,11 @@ import Testing
     static let repeatingTimers: Reviewed = [
         "AwaazInsert/FieldWatcher.swift": (
             1, "the watcher thread's poll, which runs only while a paste is read back or watched"
-        )
+        ),
+        "AwaazAudio/InputUse.swift": (
+            1,
+            "reads who uses a microphone once a second, only while an input device runs (ADR 0003 D221)"
+        ),
     ]
 
     static let selfRescheduling: Reviewed = [
