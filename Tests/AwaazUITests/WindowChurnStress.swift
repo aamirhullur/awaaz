@@ -8,23 +8,30 @@ extension OffscreenUI {
     @MainActor
     @Suite struct WindowChurnStress {
         static var kept: [NSWindow] = []
-        static var idleFocus: [NSWindow] = []
-        static var idleRender: [ChurnWindow] = []
 
         @Test func churn() throws {
             let environment = ProcessInfo.processInfo.environment
             let count = Int(environment["AWAAZ_CHURN"] ?? "") ?? 0
-            let mode = environment["AWAAZ_CHURN_MODE"] ?? "fresh"
+            let mode = environment["AWAAZ_CHURN_MODE"] ?? "unclosed"
             for index in 0..<count {
                 try autoreleasepool {
-                    let focus = Self.focusWindow(mode)
-                    let text = NSTextView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+                    let focus = NSWindow(
+                        contentRect: CGRect(x: 0, y: 0, width: 200, height: 100),
+                        styleMask: [.borderless], backing: .buffered, defer: true)
+                    focus.isReleasedWhenClosed = false
+                    let text = FixableTextView(usingTextLayoutManager: false)
+                    text.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
                     focus.contentView = text
-                    focus.makeFirstResponder(text)
-                    let window = Self.renderWindow(mode)
+                    text.wantsFocus = true
+                    NotificationCenter.default.post(
+                        name: NSWindow.didBecomeKeyNotification, object: focus)
+                    let window = ChurnWindow(
+                        contentRect: CGRect(x: 0, y: 0, width: 160, height: 40),
+                        styleMask: [.borderless], backing: .buffered, defer: true)
+                    window.isReleasedWhenClosed = false
+                    window.animationBehavior = .none
                     let host = NSHostingView(rootView: Text("churn \(index)").padding(8))
                     let frame = CGRect(x: 0, y: 0, width: 160, height: 40)
-                    window.setContentSize(frame.size)
                     window.contentView = host
                     host.frame = frame
                     window.becomeKey()
@@ -36,13 +43,11 @@ extension OffscreenUI {
                     window.contentView = nil
                     window.close()
                     switch mode {
+                    case "closed":
+                        focus.close()
                     case "kept":
                         Self.kept.append(focus)
                         Self.kept.append(window)
-                    case "pooled":
-                        focus.contentView = nil
-                        Self.idleFocus.append(focus)
-                        Self.idleRender.append(window)
                     default:
                         break
                     }
@@ -51,23 +56,53 @@ extension OffscreenUI {
             print("churned \(count) windows in mode \(mode)")
         }
 
-        static func focusWindow(_ mode: String) -> NSWindow {
-            if mode == "pooled", let window = idleFocus.popLast() { return window }
-            let window = NSWindow(
-                contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless],
-                backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            return window
-        }
-
-        static func renderWindow(_ mode: String) -> ChurnWindow {
-            if mode == "pooled", let window = idleRender.popLast() { return window }
-            let window = ChurnWindow(
-                contentRect: CGRect(x: 0, y: 0, width: 160, height: 40), styleMask: [.borderless],
-                backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.animationBehavior = .none
-            return window
+        @Test func probe() {
+            let application = NSApplication.shared
+            func listed(_ window: NSWindow?) -> Bool {
+                application.windows.contains { $0 === window }
+            }
+            for kind in ["plain", "rendered"] {
+                let start = application.windows.count
+                var window: NSWindow? = ChurnWindow(
+                    contentRect: CGRect(x: 0, y: 0, width: 160, height: 40),
+                    styleMask: [.borderless], backing: .buffered, defer: true)
+                window?.isReleasedWhenClosed = false
+                print(
+                    "probe \(kind) made: listed \(listed(window)), windows \(start) to \(application.windows.count), number \(window?.windowNumber ?? 0)"
+                )
+                let host = NSHostingView(rootView: Text("probe").padding(8))
+                window?.contentView = host
+                host.frame = CGRect(x: 0, y: 0, width: 160, height: 40)
+                if kind == "rendered" {
+                    window?.becomeKey()
+                    window?.becomeMain()
+                    if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: bitmap)
+                    }
+                }
+                print(
+                    "probe \(kind) filled: listed \(listed(window)), visible \(window?.isVisible ?? false), number \(window?.windowNumber ?? 0)"
+                )
+                weak var unclosed = window
+                var other: NSWindow? = NSWindow(
+                    contentRect: CGRect(x: 0, y: 0, width: 160, height: 40),
+                    styleMask: [.borderless], backing: .buffered, defer: true)
+                other?.isReleasedWhenClosed = false
+                weak var dropped = other
+                other = nil
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                print("probe \(kind) a dropped unclosed window is alive: \(dropped != nil)")
+                window?.contentView = nil
+                window?.close()
+                print(
+                    "probe \(kind) closed: listed \(listed(window)), visible \(window?.isVisible ?? false)"
+                )
+                window = nil
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                print(
+                    "probe \(kind) a dropped closed window is alive: \(unclosed != nil), windows \(application.windows.count)"
+                )
+            }
         }
     }
 }
