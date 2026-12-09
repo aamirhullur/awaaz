@@ -213,16 +213,47 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aChildHoldsNoFileOfTheTestProcessButItsOwnThree()
         async throws
     {
+        let opened = open("/dev/null", O_RDONLY)
+        try #require(opened != -1)
+        defer { close(opened) }
+        let marked = fcntl(opened, F_DUPFD, 200)
+        defer { if marked != -1 { close(marked) } }
+        try #require(marked >= 200 && marked < 256, "file \(marked)")
+        try #require(
+            fcntl(marked, F_GETFD) & FD_CLOEXEC == 0, "file \(marked) stays open at launch")
         let reading = try ChildProcess(Self.shell, ["-c", "read line"], input: true)
         let listed = try await ChildProcess.run(
             Self.shell,
             [
                 "-c",
-                "fd=3; while [ $fd -lt 256 ]; do [ -e /dev/fd/$fd ] && echo $fd; fd=$((fd + 1)); done; exit 0",
+                "exec 9</dev/null; fd=3; while [ $fd -lt 256 ]; do [ -e /dev/fd/$fd ] && echo $fd; fd=$((fd + 1)); done; exit 0",
             ])
         _ = await reading.stop()
         #expect(listed.succeeded, "\(listed.report)")
         #expect(
-            listed.text == "", "the child held these of the test process's files: \(listed.text)")
+            listed.text == "9\n",
+            "the child lists only its own file 9, not the test process's file \(marked): \(listed.text)"
+        )
+    }
+
+    // ADR 0013 D412
+    @Test(.timeLimit(.minutes(1)))
+    func aWriteToARunningChildThatClosedItsInputFailsOnTheBrokenPipe() async throws {
+        let child = try ChildProcess(
+            Self.shell, ["-c", "exec 0<&-; echo closed >&2; exec sleep 60"], input: true)
+        let closed = await eventually { child.errorsSoFar == "closed\n" }
+        var failure: ChildProcess.WriteFailed?
+        if closed {
+            do {
+                try child.write(Data(#"{"type":"left"}"#.utf8))
+            } catch {
+                failure = error as? ChildProcess.WriteFailed
+            }
+        }
+        _ = await child.stop()
+        try #require(closed, "the child closed its input")
+        let error = try #require(failure, "a write to a closed input fails")
+        #expect(error.cause != "the child has ended")
+        #expect(error.report == "the child is still running, its stderr so far: closed\n")
     }
 }
