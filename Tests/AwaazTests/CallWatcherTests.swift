@@ -16,6 +16,7 @@ import Testing
     static let own = ProcessInfo.processInfo.processIdentifier
     static let zoom = CallWatch.Call(bundleID: "us.zoom.xos", appName: "zoom.us", service: .zoom)
     static let meet = CallWatch.Call(bundleID: ember, appName: "Ember", service: .meet)
+    static let emberCall = CallWatch.Call(bundleID: ember, appName: "Ember", service: nil)
 
     final class Tabs {
         var sites: [pid_t: String] = [:]
@@ -38,19 +39,25 @@ import Testing
     }
 
     final class Rig {
-        let microphone = FakeInputUse()
+        let microphone: FakeInputUse
         let clock = TestClock()
         let tabs = Tabs()
+        let workspace = NotificationCenter()
         let watcher: CallWatcher
         var started: [CallWatch.Call] = []
         var rules: [String: CallRule]
         var ready = true
 
-        init(rules: [String: CallRule] = [:]) {
+        init(
+            rules: [String: CallRule] = [:], onMicrophone: Set<String> = [], site: String? = nil
+        ) {
             self.rules = rules
+            microphone = FakeInputUse(onMicrophone)
+            tabs.sites[CallWatcherTests.own] = site
             var parts = CallWatcher.Parts.quiet
             parts.inputUse = microphone
             parts.clock = clock
+            parts.workspace = workspace
             parts.open = {
                 [
                     CallApp.OpenApp(pid: 10, bundleID: "us.zoom.xos", policy: .regular),
@@ -82,6 +89,14 @@ import Testing
 
         func activate() {
             watcher.activated(CallWatcherTests.own)
+        }
+
+        func switchTab(to site: String) {
+            self.site = site
+            tabs.changed?.yield()
+            workspace.post(
+                name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
         }
 
         func callOn(_ site: String) async -> Bool {
@@ -153,6 +168,25 @@ import Testing
         rig.site = "meet.google.com"
         rig.tabs.changed?.yield()
         #expect(await eventually { rig.watcher.asking == Self.meet })
+    }
+
+    @Test func aCallSiteInFrontAfterTheBrowserTookTheMicrophoneDoesNotNameTheCall() async {
+        let rig = Rig()
+        rig.site = "call.example.org"
+        rig.microphone.post([Self.ember])
+        #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls == [Self.emberCall] })
+        rig.switchTab(to: "app.slack.com")
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.watcher.calls == [Self.emberCall])
+        #expect(rig.watcher.asking == nil)
+    }
+
+    @Test func aBrowserOnTheMicrophoneBeforeTheWatchStartsIsNotNamedByItsFrontTab() async {
+        let rig = Rig(onMicrophone: [Self.ember], site: "app.slack.com")
+        #expect(await eventually { rig.watcher.calls == [Self.emberCall] })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.watcher.calls == [Self.emberCall])
+        #expect(rig.watcher.asking == nil)
     }
 
     @Test func theAskGoesOnlyOnceTheCallHasBeenOffTheMicrophoneForTheGrace() async {
