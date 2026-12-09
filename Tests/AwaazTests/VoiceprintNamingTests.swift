@@ -40,4 +40,17 @@ import Testing
         #expect(assigned.speakers.map(\.nameSource) == [nil, .voiceprint, nil])
         #expect(Set(assigned.lines.values).count == 3)
     }
+
+    @Test func aVoiceThatOwnsNoLineNeverTakesTheNameFromOneThatDoes() {
+        let sorting = SpeakerSorting(
+            spans: [
+                SpeakerSpan(start: 0, end: 2, speaker: 0),
+                SpeakerSpan(start: 10, end: 12, speaker: 1),
+            ],
+            speech: [40, 40], centroids: [Self.voice(at: 0.1), Self.voice(at: 0.05)])
+        let line = MeetingLineRecord(id: 1, track: .call, start: 0, end: 2, heard: "", text: "")
+        let assigned = SpeakerAssignment([line], by: sorting, voiceprints: [Self.cy])
+        #expect(assigned.speakers.map(\.name) == ["Cy"])
+        #expect(assigned.speakers.map(\.nameSource) == [.voiceprint])
+    }
 }

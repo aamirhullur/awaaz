@@ -28,7 +28,8 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
         }
         // ADR 0016 D23
         if let sorting {
-            let unnamed = (0..<sorting.speakers).filter { named[$0] == nil }
+            let owners = Set(voices.compactMap { $0 })
+            let unnamed = (0..<sorting.speakers).filter { named[$0] == nil && owners.contains($0) }
             let meet = Set(named.values.map(\.name))
             let matches = VoiceprintMatch.match(
                 unnamed.map { (voice: sorting.centroids[$0], speech: sorting.speech[$0]) },
