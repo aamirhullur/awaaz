@@ -120,8 +120,7 @@ import Testing
             Self.settle(host, lines)
             #expect(
                 lines.bottom - lines.offset > away / 2,
-                "the lines stay near \(left) where the set left them, not \(lines.offset)"
-                    + " of \(lines.bottom)")
+                "the lines stay near the set's \(left), not at \(lines.offset) of \(lines.bottom)")
         }
     }
 
@@ -142,8 +141,7 @@ import Testing
             Self.settle(host, lines)
             #expect(
                 lines.bottom - lines.offset > away / 2,
-                "the lines stay near \(left) where the set left them, not \(lines.offset)"
-                    + " of \(lines.bottom)")
+                "the lines stay near the set's \(left), not at \(lines.offset) of \(lines.bottom)")
         }
     }
 }
