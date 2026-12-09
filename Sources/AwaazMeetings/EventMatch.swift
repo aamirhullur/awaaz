@@ -13,10 +13,15 @@ public enum EventMatch {
     public static let longest: TimeInterval = 4 * 3600
     /// How far apart two starts may be and still count as equally near the recording.
     public static let sameStart: TimeInterval = 120
+    // ADR 0017 D50
+    /// How long after a call is asked about an event may begin and still name the ask.
+    public static let askLead: TimeInterval = 120
 
-    /// The event recorded from `start` in the call app `bundleID`, a browser when `isBrowser` says so, or nil when none can be or it is not clear which one is.
+    /// The event recorded from `start` in the call app `bundleID`, a browser when `isBrowser` says so, starting at most `lead` after it, or nil when none can be or it is not clear which one is.
     public static func event(
-        recordingAt start: Date, in bundleID: String, isBrowser: Bool, among events: [CalendarEvent]
+        recordingAt start: Date, in bundleID: String, isBrowser: Bool,
+        among events: [CalendarEvent],
+        lead: TimeInterval = EventMatch.lead
     ) -> CalendarEvent? {
         let copies = events.enumerated().map { (key: Occurrence($1, at: $0), event: $1) }
         let ruledOut = Set(
@@ -25,7 +30,7 @@ public enum EventMatch {
         let running = kept.map(\.event).filter { isUnderWay($0, at: start) }
         var ranked: [(key: Occurrence, event: CalendarEvent, rank: Rank)] = []
         for (key, event) in kept
-        where canBe(event, recordingAt: start, in: bundleID, isBrowser: isBrowser) {
+        where canBe(event, recordingAt: start, in: bundleID, isBrowser: isBrowser, lead: lead) {
             let rank = rank(event, recordingAt: start)
             let hiding = running.filter {
                 event.start > start && ($0.youAccepted || !event.youAccepted)
@@ -53,7 +58,8 @@ public enum EventMatch {
     }
 
     static func canBe(
-        _ event: CalendarEvent, recordingAt start: Date, in bundleID: String, isBrowser: Bool
+        _ event: CalendarEvent, recordingAt start: Date, in bundleID: String, isBrowser: Bool,
+        lead: TimeInterval = EventMatch.lead
     ) -> Bool {
         guard isMeeting(event), start < event.end else { return false }
         let services = event.services

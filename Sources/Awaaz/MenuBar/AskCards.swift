@@ -26,10 +26,10 @@ final class AskCards {
         follow()
     }
 
-    static func ask(for call: CallWatch.Call) -> AskCard.Ask {
+    static func ask(for call: CallWatch.Call, event: String? = nil) -> AskCard.Ask {
         AskCard.Ask(
             bundleID: call.bundleID, call: call.service?.inSentence ?? "\(call.appName) call",
-            ruleName: call.service?.title ?? call.appName)
+            ruleName: call.service?.title ?? call.appName, event: event)
     }
 
     func menuOpens() {
@@ -65,15 +65,16 @@ final class AskCards {
 
     private func show(_ call: CallWatch.Call) {
         settleItem()
-        let ask = Self.ask(for: call)
+        let ask = Self.ask(for: call, event: watcher.askingEvent)
         let content = AskCard(
             ask: ask, icon: icon(call.bundleID),
             keep: { [weak self] in self?.answered(call, .keep(always: $0)) },
-            notNow: { [weak self] in self?.answered(call, .notNow) })
+            notNow: { [weak self] in self?.answered(call, .notNow) },
+            never: { [weak self] in self?.answered(call, .never) })
         shown = call
         card.show(content, for: Brand.Meeting.askHold) { [weak self] in self?.gone(call) }
         guard shown == call else { return }
-        announce("Keep this \(ask.call) as text? Awaaz asks from the menu bar.")
+        announce("\(ask.title) Awaaz asks from the menu bar.")
     }
 
     func answered(_ call: CallWatch.Call, _ answer: Answer) {

@@ -36,6 +36,7 @@ import Testing
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown })
         #expect(asked.settled == 1 && card.windows.count == 1 && card.highlights == [true])
         #expect(asked.announced == ["Keep this Zoom call as text? Awaaz asks from the menu bar."])
@@ -48,6 +49,7 @@ import Testing
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown && card.clock.sleeping == 1 })
         await card.clock.advance(by: Brand.Meeting.askHold - .seconds(1))
         #expect(card.card.isShown && asked.answers.isEmpty)
@@ -57,13 +59,14 @@ import Testing
         #expect(card.windows.first?.lifts == 1)
     }
 
-    @Test(arguments: [AskCards.Answer.keep(always: false), .keep(always: true), .notNow])
+    @Test(arguments: [AskCards.Answer.keep(always: false), .keep(always: true), .notNow, .never])
     func eachAnswerIsGivenOnceAndLiftsTheCard(_ answer: AskCards.Answer) async {
         let rig = Rig()
         let card = CardRig()
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown })
         asked.cards.answered(Self.zoom, answer)
         asked.cards.answered(Self.zoom, .notNow)
@@ -79,6 +82,7 @@ import Testing
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown })
         rig.watcher.meeting(isRunning: true)
         #expect(await eventually { !card.card.isShown })
@@ -91,6 +95,7 @@ import Testing
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown })
         asked.cards.menuOpens()
         #expect(!card.card.isShown)
@@ -104,6 +109,7 @@ import Testing
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { asked.answers == [.notNow] })
         #expect(asked.announced.isEmpty)
     }
@@ -114,6 +120,7 @@ import Testing
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown })
         card.show()
         #expect(asked.answers == [.notNow])
@@ -127,6 +134,7 @@ import Testing
         let asked = Asked(rig.watcher, card: card.card)
         card.show()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         for _ in 0..<20 { await Task.yield() }
         #expect(card.windows.count == 1 && asked.announced.isEmpty, "the Saved card stays")
@@ -142,6 +150,7 @@ import Testing
         let asked = Asked(rig.watcher, card: card.card)
         card.show()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         for _ in 0..<20 { await Task.yield() }
         asked.cards.menuOpens()
@@ -169,6 +178,7 @@ import Testing
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
         try #require(await eventually { calendar.answered == 1 })
+        for _ in 0..<20 { await Task.yield() }
         try #require(await rig.holdsTheMicrophone())
         #expect(await eventually { card.card.isShown })
         #expect(asked.announced == ["Keep Design review as text? Awaaz asks from the menu bar."])
@@ -184,6 +194,10 @@ import Testing
         #expect(AskCards.ask(for: meet).ruleName == "Google Meet")
         #expect(AskCards.ask(for: huddle).call == "Slack huddle")
         #expect(AskCards.ask(for: huddle).ruleName == "Slack")
+        #expect(AskCards.ask(for: Self.zoom).title == "Keep this Zoom call as text?")
+        #expect(
+            AskCards.ask(for: huddle, event: "Design review").title == "Keep Design review as text?"
+        )
     }
 
     // ADR 0017 D40
@@ -191,6 +205,7 @@ import Testing
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.answer(Self.zoom, .keep(always: false))
         #expect(await eventually { app.state.meetings.recording?.appBundleID == "us.zoom.xos" })
@@ -204,6 +219,7 @@ import Testing
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.answer(Self.zoom, .keep(always: true))
         #expect(await eventually { app.state.meetings.recording?.appBundleID == "us.zoom.xos" })
@@ -217,6 +233,7 @@ import Testing
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.answer(Self.zoom, .notNow)
         #expect(app.state.meetings.recording == nil)
@@ -229,6 +246,7 @@ import Testing
         let app = try CallWatcherTests.App(callStarts: true)
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.answer(Self.zoom, .never)
         #expect(app.state.settings.callRules == ["us.zoom.xos": .never])
@@ -241,6 +259,7 @@ import Testing
     @Test func keepBeforeTheStoreOpensWaitsForItThenStarts() async throws {
         let app = try CallWatcherTests.App(callStarts: true)
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.answer(Self.zoom, .keep(always: false))
         #expect(app.state.callWatcher.asking == nil)
@@ -257,6 +276,7 @@ import Testing
         let app = try CallWatcherTests.App()
         await app.state.meetings.open(app.store)
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.answer(Self.zoom, .keep(always: false))
         #expect(await eventually { app.call.isWaiting })

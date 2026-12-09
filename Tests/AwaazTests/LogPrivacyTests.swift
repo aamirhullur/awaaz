@@ -84,8 +84,8 @@ import Testing
         "Awaaz/Meetings/MeetingsModel.swift": .init(
             ["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Meetings/CallWatcher.swift": .init(
-            ["apps.count", "self.calls.count", "self.calls.filter(\\.isKnown).count"],
-            "how many apps are on the microphone and how many calls are seen and known, counts only"
+            ["apps.count", "self.calls.count", "self.steady.count"],
+            "how many apps are on the microphone, how many calls are seen, and how many apps have held it 2 s, counts only"
         ),
         "Awaaz/History/HistoryModel.swift": .init(["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Take/AudioPump.swift": .init(

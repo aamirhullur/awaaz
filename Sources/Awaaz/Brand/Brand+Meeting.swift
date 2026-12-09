@@ -89,7 +89,7 @@ extension Brand {
         static let cardDetail: SwiftUI.Font = .system(size: 12)
         static let savedHold: Duration = .seconds(8)
         // ADR 0011 D387
-        static let askWidth: CGFloat = 392
+        static let askWidth: CGFloat = 432
         static let askIconSize: CGFloat = 32
         static let askRowGap: CGFloat = 10
         static let askHold: Duration = .seconds(15)

@@ -41,16 +41,22 @@ import Testing
         #expect(watch.calls == [call(zoom, .zoom)])
     }
 
-    @Test func aBrowserWithoutACallServiceIsNeverAskedAbout() {
+    @Test func aBrowserWithoutACallServiceIsAskedAboutUnderTheBrowsersRule() {
         var watch = CallWatch(ownBundleID: own)
-        #expect(watch.micUsers([chrome], rules: [:]) == [])
-        #expect(watch.micUsers([chrome], rules: ["com.google.Chrome": .always]) == [])
+        let plain = call(chrome, nil)
+        #expect(watch.micUsers([chrome], rules: [:]) == [.ask(plain)])
         #expect(watch.calls.map(\.name) == ["Google Chrome Call"])
+        #expect(plain.ruleKey == "com.google.Chrome")
+        let rules: [String: CallRule] = ["com.google.Chrome": .never]
+        var never = CallWatch(ownBundleID: own)
+        #expect(never.micUsers([chrome], rules: rules) == [])
+        var meetInIt = CallWatch(ownBundleID: own)
+        #expect(
+            meetInIt.micUsers([chromeOnMeet], rules: rules) == [.ask(call(chromeOnMeet, .meet))])
     }
 
     @Test func aBrowserOnAMeetTabIsAskedAboutAsMeetAndItsRuleIsMeets() {
         var watch = CallWatch(ownBundleID: own)
-        #expect(watch.micUsers([chrome], rules: [:]) == [])
         let meet = call(chromeOnMeet, .meet)
         #expect(watch.micUsers([chromeOnMeet], rules: [:]) == [.ask(meet)])
         #expect(meet.name == "Google Meet Call")
@@ -76,10 +82,21 @@ import Testing
         #expect(watch.calls.isEmpty)
     }
 
-    @Test func anAppOffTheTableIsOfferedButNotAskedAbout() {
+    @Test func anAppOffTheTableIsAskedAboutUnderItsOwnName() {
         var watch = CallWatch(ownBundleID: own)
-        #expect(watch.micUsers([parley], rules: [:]) == [])
+        #expect(watch.micUsers([parley], rules: [:]) == [.ask(call(parley, nil))])
         #expect(watch.calls.map(\.name) == ["Parley Call"])
+        #expect(call(parley, nil).ruleKey == parley.bundleID)
+    }
+
+    @Test func anAppNotYetHoldingTheMicrophoneTwoSecondsIsOfferedButNotAskedOrStarted() {
+        var watch = CallWatch(ownBundleID: own)
+        let fresh = User(bundleID: parley.bundleID, name: parley.name, isSteady: false)
+        #expect(watch.micUsers([fresh], rules: [:]) == [])
+        #expect(watch.micUsers([fresh], rules: [parley.bundleID: .always]) == [])
+        #expect(watch.calls.map(\.name) == ["Parley Call"])
+        #expect(watch.micUsers([], rules: [:]) == [])
+        #expect(watch.micUsers([parley], rules: [:]) == [.ask(call(parley, nil))])
     }
 
     @Test func aSecondCallAppWhileOneRecordsStartsNoSecondMeeting() {

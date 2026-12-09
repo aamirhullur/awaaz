@@ -188,6 +188,8 @@ final class AppState {
             meetingParts.isBrowser = { _, _ in isBrowser }
             callParts = MeetingFixture.callParts
         }
+        // ADR 0017 D50
+        callParts.calendar = meetingParts.calendar
         coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
             settings: settings, parts: parts)
@@ -417,9 +419,16 @@ final class AppState {
 
     // ADR 0017 D40
     func answer(_ call: CallWatch.Call, _ answer: AskCards.Answer) {
-        guard case .keep(let always) = answer else { return callWatcher.answered(call) }
-        if always { settings.callRules[call.ruleKey] = .always }
-        callWatcher.keep(call)
+        switch answer {
+        case .keep(let always):
+            if always { settings.callRules[call.ruleKey] = .always }
+            callWatcher.keep(call)
+        case .notNow:
+            callWatcher.answered(call)
+        case .never:
+            settings.callRules[call.ruleKey] = .never
+            callWatcher.answered(call)
+        }
     }
 
     func record(_ app: CallApp) async {
