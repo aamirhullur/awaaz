@@ -84,7 +84,7 @@ import Testing
     }
 
     @Test func theSearchNarrowsEveryListAndEveryCount() {
-        let listing = listing(query: " SCALE ")
+        let listing = listing(query: " FIELD ")
         #expect(listing.replacements.map(\.heard) == ["tide field"])
         #expect(listing.snippets.isEmpty)
         #expect(listing.counts == [.all: 1, .learned: 1, .snippets: 0, .neverLearn: 0])
@@ -106,8 +106,8 @@ import Testing
     }
 
     @Test func theSortTheFilterAndTheSearchWorkTogether() {
-        let listing = listing(filter: .replacements, sort: .mostUsed, query: "a")
-        #expect(listing.replacements.map(\.heard) == ["tide field", "awaz"])
+        let listing = listing(filter: .replacements, sort: .mostUsed, query: "i")
+        #expect(listing.replacements.map(\.heard) == ["tide field", "get hub"])
     }
 
     @Test func aTabWithoutReplacementsKeepsAllsRows() {
