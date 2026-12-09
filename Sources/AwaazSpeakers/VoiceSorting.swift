@@ -10,8 +10,3 @@ public protocol VoiceSorting: AnyObject {
     /// The voices heard so far, before the call ends; nil when the sorter tells none.
     func voicesSoFar() async -> LiveVoices?
 }
-
-extension VoiceSorting {
-    /// No voices are told before the call ends.
-    public func voicesSoFar() async -> LiveVoices? { nil }
-}

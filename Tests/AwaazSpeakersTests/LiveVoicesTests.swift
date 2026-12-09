@@ -9,6 +9,8 @@ import Testing
     static let anaAgain: [Float] = [0.9, 0.3, 0]
     static let bo: [Float] = [0, 1, 0]
     static let cy: [Float] = [0, 0, 1]
+    static let nearAna: [Float] = [0.65, 0.76, 0]
+    static let farFromAna: [Float] = [0.55, 0.835, 0]
 
     static func window(
         at offset: Double, _ voices: [(embedding: [Float], frames: Range<Int>)]
@@ -39,6 +41,31 @@ import Testing
         #expect(live.voice(from: 0, to: 2) == 0)
         #expect(live.voice(from: 3, to: 4) == 1)
         #expect(live.voice(from: 10, to: 12) == nil, "no voice was heard there")
+    }
+
+    @Test func aVoiceJoinsWithinPointFourAndStartsItsOwnBeyond() throws {
+        let near = try #require(VoiceprintMatch.distance(Self.nearAna, Self.ana))
+        let far = try #require(VoiceprintMatch.distance(Self.farFromAna, Self.ana))
+        #expect(abs(near - 0.35) < 0.01 && abs(far - 0.45) < 0.01)
+        var joins = LiveVoices()
+        joins.take(Self.window(at: 0, [(Self.ana, 0..<4)]))
+        joins.take(Self.window(at: 2, [(Self.nearAna, 0..<4)]))
+        #expect(joins.voices.count == 1, "a voice 0.35 away joins the voice heard before")
+        var starts = LiveVoices()
+        starts.take(Self.window(at: 0, [(Self.ana, 0..<4)]))
+        starts.take(Self.window(at: 2, [(Self.farFromAna, 0..<4)]))
+        #expect(starts.voices.count == 2, "a voice 0.45 away starts its own")
+    }
+
+    @Test func aWindowsLongestVoiceIsPlacedFirst() {
+        var live = LiveVoices()
+        live.take(Self.window(at: 0, [(Self.ana, 0..<4)]))
+        live.take(Self.window(at: 2, [(Self.anaAgain, 0..<2), (Self.nearAna, 1..<4)]))
+        #expect(live.voices.count == 2)
+        #expect(
+            live.voice(from: 3.5, to: 4) == 0,
+            "the longer voice takes the voice both are near, though the shorter is nearer")
+        #expect(live.voice(from: 2, to: 2.5) == 1, "the shorter one starts its own")
     }
 
     @Test func aVoiceFarFromEveryVoiceStartsItsOwnAndKeepsItsNumber() {

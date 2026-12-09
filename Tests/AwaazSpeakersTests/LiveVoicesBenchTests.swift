@@ -1,4 +1,5 @@
 import AVFAudio
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -100,18 +101,13 @@ struct LiveVoicesBenchTests {
     }
 
     static func speak(_ text: String, voice: String, into file: URL) async throws -> [Float]? {
-        let say = Process()
-        say.executableURL = URL(filePath: "/usr/bin/say")
-        say.arguments = [
-            "-v", voice, "-o", file.path(percentEncoded: false), "--file-format=WAVE",
-            "--data-format=LEF32@16000", text,
-        ]
-        let status = try await withCheckedThrowingContinuation {
-            (done: CheckedContinuation<Int32, any Error>) in
-            say.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try say.run() } catch { done.resume(throwing: error) }
-        }
-        guard status == 0 else { return nil }
+        let ran = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/say"),
+            [
+                "-v", voice, "-o", file.path(percentEncoded: false), "--file-format=WAVE",
+                "--data-format=LEF32@16000", text,
+            ])
+        guard ran.succeeded else { return nil }
         let read = try AVAudioFile(
             forReading: file, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard read.processingFormat.sampleRate == 16_000,
@@ -354,6 +350,7 @@ struct LiveVoicesBenchTests {
         var shown = Settle.allCases.map { Shown($0, lines: lines.count) }
         var cpu = Duration.zero
         var taken = 0
+        var busy = 0.0
         func look(at time: Double) {
             let visible = lines.indices.filter { lines[$0].shown <= time + 1e-9 }
             var heard: [Int: Int] = [:]
@@ -363,7 +360,8 @@ struct LiveVoicesBenchTests {
             for index in shown.indices { shown[index].see(heard, shown: visible, at: time) }
         }
         for (index, event) in played.events.enumerated() {
-            look(at: event.at)
+            let start = max(event.at, busy)
+            look(at: start)
             let began = clock.now
             while taken < played.taken[index] {
                 try rule.take(played.analyses[taken], after: played.analyses[...taken])
@@ -371,7 +369,8 @@ struct LiveVoicesBenchTests {
             }
             let spent = clock.now - began
             cpu += spent
-            look(at: event.at + played.took[index] + spent / .seconds(1))
+            busy = start + played.took[index] + spent / .seconds(1)
+            look(at: busy)
         }
         look(at: .infinity)
         return (shown, cpu / .seconds(1))
@@ -385,7 +384,7 @@ struct LiveVoicesBenchTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         var prints: [(name: String, voice: [Float])] = []
         print(
-            "BENCH | call | rule | settle | right vs script | same as end, best map | end keeps label: numbered as today, anchored, anchored keeping unsorted | label wait p50 p90 max, over 3 s, never | changes, lines, after 1 min | rule cpu s"
+            "BENCH | call | rule | settle | right vs script | same as end, best map | end keeps label: numbered as today, anchored, anchored keeping unsorted | label wait behind earlier work p50 p90 max, over 3 s, never | changes, lines, after 1 min | rule time s"
         )
         for scene in Self.scenes {
             guard let call = try await Self.make(scene, in: folder) else { continue }
@@ -502,7 +501,7 @@ struct LiveVoicesBenchTests {
 
     static func naming(_ played: Played, prints: [(name: String, voice: [Float])]) -> String {
         var live = LiveVoices()
-        var named: [Int: (name: String, at: Double)] = [:]
+        var named: [Int: (name: String, at: Double, distance: Double)] = [:]
         var taken = 0
         for (index, event) in played.events.enumerated() {
             while taken < played.taken[index] {
@@ -513,7 +512,8 @@ struct LiveVoicesBenchTests {
                 if case .named(let which) = VoiceprintMatch.match(
                     heard.embedding, speech: heard.speech, against: prints.map(\.voice))
                 {
-                    named[voice] = (prints[which].name, event.at)
+                    let distance = VoiceprintMatch.distance(heard.embedding, prints[which].voice)
+                    named[voice] = (prints[which].name, event.at, distance ?? -1)
                 }
             }
         }
@@ -535,14 +535,14 @@ struct LiveVoicesBenchTests {
             if thirty == nil, cy >= 30 { thirty = line.end }
         }
         let names = named.sorted { $0.key < $1.key }.map { voice, name in
-            "voice \(voice) (\(who(voice))) named \(name.name) at \(format(name.at)) s"
+            "voice \(voice) (\(who(voice))) named \(name.name) at \(format(name.at)) s, distance \(format(name.distance)) then"
         }
         let near = live.voices.enumerated().map { voice, heard in
             let distance = VoiceprintMatch.distance(heard.embedding, prints[0].voice) ?? -1
             return "\(voice) \(who(voice)) \(format(distance))"
         }
         return
-            "BENCH | naming | \(played.call.name) | Cy has 30 s of speech by \(thirty.map(format) ?? "never") | \(names.isEmpty ? "nobody named" : names.joined(separator: ", ")) | distance to Cy's voiceprint: \(near.joined(separator: ", "))"
+            "BENCH | naming | \(played.call.name) | Cy has 30 s of speech by \(thirty.map(format) ?? "never") | \(names.isEmpty ? "nobody named" : names.joined(separator: ", ")) | distance to Cy's voiceprint at the end: \(near.joined(separator: ", "))"
     }
 }
 
@@ -601,7 +601,8 @@ struct Recluster: LiveRule {
     }
 
     var name: String {
-        every > 0 ? "recluster every \(every) windows" : "recluster as windows grow a quarter"
+        (every > 0 ? "recluster every \(every) windows" : "recluster as windows grow a quarter")
+            + ", \(runs) runs"
     }
     var voices: Int { made }
 
