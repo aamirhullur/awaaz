@@ -192,4 +192,68 @@ import Testing
         #expect(unwritable.cause == "it was started without input: true")
         _ = await silent.finished()
     }
+
+    // ADR 0013 D412
+    @Test(.timeLimit(.minutes(1)))
+    func aWriteToAChildThatIsGoneFailsWhileAnotherProcessStillHoldsItsInput() async throws {
+        let child = try ChildProcess(
+            Self.shell, ["-c", "exec 3<&0; cat <&3 >/dev/null & echo gone >&2; exit 5"],
+            input: true)
+        defer { try? child.closeInput() }
+        let finished = await child.finished()
+        #expect(finished.report == "the child exited 5, its stderr: gone\n")
+        let error = try #require(throws: ChildProcess.WriteFailed.self) {
+            try child.write(Data(#"{"type":"left"}"#.utf8))
+        }
+        #expect(error.report == finished.report)
+        #expect(error.cause == "the child has ended")
+    }
+
+    // ADR 0013 D412
+    @Test(.timeLimit(.minutes(1))) func aChildHoldsNoFileOfTheTestProcessButItsOwnThree()
+        async throws
+    {
+        let opened = open("/dev/null", O_RDONLY)
+        try #require(opened != -1)
+        defer { close(opened) }
+        let marked = fcntl(opened, F_DUPFD, 200)
+        defer { if marked != -1 { close(marked) } }
+        try #require(marked >= 200 && marked < 256, "file \(marked)")
+        try #require(
+            fcntl(marked, F_GETFD) & FD_CLOEXEC == 0, "file \(marked) stays open at launch")
+        let reading = try ChildProcess(Self.shell, ["-c", "read line"], input: true)
+        let listed = try await ChildProcess.run(
+            Self.shell,
+            [
+                "-c",
+                "exec 9</dev/null; fd=3; while [ $fd -lt 256 ]; do [ -e /dev/fd/$fd ] && echo $fd; fd=$((fd + 1)); done; exit 0",
+            ])
+        _ = await reading.stop()
+        #expect(listed.succeeded, "\(listed.report)")
+        #expect(
+            listed.text == "9\n",
+            "the child lists only its own file 9, not the test process's file \(marked): \(listed.text)"
+        )
+    }
+
+    // ADR 0013 D412
+    @Test(.timeLimit(.minutes(1)))
+    func aWriteToARunningChildThatClosedItsInputFailsOnTheBrokenPipe() async throws {
+        let child = try ChildProcess(
+            Self.shell, ["-c", "exec 0<&-; echo closed >&2; exec sleep 60"], input: true)
+        let closed = await eventually { child.errorsSoFar == "closed\n" }
+        var failure: ChildProcess.WriteFailed?
+        if closed {
+            do {
+                try child.write(Data(#"{"type":"left"}"#.utf8))
+            } catch {
+                failure = error as? ChildProcess.WriteFailed
+            }
+        }
+        _ = await child.stop()
+        try #require(closed, "the child closed its input")
+        let error = try #require(failure, "a write to a closed input fails")
+        #expect(error.cause != "the child has ended")
+        #expect(error.report == "the child is still running, its stderr so far: closed\n")
+    }
 }
