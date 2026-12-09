@@ -30,7 +30,6 @@ final class MeetCalls {
     }
 
     // ADR 0017 D44
-    /// The record of the Meet call that was on while a meeting recorded from `start` to `end`: the one begun last of those begun before `end` and not left before `start`.
     func record(from start: Date, to end: Date) -> MeetSignals? {
         meetings.filter { key, record in
             began[key].map { $0 <= end } == true && (record.leftAt.map { $0 >= start } ?? true)

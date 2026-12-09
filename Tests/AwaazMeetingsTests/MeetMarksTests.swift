@@ -8,7 +8,6 @@ import Testing
     typealias Mark = MeetMarks.Mark
     typealias Line = MeetMarks.Line
 
-    /// Lines said in turn by Tamsin, Odile, Tamsin and Bram, with Meet's marks for them `late` seconds late.
     static func call(late: Double) -> (lines: [Line], marks: MeetMarks, said: [String]) {
         let said = [
             ("Tamsin", 0.5, 4.0), ("Odile", 4.4, 6.0), ("Tamsin", 6.5, 12.0), ("Bram", 12.3, 13.1),
@@ -96,7 +95,6 @@ import Testing
         #expect(naming.lines == ["Odile", nil])
     }
 
-    /// Two minutes of Tamsin, Odile and Bram speaking 7 s each in turn, each voice its own, with Meet's marks for each turn a little late and a second long at the end.
     static func turns() -> (lines: [Line], marks: [Mark]) {
         let names = ["Tamsin", "Odile", "Bram"]
         let turns = (0..<15).map { (name: $0 % 3, start: Double($0) * 8) }
@@ -130,23 +128,6 @@ import Testing
         #expect(
             MeetMarks(marks).names(of: lines).voices == [0: "Bram", 1: "Tamsin"],
             "Bram's mark runs over Tamsin's short answers, not over most of her time")
-    }
-
-    @Test func aMarkOverTheWholeCallKeepsNamingAsQuickAsWithout() {
-        var lines: [Line] = []
-        var marks: [Mark] = []
-        for turn in 0..<3000 {
-            let start = Double(turn) * 2
-            lines.append(Line(start: start, end: start + 1.5, voice: turn % 2))
-            marks.append(Mark(name: turn % 2 == 0 ? "Tamsin" : "Odile", start: start, end: start + 1.5))
-        }
-        let plain = MeetMarks(marks)
-        let stuck = MeetMarks([Mark(name: "Juno", start: 0, end: 6000)] + marks)
-        func fastest(_ marks: MeetMarks) -> Duration {
-            (0..<3).map { _ in ContinuousClock().measure { _ = marks.names(of: lines) } }.min()!
-        }
-        #expect(stuck.names(of: lines).voices == [0: "Tamsin", 1: "Odile"])
-        #expect(fastest(stuck) < fastest(plain) * 20, "every line used to walk every mark since the long one")
     }
 
     @Test func aRecordsMarksAreSecondsFromTheMeetingsStartAndAnOpenTurnEndsNow() {

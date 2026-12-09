@@ -9,7 +9,6 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
     let lines: [Int64: UUID]
 
     // ADR 0017 D43
-    /// Who said each call line once the call ends: the voice the sorting heard, named by Meet's marks first and a saved voiceprint second; voices given one name share one speaker, and a line no voice covers takes the speaker its own marks name.
     init(
         _ lines: [MeetingLineRecord], by sorting: SpeakerSorting?, marks: MeetMarks? = nil,
         voiceprints: [Voiceprint] = []
@@ -69,7 +68,6 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
         }
         let speakers = groups.enumerated().map { index, group in
             // ADR 0007 D114
-            // A speaker's name is Meet's when Meet named one of its voices, a voiceprint's when only voiceprints did, and Meet's when it has no voice but lines Meet named; it keeps only the voices of that source, so a voice a voiceprint named never teaches under Meet's name.
             let sources = Set(group.voices.compactMap { named[$0]?.source })
             let source: MeetingSpeakerRecord.NameSource? =
                 if group.name == nil {
@@ -90,7 +88,6 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
     }
 
     // ADR 0007 D114
-    /// The voice of the voices one speaker took: their unit embeddings averaged by speech.
     static func voice(
         of voices: Set<Int>, in sorting: SpeakerSorting
     ) -> (
