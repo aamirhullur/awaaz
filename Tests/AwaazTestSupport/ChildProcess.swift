@@ -126,16 +126,20 @@ public final class ChildProcess: Sendable {
 
     // ADR 0013 D405
     public func write(_ bytes: some DataProtocol) throws {
-        try onInput { try $0.write(contentsOf: bytes) }
+        try onInput(refusedOnceEnded: true) { try $0.write(contentsOf: bytes) }
     }
 
     public func closeInput() throws {
-        try onInput { try $0.close() }
+        try onInput(refusedOnceEnded: false) { try $0.close() }
     }
 
-    private func onInput(_ act: (FileHandle) throws -> Void) throws {
+    private func onInput(refusedOnceEnded: Bool, _ act: (FileHandle) throws -> Void) throws {
         guard let input else {
             throw WriteFailed(cause: "it was started without input: true", report: reportSoFar)
+        }
+        // ADR 0013 D412
+        if refusedOnceEnded, let finished = ended.finished.withLock({ $0 }) {
+            throw WriteFailed(cause: "the child has ended", report: finished.report)
         }
         do { try act(input) } catch {
             throw WriteFailed(cause: error.localizedDescription, report: reportSoFar)

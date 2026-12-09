@@ -193,7 +193,7 @@ import Testing
         _ = await silent.finished()
     }
 
-    // ADR 0013 D405
+    // ADR 0013 D412
     @Test(.timeLimit(.minutes(1)))
     func aWriteToAChildThatIsGoneFailsWhileAnotherProcessStillHoldsItsInput() async throws {
         let child = try ChildProcess(
@@ -206,9 +206,10 @@ import Testing
             try child.write(Data(#"{"type":"left"}"#.utf8))
         }
         #expect(error.report == finished.report)
+        #expect(error.cause == "the child has ended")
     }
 
-    // ADR 0013 D405
+    // ADR 0013 D412
     @Test(.timeLimit(.minutes(1))) func aChildHoldsNoFileOfTheTestProcessButItsOwnThree()
         async throws
     {
