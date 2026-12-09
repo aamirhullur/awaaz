@@ -58,7 +58,7 @@ jobs:
         run: script/restore-mtimes.py .build-verify/file-times.json
       # ADR 0013 D8
       - name: Tests
-        run: script/verify.py tests --skip AwaazUITests
+        run: script/verify.py tests --capture .build/ui-captures
       # ADR 0014 D4
       - name: Save build
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
@@ -74,11 +74,21 @@ jobs:
         with:
           name: verify-logs
           path: .build-verify/verify-logs
+      # ADR 0013 D8
+      - name: Captures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-captures
+          path: |
+            .build/ui-captures
+            .build/motion-strip
+          if-no-files-found: ignore
   # ADR 0013 D393
   flake-gate:
     if: ${{ (github.event_name == 'pull_request' && !github.event.repository.private) || inputs.gate_base != '' }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
