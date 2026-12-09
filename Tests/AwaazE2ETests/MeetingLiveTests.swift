@@ -157,6 +157,14 @@ extension E2E {
                 #expect(
                     try await app.text(.id("meetings.recordLine"))
                         == "Records Parley and your microphone")
+                #expect(try await app.element(record).help == "Records Parley and your microphone")
+                // ADR 0017 D50
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    byHand.with(text: .exact(MeetingMenu.recordTitle(ManualStart.everyApp))))
+                #expect(
+                    try await app.element(byHand).help
+                        == "Records all sound on this Mac and your microphone")
                 try await app.screenshot(
                     "meetings-page-record", window: try await app.mainWindow(),
                     comparesWithReference: false)
@@ -188,6 +196,46 @@ extension E2E {
                     lines.contains {
                         ($0["text"] as? String)?.contains("Offline mode") == true
                     }, "the call's lines, stopped from the page")
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func theNarrowestPageKeepsALongAppNameAndAFailedStartInside() async throws {
+            try await withApp(
+                #function,
+                arguments: { _ in
+                    [MeetingFixture.flag, MeetingFixture.frontFlag, MeetingFixture.refusedFlag]
+                }
+            ) { app in
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await app.show(.meetings)
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    byHand.with(text: .exact("Record Meeting in Northwind Conference...")))
+                #expect(
+                    try await app.element(byHand).help
+                        == "Records \(MeetingFixture.frontName) and your microphone")
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                try await app.press(record)
+                let failure = AXQuery.id("meetings.recordFailure")
+                _ = try await app.element(
+                    failure.with(text: .exact("Awaaz can't use the microphone.")))
+                #expect(
+                    try await app.text(.id("meetings.recordLine"))
+                        == "Records Parley and your microphone")
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "minimum-meetings-start",
+                    also: [byHand, failure, .id("meetings.microphoneSettings")])
+                try await app.screenshot(
+                    "meetings-page-narrow", window: try await app.mainWindow(),
+                    comparesWithReference: false)
             }
         }
 
