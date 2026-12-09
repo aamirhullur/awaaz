@@ -7,6 +7,7 @@ final class AskCards {
     enum Answer: Equatable {
         case keep(always: Bool)
         case notNow
+        case never
     }
 
     var answers: (CallWatch.Call, Answer) -> Void = { _, _ in }

@@ -17,6 +17,8 @@ import Testing
     static let zoom = CallWatch.Call(bundleID: "us.zoom.xos", appName: "zoom.us", service: .zoom)
     static let meet = CallWatch.Call(bundleID: ember, appName: "Ember", service: .meet)
     static let emberCall = CallWatch.Call(bundleID: ember, appName: "Ember", service: nil)
+    static let parley = "com.example.parley"
+    static let parleyCall = CallWatch.Call(bundleID: parley, appName: "Parley", service: nil)
 
     final class Tabs {
         var sites: [pid_t: String] = [:]
@@ -49,7 +51,8 @@ import Testing
         var ready = true
 
         init(
-            rules: [String: CallRule] = [:], onMicrophone: Set<String> = [], site: String? = nil
+            rules: [String: CallRule] = [:], onMicrophone: Set<String> = [], site: String? = nil,
+            calendar: any MeetingCalendar = NoCalendar()
         ) {
             self.rules = rules
             microphone = FakeInputUse(onMicrophone)
@@ -58,13 +61,15 @@ import Testing
             parts.inputUse = microphone
             parts.clock = clock
             parts.workspace = workspace
+            parts.calendar = calendar
             parts.open = {
                 [
                     CallApp.OpenApp(pid: 10, bundleID: "us.zoom.xos", policy: .regular),
+                    CallApp.OpenApp(pid: 11, bundleID: parley, policy: .regular),
                     CallApp.OpenApp(pid: CallWatcherTests.own, bundleID: ember, policy: .regular),
                 ]
             }
-            parts.name = { $0.pid == 10 ? "zoom.us" : "Ember" }
+            parts.name = { $0.pid == 10 ? "zoom.us" : $0.pid == 11 ? "Parley" : "Ember" }
             parts.isBrowser = { [tabs] id, _ in
                 tabs.probes += 1
                 return id == ember
@@ -83,6 +88,14 @@ import Testing
         var site: String? {
             get { tabs.sites[CallWatcherTests.own] }
             set { tabs.sites[CallWatcherTests.own] = newValue }
+        }
+
+        // ADR 0017 D34
+        func holdsTheMicrophone() async -> Bool {
+            let held = clock.now.advanced(by: CallWatcher.hold)
+            guard await eventually({ self.clock.deadlines.contains(held) }) else { return false }
+            await clock.advance(by: CallWatcher.hold)
+            return true
         }
 
         func switchTab(to site: String) {
@@ -106,6 +119,33 @@ import Testing
         #expect(
             rig.watcher.calls.map(CallApp.init).map(MeetingMenu.recordTitle) == ["Record Zoom Call"]
         )
+    }
+
+    // ADR 0017 D34
+    @Test func anAppOffTheTableThatHoldsTheMicrophoneTwoSecondsIsAskedAbout() async throws {
+        let rig = Rig()
+        rig.microphone.post([Self.parley])
+        #expect(await eventually { rig.watcher.calls == [Self.parleyCall] })
+        #expect(rig.watcher.asking == nil, "not before it has held the microphone for 2 s")
+        try #require(await rig.holdsTheMicrophone())
+        #expect(await eventually { rig.watcher.asking == Self.parleyCall })
+        #expect(
+            rig.watcher.calls.map(CallApp.init).map(MeetingMenu.recordTitle) == [
+                "Record Parley Call"
+            ])
+    }
+
+    // ADR 0017 D34
+    @Test func aCallAppThatLetsGoOfTheMicrophoneWithinTwoSecondsIsNotAskedAbout() async {
+        let rig = Rig()
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { rig.watcher.calls == [Self.zoom] })
+        #expect(rig.watcher.asking == nil, "a call app too is asked about only after 2 s")
+        rig.microphone.post([])
+        #expect(await eventually { rig.watcher.calls.isEmpty })
+        await rig.clock.advance(by: CallWatcher.hold)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.watcher.asking == nil)
     }
 
     @Test func alwaysStartsTheMeetingWithoutAsking() async {

@@ -151,6 +151,30 @@ import Testing
         #expect(card.windows.count == 1 && asked.announced.isEmpty)
     }
 
+    // ADR 0017 D50
+    @Test func anEventOfTheirsUnderWayNamesTheAsk() async throws {
+        let now = Date.now
+        let review = CalendarEvent(
+            title: "Design review", start: now.addingTimeInterval(-300),
+            end: now.addingTimeInterval(1500), origin: .own,
+            attendees: [
+                CalendarEvent.Attendee(
+                    name: "Rowan Fairley", email: "rowan@example.com", isYou: true),
+                CalendarEvent.Attendee(name: "Wren Halloway", email: "wren@example.com"),
+            ])
+        let calendar = FakeCalendar(access: .granted, events: { _ in [review] })
+        let rig = Rig(calendar: calendar)
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        try #require(await eventually { calendar.answered == 1 })
+        try #require(await rig.holdsTheMicrophone())
+        #expect(await eventually { card.card.isShown })
+        #expect(asked.announced == ["Keep Design review as text? Awaaz asks from the menu bar."])
+        #expect(card.windows.count == 1)
+    }
+
     @Test func theAskNamesTheServiceAndItsRule() {
         let meet = CallWatch.Call(bundleID: "com.example.ember", appName: "Ember", service: .meet)
         let huddle = CallWatch.Call(
@@ -197,6 +221,19 @@ import Testing
         app.state.answer(Self.zoom, .notNow)
         #expect(app.state.meetings.recording == nil)
         #expect(app.state.settings.callRules.isEmpty)
+        #expect(app.state.callWatcher.asking == nil)
+    }
+
+    // ADR 0017 D40
+    @Test func neverAskWritesNeverForTheAppAndStartsNothing() async throws {
+        let app = try CallWatcherTests.App(callStarts: true)
+        await app.state.meetings.open(app.store)
+        app.microphone.post(["us.zoom.xos"])
+        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+        app.state.answer(Self.zoom, .never)
+        #expect(app.state.settings.callRules == ["us.zoom.xos": .never])
+        #expect(Settings.load(from: app.defaults).callRules == ["us.zoom.xos": .never])
+        #expect(app.state.meetings.recording == nil)
         #expect(app.state.callWatcher.asking == nil)
     }
 
