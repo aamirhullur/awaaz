@@ -213,7 +213,7 @@ extension OffscreenUI {
         }
 
         @Test(arguments: [
-            (DictionaryRows.Tab.all, "dictionary.replacements", "scale", 1),
+            (DictionaryRows.Tab.all, "dictionary.replacements", "field", 1),
             (.learned, "dictionary.replacements", "hub", 1),
             (.snippets, "dictionary.snippets", "sam", 1),
             (.neverLearn, "dictionary.neverLearn", "there", 1),
