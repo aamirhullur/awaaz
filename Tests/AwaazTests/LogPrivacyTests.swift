@@ -138,7 +138,9 @@ import Testing
             ["describe(output.format)", "output", "tapped"],
             "the sample format of the default output and of the tap (rate, channels, bit depth, float or integer), never a device's name"
         ),
-        "AwaazHotkey/HotkeyMonitor.swift": .init(["self.hotkey.logName"], "the hotkey's name"),
+        "AwaazHotkey/HotkeyMonitor.swift": .init(
+            ["self.hotkey.logName", "unit"],
+            "the hotkey's name and the unit a key's timestamp held"),
         "AwaazInsert/FieldWatchEngine.swift": .init(
             [
                 "take", "take", "take", "take", "item.take", "item.take", "watch.take",
