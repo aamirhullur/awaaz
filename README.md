@@ -41,18 +41,24 @@ Dictation for the Mac that never leaves the Mac. Tap a key in any app, say what 
 
 ## Install
 
-Awaaz is built from source for now. You need Xcode 27 and an Apple Development signing identity in your keychain.
+Awaaz is built from source for now. You need a Mac with macOS 27 on Apple Silicon, Xcode 27, and an Apple Development signing identity in your keychain.
 
 ```sh
 git clone https://github.com/aamirhullur/awaaz.git && cd awaaz
-script/release.sh
+AWAAZ_FLAVOR=prod AWAAZ_BUNDLE_MODELS=0 script/build.sh
+mv dist/Awaaz.app /Applications/
+open /Applications/Awaaz.app
 ```
 
-`script/release.sh` runs the tests, builds the app with its English model, and installs it as `/Applications/Awaaz.app`.
+The build makes `dist/Awaaz.app`, about 23 MB. `mv` will not replace an Awaaz already in `/Applications`: quit it and move the old copy to the Trash first. On a standard (not administrator) account, `mv` into `/Applications` fails with "Permission denied"; drag `dist/Awaaz.app` into Applications in Finder instead, which asks for an administrator's name and password.
+
+This app leaves out its English speech model. The first time it opens, it downloads the model once, 553 MB, from this repo's GitHub releases and checks it against the SHA-256 the app pins; until the model has loaded, English takes use the speech recognizer built into macOS. It also leaves out the speaker models, so a call recorded on the Meetings page keeps everyone on the other side as one voice, Them, instead of sorting them into Speaker 1, Speaker 2 and so on.
+
+`script/release.sh` is the maintainer's install, not this one. It runs the tests, including screenshots that match only on the Mac that recorded them, and both sanitizers; it bundles the English model, which needs a merged encoder that `script/unified-shared.sh` installs; and once you type yes at its prompt, it quits Awaaz and replaces `/Applications/Awaaz.app`.
 
 ## Quick start
 
-1. Open Awaaz. The first launch asks for the Microphone and Accessibility, and shows you the key.
+1. Open Awaaz. The first launch asks for the Microphone and Accessibility, shows you the key, and starts the English model download.
 2. Click into any text field, tap Fn, and say a sentence.
 3. Tap Fn again. The sentence is pasted where you clicked, and kept on the Takes page.
 
@@ -92,12 +98,12 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 
 - Audio and text are processed on your Mac and never leave it. Awaaz uploads nothing.
 - Takes are stored in a SQLCipher database under `~/Library/Application Support/Awaaz`, encrypted with a key held by the Mac's Secure Enclave. Saving the audio of takes can be turned off.
-- The app `script/release.sh` installs bundles the English model, so its only download is a speech model for a language other than English, which macOS fetches itself. A build made with `AWAAZ_BUNDLE_MODELS=0` also downloads the English model once, from a GitHub release whose SHA-256 the app pins.
+- The only downloads are speech models. The app built as in Install downloads its English model once, from a GitHub release of this repo whose SHA-256 the app pins; the app `script/release.sh` installs carries it inside. A model for a language other than English comes from macOS, which fetches it itself.
 
 ## Requirements
 
 - macOS 27 on Apple Silicon.
-- About 610 MB of disk for the app and its English model.
+- About 630 MB of disk for the app and its English model, and 553 MB more free while the model downloads.
 
 ## Development
 
@@ -106,7 +112,9 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 | `script/build.sh && script/run.sh` | builds and opens Awaaz Dev, which runs beside Awaaz with its own data |
 | `script/verify.py` | tests, plus Thread and Address Sanitizer, skipping what already passed |
 | `script/e2e.sh --i-am-away` | drives the real app end to end, while you are away from the Mac |
-| `script/release.sh` | verifies, builds and installs Awaaz |
+| `script/release.sh` | the maintainer's install: verifies, builds with the English model inside, and replaces `/Applications/Awaaz.app` |
+
+`script/build.sh` bundles the English model by default, which needs the merged encoder `script/unified-shared.sh` installs. Without it, add `AWAAZ_BUNDLE_MODELS=0`, as Install does.
 
 The reasons behind the code are in [docs/adr](docs/adr/).
 
