@@ -6,11 +6,16 @@ import Synchronization
 public nonisolated final class TestClock: Clock, Sendable {
     private let beforeRegistering: @Sendable () -> Void
     private let wakesLate: Bool
+    private let afterLastWake: @Sendable (TestClock, Instant) -> Void
 
     // ADR 0013 D218
-    public init(beforeRegistering: @escaping @Sendable () -> Void = {}, wakesLate: Bool = false) {
+    public init(
+        beforeRegistering: @escaping @Sendable () -> Void = {}, wakesLate: Bool = false,
+        afterLastWake: @escaping @Sendable (TestClock, Instant) -> Void = { _, _ in }
+    ) {
         self.beforeRegistering = beforeRegistering
         self.wakesLate = wakesLate
+        self.afterLastWake = afterLastWake
     }
 
     public struct Instant: InstantProtocol {
@@ -163,6 +168,7 @@ public nonisolated final class TestClock: Clock, Sendable {
             next.continuation.resume()
             await settle()
         }
+        afterLastWake(self, target)
         state.withLock { $0.now = max($0.now, target) }
         await settle()
         let late = state.withLock { state -> [CheckedContinuation<Void, Never>] in
