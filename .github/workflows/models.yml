@@ -74,7 +74,7 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     runs-on: xcode-27
     # ADR 0016 D22
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.bench && 60 || 30 }}
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -124,10 +124,27 @@ jobs:
         run: |
           set -o pipefail
           export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
-          swift test --skip-build --scratch-path .build-verify --filter AwaazSpeakersTests \
-            2>&1 | tee speaker-tests.log
-          # ADR 0016 D20
-          grep -E "Suite SpeakerPassTests passed" speaker-tests.log
+          sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string; sw_vers
+          script/stress-speakers.py .build-verify 32 2 2>&1 | tee speaker-tests.log
+      - name: Restore address build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-asan
+            ~/Library/Caches/awaaz-verify
+          key: address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            address-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Address build
+        run: |
+          set -o pipefail
+          script/restore-mtimes.py .build-asan/file-times.json
+          swift build --build-tests --scratch-path .build-asan --sanitize=address 2>&1 | tail -5
+      - name: Speaker tests under Address Sanitizer
+        run: |
+          set -o pipefail
+          export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
+          script/stress-speakers.py .build-asan 1 1 --sanitize=address 2>&1 | tee speaker-tests-asan.log
       # ADR 0016 D22
       - name: Live voices bench
         if: github.event_name == 'workflow_dispatch' && inputs.bench
@@ -155,7 +172,7 @@ jobs:
         run: |
           reports="$HOME/Library/Logs/DiagnosticReports"
           new() { find "$reports" -name '*.ips' -newer "$RUNNER_TEMP/job-started" 2>/dev/null; }
-          if grep -qs "unexpected signal" speaker-tests.log live-voices-bench.log; then
+          if grep -qs -E "unexpected signal|signal [0-9]+ \(SIG" speaker-tests.log live-voices-bench.log; then
             for _ in $(seq 60); do
               [ -n "$(new)" ] && break
               sleep 0.5
@@ -178,5 +195,7 @@ jobs:
           path: |
             build.log
             speaker-tests.log
+            speaker-tests-asan.log
+            stress-logs
             crash-reports
           if-no-files-found: ignore
