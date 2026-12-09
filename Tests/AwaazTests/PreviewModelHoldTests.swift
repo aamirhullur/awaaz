@@ -38,6 +38,9 @@ import Testing
         let notice = PreviewNotice.removed
         preview.phase = .notice(notice)
         #expect(await eventually { clock.sleeping == 1 })
+        #expect(
+            clock.deadlines == [clock.now.advanced(by: notice.hold)],
+            "the hold sleeps once, for the whole hold")
         await clock.advance(by: notice.hold)
         #expect(await eventually { preview.phase == .idle })
         #expect(clock.woken == 1)

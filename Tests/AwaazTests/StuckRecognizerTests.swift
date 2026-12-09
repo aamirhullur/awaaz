@@ -95,6 +95,7 @@ extension HotkeyTakeTests {
             if setBy == timer { await putAway.wait() }
         })
         try await withRig(recognizer: recognizer, clock: clock) { rig in
+            defer { putAway.open() }
             try await endATakeTheRecognizerNeverPutsAway(rig)
             putAway.open()
             try #require(
