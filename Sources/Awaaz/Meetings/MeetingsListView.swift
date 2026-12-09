@@ -27,28 +27,39 @@ struct MeetingsListView: View {
 
     @ViewBuilder private var header: some View {
         if model.hasMeetings {
-            VStack(alignment: .leading, spacing: Brand.Journal.subtitleGap) {
-                Text(Page.meetings.title)
-                    .font(Brand.Journal.title)
-                    .tracking(Brand.Journal.titleTracking)
-                    .foregroundStyle(Brand.Color.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                Text(count)
-                    .font(Brand.PageHeader.subtitle)
-                    .monospacedDigit()
-                    .foregroundStyle(Brand.Color.textSecondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("page.subtitle")
+            withStart {
+                VStack(alignment: .leading, spacing: Brand.Journal.subtitleGap) {
+                    Text(Page.meetings.title)
+                        .font(Brand.Journal.title)
+                        .tracking(Brand.Journal.titleTracking)
+                        .foregroundStyle(Brand.Color.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(count)
+                        .font(Brand.PageHeader.subtitle)
+                        .monospacedDigit()
+                        .foregroundStyle(Brand.Color.textSecondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("page.subtitle")
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Brand.Window.pageMargin)
             .padding(.top, Brand.PageHeader.top)
             .padding(.bottom, Brand.Journal.headerBottom)
             .overlay(alignment: .bottom) { Divider() }
         } else {
-            PageHeader(Page.meetings.title)
+            withStart { PageHeader(Page.meetings.title) }
                 .padding(.horizontal, Brand.Window.pageMargin)
                 .padding(.top, Brand.PageHeader.top)
+        }
+    }
+
+    // ADR 0011 D398
+    private func withStart<Title: View>(@ViewBuilder _ title: () -> Title) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            title()
+                .fixedSize()
+            Spacer(minLength: Brand.Spacing.lg)
+            MeetingStartButton()
         }
     }
 
