@@ -4,7 +4,12 @@ import Synchronization
 
 // ADR 0013 D217
 public nonisolated final class TestClock: Clock, Sendable {
-    public init() {}
+    private let beforeRegistering: @Sendable () -> Void
+
+    // ADR 0013 D218
+    public init(beforeRegistering: @escaping @Sendable () -> Void = {}) {
+        self.beforeRegistering = beforeRegistering
+    }
 
     public struct Instant: InstantProtocol {
         public let offset: Duration
@@ -112,19 +117,15 @@ public nonisolated final class TestClock: Clock, Sendable {
         setBy: [NSNumber]
     ) {
         // ADR 0013 D218
-        let cancelled = Task.isCancelled
-        let due = state.withLock { state -> Bool in
-            guard !cancelled, state.now < deadline else { return true }
+        beforeRegistering()
+        let ended = state.withLock { state -> Result<Void, any Error>? in
+            if Task.isCancelled { return .failure(CancellationError()) }
+            guard state.now < deadline else { return .success(()) }
             state.sleepers.append(
                 Sleeper(id: id, deadline: deadline, continuation: continuation, setBy: setBy))
-            return false
+            return nil
         }
-        guard due else { return }
-        if cancelled {
-            continuation.resume(throwing: CancellationError())
-        } else {
-            continuation.resume()
-        }
+        if let ended { continuation.resume(with: ended) }
     }
 
     private func cancel(id: Int) {

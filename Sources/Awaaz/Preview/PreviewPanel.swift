@@ -328,16 +328,15 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
     @objc private func dispatchStep(_ link: CADisplayLink) {
         guard let dispatch else { return }
         let elapsed = link.targetTimestamp - dispatch.startedAt
-        let progress = min(1, max(0, Brand.Motion.dispatch.value(target: 1.0, time: elapsed)))
+        let frame = DispatchFrame.at(elapsed)
         isRepositioning = true
         setFrameOrigin(
             CGPoint(
-                x: dispatch.origin.x + dispatch.travel.dx * progress,
-                y: dispatch.origin.y + dispatch.travel.dy * progress))
+                x: dispatch.origin.x + dispatch.travel.dx * frame.progress,
+                y: dispatch.origin.y + dispatch.travel.dy * frame.progress))
         isRepositioning = false
-        model.dispatchProgress = progress
-        model.dispatchOpacity = max(0, 1 - elapsed / Brand.Timing.dispatch.seconds)
-        guard elapsed >= Brand.Timing.dispatch.seconds else { return }
+        model.dispatch = frame
+        guard elapsed >= DispatchFrame.duration.seconds else { return }
         orderOut(nil)
         model.isPresented = false
         endDispatch()
