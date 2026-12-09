@@ -97,6 +97,9 @@ extension HotkeyTakeTests {
         try await withRig(recognizer: recognizer, clock: clock) { rig in
             try await endATakeTheRecognizerNeverPutsAway(rig)
             putAway.open()
+            try #require(
+                await eventually { rig.clock.pending.contains { $0.hasSuffix("set by \(timer)") } },
+                "the put-away's timer has started: \(rig.clock.pending)")
             await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(5))
             rig.key.press(at: 10)
             try #require(await eventually { rig.coordinator.hasTakeInFlight })
