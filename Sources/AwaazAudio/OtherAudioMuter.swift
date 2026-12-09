@@ -268,19 +268,6 @@ public final class OtherAudioMuter: OtherAudioMuting {
             mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func value<T>(
-        _ selector: AudioObjectPropertySelector, of object: AudioObjectID, initial: T,
-        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
-    ) -> T? {
-        var address = address(selector, scope)
-        var value = initial
-        var size = UInt32(MemoryLayout<T>.size)
-        let status = withUnsafeMutablePointer(to: &value) {
-            AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0)
-        }
-        return status == noErr ? value : nil
-    }
-
     private static func string(
         _ selector: AudioObjectPropertySelector, of object: AudioObjectID
     ) -> String? {
@@ -296,10 +283,10 @@ public final class OtherAudioMuter: OtherAudioMuting {
     static func outputInUse() -> Bool {
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard
-            let device = value(
+            let device = AudioProperty.value(
                 kAudioHardwarePropertyDefaultOutputDevice, of: system,
                 initial: AudioObjectID(kAudioObjectUnknown)),
-            let running = value(
+            let running = AudioProperty.value(
                 kAudioDevicePropertyDeviceIsRunningSomewhere, of: device, initial: UInt32(0))
         else { return false }
         return running != 0
@@ -310,14 +297,15 @@ public final class OtherAudioMuter: OtherAudioMuting {
     public static func route() -> OutputRoute {
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard
-            let device = value(
+            let device = AudioProperty.value(
                 kAudioHardwarePropertyDefaultOutputDevice, of: system,
                 initial: AudioObjectID(kAudioObjectUnknown)),
-            let transport = value(kAudioDevicePropertyTransportType, of: device, initial: UInt32(0))
+            let transport = AudioProperty.value(
+                kAudioDevicePropertyTransportType, of: device, initial: UInt32(0))
         else { return .headphones }
         switch transport {
         case kAudioDeviceTransportTypeBuiltIn:
-            let source = value(
+            let source = AudioProperty.value(
                 kAudioDevicePropertyDataSource, of: device, initial: UInt32(0),
                 scope: kAudioObjectPropertyScopeOutput)
             // ADR 0003 D106
@@ -344,14 +332,17 @@ public final class OtherAudioMuter: OtherAudioMuting {
         }
         return objects.compactMap { object in
             let isRecording =
-                value(kAudioProcessPropertyIsRunningInput, of: object, initial: UInt32(0))
+                AudioProperty.value(
+                    kAudioProcessPropertyIsRunningInput, of: object, initial: UInt32(0)
+                )
                 .map { $0 != 0 } ?? false
-            let pid = value(kAudioProcessPropertyPID, of: object, initial: pid_t(-1)) ?? -1
+            let pid =
+                AudioProperty.value(kAudioProcessPropertyPID, of: object, initial: pid_t(-1)) ?? -1
             return AudioProcess(
                 object: object, pid: pid,
                 bundleID: string(kAudioProcessPropertyBundleID, of: object) ?? "",
                 executable: executablePath(of: pid) ?? "",
-                isPlaying: value(
+                isPlaying: AudioProperty.value(
                     kAudioProcessPropertyIsRunningOutput, of: object, initial: UInt32(0)
                 )
                 .map { $0 != 0 } ?? false,

@@ -164,6 +164,28 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D396
+        @Test func theUnheardRowKeepsThePanelsHeight() {
+            for unheard in [false, true] {
+                let size = NSHostingView(
+                    rootView: MeetingPanelContent(
+                        appName: "Parley", appIcon: nil, minute: 2, isPaused: false,
+                        excerpt: Self.fullExcerpt, callUnheard: unheard)
+                ).fittingSize
+                #expect(
+                    abs(size.height - Self.restingHeight) < 0.5,
+                    "unheard \(unheard): \(size.height), resting \(Self.restingHeight)")
+            }
+        }
+
+        static var restingHeight: CGFloat {
+            NSHostingView(
+                rootView: MeetingPanelContent(
+                    appName: "Parley", appIcon: nil, minute: 2, isPaused: false,
+                    excerpt: MeetingExcerpt())
+            ).fittingSize.height
+        }
+
         @Test func panelStates() {
             for isPaused in [false, true] {
                 Snapshots.assertScreens(

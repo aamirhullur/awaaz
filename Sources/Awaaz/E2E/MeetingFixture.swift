@@ -9,6 +9,8 @@ import Synchronization
 // ADR 0013 D327
 nonisolated enum MeetingFixture {
     static let flag = "--e2e-meeting"
+    // ADR 0013 D401
+    static let unheardFlag = "--e2e-meeting-unheard"
     static let bundleID = "com.example.parley"
     static let appName = "Parley"
     static let theirLines = [
@@ -47,6 +49,21 @@ nonisolated enum MeetingFixture {
 
     static var enabled: Bool {
         E2EMode.isActive && CommandLine.arguments.contains(flag)
+    }
+
+    static var unheard: Bool {
+        enabled && CommandLine.arguments.contains(unheardFlag)
+    }
+
+    // ADR 0013 D401
+    static func openedLog(in root: URL) -> URL {
+        root.appending(path: "opened.txt")
+    }
+
+    static func open(_ url: URL, in root: URL) {
+        let log = openedLog(in: root)
+        let earlier = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        try? Data((earlier + url.absoluteString + "\n").utf8).write(to: log, options: .atomic)
     }
 
     // ADR 0013 D340

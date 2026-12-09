@@ -13,7 +13,13 @@ import Testing
                 "let status = ExtAudioFileCreateWithURL(url as CFURL, kAudioFileM4AType, &fileFormat, nil, AudioFileFlags.eraseFile.rawValue, &created)",
             ],
             "writes a dictation take's audio, only when the person keeps audio; no call track reaches it"
-        )
+        ),
+        "AwaazAudio/SystemAudioProbe.swift": .init(
+            [
+                "let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)"
+            ],
+            "writes a made-up 440 Hz tone at -90 dBFS, never call or meeting audio, for afplay to play while the owner's probe runs, into the folder script/probe-system-audio.sh makes with mktemp and deletes; only the E2E bundle's probe flag reaches it (ADR 0003 D218)"
+        ),
     ]
 
     static let recorderUsers: Set<String> = [
