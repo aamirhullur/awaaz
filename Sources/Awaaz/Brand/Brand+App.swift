@@ -79,15 +79,23 @@ extension Brand.Motion {
     static let panelOpen = Growth(
         width: .spring(response: 0.23, dampingFraction: 1.0), height: panelGrow,
         words: fade.delay(0.1))
-    static let panelClose = Growth(
-        width: .spring(CardClose.width).delay(CardClose.wait),
-        height: .spring(CardClose.height).delay(CardClose.wait), words: .spring(contentOut))
+    static let panelClose = CardClose.growth
 
     // ADR 0011 D395
     enum CardClose {
-        static let width = Spring(response: 0.20, dampingRatio: 1.0)
-        static let height = Spring(response: 0.24, dampingRatio: 1.0)
-        static let wait = 0.06
+        struct Move {
+            let spring: Spring
+            let delay: Double
+
+            var animation: Animation {
+                let move = Animation.spring(spring)
+                return delay > 0 ? move.delay(delay) : move
+            }
+
+            func progress(at elapsed: Double) -> Double {
+                min(1, max(0, spring.value(target: 1.0, time: max(0, elapsed - delay))))
+            }
+        }
 
         struct Frame {
             let width: Double
@@ -95,16 +103,17 @@ extension Brand.Motion {
             let words: Double
         }
 
-        static func frame(at elapsed: Double) -> Frame {
-            let shape = max(0, elapsed - wait)
-            return Frame(
-                width: unit(width.value(target: 1.0, time: shape)),
-                height: unit(height.value(target: 1.0, time: shape)),
-                words: unit(1 - contentOut.value(target: 1.0, time: max(0, elapsed))))
-        }
+        static let wait = 0.06
+        static let width = Move(spring: Spring(response: 0.20, dampingRatio: 1.0), delay: wait)
+        static let height = Move(spring: Spring(response: 0.24, dampingRatio: 1.0), delay: wait)
+        static let words = Move(spring: contentOut, delay: 0)
+        static let growth = Growth(
+            width: width.animation, height: height.animation, words: words.animation)
 
-        private static func unit(_ value: Double) -> Double {
-            min(1, max(0, value))
+        static func frame(at elapsed: Double) -> Frame {
+            Frame(
+                width: width.progress(at: elapsed), height: height.progress(at: elapsed),
+                words: 1 - words.progress(at: elapsed))
         }
     }
 }

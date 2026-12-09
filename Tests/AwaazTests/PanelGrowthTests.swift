@@ -6,7 +6,7 @@ import Testing
 // ADR 0011 D390
 @Suite struct PanelGrowthTests {
     @Test(arguments: [true, false])
-    func reduceMotionMovesBothSidesTogether(opening: Bool) {
+    func reduceMotionTablePicksReducedGrow(opening: Bool) {
         let growth = Brand.Motion.Growth.panel(opening: opening, reduceMotion: true)
         #expect(growth.width == Brand.Motion.Reduced.panelGrow)
         #expect(growth.height == Brand.Motion.Reduced.panelGrow)
@@ -15,6 +15,9 @@ import Testing
 
     // ADR 0011 D395
     @Test func theWordsAreGoneBeforeAnEdgeReachesThem() {
+        #expect(
+            Brand.Motion.Growth.panel(opening: false, reduceMotion: false)
+                == Brand.Motion.CardClose.growth)
         let card = Double(Brand.Panel.cardWidth)
         let pill = Double(
             2 * Brand.Panel.paddingHorizontal + Brand.Panel.indicatorSymbolSize
