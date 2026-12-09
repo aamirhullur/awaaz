@@ -151,14 +151,17 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             twoLines(call, second: 0.3)
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let minute = clock.now.advanced(by: .seconds(60))
             try await call.start()
             try #require(await eventually { window.reads == 1 })
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
             #expect(call.lines.first?.text == "so vilsar shared the deck")
             window.text = Self.tiles
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            try #require(
+                await eventually {
+                    !call.meetings.readsCallWindow && clock.deadlines.contains(minute)
+                }, "the first read has landed and the minute's wake is set")
             await clock.advance(by: .seconds(59))
             #expect(window.reads == 1)
             await clock.advance(by: .seconds(1))
@@ -205,17 +208,18 @@ nonisolated final class CallWindow: AccessibilityReading {
         ) { call in
             twoLines(call)
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let minute = clock.now.advanced(by: .seconds(60))
             try await call.start()
-            try #require(await eventually { window.reads == 1 })
-            window.text = "Orlen Pask\nBenkat Ruhl"
-            try #require(await eventually { clock.sleeping == resting + 1 })
-            await clock.advance(by: .seconds(60))
+            try #require(await eventually { window.waiting == 1 })
             window.release()
-            window.hold()
             try #require(
-                await eventually { window.waiting == 1 },
-                "the minute's read starts only once the first one landed")
+                await eventually { !call.meetings.readsCallWindow },
+                "the first read has landed, so the minute's wake does not skip its read")
+            window.hold()
+            window.text = "Orlen Pask\nBenkat Ruhl"
+            try #require(await eventually { clock.deadlines.contains(minute) })
+            await clock.advance(by: .seconds(60))
+            try #require(await eventually { window.waiting == 1 }, "the minute's read starts")
             call.play(through: 5.5)
             #expect(await eventually { call.lines.count == 1 }, "no line waits for the read")
             #expect(window.waiting == 1)
@@ -286,11 +290,11 @@ nonisolated final class CallWindow: AccessibilityReading {
         { call in
             twoLines(call, second: 0.3)
             let clock = call.rig.clock
-            let resting = clock.sleeping
+            let minute = clock.now.advanced(by: .seconds(60))
             try await call.start()
             call.play(through: 5.5)
             try #require(await eventually { call.lines.count == 1 })
-            try #require(await eventually { clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(minute) })
             call.meetings.pause()
             await clock.advance(by: .seconds(60))
             try #require(await eventually { call.meetings.minute == 1 })

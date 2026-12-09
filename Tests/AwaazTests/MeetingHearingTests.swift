@@ -165,14 +165,13 @@ nonisolated final class FakeGrant: Sendable {
         try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
             call.them.pause(4)
             call.you.pause(4)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let limit = clock.now.advanced(by: MeetingCoordinator.grantCheckLimit)
             call.play(through: 4)
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
+            try #require(await eventually { clock.deadlines.contains(limit) })
             #expect(call.meetings.callHearing == .checking)
-            await call.rig.clock.advance(by: MeetingCoordinator.grantCheckLimit)
+            await clock.advance(by: MeetingCoordinator.grantCheckLimit)
             #expect(await eventually { call.meetings.callHearing == .quiet })
             #expect(!call.meetings.callUnheard)
         }
@@ -184,13 +183,12 @@ nonisolated final class FakeGrant: Sendable {
         try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
             call.them.pause(4)
             call.you.pause(4)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let limit = clock.now.advanced(by: MeetingCoordinator.grantCheckLimit)
             call.play(through: 4)
-            try #require(await eventually { call.rig.clock.sleeping == resting + 1 })
-            await call.rig.clock.advance(by: MeetingCoordinator.grantCheckLimit)
+            try #require(await eventually { clock.deadlines.contains(limit) })
+            await clock.advance(by: MeetingCoordinator.grantCheckLimit)
             #expect(await eventually { call.meetings.callHearing == .quiet })
             #expect(!call.meetings.callUnheard)
         }
@@ -201,18 +199,21 @@ nonisolated final class FakeGrant: Sendable {
         try await MeetingCoordinatorTests().withCall(systemAudio: grant.check) { call in
             let setup = 0.2
             let firstRender = 1.4
-            grant.answers(
-                after: .seconds(setup + firstRender + SystemAudioGrant.listen), on: call.rig.clock)
+            let delay: Duration = .seconds(setup + firstRender + SystemAudioGrant.listen)
+            let clock = call.rig.clock
+            grant.answers(after: delay, on: clock)
             call.them.pause(4)
             call.you.pause(4)
-            let idle = call.rig.clock.sleeping
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let answer = clock.now.advanced(by: delay)
+            let limit = clock.now.advanced(by: MeetingCoordinator.grantCheckLimit)
             call.play(through: 4)
-            try #require(await eventually { call.rig.clock.sleeping == resting + 2 })
-            await call.rig.clock.advance(by: .seconds(2))
-            await call.rig.clock.advance(by: .milliseconds(100))
+            try #require(
+                await eventually {
+                    clock.deadlines.contains(answer) && clock.deadlines.contains(limit)
+                })
+            await clock.advance(by: .seconds(2))
+            await clock.advance(by: .milliseconds(100))
             #expect(await eventually { call.meetings.callUnheard })
         }
     }
@@ -304,19 +305,17 @@ nonisolated final class FakeGrant: Sendable {
             call.them.pause(3.5)
             call.them.say(1, loudness: 0.3)
             call.you.pause(4.5)
-            let idle = call.rig.clock.sleeping
+            let clock = call.rig.clock
             try await call.start()
-            let resting = idle + 1
-            try #require(await eventually { call.rig.clock.sleeping == resting })
+            let limit = clock.now.advanced(by: MeetingCoordinator.grantCheckLimit)
             call.play(through: 3.5)
-            try #require(
-                await eventually { grant.checks == 1 && call.rig.clock.sleeping == resting + 1 })
+            try #require(await eventually { grant.checks == 1 && clock.deadlines.contains(limit) })
             call.play(through: 4.5)
             try #require(await eventually { call.meetings.callHearing != .checking })
             grant.release()
             try #require(await eventually { grant.answered == 1 })
             try #require(
-                await eventually { call.rig.clock.sleeping == resting },
+                await eventually { !clock.deadlines.contains(limit) },
                 "the check has ended and its answer, if any, has been taken")
             #expect(call.meetings.callHearing == .heard)
             #expect(!call.meetings.callUnheard)
