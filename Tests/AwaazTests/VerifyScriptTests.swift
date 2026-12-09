@@ -180,15 +180,19 @@ import Testing
     func aCommandThatOutlivesItsKillIsNamedAndNotTakenForStopped() async throws {
         let said = try await Self.driven(
             """
-            import sys
+            import os, sys
             sys.path.insert(0, sys.argv[1]); import bounded
-            looked = []
-            def alive(pid):
-                looked.append(pid)
+            pid, real_listing = os.path.join(sys.argv[2], "pid"), bounded.listing
+            def listing():
+                rows = real_listing()
+                if os.path.exists(pid) and open(pid).read().strip():
+                    rows.pop(int(open(pid).read()), None)
+                return rows
+            def alive(each):
                 return True
-            bounded.alive, bounded.GRACE, bounded.AFTER_KILL = alive, 0.01, 0.3
-            ran = bounded.run(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 50"], 1)
-            print(ran.returncode, looked[0])
+            bounded.listing, bounded.alive, bounded.GRACE, bounded.AFTER_KILL = listing, alive, 0.01, 0.3
+            ran = bounded.run(["/bin/sh", "-c", f"trap '' TERM; echo $$ > {pid}; exec /bin/sleep 50"], 1)
+            print(ran.returncode, open(pid).read().strip())
             """)
         let pid = said.split(separator: " ").last.map(String.init) ?? ""
         #expect(said.hasSuffix("125 \(pid)"), "\(said)")
@@ -483,7 +487,7 @@ import Testing
             else:
                 sys.exit()
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            open(sys.argv[3], "w").write(str(subprocess.Popen(["/bin/sleep", "50"]).pid))
+            open(sys.argv[3], "w").write(str(subprocess.Popen(["/bin/sleep", "50"], preexec_fn=os.setpgrp).pid))
             '''
             real, real_listing = bounded.alive, bounded.listing
             def listing():
@@ -516,10 +520,15 @@ import Testing
             import os, signal, sys
             sys.path.insert(0, sys.argv[1]); import bounded
             pid = os.path.join(sys.argv[2], "pid")
-            real = bounded.alive
+            real, real_listing = bounded.alive, bounded.listing
+            def listing():
+                rows = real_listing()
+                if os.path.exists(pid) and open(pid).read().strip():
+                    rows.pop(int(open(pid).read()), None)
+                return rows
             def alive(each):
                 raise BlockingIOError(35, "no room to look")
-            bounded.alive, bounded.GRACE, bounded.AFTER_KILL = alive, 0.01, 0.3
+            bounded.listing, bounded.alive, bounded.GRACE, bounded.AFTER_KILL = listing, alive, 0.01, 0.3
             try:
                 status = bounded.run(["/bin/sh", "-c", f"trap '' TERM; echo $$ > {pid}; exec /bin/sleep 50"], 1).returncode
             except OSError:
