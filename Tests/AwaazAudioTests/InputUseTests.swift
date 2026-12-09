@@ -255,12 +255,25 @@ import Testing
     }
 
     // ADR 0003 D220
-    @Test func anAppFoundWithinASecondOfAReadThatSawItOffIsHeardWhateverTheSignal() async {
+    @Test(arguments: [5, 250])
+    func anAppFoundWithinTheTieOfAReadThatSawItOffIsHeardWhateverTheSignal(
+        _ milliseconds: Int
+    ) async {
         let joined = AudioUse(recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos"])
         #expect(
             await Self.zoomThenEmber(
-                after: .milliseconds(5), notifying: Untied.microphoneAlreadyRunning.signal) == [
-                    Self.zoomFirst, joined,
+                after: .milliseconds(milliseconds),
+                notifying: Untied.microphoneAlreadyRunning.signal) == [Self.zoomFirst, joined])
+    }
+
+    // ADR 0003 D220
+    @Test func anAppFoundJustPastTheTieIsUnheard() async {
+        let found = AudioUse(
+            recording: ["us.zoom.xos", Self.emberApp], unheard: ["us.zoom.xos", Self.emberApp])
+        #expect(
+            await Self.zoomThenEmber(
+                after: .milliseconds(251), notifying: Untied.microphoneAlreadyRunning.signal) == [
+                    Self.zoomFirst, found,
                 ])
     }
 

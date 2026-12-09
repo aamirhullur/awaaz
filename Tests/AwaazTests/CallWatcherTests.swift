@@ -203,6 +203,46 @@ import Testing
     }
 
     // ADR 0017 D49
+    @Test func aPlainBrowserCallTakenBackInsideTheGraceIsNotNamedByTheTabInFront() async {
+        let rig = Rig(onMicrophone: [Self.ember], site: "meet.google.com")
+        #expect(await eventually { rig.tabs.probes == 1 })
+        rig.site = "app.slack.com"
+        rig.microphone.post([])
+        #expect(await eventually { rig.watcher.calls.isEmpty })
+        rig.microphone.post([Self.ember])
+        rig.microphone.post([Self.ember, "us.zoom.xos"])
+        #expect(await eventually { rig.watcher.calls.count == 2 })
+        #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
+        #expect(rig.tabs.reads == 0)
+    }
+
+    // ADR 0017 D49
+    @Test func aPlainBrowserCallWhoseQuickRetakeMayBeOneReportIsNotNamedByTheTabInFront() async {
+        let rig = Rig(onMicrophone: [Self.ember], site: "meet.google.com")
+        #expect(await eventually { rig.tabs.probes == 1 })
+        rig.site = "app.slack.com"
+        rig.microphone.post([])
+        rig.microphone.post([Self.ember])
+        rig.microphone.post([Self.ember, "us.zoom.xos"])
+        #expect(await eventually { rig.watcher.calls.count == 2 })
+        #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
+        #expect(rig.tabs.reads == 0)
+    }
+
+    // ADR 0017 D49
+    @Test func aPlainBrowserCallTakenBackAfterTheGraceIsReadAsANewCall() async {
+        let rig = Rig(onMicrophone: [Self.ember], site: "app.slack.com")
+        #expect(await eventually { rig.tabs.probes == 1 })
+        rig.microphone.post([])
+        #expect(await eventually { rig.watcher.calls.isEmpty })
+        #expect(await eventually { rig.clock.sleeping == 1 })
+        await rig.clock.advance(by: MeetingCoordinator.endGrace)
+        rig.microphone.post([Self.ember])
+        let slack = CallWatch.Call(bundleID: Self.ember, appName: "Ember", service: .slackHuddle)
+        #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls == [slack] })
+    }
+
+    // ADR 0017 D49
     @Test func aRetakeInsideTheGraceKeepsTheCallsServiceAndAfterTheGraceIsANewCall() async {
         let rig = Rig(rules: ["zoom": .always])
         #expect(await rig.callOn("meet.google.com"))
