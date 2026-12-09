@@ -29,25 +29,18 @@ import Testing
         tagged: Bool, repeating: Bool = false,
         stamped timestamp: UInt64 = EventStamp.nanoseconds.at(
             uptime: ProcessInfo.processInfo.systemUptime)
-    ) throws -> CGEvent {
-        let source = try #require(CGEventSource(stateID: .hidSystemState))
-        if tagged {
-            source.userData = PersonKeys.awaazTag
-        }
-        let event = try #require(
-            CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true))
-        event.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
-        event.timestamp = timestamp
-        return event
+    ) -> HotkeyMonitor.TapEvent {
+        let userData = tagged ? PersonKeys.awaazTag : 0
+        return HotkeyMonitor.TapEvent(
+            type: .keyDown, isAutorepeat: repeating, userData: userData, timestamp: timestamp)
     }
 
     @Test(arguments: EventStamp.allCases)
-    func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt(_ stamp: EventStamp) throws {
+    func aKeyIsRecordedWhenItWentDownNotWhenTheTapGotToIt(_ stamp: EventStamp) {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
         let wentDown = ProcessInfo.processInfo.systemUptime - 2
-        let event = try keyDown(tagged: false, stamped: stamp.at(uptime: wentDown))
-        monitor.handle(type: .keyDown, event: event)
+        monitor.handle(keyDown(tagged: false, stamped: stamp.at(uptime: wentDown)))
         #expect(keys.downs == 1)
         #expect(abs(keys.lastDown - wentDown) < 0.001)
     }
@@ -103,25 +96,24 @@ import Testing
     @Test(arguments: [
         0, EventStamp.nanoseconds.at(uptime: ProcessInfo.processInfo.systemUptime + 3600),
     ])
-    func aKeyStampedOnNeitherClockCountsWithNoTime(_ timestamp: UInt64) throws {
+    func aKeyStampedOnNeitherClockCountsWithNoTime(_ timestamp: UInt64) {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false, stamped: timestamp))
+        monitor.handle(keyDown(tagged: false, stamped: timestamp))
         #expect(keys.downs == 1)
         #expect(keys.lastDown == -.infinity)
     }
 
-    @Test func awaazsOwnKeyWhileThePushToTalkKeyIsHeldIsNoOtherKey() async throws {
+    @Test func awaazsOwnKeyWhileThePushToTalkKeyIsHeldIsNoOtherKey() async {
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: PersonKeys())
         let edges = monitor.untappedEdges()
-        let fn = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 63, keyDown: true))
-        fn.type = .flagsChanged
-        fn.flags = .maskSecondaryFn
-        monitor.handle(type: .flagsChanged, event: fn)
-        let paste = try keyDown(tagged: true)
+        monitor.handle(
+            HotkeyMonitor.TapEvent(type: .flagsChanged, keyCode: 63, flags: .maskSecondaryFn))
+        var paste = keyDown(tagged: true)
+        paste.keyCode = 9
         paste.flags = .maskCommand
-        monitor.handle(type: .keyDown, event: paste)
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: false))
+        monitor.handle(paste)
+        monitor.handle(keyDown(tagged: false))
         monitor.stop()
         var delivered: [KeyEdge] = []
         for await edge in edges {
@@ -134,26 +126,25 @@ import Testing
         #expect(Array(delivered.dropFirst()) == [.otherKey])
     }
 
-    @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() throws {
+    @Test func onlyThePersonsKeyDownsAndRepeatsMoveTheirLastKey() {
         let keys = PersonKeys()
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: keys)
-        monitor.handle(type: .keyDown, event: try keyDown(tagged: true))
+        monitor.handle(keyDown(tagged: true))
         #expect(keys.downs == 0)
         #expect(keys.lastDown == -.infinity)
         let pressed = ProcessInfo.processInfo.systemUptime - 1
-        let press = try keyDown(tagged: false, stamped: EventStamp.nanoseconds.at(uptime: pressed))
-        monitor.handle(type: .keyDown, event: press)
+        monitor.handle(
+            keyDown(tagged: false, stamped: EventStamp.nanoseconds.at(uptime: pressed)))
         #expect(keys.downs == 1)
         #expect(abs(keys.lastDown - pressed) < 0.001)
         let repeated = pressed + 0.5
-        let repetition = try keyDown(
-            tagged: false, repeating: true, stamped: EventStamp.nanoseconds.at(uptime: repeated))
-        monitor.handle(type: .keyDown, event: repetition)
+        monitor.handle(
+            keyDown(
+                tagged: false, repeating: true,
+                stamped: EventStamp.nanoseconds.at(uptime: repeated)))
         #expect(keys.downs == 2)
         #expect(abs(keys.lastDown - repeated) < 0.001)
-        let shift = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: true))
-        shift.type = .flagsChanged
-        monitor.handle(type: .flagsChanged, event: shift)
+        monitor.handle(HotkeyMonitor.TapEvent(type: .flagsChanged, keyCode: 56))
         #expect(keys.downs == 2)
     }
 }

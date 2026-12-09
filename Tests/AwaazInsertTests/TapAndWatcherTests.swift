@@ -47,16 +47,12 @@ import Testing
     }
 
     func personsKey(
-        _ monitor: HotkeyMonitor, wentDownAt ticks: UInt64, repeating: Bool = false
-    ) async -> Bool {
+        _ monitor: HotkeyMonitor, wentDownAt stamp: UInt64, repeating: Bool = false
+    ) async {
         await onTapThread {
-            guard let source = CGEventSource(stateID: .hidSystemState),
-                let key = CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)
-            else { return false }
-            key.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
-            key.timestamp = ticks
-            monitor.handle(type: .keyDown, event: key)
-            return true
+            var key = HotkeyMonitor.TapEvent(type: .keyDown, keyCode: 51, timestamp: stamp)
+            key.isAutorepeat = repeating
+            monitor.handle(key)
         }
     }
 
@@ -74,7 +70,9 @@ import Testing
     }
 
     @Test(arguments: EventStamp.allCases) @MainActor
-    func awaazsCommandVReachingTheTapAfterTheWatchBeganIsNeverThePersons(_ stamp: EventStamp)
+    func awaazsCommandVReachingTheTapAfterTheWatchBeganIsNeverThePersons(
+        _ stamp: EventStamp
+    )
         async throws
     {
         let delivered = DeliveredResults()
@@ -86,7 +84,7 @@ import Testing
             let events = (try? SystemKeyEvents.events(for: .commandV, in: nil)) ?? []
             for event in events {
                 event.timestamp = stamp.at(uptime: ProcessInfo.processInfo.systemUptime)
-                monitor.handle(type: event.type, event: event)
+                monitor.handle(HotkeyMonitor.TapEvent(event, type: event.type))
             }
             return events.count
         }
@@ -101,7 +99,9 @@ import Testing
     }
 
     @Test(arguments: EventStamp.allCases) @MainActor
-    func aHeldKeysRepeatReachingTheTapBeforeTheEditMakesItThePersons(_ stamp: EventStamp)
+    func aHeldKeysRepeatReachingTheTapBeforeTheEditMakesItThePersons(
+        _ stamp: EventStamp
+    )
         async throws
     {
         let delivered = DeliveredResults()
@@ -111,7 +111,7 @@ import Testing
         try await paste(into: watcher)
         try await readBack()
         let wentDown = stamp.at(uptime: ProcessInfo.processInfo.systemUptime)
-        #expect(await personsKey(monitor, wentDownAt: wentDown, repeating: true))
+        await personsKey(monitor, wentDownAt: wentDown, repeating: true)
         let end = field.text.utf16.count
         field.delete((end - 1)..<end)
         try await polledAgain()
@@ -133,7 +133,7 @@ import Testing
         let wentDown = stamp.at(uptime: clock.now - 0.2)
         try await paste(into: watcher)
         try await readBack()
-        #expect(await personsKey(monitor, wentDownAt: wentDown))
+        await personsKey(monitor, wentDownAt: wentDown)
         let smile = try #require(field.range(of: ":smile:"))
         field.replace(smile, with: "\u{FFFC}")
         try await polledAgain()
@@ -152,7 +152,7 @@ import Testing
         let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: clock.keys)
         try await paste(into: watcher)
         try await readBack()
-        #expect(await personsKey(monitor, wentDownAt: timestamp))
+        await personsKey(monitor, wentDownAt: timestamp)
         let smile = try #require(field.range(of: ":smile:"))
         field.replace(smile, with: "\u{FFFC}")
         try await polledAgain()

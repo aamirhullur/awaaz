@@ -126,7 +126,9 @@ import Testing
         "AwaazAudio/TrackMicrophone.swift": .init(
             ["String(describing: device.transport)"], "the device's transport"),
         "AwaazAudio/TrackCapture.swift": .init(["self.name"], "the track's name"),
-        "AwaazHotkey/HotkeyMonitor.swift": .init(["self.hotkey.logName"], "the hotkey's name"),
+        "AwaazHotkey/HotkeyMonitor.swift": .init(
+            ["self.hotkey.logName", "unit"],
+            "the hotkey's name and the unit a key's timestamp held"),
         "AwaazInsert/FieldWatchEngine.swift": .init(
             [
                 "take", "take", "take", "take", "item.take", "item.take", "watch.take",

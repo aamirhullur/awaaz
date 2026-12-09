@@ -20,10 +20,18 @@ public final class HotkeyMonitor: Sendable {
         var stopping = false
     }
 
+    // ADR 0013 D398
+    struct TapEvent {
+        var type: CGEventType
+        var keyCode: Int64 = 0
+        var flags: CGEventFlags = []
+        var isAutorepeat = false
+        var userData: Int64 = 0
+        var timestamp: UInt64 = 0
+    }
+
     // ADR 0004 D87
-    /// When a key went down, in seconds on the uptime clock, and the unit its timestamp held.
     struct KeyTime: Equatable, Sendable {
-        /// A unit a key event's timestamp may hold.
         enum Unit: String, Sendable {
             case nanoseconds
             case hostTicks = "host ticks"
@@ -33,7 +41,6 @@ public final class HotkeyMonitor: Sendable {
         let unit: Unit
     }
 
-    /// Nanoseconds per host tick as a fraction: 125/3 on Apple silicon, 1/1 on Intel.
     struct Timebase: Sendable {
         let numer: UInt64
         let denom: UInt64
@@ -156,12 +163,12 @@ public final class HotkeyMonitor: Sendable {
         Log.hotkey.debug("hotkey tap thread finished")
     }
 
-    func handle(type: CGEventType, event: CGEvent) {
+    func handle(_ event: TapEvent) {
         // ADR 0004 D87
-        if type == .keyDown, !recordKeyDown(event) {
+        if event.type == .keyDown, !recordKeyDown(event) {
             return
         }
-        switch type {
+        switch event.type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             Log.hotkey.notice("the system disabled a hotkey tap, re-enabling it")
             state.withLock { state in
@@ -169,44 +176,37 @@ public final class HotkeyMonitor: Sendable {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
             }
-        case .keyDown where event.getIntegerValueField(.keyboardEventAutorepeat) != 0:
+        case .keyDown where event.isAutorepeat:
             break
         default:
-            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            let flags = event.flags
             // ADR 0004 D39
             let time = ProcessInfo.processInfo.systemUptime
             let seen = ContinuousClock.now
             state.withLock { state in
                 let edge = state.reader.edge(
-                    keyCode: keyCode, flags: flags, type: type, at: time, seen: seen)
+                    keyCode: event.keyCode, flags: event.flags, type: event.type, at: time,
+                    seen: seen)
                 deliver(edge, &state)
             }
         }
     }
 
-    /// Records a key down as the person's and returns true, or returns false for a key Awaaz posted, which is no keystroke of theirs.
-    private func recordKeyDown(_ event: CGEvent) -> Bool {
-        let time = Self.uptime(of: event.timestamp, at: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
-        guard
-            keys.keyDown(
-                userData: event.getIntegerValueField(.eventSourceUserData), at: time?.seconds)
-        else {
+    private func recordKeyDown(_ event: TapEvent) -> Bool {
+        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let time = Self.uptime(of: event.timestamp, at: now)
+        guard keys.keyDown(userData: event.userData, at: time?.seconds) else {
             Log.hotkey.debug("a key Awaaz posted reached the key tap")
             return false
         }
-        if let time {
-            Log.hotkey.debug(
-                "a person's key reached the key tap, stamped in \(time.unit.rawValue, privacy: .public)"
-            )
+        if let unit = time?.unit.rawValue {
+            Log.hotkey.debug("a person's key, stamped in \(unit, privacy: .public)")
         } else {
-            Log.hotkey.debug("a person's key is stamped in neither unit within 10 s, it is no input")
+            Log.hotkey.debug("a person's key, stamped in neither unit within 10 s: no input")
         }
         return true
     }
 
     // ADR 0004 D87
-    /// When a key went down, from its timestamp read as nanoseconds and as host ticks: the reading at or up to `keyTimeWindow` before now, the earlier when both are, or nil when neither is.
     static func uptime(
         of timestamp: UInt64, at now: UInt64, timebase: Timebase = .host
     ) -> KeyTime? {
@@ -225,7 +225,6 @@ public final class HotkeyMonitor: Sendable {
     }
 
     // ADR 0013 D398
-    /// Streams the edges `handle` makes with no tap installed, for tests that hand it events themselves.
     func untappedEdges() -> AsyncStream<KeyEdge> {
         let (stream, continuation) = AsyncStream.makeStream(
             of: KeyEdge.self, bufferingPolicy: .unbounded)
@@ -309,7 +308,19 @@ private func hotkeyTapCallback(
 ) -> Unmanaged<CGEvent>? {
     if let userInfo {
         Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
-            .handle(type: type, event: event)
+            .handle(HotkeyMonitor.TapEvent(event, type: type))
     }
     return Unmanaged.passUnretained(event)
+}
+
+extension HotkeyMonitor.TapEvent {
+    init(_ event: CGEvent, type: CGEventType) {
+        self.init(
+            type: type,
+            keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+            flags: event.flags,
+            isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+            userData: event.getIntegerValueField(.eventSourceUserData),
+            timestamp: event.timestamp)
+    }
 }
