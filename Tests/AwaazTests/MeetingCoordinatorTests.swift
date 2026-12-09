@@ -110,7 +110,9 @@ final class FakeCall {
     var them = Voice()
     var you = Voice()
     private(set) var meeting: UUID?
-    private var played = 0.0
+    private(set) var played = 0.0
+    // ADR 0017 D47
+    private(set) var recordedFrom = 0.0
 
     init(
         rig: HotkeyTakeTests.Rig, meetings: MeetingCoordinator, callTrack: FakeTrack,
@@ -127,6 +129,7 @@ final class FakeCall {
     func start(app: String = FakeCall.app) async throws {
         try #require(await meetings.start(app: app, name: "Call"))
         meeting = meetings.recording?.id
+        recordedFrom = played
     }
 
     func play(through seconds: Double) {
