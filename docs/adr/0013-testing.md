@@ -1662,9 +1662,11 @@ Ahead of now, so the carry's ring is held full whenever the render runs.
 
 ### D285. Layout collisions catch point shifts
 
-Where: `Tests/AwaazUITests/LayoutCollisionTests.swift` (LayoutCollisions)
+Where: `Tests/AwaazUITests/LayoutCollisionTests.swift` (LayoutCollisions), `Tests/AwaazUITests/AskCardLayoutTests.swift` (AskCardLayout, AskCardLayout.cutShort(_:in:appearance:allowing:)), `Sources/Awaaz/MenuBar/AskCard.swift` (AskCard, AskCard.Ask.alwaysTitle, AskCard.promise, AskCard.neverTitle)
 
 The pill, the card and the notice in every state they are drawn in, light and dark: no two drawn elements touch and none crowds the card's edge, as each element's `layoutProbe` reports its frame. Snapshots let a shift of a point or two through; this fails on it, naming the two elements and where they meet.
+
+The ask card (ADR 0011 D387) is checked the same way in the five cases its snapshot draws and one with a long event name, light and dark: the icon, the title, the promise line, Always and its label, Never ask, Not now and Keep each sit inside the card's padding, and no two overlap. No label is cut short either, judged from geometry rather than by reading the image: a label is cut short when its whole text, laid out in the same font at its drawn width plus 1 pt with no line limit, needs more than 1 pt more height than it was drawn with. Only the long cases may shorten, as the card is designed to: the title in both, and the Always label where the app's name is long; Never ask, Not now, Keep and the promise line never do. This is the geometry check the card's pixel references can retire under (review of PR #130, 2026-12-09). It runs only where AwaazUITests runs, the owner's Mac through `script/release.sh`, until the UI suite runs on GitHub's runners. Its red is still to be proven there: with the card narrowed back to 392 pt and Never ask in place, the Google Meet case should fail, as "Always for Google Meet" needs about 148 pt and the row leaves it about 121, while the long case should pass, as its Always label shortens by design and its buttons still fit (estimated from the fonts' sizes, not measured).
 
 ### D286. Carry start in the future holds ring
 
