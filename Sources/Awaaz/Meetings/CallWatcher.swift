@@ -22,9 +22,6 @@ final class CallWatcher {
         var site: (pid_t) async -> String? = { pid in
             await Blocking.run { AccessibilityLandingFinder().site(in: pid) }
         }
-        var tabChanges: (pid_t) -> AsyncStream<Void> = {
-            AccessibilityLandingFinder().tabChanges(in: $0)
-        }
         var workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
         var clock: any Clock<Duration> = ContinuousClock()
 
@@ -33,7 +30,6 @@ final class CallWatcher {
             parts.inputUse = Silent()
             parts.open = { [] }
             parts.site = { _ in nil }
-            parts.tabChanges = { _ in AsyncStream { $0.finish() } }
             parts.workspace = NotificationCenter()
             return parts
         }
@@ -48,9 +44,6 @@ final class CallWatcher {
     private struct Tab {
         var generation: Int
         var service: CallApps.Service?
-        var reading = false
-        var again = false
-        var changes: Task<Void, Never>?
     }
 
     private(set) var calls: [CallWatch.Call] = []
@@ -63,6 +56,8 @@ final class CallWatcher {
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var watch: CallWatch
     @ObservationIgnored private var apps: Set<String> = []
+    @ObservationIgnored private var looked = false
+    @ObservationIgnored private var before: Set<String> = []
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var browsers: [String: Bool] = [:]
     @ObservationIgnored private var probing: Set<String> = []
@@ -89,14 +84,6 @@ final class CallWatcher {
             for await apps in changes { self?.saw(apps) }
         }
         observers = [
-            parts.workspace.addObserver(
-                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-            ) { [weak self] note in
-                let app =
-                    note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard let pid = app?.processIdentifier else { return }
-                MainActor.assumeIsolated { self?.activated(pid) }
-            },
             parts.workspace.addObserver(
                 forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
             ) { [weak self] note in
@@ -125,8 +112,9 @@ final class CallWatcher {
         observers = []
         for grace in graces.values { grace.cancel() }
         graces = [:]
-        for tab in tabs.values { tab.changes?.cancel() }
         tabs = [:]
+        looked = false
+        before = []
     }
 
     var isFollowing: Bool { following != nil }
@@ -173,10 +161,11 @@ final class CallWatcher {
     // ADR 0017 D39
     private func saw(_ apps: Set<String>) {
         quitting.formIntersection(apps)
+        // ADR 0017 D48
+        before = looked ? before.intersection(apps) : apps
+        looked = true
         for gone in self.apps.subtracting(apps) {
             guard var tab = tabs[gone] else { continue }
-            tab.changes?.cancel()
-            tab.changes = nil
             if tab.service == nil {
                 tabs[gone] = nil
             } else {
@@ -191,17 +180,11 @@ final class CallWatcher {
         )
     }
 
-    // ADR 0017 D39
-    func activated(_ pid: pid_t) {
-        guard let app = parts.open().first(where: { $0.pid == pid }), let tab = tabs[app.bundleID]
-        else { return }
-        read(app, generation: tab.generation)
-    }
-
     // ADR 0017 D34
     func quit(_ bundleID: String) {
         if apps.contains(bundleID) { quitting.insert(bundleID) }
-        tabs.removeValue(forKey: bundleID)?.changes?.cancel()
+        tabs[bundleID] = nil
+        before.remove(bundleID)
         act(on: watch.quit(bundleID))
         calls = watch.calls
     }
@@ -219,7 +202,8 @@ final class CallWatcher {
             let id = user.app.bundleID
             switch browsers[id] {
             case nil: probe(user.app)
-            case true? where (tabs[id]?.generation ?? -1) < 0: watchTab(of: user.app)
+            case true? where (tabs[id]?.generation ?? -1) < 0 && !before.contains(id):
+                readTab(of: user.app)
             default: break
             }
         }
@@ -246,51 +230,24 @@ final class CallWatcher {
         }
     }
 
-    // ADR 0017 D39
-    private func watchTab(of app: CallApp.OpenApp) {
+    // ADR 0017 D48
+    private func readTab(of app: CallApp.OpenApp) {
         generation += 1
         let mine = generation
-        let changes = parts.tabChanges(app.pid)
-        var tab = Tab(generation: mine, service: tabs[app.bundleID]?.service)
-        tab.changes = Task { [weak self] in
-            for await _ in changes { self?.read(app, generation: mine) }
-        }
-        tabs[app.bundleID] = tab
-        read(app, generation: mine)
-    }
-
-    private func read(_ app: CallApp.OpenApp, generation: Int) {
-        guard var tab = tabs[app.bundleID], tab.generation == generation, tab.changes != nil else {
-            return
-        }
-        guard !tab.reading else {
-            tab.again = true
-            tabs[app.bundleID] = tab
-            return
-        }
-        tab.reading = true
-        tabs[app.bundleID] = tab
+        tabs[app.bundleID] = Tab(generation: mine, service: tabs[app.bundleID]?.service)
         let site = parts.site
         Task { [weak self] in
             let host = await site(app.pid)
-            self?.landed(host, for: app, generation: generation)
+            self?.landed(host, for: app, generation: mine)
         }
     }
 
     private func landed(_ host: String?, for app: CallApp.OpenApp, generation: Int) {
-        guard var tab = tabs[app.bundleID], tab.generation == generation else { return }
-        tab.reading = false
-        let found = host.flatMap(CallApps.service(atHost:))
-        let again = tab.again && found == nil
-        tab.again = false
-        if let found {
-            tab.service = found
-            tab.changes?.cancel()
-            tab.changes = nil
-        }
+        guard var tab = tabs[app.bundleID], tab.generation == generation,
+            let found = host.flatMap(CallApps.service(atHost:))
+        else { return }
+        tab.service = found
         tabs[app.bundleID] = tab
-        if again { read(app, generation: generation) }
-        guard found != nil else { return }
         evaluate()
     }
 

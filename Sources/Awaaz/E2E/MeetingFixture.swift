@@ -123,7 +123,10 @@ nonisolated enum MeetingFixture {
 
     struct Input: InputUseWatching {
         func changes() -> AsyncStream<Set<String>> {
-            AsyncStream { $0.yield([bundleID]) }
+            AsyncStream { calls in
+                calls.yield([])
+                calls.yield([bundleID])
+            }
         }
     }
 

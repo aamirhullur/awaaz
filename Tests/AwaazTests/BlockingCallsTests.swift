@@ -64,7 +64,7 @@ import Testing
         #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)(\(\))?\.(?!owner\()[a-z]\w*\("#
         + #"|\.(snapshot\(\)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
         + #"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"#
-        + #"|focusChanges\(in:|tabChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"#
+        + #"|focusChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"#
         + #"|focusedText\(\)|windowText\(pid:)"#
 
     // ADR 0012 D72
@@ -72,9 +72,6 @@ import Testing
         "Awaaz/FixAWord/FixLearning.swift": (
             1,
             "the put back's focus read, a closure called only inside its AccessibilityRequests.ask"
-        ),
-        "Awaaz/Meetings/CallWatcher.swift": (
-            1, "the meeting tab watch adds its observer from the main actor, left for later (#4)"
         ),
         "Awaaz/Take/TakeCoordinator.swift": (
             5,
@@ -351,7 +348,7 @@ import Testing
                 let now = focus.snapshot()
                 let around = await AccessibilityRequests.ask(pid) { focus.surroundings() }
                 let field = await Blocking.run { fieldEditor.focusedField() }
-                let tabs = AccessibilityLandingFinder().tabChanges(in: pid)
+                let changes = AccessibilityLandingFinder().focusChanges(in: pid)
                 let element = AccessibilityFocusReader.focusedUIElement()
                 let owner = AccessibilityLandingFinder.owner(of: element)
                 guard await AccessibilityRequests.ask(pid, { landing.focus(field) }) else { return }

@@ -23,7 +23,6 @@ import Testing
         var reads = 0
         var holding = false
         var held: [CheckedContinuation<Void, Never>] = []
-        var changed: AsyncStream<Void>.Continuation?
 
         func read(_ pid: pid_t) async -> String? {
             reads += 1
@@ -67,11 +66,6 @@ import Testing
             parts.name = { $0.pid == 10 ? "zoom.us" : "Ember" }
             parts.isBrowser = { id, _ in id == ember }
             parts.site = { [tabs] pid in await tabs.read(pid) }
-            parts.tabChanges = { [tabs] _ in
-                let (changes, changed) = AsyncStream<Void>.makeStream()
-                tabs.changed = changed
-                return changes
-            }
             watcher = CallWatcher(ownBundleID: "com.example.awaaz", parts: parts)
             watcher.rules = { [unowned self] in self.rules }
             watcher.canStart = { [unowned self] in ready }
@@ -87,13 +81,8 @@ import Testing
             set { tabs.sites[CallWatcherTests.own] = newValue }
         }
 
-        func activate() {
-            watcher.activated(CallWatcherTests.own)
-        }
-
         func switchTab(to site: String) {
             self.site = site
-            tabs.changed?.yield()
             workspace.post(
                 name: NSWorkspace.didActivateApplicationNotification, object: nil,
                 userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
@@ -144,30 +133,6 @@ import Testing
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.watcher.calls.count == 1 })
         #expect(rig.tabs.reads == 1)
-    }
-
-    @Test func aMissedTabIsReadAgainWhenTheBrowserComesToTheFront() async {
-        let rig = Rig()
-        rig.site = "docs.example.com"
-        rig.microphone.post([Self.ember])
-        #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls.count == 1 })
-        rig.site = "meet.google.com"
-        rig.activate()
-        #expect(await eventually { rig.watcher.asking == Self.meet })
-        rig.activate()
-        rig.tabs.changed?.yield()
-        for _ in 0..<20 { await Task.yield() }
-        #expect(rig.tabs.reads == 2)
-    }
-
-    @Test func aMissedTabIsReadAgainWhenItsTitleChanges() async {
-        let rig = Rig()
-        rig.site = "docs.example.com"
-        rig.microphone.post([Self.ember])
-        #expect(await eventually { rig.tabs.reads == 1 && rig.tabs.changed != nil })
-        rig.site = "meet.google.com"
-        rig.tabs.changed?.yield()
-        #expect(await eventually { rig.watcher.asking == Self.meet })
     }
 
     @Test func aCallSiteInFrontAfterTheBrowserTookTheMicrophoneDoesNotNameTheCall() async {
