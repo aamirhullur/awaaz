@@ -23,7 +23,7 @@ import Testing
 
     @Test func pausesUntilTheDeadlineStopsIt() {
         guard ProcessInfo.processInfo.environment[Self.childKey] != nil else { return }
-        // a backstop, so a broken deadline leaves no paused child behind
+        // ADR 0013 D405
         alarm(120)
         pause()
     }
@@ -38,7 +38,7 @@ import Testing
         #expect(child.report.contains("having run no test"), "\(child.report)")
     }
 
-    // ADR 0014 D95: a run that exits 0 having run no test is not a success
+    // ADR 0014 D95
     @Test func aCleanExitThatRanNoTestIsNotASuccess() {
         func outcome(_ summary: String) -> TestingHelper.Outcome {
             TestingHelper.Outcome(exited: true, status: 0, errors: summary, timedOut: false)

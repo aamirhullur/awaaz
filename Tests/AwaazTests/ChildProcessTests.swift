@@ -156,7 +156,8 @@ import Testing
         let deaf = try ChildProcess(
             Self.shell, ["-c", "trap '' TERM; echo deaf >&2; read line"], input: true)
         #expect(await eventually { deaf.errorsSoFar == "deaf\n" })
-        let killed = await deaf.finished(within: .milliseconds(100), grace: .milliseconds(100))
+        let killed = await deaf.finished(
+            within: .milliseconds(100), killingAfter: .milliseconds(100))
         #expect(killed.stoppedPastDeadline)
         #expect(!killed.exited && killed.status == SIGKILL)
         #expect(killed.report == "the child was stopped past its deadline 9, its stderr: deaf\n")
@@ -173,7 +174,7 @@ import Testing
         #expect(stopped.report == "the child died on signal 15, its stderr: waiting\n")
     }
 
-    // without F_SETNOSIGPIPE this write ends the whole test run on SIGPIPE, with no report
+    // ADR 0013 D405
     @Test(.timeLimit(.minutes(1))) func aWriteToAChildThatIsGoneFailsWithItsReport() async throws {
         let child = try ChildProcess(
             Self.shell, ["-c", "echo gone >&2; exit 5"], input: true)

@@ -26,17 +26,14 @@ public final class ChildProcess: Sendable {
         public var description: String { finished.report }
     }
 
-    // a write the child can no longer take, with what the child said so far
     public struct WriteFailed: Error, CustomStringConvertible {
         public let cause: String
         public let report: String
         public var description: String { "writing to the child failed (\(cause)): \(report)" }
     }
 
-    // how long a child has to end after SIGTERM before it gets SIGKILL
-    public static let grace = Duration.seconds(5)
+    public static let sigkillAfterSigterm = Duration.seconds(5)
 
-    // keeps how the child ended once its scratch folder is gone
     private final class Ended: Sendable {
         let finished = Mutex<Finished?>(nil)
     }
@@ -65,7 +62,7 @@ public final class ChildProcess: Sendable {
         process.currentDirectoryURL = directory
         let pipe = takesInput ? Pipe() : nil
         if let pipe {
-            // a write to a child that is gone throws EPIPE; SIGPIPE would end the whole test run
+            // ADR 0013 D405
             guard fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL)
             }
@@ -115,7 +112,6 @@ public final class ChildProcess: Sendable {
 
     public var isRunning: Bool { process.isRunning }
 
-    // the child's stderr up to now, for a failure before the test waits for the child
     public var errorsSoFar: String {
         if let errors = try? Data(contentsOf: errorsFile) {
             return String(decoding: errors, as: UTF8.self)
@@ -146,22 +142,22 @@ public final class ChildProcess: Sendable {
         }
     }
 
-    // a cancelled wait, as a test past its time limit, stops the child and still reports
+    // ADR 0013 D405
     public func finished() async -> Finished {
         await withTaskCancellationHandler {
             await finishedRun.value
         } onCancel: {
-            terminate(grace: Self.grace)
+            terminate(killingAfter: Self.sigkillAfterSigterm)
         }
     }
 
     public func finished(
-        within limit: Duration, grace: Duration = ChildProcess.grace
+        within limit: Duration, killingAfter grace: Duration = ChildProcess.sigkillAfterSigterm
     ) async -> Finished {
         let deadline = Task {
             try await Task.sleep(for: limit)
             guard process.isRunning else { return false }
-            terminate(grace: grace)
+            terminate(killingAfter: grace)
             return true
         }
         var finished = await finished()
@@ -171,12 +167,11 @@ public final class ChildProcess: Sendable {
     }
 
     public func stop() async -> Finished {
-        terminate(grace: Self.grace)
+        terminate(killingAfter: Self.sigkillAfterSigterm)
         return await finished()
     }
 
-    // SIGTERM, then SIGKILL for a child still running after the grace
-    private func terminate(grace: Duration) {
+    private func terminate(killingAfter grace: Duration) {
         guard process.isRunning else { return }
         process.terminate()
         Task { [process] in
