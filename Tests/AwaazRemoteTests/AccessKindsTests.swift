@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazRemote
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -100,14 +101,8 @@ extension SocketTests.AccessKindsTests {
             .deletingLastPathComponent().appending(path: "AwaazCommand")
         let named = folder.appending(path: Posix.commandName)
         try FileManager.default.copyItem(at: command, to: named)
-        let process = Process()
-        process.executableURL = named
-        process.arguments = ["--socket", rig.path, "meetings", "list"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        let caller = try #require(rig.hearing.asks.first?.caller)
+        let ran = try await ChildProcess.run(named, ["--socket", rig.path, "meetings", "list"])
+        let caller = try #require(rig.hearing.asks.first?.caller, "\(ran.report)")
         #expect(caller != Posix.commandName)
         #expect(ProcessInfo.processInfo.processName.hasPrefix(caller))
     }
@@ -219,15 +214,6 @@ extension SocketTests.AccessKindsTests {
 }
 
 extension SocketTests.AccessKindsTests {
-    func run(_ executable: URL, _ arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-    }
 
     func command(named name: String, in folder: URL) throws -> URL {
         let built = Bundle(for: SocketTests.CommandTests.Marker.self).bundleURL
@@ -243,13 +229,13 @@ extension SocketTests.AccessKindsTests {
         let folder = URL(filePath: try Rig.makeFolder())
         defer { try? FileManager.default.removeItem(at: folder) }
         let awaaz = try command(named: Posix.commandName, in: folder)
-        try run(
+        let ran = try await ChildProcess.run(
             URL(filePath: "/bin/sh"),
             [
                 "-c",
                 "'\(awaaz.path(percentEncoded: false))' --socket '\(rig.path)' meetings list; exit 0",
             ])
-        let caller = try #require(rig.hearing.asks.first?.caller)
+        let caller = try #require(rig.hearing.asks.first?.caller, "\(ran.report)")
         #expect(caller != "sh")
         #expect(ProcessInfo.processInfo.processName.hasPrefix(caller))
     }
@@ -260,7 +246,7 @@ extension SocketTests.AccessKindsTests {
         let folder = URL(filePath: try Rig.makeFolder())
         defer { try? FileManager.default.removeItem(at: folder) }
         let tricky = try command(named: "Note\u{202E}well\u{1B}", in: folder)
-        try run(tricky, ["--socket", rig.path, "meetings", "list"])
-        #expect(rig.hearing.asks.first?.caller == "Note\u{FFFD}well\u{FFFD}")
+        let ran = try await ChildProcess.run(tricky, ["--socket", rig.path, "meetings", "list"])
+        #expect(rig.hearing.asks.first?.caller == "Note\u{FFFD}well\u{FFFD}", "\(ran.report)")
     }
 }
