@@ -82,7 +82,7 @@ jobs:
         run: |
           echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
           echo "AWAAZ_MODELS_DIR=$HOME/awaaz-models" >> "$GITHUB_ENV"
-          # ADR 0016 D23
+          # ADR 0016 D24
           touch "$RUNNER_TEMP/job-started"
       # ADR 0016 D20
       - name: Restore models
@@ -117,7 +117,7 @@ jobs:
           swift build --build-tests --scratch-path .build-verify 2>&1 | tee build.log
       - name: Speaker tests
         env:
-          # ADR 0016 D23
+          # ADR 0016 D24
           SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned,warnings=suppressed
         run: |
           set -o pipefail
@@ -131,7 +131,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.bench
         timeout-minutes: 30
         env:
-          # ADR 0016 D23
+          # ADR 0016 D24
           SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned,warnings=suppressed
         run: |
           set -o pipefail
@@ -150,20 +150,17 @@ jobs:
             live-voices-bench.txt
             live-voices-bench.log
           if-no-files-found: ignore
-      # ADR 0016 D23
+      # ADR 0016 D24
       - name: Crash reports
         if: failure()
         run: |
           reports="$HOME/Library/Logs/DiagnosticReports"
-          new() { find "$reports" -name '[!.]*.ips' -newer "$RUNNER_TEMP/job-started" 2>/dev/null; }
           if grep -qs "unexpected signal" speaker-tests.log live-voices-bench.log; then
-            for _ in $(seq 120); do
-              [ -n "$(new)" ] && break
-              sleep 0.5
-            done
+            sleep 45
           fi
           mkdir -p crash-reports
-          new | while read -r report; do cp "$report" crash-reports/; done
+          find "$reports" -name '[!.]*.ips' -newer "$RUNNER_TEMP/job-started" 2>/dev/null |
+            while read -r report; do cp "$report" crash-reports/; done
           for report in crash-reports/*.ips; do
             [ -e "$report" ] || { echo "no crash report since the job started"; ls -la "$reports" || true; break; }
             echo "crash report: $report"
