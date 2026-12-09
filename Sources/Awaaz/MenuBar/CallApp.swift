@@ -57,6 +57,7 @@ struct CallApp: Equatable, Hashable {
         "com.timpler.screenstudio": "Screen Studio",
         "com.apple.garageband10": "GarageBand",
         "com.apple.logic10": "Logic Pro",
+        "com.apple.mainstage3": "MainStage",
         "com.apple.Siri": "Siri",
         "com.apple.inputmethod.ironwood": "Dictation",
         "com.apple.speech.SpeechRecognitionServer": "Speech Recognition Server",

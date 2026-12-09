@@ -84,7 +84,7 @@ public struct CallWatch: Sendable {
     private var unnamedInBrowser: Set<String> = []
     private var rules: [String: CallRule] = [:]
 
-    /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case.
+    /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case, and so are their Setapp builds, whose ids end in -setapp.
     public init(ownBundleID: String, recorders: Set<String> = []) {
         self.ownBundleID = ownBundleID
         self.recorders = Set(recorders.map { $0.lowercased() })
@@ -221,9 +221,16 @@ public struct CallWatch: Sendable {
         return rule == .always && !takesAlways(call) ? .ask : rule
     }
 
+    // ADR 0017 D24
+    private func isRecorder(_ bundleID: String) -> Bool {
+        let id = bundleID.lowercased()
+        let setapp = "-setapp"
+        return recorders.contains(id.hasSuffix(setapp) ? String(id.dropLast(setapp.count)) : id)
+    }
+
     private func call(of user: MicUser) -> Call? {
         guard user.bundleID != ownBundleID, !user.bundleID.hasPrefix(ownBundleID + "."),
-            !recorders.contains(user.bundleID.lowercased())
+            !isRecorder(user.bundleID)
         else { return nil }
         guard user.isBrowser else {
             return Call(
