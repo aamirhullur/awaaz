@@ -4,7 +4,12 @@ import Synchronization
 
 // ADR 0013 D217
 public nonisolated final class TestClock: Clock, Sendable {
-    public init() {}
+    private let beforeRegistering: @Sendable () -> Void
+
+    // ADR 0013 D218
+    public init(beforeRegistering: @escaping @Sendable () -> Void = {}) {
+        self.beforeRegistering = beforeRegistering
+    }
 
     public struct Instant: InstantProtocol {
         public let offset: Duration
@@ -113,6 +118,7 @@ public nonisolated final class TestClock: Clock, Sendable {
     ) {
         // ADR 0013 D218
         let cancelled = Task.isCancelled
+        beforeRegistering()
         let due = state.withLock { state -> Bool in
             guard !cancelled, state.now < deadline else { return true }
             state.sleepers.append(
