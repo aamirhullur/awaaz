@@ -46,16 +46,29 @@ extension E2E {
             app.windows.first { $0.first(.id(id)) != nil }
         }
 
+        // ADR 0013 D415
         static func openPanel(_ app: AppSession) async throws -> AXElement {
+            if let open = await panelLeftOpen(app) { return open }
             try #require(app.statusItem).press()
             return try await Wait.value("the meeting panel") {
                 window(app, holding: "meeting.panel")
             }
         }
 
+        // ADR 0013 D415
+        static func panelLeftOpen(_ app: AppSession) async -> AXElement? {
+            guard window(app, holding: "meeting.panel") != nil else { return nil }
+            try? await Task.sleep(for: pastTheLift)
+            return window(app, holding: "meeting.panel")
+        }
+
+        static let pastTheLift: Duration = .seconds(1)
+
         // ADR 0011 D382
+        // ADR 0013 D415
         static func openPanelOnceTheTakeIsStored(_ app: AppSession) async throws -> AXElement {
             for _ in 0..<5 {
+                if let open = await panelLeftOpen(app) { return open }
                 try #require(app.statusItem).press()
                 if let panel = try? await Wait.value(
                     "the meeting panel", timeout: .seconds(1),
@@ -203,6 +216,7 @@ extension E2E {
         }
 
         // ADR 0017 D46
+        // ADR 0013 D415
         @Test func aCallAwaazCannotHearSaysSoInThePanelAndMenu() async throws {
             try await Self.withCall(opensWindow: false, unheard: true) { app in
                 let panel = try await Self.openPanel(app)
@@ -246,12 +260,13 @@ extension E2E {
             }
         }
 
+        // ADR 0013 D415
         @Test func openingThePanelWhileItIsOpenKeepsItOpen() async throws {
             try await Self.withCall(opensWindow: false) { app in
                 let first = try await Self.openPanel(app)
                 let second = try await Self.openPanel(app)
                 #expect(CFEqual(first.raw, second.raw), "the same panel")
-                try await Task.sleep(for: .seconds(1))
+                try await Task.sleep(for: Self.pastTheLift)
                 #expect(
                     Self.window(app, holding: "meeting.panel") != nil,
                     "the panel is still open after the second open")
@@ -260,10 +275,10 @@ extension E2E {
 
         static let escape: CGKeyCode = 53
 
+        // ADR 0013 D415
         static func endWithAMark(_ app: AppSession) async throws -> AXElement {
             let panel = try await Self.openPanel(app)
-            _ = try await app.element(
-                .containing(MeetingFixture.theirLines[0]), in: panel, timeout: .seconds(20))
+            try await Self.lineFromThem(in: panel, timeout: .seconds(20))
             try await app.press(.button("Mark"), in: panel)
             try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
                 Self.window(app, holding: "meeting.marked") == nil
@@ -272,6 +287,14 @@ extension E2E {
             try await app.press(.button("End"), in: ending)
             return try await Wait.value("the saved card", timeout: .seconds(20)) {
                 Self.window(app, holding: "meeting.saved")
+            }
+        }
+
+        // ADR 0013 D415
+        static func lineFromThem(in panel: AXElement, timeout: Duration = .seconds(5)) async throws
+        {
+            try await Wait.until("a line from them in this meeting", timeout: timeout) {
+                MeetingFixture.theirLines.contains { panel.first(.containing($0)) != nil }
             }
         }
 
@@ -425,6 +448,7 @@ extension E2E {
         }
 
         // ADR 0011 D385
+        // ADR 0013 D415
         @Test func theSavedCardLeavesAfterEightSecondsButNotWhileThePointerIsOnIt() async throws {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
