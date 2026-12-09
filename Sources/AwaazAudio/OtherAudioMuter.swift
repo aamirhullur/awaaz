@@ -74,7 +74,7 @@ public struct AudioProcess: Equatable, Sendable {
 
     // ADR 0003 D173
     /// Whether the person's exception for the app `bundleID` covers this process: through the app it runs from, its own id or a child id.
-    // ADR 0003 D221
+    // ADR 0003 D222
     var isSpared: Bool {
         MuteDecision.spared.contains { bundleID.hasPrefix($0) }
     }
