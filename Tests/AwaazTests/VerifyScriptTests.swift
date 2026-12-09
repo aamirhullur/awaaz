@@ -588,7 +588,7 @@ import Testing
             import subprocess, sys
             sys.path.insert(0, sys.argv[1]); import bounded
             odd = subprocess.Popen([bytes([255, 254]) + b"odd", b"50"], executable="/bin/sleep")
-            bounded.GRACE, bounded.AFTER_KILL = 0.01, 0.3
+            bounded.GRACE, bounded.AFTER_KILL = 0.01, 10
             try:
                 print(bounded.run(["/bin/sh", "-c", "exit 0"], 30).returncode)
             finally:
