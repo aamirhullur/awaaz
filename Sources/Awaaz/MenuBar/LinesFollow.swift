@@ -71,8 +71,6 @@ nonisolated struct LinesFollow: Equatable {
             + " assisted \(assisted)"
     }
 
-    var isJumping: Bool { asked == .end }
-
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
     }
