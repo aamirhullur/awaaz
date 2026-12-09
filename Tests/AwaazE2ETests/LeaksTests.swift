@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -18,7 +19,7 @@ extension E2E {
                         try await app.show(page)
                     }
                 }
-                let (status, report) = try Self.leaks(of: app.pid)
+                let (status, report) = try await Self.leaks(of: app.pid)
                 let summary =
                     report.split(separator: "\n")
                     .first { $0.contains("leaks for") }.map(String.init) ?? "no summary"
@@ -33,17 +34,10 @@ extension E2E {
         }
 
         // ADR 0013 D181
-        private static func leaks(of pid: pid_t) throws -> (Int32, String) {
-            let process = Process()
-            process.executableURL = URL(filePath: "/usr/bin/leaks")
-            process.arguments = ["\(pid)"]
-            let output = Pipe()
-            process.standardOutput = output
-            process.standardError = output
-            try process.run()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        private static func leaks(of pid: pid_t) async throws -> (Int32, String) {
+            let leaks = try await ChildProcess.run(
+                URL(filePath: "/usr/bin/leaks"), ["\(pid)"], errorsInOutput: true)
+            return (leaks.status, leaks.text)
         }
     }
 }

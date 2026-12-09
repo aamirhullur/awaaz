@@ -41,12 +41,18 @@ import Testing
                 learnFromFixes: false, usesScreenWords: usesScreenWords),
             parts: parts)
         coordinator.store = store
+        // ADR 0013 D404
+        let (stored, storing) = AsyncStream.makeStream(of: UUID.self)
+        coordinator.stored = { storing.yield($0) }
+        var storedTakes = stored.makeAsyncIterator()
         coordinator.hotkeyEvent(.down)
-        #expect(await eventually { recognizer.fed >= 10 })
+        await recognizer.waitUntilFed(10)
         coordinator.hotkeyEvent(.up)
-        #expect(await eventually { (try? store.takes(limit: 10).count) == 1 })
-        #expect(await eventually { !coordinator.hasTakeInFlight })
-        return try store.takes(limit: 10).first.flatMap { try store.take(id: $0.id) }
+        let first = await storedTakes.next(isolation: #isolation)
+        let id = try #require(first)
+        #expect(!coordinator.hasTakeInFlight)
+        #expect(try store.takes(limit: 10).map(\.id) == [id])
+        return try store.take(id: id)
     }
 
     @Test func aNameOnScreenFixesTheWordHeardForIt() async throws {

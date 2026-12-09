@@ -7,14 +7,14 @@ PIN="${1:-$ROOT_DIR/Sources/AwaazParakeet/Download/PinnedModel.swift}"
 
 SHA="$(sed -nE 's/.*sha256: "([0-9a-f]{64})".*/\1/p' "$PIN")"
 SIZE="$(sed -nE 's/.*byteCount: ([0-9]+).*/\1/p' "$PIN")"
-URL="$(sed -nE 's#.*"(https://github\.com/[^"]+)".*#\1#p' "$PIN")"
+URL="$(sed -nE 's#.*"(https?://[^"]+)".*#\1#p' "$PIN")"
 if [ -z "$SHA" ] || [ -z "$SIZE" ] || [ -z "$URL" ]; then
   echo "error: could not read sha256, byteCount and url from $PIN" >&2
   exit 1
 fi
 
 if [[ ! "$URL" =~ ^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)$ ]]; then
-  echo "error: $URL is not a GitHub release download link" >&2
+  echo "error: $URL is not an https GitHub release download link (https://github.com/<owner>/<repo>/releases/download/<tag>/<file>)" >&2
   exit 1
 fi
 REPO="${BASH_REMATCH[1]}"
@@ -37,8 +37,8 @@ if [ "$ASSET" != "$SIZE sha256:$SHA" ]; then
   exit 1
 fi
 
-if ! RANGE="$(curl -fsSL -r 0-0 -o /dev/null -D - "$URL" | tr -d '\r' | sed -nE 's#^content-range: bytes 0-0/([0-9]+)$#\1#Ip')"; then
-  echo "error: $URL does not download without signing in" >&2
+if ! RANGE="$(curl -fsSL --proto '=https' --proto-redir '=https' -r 0-0 -o /dev/null -D - "$URL" | tr -d '\r' | sed -nE 's#^content-range: bytes 0-0/([0-9]+)$#\1#Ip')"; then
+  echo "error: could not download 1 byte of $URL over https without signing in (see curl's error above)" >&2
   exit 1
 fi
 if [ "$RANGE" != "$SIZE" ]; then
