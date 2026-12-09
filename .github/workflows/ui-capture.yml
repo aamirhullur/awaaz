@@ -2,8 +2,6 @@ name: UI capture
 
 # ADR 0013 D413
 on:
-  push:
-    branches: [test/ui-on-ci]
   workflow_dispatch:
     inputs:
       rounds:
