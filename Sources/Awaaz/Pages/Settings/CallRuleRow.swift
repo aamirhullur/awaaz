@@ -14,7 +14,7 @@ struct CallRuleRow: Equatable, Identifiable {
     let name: String
     let note: String?
     // ADR 0017 D35
-    let options = CallRule.allCases
+    let options: [CallRule]
 
     var id: String { key }
 
@@ -27,16 +27,18 @@ struct CallRuleRow: Equatable, Identifiable {
             kind = .service(service)
             name = service.title
             note = "In any browser"
+            options = CallRule.allCases
         } else {
             kind = .app(key)
             let installed = appName(key)
             name = installed ?? CallApps.service(ofApp: key)?.title ?? key
             note = installed == nil ? "Not on this Mac" : nil
+            options = isBrowser(key) ? [.ask, .never] : CallRule.allCases
         }
     }
 
     // ADR 0017 D35
-    func shown(_ rule: CallRule) -> CallRule { rule }
+    func shown(_ rule: CallRule) -> CallRule { options.contains(rule) ? rule : .ask }
 
     static func rows(
         _ rules: [String: CallRule], appName: (String) -> String?,
