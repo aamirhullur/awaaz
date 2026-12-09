@@ -54,7 +54,7 @@ public protocol LandingFinding: Sendable {
     /// Asks the field's app to focus it; true when the app took the request.
     func focus(_ field: LandingField) -> Bool
     /// Each change of the focused element in the app pid from now until the stream is dropped; it ends at once when the app cannot be watched.
-    @MainActor func focusChanges(in pid: pid_t) -> AsyncStream<Void>
+    func focusChanges(in pid: pid_t) -> AsyncStream<Void>
     // ADR 0005 D239
     /// Whether a click at point (Accessibility coordinates) put the focus in the text field there with nothing selected.
     func clickFocusedField(at point: CGPoint) -> Bool
@@ -143,16 +143,17 @@ public struct AccessibilityLandingFinder: LandingFinding {
     }
 
     /// Each change of the focused element in the app pid from now until the stream is dropped; it ends at once when the app cannot be watched.
-    @MainActor public func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
-        FocusChanges.stream(in: pid)
+    public func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
+        ElementChanges.stream(
+            of: Self.application(pid), posting: [kAXFocusedUIElementChangedNotification])
     }
 
     // ADR 0017 D39
     /// Each change of the app pid's focused window, focused element or a title in it, as when a browser switches tabs, until the stream is dropped.
-    @MainActor public func tabChanges(in pid: pid_t) -> AsyncStream<Void> {
-        FocusChanges.stream(
-            in: pid,
-            notifications: [
+    public func tabChanges(in pid: pid_t) -> AsyncStream<Void> {
+        ElementChanges.stream(
+            of: Self.application(pid),
+            posting: [
                 kAXFocusedWindowChangedNotification, kAXFocusedUIElementChangedNotification,
                 kAXTitleChangedNotification,
             ])

@@ -34,11 +34,13 @@ nonisolated struct E2EOutside: FocusReading, AccessibilityReading, PasteboardRea
     // ADR 0013 D43
     func focusedField() -> EditableField? { nil }
 
-    func select(_ range: Range<Int>) -> Bool { false }
+    func select(_ range: Range<Int>, in field: FieldElement) -> Bool { false }
 
-    func selections() -> AsyncStream<Range<Int>?> { AsyncStream { $0.finish() } }
+    func selections(of field: FieldElement) -> AsyncStream<Range<Int>?> {
+        AsyncStream { $0.finish() }
+    }
 
-    func replaceSelection(with text: String) -> Bool { false }
+    func replaceSelection(with text: String, in field: FieldElement) -> Bool { false }
 
     func muteIfAudible(sparing exceptions: Set<String>) -> Bool { false }
 

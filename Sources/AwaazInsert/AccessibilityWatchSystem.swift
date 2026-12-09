@@ -27,7 +27,7 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
     init() {}
 
     func focusedField() -> (any WatchableField)? {
-        AccessibilityFocusReader.focusedUIElement().flatMap(AccessibilityWatchedField.init)
+        AccessibilityFocusReader.focusedUIElementOfAnyApp().flatMap(AccessibilityWatchedField.init)
     }
 
     func frontmostPID() -> pid_t? {

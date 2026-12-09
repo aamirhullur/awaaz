@@ -21,6 +21,7 @@ import Testing
         #expect(!result.isEdited)
         #expect(result.ending == .nextTake)
         #expect(result.pastedAt == Date(timeIntervalSince1970: 100))
+        #expect(result.pid == 42)
         #expect(watch.system.holds == 0)
     }
 
