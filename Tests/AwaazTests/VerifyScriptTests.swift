@@ -249,12 +249,13 @@ import Testing
                                        start_new_session=True)
             while not os.path.exists(ready):
                 time.sleep(0.05)
-            real = bounded.alive
-            def alive(each):
-                while not (os.path.exists(late) and open(late).read()):
+            real, real_listing, looks = bounded.alive, bounded.listing, []
+            def listing():
+                looks.append(1)
+                while len(looks) == 2 and not (os.path.exists(late) and open(late).read()):
                     time.sleep(0.05)
-                return real(each)
-            bounded.alive, bounded.GRACE = alive, 0.01
+                return real_listing()
+            bounded.listing, bounded.GRACE = listing, 0.01
             bounded.stop(process)
             started = int(open(late).read())
             running = real(started)
@@ -329,12 +330,13 @@ import Testing
                                        start_new_session=True)
             while not os.path.exists(ready):
                 time.sleep(0.05)
-            real = bounded.alive
-            def alive(each):
-                while each == process.pid and real(each):
+            real, real_listing, looks = bounded.alive, bounded.listing, []
+            def listing():
+                looks.append(1)
+                while len(looks) == 2 and real(process.pid):
                     time.sleep(0.05)
-                return real(each)
-            bounded.alive, bounded.GRACE = alive, 0.01
+                return real_listing()
+            bounded.listing, bounded.GRACE = listing, 0.01
             bounded.stop(process)
             started = int(open(late).read())
             running = real(started)
@@ -417,16 +419,15 @@ import Testing
                     break
                 time.sleep(0.01)
             '''
-            real = bounded.alive
-            def alive(each):
-                if os.path.exists(starter) and open(starter).read().strip() == str(each):
-                    answer = real(each)
+            real, real_listing = bounded.alive, bounded.listing
+            def listing():
+                rows = real_listing()
+                if os.path.exists(starter) and int(open(starter).read()) in rows and not os.path.exists(go):
                     open(go, "w").close()
-                    while real(each):
+                    while real(int(open(starter).read())):
                         time.sleep(0.01)
-                    return answer
-                return real(each)
-            bounded.alive = alive
+                return rows
+            bounded.listing = listing
             command = f'{sys.executable} -c "$0" "$1" "$2" "$3" & echo $! > {starter}; until [ -s "$3" ]; do /bin/sleep 0.01; done'
             ran = bounded.run(["/bin/sh", "-c", command, starts, left, go, pid], 60)
             open(go, "w").close()
@@ -484,15 +485,15 @@ import Testing
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             open(sys.argv[3], "w").write(str(subprocess.Popen(["/bin/sleep", "50"]).pid))
             '''
-            real = bounded.alive
-            def alive(each):
-                if os.path.exists(starter) and open(starter).read().strip() == str(each):
+            real, real_listing = bounded.alive, bounded.listing
+            def listing():
+                rows = real_listing()
+                if os.path.exists(starter) and int(open(starter).read()) in rows and not os.path.exists(go):
                     open(go, "w").close()
-                    while real(each):
+                    while real(int(open(starter).read())):
                         time.sleep(0.01)
-                    return False
-                return real(each)
-            bounded.alive, bounded.GRACE = alive, 0.01
+                return rows
+            bounded.listing, bounded.GRACE = listing, 0.01
             command = f'{sys.executable} -c "$0" "$1" "$2" "$3" & until [ -s "$1" ]; do /bin/sleep 0.01; done'
             ran = bounded.run(["/bin/sh", "-c", command, starts, starter, go, pid], 60)
             open(go, "w").close()
@@ -532,6 +533,188 @@ import Testing
         #expect(said.hasSuffix("125 gone"), "\(said)")
         #expect(said.contains("no room to look"), "\(said)")
         #expect(said.contains("ran past 1 s and could not be stopped"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aQuitIsHeldUntilItCanStopTheCommand() async throws {
+        let said = try await Self.driven(
+            """
+            import fcntl, os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            lock, pid = os.path.join(sys.argv[2], "lock"), os.path.join(sys.argv[2], "pid")
+            runner = '''
+            import os, signal, subprocess, sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            marker = sys.argv[3]
+            class Popen(subprocess.Popen):
+                def __init__(self, *arguments, **options):
+                    super().__init__(*arguments, **options)
+                    if not os.path.exists(marker):
+                        open(marker, "w").write(str(self.pid))
+                        os.kill(os.getpid(), signal.SIGQUIT)
+            bounded.subprocess.Popen = Popen
+            sys.argv = ["bounded.py", "--lock", sys.argv[2], "60", "/bin/sleep", "50"]
+            sys.exit(bounded.main())
+            '''
+            started = subprocess.Popen([sys.executable, "-I", "-c", runner, sys.argv[1], lock, pid])
+            while not (os.path.exists(pid) and open(pid).read()):
+                time.sleep(0.05)
+            holder = open(lock, "a")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            command = int(open(pid).read())
+            running = bounded.alive(command)
+            if running:
+                os.kill(command, signal.SIGKILL)
+            print("alive" if running else "gone", started.wait())
+            """)
+        #expect(said.hasSuffix("gone 131"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aProcessNamedInBytesThatAreNotTextDoesNotHoldTheLock() async throws {
+        let said = try await Self.driven(
+            """
+            import subprocess, sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            odd = subprocess.Popen([bytes([255, 254]) + b"odd", b"50"], executable="/bin/sleep")
+            bounded.GRACE, bounded.AFTER_KILL = 0.01, 0.3
+            try:
+                print(bounded.run(["/bin/sh", "-c", "exit 0"], 30).returncode)
+            finally:
+                odd.kill()
+                odd.wait()
+            """)
+        #expect(said.hasSuffix("0") && !said.contains("error"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aProcessStartedAsTheLastOneFoundEndsIsFoundByTheSecondLook() async throws {
+        let said = try await Self.driven(
+            """
+            import os, signal, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            go, last, starter = (os.path.join(sys.argv[2], each) for each in ("go", "last", "starter"))
+            starts = '''
+            import os, signal, subprocess, sys, time
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            open(sys.argv[3], "w").write(str(os.getpid()))
+            for _ in range(3000):
+                if os.path.exists(sys.argv[1]):
+                    break
+                time.sleep(0.01)
+            else:
+                sys.exit()
+            started = subprocess.Popen(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 50"])
+            open(sys.argv[2], "w").write(str(started.pid))
+            os._exit(0)
+            '''
+            real_listing, real_getsid = bounded.listing, os.getsid
+            def listing():
+                rows = real_listing()
+                if os.path.exists(starter) and int(open(starter).read()) in rows and not os.path.exists(go):
+                    starting = int(open(starter).read())
+                    open(go, "w").close()
+                    while bounded.alive(starting) or not (os.path.exists(last) and open(last).read()):
+                        time.sleep(0.01)
+                    rows.pop(starting)
+                return rows
+            def getsid(each):
+                try:
+                    return real_getsid(each)
+                except ProcessLookupError:
+                    return 0
+            bounded.listing, bounded.os.getsid, bounded.GRACE, bounded.AFTER_KILL = listing, getsid, 0.01, 1
+            command = f'{sys.executable} -c "$0" "$1" "$2" "$3" & until [ -s "$3" ]; do /bin/sleep 0.01; done'
+            ran = bounded.run(["/bin/sh", "-c", command, starts, go, last, starter], 60)
+            open(go, "w").close()
+            left = int(open(last).read())
+            running = bounded.alive(left)
+            if running:
+                os.kill(left, signal.SIGKILL)
+            print(ran.returncode, "alive" if running else "gone", left)
+            """)
+        let pid = said.split(separator: " ").last.map(String.init) ?? ""
+        #expect(said.hasSuffix("0 gone \(pid)"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aNormalEndWhoseProcessesCannotBeListedIsNotTakenForEnded() async throws {
+        let said = try await Self.driven(
+            """
+            import os, sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            os.environ["PATH"] = sys.argv[2]
+            bounded.GRACE, bounded.AFTER_KILL = 0.01, 0.3
+            print(bounded.run(["/bin/sh", "-c", "exit 0"], 30).returncode)
+            """)
+        #expect(said.hasSuffix("125"), "\(said)")
+        #expect(said.contains("No such file or directory"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aListingThatHangsCountsAsFailedAndTheRunGivesUp() async throws {
+        let said = try await Self.driven(
+            """
+            import os, signal, subprocess, sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            fake, pids = os.path.join(sys.argv[2], "ps"), os.path.join(sys.argv[2], "pids")
+            open(fake, "w").write(f'''#!/bin/sh
+            echo $$ >> {pids}
+            exec /bin/sleep 30
+            ''')
+            os.chmod(fake, 0o755)
+            runner = '''
+            import sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            bounded.LOOK, bounded.GRACE, bounded.AFTER_KILL = 0.2, 0.01, 0.3
+            print(bounded.run(["/bin/sh", "-c", "exit 0"], 30).returncode)
+            '''
+            started = subprocess.Popen([sys.executable, "-I", "-c", runner, sys.argv[1]], text=True,
+                                       env=dict(os.environ, PATH=sys.argv[2] + ":/usr/bin:/bin"),
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            def end():
+                for each in (open(pids).read().split() if os.path.exists(pids) else []):
+                    try:
+                        os.kill(int(each), signal.SIGKILL)
+                    except OSError:
+                        pass
+            try:
+                said = started.communicate(timeout=20)[0].strip()
+            except subprocess.TimeoutExpired:
+                started.kill()
+                end()
+                said = started.communicate()[0].strip() + " hung"
+            end()
+            print(said)
+            """)
+        #expect(said.hasSuffix("125"), "\(said)")
+        #expect(said.contains("timed out"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aStopAsksAfterOnlyTheProcessesTheListingNoLongerShows() async throws {
+        let said = try await Self.driven(
+            """
+            import sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            real_listing, real_alive, shown, asked = bounded.listing, bounded.alive, [{}], []
+            def listing():
+                shown[0] = real_listing()
+                return shown[0]
+            def alive(each):
+                asked.append(each in shown[0])
+                return real_alive(each)
+            bounded.listing, bounded.alive, bounded.GRACE = listing, alive, 0.01
+            ran = bounded.run(["/bin/sh", "-c", "/bin/sleep 50 & /bin/sleep 50 & wait"], 1)
+            print(ran.returncode, "asked after", sum(asked), "listed of", len(asked))
+            """)
+        #expect(said.contains("124 asked after 0 listed of"), "\(said)")
     }
 
     @Test(.timeLimit(.minutes(1)))
