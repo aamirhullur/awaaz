@@ -111,6 +111,67 @@ import Testing
     }
 
     // ADR 0017 D53
+    @Test func speechFromTheCallAloneHoldsOffTheQuietEnd() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: []) { call in
+            call.them.pause(1)
+            call.them.say(2, loudness: 0.5)
+            call.them.pause(3)
+            call.you.pause(6)
+            let clock = call.rig.clock
+            try await call.start(.everyApp)
+            await clock.advance(by: .seconds(10 * 60))
+            call.play(through: 6)
+            try #require(await eventually { call.lines.count == 1 }, "they spoke at 10 min")
+            await clock.advance(by: .seconds(10 * 60))
+            #expect(call.isRecording, "20 min in, but only 10 since they spoke")
+            await clock.advance(by: .seconds(5 * 60))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.transcript?.meeting.ending == .quiet)
+        }
+    }
+
+    // ADR 0017 D53
+    @Test func aPauseLongerThanTheQuietEndDoesNotEndTheMeeting() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: []) { call in
+            let clock = call.rig.clock
+            try await call.start(.everyApp)
+            let quietEnds = clock.now.advanced(by: MeetingCoordinator.quietEnd)
+            try #require(await eventually { clock.deadlines.contains(quietEnds) })
+            call.meetings.pause()
+            #expect(
+                await eventually { !clock.deadlines.contains(quietEnds) },
+                "a pause stops the count")
+            await clock.advance(by: .seconds(20 * 60))
+            #expect(call.isRecording, "20 minutes paused is not 15 minutes of quiet")
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.ending == nil)
+        }
+    }
+
+    // ADR 0017 D53
+    @Test func afterAResumeTheQuietEndCountsFromTheResume() async throws {
+        try await MeetingCoordinatorTests().withCall(callApps: []) { call in
+            let clock = call.rig.clock
+            try await call.start(.everyApp)
+            let first = clock.now.advanced(by: MeetingCoordinator.quietEnd)
+            try #require(await eventually { clock.deadlines.contains(first) })
+            call.meetings.pause()
+            await clock.advance(by: .seconds(20 * 60))
+            try #require(call.isRecording)
+            call.meetings.resume()
+            let quietEnds = clock.now.advanced(by: MeetingCoordinator.quietEnd)
+            #expect(
+                await eventually { clock.deadlines.contains(quietEnds) },
+                "the 15 minutes start again at the resume")
+            await clock.advance(by: MeetingCoordinator.quietEnd - .seconds(1))
+            #expect(call.isRecording)
+            await clock.advance(by: .seconds(1))
+            #expect(await eventually { call.meetings.phase == .idle })
+            #expect(call.transcript?.meeting.ending == .quiet)
+        }
+    }
+
+    // ADR 0017 D53
     @Test func anAppSeenOnTheMicrophoneEndsByTheMicrophoneNotByQuiet() async throws {
         try await MeetingCoordinatorTests().withCall(callApps: []) { call in
             let clock = call.rig.clock
@@ -176,6 +237,20 @@ import Testing
             await call.meetings.stop()
             #expect(call.heard == ["after the take"], "the take said: this is dictation")
             #expect(try call.rig.store.takes(limit: 1).first?.rawText == "hello there")
+        }
+    }
+
+    // ADR 0017 D52
+    @Test func aStartTheMicrophoneWasRefusedNeverAsksAgain() async throws {
+        let asks = MicrophoneAsks(allow: true)
+        try await MeetingCoordinatorTests().withCall(
+            callApps: [], youFails: .microphoneNotAuthorized(.denied),
+            askMicrophone: { asks.ask() }
+        ) { call in
+            #expect(!(await call.meetings.start(.everyApp)))
+            #expect(asks.count == 0, "only a microphone never asked for is asked about")
+            #expect(call.meetings.phase == .idle)
+            #expect(call.meetings.failure == .microphone)
         }
     }
 
