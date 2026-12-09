@@ -2162,3 +2162,9 @@ A Meet connection's signals go into a queue the moment their lines are read, and
 Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.init), `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.init)
 
 As D69 and D70: `deletingSelection`, for the offscreen UI tests, starts History asking whether to delete the selected takes, and `removingAllLearned` starts the Dictionary asking whether to remove that many learned words. Each builds the same question value the page's own button builds, so the sheet the tests open reads the count it was asked with.
+
+### D406. A take test hears what the person was told from the announcements
+
+Where: `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.Announcements, HotkeyTakeTests.withRig), `Tests/AwaazTests/StuckRecognizerTests.swift` (aTakeWhileTheRecognizerIsStuckSaysSoAtOnce, aTakeWaitingOnATurnThatGetsStuckSaysSo)
+
+The hotkey take rig's preview runs on the real clock, so an error caption leaves after its 3 s hold (`Brand.Timing.errorHold`) whether or not a test polling for it has looked yet. Under Address Sanitizer on a GitHub runner a take that waited on a stuck turn was refused and showed "The speech engine is stuck", and `aTakeWaitingOnATurnThatGetsStuckSaysSo` still gave up after 120 s without seeing the caption (run 48181520351). The rig now keeps every line the preview announces, which the preview says once for each caption it shows and which stays, and the two stuck tests wait for the caption there, so a slow poll can no longer miss it. The rig also stops posting those lines to VoiceOver on the machine running the tests. The rig's preview stays on the real clock: only what the stuck tests wait on changes.
