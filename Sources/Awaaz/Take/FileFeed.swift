@@ -20,6 +20,7 @@ nonisolated enum FileFeed {
     static func hear(
         audio: Int32, with recognizer: any SpeechRecognizing, locale: Locale,
         vocabulary: [String], longest: Duration = longest,
+        began: @Sendable (Duration) -> Void = { _ in },
         updates: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async -> Result<Heard, TranscribeFailure> {
         var info = stat()
@@ -39,6 +40,8 @@ nonisolated enum FileFeed {
         guard Double(input.length) / input.processingFormat.sampleRate <= longest.seconds else {
             return .failure(.tooLong)
         }
+        // ADR 0001 D77
+        began(.seconds(Double(input.length) / input.processingFormat.sampleRate))
         guard !Task.isCancelled else { return .failure(.cancelled) }
         let stream: AsyncThrowingStream<TranscriptUpdate, any Error>
         do {
