@@ -134,7 +134,10 @@ import Testing
         "AwaazAudio/TrackMicrophone.swift": .init(
             ["String(describing: device.transport)"], "the device's transport"),
         "AwaazAudio/TrackCapture.swift": .init(["self.name"], "the track's name"),
-        "AwaazAudio/InputUse.swift": .init(["status"], "a failed listener's OSStatus code"),
+        "AwaazAudio/InputUse.swift": .init(
+            ["signal.name", "status"],
+            "a failed listener's audio object number, its four-letter property and scope codes, and its OSStatus code"
+        ),
         "AwaazAudio/SystemAudioGrant.swift": .init(
             ["describe(output.format)", "output", "tapped"],
             "the sample format of the default output and of the tap (rate, channels, bit depth, float or integer), never a device's name"
