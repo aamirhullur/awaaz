@@ -197,6 +197,74 @@ import Testing
         #expect(said.contains("ran past 1 s and could not be stopped"), "\(said)")
     }
 
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aSignalBeforeTheCommandExistsIsHeldUntilItCanStopIt() async throws {
+        let said = try await Self.driven(
+            """
+            import fcntl, os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            lock, pid = os.path.join(sys.argv[2], "lock"), os.path.join(sys.argv[2], "pid")
+            runner = '''
+            import os, signal, subprocess, sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            marker = sys.argv[3]
+            class Popen(subprocess.Popen):
+                def __init__(self, *arguments, **options):
+                    super().__init__(*arguments, **options)
+                    if not os.path.exists(marker):
+                        open(marker, "w").write(str(self.pid))
+                        os.kill(os.getpid(), signal.SIGTERM)
+            bounded.subprocess.Popen = Popen
+            sys.argv = ["bounded.py", "--lock", sys.argv[2], "60", "/bin/sleep", "50"]
+            sys.exit(bounded.main())
+            '''
+            started = subprocess.Popen([sys.executable, "-I", "-c", runner, sys.argv[1], lock, pid])
+            while not (os.path.exists(pid) and open(pid).read()):
+                time.sleep(0.05)
+            holder = open(lock, "a")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            command = int(open(pid).read())
+            running = bounded.alive(command)
+            if running:
+                os.kill(command, signal.SIGKILL)
+            print("alive" if running else "gone", started.wait())
+            """)
+        #expect(said.hasSuffix("gone 143"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aProcessStartedDuringTheGraceInANewSessionIsKilledAndWaitedFor() async throws {
+        let said = try await Self.driven(
+            """
+            import os, signal, subprocess, sys, time
+            sys.path.insert(0, sys.argv[1]); import bounded
+            ready, late = os.path.join(sys.argv[2], "ready"), os.path.join(sys.argv[2], "late")
+            grandchild = "import os, sys, time; os.setsid(); open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(50)"
+            command = ("import signal, subprocess, sys, time; "
+                       "signal.signal(signal.SIGTERM, lambda *_: subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])); "
+                       "open(sys.argv[3], 'w').close(); time.sleep(50)")
+            process = subprocess.Popen([sys.executable, "-c", command, grandchild, late, ready],
+                                       start_new_session=True)
+            while not os.path.exists(ready):
+                time.sleep(0.05)
+            real = bounded.alive
+            def alive(each):
+                while not (os.path.exists(late) and open(late).read()):
+                    time.sleep(0.05)
+                return real(each)
+            bounded.alive, bounded.GRACE = alive, 0.01
+            bounded.stop(process)
+            started = int(open(late).read())
+            running = real(started)
+            if running:
+                os.kill(started, signal.SIGKILL)
+            print("alive" if running else "gone")
+            """)
+        #expect(said.hasSuffix("gone"), "\(said)")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aCommandWithinItsBoundKeepsItsStatus() async throws {
         let ran = try await Self.python([Self.bounded, "30", "/bin/sh", "-c", "exit 3"])
