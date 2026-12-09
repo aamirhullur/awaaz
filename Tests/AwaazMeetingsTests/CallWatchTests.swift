@@ -8,12 +8,14 @@ import Testing
     typealias User = CallWatch.MicUser
 
     private let own = "com.example.awaaz"
-    private let zoom = User(bundleID: "us.zoom.xos", name: "zoom.us")
-    private let slack = User(bundleID: "com.tinyspeck.slackmacgap", name: "Slack")
-    private let parley = User(bundleID: "com.example.parley", name: "Parley")
-    private let chrome = User(bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true)
+    private let zoom = User(bundleID: "us.zoom.xos", name: "zoom.us", isSteady: true)
+    private let slack = User(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", isSteady: true)
+    private let parley = User(bundleID: "com.example.parley", name: "Parley", isSteady: true)
+    private let chrome = User(
+        bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true, isSteady: true)
     private let chromeOnMeet = User(
-        bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true, tab: .meet)
+        bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true, tab: .meet,
+        isSteady: true)
 
     private func call(_ user: User, _ service: CallApps.Service?) -> CallWatch.Call {
         CallWatch.Call(bundleID: user.bundleID, appName: user.name, service: service)
@@ -99,6 +101,103 @@ import Testing
         #expect(watch.micUsers([parley], rules: [:]) == [.ask(call(parley, nil))])
     }
 
+    // ADR 0017 D34
+    @Test func aMicUserIsNotSteadyUntilItSaysSo() {
+        var watch = CallWatch(ownBundleID: own)
+        let unsaid = User(bundleID: parley.bundleID, name: parley.name)
+        #expect(!unsaid.isSteady)
+        #expect(watch.micUsers([unsaid], rules: [:]) == [])
+        #expect(watch.calls.map(\.name) == ["Parley Call"])
+    }
+
+    // ADR 0017 D35
+    @Test func aBrowserCallWithNoServiceIsAskedAboutUnderAlwaysAndTakesNoAlways() {
+        var watch = CallWatch(ownBundleID: own)
+        let plain = call(chrome, nil)
+        #expect(watch.micUsers([chrome], rules: [chrome.bundleID: .always]) == [.ask(plain)])
+        #expect(!watch.takesAlways(plain))
+        var meetInIt = CallWatch(ownBundleID: own)
+        let meet = call(chromeOnMeet, .meet)
+        #expect(
+            meetInIt.micUsers([chromeOnMeet], rules: [chrome.bundleID: .always]) == [.ask(meet)])
+        #expect(meetInIt.takesAlways(meet))
+        var app = CallWatch(ownBundleID: own)
+        #expect(app.micUsers([parley], rules: [:]) == [.ask(call(parley, nil))])
+        #expect(app.takesAlways(call(parley, nil)))
+    }
+
+    // ADR 0017 D34
+    @Test func aCallSteadyWhileAnotherIsAskedAboutIsAskedOnceThatAskCloses() {
+        var watch = CallWatch(ownBundleID: own)
+        let zoomCall = call(zoom, .zoom)
+        let parleyCall = call(parley, nil)
+        #expect(watch.micUsers([zoom], rules: [:]) == [.ask(zoomCall)])
+        #expect(watch.micUsers([zoom, parley], rules: [:]) == [])
+        #expect(watch.answered(zoomCall, rules: [:]) == [.ask(parleyCall)])
+        #expect(watch.asking == parleyCall)
+        #expect(watch.answered(parleyCall, rules: [:]) == [])
+    }
+
+    // ADR 0017 D34
+    @Test func aCallWaitingIsAskedWhenTheAskShowingEndsIsTakenBackOrItsAppQuits() {
+        let zoomCall = call(zoom, .zoom)
+        let parleyCall = call(parley, nil)
+        var ends = CallWatch(ownBundleID: own)
+        _ = ends.micUsers([zoom], rules: [:])
+        _ = ends.micUsers([zoom, parley], rules: [:])
+        #expect(ends.micUsers([parley], rules: [:]) == [.grace(zoomCall)])
+        #expect(ends.graceEnded(zoomCall) == [.ended(zoomCall), .ask(parleyCall)])
+        var never = CallWatch(ownBundleID: own)
+        _ = never.micUsers([zoom], rules: [:])
+        _ = never.micUsers([zoom, parley], rules: [:])
+        #expect(
+            never.micUsers([zoom, parley], rules: [zoom.bundleID: .never])
+                == [.withdraw(zoomCall), .ask(parleyCall)])
+        var quits = CallWatch(ownBundleID: own)
+        _ = quits.micUsers([zoom], rules: [:])
+        _ = quits.micUsers([zoom, parley], rules: [:])
+        #expect(quits.quit(zoom.bundleID) == [.ended(zoomCall), .ask(parleyCall)])
+    }
+
+    // ADR 0017 D34
+    @Test func aCallWaitingOnAnAskIsAskedOnlyWhileItHoldsTheMicrophoneUnderItsRule() {
+        let zoomCall = call(zoom, .zoom)
+        let parleyCall = call(parley, nil)
+        var gone = CallWatch(ownBundleID: own)
+        _ = gone.micUsers([zoom], rules: [:])
+        _ = gone.micUsers([zoom, parley], rules: [:])
+        #expect(gone.micUsers([zoom], rules: [:]) == [.grace(parleyCall)])
+        #expect(gone.answered(zoomCall, rules: [:]) == [])
+        #expect(gone.asking == nil)
+        let meetInSafari = User(
+            bundleID: "com.apple.Safari", name: "Safari", isBrowser: true, tab: .meet,
+            isSteady: true)
+        var never = CallWatch(ownBundleID: own)
+        _ = never.micUsers([chromeOnMeet], rules: [:])
+        _ = never.micUsers([chromeOnMeet, meetInSafari], rules: [:])
+        #expect(never.answered(call(chromeOnMeet, .meet), rules: ["meet": .never]) == [])
+        #expect(never.asking == nil)
+    }
+
+    // ADR 0017 D34
+    @Test func keepingACallAsksNoneWaitingUnlessItsMeetingNeverStarts() {
+        let zoomCall = call(zoom, .zoom)
+        let parleyCall = call(parley, nil)
+        var kept = CallWatch(ownBundleID: own)
+        _ = kept.micUsers([zoom], rules: [:])
+        _ = kept.micUsers([zoom, parley], rules: [:])
+        #expect(kept.answered(zoomCall, keeps: true, rules: [:]) == [])
+        #expect(kept.micUsers([zoom, parley], rules: [:]) == [])
+        #expect(kept.meeting(isRunning: true) == [])
+        #expect(kept.meeting(isRunning: false) == [])
+        #expect(kept.micUsers([zoom, parley], rules: [:]) == [])
+        var failed = CallWatch(ownBundleID: own)
+        _ = failed.micUsers([zoom], rules: [:])
+        _ = failed.micUsers([zoom, parley], rules: [:])
+        #expect(failed.answered(zoomCall, keeps: true, rules: [:]) == [])
+        #expect(failed.meeting(isRunning: false) == [.ask(parleyCall)])
+    }
+
     @Test func aSecondCallAppWhileOneRecordsStartsNoSecondMeeting() {
         var watch = CallWatch(ownBundleID: own)
         let rules: [String: CallRule] = [zoom.bundleID: .always, slack.bundleID: .always]
@@ -130,7 +229,7 @@ import Testing
         var watch = CallWatch(ownBundleID: own)
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
-        watch.answered(zoomCall)
+        watch.answered(zoomCall, rules: [:])
         #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
         #expect(watch.micUsers([zoom], rules: [:]) == [.resume(zoomCall)])
         #expect(watch.graceEnded(zoomCall) == [])
@@ -154,7 +253,7 @@ import Testing
         var watch = CallWatch(ownBundleID: own)
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
-        watch.answered(zoomCall)
+        watch.answered(zoomCall, rules: [:])
         _ = watch.meeting(isRunning: true)
         _ = watch.meeting(isRunning: false)
         #expect(watch.micUsers([zoom], rules: [:]) == [])
@@ -166,7 +265,8 @@ import Testing
     @Test func aTabMovingToAnotherServiceIsANewCallUnderItsRule() {
         var watch = CallWatch(ownBundleID: own)
         let chromeOnZoom = User(
-            bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true, tab: .zoom)
+            bundleID: "com.google.Chrome", name: "Google Chrome", isBrowser: true, tab: .zoom,
+            isSteady: true)
         let meet = call(chromeOnMeet, .meet)
         let zoomTab = call(chromeOnZoom, .zoom)
         #expect(watch.micUsers([chromeOnMeet], rules: [:]) == [.ask(meet)])
@@ -189,7 +289,7 @@ import Testing
         var watch = CallWatch(ownBundleID: own)
         let zoomCall = call(zoom, .zoom)
         _ = watch.micUsers([zoom], rules: [:])
-        watch.answered(zoomCall)
+        watch.answered(zoomCall, rules: [:])
         #expect(watch.micUsers([], rules: [:]) == [.grace(zoomCall)])
         #expect(watch.quit(zoom.bundleID) == [.ended(zoomCall)])
         #expect(watch.graceEnded(zoomCall) == [])

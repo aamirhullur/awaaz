@@ -51,6 +51,14 @@ public enum EventMatch {
         return best.event
     }
 
+    // ADR 0017 D54
+    /// The event a call asked about at `now` in the app `bundleID` is: one under way or starting at most `askLead` after, that carries a link to a call the app runs.
+    public static func askedEvent(
+        at now: Date, in bundleID: String, isBrowser: Bool, among events: [CalendarEvent]
+    ) -> CalendarEvent? {
+        event(recordingAt: now, in: bundleID, isBrowser: isBrowser, among: events, lead: askLead)
+    }
+
     static func isMeeting(_ event: CalendarEvent) -> Bool {
         !event.isAllDay && !event.isCanceled && !event.isFree && !event.youDeclined
             && event.end.timeIntervalSince(event.start) < longest && event.isYours

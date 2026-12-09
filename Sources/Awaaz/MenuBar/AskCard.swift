@@ -9,8 +9,11 @@ struct AskCard: View {
         let ruleName: String
         // ADR 0017 D54
         var event: String? = nil
+        // ADR 0017 D35
+        var takesAlways = true
 
         var title: String { event.map { "Keep \($0) as text?" } ?? "Keep this \(call) as text?" }
+        var neverHelp: String { "Awaaz will not ask about \(ruleName) calls again" }
     }
 
     let ask: Ask
@@ -81,7 +84,7 @@ struct AskCard: View {
                         .font(Brand.Meeting.cardDetail)
                         .foregroundStyle(Brand.Color.textSecondary)
                         .fixedSize()
-                        .help("Awaaz will not ask about \(ask.ruleName) calls again")
+                        .help(ask.neverHelp)
                         .accessibilityLabel("Never ask about \(ask.ruleName) calls")
                         .accessibilityIdentifier("meeting.ask.never")
                     Button("Not now", action: notNow)

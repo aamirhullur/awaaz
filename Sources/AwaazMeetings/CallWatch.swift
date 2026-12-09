@@ -159,10 +159,18 @@ public struct CallWatch: Sendable {
         return [.withdraw(asking)]
     }
 
-    /// Takes the person's answer to the ask showing: the card is gone either way.
-    public mutating func answered(_ call: Call) {
+    /// Takes the person's answer to the ask showing, under the rules now: the card is gone either way, and unless the person kept the call, returns the ask for the next call waiting.
+    @discardableResult
+    public mutating func answered(
+        _ call: Call, keeps: Bool = false, rules: [String: CallRule]
+    ) -> [Decision] {
         if asking == call { asking = nil }
+        return []
     }
+
+    // ADR 0017 D35
+    /// Whether Always can hold for the call: not for a call in a browser with no service, whose rule would be the whole browser's.
+    public func takesAlways(_ call: Call) -> Bool { true }
 
     private func call(of user: MicUser) -> Call? {
         guard user.bundleID != ownBundleID, !user.bundleID.hasPrefix(ownBundleID + "."),

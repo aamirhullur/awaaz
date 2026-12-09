@@ -143,9 +143,12 @@ final class CallWatcher {
     }
 
     func answered(_ call: CallWatch.Call) {
-        watch.answered(call)
+        watch.answered(call, rules: rules())
         if asking == call { ask(nil) }
     }
+
+    // ADR 0017 D35
+    func takesAlways(_ call: CallWatch.Call) -> Bool { watch.takesAlways(call) }
 
     // ADR 0017 D40
     func keep(_ call: CallWatch.Call) {
@@ -263,10 +266,9 @@ final class CallWatcher {
     // ADR 0017 D54
     private func event(for call: CallWatch.Call) -> String? {
         guard let events = schedules[call.bundleID] else { return nil }
-        return EventMatch.event(
-            recordingAt: AppClock.now, in: call.bundleID,
-            isBrowser: browsers[call.bundleID] ?? false, among: events, lead: EventMatch.askLead
-        )?.title
+        return EventMatch.askedEvent(
+            at: AppClock.now, in: call.bundleID, isBrowser: browsers[call.bundleID] ?? false,
+            among: events)?.title
     }
 
     private func ask(_ call: CallWatch.Call?) {
