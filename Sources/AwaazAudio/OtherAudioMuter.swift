@@ -74,6 +74,11 @@ public struct AudioProcess: Equatable, Sendable {
 
     // ADR 0003 D173
     /// Whether the person's exception for the app `bundleID` covers this process: through the app it runs from, its own id or a child id.
+    // ADR 0003 D221
+    var isSpared: Bool {
+        MuteDecision.spared.contains { bundleID.hasPrefix($0) }
+    }
+
     public func belongs(to bundleID: String) -> Bool {
         guard !bundleID.isEmpty else { return false }
         return app == bundleID || self.bundleID == bundleID
@@ -102,7 +107,7 @@ public enum MuteDecision: Equatable, Sendable {
         case nothingPlaying
     }
 
-    /// Never muted and never listed: VoiceOver and spoken content, which a person may be relying on to dictate.
+    /// Never muted, never listed and never recorded: VoiceOver and spoken content, which a person may be relying on.
     public static let spared = [
         "com.apple.VoiceOver", "com.apple.speech", "com.apple.accessibility",
     ]
@@ -113,7 +118,7 @@ public enum MuteDecision: Equatable, Sendable {
     ) -> MuteDecision {
         guard route == .speakers else { return .skip(.headphones) }
         let sparing = processes.filter { process in
-            process.pid == ownPID || spared.contains { process.bundleID.hasPrefix($0) }
+            process.pid == ownPID || process.isSpared
                 || exceptions.contains { process.belongs(to: $0) }
         }
         let spareSet = Set(sparing.map(\.object))

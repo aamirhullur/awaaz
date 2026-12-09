@@ -1,4 +1,5 @@
 import AppKit
+import AwaazStore
 import AwaazTestSupport
 import Foundation
 import GRDB

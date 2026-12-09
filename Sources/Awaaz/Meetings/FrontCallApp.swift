@@ -62,7 +62,7 @@ final class FrontCallApp {
     var start: ManualStart { app.map(ManualStart.app) ?? .everyApp }
 
     @ObservationIgnored private let parts: Parts
-    @ObservationIgnored private var observer: (any NSObjectProtocol)?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     init(parts: Parts = Parts()) {
@@ -72,29 +72,45 @@ final class FrontCallApp {
     isolated deinit { stop() }
 
     func follow() {
-        guard observer == nil else { return }
+        guard observers.isEmpty else { return }
         if let front = parts.front() { activated(front) }
-        observer = parts.workspace.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
+        let noticed: @Sendable (Notification) -> Void = { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let quit = note.name == NSWorkspace.didTerminateApplicationNotification
             MainActor.assumeIsolated {
                 guard let app else { return }
-                self?.activated(running: app)
+                self?.noticed(app, quit: quit)
             }
+        }
+        observers = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ].map { name in
+            parts.workspace.addObserver(forName: name, object: nil, queue: .main, using: noticed)
         }
     }
 
-    private func activated(running app: NSRunningApplication) {
+    private func noticed(_ app: NSRunningApplication, quit: Bool) {
         guard let front = parts.read(app) else { return }
-        activated(front)
+        if quit {
+            self.quit(front.bundleID)
+        } else {
+            activated(front)
+        }
     }
 
     func stop() {
-        if let observer { parts.workspace.removeObserver(observer) }
-        observer = nil
+        for observer in observers { parts.workspace.removeObserver(observer) }
+        observers = []
         reading?.cancel()
         reading = nil
+    }
+
+    func quit(_ bundleID: String) {
+        guard app?.bundleID == bundleID else { return }
+        reading?.cancel()
+        reading = nil
+        app = nil
     }
 
     func activated(_ front: Front) {
