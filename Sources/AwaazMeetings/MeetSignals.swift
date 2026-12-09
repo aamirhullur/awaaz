@@ -25,6 +25,9 @@ public struct MeetSignals: Sendable, Equatable {
 
     /// The names on the call, sorted, the person included.
     public private(set) var roster: [String] = []
+    /// Every name any roster or speaking mark of the call gave, sorted.
+    public var everyone: [String] { seen.sorted() }
+    private var seen: Set<String> = []
     /// The meeting code from the address, when it has one.
     public private(set) var code: String?
     /// Whether the person's microphone is muted, or nil before Meet said.
@@ -43,6 +46,7 @@ public struct MeetSignals: Sendable, Equatable {
     public mutating func list(_ names: [String], code: String?) {
         guard leftAt == nil else { return }
         roster = Array(Set(names)).sorted()
+        seen.formUnion(roster)
         if let code { self.code = code }
     }
 
@@ -55,6 +59,7 @@ public struct MeetSignals: Sendable, Equatable {
         for (other, place) in open where place >= index { open[other] = place + 1 }
         for (other, place) in latest where place >= index { latest[other] = place + 1 }
         turns.insert(Turn(name: name, start: start), at: index)
+        seen.insert(name)
         open[name] = index
         if latest[name].map({ turns[$0].start <= start }) ?? true { latest[name] = index }
     }
@@ -66,6 +71,7 @@ public struct MeetSignals: Sendable, Equatable {
             if let end = turn.end { stopped(turn.name, at: end) }
         }
         if let muted = other.muted { mute(muted) }
+        seen.formUnion(other.seen)
     }
 
     /// Ends that person's open turn; ignored without one, or with an end before its start.

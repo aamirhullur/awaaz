@@ -39,6 +39,19 @@ import Testing
         #expect(signals.code == "abc-defg-hij")
     }
 
+    // ADR 0017 D44
+    @Test func everyoneKeepsTheNamesThatLeftTheRosterOrOnlySpoke() {
+        var signals = MeetSignals()
+        signals.list(["Rin Kato", "Ada Ode"], code: nil)
+        signals.list(["Ada Ode"], code: nil)
+        signals.speaking("Lee Moss", at: at(1))
+        var other = MeetSignals()
+        other.speaking("Bo Lind", at: at(2))
+        signals.merge(other)
+        #expect(signals.roster == ["Ada Ode"])
+        #expect(signals.everyone == ["Ada Ode", "Bo Lind", "Lee Moss", "Rin Kato"])
+    }
+
     @Test func leavingClosesOpenTurnsAndEndsTheRecord() {
         var signals = MeetSignals()
         signals.mute(true)

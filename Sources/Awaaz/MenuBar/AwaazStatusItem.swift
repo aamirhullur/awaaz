@@ -173,7 +173,13 @@ final class AwaazStatusItem: NSObject {
             appIcon: NSRunningApplication.runningApplications(
                 withBundleIdentifier: recording.appBundleID
             ).first?.icon,
-            markKeys: Self.markKeys, actions: actions)
+            markKeys: Self.markKeys, actions: actions,
+            resized: { [weak self, weak window] in
+                Task { @MainActor in
+                    guard let window else { return }
+                    self?.rehang(window)
+                }
+            })
         let host = NSHostingView(rootView: content.meetingSurface(radius: Brand.Meeting.radius))
         // ADR 0011 D380
         host.sizingOptions = [.intrinsicContentSize]
@@ -189,6 +195,12 @@ final class AwaazStatusItem: NSObject {
         place(window, size: host.fittingSize)
         window.drop()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    // ADR 0011 D380
+    private func rehang(_ window: MeetingWindow) {
+        guard panel === window, let host = window.contentView else { return }
+        place(window, size: host.fittingSize)
     }
 
     private func closePanel(then done: @escaping @MainActor () -> Void = {}) {
@@ -334,12 +346,16 @@ private struct LivePanel: View {
     let appIcon: NSImage?
     let markKeys: MarkKeys
     let actions: MeetingPanelContent.Actions
+    // ADR 0011 D380
+    let resized: () -> Void
 
     var body: some View {
         MeetingPanelContent(
             appName: recording.appName, appIcon: appIcon, minute: meetings.minute,
-            isPaused: meetings.isPaused, excerpt: meetings.excerpt, markKeys: markKeys,
+            isPaused: meetings.isPaused, excerpt: meetings.excerpt, people: meetings.people,
+            markKeys: markKeys,
             actions: actions
         )
+        .onChange(of: meetings.people.isEmpty) { resized() }
     }
 }
