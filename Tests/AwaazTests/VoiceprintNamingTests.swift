@@ -5,6 +5,7 @@ import Testing
 
 @testable import Awaaz
 
+// ADR 0016 D23
 @Suite struct VoiceprintNamingTests {
     static let cy = Voiceprint(name: "Cy", embedding: [1, 0], speech: 60)
 

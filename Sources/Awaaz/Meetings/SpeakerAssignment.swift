@@ -24,14 +24,20 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
         }
         var named: [Int: (name: String, source: MeetingSpeakerRecord.NameSource)] = [:]
         for voice in 0..<(sorting?.speakers ?? 0) {
-            if let name = naming?.voices[voice] {
-                named[voice] = (name, .meet)
-            } else if let sorting,
-                case .named(let index) = VoiceprintMatch.match(
-                    sorting.centroids[voice], speech: sorting.speech[voice],
-                    against: voiceprints.map(\.embedding))
-            {
-                named[voice] = (voiceprints[index].name, .voiceprint)
+            if let name = naming?.voices[voice] { named[voice] = (name, .meet) }
+        }
+        // ADR 0016 D23
+        if let sorting {
+            let unnamed = (0..<sorting.speakers).filter { named[$0] == nil }
+            let meet = Set(named.values.map(\.name))
+            let matches = VoiceprintMatch.match(
+                unnamed.map { (voice: sorting.centroids[$0], speech: sorting.speech[$0]) },
+                against: voiceprints.map(\.embedding),
+                taken: Set(voiceprints.indices.filter { meet.contains(voiceprints[$0].name) }))
+            for (voice, match) in zip(unnamed, matches) {
+                if case .named(let index) = match {
+                    named[voice] = (voiceprints[index].name, .voiceprint)
+                }
             }
         }
         enum Key: Hashable {
@@ -77,8 +83,7 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
                 } else {
                     .voiceprint
                 }
-            let teaching = group.voices.filter { named[$0]?.source == source }
-            let heard = sorting.flatMap { Self.voice(of: teaching, in: $0) }
+            let heard = sorting.flatMap { Self.voice(of: group.voices, in: $0) }
             return MeetingSpeakerRecord(
                 label: index + 1, name: group.name, nameSource: source,
                 voice: heard?.voice, speech: heard?.speech)
