@@ -1,0 +1,64 @@
+name: Window churn
+
+on:
+  push:
+    branches: [test/window-churn]
+
+permissions:
+  contents: read
+
+jobs:
+  churn:
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-verify
+            ~/Library/Caches/awaaz-verify
+          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        run: script/restore-mtimes.py .build-verify/file-times.json
+      - name: Build
+        run: swift build --build-tests --scratch-path .build-verify
+      - name: Churn
+        env:
+          AWAAZ_CHURN: "6000"
+        run: |
+          set +e
+          out=.build-verify/churn
+          mkdir -p "$out/reports"
+          touch "$out/started"
+          for round in 1 2 3 4 5 6 7 8; do
+            for mode in fresh kept pooled; do
+              log="$out/$mode-$round.log"
+              began=$(date +%s)
+              AWAAZ_CHURN_MODE=$mode swift test --skip-build --scratch-path .build-verify \
+                --filter WindowChurnStress > "$log" 2>&1
+              status=$?
+              took=$(( $(date +%s) - began ))
+              crash=$(grep -c 'count underflow' "$log")
+              done_line=$(grep -o 'churned [0-9]* windows' "$log" | head -1)
+              echo "$mode round $round: exit $status, ${took}s, underflow lines $crash, ${done_line:-did not finish}" | tee -a "$out/summary.txt"
+            done
+          done
+          find ~/Library/Logs/DiagnosticReports -name '*.ips' -newer "$out/started" -exec cp {} "$out/reports/" \; 2>/dev/null
+          ls "$out/reports" | tee -a "$out/summary.txt"
+          for mode in fresh kept pooled; do
+            echo "$mode: $(grep -c "^$mode round .*exit 0," "$out/summary.txt") of 8 processes exited 0, $(grep "^$mode round" "$out/summary.txt" | grep -vc 'underflow lines 0,') with an underflow" | tee -a "$out/summary.txt"
+          done
+          cat "$out/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-churn
+          path: .build-verify/churn
