@@ -22,6 +22,10 @@ public struct AudioDevices: Sendable {
         }
     }
 
+    static func inputIDs() -> [AudioDeviceID] {
+        deviceIDs(of: AudioObjectID(kAudioObjectSystemObject)).filter(hasInputStreams)
+    }
+
     /// The first input whose uid or name appears in `priority`, else the default input, else the first input.
     public static func pick(priority: [String]) -> AudioDevice? {
         pick(priority: priority, from: inputs(), lidClosed: isLidClosed)
