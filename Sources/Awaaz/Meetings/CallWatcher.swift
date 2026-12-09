@@ -24,7 +24,7 @@ final class CallWatcher {
         }
         var workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
         var clock: any Clock<Duration> = ContinuousClock()
-        // ADR 0017 D50
+        // ADR 0017 D54
         var calendar: any MeetingCalendar = NoCalendar()
 
         static var quiet: Parts {
@@ -53,7 +53,7 @@ final class CallWatcher {
 
     private(set) var calls: [CallWatch.Call] = []
     private(set) var asking: CallWatch.Call?
-    // ADR 0017 D50
+    // ADR 0017 D54
     private(set) var askingEvent: String?
     @ObservationIgnored var starts: ((CallWatch.Call) async -> Bool)?
     @ObservationIgnored var rules: () -> [String: CallRule] = { [:] }
@@ -244,7 +244,7 @@ final class CallWatcher {
         schedules[bundleID] = nil
     }
 
-    // ADR 0017 D50
+    // ADR 0017 D54
     private func readCalendar(for bundleID: String) {
         reads[bundleID]?.cancel()
         schedules[bundleID] = nil
@@ -260,7 +260,7 @@ final class CallWatcher {
         }
     }
 
-    // ADR 0017 D50
+    // ADR 0017 D54
     private func event(for call: CallWatch.Call) -> String? {
         guard let events = schedules[call.bundleID] else { return nil }
         return EventMatch.event(

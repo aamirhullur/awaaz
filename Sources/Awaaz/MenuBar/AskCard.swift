@@ -7,7 +7,7 @@ struct AskCard: View {
         let bundleID: String
         let call: String
         let ruleName: String
-        // ADR 0017 D50
+        // ADR 0017 D54
         var event: String? = nil
 
         var title: String { event.map { "Keep \($0) as text?" } ?? "Keep this \(call) as text?" }
