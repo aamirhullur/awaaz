@@ -55,6 +55,7 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     private(set) var isFollowing = true
+    var assisted = false
     private var asked = Scroll.stay
     private var from: CGFloat?
     private var scrolling = false
