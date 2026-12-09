@@ -41,6 +41,9 @@ public struct MeetMarks: Sendable, Equatable {
     // ADR 0017 D42
     /// The lags tried between Meet's marks and the call track, Meet's late: the marks are shifted back by the one that lines them up best.
     public static let lags: [Double] = Array(stride(from: -1.0, through: 2.0, by: 0.125))
+    // ADR 0017 D45
+    /// The most recent call lines the lag is read from, and named again, while the call goes on.
+    public static let lagLines = 30
     /// A line takes a name only when its marks cover this share of it...
     public static let leastShare = 0.3
     /// ...and this share more than the next name's.

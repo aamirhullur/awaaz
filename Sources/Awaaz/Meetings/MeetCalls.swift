@@ -16,6 +16,8 @@ final class MeetCalls {
 
     private(set) var meetings: [Key: MeetSignals] = [:]
     @ObservationIgnored var now: () -> Date = Date.init
+    // ADR 0017 D45
+    @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored private var keys: [Int: Key] = [:]
     @ObservationIgnored private var members: [Key: Set<Int>] = [:]
     @ObservationIgnored private var order: [Key: Int] = [:]
@@ -64,6 +66,7 @@ final class MeetCalls {
         case .left:
             depart(call, from: key)
         }
+        changed?()
     }
 
     func end() {
@@ -71,6 +74,7 @@ final class MeetCalls {
         for key in meetings.keys { meetings[key]?.leave(at: time) }
         keys = [:]
         members = [:]
+        changed?()
     }
 
     private static func key(for signal: MeetSignal, call: Int) -> Key {

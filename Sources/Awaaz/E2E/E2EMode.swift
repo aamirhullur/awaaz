@@ -21,6 +21,7 @@ nonisolated enum E2EMode {
     // ADR 0013 D34
     static let carryFlag = "--e2e-carry"
     static let answersOtherAppsFlag = "--e2e-answers-other-apps"
+    static let meetNamesFlag = "--e2e-meet-names"
     static let defaultHeard = "hello from the end to end harness"
 
     static let root: URL? = root(
@@ -120,10 +121,12 @@ nonisolated enum E2EMode {
             E2EFixture.seedDefaults(UserDefaults.standard)
             let holds = CommandLine.arguments.contains(holdToTalkFlag)
             let answers = CommandLine.arguments.contains(answersOtherAppsFlag)
-            if holds || answers {
+            let meetNames = CommandLine.arguments.contains(meetNamesFlag)
+            if holds || answers || meetNames {
                 var settings = Settings()
                 settings.tapsToToggle = !holds
                 settings.otherAppsMay = answers ? [.hearFiles, .readTakes] : []
+                if meetNames { settings.otherAppsMay.insert(.meetNames) }
                 settings.save(to: .standard)
             }
             seedsFixture = true
