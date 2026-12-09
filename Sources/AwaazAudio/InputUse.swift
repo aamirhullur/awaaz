@@ -142,7 +142,7 @@ private final class InputWatch: Sendable {
     }
 
     // ADR 0003 D220
-    static let tie: Duration = .seconds(1)
+    static let tie: Duration = .milliseconds(250)
 
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input-use")
     private let state = Mutex(State())

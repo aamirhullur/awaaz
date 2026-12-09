@@ -64,6 +64,7 @@ final class CallWatcher {
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var graces: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var forgets: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var held: (call: CallWatch.Call, kept: Bool)?
     @ObservationIgnored private var quitting: Set<String> = []
     @ObservationIgnored private var starting: CallWatch.Call?
@@ -111,6 +112,8 @@ final class CallWatcher {
         observers = []
         for grace in graces.values { grace.cancel() }
         graces = [:]
+        for forget in forgets.values { forget.cancel() }
+        forgets = [:]
         tabs = [:]
         seen = nil
     }
@@ -159,12 +162,22 @@ final class CallWatcher {
     // ADR 0017 D39
     private func saw(_ use: AudioUse) {
         guard use.recording != seen?.recording || use.unheard != seen?.unheard else { return }
+        let wasUnheard = seen?.unheard ?? []
         seen = use
         let apps = use.recording
         quitting.formIntersection(apps)
         // ADR 0017 D49
-        for gone in self.apps.subtracting(apps) where tabs[gone]?.service == nil {
-            tabs[gone] = nil
+        let retook = wasUnheard.subtracting(use.unheard).intersection(apps).intersection(self.apps)
+        for back in retook where browsers[back] == true && tabs[back] == nil {
+            tabs[back] = Tab(generation: -1)
+        }
+        for gone in self.apps.subtracting(apps)
+        where browsers[gone] == true && tabs[gone]?.service == nil {
+            tabs[gone] = Tab(generation: -1)
+            forget(gone)
+        }
+        for back in apps.subtracting(self.apps) {
+            forgets.removeValue(forKey: back)?.cancel()
         }
         self.apps = apps
         evaluate()
@@ -177,6 +190,7 @@ final class CallWatcher {
     func quit(_ bundleID: String) {
         if apps.contains(bundleID) { quitting.insert(bundleID) }
         tabs[bundleID] = nil
+        forgets.removeValue(forKey: bundleID)?.cancel()
         act(on: watch.quit(bundleID))
         calls = watch.calls
     }
@@ -285,6 +299,18 @@ final class CallWatcher {
             starting = nil
             if !started { logger.error("call watch: a call its rule records did not start") }
             act(on: watch.meeting(isRunning: meetingRuns()))
+        }
+    }
+
+    // ADR 0017 D49
+    private func forget(_ bundleID: String) {
+        forgets[bundleID]?.cancel()
+        forgets[bundleID] = Task { [weak self, clock = parts.clock] in
+            try? await clock.sleep(for: MeetingCoordinator.endGrace)
+            guard !Task.isCancelled, let self else { return }
+            forgets[bundleID] = nil
+            guard !apps.contains(bundleID), tabs[bundleID]?.service == nil else { return }
+            tabs[bundleID] = nil
         }
     }
 
