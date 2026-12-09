@@ -147,6 +147,13 @@ extension OffscreenUI {
                     true
                 ),
                 (
+                    "event",
+                    AskCard.Ask(
+                        bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                        event: "Design review"),
+                    false
+                ),
+                (
                     "long",
                     AskCard.Ask(
                         bundleID: "com.example.longname",

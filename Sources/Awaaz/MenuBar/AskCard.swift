@@ -7,23 +7,30 @@ struct AskCard: View {
         let bundleID: String
         let call: String
         let ruleName: String
+        // ADR 0017 D50
+        var event: String? = nil
+
+        var title: String { event.map { "Keep \($0) as text?" } ?? "Keep this \(call) as text?" }
     }
 
     let ask: Ask
     let icon: NSImage?
     let keep: (Bool) -> Void
     let notNow: () -> Void
+    let never: () -> Void
     @State private var always: Bool
 
     init(
         ask: Ask, icon: NSImage? = nil, always: Bool = false,
         keep: @escaping (Bool) -> Void = { _ in },
-        notNow: @escaping () -> Void = {}
+        notNow: @escaping () -> Void = {},
+        never: @escaping () -> Void = {}
     ) {
         self.ask = ask
         self.icon = icon
         self.keep = keep
         self.notNow = notNow
+        self.never = never
         _always = State(initialValue: always)
     }
 
@@ -51,7 +58,7 @@ struct AskCard: View {
             .frame(width: Brand.Meeting.askIconSize, height: Brand.Meeting.askIconSize)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Brand.Meeting.cardTextGap) {
-                Text("Keep this \(ask.call) as text?")
+                Text(ask.title)
                     .font(Brand.Meeting.title)
                     .foregroundStyle(Brand.Color.textPrimary)
                     .lineLimit(2)
@@ -68,6 +75,15 @@ struct AskCard: View {
                         .lineLimit(1)
                         .accessibilityIdentifier("meeting.ask.always")
                     Spacer(minLength: Brand.Meeting.cardButtonGap)
+                    // ADR 0011 D387
+                    Button("Never ask", action: never)
+                        .buttonStyle(.plain)
+                        .font(Brand.Meeting.cardDetail)
+                        .foregroundStyle(Brand.Color.textSecondary)
+                        .fixedSize()
+                        .help("Awaaz will not ask about \(ask.ruleName) calls again")
+                        .accessibilityLabel("Never ask about \(ask.ruleName) calls")
+                        .accessibilityIdentifier("meeting.ask.never")
                     Button("Not now", action: notNow)
                         .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
                         .fixedSize()

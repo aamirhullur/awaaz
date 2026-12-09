@@ -11,14 +11,18 @@ public struct CallWatch: Sendable {
         public let isBrowser: Bool
         /// The call service the browser's tab shows, nil when none is known or for an app that is not a browser.
         public let tab: CallApps.Service?
+        /// Whether it has held a microphone for 2 s in a row, as an app must before it is asked about or started.
+        public let isSteady: Bool
 
         public init(
-            bundleID: String, name: String, isBrowser: Bool = false, tab: CallApps.Service? = nil
+            bundleID: String, name: String, isBrowser: Bool = false, tab: CallApps.Service? = nil,
+            isSteady: Bool = true
         ) {
             self.bundleID = bundleID
             self.name = name
             self.isBrowser = isBrowser
             self.tab = tab
+            self.isSteady = isSteady
         }
     }
 
@@ -47,9 +51,6 @@ public struct CallWatch: Sendable {
         // ADR 0017 D34
         /// The call's identity: its app and its service, so a browser tab that moves from one service to another is a new call.
         public var id: String { "\(bundleID)#\(service?.rawValue ?? "")" }
-
-        /// Whether it is a call Awaaz asks about on its own: a call app on the table or a call service in a browser tab; any other app on the microphone is only offered in the Record menu.
-        public var isKnown: Bool { service != nil }
     }
 
     /// What the app does about a call.
@@ -86,11 +87,14 @@ public struct CallWatch: Sendable {
 
     /// Takes the apps using a microphone now and the person's rules, and returns what to do.
     public mutating func micUsers(_ users: [MicUser], rules: [String: CallRule]) -> [Decision] {
-        calls = users.compactMap(call(of:)).sorted {
+        let found = users.compactMap { user in call(of: user).map { (call: $0, user: user) } }
+        calls = found.map { $0.call }.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         let onMicrophone = Dictionary(
-            calls.filter(\.isKnown).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            calls.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // ADR 0017 D34
+        let steady = Set(found.filter { $0.user.isSteady }.map { $0.call.id })
         var decisions: [Decision] = []
         // ADR 0017 D34
         if let asking {
@@ -108,7 +112,7 @@ public struct CallWatch: Sendable {
                 decisions.append(.resume(call))
             }
         }
-        for call in calls where call.isKnown && known[call.id] == nil {
+        for call in calls where steady.contains(call.id) && known[call.id] == nil {
             known[call.id] = call
             guard !meetingRuns, asking == nil else { continue }
             switch rules[call.ruleKey] ?? .ask {

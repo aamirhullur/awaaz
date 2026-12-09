@@ -20,6 +20,14 @@ import Testing
     static let parley = "com.example.parley"
     static let parleyCall = CallWatch.Call(bundleID: parley, appName: "Parley", service: nil)
 
+    // ADR 0017 D34
+    static func holds(_ clock: TestClock) async -> Bool {
+        let held = clock.now.advanced(by: CallWatcher.hold)
+        guard await eventually({ clock.deadlines.contains(held) }) else { return false }
+        await clock.advance(by: CallWatcher.hold)
+        return true
+    }
+
     final class Tabs {
         var sites: [pid_t: String] = [:]
         var reads = 0
@@ -90,12 +98,8 @@ import Testing
             set { tabs.sites[CallWatcherTests.own] = newValue }
         }
 
-        // ADR 0017 D34
         func holdsTheMicrophone() async -> Bool {
-            let held = clock.now.advanced(by: CallWatcher.hold)
-            guard await eventually({ self.clock.deadlines.contains(held) }) else { return false }
-            await clock.advance(by: CallWatcher.hold)
-            return true
+            await CallWatcherTests.holds(clock)
         }
 
         func switchTab(to site: String) {
@@ -108,6 +112,10 @@ import Testing
         func callOn(_ site: String) async -> Bool {
             self.site = site
             microphone.post([ember])
+            let named = await eventually {
+                self.watcher.calls.contains { $0.bundleID == ember && $0.service != nil }
+            }
+            guard named, await holdsTheMicrophone() else { return false }
             return await eventually { self.watcher.asking?.bundleID == ember }
         }
     }
@@ -115,6 +123,7 @@ import Testing
     @Test func aCallAppOnTheMicrophoneIsAskedAboutAndOfferedByItsService() async {
         let rig = Rig()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         #expect(
             rig.watcher.calls.map(CallApp.init).map(MeetingMenu.recordTitle) == ["Record Zoom Call"]
@@ -152,16 +161,21 @@ import Testing
         let rig = Rig(rules: ["meet": .always])
         rig.site = "meet.google.com"
         rig.microphone.post([Self.ember])
+        #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.started == [Self.meet] })
         #expect(rig.watcher.asking == nil)
     }
 
-    @Test func aBrowserIsAskedAboutOnlyWhenItsTabIsACall() async {
+    // ADR 0017 D34
+    @Test func aBrowserOnAPageThatIsNoCallIsAskedAboutUnderItsOwnName() async {
         let rig = Rig()
         rig.site = "docs.example.com"
         rig.microphone.post([Self.ember])
-        #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls.count == 1 })
+        #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls == [Self.emberCall] })
         #expect(rig.watcher.asking == nil)
+        #expect(await rig.holdsTheMicrophone())
+        #expect(await eventually { rig.watcher.asking == Self.emberCall })
         #expect(await Rig().callOn("meet.google.com"))
     }
 
@@ -184,23 +198,25 @@ import Testing
         rig.site = "call.example.org"
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.tabs.reads == 1 && rig.watcher.calls == [Self.emberCall] })
+        #expect(await rig.holdsTheMicrophone())
         rig.switchTab(to: "app.slack.com")
         rig.microphone.post([Self.ember, "us.zoom.xos"])
         #expect(await eventually { rig.watcher.calls.count == 2 })
         #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
         #expect(rig.tabs.reads == 1)
-        #expect(rig.watcher.asking == Self.zoom)
+        #expect(await eventually { rig.watcher.asking == Self.emberCall })
     }
 
     // ADR 0017 D48
     @Test func aBrowserOnTheMicrophoneBeforeTheWatchStartsIsNotNamedByItsFrontTab() async {
         let rig = Rig(onMicrophone: [Self.ember], site: "app.slack.com")
         #expect(await eventually { rig.tabs.probes == 1 })
+        #expect(await rig.holdsTheMicrophone())
         rig.microphone.post([Self.ember, "us.zoom.xos"])
         #expect(await eventually { rig.watcher.calls.count == 2 })
         #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
         #expect(rig.tabs.reads == 0)
-        #expect(rig.watcher.asking == Self.zoom)
+        #expect(await eventually { rig.watcher.asking == Self.emberCall })
     }
 
     // ADR 0017 D48
@@ -209,16 +225,19 @@ import Testing
         rig.site = "meet.google.com"
         rig.microphone.post([Self.ember], unheard: [Self.ember])
         #expect(await eventually { rig.tabs.probes == 1 })
+        #expect(await rig.holdsTheMicrophone())
         rig.microphone.post([Self.ember, "us.zoom.xos"])
         #expect(await eventually { rig.watcher.calls.count == 2 })
         #expect(rig.watcher.calls.filter { $0.bundleID == Self.ember } == [Self.emberCall])
         #expect(rig.tabs.reads == 0)
         #expect(rig.started.isEmpty)
+        #expect(await eventually { rig.watcher.asking == Self.emberCall })
     }
 
     @Test func theAskGoesOnlyOnceTheCallHasBeenOffTheMicrophoneForTheGrace() async {
         let rig = Rig()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         rig.microphone.post([])
         #expect(await eventually { rig.clock.sleeping == 1 })
@@ -288,10 +307,11 @@ import Testing
         #expect(await rig.callOn("meet.google.com"))
         rig.watcher.answered(Self.meet)
         rig.microphone.post([])
-        #expect(await eventually { rig.clock.sleeping == 1 })
+        let grace = rig.clock.now.advanced(by: MeetingCoordinator.endGrace)
+        #expect(await eventually { rig.clock.deadlines == [grace] })
         rig.site = "app.zoom.us"
         rig.microphone.post([Self.ember])
-        #expect(await eventually { rig.clock.sleeping == 0 })
+        #expect(await eventually { !rig.clock.deadlines.contains(grace) })
         #expect(rig.watcher.calls == [Self.meet])
         #expect(rig.tabs.reads == 1)
         #expect(rig.started.isEmpty)
@@ -301,6 +321,7 @@ import Testing
         await rig.clock.advance(by: MeetingCoordinator.endGrace)
         #expect(await eventually { rig.watcher.calls.isEmpty })
         rig.microphone.post([Self.ember])
+        #expect(await rig.holdsTheMicrophone())
         let zoomTab = CallWatch.Call(bundleID: Self.ember, appName: "Ember", service: .zoom)
         #expect(await eventually { rig.started == [zoomTab] })
         #expect(rig.tabs.reads == 2)
@@ -309,6 +330,7 @@ import Testing
     @Test func anAppThatQuitsEndsItsCallAtOnce() async {
         let rig = Rig()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         rig.watcher.quit("us.zoom.xos")
         #expect(rig.watcher.asking == nil)
@@ -322,6 +344,7 @@ import Testing
         rig.site = "meet.google.com"
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        #expect(await rig.holdsTheMicrophone())
         for _ in 0..<20 { await Task.yield() }
         #expect(rig.started.isEmpty)
         rig.ready = true
@@ -335,6 +358,7 @@ import Testing
         rig.site = "meet.google.com"
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        #expect(await rig.holdsTheMicrophone())
         rig.microphone.post([])
         #expect(await eventually { rig.clock.sleeping == 1 })
         await rig.clock.advance(by: MeetingCoordinator.endGrace)
@@ -344,6 +368,7 @@ import Testing
         for _ in 0..<20 { await Task.yield() }
         #expect(rig.started.isEmpty)
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
     }
 
@@ -353,6 +378,7 @@ import Testing
         rig.site = "meet.google.com"
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        #expect(await rig.holdsTheMicrophone())
         rig.microphone.post([])
         #expect(await eventually { rig.clock.sleeping == 1 })
         rig.ready = true
@@ -366,6 +392,7 @@ import Testing
         rig.site = "meet.google.com"
         rig.microphone.post([Self.ember])
         #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        #expect(await rig.holdsTheMicrophone())
         rig.rules = ["meet": .never]
         rig.ready = true
         rig.watcher.startsAllowed()
@@ -376,6 +403,7 @@ import Testing
     @Test func aRuleSetToNeverTakesTheAskBackAtOnce() async {
         let rig = Rig()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         rig.rules = ["us.zoom.xos": .never]
         rig.watcher.rulesChanged()
@@ -385,25 +413,30 @@ import Testing
     @Test func anAppThatQuitsIsNotAskedAboutAgainWhileTheMicrophoneLags() async {
         let rig = Rig()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         rig.watcher.quit("us.zoom.xos")
         rig.microphone.post(["us.zoom.xos", Self.ember])
         #expect(await eventually { rig.tabs.reads == 1 })
-        for _ in 0..<20 { await Task.yield() }
-        #expect(rig.watcher.asking == nil)
+        #expect(await rig.holdsTheMicrophone())
+        #expect(await eventually { rig.watcher.asking == Self.emberCall })
         #expect(rig.watcher.calls.map(\.bundleID) == [Self.ember])
+        rig.watcher.answered(Self.emberCall)
         rig.microphone.post([])
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom }, "a relaunch is a new call")
     }
 
     @Test func anAppRelaunchedWhileTheMicrophoneLagsIsAskedAboutAgain() async {
         let rig = Rig()
         rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
         rig.watcher.quit("us.zoom.xos")
         #expect(rig.watcher.asking == nil)
         rig.watcher.launched("us.zoom.xos")
+        #expect(await rig.holdsTheMicrophone())
         #expect(await eventually { rig.watcher.asking == Self.zoom })
     }
 
@@ -463,6 +496,7 @@ import Testing
 
     final class App {
         let microphone = FakeInputUse()
+        let clock = TestClock()
         let folder = URL(filePath: NSTemporaryDirectory()).appending(
             path: "cw-\(UUID().uuidString.prefix(8))")
         let call: Gate
@@ -479,6 +513,7 @@ import Testing
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
             var callParts = CallWatcher.Parts.quiet
             callParts.inputUse = microphone
+            callParts.clock = clock
             callParts.open = {
                 [
                     CallApp.OpenApp(pid: 10, bundleID: "us.zoom.xos", policy: .regular),
@@ -501,6 +536,10 @@ import Testing
                 callParts: callParts)
         }
 
+        func holdsTheMicrophone() async -> Bool {
+            await CallWatcherTests.holds(clock)
+        }
+
         isolated deinit {
             try? FileManager.default.removeItem(at: folder)
         }
@@ -515,6 +554,7 @@ import Testing
         #expect(await eventually { app.call.isWaiting })
         app.microphone.post(["us.zoom.xos"])
         #expect(await eventually { app.state.callWatcher.calls == [Self.zoom] })
+        #expect(await app.holdsTheMicrophone())
         for _ in 0..<20 { await Task.yield() }
         #expect(app.state.callWatcher.asking == nil)
         app.call.open()
@@ -525,6 +565,7 @@ import Testing
     @Test func aRuleSetToNeverInSettingsTakesTheAskBack() async throws {
         let app = try App()
         app.microphone.post(["us.zoom.xos"])
+        #expect(await app.holdsTheMicrophone())
         #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
         app.state.settings.callRules["us.zoom.xos"] = .never
         #expect(await eventually { app.state.callWatcher.asking == nil })
