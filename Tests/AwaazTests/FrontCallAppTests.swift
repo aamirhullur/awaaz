@@ -106,4 +106,29 @@ import Testing
         #expect(await eventually { front.start == .app(Self.app(Self.facetime)) })
         front.stop()
     }
+
+    @Test func anAppThatQuitsIsForgottenAndAnotherQuittingIsNot() {
+        let front = Self.tracker()
+        front.activated(Self.facetime)
+        front.quit(Self.inkpad.bundleID)
+        #expect(front.start == .app(Self.app(Self.facetime)))
+        front.quit(Self.facetime.bundleID)
+        #expect(front.start == .everyApp)
+    }
+
+    @Test func anAppQuittingIsHeardFromTheWorkspace() async {
+        let workspace = NotificationCenter()
+        var parts = FrontCallApp.Parts.quiet
+        parts.workspace = workspace
+        parts.front = { Self.facetime }
+        parts.read = { _ in Self.facetime }
+        let front = FrontCallApp(parts: parts)
+        front.follow()
+        #expect(front.start == .app(Self.app(Self.facetime)))
+        workspace.post(
+            name: NSWorkspace.didTerminateApplicationNotification, object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        #expect(await eventually { front.start == .everyApp })
+        front.stop()
+    }
 }

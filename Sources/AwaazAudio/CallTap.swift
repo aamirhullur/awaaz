@@ -18,10 +18,12 @@ public final class CallTap: TrackCapturing {
     }
 
     // ADR 0003 D221
-    /// A tap on every process but Awaaz's own: all the sound this Mac plays, for a meeting started with no app to name.
+    /// A tap on every process but Awaaz's own and the spared ones: what this Mac plays, for a meeting started with no app to name.
     public static func everyApp() -> CallTap {
-        CallTap(matching: { _ in true })
+        CallTap(matching: everyAppMatches)
     }
+
+    static let everyAppMatches: @Sendable (AudioProcess) -> Bool = { !$0.isSpared }
 
     init(
         matching matches: @escaping @Sendable (AudioProcess) -> Bool, ownPID: pid_t = getpid(),

@@ -50,6 +50,20 @@ import Testing
             recordingAt: start, in: app, isBrowser: Browsers.contains(app), among: events)?.title
     }
 
+    // ADR 0017 D50
+    @Test func aMeetingOfEveryAppCanBeAnEventOfAnyService() {
+        let facetime = Self.event(
+            "Weekly sync", from: 0, to: 30, notes: "https://facetime.apple.com/join#v=1&p=example")
+        #expect(
+            EventMatch.event(recordingAt: Self.start, in: nil, isBrowser: false, among: [facetime])?
+                .title == "Weekly sync")
+        #expect(
+            EventMatch.event(
+                recordingAt: Self.start, in: Self.slack, isBrowser: false, among: [facetime])
+                == nil,
+            "an app that is not FaceTime still cannot be a FaceTime call")
+    }
+
     @Test func anEventInProgressAtTheStartIsTheMeeting() {
         #expect(Self.match([Self.event("Kestrel standup", from: -5, to: 25)]) == "Kestrel standup")
         #expect(Self.match([Self.event("Begins now", from: 0, to: 30)]) == "Begins now")
