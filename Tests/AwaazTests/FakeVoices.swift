@@ -113,6 +113,8 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         }
     }
 
+    func voicesSoFar() async -> LiveVoices? { nil }
+
     func finish() async throws -> SpeakerSorting {
         await withTaskCancellationHandler {
             await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
