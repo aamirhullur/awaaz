@@ -19,12 +19,22 @@ final class MeetCalls {
     @ObservationIgnored private var keys: [Int: Key] = [:]
     @ObservationIgnored private var members: [Key: Set<Int>] = [:]
     @ObservationIgnored private var order: [Key: Int] = [:]
+    @ObservationIgnored private var began: [Key: Date] = [:]
     @ObservationIgnored private var begun = 0
 
     var live: MeetSignals? {
         meetings.filter { $0.value.leftAt == nil }.max {
             order[$0.key, default: 0] < order[$1.key, default: 0]
         }?
+        .value
+    }
+
+    // ADR 0017 D44
+    func record(from start: Date, to end: Date) -> MeetSignals? {
+        meetings.filter { key, record in
+            began[key].map { $0 <= end } == true && (record.leftAt.map { $0 >= start } ?? true)
+        }
+        .max { order[$0.key, default: 0] < order[$1.key, default: 0] }?
         .value
     }
 
@@ -41,7 +51,12 @@ final class MeetCalls {
         case .roster(let names, let code):
             meetings[key]?.list(names, code: code)
         case .speaking(let name, let start):
+            let before = meetings[key]?.turns.count
             meetings[key]?.speaking(name, at: Self.date(start))
+            // ADR 0017 D44
+            if before == 0, meetings[key]?.turns.count == 1 {
+                Logger.app.notice("a Meet call's first speaking mark arrived")
+            }
         case .stopped(let name, let end):
             meetings[key]?.stopped(name, at: Self.date(end))
         case .muted(let value):
@@ -82,6 +97,7 @@ final class MeetCalls {
         }
         begun += 1
         order[key] = begun
+        began[key] = now()
         meetings[key] = MeetSignals()
         Logger.app.notice("a Meet call began sending names")
     }
@@ -89,6 +105,7 @@ final class MeetCalls {
     private func forget(_ key: Key) {
         meetings[key] = nil
         order[key] = nil
+        began[key] = nil
         for call in members.removeValue(forKey: key) ?? [] { keys[call] = nil }
     }
 
@@ -99,12 +116,14 @@ final class MeetCalls {
         let found = Key.code(code)
         let record = meetings[known] ?? MeetSignals()
         let position = order[known]
+        let start = began[known]
         forget(known)
         if let target = meetings[found], target.leftAt == nil {
             meetings[found]?.merge(record)
         } else {
             meetings[found] = record
             order[found] = position ?? begun
+            began[found] = start ?? now()
         }
         keys[call] = found
         members[found, default: []].insert(call)
@@ -117,7 +136,11 @@ final class MeetCalls {
         guard members[key]?.isEmpty ?? true else { return }
         members[key] = nil
         meetings[key]?.leave(at: now())
-        Logger.app.notice("a Meet call ended")
+        // ADR 0017 D44
+        let record = meetings[key]
+        Logger.app.notice(
+            "a Meet call ended with \(record?.roster.count ?? 0, privacy: .public) names on its roster and \(record?.turns.count ?? 0, privacy: .public) speaking marks"
+        )
     }
 
     private static func date(_ milliseconds: Int64) -> Date {

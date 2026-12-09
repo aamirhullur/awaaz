@@ -424,6 +424,7 @@ final class MeetingCoordinator {
         }
         if let naming = live?.naming { await wait(on: naming, until: namingEnds) }
         guard live?.id == recording.id else { return }
+        let callIsBrowser = live?.callIsBrowser == true
         takes.dictating = nil
         live = nil
         // ADR 0017 D22
@@ -431,9 +432,19 @@ final class MeetingCoordinator {
         var saved: SavedMeeting?
         if let store {
             do {
+                // ADR 0017 D44
+                let call =
+                    callIsBrowser
+                    ? self.meet.record(from: recording.startedAt, to: AppClock.now) : nil
+                logMeet(call, of: recording)
+                let marks = call.map {
+                    MeetMarks($0, since: recording.startedAt, now: AppClock.now)
+                }
+                if let call, let marks { await Self.keep(call, marks, of: recording.id, in: store) }
+                let speaker = closing.speaker?.canFinish == true ? closing.speaker : nil
                 // ADR 0016 D16
-                if let speaker = closing.speaker, speaker.canFinish {
-                    try await sort(recording, with: speaker, in: store)
+                if speaker != nil || marks?.isEmpty == false {
+                    try await sort(recording, with: speaker, marks: marks, in: store)
                 } else {
                     try await Self.end(recording.id, at: AppClock.now, state: .ready, in: store)
                 }
@@ -453,14 +464,15 @@ final class MeetingCoordinator {
 
     // ADR 0016 D16
     private func sort(
-        _ recording: Recording, with speaker: SpeakerWorker, in store: TakeStore
+        _ recording: Recording, with speaker: SpeakerWorker?, marks: MeetMarks?,
+        in store: TakeStore
     ) async throws {
         let deadline = clock.deadline(after: SpeakerWorker.finishBudget)
         let endedAt = AppClock.now
         do {
             try await Self.end(recording.id, at: endedAt, state: .sorting, in: store)
         } catch {
-            speaker.cancel()
+            speaker?.cancel()
             guard phase == .stopping(recording) else { return }
             logger.error("meeting \(recording.id, privacy: .public) sorting not stored: \(error)")
             try await Self.finishUnsortedRecording(recording.id, at: endedAt, in: store)
@@ -468,9 +480,20 @@ final class MeetingCoordinator {
         }
         guard phase == .stopping(recording) else { return }
         phase = .sorting(recording)
-        let sorting = await speaker.awaitSorting(until: deadline)
+        let sorting = await speaker?.awaitSorting(until: deadline)
         guard phase == .sorting(recording) else { return }
-        await Self.completeSorting(of: recording.id, with: sorting, in: store)
+        await Self.completeSorting(of: recording.id, with: sorting, marks: marks, in: store)
+    }
+
+    // ADR 0017 D44
+    private func logMeet(_ meet: MeetSignals?, of recording: Recording) {
+        guard let meet else {
+            logger.notice("meeting \(recording.id, privacy: .public) has no Meet record")
+            return
+        }
+        logger.notice(
+            "meeting \(recording.id, privacy: .public) has a Meet record with \(meet.everyone.count, privacy: .public) names and \(meet.turns.count, privacy: .public) speaking marks"
+        )
     }
 
     // ADR 0017 D14
