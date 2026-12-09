@@ -41,6 +41,12 @@ nonisolated struct LinesFollow: Equatable {
         }
     }
 
+    enum Marker {
+        case live
+        case phase
+        case scroller
+    }
+
     enum Scroll {
         case stay
         case hold
@@ -98,6 +104,14 @@ nonisolated struct LinesFollow: Equatable {
             }
             return held ? .hold : .stay
         }
+    }
+
+    mutating func marked(_ marker: Marker, at place: Place) -> Scroll {
+        .stay
+    }
+
+    mutating func liveEnded(at place: Place) -> Scroll {
+        .stay
     }
 
     mutating func settled(at place: Place) -> Scroll {
