@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // ADR 0011 D384
@@ -53,6 +54,7 @@ struct MeetingPanelLines: View {
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
             old, new in
             place = new
+            if follow.assisted != Self.assistive { follow.assisted = Self.assistive }
             let request = follow.moved(from: old, to: new, by: mover)
             PanelProbe.note(
                 "moved \(mover) \(Self.probe(old)) -> \(Self.probe(new)) req \(request)"
@@ -201,6 +203,11 @@ struct MeetingPanelLines: View {
     }
 
     private static let end = "meeting.lines.end"
+
+    // ADR 0011 D384
+    private static var assistive: Bool {
+        NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+    }
 
     private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
         if request != .stay {
