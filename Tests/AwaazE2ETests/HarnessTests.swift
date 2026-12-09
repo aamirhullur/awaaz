@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -298,15 +299,15 @@ import Testing
         [:],
     ])
     func onlyAGitHubHostedRunnerSetsTheIdleClockAside(environment: [String: String]) {
-        #expect(!E2EEnvironment.hosted(environment))
-        let reset = Presence.idle(onRunner: E2EEnvironment.hosted(environment)) { 3 }
+        #expect(!HostedRunner.hosted(environment))
+        let reset = Presence.idle(onRunner: HostedRunner.hosted(environment)) { 3 }
         var presence = Self.listening(Self.at(1000, idle: reset))
         #expect(presence.check(Self.at(1000, idle: reset)) == .away(seconds: 3))
     }
 
     @Test func aGitHubHostedRunnerIsTheRunner() {
         #expect(
-            E2EEnvironment.hosted([
+            HostedRunner.hosted([
                 "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
             ]))
     }

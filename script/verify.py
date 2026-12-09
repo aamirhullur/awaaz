@@ -296,6 +296,15 @@ def warm_failure(status, text, limit):
     return f"passed without reading any text, as it does when {WARM_KEY} is not set"
 
 
+# ADR 0013 D414
+def on_hosted_runner(environment=None):
+    """Whether this runs on one of GitHub's hosted runners, read as the tests' HostedRunner
+    reads it: there the text reader reads nothing, so its checks skip and so does its warm-up."""
+    environment = os.environ if environment is None else environment
+    return (environment.get("GITHUB_ACTIONS") == "true"
+            and environment.get("RUNNER_ENVIRONMENT") == "github-hosted")
+
+
 # ADR 0013 D399
 def warm_text_reader(bundles, logs, limit):
     """Reads text once in a process of its own before the UI shards start, so the shards find
@@ -885,7 +894,9 @@ def verify(check, args, root_tree, targets, toolchain):
     say(f"    built in {time.monotonic() - started:.0f} s")
     bundles = Bundles(config["scratch"], config["flags"])
     unwarmed = None
-    if "AwaazUITests" in pending:
+    if "AwaazUITests" in pending and on_hosted_runner():
+        say("    the text reader's warm-up is skipped on GitHub's hosted runner, as its checks are")
+    elif "AwaazUITests" in pending:
         unwarmed = warm_text_reader(bundles, logs, TIME_LIMITS[check])
     jobs = []
     for name in pending:
