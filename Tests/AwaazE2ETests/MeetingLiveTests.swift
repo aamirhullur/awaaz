@@ -216,7 +216,7 @@ extension E2E {
                 try await app.show(.meetings)
                 let byHand = AXQuery.id("meetings.recordByHand")
                 _ = try await app.element(
-                    byHand.with(text: .exact("Record Meeting in Northwind Conference...")))
+                    byHand.with(text: .exact("Record Meeting in \(MeetingFixture.frontName)")))
                 #expect(
                     try await app.element(byHand).help
                         == "Records \(MeetingFixture.frontName) and your microphone")
@@ -236,6 +236,66 @@ extension E2E {
                 try await app.screenshot(
                     "meetings-page-narrow", window: try await app.mainWindow(),
                     comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func theNarrowestPageKeepsTheTitleWholeBesideAWideAppName() async throws {
+            try await withApp(
+                #function, arguments: { _ in [MeetingFixture.wideFrontFlag] }
+            ) { app in
+                try await app.show(.meetings)
+                let title = AXQuery.role("AXHeading", "Meetings")
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact("Record Meeting in \(MeetingFixture.wideFrontName)")))
+                let whole = try #require(try await app.element(title).frame)
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "minimum-meetings-wide-name")
+                let narrow = try #require(try await app.element(title).frame)
+                #expect(
+                    narrow.width >= whole.width - 1 && narrow.height <= whole.height + 1,
+                    "the title keeps its room: \(narrow.size) at 760 pt, \(whole.size) at 980 pt")
+                try await app.screenshot(
+                    "meetings-page-narrow-wide-name", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func aFailedStartSaysWhyUnderTheStartThatFailed() async throws {
+            try await withApp(
+                #function, arguments: { _ in [MeetingFixture.flag, MeetingFixture.refusedFlag] }
+            ) { app in
+                try await app.show(.meetings)
+                let record = AXQuery.id("meetings.record")
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                try await app.press(
+                    byHand.with(text: .exact(MeetingMenu.recordTitle(ManualStart.everyApp))))
+                let reason = try await app.element(
+                    AXQuery.id("meetings.recordByHandFailure").with(
+                        text: .exact("Awaaz can't use the microphone.")))
+                #expect(
+                    app.mainWindowNow?.first(.id("meetings.recordFailure")) == nil,
+                    "the found call did not fail")
+                let failed = try #require(try await app.element(byHand).frame)
+                let found = try #require(try await app.element(record).frame)
+                let under = try #require(reason.frame)
+                #expect(under.minY >= failed.maxY - 1, "the reason is under the start that failed")
+                #expect(
+                    under.maxX <= failed.maxX + 1 || under.maxY <= found.minY + 1,
+                    "the reason is not under the found call: \(under), \(failed), \(found)")
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "meetings-start-by-hand-failed",
+                    also: [byHand, .id("meetings.recordByHandFailure")])
             }
         }
 
