@@ -26,6 +26,7 @@ LEFT_RUNNING = 125
 GRACE = 5
 AFTER_KILL = 60
 DRAIN = 2
+LOOK = 10
 
 
 def limit():
@@ -35,18 +36,25 @@ def limit():
 
 
 def alive(pid):
-    """Whether `pid` is a process that has not ended: a zombie has ended."""
+    """Whether `pid` is a process that has not ended: a zombie has ended. Raises when ps does not
+    answer within LOOK seconds."""
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], text=True,
-                           capture_output=True).stdout.strip()
+                           capture_output=True, timeout=LOOK).stdout.strip()
     return bool(state) and not state.startswith("Z")
 
 
 def listing():
     """Every running process, as {pid: (parent, group, program)}, leaving out zombies and the ps
-    that listed them."""
-    with subprocess.Popen(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,comm="], text=True,
-                          stdout=subprocess.PIPE) as lister:
-        listed, _ = lister.communicate()
+    that listed them. A program name that is not UTF-8, as when macOS cuts a name short in the
+    middle of a character, is read with stand-ins. Raises when ps does not answer within LOOK
+    seconds."""
+    lister = subprocess.Popen(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,comm="],
+                              encoding="utf-8", errors="replace", stdout=subprocess.PIPE)
+    try:
+        listed, _ = lister.communicate(timeout=LOOK)
+    except subprocess.TimeoutExpired:
+        lister.kill()
+        raise
     if lister.returncode:
         raise subprocess.CalledProcessError(lister.returncode, lister.args)
     rows = {}
@@ -72,6 +80,7 @@ class Processes:
     def __init__(self, process):
         self.process = process
         self.sessions, self.groups, self.group_of = {process.pid}, {process.pid}, {}
+        self.seen_sessions, self.seen_groups = set(self.sessions), set(self.groups)
         self.found = [] if process.poll() is not None else [process.pid]
         self.names = {}
         self.failure = None
@@ -79,10 +88,11 @@ class Processes:
 
     def look(self, sent, signalled):
         """The command's processes running now, after sending `sent` to each one listed that is
-        not in `signalled`, and to its group. One counts as running when the listing shows it or
-        `alive` says so, and a look that cannot tell counts the ones it knows and keeps the error
-        in `failure`. A session or group is asked for only until a look finds no process in it,
-        so an id the system gives out again is never signalled."""
+        not in `signalled`, and to its group. One counts as running when the listing shows it or,
+        for one it no longer shows, `alive` says so, and a look that cannot tell counts the ones
+        it knows and keeps the error in `failure`. A session or group is asked for until two looks
+        in a row find no process in it, so an id the system gives out again is never signalled,
+        and the second look still finds a process started just before the last one ended."""
         self.failure = None
         if not self.sessions and not self.groups and not self.found:
             return []
@@ -100,11 +110,7 @@ class Processes:
                 self.failure, unsure = error, True
         members = [pid for pid, (_, group, _) in (rows or {}).items()
                    if group in self.groups or sessions.get(pid) in self.sessions]
-        if rows is not None:
-            self.groups = {rows[pid][1] for pid in members}
-            if not unsure:
-                self.sessions = {sessions[pid] for pid in members if pid in sessions}
-        rows = rows or {}
+        seen, rows = rows is not None, rows or {}
         self.group_of = {pid: rows[pid][1] for pid in members}
         children = {}
         for pid, (parent, _, _) in rows.items():
@@ -121,12 +127,17 @@ class Processes:
         running = []
         for pid in listed:
             try:
-                if alive(pid) or pid in rows:
+                if pid in rows or alive(pid):
                     running.append(pid)
             except (OSError, subprocess.SubprocessError) as error:
                 self.failure = error
                 running.append(pid)
-        self.sessions |= {sessions[pid] for pid in running if pid in sessions}
+        if seen:
+            groups = {rows[pid][1] for pid in members}
+            held = {sessions[pid] for pid in members + running if pid in sessions}
+            self.groups = groups | (self.groups & self.seen_groups)
+            self.sessions = held | (self.sessions if unsure else self.sessions & self.seen_sessions)
+            self.seen_groups, self.seen_sessions = groups, held
         self.found = running
         return running
 
@@ -229,7 +240,7 @@ def run(command, seconds, **options):
     previous = {}
     if threading.current_thread() is threading.main_thread():
         previous = {each: signal.signal(each, interrupted)
-                    for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+                    for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)}
     try:
         if held:
             sys.exit(128 + held[0])
