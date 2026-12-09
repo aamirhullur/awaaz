@@ -17,14 +17,55 @@ import os
 final class MeetingCoordinator {
     nonisolated struct Recording: Equatable, Sendable {
         let id: UUID
-        let appBundleID: String
-        let appName: String
+        // ADR 0017 D50
+        let appBundleID: String?
+        let appName: String?
         let startedAt: Date
+
+        var callName: String {
+            appName.map { "\($0) call" } ?? "meeting"
+        }
+    }
+
+    // ADR 0017 D50
+    nonisolated enum Source: Equatable, Sendable {
+        case found(app: String, name: String)
+        case chosen(app: String, name: String)
+        case everyApp
+
+        var app: String? {
+            switch self {
+            case .found(let app, _), .chosen(let app, _): app
+            case .everyApp: nil
+            }
+        }
+
+        var name: String? {
+            switch self {
+            case .found(_, let name), .chosen(_, let name): name
+            case .everyApp: nil
+            }
+        }
+    }
+
+    // ADR 0017 D52
+    nonisolated enum StartFailure: Equatable, Sendable {
+        case microphone
+        case tracks
+        case store
+
+        var message: String {
+            switch self {
+            case .microphone: "Awaaz can't use the microphone."
+            case .tracks: "Could not record the call."
+            case .store: "Could not save the call."
+            }
+        }
     }
 
     nonisolated enum Phase: Equatable, Sendable {
         case idle
-        case starting(appName: String)
+        case starting(appName: String?)
         case recording(Recording)
         case stopping(Recording)
         case sorting(Recording)
@@ -41,7 +82,10 @@ final class MeetingCoordinator {
 
     // ADR 0013 D80
     struct Parts {
-        var callTrack: (String) -> any TrackCapturing = { CallTap(app: $0) }
+        // ADR 0017 D50
+        var callTrack: (String?) -> any TrackCapturing = { app in
+            app.map { CallTap(app: $0) } ?? CallTap.everyApp()
+        }
         var youTrack: ([String]) -> any TrackCapturing = { TrackMicrophone(priority: $0) }
         var inputUse: any InputUseWatching = InputUse(isRunning: CallApp.isRunning)
         var route: () -> OutputRoute = { OtherAudioMuter.route() }
@@ -106,7 +150,8 @@ final class MeetingCoordinator {
 
     private struct Live {
         let id: UUID
-        let callApp: String
+        // ADR 0017 D50
+        let callApp: String?
         let callIsBrowser: Bool
         let anchor: UInt64
         let locale: Locale
@@ -128,6 +173,8 @@ final class MeetingCoordinator {
         var grantCheck: Task<Void, Never>?
         var grace: Task<Void, Never>?
         var graceHeld = false
+        // ADR 0017 D50
+        var callAppSeen: Bool
         var callAppLeft = false
         var callAppPlays = false
         var sinceCallSpeech: @Sendable () -> Duration = { .zero }
@@ -177,9 +224,13 @@ final class MeetingCoordinator {
         SystemAudioGrant.giveUp + SystemAudioGrant.listen + grantCheckSetup)
     static let audioSettings = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
+    // ADR 0017 D52
+    static let microphoneSettings = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
 
     private(set) var phase = Phase.idle
-    private(set) var failure: String?
+    // ADR 0017 D52
+    private(set) var failure: StartFailure?
     private(set) var linesStored = 0
     private(set) var isPaused = false
     private(set) var minute = 0
@@ -265,11 +316,20 @@ final class MeetingCoordinator {
 
     @discardableResult
     func start(app bundleID: String, name: String) async -> Bool {
+        await start(.found(app: bundleID, name: name))
+    }
+
+    // ADR 0017 D50
+    @discardableResult
+    func start(_ source: Source) async -> Bool {
         guard case .idle = phase, let store else { return false }
+        let bundleID = source.app
+        let name = source.name
         phase = .starting(appName: name)
         failure = nil
         // ADR 0017 D25
-        let callIsBrowser = await isBrowser(bundleID, process(bundleID))
+        var callIsBrowser = false
+        if let bundleID { callIsBrowser = await isBrowser(bundleID, process(bundleID)) }
         let call = callTrack(bundleID)
         let you = youTrack(settings.microphonePriority)
         let anchor = hostTime(.now)
@@ -284,7 +344,10 @@ final class MeetingCoordinator {
                 throw error
             }
         } catch {
-            return fail("the tracks did not start: \(error)", message: "Could not record the call.")
+            // ADR 0017 D52
+            let refused: Bool =
+                if case .microphoneNotAuthorized? = error as? CaptureError { true } else { false }
+            return fail("the tracks did not start: \(error)", refused ? .microphone : .tracks)
         }
         let locale = settings.locale ?? .current
         let meeting = MeetingRecord(
@@ -295,20 +358,29 @@ final class MeetingCoordinator {
         } catch {
             await call.stop()
             await you.stop()
-            return fail("the meeting was not stored: \(error)", message: "Could not save the call.")
+            return fail("the meeting was not stored: \(error)", .store)
         }
         let callFeed = AsyncStream<Feed>.makeStream()
         let youFeed = AsyncStream<Feed>.makeStream()
         let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        // ADR 0017 D50
+        let seen: Bool = if case .found = source { true } else { false }
         var live = Live(
             id: meeting.id, callApp: bundleID, callIsBrowser: callIsBrowser, anchor: anchor,
             locale: locale, call: call, you: you,
-            callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking)
+            callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking,
+            callAppSeen: seen)
         live.cutting = [
             startCutting(audio.call, track: .call, feed: callFeed, anchor: anchor),
             startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
-        live.watch = watch(callApp: bundleID)
+        // ADR 0017 D51
+        let dictating = takes.takesHeard
+        if dictating > 0 {
+            live.dictations = dictating
+            youFeed.continuation.yield(.skip(anchor))
+        }
+        live.watch = bundleID.map { watch(callApp: $0) }
         live.sinceCallSpeech = clock.stopwatch()
         if !hasRunningSpeakerWorker {
             let worker = SpeakerWorker(voices: voices)
@@ -325,6 +397,8 @@ final class MeetingCoordinator {
         minute = 0
         markedMinute = nil
         excerpt = MeetingExcerpt()
+        // ADR 0017 D51
+        if dictating > 0 { excerpt.add(dictationAt: 0) }
         callHearing = .waiting
         people = []
         takes.dictating = { [weak self] in self?.dictation($0) }
@@ -344,7 +418,7 @@ final class MeetingCoordinator {
     private func readCallWindow() {
         guard let live, !live.ending, live.windowRead == nil, !isPaused, settings.usesScreenWords,
             DictionaryMatcher.applies(to: live.locale), !live.callIsBrowser,
-            let pid = process(live.callApp)
+            let pid = live.callApp.flatMap(process)
         else { return }
         let id = live.id
         let takes = takes
@@ -674,14 +748,17 @@ final class MeetingCoordinator {
         let events = await calendar.events(
             from: recording.startedAt,
             to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60))
-        let callIsBrowser =
-            live?.id == recording.id
-            ? live?.callIsBrowser == true
-            : await isBrowser(recording.appBundleID, process(recording.appBundleID))
+        // ADR 0017 D50
+        var anyService = true
+        if let app = recording.appBundleID {
+            anyService =
+                live?.id == recording.id
+                ? live?.callIsBrowser == true : await isBrowser(app, process(app))
+        }
         guard
             let event = EventMatch.event(
-                recordingAt: recording.startedAt, in: recording.appBundleID,
-                isBrowser: callIsBrowser, among: events)
+                recordingAt: recording.startedAt, in: recording.appBundleID ?? "",
+                isBrowser: anyService, among: events)
         else {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return
@@ -707,9 +784,9 @@ final class MeetingCoordinator {
         }
     }
 
-    private func fail(_ reason: String, message: String) -> Bool {
+    private func fail(_ reason: String, _ failure: StartFailure) -> Bool {
         logger.error("meeting not started: \(reason)")
-        failure = message
+        self.failure = failure
         phase = .idle
         return false
     }
@@ -797,6 +874,11 @@ final class MeetingCoordinator {
         open(Self.audioSettings)
     }
 
+    // ADR 0017 D52
+    func openMicrophoneSettings() {
+        open(Self.microphoneSettings)
+    }
+
     // ADR 0017 D46
     private func hearing(_ change: ZeroRun.Change) {
         guard let live else { return }
@@ -858,6 +940,12 @@ final class MeetingCoordinator {
     // ADR 0017 D10
     private func callApp(isRecording: Bool, isPlaying: Bool) {
         guard case .recording(let recording) = phase, let live else { return }
+        // ADR 0017 D50
+        guard live.callAppSeen || isRecording else { return }
+        if !live.callAppSeen {
+            self.live?.callAppSeen = true
+            logger.notice("meeting \(recording.id, privacy: .public) call app took the microphone")
+        }
         self.live?.callAppLeft = !isRecording
         self.live?.callAppPlays = isPlaying
         if isRecording {

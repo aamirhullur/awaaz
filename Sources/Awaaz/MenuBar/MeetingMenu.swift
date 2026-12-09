@@ -5,8 +5,12 @@ struct MeetingMenu: Equatable {
     enum Item: Equatable {
         case line(String)
         case record(CallApp)
+        // ADR 0017 D50
+        case recordByHand(ManualStart)
         // ADR 0017 D46
         case audioSettings
+        // ADR 0017 D52
+        case microphoneSettings
         case stop
         case useCalendar
     }
@@ -14,22 +18,31 @@ struct MeetingMenu: Equatable {
     let items: [Item]
 
     init(
-        phase: MeetingCoordinator.Phase, callApps: [CallApp], failure: String?,
-        calendar: CalendarAccess, hasMeetings: Bool, now: Date, callUnheard: Bool = false
+        phase: MeetingCoordinator.Phase, callApps: [CallApp], byHand: ManualStart = .everyApp,
+        failure: MeetingCoordinator.StartFailure?, calendar: CalendarAccess, hasMeetings: Bool,
+        now: Date, callUnheard: Bool = false
     ) {
         let call: [Item]
         switch phase {
         case .idle:
-            call = (failure.map { [.line($0)] } ?? []) + callApps.map(Item.record)
+            // ADR 0017 D52
+            let failed: [Item] =
+                failure.map {
+                    [.line($0.message)] + ($0 == .microphone ? [.microphoneSettings] : [])
+                }
+                ?? []
+            // ADR 0017 D50
+            let started: [Item] = byHand.duplicates(callApps) ? [] : [.recordByHand(byHand)]
+            call = failed + callApps.map(Item.record) + started
         case .starting(let appName):
-            call = [.line("Starting to record \(appName)")]
+            call = [.line(appName.map { "Starting to record \($0)" } ?? "Starting to record")]
         case .recording(let recording):
             let elapsed = Self.elapsed(now.timeIntervalSince(recording.startedAt))
             call =
-                [.line("Recording \(recording.appName) call, \(elapsed)")]
+                [.line("Recording \(recording.callName), \(elapsed)")]
                 + (callUnheard ? [.line(Self.unheardLine), .audioSettings] : []) + [.stop]
         case .stopping(let recording), .sorting(let recording):
-            call = [.line("Finishing \(recording.appName) call")]
+            call = [.line("Finishing \(recording.callName)")]
         }
         // ADR 0011 D383
         let records = phase != .idle || !callApps.isEmpty || hasMeetings
@@ -40,11 +53,22 @@ struct MeetingMenu: Equatable {
         "Record \(app.title)"
     }
 
+    // ADR 0017 D50
+    static func recordTitle(_ start: ManualStart) -> String {
+        switch start {
+        case .app(let app): "Record Meeting in \(app.name)"
+        case .everyApp: "Record Meeting"
+        }
+    }
+
     static let stopTitle = "Stop Recording"
 
     static let unheardLine = "Awaaz can't hear the call."
 
     static let audioSettingsTitle = "Turn On System Audio Recording..."
+
+    // ADR 0017 D52
+    static let microphoneSettingsTitle = "Turn On Microphone Access..."
 
     static let calendarTitle = "Name Meetings from Calendar..."
 
