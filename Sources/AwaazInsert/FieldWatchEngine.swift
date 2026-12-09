@@ -510,7 +510,7 @@ final class FieldWatchEngine {
                 lastEditAfter: watch.lastEdit.map { $0 - watch.began },
                 endedAfter: now - watch.began,
                 range: ending == .fieldEmptied || ending == .elementDestroyed
-                    ? nil : watch.region.range))
+                    ? nil : watch.region.range, pid: watch.pid))
     }
 
     private func watch(_ id: Int) -> Watch? {

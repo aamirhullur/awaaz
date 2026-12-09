@@ -27,21 +27,38 @@ public struct AccessibilityFieldEditor: FieldEditing {
             selection: AccessibilityFocusReader.selectedRange(element))
     }
 
-    public func select(_ range: Range<Int>) -> Bool {
-        guard let element = AccessibilityFocusReader.focusedUIElement() else { return false }
+    public func select(_ range: Range<Int>, in field: FieldElement) -> Bool {
         var selection = CFRange(location: range.lowerBound, length: range.count)
         guard let value = AXValueCreate(.cfRange, &selection) else { return false }
         return AXUIElementSetAttributeValue(
-            element, kAXSelectedTextRangeAttribute as CFString, value) == .success
+            field.element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
-    @MainActor public func selections() -> AsyncStream<Range<Int>?> {
-        SelectionChanges.stream(of: AccessibilityFocusReader.focusedUIElement())
+    // ADR 0005 D253
+    public func selections(of field: FieldElement) -> AsyncStream<Range<Int>?> {
+        let (selections, changed) = AsyncStream<Range<Int>?>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        let changes = ElementChanges.stream(
+            of: field.element, posting: [kAXSelectedTextChangedNotification])
+        let reader = Task {
+            changed.yield(await Self.selection(of: field))
+            for await _ in changes {
+                changed.yield(await Self.selection(of: field))
+            }
+            changed.finish()
+        }
+        changed.onTermination = { _ in reader.cancel() }
+        return selections
     }
 
-    public func replaceSelection(with text: String) -> Bool {
-        guard let element = AccessibilityFocusReader.focusedUIElement() else { return false }
-        return AXUIElementSetAttributeValue(
-            element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    private static func selection(of field: FieldElement) async -> Range<Int>? {
+        await AccessibilityRequests.ask(field.pid) {
+            AccessibilityFocusReader.selectedRange(field.element)
+        }
+    }
+
+    public func replaceSelection(with text: String, in field: FieldElement) -> Bool {
+        AXUIElementSetAttributeValue(
+            field.element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 }

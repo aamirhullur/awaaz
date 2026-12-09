@@ -130,7 +130,7 @@ final class FixLearning {
     private let makeWatcher:
         (@escaping @MainActor @Sendable (FieldWatchResult) -> Void) -> any FieldWatching
     private let frontmostBundleID: () -> String?
-    private let focus: () -> FocusSnapshot?
+    private let focus: @Sendable () -> FocusSnapshot?
     private let defaults: UserDefaults
     private var watcher: (any FieldWatching)?
     private var takes: [(id: UUID, take: PastedTake)] = []
@@ -141,7 +141,7 @@ final class FixLearning {
     private var weighs: [UUID: Task<Void, Never>] = [:]
     private var queued: [Queued] = []
     private var shown: Shown?
-    private var puttingBack: UUID?
+    private var noticeStep: UUID?
     private let logger = Logger.learn
 
     // ADR 0009 D17
@@ -180,7 +180,7 @@ final class FixLearning {
             showWhenFree()
         }
         shown = nil
-        puttingBack = nil
+        noticeStep = nil
     }
 
     func pasted(_ receipt: Receipt, take id: UUID, _ take: PastedTake) {
@@ -547,7 +547,10 @@ final class FixLearning {
 
     // ADR 0009 D33
     func undoKeyPressed() async -> Bool {
-        puttingBack = nil
+        if noticeStep != nil {
+            logger.info("undo key kept by the notice: its step is still running")
+            return true
+        }
         guard let shown, preview.phase == .notice(shown.notice), let latest = latestPaste(),
             shown.takes.contains(latest)
         else { return false }
@@ -567,18 +570,21 @@ final class FixLearning {
 
     private func take(_ shown: Shown) async {
         self.shown = nil
+        let step = UUID()
+        noticeStep = step
+        defer { if noticeStep == step { noticeStep = nil } }
         switch shown.step {
         case .undo(let changes):
-            undo(changes, takes: shown.takes)
+            await undo(changes, takes: shown.takes, step: step)
         case .putBack(let receipt, let old):
-            await putBack(receipt, old: old)
+            await putBack(receipt, old: old, step: step)
         case .remove(let record):
             remove(record)
         }
     }
 
     // ADR 0009 D34
-    private func undo(_ changes: [LearnedChange], takes: [UUID]) {
+    private func undo(_ changes: [LearnedChange], takes: [UUID], step: UUID) async {
         guard let store else { return }
         var undone: [(rule: Replacement, restored: Replacement?, neverLearn: Bool)] = []
         var wordNeverLearned = false
@@ -623,12 +629,20 @@ final class FixLearning {
                 changes.first { $0.saved == .rule(spoken: back.rule.spoken) }?.pasted
                 ?? first.pasted
             present(.ruleBack(heard: heard, written: restored.written), takes: takes)
-        } else if changes.count == 1, let change = changes.first, let receipt = change.putBack,
-            canPutBack(receipt)
-        {
-            present(
-                .removed(puttingBack: change.pasted), takes: takes,
-                step: .putBack(receipt, old: change.pasted))
+        } else if changes.count == 1, let change = changes.first, let receipt = change.putBack {
+            let putsBack = await canPutBack(receipt)
+            // ADR 0005 D253
+            guard noticeStep == step else {
+                logger.info("removed notice not shown: a newer take started")
+                return
+            }
+            if putsBack {
+                present(
+                    .removed(puttingBack: change.pasted), takes: takes,
+                    step: .putBack(receipt, old: change.pasted))
+            } else {
+                present(.removed, takes: takes)
+            }
         } else {
             present(.removed, takes: takes)
         }
@@ -652,37 +666,56 @@ final class FixLearning {
         refreshReach()
     }
 
-    private func canPutBack(_ receipt: Receipt) -> Bool {
+    private func canPutBack(_ receipt: Receipt) async -> Bool {
+        let field = await fieldEditor.focusedField(for: receipt)
         let decision = UndoPolicy.decide(
-            receipt: receipt, frontmostBundleID: fieldEditor.frontmostBundleID(),
-            field: fieldEditor.focusedField())
+            receipt: receipt, frontmostBundleID: fieldEditor.frontmostBundleID(), field: field)
         if case .delete = decision { return true }
         return false
     }
 
-    private func putBack(_ receipt: Receipt, old: String) async {
-        let putting = UUID()
-        puttingBack = putting
+    private func putBack(_ receipt: Receipt, old: String, step: UUID) async {
         let outcome = await putBackShowing(receipt, old: old)
         // ADR 0005 D253
-        guard puttingBack == putting else {
-            logger.info("put back outcome not shown: a newer take or undo started")
+        guard noticeStep == step else {
+            logger.info("put back outcome not shown: a newer take started")
             return
         }
         preview.showAlone(outcome)
     }
 
     private func putBackShowing(_ receipt: Receipt, old: String) async -> PreviewPhase {
-        let outcome = await undoer.undo(receipt)
-        guard outcome == .undone else {
+        let undo = await undoer.undoNamingField(receipt)
+        guard undo.outcome == .undone, let deleted = undo.field else {
             logger.notice("put back refused")
-            return PreviewPhase.afterUndo(outcome)
+            return PreviewPhase.afterUndo(undo.outcome)
+        }
+        let fieldEditor = fieldEditor
+        let focus = focus
+        // ADR 0005 D254
+        let read = await AccessibilityRequests.ask(deleted.pid) {
+            () -> (isThere: Bool, focus: FocusSnapshot?) in
+            let now = focus()
+            guard receipt.bundleID == fieldEditor.frontmostBundleID(),
+                fieldEditor.focusedField()?.element == deleted
+            else { return (false, nil) }
+            return (true, now)
+        }
+        guard read.isThere, receipt.bundleID == fieldEditor.frontmostBundleID() else {
+            logger.notice("put back left the word on the clipboard: the focus left its field")
+            do {
+                try paster.copy(old)
+                return .clipboardFallback
+            } catch {
+                logger.error("put back could not copy the word: \(error)")
+                return .error(PreviewPhase.notCopiedCaption)
+            }
         }
         do {
             _ = try paster.paste(
                 old,
                 context: TakeContext(
-                    appBundleID: receipt.bundleID, appName: receipt.appName, focus: focus()))
+                    appBundleID: receipt.bundleID, appName: receipt.appName, focus: read.focus))
             logger.info("put a fixed word back")
             do {
                 try store?.recordPutBack()
@@ -807,7 +840,7 @@ final class FixLearning {
         let end = NSRange(region.startIndex..<found.upperBound, in: region).length
         return Receipt(
             appName: result.appName, bundleID: result.bundleID, text: typed,
-            insertedAt: result.pastedAt, anchorCaret: range.lowerBound + end)
+            insertedAt: result.pastedAt, anchorCaret: range.lowerBound + end, pid: result.pid)
     }
 
     @concurrent
