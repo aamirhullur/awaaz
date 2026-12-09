@@ -27,14 +27,18 @@ extension E2E {
             path: "scroll-probe", directoryHint: .isDirectory)
         static let pageUp: CGKeyCode = 116
 
-        static var plan: [(State, Input)] {
-            let all: [(State, Input)] = State.allCases.flatMap { state in
-                Input.allCases.map { (state, $0) }
+        static let moving: [Input] = [.notch, .trackpad, .knob, .axValue]
+
+        static func plan(loaded: Bool) -> [(State, Input, Int)] {
+            let rest: [(State, Input, Int)] = Input.allCases.map { (State.rest, $0, 0) }
+            let jump: [(State, Input, Int)] = [0, 100].flatMap { delay in
+                moving.map { (State.jump, $0, delay) }
             }
-            let again: [(State, Input)] = [
-                (.catchUp, .notch), (.catchUp, .trackpad), (.catchUp, .knob),
-            ]
-            return all + again + again
+            let once: [(State, Input, Int)] = moving.map { (State.catchUp, $0, 0) }
+            let catchUp: [(State, Input, Int)] = Array(
+                repeating: once, count: loaded ? 3 : 2
+            ).flatMap { $0 }
+            return rest + jump + catchUp
         }
 
         static var swipe: [Pointer.Wheel] {
@@ -99,9 +103,9 @@ extension E2E {
                 for loaded in [false, true] where refusal == nil {
                     let burners = try loaded ? Self.burners() : []
                     record.note("load \(loaded) burners \(burners.count)")
-                    for (state, input) in Self.plan where refusal == nil {
+                    for (state, input, delay) in Self.plan(loaded: loaded) where refusal == nil {
                         do {
-                            try await Self.trial(state, input, loaded: loaded, probe)
+                            try await Self.trial(state, input, delay, loaded: loaded, probe)
                         } catch {
                             record.note("trial error \(error)")
                             refusal = Pointer.refusal()
@@ -110,21 +114,26 @@ extension E2E {
                     for burner in burners { _ = await burner.stop() }
                 }
                 record.note("done")
+                try #require(app.statusItem).press()
+                try await Wait.until("a second click to close the panel") {
+                    MeetingLive.window(app, holding: "meeting.panel") == nil
+                }
                 if let refusal { try Skip.becausePointerRefused(refusal) }
             }
         }
 
-        static func trial(_ state: State, _ input: Input, loaded: Bool, _ probe: Panel) async throws
-        {
-            let name = "\(state.rawValue) \(input.rawValue) \(loaded ? "loaded" : "unloaded")"
+        static func trial(
+            _ state: State, _ input: Input, _ delay: Int, loaded: Bool, _ probe: Panel
+        ) async throws {
+            let name =
+                "\(state.rawValue) \(input.rawValue) \(loaded ? "loaded" : "unloaded")"
+                + (state == .jump ? " after \(delay) ms" : "")
             probe.record.note("trial \(name) begin")
             try Pointer.move(to: input == .knob ? knobSpot(probe.bar) : probe.middle)
             switch state {
             case .rest:
                 try await follow(probe)
-                _ = try await probe.tail.next("a catch-up", timeout: .seconds(8)) {
-                    $0.contains("scroll bottom")
-                }
+                _ = try await probe.tail.next("a new line", timeout: .seconds(8), grew)
                 let quiet = try await probe.tail.quiet(for: 700, timeout: 4000)
                 probe.record.note("rest quiet \(quiet)")
             case .catchUp:
@@ -133,7 +142,6 @@ extension E2E {
                     $0.contains("scroll bottom")
                 }
                 probe.record.note("saw \(line)")
-                try await pause(30)
             case .jump:
                 try probe.bar.set("AXValue", 0.3 as NSNumber)
                 let shown = try? await probe.app.element(
@@ -149,11 +157,8 @@ extension E2E {
                 _ = try await probe.tail.quiet(for: 500, timeout: 4000)
                 probe.record.note("press latest")
                 try latest.press()
-                let line = try await probe.tail.next("the jump", timeout: .seconds(3)) {
-                    $0.contains("scroll end")
-                }
-                probe.record.note("saw \(line)")
-                try await pause(60)
+                probe.record.note("pressed")
+                if delay > 0 { try await pause(delay) }
             }
             try await send(input, probe)
             try await pause(1500)
@@ -207,6 +212,12 @@ extension E2E {
                     && probe.panel.first(.id("meeting.latest")) == nil
             }
             _ = try await probe.tail.quiet(for: 400, timeout: 3000)
+        }
+
+        nonisolated static func grew(_ line: String) -> Bool {
+            let parts = line.split(separator: " ")
+            guard parts.count > 8, parts[2] == "moved", parts[7] == "->" else { return false }
+            return parts[4].split(separator: "/").last != parts[8].split(separator: "/").last
         }
 
         static func knobSpot(_ bar: AXElement) -> CGPoint {
@@ -269,10 +280,10 @@ extension E2E {
             func next(
                 _ what: String, timeout: Duration, _ match: (String) -> Bool
             ) async throws -> String {
-                let tries = Int(timeout.components.seconds) * 200
+                let tries = Int(timeout.components.seconds) * 500
                 for _ in 0..<tries {
                     if let line = lines().first(where: match) { return line }
-                    try await ScrollProbe.pause(5)
+                    try await ScrollProbe.pause(2)
                 }
                 throw E2EError("no \(what) in the app's probe log within \(timeout)")
             }

@@ -13,7 +13,7 @@ struct MeetingPanelLines: View {
     @State private var landing = false
     @State private var place = LinesFollow.Place()
     @State private var above: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.latestPresses) private var latestPresses
 
     var body: some View {
@@ -87,6 +87,8 @@ struct MeetingPanelLines: View {
             }
         }
     }
+
+    private var reduceMotion: Bool { systemReduceMotion && PanelProbe.file == nil }
 
     private var arrival: AnyTransition {
         reduceMotion
@@ -182,7 +184,8 @@ struct MeetingPanelLines: View {
     private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
         if request != .stay {
             PanelProbe.note(
-                "scroll \(request) at \(Self.probe(here)) byUser \(position.isPositionedByUser)")
+                "scroll \(request) at \(Self.probe(here)) byUser \(position.isPositionedByUser)"
+                    + " systemReduceMotion \(systemReduceMotion) animated \(!reduceMotion)")
         }
         switch request {
         case .stay:
