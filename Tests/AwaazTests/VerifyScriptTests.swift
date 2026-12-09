@@ -153,6 +153,50 @@ import Testing
         #expect(said.hasSuffix("gone"), "\(said)")
     }
 
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aStopWaitsPastItsGraceUntilAKilledCommandHasEnded() async throws {
+        let said = try await Self.driven(
+            """
+            import sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            real, lingering = bounded.alive, [3]
+            def alive(pid):
+                if real(pid):
+                    return True
+                if lingering[0]:
+                    lingering[0] -= 1
+                    return True
+                return False
+            bounded.alive, bounded.GRACE = alive, 0.01
+            ran = bounded.run(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 50"], 1)
+            print(ran.returncode, "returned while alive" if lingering[0] else "ended")
+            """)
+        #expect(said.hasSuffix("124 ended"), "\(said)")
+    }
+
+    // ADR 0014 D114
+    @Test(.timeLimit(.minutes(1)))
+    func aCommandThatOutlivesItsKillIsNamedAndNotTakenForStopped() async throws {
+        let said = try await Self.driven(
+            """
+            import sys
+            sys.path.insert(0, sys.argv[1]); import bounded
+            looked = []
+            def alive(pid):
+                looked.append(pid)
+                return True
+            bounded.alive, bounded.GRACE, bounded.AFTER_KILL = alive, 0.01, 0.3
+            ran = bounded.run(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 50"], 1)
+            print(ran.returncode, looked[0])
+            """)
+        let pid = said.split(separator: " ").last.map(String.init) ?? ""
+        #expect(said.hasSuffix("125 \(pid)"), "\(said)")
+        #expect(said.contains("process \(pid) of /bin/sh"), "\(said)")
+        #expect(said.contains("still ran 0.3 s after a KILL"), "\(said)")
+        #expect(said.contains("ran past 1 s and could not be stopped"), "\(said)")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aCommandWithinItsBoundKeepsItsStatus() async throws {
         let ran = try await Self.python([Self.bounded, "30", "/bin/sh", "-c", "exit 3"])
