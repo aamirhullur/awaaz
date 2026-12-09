@@ -128,7 +128,7 @@ import Testing
             ["String(describing: device.transport)"], "the device's transport"),
         "AwaazAudio/TrackCapture.swift": .init(["self.name"], "the track's name"),
         "AwaazAudio/SystemAudioGrant.swift": .init(
-            ["describe(output)", "output", "tapped"],
+            ["describe(output.format)", "output", "tapped"],
             "the sample format of the default output and of the tap (rate, channels, bit depth, float or integer), never a device's name"
         ),
         "AwaazHotkey/HotkeyMonitor.swift": .init(["self.hotkey.logName"], "the hotkey's name"),

@@ -12,12 +12,29 @@ import Testing
         var stopped = false
     }
 
+    final class Current {
+        var output: SystemAudioGrant.Output
+
+        init(_ output: SystemAudioGrant.Output) {
+            self.output = output
+        }
+    }
+
+    static let speakers = AudioObjectID(41)
+    static let headset = AudioObjectID(42)
+
     static func format(bits: UInt32, float: Bool) -> AudioStreamBasicDescription {
         AudioStreamBasicDescription(
             mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: float ? kAudioFormatFlagIsFloat : kAudioFormatFlagIsSignedInteger,
             mBytesPerPacket: bits / 8, mFramesPerPacket: 1, mBytesPerFrame: bits / 8,
             mChannelsPerFrame: 1, mBitsPerChannel: bits, mReserved: 0)
+    }
+
+    static func output(
+        on device: AudioObjectID = speakers, bits: UInt32, float: Bool
+    ) -> SystemAudioGrant.Output {
+        SystemAudioGrant.Output(device: device, format: format(bits: bits, float: float))
     }
 
     static let step = 0.02
@@ -40,17 +57,22 @@ import Testing
     }
 
     static func parts(
-        _ script: [Heard], output: AudioStreamBasicDescription = format(bits: 32, float: true),
-        running: Bool = true, played: Played = Played()
+        _ script: [Heard],
+        output: SystemAudioGrant.Output = SystemAudioGrant.Output(
+            device: speakers, format: format(bits: 32, float: true)),
+        onceTapped: SystemAudioGrant.Output? = nil, running: Bool = true,
+        played: Played = Played()
     ) -> SystemAudioGrant.Parts {
-        SystemAudioGrant.Parts(
-            output: { output },
+        let current = Current(output)
+        return SystemAudioGrant.Parts(
+            output: { current.output },
             play: { _, _ in
                 played.times += 1
                 return SystemAudioGrant.Playing(
                     stop: { played.stopped = true }, running: { running })
             },
             tap: { heard, _ in
+                if let onceTapped { current.output = onceTapped }
                 for event in script { heard.yield(event) }
                 return {}
             })
@@ -69,7 +91,7 @@ import Testing
 
         var parts: SystemAudioGrant.Parts {
             SystemAudioGrant.Parts(
-                output: { SystemAudioGrantTests.format(bits: 32, float: true) },
+                output: { SystemAudioGrantTests.output(bits: 32, float: true) },
                 play: { _, rendered in
                     self.tone = rendered
                     self.heardOnceBothRun()
@@ -170,10 +192,31 @@ import Testing
         let played = Played()
         let answer = await SystemAudioGrant.check(
             with: Self.parts(
-                Self.tone(1), output: Self.format(bits: 16, float: false),
+                Self.tone(1), output: Self.output(bits: 16, float: false),
                 played: played))
         #expect(answer == nil)
         #expect(played.times == 0, "no tone played that the output may round to zero")
+    }
+
+    // ADR 0003 D217
+    @Test func anOutputThatDropsToSixteenBitsOnceTappedIsUnknown() async {
+        let answer = await SystemAudioGrant.check(
+            with: Self.parts(
+                Self.quiet(1) + Self.tone(SystemAudioGrant.listen),
+                onceTapped: Self.output(bits: 16, float: false)))
+        #expect(
+            answer == nil,
+            "a headset that turns to call mode on the same device may round the tone to zero, and no listener says so"
+        )
+    }
+
+    // ADR 0003 D217
+    @Test func anOutputOnAnotherDeviceOnceTappedIsUnknown() async {
+        let answer = await SystemAudioGrant.check(
+            with: Self.parts(
+                Self.quiet(1) + Self.tone(SystemAudioGrant.listen),
+                onceTapped: Self.output(on: Self.headset, bits: 32, float: true)))
+        #expect(answer == nil, "zeros heard on one output say nothing about another")
     }
 
     @Test func onlyIntegerOutputsOfSixteenBitsOrFewerMayDropTheTone() {

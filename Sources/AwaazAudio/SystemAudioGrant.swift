@@ -72,15 +72,20 @@ public enum SystemAudioGrant {
         var running: () -> Bool
     }
 
+    struct Output {
+        var device: AudioObjectID
+        var format: AudioStreamBasicDescription
+    }
+
     struct Parts {
-        var output: () -> AudioStreamBasicDescription?
+        var output: () -> Output?
         var play: (AsyncStream<Heard>.Continuation, Rendered) async throws -> Playing
         var tap:
             (AsyncStream<Heard>.Continuation, @escaping @Sendable () -> Double) async throws ->
                 () -> Void
 
         static var live: Parts {
-            Parts(output: outputFormat, play: playTone, tap: tapOwnProcess)
+            Parts(output: currentOutput, play: playTone, tap: tapOwnProcess)
         }
     }
 
@@ -96,9 +101,9 @@ public enum SystemAudioGrant {
             return nil
         }
         // ADR 0003 D217
-        guard carriesTone(output) else {
+        guard carriesTone(output.format) else {
             Log.audio.notice(
-                "system audio check: output \(describe(output), privacy: .public) may drop the tone"
+                "system audio check: output \(describe(output.format), privacy: .public) may drop the tone"
             )
             return nil
         }
@@ -118,9 +123,16 @@ public enum SystemAudioGrant {
         for await event in heard {
             trace(event)
             if let answer = listening.add(event) {
+                guard answer == .denied else { return answer.allowed }
                 // ADR 0003 D216
-                if answer == .denied, playing?.running() != true { return nil }
-                return answer.allowed
+                guard playing?.running() == true else { return nil }
+                // ADR 0003 D217
+                guard let now = parts.output(), now.device == output.device, carriesTone(now.format)
+                else {
+                    Log.audio.notice("system audio check: output changed while it listened")
+                    return nil
+                }
+                return false
             }
             // ADR 0003 D216
             guard playing == nil else { continue }
@@ -145,9 +157,11 @@ public enum SystemAudioGrant {
             "\(Int(format.mSampleRate)) Hz, \(format.mChannelsPerFrame) ch, \(format.mBitsPerChannel)-bit \(kind)"
     }
 
-    static func outputFormat() -> AudioStreamBasicDescription? {
-        guard let device = defaultOutput() else { return nil }
-        return AudioProperty.streamFormat(kAudioStreamPropertyPhysicalFormat, of: device)
+    static func currentOutput() -> Output? {
+        guard let device = defaultOutput(),
+            let format = AudioProperty.streamFormat(kAudioStreamPropertyPhysicalFormat, of: device)
+        else { return nil }
+        return Output(device: device, format: format)
     }
 
     static func defaultOutput() -> AudioObjectID? {
@@ -177,7 +191,7 @@ public enum SystemAudioGrant {
                 throw CaptureError.engineFailed("no process object")
             }
             let made = try ProcessTap(processes: [own])
-            let output = outputFormat().map(describe) ?? "unknown"
+            let output = currentOutput().map { describe($0.format) } ?? "unknown"
             let tapped = made.format.map(describe) ?? "unknown"
             Log.audio.notice(
                 "system audio check: output \(output, privacy: .public), tap \(tapped, privacy: .public)"

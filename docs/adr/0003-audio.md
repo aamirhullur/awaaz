@@ -1298,9 +1298,9 @@ Starting the tone returns before the output plays it: a Bluetooth or sleeping ou
 
 ### D217. A 16-bit integer output answers unknown
 
-Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.carriesTone(_:)), `Tests/AwaazAudioTests/SystemAudioGrantTests.swift` (SystemAudioGrantTests.anOutputOfSixteenBitsOrFewerIsUnknownWithoutPlaying)
+Where: `Sources/AwaazAudio/SystemAudioGrant.swift` (SystemAudioGrant.carriesTone(_:), SystemAudioGrant.check(with:trace:), SystemAudioGrant.currentOutput()), `Tests/AwaazAudioTests/SystemAudioGrantTests.swift` (SystemAudioGrantTests.anOutputOfSixteenBitsOrFewerIsUnknownWithoutPlaying, SystemAudioGrantTests.anOutputThatDropsToSixteenBitsOnceTappedIsUnknown, SystemAudioGrantTests.anOutputOnAnotherDeviceOnceTappedIsUnknown)
 
-One step of a 16-bit integer sample is about -96 dBFS, so a -100 dBFS tone rounds to zero if the tap reads after the conversion to such a physical format, as Bluetooth headsets in call mode use (16 kHz, 16-bit). Since D215 cannot show the tap reads before it, the check plays nothing and answers unknown when the default output's physical format is integer at 16 bits or fewer; a missed line is safer than one shown on a call that is heard. The owner's run in call mode (`script/probe-system-audio.sh`) decides whether this stays.
+One step of a 16-bit integer sample is about -96 dBFS, so a -100 dBFS tone rounds to zero if the tap reads after the conversion to such a physical format, as Bluetooth headsets in call mode use (16 kHz, 16-bit). Since D215 cannot show the tap reads before it, the check plays nothing and answers unknown when the default output's physical format is integer at 16 bits or fewer; a missed line is safer than one shown on a call that is heard. A headset that turns to call mode drops to 16 bits on the same device, which the listener on the default output (D216) never reports, so the check reads the output again once the zeros would answer denied, and answers unknown unless the default output is still the device it started on and still carries the tone. The owner's run in call mode (`script/probe-system-audio.sh`) decides whether this stays.
 
 ### D218. The grant's signs are reported by one rerunnable probe
 
