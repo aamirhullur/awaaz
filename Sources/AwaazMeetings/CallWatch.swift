@@ -16,7 +16,7 @@ public struct CallWatch: Sendable {
 
         public init(
             bundleID: String, name: String, isBrowser: Bool = false, tab: CallApps.Service? = nil,
-            isSteady: Bool = true
+            isSteady: Bool = false
         ) {
             self.bundleID = bundleID
             self.name = name
@@ -78,6 +78,10 @@ public struct CallWatch: Sendable {
     private var known: [String: Call] = [:]
     private var ending: Set<String> = []
     private var meetingRuns = false
+    private var waiting: [String] = []
+    private var steady: Set<String> = []
+    private var unnamedInBrowser: Set<String> = []
+    private var rules: [String: CallRule] = [:]
 
     /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case.
     public init(ownBundleID: String, recorders: Set<String> = []) {
@@ -87,6 +91,7 @@ public struct CallWatch: Sendable {
 
     /// Takes the apps using a microphone now and the person's rules, and returns what to do.
     public mutating func micUsers(_ users: [MicUser], rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         let found = users.compactMap { user in call(of: user).map { (call: $0, user: user) } }
         calls = found.map { $0.call }.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -94,7 +99,10 @@ public struct CallWatch: Sendable {
         let onMicrophone = Dictionary(
             calls.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // ADR 0017 D34
-        let steady = Set(found.filter { $0.user.isSteady }.map { $0.call.id })
+        steady = Set(found.filter { $0.user.isSteady }.map { $0.call.id })
+        // ADR 0017 D35
+        unnamedInBrowser.formUnion(
+            found.filter { $0.user.isBrowser && $0.call.service == nil }.map { $0.call.id })
         var decisions: [Decision] = []
         // ADR 0017 D34
         if let asking {
@@ -112,21 +120,12 @@ public struct CallWatch: Sendable {
                 decisions.append(.resume(call))
             }
         }
+        // ADR 0017 D34
         for call in calls where steady.contains(call.id) && known[call.id] == nil {
             known[call.id] = call
-            guard !meetingRuns, asking == nil else { continue }
-            switch rules[call.ruleKey] ?? .ask {
-            case .ask:
-                asking = call
-                decisions.append(.ask(call))
-            case .always:
-                meetingRuns = true
-                decisions.append(.start(call))
-            case .never:
-                break
-            }
+            if !meetingRuns, !waiting.contains(call.id) { waiting.append(call.id) }
         }
-        return decisions
+        return decisions + next()
     }
 
     /// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
@@ -134,8 +133,10 @@ public struct CallWatch: Sendable {
         guard ending.remove(call.id) != nil, known.removeValue(forKey: call.id) != nil else {
             return []
         }
+        unnamedInBrowser.remove(call.id)
+        waiting.removeAll { $0 == call.id }
         if asking?.id == call.id { asking = nil }
-        return [.ended(call)]
+        return [.ended(call)] + next()
     }
 
     // ADR 0017 D34
@@ -145,16 +146,21 @@ public struct CallWatch: Sendable {
         for call in over {
             known[call.id] = nil
             ending.remove(call.id)
+            unnamedInBrowser.remove(call.id)
+            waiting.removeAll { $0 == call.id }
             if asking?.id == call.id { asking = nil }
         }
         calls.removeAll { $0.bundleID == bundleID }
-        return over.map(Decision.ended)
+        return over.map(Decision.ended) + next()
     }
 
-    /// Takes whether a meeting is starting or recording, and returns the ask it takes back.
+    /// Takes whether a meeting is starting or recording, and returns the ask it takes back, or once none is, the ask for the next call waiting.
     public mutating func meeting(isRunning: Bool) -> [Decision] {
         meetingRuns = isRunning
-        guard isRunning, let asking else { return [] }
+        guard isRunning else { return next() }
+        // ADR 0017 D34
+        waiting = []
+        guard let asking else { return [] }
         self.asking = nil
         return [.withdraw(asking)]
     }
@@ -164,13 +170,48 @@ public struct CallWatch: Sendable {
     public mutating func answered(
         _ call: Call, keeps: Bool = false, rules: [String: CallRule]
     ) -> [Decision] {
-        if asking == call { asking = nil }
-        return []
+        guard asking == call else { return [] }
+        asking = nil
+        self.rules = rules
+        // ADR 0017 D40
+        if keeps {
+            meetingRuns = true
+            return []
+        }
+        return next()
     }
 
     // ADR 0017 D35
     /// Whether Always can hold for the call: not for a call in a browser with no service, whose rule would be the whole browser's.
-    public func takesAlways(_ call: Call) -> Bool { true }
+    public func takesAlways(_ call: Call) -> Bool { !unnamedInBrowser.contains(call.id) }
+
+    // ADR 0017 D34
+    private mutating func next() -> [Decision] {
+        while asking == nil, !meetingRuns, !waiting.isEmpty {
+            let id = waiting.removeFirst()
+            guard steady.contains(id), let call = calls.first(where: { $0.id == id }) else {
+                continue
+            }
+            switch rule(for: call) {
+            case .ask:
+                asking = call
+                return [.ask(call)]
+            case .always:
+                meetingRuns = true
+                waiting = []
+                return [.start(call)]
+            case .never:
+                continue
+            }
+        }
+        return []
+    }
+
+    // ADR 0017 D35
+    private func rule(for call: Call) -> CallRule {
+        let rule = rules[call.ruleKey] ?? .ask
+        return rule == .always && !takesAlways(call) ? .ask : rule
+    }
 
     private func call(of user: MicUser) -> Call? {
         guard user.bundleID != ownBundleID, !user.bundleID.hasPrefix(ownBundleID + "."),

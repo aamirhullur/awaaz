@@ -13,7 +13,12 @@ struct AskCard: View {
         var takesAlways = true
 
         var title: String { event.map { "Keep \($0) as text?" } ?? "Keep this \(call) as text?" }
-        var neverHelp: String { "Awaaz will not ask about \(ruleName) calls again" }
+        var neverHelp: String {
+            let never = "Awaaz will not ask about \(ruleName) calls again"
+            guard !takesAlways else { return never }
+            return
+                "\(never). A call Awaaz can name in \(ruleName), such as Google Meet, still asks."
+        }
     }
 
     let ask: Ask
@@ -71,12 +76,15 @@ struct AskCard: View {
                     .font(Brand.Meeting.cardDetail)
                     .foregroundStyle(Brand.Color.textSecondary)
                 HStack(spacing: Brand.Meeting.cardButtonGap) {
-                    Toggle("Always for \(ask.ruleName)", isOn: $always)
-                        .toggleStyle(Check())
-                        .font(Brand.Meeting.cardDetail)
-                        .foregroundStyle(Brand.Color.textSecondary)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("meeting.ask.always")
+                    // ADR 0017 D35
+                    if ask.takesAlways {
+                        Toggle("Always for \(ask.ruleName)", isOn: $always)
+                            .toggleStyle(Check())
+                            .font(Brand.Meeting.cardDetail)
+                            .foregroundStyle(Brand.Color.textSecondary)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("meeting.ask.always")
+                    }
                     Spacer(minLength: Brand.Meeting.cardButtonGap)
                     // ADR 0011 D387
                     Button("Never ask", action: never)
@@ -90,7 +98,7 @@ struct AskCard: View {
                     Button("Not now", action: notNow)
                         .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
                         .fixedSize()
-                    Button("Keep") { keep(always) }
+                    Button("Keep") { keep(always && ask.takesAlways) }
                         .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))
                         .fixedSize()
                         .accessibilityHint("Keeps this call as text")

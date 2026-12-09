@@ -143,8 +143,14 @@ final class CallWatcher {
     }
 
     func answered(_ call: CallWatch.Call) {
-        watch.answered(call, rules: rules())
+        answer(call, keeps: false)
+    }
+
+    // ADR 0017 D34
+    private func answer(_ call: CallWatch.Call, keeps: Bool) {
+        let next = watch.answered(call, keeps: keeps, rules: rules())
         if asking == call { ask(nil) }
+        act(on: next)
     }
 
     // ADR 0017 D35
@@ -152,7 +158,7 @@ final class CallWatcher {
 
     // ADR 0017 D40
     func keep(_ call: CallWatch.Call) {
-        answered(call)
+        answer(call, keeps: true)
         guard canStart() else {
             logger.notice("call watch: holds a kept call until the store opens")
             held = (call, true)
@@ -237,7 +243,6 @@ final class CallWatcher {
             steady.insert(bundleID)
             evaluate()
         }
-        readCalendar(for: bundleID)
     }
 
     private func letGo(_ bundleID: String) {
@@ -290,14 +295,23 @@ final class CallWatcher {
             }
         }
         let micUsers = users.map { user in
-            CallWatch.MicUser(
-                bundleID: user.app.bundleID, name: user.name,
-                isBrowser: browsers[user.app.bundleID] ?? false,
-                tab: tabs[user.app.bundleID]?.service,
-                isSteady: steady.contains(user.app.bundleID))
+            let id = user.app.bundleID
+            return CallWatch.MicUser(
+                bundleID: id, name: user.name, isBrowser: browsers[id] ?? false,
+                tab: tabs[id]?.service,
+                // ADR 0017 D35
+                isSteady: steady.contains(id) && browsers[id] != nil)
         }
         act(on: watch.micUsers(micUsers, rules: rules()))
         calls = watch.calls
+        // ADR 0017 D54
+        guard !meetingRuns() else { return }
+        for call in calls
+        where holding[call.bundleID] != nil && reads[call.bundleID] == nil
+            && schedules[call.bundleID] == nil
+        {
+            readCalendar(for: call.bundleID)
+        }
     }
 
     private func probe(_ app: CallApp.OpenApp) {
