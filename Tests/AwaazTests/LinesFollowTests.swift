@@ -836,4 +836,45 @@ import Testing
         #expect(
             request != .hold && follow.isFollowing, "still at the bottom, nobody moved away")
     }
+
+    @Test func aKeyScrollUpDuringACatchUpStopsItWhereTheKeyLeftTheList() {
+        var follow = LinesFollow()
+        let grew = Self.place(867, content: 1040)
+        #expect(follow.moved(from: Self.bottom, to: grew, by: .nobody) == .bottom)
+        let paged = Self.place(760, content: 1040)
+        let marked = follow.marked(.key, at: paged)
+        #expect(
+            marked == .hold && !follow.isFollowing,
+            "the catch-up stops where Page Up left the list")
+        let report = follow.moved(from: grew, to: paged, by: .nobody)
+        let line = Self.place(760, content: 1080)
+        let next = follow.moved(from: paged, to: line, by: .nobody)
+        #expect(
+            report != .bottom && next != .bottom && follow.showsLatest(at: line),
+            "the next line pulls nothing back")
+    }
+
+    @Test func aKeyScrollUpDuringLatestsJumpStopsTheJumpWhereTheKeyLeftTheList() {
+        var follow = Self.readingAbove(30_000, content: 104_700)
+        #expect(follow.jump(at: Self.tall(30_000, content: 104_700)) == .end)
+        let flying = Self.tall(31_500, content: 104_700)
+        _ = follow.moved(from: Self.tall(30_000, content: 104_700), to: flying, by: .list)
+        let paged = Self.tall(31_400, content: 104_700)
+        let marked = follow.marked(.key, at: paged)
+        #expect(
+            marked == .hold && !follow.isFollowing, "the jump stops where the key left the list")
+        let report = follow.moved(from: flying, to: paged, by: .list)
+        let rested = follow.settled(at: paged)
+        #expect(report == .stay && rested == .hold && !follow.isFollowing)
+    }
+
+    @Test func aKeyThatTakesTheListToTheBottomTurnsFollowingBackOn() {
+        var follow = LinesFollow()
+        _ = follow.marked(.scroller, at: Self.place(400))
+        #expect(!follow.isFollowing)
+        let end = follow.marked(.key, at: Self.bottom)
+        #expect(end == .hold && follow.isFollowing, "End at the bottom is following again")
+        let line = Self.place(867, content: 1040)
+        #expect(follow.moved(from: Self.bottom, to: line, by: .nobody) == .bottom)
+    }
 }
