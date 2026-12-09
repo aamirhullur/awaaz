@@ -40,12 +40,14 @@ def alive(pid):
     return bool(state) and not state.startswith("Z")
 
 
-def tree(pid):
-    """`pid` and every process it started, found by parent, so one that left the group or the
-    session with setsid is found too, while its parent lives."""
-    found, pending = [], [pid]
+def tree(*roots):
+    """`roots` and every process they started, found by parent, so one that left the group or
+    the session with setsid is found too, while its parent lives."""
+    found, pending = [], list(roots)
     while pending:
         parent = pending.pop()
+        if parent in found:
+            continue
         found.append(parent)
         children = subprocess.run(["pgrep", "-P", str(parent)], text=True, capture_output=True)
         pending += [int(child) for child in children.stdout.split() if int(child) not in found]
@@ -58,16 +60,25 @@ def signal_all(pids, group, sent):
             os.kill(each, sent)
         except (ProcessLookupError, PermissionError):
             pass
+    if group is None:
+        return
     try:
         os.killpg(group, sent)
     except (ProcessLookupError, PermissionError):
         pass
 
 
-def left(process, pids, seconds):
-    """The ones of `pids` still running once all have ended or `seconds` have passed."""
+def left(process, pids, seconds, killed=None):
+    """The ones of `pids` still running once all have ended or `seconds` have passed. Given
+    `killed`, the processes sent a KILL so far, each look first lists again every process the
+    ones still running started, and sends a KILL to each new one, its group with the first."""
     deadline = time.monotonic() + seconds
     while True:
+        if killed is not None:
+            pids = tree(*pids)
+            fresh = [each for each in pids if each not in killed]
+            signal_all(fresh, None if killed else process.pid, signal.SIGKILL)
+            killed += fresh
         process.poll()
         pids = [each for each in pids if alive(each)]
         if not pids or time.monotonic() >= deadline:
@@ -77,17 +88,15 @@ def left(process, pids, seconds):
 
 def stop(process):
     """Ends `process` and every process it started, its group and anything that left it: a
-    TERM, then after GRACE seconds a KILL for any left, then a wait for those to end. Returns
-    the ones still running AFTER_KILL seconds after the KILL, after naming them: only a
-    process the kernel holds outlives a KILL that long."""
+    TERM, then after GRACE seconds a KILL for any left and any they started meanwhile, then a
+    wait for those to end. Returns the ones still running AFTER_KILL seconds after the KILL,
+    after naming them: only a process the kernel holds outlives a KILL that long."""
     # ADR 0014 D114
     pids = tree(process.pid)
     signal_all(pids, process.pid, signal.SIGTERM)
     pids = left(process, pids, GRACE)
-    if not pids:
-        return []
-    signal_all(pids, process.pid, signal.SIGKILL)
-    pids = left(process, pids, AFTER_KILL)
+    if pids:
+        pids = left(process, pids, AFTER_KILL, killed=[])
     if pids:
         print(f"error: process {', '.join(map(str, pids))} of {' '.join(map(str, process.args))}"
               f" still ran {AFTER_KILL:g} s after a KILL", file=sys.stderr, flush=True)
@@ -109,11 +118,15 @@ def drain(process):
 def run(command, seconds, **options):
     """`command` run to its end, as subprocess.run does, or stopped once it ran past `seconds`,
     with the return code TIMED_OUT. The command runs in a session of its own, so it can be
-    stopped whole, and an interrupt here is passed on to all of it before this returns."""
+    stopped whole, and an interrupt here is passed on to all of it before this returns: one
+    that comes before the command exists is held until it does."""
     # ADR 0014 D114
-    process = subprocess.Popen(command, start_new_session=True, **options)
+    process, early = None, []
 
     def interrupted(number, _frame):
+        if process is None:
+            early.append(number)
+            return
         sys.exit(LEFT_RUNNING if stop(process) else 128 + number)
 
     previous = {}
@@ -121,6 +134,9 @@ def run(command, seconds, **options):
         previous = {each: signal.signal(each, interrupted)
                     for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
+        process = subprocess.Popen(command, start_new_session=True, **options)
+        if early:
+            interrupted(early[0], None)
         try:
             output, errors = process.communicate(timeout=seconds)
             return subprocess.CompletedProcess(command, process.returncode, output, errors)
