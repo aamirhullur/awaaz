@@ -148,17 +148,6 @@ public struct AccessibilityLandingFinder: LandingFinding {
             of: Self.application(pid), posting: [kAXFocusedUIElementChangedNotification])
     }
 
-    // ADR 0017 D39
-    /// Each change of the app pid's focused window, focused element or a title in it, as when a browser switches tabs, until the stream is dropped.
-    public func tabChanges(in pid: pid_t) -> AsyncStream<Void> {
-        ElementChanges.stream(
-            of: Self.application(pid),
-            posting: [
-                kAXFocusedWindowChangedNotification, kAXFocusedUIElementChangedNotification,
-                kAXTitleChangedNotification,
-            ])
-    }
-
     // ADR 0005 D236
     /// The visible element at point, in Accessibility coordinates, whichever app owns it.
     public static func element(at point: CGPoint) -> AXUIElement? {
