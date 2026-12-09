@@ -168,15 +168,26 @@ private final class InputWatch: Sendable {
         }
     }
 
+    // ADR 0003 D219
     private static func signals(
         of processes: [AudioProcess], devices: [AudioObjectID]
     ) -> Set<HAL.Signal> {
         var signals: Set<HAL.Signal> = [
-            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList)
+            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyProcessObjectList),
+            HAL.Signal(object: HAL.system, selector: kAudioHardwarePropertyDevices),
         ]
         for process in processes {
+            signals.formUnion([
+                HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunningInput),
+                HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunning),
+                HAL.Signal(
+                    object: process.object, selector: kAudioProcessPropertyDevices,
+                    scope: kAudioObjectPropertyScopeWildcard),
+            ])
+        }
+        for device in devices {
             signals.insert(
-                HAL.Signal(object: process.object, selector: kAudioProcessPropertyIsRunningInput))
+                HAL.Signal(object: device, selector: kAudioDevicePropertyDeviceIsRunningSomewhere))
         }
         return signals
     }
