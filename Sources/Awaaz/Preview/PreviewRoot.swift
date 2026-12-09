@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 // ADR 0011 D275
@@ -38,4 +39,34 @@ struct PreviewRoot: View {
 extension Transaction {
     // ADR 0011 D390
     @Entry var panelGrowth: Brand.Motion.Growth?
+}
+
+// ADR 0011 D390
+nonisolated final class PanelGrowthProbe: @unchecked Sendable {
+    nonisolated struct Sighting: Equatable {
+        let axis: Axis
+        let animation: Animation?
+        let fromGrowth: Bool
+    }
+
+    private let lock = NSLock()
+    private var seen: [Sighting] = []
+
+    func saw(_ axis: Axis, _ animation: Animation?, fromGrowth: Bool) {
+        let sighting = Sighting(axis: axis, animation: animation, fromGrowth: fromGrowth)
+        lock.withLock { seen.append(sighting) }
+    }
+
+    var sightings: [Sighting] {
+        lock.withLock { seen }
+    }
+
+    func forget() {
+        lock.withLock { seen.removeAll() }
+    }
+}
+
+extension EnvironmentValues {
+    // ADR 0011 D390
+    @Entry var panelGrowthProbe: PanelGrowthProbe? = nil
 }

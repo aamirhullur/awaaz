@@ -20,6 +20,7 @@ extension OffscreenUI {
         }
 
         @Test(
+            .readsText,
             .enabled(
                 if: ProcessInfo.processInfo.environment[OffscreenUI.TextCheckWarmUp.key] != nil,
                 "only script/verify.py runs the warm-up, before the UI shards"))

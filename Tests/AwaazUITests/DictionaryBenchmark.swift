@@ -10,7 +10,7 @@ import Testing
 extension OffscreenUI {
     // ADR 0013 D252
     @MainActor
-    @Suite(.enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
+    @Suite(.benchmark)
     struct DictionaryBenchmark {
         static let size = Brand.Window.mainDefaultSize
         static let entries = 600

@@ -7,6 +7,7 @@ struct PreviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.panelGrowthProbe) private var growthProbe
 
     var body: some View {
         let dark = colorScheme == .dark
@@ -68,13 +69,19 @@ struct PreviewView: View {
                 .background(Brand.Color.surfaceElevated, in: shape)
         } else {
             content
-                .transaction {
-                    $0.animation = $0.panelGrowth?.width ?? $0.animation
+                .transaction { [growthProbe] transaction in
+                    transaction.animation = transaction.panelGrowth?.width ?? transaction.animation
+                    growthProbe?.saw(
+                        .horizontal, transaction.animation,
+                        fromGrowth: transaction.panelGrowth != nil)
                 } body: {
                     $0.modifier(PanelLength(axis: .horizontal, length: panelWidth))
                 }
-                .transaction {
-                    $0.animation = $0.panelGrowth?.height ?? $0.animation
+                .transaction { [growthProbe] transaction in
+                    transaction.animation = transaction.panelGrowth?.height ?? transaction.animation
+                    growthProbe?.saw(
+                        .vertical, transaction.animation,
+                        fromGrowth: transaction.panelGrowth != nil)
                 } body: {
                     $0.modifier(PanelLength(axis: .vertical, length: panelHeight))
                 }

@@ -10,7 +10,7 @@ import Testing
 extension OffscreenUI {
     // ADR 0013 D298
     @MainActor
-    @Suite(.enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
+    @Suite(.benchmark)
     struct TakesBenchmark {
         static let size = CGSize(width: 1340, height: 780)
 
