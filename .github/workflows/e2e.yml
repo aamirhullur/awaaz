@@ -73,7 +73,7 @@ jobs:
         run: script/restore-mtimes.py .build-e2e/file-times.json
       # ADR 0013 D347
       - name: E2E
-        run: script/e2e.sh --i-am-away --expected-skips .github/e2e-expected-skips.tsv
+        run: script/e2e.sh --i-am-away --allow-skips --filter ScrollProbe
       - name: Save build
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

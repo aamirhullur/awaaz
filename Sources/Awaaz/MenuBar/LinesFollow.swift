@@ -53,6 +53,11 @@ nonisolated struct LinesFollow: Equatable {
     private var from: CGFloat?
     private var scrolling = false
 
+    var probe: String {
+        "following \(isFollowing) asked \(asked) from \(from.map { "\($0)" } ?? "nil")"
+            + " scrolling \(scrolling)"
+    }
+
     mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
         if mover == .nobody, let from, new.offset == from, old.offset != from {
             return .stay

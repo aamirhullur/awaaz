@@ -319,6 +319,7 @@ final class MeetingCoordinator {
         minute = 0
         markedMinute = nil
         excerpt = MeetingExcerpt()
+        if PanelProbe.seeds { excerpt.add(PanelProbe.seedLines) }
         callHearing = .waiting
         people = []
         takes.dictating = { [weak self] in self?.dictation($0) }
