@@ -397,6 +397,8 @@ import Testing
             meetingParts.inputUse = FakeInputUse()
             meetingParts.route = { .headphones }
             meetingParts.process = { _ in nil }
+            // ADR 0017 D46
+            meetingParts.systemAudio = { true }
             state = AppState(
                 offscreen: store, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"), meetingParts: meetingParts,
