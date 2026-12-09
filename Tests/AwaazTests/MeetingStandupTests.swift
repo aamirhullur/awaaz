@@ -33,6 +33,8 @@ actor TimedVoices: VoiceSorting {
         finishing = Self.clock.now - began
         return sorting
     }
+
+    func voicesSoFar() async -> LiveVoices? { await pass.voicesSoFar() }
 }
 
 nonisolated enum Standup {

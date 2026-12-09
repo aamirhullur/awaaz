@@ -55,6 +55,7 @@ import Testing
             takes: Array(repeating: "hello there", count: 6)),
         pieces: (any PieceHearing)? = nil, keyboard: KeyboardFocus? = nil,
         accessibility: any AccessibilityReading = FakeAccessibility(),
+        clock: TestClock = TestClock(),
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -65,7 +66,6 @@ import Testing
         let store = try TakeStore(directory: directory, custody: custody)
         let key = PostedHotkey(hotkey: Self.hotkey)
         let pastes = PasteLog()
-        let clock = TestClock()
         defer { clock.stop() }
         var parts = TakeCoordinator.Parts()
         parts.quietLanding()
