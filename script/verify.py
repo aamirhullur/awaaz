@@ -394,6 +394,13 @@ def test_report(text, marker, logs, budget):
     return shown
 
 
+# ADR 0014 D95
+def tests_ran(text):
+    """Whether a log shows at least one test run: a filter that matched none, or a bundle that
+    started nothing, still prints a "Test run with 0 tests" line."""
+    return any(int(count) > 0 for count in re.findall(r"Test run with (\d+) tests? ", text))
+
+
 def fixture(name):
     """A log under script/tests/fixtures, its non-ASCII characters kept there as \\uXXXX."""
     text = (FIXTURES / name).read_text()
@@ -461,6 +468,16 @@ def self_test():
            shown)
     if len([line for line in shown if "..." not in line]) != SHOWN_IN_ALL:
         problems.append(f"self-test: cap: the report shows {len(shown)} lines")
+
+    for label, text, wanted in [
+        ("tests ran", "\u2714 Test run with 12 tests in 2 suites passed after 0.1 seconds.\n", True),
+        ("one test ran", "\u2714 Test run with 1 test in 1 suite passed after 0.1 seconds.\n", True),
+        ("a filter that matched none",
+         "\u2714 Test run with 0 tests in 0 suites passed after 0.001 seconds.\n", False),
+        ("a run with no result line", "warning: No matching test cases were run\n", False),
+    ]:
+        if tests_ran(text) != wanted:
+            problems.append(f"self-test: {label}: counted as {'run' if not wanted else 'not run'}")
     return problems
 
 
@@ -542,7 +559,7 @@ def verify(check, args, root_tree, targets, toolchain):
         # ADR 0014 D94
         crashed = [status for status in failed if status < 0]
         # ADR 0014 D95
-        ran = all("Test run with" in Path(log).read_text(errors="replace") for _, _, log in runs)
+        ran = all(tests_ran(Path(log).read_text(errors="replace")) for _, _, log in runs)
         good = not hung and ran and not failed and reports == 0
         if good:
             remember(check, digests[name], seconds)
