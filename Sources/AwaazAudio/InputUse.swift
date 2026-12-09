@@ -30,7 +30,7 @@ public struct AudioUse: Equatable, Sendable {
 }
 
 // ADR 0003 D200
-/// Follows which apps run a microphone or play sound from the HAL's own events, never polling: helpers fold into their app and awaaz leaves itself out.
+/// Follows which apps run a microphone or play sound from the HAL's own events, and once a second while a microphone runs: helpers fold into their app and awaaz leaves itself out.
 public struct InputUse: InputUseWatching {
     private let ownPID: pid_t
     private let hal: HAL
@@ -180,6 +180,12 @@ private final class InputWatch: Sendable {
         let at: Duration
     }
 
+    private enum Cause {
+        case start
+        case tick
+        case signal(HAL.Signal)
+    }
+
     // ADR 0003 D220
     static let tie: Duration = .milliseconds(250)
     // ADR 0003 D221
@@ -203,7 +209,7 @@ private final class InputWatch: Sendable {
     }
 
     func start() {
-        queue.async { [self] in look(after: nil) }
+        queue.async { [self] in look(after: .start) }
     }
 
     func cancel() {
@@ -223,7 +229,7 @@ private final class InputWatch: Sendable {
         }
     }
 
-    private func look(after trigger: HAL.Signal?) {
+    private func look(after cause: Cause) {
         guard !state.withLock({ $0.isCancelled }) else { return }
         let listed = hal.processes()
         let devices = hal.inputDevices()
@@ -238,7 +244,7 @@ private final class InputWatch: Sendable {
         var made: [HAL.Signal: HAL.Listener] = [:]
         var refused: [HAL.Signal: OSStatus] = [:]
         for signal in added {
-            let listener: HAL.Listener = { [weak self] _, _ in self?.look(after: signal) }
+            let listener: HAL.Listener = { [weak self] _, _ in self?.look(after: .signal(signal)) }
             let status = hal.listen(signal, queue, listener)
             // ADR 0003 D201
             guard status == noErr else {
@@ -268,8 +274,7 @@ private final class InputWatch: Sendable {
             state.listening.merge(made) { _, new in new }
             for signal in removed.keys { state.listening[signal] = nil }
             defer { state.last = read }
-            let use = report(
-                of: found, in: read, after: trigger, told: state.told, last: state.last)
+            let use = report(of: found, in: read, after: cause, told: state.told, last: state.last)
             guard use != state.told else { return nil }
             state.told = use
             return use
@@ -288,14 +293,13 @@ private final class InputWatch: Sendable {
         }
         stop?()
         guard running, state.withLock({ $0.ticking == nil && !$0.isCancelled }) else { return }
-        let ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: nil) }
+        let ticking = hal.every(Self.again, queue) { [weak self] in self?.look(after: .tick) }
         state.withLock { $0.ticking = ticking }
     }
 
     // ADR 0003 D220
     private func report(
-        of found: [AudioProcess], in read: Read, after trigger: HAL.Signal?, told: AudioUse?,
-        last: Read?
+        of found: [AudioProcess], in read: Read, after cause: Cause, told: AudioUse?, last: Read?
     ) -> AudioUse {
         let app: (AudioProcess) -> String? = {
             InputUse.app(of: $0, ownPID: self.ownPID, isRunning: self.isRunning)
@@ -304,7 +308,14 @@ private final class InputWatch: Sendable {
         let playing = Set(found.filter(\.isPlaying).compactMap(app))
         let started = recording.subtracting(told?.recording ?? [])
         let heard = started.filter { name in
-            guard let trigger, let last else { return false }
+            guard let last else { return false }
+            let trigger: HAL.Signal
+            switch cause {
+            case .start: return false
+            // ADR 0003 D221
+            case .tick: return true
+            case .signal(let signal): trigger = signal
+            }
             if read.at - last.at <= Self.tie { return true }
             switch trigger.selector {
             case kAudioHardwarePropertyProcessObjectList where trigger.object == HAL.system:
