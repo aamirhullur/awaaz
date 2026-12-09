@@ -833,18 +833,24 @@ final class TakeCoordinator {
         }
         let text = record.finalText
         let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
+        let front = focusReturned ? frontApp() : nil
+        let read = focusReturned ? await readTarget(in: front) : nil
         // ADR 0001 D30
-        guard focusReturned, sessions.isEmpty else {
+        guard focusReturned, sessions.isEmpty, let read else {
             return pasteAgainCopy(text, take: id, focusReturned: focusReturned)
         }
-        let now = focus.snapshot()
+        // ADR 0005 D254
+        guard frontApp()?.pid == front?.pid else {
+            return pasteAgainCopy(text, take: id, focusReturned: true)
+        }
+        let now = read.focus
         let outcome: PasteAgainOutcome
         switch InsertionPolicy.decide(now: now) {
         case .paste:
-            var target = context.snapshot(clipboardSince: nil)
+            var target = read.context
             target.focus = now
             do {
-                let pasted = PastedText.of(text, mode: record.mode, around: focus.surroundings())
+                let pasted = PastedText.of(text, mode: record.mode, around: read.around)
                 let receipt = try paster.paste(pasted, context: target)
                 lastReceipt = receipt
                 logger.info("take \(id, privacy: .public) pasted again, \(text.count) characters")
@@ -1643,24 +1649,23 @@ final class TakeCoordinator {
         await turn.previous?.value
         guard sessions[id] != nil else { return }
         defer { turn.done.finish() }
-        // ADR 0001 D50
-        var text = text
-        var joined: [UUID] = []
-        if carrier.isCarrying, let carried {
-            text = carried.text + " " + text
-            joined = carried.takes
-            endCarry()
-        }
         guard pastes else {
             logger.notice("take \(id, privacy: .public) not inserted: pasting is off")
             sessions[id]?.delivery = .held
             handle(.inserted(nil), take: id)
             return
         }
-        var now = focus.snapshot()
+        let front = frontApp()
+        let focus = focus
+        // ADR 0005 D254
+        var now = await AccessibilityRequests.ask(front?.pid) { focus.snapshot() }
+        guard sessions[id] != nil else {
+            logger.notice(
+                "take \(id, privacy: .public) not inserted: it ended while the field was read")
+            return
+        }
         var decision = InsertionPolicy.decide(now: now)
         var landed: Landing?
-        let front = frontApp()
         // ADR 0005 D27
         if case .clipboardOnly = decision, let front {
             switch await land(in: front) {
@@ -1674,6 +1679,27 @@ final class TakeCoordinator {
                 break
             }
         }
+        var around: CaretSurroundings?
+        if case .paste = decision {
+            around = await AccessibilityRequests.ask(front?.pid) { focus.surroundings() }
+        }
+        // ADR 0005 D254
+        if case .paste = decision, let front, frontApp()?.pid != front.pid {
+            decision = .clipboardOnly(reason: "The app in front changed while its field was read.")
+        }
+        guard let mode = sessions[id]?.mode else {
+            logger.notice(
+                "take \(id, privacy: .public) not inserted: it ended while the field was read")
+            return
+        }
+        // ADR 0001 D50
+        var text = text
+        var joined: [UUID] = []
+        if carrier.isCarrying, let carried {
+            text = carried.text + " " + text
+            joined = carried.takes
+            endCarry()
+        }
         switch decision {
         case .paste:
             var refreshed = context
@@ -1684,8 +1710,7 @@ final class TakeCoordinator {
                 refreshed.appName = front.name
             }
             do {
-                let pasted = PastedText.of(
-                    text, mode: sessions[id]?.mode ?? .dictate, around: focus.surroundings())
+                let pasted = PastedText.of(text, mode: mode, around: around)
                 let receipt = try paster.paste(pasted, context: refreshed)
                 lastReceipt = receipt
                 latestPaste = id
@@ -1723,7 +1748,7 @@ final class TakeCoordinator {
             do {
                 try paster.copy(text)
                 if settings.carriesToClick {
-                    carry(text, mode: sessions[id]?.mode ?? .dictate, takes: joined + [id])
+                    carry(text, mode: mode, takes: joined + [id])
                     sessions[id]?.delivery = .carried
                     handle(.inserted(nil), take: id)
                     return
@@ -1778,6 +1803,9 @@ final class TakeCoordinator {
         if tries.isEmpty {
             logger.notice("landing: no way to try (switches off, or no box learned for this app)")
         }
+        let landing = landing
+        let focus = focus
+        let pid = front.pid
         for (way, find) in tries {
             // ADR 0005 D33
             guard let field = await Blocking.run({ find() }) else {
@@ -1785,18 +1813,19 @@ final class TakeCoordinator {
                 continue
             }
             if field.isSecure { return .secure }
-            let changes = landing.focusChanges(in: front.pid)
-            guard landing.focus(field) else {
+            let changes = await AccessibilityRequests.ask(pid) { landing.focusChanges(in: pid) }
+            guard await AccessibilityRequests.ask(pid, { landing.focus(field) }) else {
                 logger.notice(
                     "landing: \(way.caption, privacy: .public): the app refused the focus request")
                 continue
             }
-            if let now = await editableFocus(in: front.pid, hearing: changes) {
+            if let now = await editableFocus(in: pid, hearing: changes) {
                 logger.info("landed with nothing focused: \(way.caption, privacy: .public)")
                 return .landed(way, now)
             }
+            let stayed = await AccessibilityRequests.ask(pid) { focus.snapshot()?.role }
             logger.notice(
-                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(self.focus.snapshot()?.role ?? "nothing", privacy: .public)"
+                "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(stayed ?? "nothing", privacy: .public)"
             )
         }
         return .nothing
@@ -1806,8 +1835,10 @@ final class TakeCoordinator {
     private func editableFocus(
         in pid: pid_t, hearing changes: AsyncStream<Void>
     ) async -> FocusSnapshot? {
-        let editable = { [focus] () -> FocusSnapshot? in
-            guard let now = focus.snapshot(), now.pid == pid, now.isEditable else { return nil }
+        let editable = { [focus] () async -> FocusSnapshot? in
+            guard let now = await AccessibilityRequests.ask(pid, { focus.snapshot() }),
+                now.pid == pid, now.isEditable
+            else { return nil }
             return now
         }
         let deadline = landingSettle * Self.landingChecks
@@ -1822,13 +1853,13 @@ final class TakeCoordinator {
                 wake.finish()
             }
             for await _ in wakes {
-                if let now = editable() {
+                if let now = await editable() {
                     group.cancelAll()
                     return now
                 }
             }
             group.cancelAll()
-            return editable()
+            return await editable()
         }
     }
 
@@ -1933,21 +1964,27 @@ final class TakeCoordinator {
             logger.notice("carried take not dropped: the click was not into a text field")
             return false
         }
+        let front = frontApp()
+        let read = await readTarget(in: front)
         // ADR 0001 D53
         guard isCurrent() else { return false }
-        let now = focus.snapshot()
+        // ADR 0005 D254
+        guard frontApp()?.pid == front?.pid else {
+            logger.notice("carried take not dropped: the app in front changed while it was read")
+            return false
+        }
+        let now = read.focus
         guard case .paste = InsertionPolicy.decide(now: now) else {
             logger.notice(
                 "carried take not dropped: the focus is on \(now?.role ?? "nothing", privacy: .public)"
             )
             return false
         }
-        let front = frontApp()
-        var target = context.snapshot(clipboardSince: nil)
+        var target = read.context
         target.focus = now
         do {
             let receipt = try paster.paste(
-                PastedText.of(text, mode: mode, around: focus.surroundings()), context: target)
+                PastedText.of(text, mode: mode, around: read.around), context: target)
             lastReceipt = receipt
             latestPaste = takes.last
             carried = nil
@@ -1965,6 +2002,22 @@ final class TakeCoordinator {
             logger.error("carried take drop failed: \(error)")
             return false
         }
+    }
+
+    // ADR 0005 D254
+    private func readTarget(
+        in front: FrontApp?
+    ) async -> (focus: FocusSnapshot?, context: TakeContext, around: CaretSurroundings?) {
+        guard let front else {
+            return (focus.snapshot(), context.snapshot(clipboardSince: nil), focus.surroundings())
+        }
+        let focus = focus
+        let read = await AccessibilityRequests.ask(front.pid) {
+            (focus: focus.snapshot(), around: focus.surroundings())
+        }
+        let context = TakeContext(
+            appBundleID: front.bundleID, appName: front.name, focus: read.focus)
+        return (read.focus, context, read.around)
     }
 
     // ADR 0001 D54

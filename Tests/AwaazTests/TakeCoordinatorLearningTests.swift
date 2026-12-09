@@ -24,6 +24,7 @@ import Testing
         let recognizer: FakeRecognizer
         let pastes: PasteLog
         let field: FakeFieldEditor
+        let focus: FakeFocus
         let clock: TestClock
         let watchers: () -> [FakeWatcher]
 
@@ -52,6 +53,7 @@ import Testing
         let recognizer = FakeRecognizer(takes: takes, fallback: fallback)
         let pastes = PasteLog()
         let field = FakeFieldEditor()
+        let focus = FakeFocus()
         let made = MadeWatchers()
         let clock = TestClock()
         defer { clock.stop() }
@@ -62,7 +64,7 @@ import Testing
         parts.otherAudio = FakeOtherAudio(audible: false)
         parts.capture = FakeCapture()
         parts.recognizer = recognizer
-        parts.focus = FakeFocus()
+        parts.focus = focus
         parts.accessibility = FakeAccessibility()
         parts.pasteboard = QuietPasteboard()
         parts.paster = {
@@ -89,7 +91,7 @@ import Testing
             Rig(
                 coordinator: coordinator, preview: preview, store: store,
                 vocabulary: vocabulary, recognizer: recognizer, pastes: pastes, field: field,
-                clock: clock, watchers: { made.all }))
+                focus: focus, clock: clock, watchers: { made.all }))
         #expect(recognizer.violations.isEmpty)
     }
 
@@ -135,7 +137,8 @@ import Testing
             take: watched.take, message: message, bundleID: "com.apple.Notes", appName: "Notes",
             pasted: watched.receipt.text, final: final, isAllUser: true, ending: ending,
             pastedAt: .now.addingTimeInterval(-ago), lastEditAfter: 0.5, endedAfter: 1,
-            range: ending == .fieldEmptied ? nil : 0..<final.utf16.count)
+            range: ending == .fieldEmptied ? nil : 0..<final.utf16.count,
+            pid: watched.receipt.pid)
     }
 
     // ADR 0009 D125
@@ -659,6 +662,111 @@ import Testing
             await rig.coordinator.undoLastTake()
             #expect(rig.field.value == "log into  and check the claim")
             #expect(rig.pastes.texts.count == pasted + 1)
+            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.preview.phase == .undone)
+            #expect(rig.coordinator.canUndo)
+        }
+    }
+
+    @Test func aPutBackNeverAsksTheAppOnTheMainThread() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            rig.field.asks.clear()
+            rig.focus.asks.clear()
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            await rig.coordinator.undoLastTake()
+            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.preview.phase == .undone)
+            #expect(rig.field.asks.all > 0)
+            #expect(rig.field.asks.onMain == 0)
+            #expect(rig.field.asks.onSwiftPool == 0)
+            #expect(rig.focus.asks.all > 0)
+            #expect(rig.focus.asks.onMain == 0)
+            #expect(rig.focus.asks.onSwiftPool == 0)
+        }
+    }
+
+    @Test func aPutBackLeavesTheWordOnTheClipboardWhenTheFocusMovesAfterTheDeletion()
+        async throws
+    {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            rig.field.movesFocusAfterDeletion = true
+            let strokes = rig.pastes.strokes
+            await rig.coordinator.undoLastTake()
+            #expect(rig.field.value == "log into  and check the claim")
+            #expect(rig.pastes.strokes == strokes)
+            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.preview.phase == .clipboardFallback)
+        }
+    }
+
+    @Test func aPutBackChecksTheFieldLastBeforePasting() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            let strokes = rig.pastes.strokes
+            rig.focus.gate.close()
+            let putBack = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.focus.gate.isHolding })
+            rig.field.moveFocus()
+            rig.focus.gate.release()
+            await putBack.value
+            #expect(rig.pastes.strokes == strokes)
+            #expect(rig.preview.phase == .clipboardFallback)
+        }
+    }
+
+    // ADR 0009 D33
+    @Test func aSecondUndoWhileTheNoticeAsksAboutItsWordLeavesTheTakeAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            rig.field.gate.close()
+            let undo = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.gate.isHolding })
+            let again = Task.immediate { await rig.coordinator.undoLastTake() }
+            rig.field.gate.release()
+            await undo.value
+            await again.value
+            #expect(rig.records.isEmpty)
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            #expect(rig.field.value == Self.aedne)
+            #expect(rig.coordinator.canUndo)
+        }
+    }
+
+    // ADR 0009 D33
+    @Test func aSecondUndoWhileTheWordGoesBackLeavesTheTakeAlone() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            rig.field.value = Self.aedne
+            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            #expect(await eventually { rig.notice?.showsKeys == true })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.notice?.action == "Put back \"Edne\"")
+            rig.field.gate.close()
+            let putBack = Task { await rig.coordinator.undoLastTake() }
+            #expect(await eventually { rig.field.gate.isHolding })
+            let again = Task.immediate { await rig.coordinator.undoLastTake() }
+            rig.field.gate.release()
+            await putBack.value
+            await again.value
             #expect(rig.pastes.texts.last == "Edne")
             #expect(rig.preview.phase == .undone)
             #expect(rig.coordinator.canUndo)
