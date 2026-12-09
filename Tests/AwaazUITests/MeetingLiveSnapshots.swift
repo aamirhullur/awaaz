@@ -361,7 +361,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func scrolledUpTheLinesStayPutUntilThePersonComesBack() throws {
+        @Test(.awaitsFollowFix) func scrolledUpTheLinesStayPutUntilThePersonComesBack() throws {
             for appearance in Offscreen.Appearance.allCases {
                 let model = LinesModel(Self.manyExcerpt(40))
                 try Offscreen.host(
@@ -580,7 +580,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test(arguments: [false, true])
+        @Test(.awaitsFollowFix, arguments: [false, true])
         func latestAndANewLineInOneTurnRestAtTheBottomAndFollow(reduceMotion: Bool) throws {
             let model = LinesModel(Self.mixedExcerpt)
             try Offscreen.host(

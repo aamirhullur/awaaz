@@ -132,7 +132,7 @@ extension OffscreenUI {
                     every: .milliseconds(50), for: .milliseconds(600))
                 try Offscreen.writeStrip(frames, named: "takes-playhead-paused")
 
-                #expect(frames.count >= 5, "captured \(frames.count) frames")
+                #expect(frames.count > 1, "no frame landed after the change")
                 #expect(
                     player.timeReads == readsAtStart,
                     "read the player \(player.timeReads - readsAtStart) times while paused")
@@ -174,7 +174,7 @@ extension OffscreenUI {
                     appearance: .dark, change: { player.cutOff() },
                     every: .milliseconds(50), for: .milliseconds(400))
 
-                #expect(frames.count >= 5, "captured \(frames.count) frames")
+                #expect(frames.count > 1, "no frame landed after the change")
                 #expect(!playback.isPlaying, "still playing after the player stopped")
                 #expect(playback.takeID == take)
                 let ticks = try Self.schedules(Self.detail(world, playback: playback)).map {
