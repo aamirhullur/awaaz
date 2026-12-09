@@ -1,4 +1,5 @@
 import AVFAudio
+import AVFoundation
 import AppKit
 import AwaazAudio
 import AwaazMeetings
@@ -53,6 +54,34 @@ nonisolated enum MeetingFixture {
 
     static var unheard: Bool {
         enabled && CommandLine.arguments.contains(unheardFlag)
+    }
+
+    // ADR 0011 D398
+    static let frontFlag = "--e2e-front-app"
+    static let frontBundleID = "com.example.northwind"
+    static let frontName = "Northwind Conference Room Display"
+
+    @MainActor static var frontParts: FrontCallApp.Parts {
+        var parts = FrontCallApp.Parts.quiet
+        guard CommandLine.arguments.contains(frontFlag) else { return parts }
+        parts.front = { FrontCallApp.Front(pid: 1, bundleID: frontBundleID, name: frontName) }
+        parts.isBrowser = { _, _ in true }
+        return parts
+    }
+
+    // ADR 0011 D398
+    static let refusedFlag = "--e2e-microphone-refused"
+
+    static var refused: Bool {
+        enabled && CommandLine.arguments.contains(refusedFlag)
+    }
+
+    struct Refused: TrackCapturing {
+        func start() async throws -> AsyncStream<CapturedBuffer> {
+            throw CaptureError.microphoneNotAuthorized(.denied)
+        }
+
+        func stop() async {}
     }
 
     // ADR 0013 D401
