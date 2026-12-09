@@ -15,19 +15,26 @@ extension E2E {
             case knob
             case axValue
             case pageUp
+            case trackClick
+            case axScroll
+            case axStep
         }
 
         enum State: String, CaseIterable {
             case rest
             case jump
             case catchUp
+            case idle
+            case resume
         }
 
         static let folder = E2EEnvironment.artifacts.appending(
             path: "scroll-probe", directoryHint: .isDirectory)
         static let pageUp: CGKeyCode = 116
 
-        static let moving: [Input] = [.notch, .trackpad, .knob, .axValue]
+        static let moving: [Input] = [
+            .notch, .trackpad, .knob, .axValue, .trackClick, .axScroll, .axStep,
+        ]
 
         static func plan(loaded: Bool) -> [(State, Input, Int)] {
             let rest: [(State, Input, Int)] = Input.allCases.map { (State.rest, $0, 0) }
@@ -38,7 +45,11 @@ extension E2E {
             let catchUp: [(State, Input, Int)] = Array(
                 repeating: once, count: loaded ? 3 : 2
             ).flatMap { $0 }
-            return rest + jump + catchUp
+            let idle: [(State, Input, Int)] = Array(
+                repeating: (State.idle, Input.notch, 0), count: loaded ? 3 : 1)
+            let resume: [(State, Input, Int)] = Array(
+                repeating: (State.resume, Input.notch, 0), count: 2)
+            return rest + jump + catchUp + idle + resume
         }
 
         static var swipe: [Pointer.Wheel] {
@@ -99,6 +110,10 @@ extension E2E {
                     "lines \(area) bar \(bar.frame.map { "\($0)" } ?? "none")"
                         + " keys \(MeetingLive.holdsTheKeys(app)) cores"
                         + " \(ProcessInfo.processInfo.activeProcessorCount)")
+                record.note(
+                    "actions area \(lines.role ?? "none") \(lines.actions)"
+                        + " bar \(bar.role ?? "none") \(bar.actions)"
+                        + " row \(Self.rowAbove(probe)?.actions ?? [])")
                 var refusal: Presence.Refusal?
                 for loaded in [false, true] where refusal == nil {
                     let burners = try loaded ? Self.burners() : []
@@ -125,19 +140,36 @@ extension E2E {
         static func trial(
             _ state: State, _ input: Input, _ delay: Int, loaded: Bool, _ probe: Panel
         ) async throws {
+            let load = loaded ? "loaded" : "unloaded"
             let name =
-                "\(state.rawValue) \(input.rawValue) \(loaded ? "loaded" : "unloaded")"
-                + (state == .jump ? " after \(delay) ms" : "")
+                [.idle, .resume].contains(state)
+                ? "\(state.rawValue) \(load)"
+                : "\(state.rawValue) \(input.rawValue) \(load)"
+                    + (state == .jump ? " after \(delay) ms" : "")
             probe.record.note("trial \(name) begin")
-            try Pointer.move(to: input == .knob ? knobSpot(probe.bar) : probe.middle)
+            try Pointer.move(
+                to: [.knob, .trackClick].contains(input) ? barSpot(input, probe) : probe.middle)
+            var row: AXElement?
             switch state {
+            case .idle:
+                try await follow(probe)
+                try await watchIdle(probe)
+                probe.record.note("trial \(name) end \(ending(probe))")
+                return
+            case .resume:
+                try await follow(probe)
+                try await resume(probe)
+                probe.record.note("trial \(name) end \(ending(probe))")
+                return
             case .rest:
                 try await follow(probe)
                 _ = try await probe.tail.next("a new line", timeout: .seconds(8), grew)
                 let quiet = try await probe.tail.quiet(for: 700, timeout: 4000)
                 probe.record.note("rest quiet \(quiet)")
+                if input == .axScroll { row = rowAbove(probe) }
             case .catchUp:
                 try await follow(probe)
+                if input == .axScroll { row = rowAbove(probe) }
                 let line = try await probe.tail.next("a catch-up", timeout: .seconds(8)) {
                     $0.contains("scroll bottom")
                 }
@@ -155,20 +187,35 @@ extension E2E {
                 }
                 let latest = try await probe.app.element(.id("meeting.latest"), in: probe.panel)
                 _ = try await probe.tail.quiet(for: 500, timeout: 4000)
+                if input == .axScroll { row = rowAbove(probe) }
                 probe.record.note("press latest")
                 try latest.press()
                 probe.record.note("pressed")
                 if delay > 0 { try await pause(delay) }
             }
-            try await send(input, probe)
+            try await send(input, state, row, probe)
             try await pause(1500)
-            probe.record.note(
-                "trial \(name) end position \(MeetingLive.position(probe.bar))"
-                    + " latest \(probe.panel.first(.id("meeting.latest")) != nil)"
-                    + " keys \(MeetingLive.holdsTheKeys(probe.app))")
+            probe.record.note("trial \(name) end \(ending(probe))")
         }
 
-        static func send(_ input: Input, _ probe: Panel) async throws {
+        static func ending(_ probe: Panel) -> String {
+            _ = probe.tail.lines()
+            return "position \(MeetingLive.position(probe.bar))"
+                + " latest \(probe.panel.first(.id("meeting.latest")) != nil)"
+                + " following \(probe.tail.following.map { "\($0)" } ?? "unknown")"
+                + " keys \(MeetingLive.holdsTheKeys(probe.app))"
+        }
+
+        static func send(
+            _ input: Input, _ state: State, _ row: AXElement?, _ probe: Panel
+        ) async throws {
+            if state == .rest, [.knob, .trackClick].contains(input) {
+                let spot = barSpot(input, probe)
+                try Pointer.move(to: CGPoint(x: spot.x - 6, y: spot.y))
+                try await pause(200)
+                try Pointer.move(to: spot)
+                try await pause(300)
+            }
             switch input {
             case .notch:
                 let wheel = Pointer.Wheel(lines: 1)
@@ -182,6 +229,7 @@ extension E2E {
                 }
             case .knob:
                 let spot = knobSpot(probe.bar)
+                try Pointer.move(to: spot)
                 probe.record.note("input knob down at \(spot)")
                 try Pointer.mouse(.leftMouseDown, at: spot)
                 for step in 1...6 {
@@ -199,19 +247,109 @@ extension E2E {
             case .pageUp:
                 probe.record.note("input page up keys \(MeetingLive.holdsTheKeys(probe.app))")
                 Keyboard.press(pageUp, to: probe.app.pid)
+            case .trackClick:
+                let spot = barSpot(.trackClick, probe)
+                try Pointer.move(to: spot)
+                probe.record.note("input track click down at \(spot)")
+                try Pointer.mouse(.leftMouseDown, at: spot)
+                try await pause(60)
+                probe.record.note("input track click up")
+                try Pointer.mouse(.leftMouseUp, at: spot)
+            case .axScroll:
+                guard let row else {
+                    probe.record.note("input ax scroll to visible: no row above the view")
+                    return
+                }
+                probe.record.note(
+                    "input ax scroll to visible \(row.role ?? "none") \(row.frame.map { "\($0)" } ?? "none")"
+                )
+                do {
+                    try row.perform("AXScrollToVisible")
+                } catch {
+                    probe.record.note("input ax scroll to visible failed \(error)")
+                }
+            case .axStep:
+                guard probe.bar.actions.contains("AXDecrement") else {
+                    probe.record.note("input ax decrement: the bar offers \(probe.bar.actions)")
+                    return
+                }
+                probe.record.note("input ax decrement")
+                do {
+                    try probe.bar.perform("AXDecrement")
+                } catch {
+                    probe.record.note("input ax decrement failed \(error)")
+                }
             }
         }
 
+        static func barSpot(_ input: Input, _ probe: Panel) -> CGPoint {
+            guard input == .trackClick else { return knobSpot(probe.bar) }
+            let frame = probe.bar.frame ?? .zero
+            return CGPoint(x: frame.maxX - 4, y: frame.minY + 10)
+        }
+
+        static func rowAbove(_ probe: Panel) -> AXElement? {
+            guard let area = probe.lines.frame else { return nil }
+            let framed = probe.lines.descendants(maxDepth: 12).compactMap { element in
+                element.frame.map { (element, $0) }
+            }
+            let rows = framed.filter { $0.1.height > 8 && $0.1.width > area.width / 2 }
+            let above = rows.filter { $0.1.maxY <= area.minY + 2 }.max { $0.1.maxY < $1.1.maxY }
+            let cut = rows.filter { $0.1.minY < area.minY && $0.1.maxY > area.minY }.first
+            return (above ?? cut)?.0
+        }
+
+        static func watchIdle(_ probe: Panel) async throws {
+            probe.record.note("idle watch begins")
+            var grown = 0
+            var asked = 0
+            var stopped = 0
+            for _ in 0..<1000 {
+                for line in probe.tail.lines() {
+                    if grew(line) { grown += 1 }
+                    if line.contains("scroll bottom") { asked += 1 }
+                    if line.contains(" following false ") { stopped += 1 }
+                }
+                try await pause(10)
+            }
+            probe.record.note(
+                "idle watch ends lines grew \(grown) catch-ups \(asked) following false \(stopped)")
+        }
+
+        static func resume(_ probe: Panel) async throws {
+            _ = try await probe.tail.quiet(for: 300, timeout: 3000)
+            for lines: Int32 in [1, 1, -1, -1, -1, -1] {
+                let wheel = Pointer.Wheel(lines: lines)
+                probe.record.note("input \(wheel)")
+                try Pointer.scroll(wheel, at: probe.middle)
+                try await pause(lines > 0 ? 150 : 200)
+                if lines > 0 { continue }
+                _ = probe.tail.lines()
+            }
+            try await pause(800)
+            probe.record.note("resume down \(ending(probe))")
+            let line = try? await probe.tail.next("a new line", timeout: .seconds(8), grew)
+            let caught = try? await probe.tail.next("a catch-up", timeout: .seconds(2)) {
+                $0.contains("scroll bottom")
+            }
+            probe.record.note("resume next line \(line != nil) followed \(caught != nil)")
+        }
+
         static func follow(_ probe: Panel) async throws {
-            if let latest = probe.panel.first(.id("meeting.latest")) {
-                probe.record.note("press latest to follow")
-                try latest.press()
+            for _ in 0..<3 {
+                if let latest = probe.panel.first(.id("meeting.latest")) {
+                    probe.record.note("press latest to follow")
+                    try latest.press()
+                }
+                try await Wait.until("the newest line in view", timeout: .seconds(8)) {
+                    MeetingLive.position(probe.bar) > 0.99
+                        && probe.panel.first(.id("meeting.latest")) == nil
+                }
+                _ = try await probe.tail.quiet(for: 400, timeout: 3000)
+                if probe.tail.following != false { return }
+                probe.record.note("at the bottom but not following, waiting for a line")
+                _ = try? await probe.tail.next("a new line", timeout: .seconds(8), grew)
             }
-            try await Wait.until("the newest line in view", timeout: .seconds(8)) {
-                MeetingLive.position(probe.bar) > 0.99
-                    && probe.panel.first(.id("meeting.latest")) == nil
-            }
-            _ = try await probe.tail.quiet(for: 400, timeout: 3000)
         }
 
         nonisolated static func grew(_ line: String) -> Bool {
@@ -257,6 +395,7 @@ extension E2E {
 
         final class Tail {
             let file: URL
+            private(set) var following: Bool?
             private var offset: UInt64 = 0
             private var partial = ""
 
@@ -274,6 +413,10 @@ extension E2E {
                 var parts = (partial + String(decoding: data, as: UTF8.self))
                     .components(separatedBy: "\n")
                 partial = parts.removeLast()
+                for part in parts {
+                    if part.contains(" following true ") { following = true }
+                    if part.contains(" following false ") { following = false }
+                }
                 return parts
             }
 
