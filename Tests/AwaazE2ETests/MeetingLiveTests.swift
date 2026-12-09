@@ -167,6 +167,12 @@ extension E2E {
                 }
                 _ = try await app.element(
                     AXQuery.id("meetings.recordLine").with(text: .exact("Recording Parley call")))
+                let panel = try await Self.openPanel(app)
+                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+                try #require(app.statusItem).press()
+                try await Wait.until("the panel to close") {
+                    Self.window(app, holding: "meeting.panel") == nil
+                }
                 try await app.screenshot(
                     "meetings-page-recording", window: try await app.mainWindow(),
                     comparesWithReference: false)

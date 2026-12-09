@@ -28,7 +28,7 @@ import Testing
         #expect(control.title == "Record Meeting in Ember")
         #expect(control.press == .recordByHand(.app(Self.ember)))
         #expect(control.line == "Records Ember and your microphone")
-        #expect(!control.opensMicrophoneSettings)
+        #expect(!control.failed && !control.opensMicrophoneSettings)
     }
 
     @Test func withNoCallAppInFrontItStartsAMeetingOfEverything() {
@@ -78,10 +78,10 @@ import Testing
     @Test func aStartTheMicrophoneRefusedSaysSoAndOffersItsSetting() {
         let control = Self.control(.idle, failure: .microphone)
         #expect(control.line == "Awaaz can't use the microphone.")
-        #expect(control.opensMicrophoneSettings)
+        #expect(control.failed && control.opensMicrophoneSettings)
         #expect(control.press == .recordByHand(.everyApp))
         let tracks = Self.control(.idle, failure: .tracks)
         #expect(tracks.line == "Could not record the call.")
-        #expect(!tracks.opensMicrophoneSettings)
+        #expect(tracks.failed && !tracks.opensMicrophoneSettings)
     }
 }
