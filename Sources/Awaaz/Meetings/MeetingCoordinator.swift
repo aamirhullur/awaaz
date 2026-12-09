@@ -127,7 +127,10 @@ final class MeetingCoordinator {
         var hearing: Task<Void, Never>?
         var grantCheck: Task<Void, Never>?
         var grace: Task<Void, Never>?
+        var graceHeld = false
         var callAppLeft = false
+        var callAppPlays = false
+        var sinceCallSpeech: @Sendable () -> Duration = { .zero }
         var minutes: Task<Void, Never>?
         var tag: Task<Void, Never>?
         // ADR 0017 D25
@@ -158,6 +161,8 @@ final class MeetingCoordinator {
     static let heldLimit: Double = 300
     // ADR 0017 D10
     static let endGrace: Duration = .seconds(15)
+    // ADR 0017 D10
+    static let playingHeardWithin: Duration = .seconds(120)
     // ADR 0017 D14
     static let quitDrain: Duration = .seconds(2)
     // ADR 0017 D11
@@ -304,6 +309,7 @@ final class MeetingCoordinator {
             startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
         live.watch = watch(callApp: bundleID)
+        live.sinceCallSpeech = clock.stopwatch()
         if !hasRunningSpeakerWorker {
             let worker = SpeakerWorker(voices: voices)
             speakerWorker = worker
@@ -755,6 +761,7 @@ final class MeetingCoordinator {
             live?.callSettled = cut.settled
             if let change = cut.hearing { hearing(change) }
             // ADR 0017 D10
+            if cut.spoke { live?.sinceCallSpeech = clock.stopwatch() }
             if cut.spoke, live?.grace != nil, case .recording(let recording) = phase {
                 startGrace(ending: recording)
             }
@@ -841,17 +848,20 @@ final class MeetingCoordinator {
     private func watch(callApp bundleID: String) -> Task<Void, Never> {
         let changes = inputUse.changes()
         return Task { [weak self] in
-            for await apps in changes {
-                self?.callApp(isUsingMicrophone: apps.contains(bundleID))
+            for await use in changes {
+                self?.callApp(
+                    isRecording: use.recording.contains(bundleID),
+                    isPlaying: use.playing.contains(bundleID))
             }
         }
     }
 
     // ADR 0017 D10
-    private func callApp(isUsingMicrophone using: Bool) {
+    private func callApp(isRecording: Bool, isPlaying: Bool) {
         guard case .recording(let recording) = phase, let live else { return }
-        self.live?.callAppLeft = !using
-        if using {
+        self.live?.callAppLeft = !isRecording
+        self.live?.callAppPlays = isPlaying
+        if isRecording {
             guard let grace = live.grace else { return }
             grace.cancel()
             self.live?.grace = nil
@@ -859,17 +869,29 @@ final class MeetingCoordinator {
                 "meeting \(recording.id, privacy: .public) call app uses the microphone again")
             return
         }
-        guard live.grace == nil else { return }
-        logger.notice("meeting \(recording.id, privacy: .public) call app left the microphone")
+        if !live.callAppLeft {
+            logger.notice("meeting \(recording.id, privacy: .public) call app left the microphone")
+        }
         // ADR 0017 D19
         guard !isPaused else { return }
-        startGrace(ending: recording)
+        let playingChanged = isPlaying != live.callAppPlays
+        if live.grace == nil || playingChanged && (live.graceHeld || playingHold() > .zero) {
+            startGrace(ending: recording)
+        }
+    }
+
+    // ADR 0017 D10
+    private func playingHold() -> Duration {
+        guard let live, live.callAppPlays else { return .zero }
+        return max(.zero, Self.playingHeardWithin - live.sinceCallSpeech())
     }
 
     private func startGrace(ending recording: Recording) {
         live?.grace?.cancel()
+        let hold = playingHold()
+        live?.graceHeld = hold > .zero
         live?.grace = Task { [weak self, clock] in
-            try? await clock.sleep(for: Self.endGrace)
+            try? await clock.sleep(for: hold + Self.endGrace)
             guard !Task.isCancelled, let self else { return }
             self.live?.grace = nil
             logger.notice(
