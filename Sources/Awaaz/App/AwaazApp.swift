@@ -6,6 +6,7 @@ import os
 @main
 enum AwaazMain {
     @MainActor static func main() {
+        ProbeLaunch.runIfAsked()
         E2EMode.prepareLaunch()
         if AppState.isHeadlessLaunch {
             runHeadless()
