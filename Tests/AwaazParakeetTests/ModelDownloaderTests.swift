@@ -30,18 +30,14 @@ private final class Kept: Sendable {
         try noise.write(to: weights)
         try Data("{}".utf8).write(to: model.appending(path: "vocab.json"))
         let file = root.appending(path: "source/model.aar")
-        let aa = Process()
-        aa.executableURL = URL(filePath: "/usr/bin/aa")
-        aa.arguments = [
-            "archive", "-d", model.path(percentEncoded: false), "-o",
-            file.path(percentEncoded: false),
-        ]
         // ADR 0013 D212
-        let status = try await withCheckedThrowingContinuation { continuation in
-            aa.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-            do { try aa.run() } catch { continuation.resume(throwing: error) }
-        }
-        try #require(status == 0)
+        let aa = try await ChildProcess.run(
+            URL(filePath: "/usr/bin/aa"),
+            [
+                "archive", "-d", model.path(percentEncoded: false), "-o",
+                file.path(percentEncoded: false),
+            ])
+        try #require(aa.succeeded, "\(aa.report)")
         let bytes = try Data(contentsOf: file)
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         let archive = ModelArchive(
