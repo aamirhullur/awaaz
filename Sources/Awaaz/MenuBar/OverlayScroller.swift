@@ -31,6 +31,8 @@ struct OverlayScroller: NSViewRepresentable {
         private var watch: NSKeyValueObservation?
         private var observers: [any NSObjectProtocol] = []
         private weak var watched: NSScrollView?
+        private var scrolling = false
+        private var posting = false
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
@@ -66,7 +68,7 @@ struct OverlayScroller: NSViewRepresentable {
         ) -> any NSObjectProtocol {
             NotificationCenter.default.addObserver(forName: name, object: scroll, queue: nil) {
                 [weak self] _ in
-                MainActor.assumeIsolated { self?.send(kind) }
+                MainActor.assumeIsolated { self?.heard(kind) }
             }
         }
 
@@ -77,6 +79,26 @@ struct OverlayScroller: NSViewRepresentable {
             observers = []
             watch = nil
             watched = nil
+        }
+
+        private func heard(_ kind: Mark.Kind) {
+            guard !posting else { return }
+            scrolling = kind == .liveStarted
+            send(kind)
+        }
+
+        // ADR 0011 D384
+        private func scrollerMoved() {
+            guard let scroll = enclosingScrollView else { return }
+            if !scrolling {
+                PanelProbe.note("scroller posts a live scroll")
+                posting = true
+                let center = NotificationCenter.default
+                center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+                center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+                posting = false
+            }
+            send(.scroller)
         }
 
         private func send(_ kind: Mark.Kind) {
@@ -107,7 +129,7 @@ struct OverlayScroller: NSViewRepresentable {
                         + " replaced in \(type(of: scroll))")
                 scroll.verticalScroller = scroller
             }
-            scroller.moved = { [weak self] in self?.send(.scroller) }
+            scroller.moved = { [weak self] in self?.scrollerMoved() }
         }
     }
 }
@@ -115,30 +137,37 @@ struct OverlayScroller: NSViewRepresentable {
 // ADR 0011 D384
 final class LinesScroller: NSScroller {
     var moved: () -> Void = {}
+    private var calls = 0
 
     override class var isCompatibleWithOverlayScrollers: Bool { self == LinesScroller.self }
 
     override func setAccessibilityValue(_ value: Any?) {
-        super.setAccessibilityValue(value)
-        PanelProbe.note("scroller value set \(value.map { "\($0)" } ?? "nil")")
-        moved()
+        marking("value set \(value.map { "\($0)" } ?? "nil")") {
+            super.setAccessibilityValue(value)
+        }
     }
 
     override func accessibilityPerformIncrement() -> Bool {
-        defer { moved() }
-        PanelProbe.note("scroller increment")
-        return super.accessibilityPerformIncrement()
+        marking("increment") { super.accessibilityPerformIncrement() }
     }
 
     override func accessibilityPerformDecrement() -> Bool {
-        defer { moved() }
-        PanelProbe.note("scroller decrement")
-        return super.accessibilityPerformDecrement()
+        marking("decrement") { super.accessibilityPerformDecrement() }
     }
 
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        defer { moved() }
-        PanelProbe.note("scroller action \(hitPart.rawValue)")
-        return super.sendAction(action, to: target)
+        marking("action \(hitPart.rawValue)") { super.sendAction(action, to: target) }
+    }
+
+    private func marking<Result>(_ call: String, _ body: () -> Result) -> Result {
+        let clip = enclosingScrollView?.contentView
+        let before = clip?.bounds.origin
+        calls += 1
+        let result = body()
+        calls -= 1
+        let moves = clip?.bounds.origin != before
+        PanelProbe.note("scroller \(call) moves \(moves) outer \(calls == 0)")
+        if calls == 0, moves { moved() }
+        return result
     }
 }
