@@ -20,7 +20,7 @@ import Testing
                 "(ContinuousClock.now - session.pressedAt).milliseconds", "id", "id", "id", "id",
                 "step", "(ContinuousClock.now - released).milliseconds", "id", "id", "id", "id",
                 "id", "screen.names.count", "(ContinuousClock.now - started).milliseconds", "id",
-                "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id",
+                "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id", "id",
                 "reason", "id", "id", "reason", "way.caption", "way.caption", "way.caption",
                 "way.caption", "field.print.role", "stayed ?? \"nothing\"", "id",
                 "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
