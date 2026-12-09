@@ -218,6 +218,13 @@ enum Migrations {
             }
             try db.create(indexOn: "meeting_bookmarks", columns: ["meetingID", "offsetSeconds"])
         }
+        // ADR 0007 D114
+        migrator.registerMigration("v14") { db in
+            try db.alter(table: "meeting_speakers") { table in
+                table.add(column: "voice", .blob)
+                table.add(column: "speechSeconds", .double)
+            }
+        }
         return migrator
     }
 }
