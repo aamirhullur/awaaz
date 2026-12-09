@@ -87,7 +87,7 @@ public enum TranscribeFailure: String, Error, Sendable, Codable {
     /// The meeting asked for is not in the store.
     case notFound
     case cancelled
-    /// The speech engine is stuck on an earlier take or request, and only reopening Awaaz frees it.
+    /// The speech engine got stuck on this request or an earlier take or request; reopening Awaaz frees it.
     case stuck
     case `internal`
 }

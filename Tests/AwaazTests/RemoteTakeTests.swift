@@ -300,4 +300,128 @@ extension HotkeyTakeTests {
             #expect(stored.first?.finalText.contains("my secret address") == true)
         }
     }
+
+    // ADR 0001 D77
+    @Test
+    func aLongFileFinishingPastTheTakesMarginIsHeard() async throws {
+        let tone = try Self.toneFile(seconds: 30)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the long file"], finishHangs: true, slowFinishes: 1)
+        try await withRig(recognizer: recognizer) { rig in
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: file, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote && recognizer.finishesWaiting == 1
+                }, "the whole file is fed and the recognizer is slow to finish it")
+            await rig.clock.advance(by: TakeCoordinator.stuckAfter + .seconds(10))
+            #expect(answer.value == nil, "the file is longer than the take's margin alone")
+            #expect(rig.coordinator.recognizerHolder == .remote)
+            recognizer.endSlowFinishes()
+            #expect(await eventually { answer.value != nil })
+            #expect(
+                answer.value
+                    == .success(
+                        FileFeed.Heard(text: "from the long file", duration: .seconds(30))))
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D77
+    @Test
+    func aRequestThatWaitedInLineHasItsWholeMarginOnceHeard() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["hello there", "from the file"], finishHangs: true, slowFinishes: 2,
+            holdsCancels: true)
+        try await withRig(recognizer: recognizer) { rig in
+            try await endATakeTheRecognizerNeverPutsAway(rig)
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: file, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote
+                        && rig.coordinator.turnsWaitingForRecognizer == 1
+                }, "the request waits for the take still being put away")
+            await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(15))
+            #expect(!rig.coordinator.recognizerStuck)
+            recognizer.endCancels()
+            try #require(
+                await eventually {
+                    recognizer.sessionsStarted == 2 && recognizer.finishesWaiting == 1
+                }, "the request is heard once the take ahead is put away")
+            await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(4))
+            #expect(answer.value == nil, "the time in line does not count against its margin")
+            #expect(rig.coordinator.recognizerHolder == .remote)
+            recognizer.endSlowFinishes()
+            #expect(await eventually { answer.value != nil })
+            #expect(
+                answer.value
+                    == .success(FileFeed.Heard(text: "from the file", duration: .seconds(1))))
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0001 D77
+    @Test
+    func aRequestWhoseRecognizerNeverFinishesIsAnswered() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let first = try Self.opened(tone)
+        let second = try Self.opened(tone)
+        defer {
+            close(first)
+            close(second)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(
+            takes: ["from the file", "from the next file"], finishHangs: true, slowFinishes: 1)
+        try await withRig(recognizer: recognizer) { rig in
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: first, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            try #require(
+                await eventually {
+                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                })
+            let answered = await rig.clock.run(
+                budget: .seconds(1) + TakeCoordinator.stuckAfter + .seconds(1)
+            ) { answer.value != nil }
+            #expect(answered, "nobody cancels the request, and its client still hears an answer")
+            #expect(answer.value == .failure(.stuck))
+            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            let next = Answered()
+            #expect(
+                await eventually {
+                    next.value = await rig.coordinator.hear(
+                        audio: second, locale: Self.english, shaped: false
+                    ) { _ in }
+                    return next.value != .failure(.busy)
+                }, "a request after the one that never finished is heard")
+            #expect(
+                next.value
+                    == .success(FileFeed.Heard(text: "from the next file", duration: .seconds(1))))
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
 }
