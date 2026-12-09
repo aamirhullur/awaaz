@@ -155,7 +155,7 @@ jobs:
             env DYLD_FRAMEWORK_PATH="$platform/Developer/Library/Frameworks" \
               DYLD_LIBRARY_PATH="$platform/Developer/usr/lib" DYLD_INSERT_LIBRARIES="$rt" \
               "$helper" --test-bundle-path "$exe" "$exe" --testing-library swift-testing \
-              --filter "$filter" > "$diag/sample-$filter.log" 2>&1 &
+              --filter "^DemoTests\\.$filter/" > "$diag/sample-$filter.log" 2>&1 &
             pid=$!
             wait "$pid"
             echo "$filter pid $pid status $? ended $(date +%s)" | tee -a "$diag/sample.txt"
