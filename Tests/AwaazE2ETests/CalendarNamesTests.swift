@@ -35,13 +35,14 @@ extension E2E {
             app.statusMenuItems.contains { $0.title == MeetingMenu.calendarTitle }
         }
 
+        // ADR 0013 D415
         static func recordAndEnd(_ app: AppSession) async throws {
             try await app.pressStatusMenuItem(MeetingMenu.recordTitle(MeetingLive.parley))
             try await Wait.until("the recording item") {
                 MeetingLive.item(app).contains("recording a call")
             }
             let panel = try await MeetingLive.openPanel(app)
-            _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+            try await MeetingLive.lineFromThem(in: panel)
             try await app.press(.button("End"), in: panel)
             try await Wait.until("the ordinary item") { !MeetingLive.item(app).contains("call") }
         }
