@@ -13,7 +13,7 @@ extension Trait where Self == ConditionTrait {
     static var awaitsFollowFix: Self {
         .disabled(
             if: HostedRunner.isCurrent,
-            "rests short of the bottom on GitHub's hosted runner; #123 changes the follow rule, so it is checked again once #123 merges"
+            "the live panel does not reliably settle at the bottom on GitHub's hosted runner; #123 changes the follow rule, so it is checked again once #123 merges"
         )
     }
 }
