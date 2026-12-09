@@ -6,6 +6,7 @@ import Foundation
 enum PanelProbe {
     static let flag = "--e2e-panel-probe"
     static let seedFlag = "--e2e-panel-seed"
+    static let assistedFlag = "--e2e-panel-assisted"
     static let seedRows = 3000
 
     static let file: URL? = {
@@ -17,6 +18,10 @@ enum PanelProbe {
     }()
 
     static var seeds: Bool { E2EMode.isActive && CommandLine.arguments.contains(seedFlag) }
+
+    static var assisted: Bool {
+        E2EMode.isActive && CommandLine.arguments.contains(assistedFlag)
+    }
 
     static var seedLines: [HeardLine] {
         let long = MeetingFixture.theirLines[2]

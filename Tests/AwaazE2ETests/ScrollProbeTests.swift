@@ -18,6 +18,7 @@ extension E2E {
             case trackClick
             case axScroll
             case axStep
+            case axPage
         }
 
         enum State: String, CaseIterable {
@@ -26,6 +27,7 @@ extension E2E {
             case catchUp
             case idle
             case resume
+            case pages
         }
 
         static let folder = E2EEnvironment.artifacts.appending(
@@ -33,23 +35,29 @@ extension E2E {
         static let pageUp: CGKeyCode = 116
 
         static let moving: [Input] = [
-            .notch, .trackpad, .knob, .axValue, .trackClick, .axScroll, .axStep,
+            .notch, .trackpad, .knob, .axValue, .trackClick, .axScroll, .axStep, .axPage,
         ]
 
-        static func plan(loaded: Bool) -> [(State, Input, Int)] {
-            let rest: [(State, Input, Int)] = Input.allCases.map { (State.rest, $0, 0) }
+        static let unmarked: [Input] = [.axScroll, .axPage]
+
+        static func plan(loaded: Bool, assisted: Bool) -> [(State, Input, Int)] {
+            let inputs: [Input] = assisted ? unmarked : Input.allCases
+            let moves: [Input] = assisted ? unmarked : moving
+            let rest: [(State, Input, Int)] = inputs.map { (State.rest, $0, 0) }
             let jump: [(State, Input, Int)] = [0, 100].flatMap { delay in
-                moving.map { (State.jump, $0, delay) }
+                moves.map { (State.jump, $0, delay) }
             }
-            let once: [(State, Input, Int)] = moving.map { (State.catchUp, $0, 0) }
+            let once: [(State, Input, Int)] = moves.map { (State.catchUp, $0, 0) }
             let catchUp: [(State, Input, Int)] = Array(
                 repeating: once, count: loaded ? 3 : 2
             ).flatMap { $0 }
+            let idles = assisted ? (loaded ? 1 : 0) : (loaded ? 3 : 1)
             let idle: [(State, Input, Int)] = Array(
-                repeating: (State.idle, Input.notch, 0), count: loaded ? 3 : 1)
+                repeating: (State.idle, Input.notch, 0), count: idles)
             let resume: [(State, Input, Int)] = Array(
-                repeating: (State.resume, Input.notch, 0), count: 2)
-            return rest + jump + catchUp + idle + resume
+                repeating: (State.resume, Input.notch, 0), count: assisted ? 0 : 2)
+            let pages: [(State, Input, Int)] = [(State.pages, Input.axPage, 0)]
+            return rest + jump + catchUp + idle + resume + pages
         }
 
         static var swipe: [Pointer.Wheel] {
@@ -74,8 +82,15 @@ extension E2E {
             try Skip.unlessThePersonIsAway()
             try FileManager.default.createDirectory(
                 at: Self.folder, withIntermediateDirectories: true)
-            let appLog = Self.folder.appending(path: "app.log")
             let record = Record(file: Self.folder.appending(path: "inputs.log"))
+            for assisted in [false, true] {
+                try await Self.session(assisted: assisted, record)
+            }
+        }
+
+        static func session(assisted: Bool, _ record: Record) async throws {
+            let appLog = folder.appending(path: assisted ? "app-assisted.log" : "app.log")
+            record.note("session assisted \(assisted)")
             try await withApp(
                 opensWindow: false,
                 arguments: { _ in
@@ -83,7 +98,7 @@ extension E2E {
                         MeetingFixture.flag, E2EMode.heardFlag, MeetingLive.heard,
                         E2EMode.holdToTalkFlag, PanelProbe.flag,
                         appLog.path(percentEncoded: false), PanelProbe.seedFlag,
-                    ]
+                    ] + (assisted ? [PanelProbe.assistedFlag] : [])
                 }
             ) { app in
                 try #require(app.statusItem).press()
@@ -118,7 +133,8 @@ extension E2E {
                 for loaded in [false, true] where refusal == nil {
                     let burners = try loaded ? Self.burners() : []
                     record.note("load \(loaded) burners \(burners.count)")
-                    for (state, input, delay) in Self.plan(loaded: loaded) where refusal == nil {
+                    for (state, input, delay) in Self.plan(loaded: loaded, assisted: assisted)
+                    where refusal == nil {
                         do {
                             try await Self.trial(state, input, delay, loaded: loaded, probe)
                         } catch {
@@ -142,7 +158,7 @@ extension E2E {
         ) async throws {
             let load = loaded ? "loaded" : "unloaded"
             let name =
-                [.idle, .resume].contains(state)
+                [.idle, .resume, .pages].contains(state)
                 ? "\(state.rawValue) \(load)"
                 : "\(state.rawValue) \(input.rawValue) \(load)"
                     + (state == .jump ? " after \(delay) ms" : "")
@@ -161,6 +177,11 @@ extension E2E {
                 try await resume(probe)
                 probe.record.note("trial \(name) end \(ending(probe))")
                 return
+            case .pages:
+                try await follow(probe)
+                try await pages(probe)
+                probe.record.note("trial \(name) end \(ending(probe))")
+                return
             case .rest:
                 try await follow(probe)
                 _ = try await probe.tail.next("a new line", timeout: .seconds(8), grew)
@@ -169,6 +190,9 @@ extension E2E {
                 if input == .axScroll { row = rowAbove(probe) }
             case .catchUp:
                 try await follow(probe)
+                if [.knob, .trackClick].contains(input) {
+                    try await reveal(barSpot(input, probe), probe)
+                }
                 if input == .axScroll { row = rowAbove(probe) }
                 let line = try await probe.tail.next("a catch-up", timeout: .seconds(8)) {
                     $0.contains("scroll bottom")
@@ -188,6 +212,9 @@ extension E2E {
                 let latest = try await probe.app.element(.id("meeting.latest"), in: probe.panel)
                 _ = try await probe.tail.quiet(for: 500, timeout: 4000)
                 if input == .axScroll { row = rowAbove(probe) }
+                if [.knob, .trackClick].contains(input) {
+                    try await reveal(barSpot(input, probe), probe)
+                }
                 probe.record.note("press latest")
                 try latest.press()
                 probe.record.note("pressed")
@@ -210,11 +237,7 @@ extension E2E {
             _ input: Input, _ state: State, _ row: AXElement?, _ probe: Panel
         ) async throws {
             if state == .rest, [.knob, .trackClick].contains(input) {
-                let spot = barSpot(input, probe)
-                try Pointer.move(to: CGPoint(x: spot.x - 6, y: spot.y))
-                try await pause(200)
-                try Pointer.move(to: spot)
-                try await pause(300)
+                try await reveal(barSpot(input, probe), probe)
             }
             switch input {
             case .notch:
@@ -279,7 +302,30 @@ extension E2E {
                 } catch {
                     probe.record.note("input ax decrement failed \(error)")
                 }
+            case .axPage:
+                page("AXScrollUpByPage", probe)
             }
+        }
+
+        static func page(_ action: String, _ probe: Panel) {
+            probe.record.note("input ax \(action)")
+            do {
+                try probe.lines.perform(action)
+            } catch {
+                probe.record.note("input ax \(action) failed \(error)")
+            }
+        }
+
+        static func reveal(_ spot: CGPoint, _ probe: Panel) async throws {
+            let beside = CGPoint(x: spot.x - 6, y: spot.y)
+            probe.record.note("reveal the scroller near \(spot)")
+            try Pointer.move(to: beside)
+            try Pointer.scroll(Pointer.Wheel(phase: 128), at: beside)
+            try await pause(60)
+            try Pointer.scroll(Pointer.Wheel(phase: 8), at: beside)
+            try await pause(80)
+            try Pointer.move(to: spot)
+            try await pause(150)
         }
 
         static func barSpot(_ input: Input, _ probe: Panel) -> CGPoint {
@@ -318,14 +364,23 @@ extension E2E {
 
         static func resume(_ probe: Panel) async throws {
             _ = try await probe.tail.quiet(for: 300, timeout: 3000)
-            for lines: Int32 in [1, 1, -1, -1, -1, -1] {
-                let wheel = Pointer.Wheel(lines: lines)
+            for _ in 0..<2 {
+                let wheel = Pointer.Wheel(lines: 1)
                 probe.record.note("input \(wheel)")
                 try Pointer.scroll(wheel, at: probe.middle)
-                try await pause(lines > 0 ? 150 : 200)
-                if lines > 0 { continue }
-                _ = probe.tail.lines()
+                try await pause(150)
             }
+            var down = 0
+            while down < 30, MeetingLive.position(probe.bar) < 0.99995 {
+                let wheel = Pointer.Wheel(lines: -3)
+                probe.record.note("input \(wheel)")
+                try Pointer.scroll(wheel, at: probe.middle)
+                down += 1
+                try await pause(100)
+            }
+            let past = Pointer.Wheel(lines: -3)
+            probe.record.note("input \(past) past the bottom after \(down)")
+            try Pointer.scroll(past, at: probe.middle)
             try await pause(800)
             probe.record.note("resume down \(ending(probe))")
             let line = try? await probe.tail.next("a new line", timeout: .seconds(8), grew)
@@ -333,6 +388,26 @@ extension E2E {
                 $0.contains("scroll bottom")
             }
             probe.record.note("resume next line \(line != nil) followed \(caught != nil)")
+        }
+
+        static func pages(_ probe: Panel) async throws {
+            _ = try await probe.tail.quiet(for: 300, timeout: 3000)
+            page("AXScrollUpByPage", probe)
+            try await pause(300)
+            var down = 0
+            while down < 6, MeetingLive.position(probe.bar) < 0.99995 {
+                page("AXScrollDownByPage", probe)
+                down += 1
+                try await pause(200)
+            }
+            page("AXScrollDownByPage", probe)
+            try await pause(800)
+            probe.record.note("pages down after \(down) \(ending(probe))")
+            let line = try? await probe.tail.next("a new line", timeout: .seconds(8), grew)
+            let caught = try? await probe.tail.next("a catch-up", timeout: .seconds(2)) {
+                $0.contains("scroll bottom")
+            }
+            probe.record.note("pages next line \(line != nil) followed \(caught != nil)")
         }
 
         static func follow(_ probe: Panel) async throws {
