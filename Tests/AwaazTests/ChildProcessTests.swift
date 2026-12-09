@@ -192,4 +192,36 @@ import Testing
         #expect(unwritable.cause == "it was started without input: true")
         _ = await silent.finished()
     }
+
+    // ADR 0013 D405
+    @Test(.timeLimit(.minutes(1)))
+    func aWriteToAChildThatIsGoneFailsWhileAnotherProcessStillHoldsItsInput() async throws {
+        let child = try ChildProcess(
+            Self.shell, ["-c", "exec 3<&0; cat <&3 >/dev/null & echo gone >&2; exit 5"],
+            input: true)
+        defer { try? child.closeInput() }
+        let finished = await child.finished()
+        #expect(finished.report == "the child exited 5, its stderr: gone\n")
+        let error = try #require(throws: ChildProcess.WriteFailed.self) {
+            try child.write(Data(#"{"type":"left"}"#.utf8))
+        }
+        #expect(error.report == finished.report)
+    }
+
+    // ADR 0013 D405
+    @Test(.timeLimit(.minutes(1))) func aChildHoldsNoFileOfTheTestProcessButItsOwnThree()
+        async throws
+    {
+        let reading = try ChildProcess(Self.shell, ["-c", "read line"], input: true)
+        let listed = try await ChildProcess.run(
+            Self.shell,
+            [
+                "-c",
+                "fd=3; while [ $fd -lt 256 ]; do [ -e /dev/fd/$fd ] && echo $fd; fd=$((fd + 1)); done; exit 0",
+            ])
+        _ = await reading.stop()
+        #expect(listed.succeeded, "\(listed.report)")
+        #expect(
+            listed.text == "", "the child held these of the test process's files: \(listed.text)")
+    }
 }
