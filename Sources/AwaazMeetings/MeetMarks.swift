@@ -7,12 +7,16 @@ public struct MeetMarks: Sendable, Equatable {
         public let name: String
         public let start: Double
         public let end: Double
+        // ADR 0017 D45
+        /// Whether Meet still showed them speaking when the marks were read, so the mark ends there only for now.
+        public let open: Bool
 
         /// Creates a mark.
-        public init(name: String, start: Double, end: Double) {
+        public init(name: String, start: Double, end: Double, open: Bool = false) {
             self.name = name
             self.start = start
             self.end = end
+            self.open = open
         }
     }
 
@@ -57,6 +61,10 @@ public struct MeetMarks: Sendable, Equatable {
 
     /// The marks, in the order they began.
     public let marks: [Mark]
+    // ADR 0017 D45
+    /// The names whose mark is still open.
+    public let speaking: Set<String>
+    private let opened: [Mark]
     private let named: [String: [Mark]]
 
     /// Marks from their parts.
@@ -65,6 +73,8 @@ public struct MeetMarks: Sendable, Equatable {
             ($0.start, $0.end, $0.name) < ($1.start, $1.end, $1.name)
         }
         self.marks = marks
+        opened = marks.filter { $0.open }
+        speaking = Set(opened.map(\.name))
         var named = Dictionary(grouping: marks, by: \.name).mapValues(Self.joined)
         while let stuck = Self.stuck(in: named) { named[stuck] = nil }
         self.named = named
@@ -76,12 +86,25 @@ public struct MeetMarks: Sendable, Equatable {
             signals.turns.map { turn in
                 Mark(
                     name: turn.name, start: turn.start.timeIntervalSince(start),
-                    end: (turn.end ?? max(now, turn.start)).timeIntervalSince(start))
+                    end: (turn.end ?? max(now, turn.start)).timeIntervalSince(start),
+                    open: turn.end == nil)
             })
     }
 
     /// Whether there are no marks.
     public var isEmpty: Bool { marks.isEmpty }
+
+    // ADR 0017 D45
+    /// The marks without those still open.
+    public var closed: MeetMarks {
+        speaking.isEmpty ? self : MeetMarks(marks.filter { !$0.open })
+    }
+
+    // ADR 0017 D45
+    /// Whether a mark still open overlaps `start` to `end`, the marks shifted back by `lag`.
+    public func isOpen(from start: Double, to end: Double, lag: Double) -> Bool {
+        opened.contains { $0.start < end + lag && $0.end > start + lag }
+    }
 
     // ADR 0017 D42
     /// The lag, from `lags`, that lines the marks up best with `lines`: the one under which the marks overlap them the most, the smallest such on a tie.

@@ -99,4 +99,12 @@ jobs:
         run: script/restore-mtimes.py .build-verify/file-times.json
       - name: Changed suites ten times under load
         run: script/flake-gate.py ${{ inputs.gate_base || github.event.pull_request.base.sha }}
+      # ADR 0014 D124
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-gate-logs
+          path: .build-verify/flake-gate-logs
+          if-no-files-found: ignore
 
