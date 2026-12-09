@@ -16,11 +16,17 @@ import Testing
 
     static func control(
         _ phase: MeetingCoordinator.Phase, callApps: [CallApp] = [],
-        byHand: ManualStart = .everyApp, failure: MeetingCoordinator.StartFailure? = nil,
+        byHand: ManualStart = .everyApp, failed: MeetingCoordinator.Failed? = nil,
         minute: Int = 0
     ) -> MeetingStartControl {
         MeetingStartControl(
-            phase: phase, callApps: callApps, byHand: byHand, failure: failure, minute: minute)
+            phase: phase, callApps: callApps, byHand: byHand, failed: failed, minute: minute)
+    }
+
+    static func failed(
+        _ failure: MeetingCoordinator.StartFailure, _ source: MeetingCoordinator.Source
+    ) -> MeetingCoordinator.Failed {
+        MeetingCoordinator.Failed(failure: failure, source: source)
     }
 
     static func recording(app: CallApp?) -> MeetingCoordinator.Recording {
@@ -37,7 +43,7 @@ import Testing
                     hint: "Records Ember and your microphone"))
         #expect(control.byHand == nil)
         #expect(control.line == "Records Ember and your microphone")
-        #expect(control.failure == nil && !control.opensMicrophoneSettings)
+        #expect(control.main.failure == nil && !control.opensMicrophoneSettings)
     }
 
     @Test func withNoCallAppInFrontItStartsAMeetingOfAllSound() {
@@ -81,22 +87,15 @@ import Testing
         #expect(first.main.press == .record(Self.chorus))
     }
 
-    @Test func aLongAppNameIsShortenedOnThePageButNotInWhatItSaysItRecords() {
+    @Test func aLongAppNameIsWholeInEveryTitleLineAndHint() {
         let control = Self.control(.idle, byHand: .app(Self.northwind))
-        #expect(control.main.title == "Record Meeting in Northwind Conference...")
-        #expect(control.line == "Records Northwind Conference... and your microphone")
+        #expect(control.main.title == "Record Meeting in Northwind Conference Room Display")
+        #expect(control.line == "Records Northwind Conference Room Display and your microphone")
         #expect(
             control.main.hint == "Records Northwind Conference Room Display and your microphone")
         let found = Self.control(.idle, callApps: [Self.northwind])
-        #expect(found.main.title == "Record Northwind Conference...")
-        #expect(
-            found.main.hint == "Records Northwind Conference Room Display and your microphone")
-        let short = CallApp(bundleID: "com.example.twentyfour", name: "Twenty Four Letters Long")
-        #expect(Self.control(.idle, byHand: .app(short)).main.title.hasSuffix("Letters Long"))
-        #expect(
-            MeetingStartControl.short("Lanternfish Desktop Edition") == "Lanternfish Desktop...")
-        #expect(
-            MeetingStartControl.short("Quillworthstationeryapp Pro") == "Quillworthstationerya...")
+        #expect(found.main.title == "Record Northwind Conference Room Display Call")
+        #expect(found.line == "Records Northwind Conference Room Display and your microphone")
     }
 
     @Test func whileItRecordsThePressStopsAndTheLineSaysWhatIsRecording() {
@@ -129,18 +128,48 @@ import Testing
 
     // ADR 0017 D52
     @Test func aFailedStartKeepsWhatItRecordsAndSaysWhatWentWrongBelowIt() {
-        let control = Self.control(.idle, callApps: [Self.chorus], failure: .microphone)
+        let found = MeetingCoordinator.Source.found(app: Self.chorus.bundleID, name: "Chorus")
+        let control = Self.control(
+            .idle, callApps: [Self.chorus], failed: Self.failed(.microphone, found))
         #expect(control.line == "Records Chorus and your microphone")
-        #expect(control.failure == "Awaaz can't use the microphone.")
+        #expect(control.main.failure == "Awaaz can't use the microphone.")
+        #expect(control.byHand?.failure == nil)
         #expect(control.opensMicrophoneSettings)
         #expect(control.main.press == .record(Self.chorus))
         #expect(control.byHand?.press == .recordByHand(.everyApp))
-        let tracks = Self.control(.idle, failure: .tracks)
+        let tracks = Self.control(.idle, failed: Self.failed(.tracks, .everyApp))
         #expect(tracks.line == Self.allSound)
-        #expect(tracks.failure == "Could not record the call.")
+        #expect(tracks.main.failure == "Could not record the call.")
         #expect(!tracks.opensMicrophoneSettings)
         let recording = Self.control(
-            .recording(Self.recording(app: Self.ember)), failure: .microphone)
-        #expect(recording.failure == nil && !recording.opensMicrophoneSettings)
+            .recording(Self.recording(app: Self.ember)),
+            failed: Self.failed(.microphone, .everyApp))
+        #expect(recording.main.failure == nil && !recording.opensMicrophoneSettings)
+    }
+
+    // ADR 0017 D52
+    @Test func aFailedStartByHandSaysSoUnderItselfNotUnderTheFoundCall() {
+        let control = Self.control(
+            .idle, callApps: [Self.chorus], failed: Self.failed(.microphone, .everyApp))
+        #expect(control.main.press == .record(Self.chorus))
+        #expect(control.main.failure == nil)
+        #expect(control.byHand?.failure == "Awaaz can't use the microphone.")
+        #expect(control.line == "Records Chorus and your microphone")
+        let gone = Self.control(
+            .idle, callApps: [Self.chorus],
+            failed: Self.failed(
+                .tracks, .chosen(app: Self.ember.bundleID, name: Self.ember.name)))
+        #expect(gone.main.failure == "Could not record the call.", "a start no longer offered")
+        #expect(gone.byHand?.failure == nil)
+    }
+
+    // ADR 0011 D398
+    @Test func everyStartIsReadOutWithTheWholeName() {
+        let control = Self.control(
+            .idle, callApps: [Self.northwind], byHand: .app(Self.chorus))
+        #expect(control.main.title == "Record Northwind Conference Room Display Call")
+        #expect(control.byHand?.title == "Record Meeting in Chorus")
+        #expect(
+            control.main.hint == "Records Northwind Conference Room Display and your microphone")
     }
 }
