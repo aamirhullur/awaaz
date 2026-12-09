@@ -119,6 +119,9 @@ extension E2E {
                     (answers.linesDuringTheHold ?? 0) > before,
                     "the call stored no line while the menu was open: \(before), then \(String(describing: answers.linesDuringTheHold)) in answers that came during the hold"
                 )
+                try await Wait.until("the panel the menu closed to be gone") {
+                    MeetingLive.panelClosed(app)
+                }
             }
         }
     }

@@ -77,6 +77,11 @@ extension E2E {
             app.app.focusedWindow?.first(.id("meeting.panel")) != nil
         }
 
+        // ADR 0013 D415
+        static func panelClosed(_ app: AppSession) -> Bool {
+            window(app, holding: "meeting.panel") == nil && SystemFocus.frontPID != app.pid
+        }
+
         static func rows(_ panel: AXElement) -> [String] {
             panel.first(.id("meeting.lines")).map(Self.lineElements)?.compactMap(\.text) ?? []
         }
@@ -165,6 +170,9 @@ extension E2E {
 
                 let ending = try await Self.openPanel(app)
                 try await app.press(.button("End"), in: ending)
+                try await Wait.until("the panel to close as the call ends") {
+                    Self.panelClosed(app)
+                }
                 try await Wait.until("the ordinary item and menu") {
                     !Self.item(app).contains("call")
                         && app.statusMenuItems.contains { $0.title == "Settings..." }
@@ -198,6 +206,9 @@ extension E2E {
                 try await app.screenshot(
                     "meeting-panel-dictation", window: panel, comparesWithReference: false)
                 try await app.press(.button("End"), in: panel)
+                try await Wait.until("the panel to close as the call ends") {
+                    Self.panelClosed(app)
+                }
                 try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
                 let call = try await Self.exportedCall(app)
                 let lines = try #require(call["lines"] as? [[String: Any]])
@@ -233,6 +244,9 @@ extension E2E {
                         == settings + "\n" + settings + "\n"
                 }
                 #expect(Self.item(app).contains("recording a call"), "the call goes on")
+                try await Wait.until("the panel the menu closed to be gone") {
+                    Self.panelClosed(app)
+                }
             }
         }
 
@@ -242,11 +256,11 @@ extension E2E {
                 _ = try await Self.openPanel(app)
                 try #require(app.statusItem).press()
                 try await Wait.until("a second click to close the panel") {
-                    Self.window(app, holding: "meeting.panel") == nil
+                    Self.panelClosed(app)
                 }
                 _ = try await Self.openPanel(app)
                 try await app.keysToProcess([Self.escape], expecting: "Escape to close the panel") {
-                    Self.window(app, holding: "meeting.panel") == nil
+                    Self.panelClosed(app)
                 }
             }
         }
@@ -262,6 +276,8 @@ extension E2E {
                 #expect(
                     still.map { CFEqual($0.raw, first.raw) } == true,
                     "the first panel is still open after the second open")
+                try #require(app.statusItem).press()
+                try await Wait.until("a click to close the panel") { Self.panelClosed(app) }
             }
         }
 
@@ -278,6 +294,9 @@ extension E2E {
                     !app.windows.contains { CFEqual($0.raw, panel.raw) },
                     "the fading panel is not among the app's windows")
                 #expect(!Self.holdsTheKeys(app), "the focused window no longer holds the panel")
+                try await Wait.until("the focus to leave Awaaz as the fade ends") {
+                    Self.panelClosed(app)
+                }
             }
         }
 
@@ -294,6 +313,7 @@ extension E2E {
             }
             let ending = try await Self.openPanel(app)
             try await app.press(.button("End"), in: ending)
+            try await Wait.until("the panel to close as the call ends") { Self.panelClosed(app) }
             return try await Wait.value("the saved card", timeout: .seconds(20)) {
                 Self.window(app, holding: "meeting.saved")
             }
@@ -580,7 +600,7 @@ extension E2E {
 
                 try #require(app.statusItem).press()
                 try await Wait.until("a second click to close the panel") {
-                    Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
+                    Self.panelClosed(app)
                 }
             }
         }

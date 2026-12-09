@@ -44,6 +44,9 @@ extension E2E {
             let panel = try await MeetingLive.openPanel(app)
             try await MeetingLive.lineFromThem(in: panel)
             try await app.press(.button("End"), in: panel)
+            try await Wait.until("the panel to close as the call ends") {
+                MeetingLive.panelClosed(app)
+            }
             try await Wait.until("the ordinary item") { !MeetingLive.item(app).contains("call") }
         }
 
