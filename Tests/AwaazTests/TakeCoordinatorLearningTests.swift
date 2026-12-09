@@ -781,7 +781,7 @@ import Testing
             rig.field.showsSelection = false
             let undo = Task { await rig.coordinator.undoLastTake() }
             #expect(await eventually { rig.field.isWatched })
-            await startsATakeAsTheWaitEnds(rig)
+            try await startsATakeAsTheWaitEnds(rig)
             await undo.value
             #expect(rig.preview.phase == .listening)
             rig.coordinator.hotkeyEvent(.up)
@@ -801,7 +801,7 @@ import Testing
             rig.field.showsSelection = false
             let putBack = Task { await rig.coordinator.undoLastTake() }
             #expect(await eventually { rig.field.isWatched })
-            await startsATakeAsTheWaitEnds(rig)
+            try await startsATakeAsTheWaitEnds(rig)
             await putBack.value
             #expect(rig.preview.phase == .listening)
             rig.coordinator.hotkeyEvent(.up)
@@ -809,9 +809,14 @@ import Testing
         }
     }
 
-    func startsATakeAsTheWaitEnds(_ rig: Rig) async {
+    // ADR 0013 D409
+    func startsATakeAsTheWaitEnds(_ rig: Rig) async throws {
         rig.coordinator.hotkeyEvent(.down)
         #expect(await eventually { rig.preview.phase == .listening })
+        try #require(
+            await eventually {
+                rig.clock.deadlines.contains(rig.clock.now.advanced(by: Undoer.selectionDeadline))
+            }, "the undo's wait for a selection has started: \(rig.clock.pending)")
         await rig.clock.advance(by: Undoer.selectionDeadline)
     }
 
