@@ -25,9 +25,11 @@ Each round runs the test bundle of every target that holds a suite asked for, st
 build as script/verify.py runs it, so the gate sees how the process itself ended (ADR 0014 D124).
 A failed round says it: every test passed but the process exited with a status or a signal, or it
 ended before its run did and in which test, with every line of its output that names an error, a
-signal or a crash, and the crash reports macOS wrote during the round, copied beside the round
-logs in .build-verify/flake-gate-logs. Such a round fails the gate as a bug to fix, not as a
-flaky test.
+signal or a crash, and for a crash signal the crash report of that process, found by its pid and
+copied beside the round logs in .build-verify/flake-gate-logs. Such a round fails the gate as a
+bug to fix, or, after a SIGKILL, as a kill from outside, maybe the system's; a round in which a
+test failed is still named flaky. A bundle that exits 69, Swift Testing's code for a filter that
+matched no test, counts as 0, so D95 says which suite has no result.
 
 Usage: script/flake-gate.py BASE [--rounds N] [--dry-run]
        script/flake-gate.py --self-test
@@ -55,7 +57,6 @@ SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
 ROUND_LIMIT = 15 * 60
 # ADR 0014 D124
 LOGS = os.path.join(SCRATCH, "flake-gate-logs")
-CRASHES_SHOWN = 3
 
 
 def literal_end(text, at):
@@ -358,9 +359,11 @@ def gate(changed, listing, rounds, run, crashes=None):
     """Runs the changed names that `swift test list` shows as a suite, rounds times, each round
     through run(pattern, target) for every test target that holds one, which returns the bundle's
     exit status, negative for a signal, its output and whether it hung, and returns the gate's
-    exit code. crashes(since, wait), when given, names the crash reports a failed round left. It
-    fails when no name is left, since nothing would run. When every suite asked for skips itself
-    here, it stops after the first round and passes, saying it ran nothing."""
+    exit code. A bundle that exits NO_TESTS, as Swift Testing does when its filter matched no
+    test and `swift test` took as no failure, counts as 0, so D95 says which suite has no result.
+    crashes(target, status, since), when given, names the crash report of a bundle a crash signal
+    ended. It fails when no name is left, since nothing would run. When every suite asked for
+    skips itself here, it stops after the first round and passes, saying it ran nothing."""
     suites, dropped = requested(changed, suites_in(listing))
     if dropped:
         print(f"flake gate: not a suite in `swift test list`, left out: {', '.join(dropped)}")
@@ -371,11 +374,13 @@ def gate(changed, listing, rounds, run, crashes=None):
     print(f"flake gate: {len(suites)} suites, {rounds} rounds: {', '.join(suites)}")
     targets = targets_of(listing, suites)
     pattern = suite_filter(suites)
+    nothing = verify_script().NO_TESTS
     started = time.monotonic()
-    failed, died = [], []
+    failed, died, killed = [], [], []
     for round in range(1, rounds + 1):
         began = time.time()
-        ran = [(target, *run(pattern, target)) for target in targets]
+        ran = [(target, 0 if status == nothing else status, each, stuck)
+               for target in targets for status, each, stuck in [run(pattern, target)]]
         output = "".join(each for _, _, each, _ in ran)
         hung = any(stuck for _, _, _, stuck in ran)
         code = next((status for _, status, _, _ in ran if status), 0)
@@ -390,8 +395,13 @@ def gate(changed, listing, rounds, run, crashes=None):
         print(f"round {round}: {'FAILED' if verdict == 'failed' else 'passed'}"
               f"{f' (still running after {ROUND_LIMIT} s, stopped)' if hung else ''}")
         if verdict == "failed":
-            shown, process = failed_round(ran, output, why, crashes, began)
-            (died if process else failed).append(round)
+            shown, tested, broke, stopped = failed_round(ran, output, why, crashes, began)
+            if tested or not (broke or stopped):
+                failed.append(round)
+            if broke:
+                died.append(round)
+            if stopped:
+                killed.append(round)
             for line in shown:
                 print(f"    {line[:300]}")
     print(f"flake gate: {rounds} rounds {time.monotonic() - started:.0f} s")
@@ -400,7 +410,10 @@ def gate(changed, listing, rounds, run, crashes=None):
     if died:
         print(f"flake gate: FAILED in rounds {died}; the test process did not exit cleanly, "
               "which is a bug to fix, not a flaky test")
-    if failed or died:
+    if killed:
+        print(f"flake gate: FAILED in rounds {killed}; something killed the test process "
+              "(SIGKILL), possibly the system under memory pressure, not a test")
+    if failed or died or killed:
         return 1
     print("flake gate: passed every round")
     return 0
@@ -409,33 +422,37 @@ def gate(changed, listing, rounds, run, crashes=None):
 # ADR 0014 D124
 NOTICED = re.compile(r"\berror: |(?i:fatal error)|\bsignal (?:code )?\d+|\bcrashed\b")
 NOTICED_SHOWN = 20
-QUIET = {signal.SIGKILL, signal.SIGTERM, signal.SIGINT}
 
 
 # ADR 0014 D124
 def failed_round(ran, output, why, crashes, began):
-    """What a failed round prints, and whether its test process failed, not a test. ran holds
-    each bundle's (target, status, output, hung). First why the gate failed a round that exited
-    0; how each bundle ended when no failed test explains its exit, as script/verify.py says it;
-    every line of the whole output naming an error, a signal or a crash, wherever it is; the crash
-    reports written since the round began, waited for after a signal that writes one; then each
-    issue, or the end of the output when it names none."""
+    """What a failed round prints, whether a test failed in it, whether its test process exited
+    badly, and whether something killed it (SIGKILL). ran holds each bundle's (target, status,
+    output, hung). First why the gate failed a round that exited 0; how each bundle ended when
+    that is not how a failed run ends, as script/verify.py says it; every line of the whole output
+    naming an error, a signal or a crash, wherever it is; the crash report of each bundle a crash
+    signal ended; then each issue, or the end of the output when it names none."""
     verify = verify_script()
     shown = [why] if why else []
-    endings = [f"{target}: {said}" for target, status, text, stuck in ran
-               if status and not stuck and (said := verify.ending(status, text))]
-    shown += endings
+    broke = stopped = False
+    for target, status, text, stuck in ran:
+        said = verify.ending(status, text) if status and not stuck else None
+        if said:
+            shown.append(f"{target}: {said}")
+            stopped = stopped or status == -signal.SIGKILL
+            broke = broke or status != -signal.SIGKILL
     tail = issues(output) or output.splitlines()[-40:]
     noticed = [line for line in output.splitlines() if NOTICED.search(line) and line not in tail]
     shown += noticed[:NOTICED_SHOWN]
     if len(noticed) > NOTICED_SHOWN:
         shown.append(f"... {len(noticed) - NOTICED_SHOWN} more lines naming an error, a signal "
                       "or a crash")
-    if crashes:
-        signalled = any(status < 0 and -status not in QUIET for _, status, _, stuck in ran
-                        if not stuck)
-        shown += crashes(began, verify.CRASH_WAIT if signalled else 0)
-    return shown + tail[:120], bool(endings)
+    for target, status, _, stuck in ran if crashes else []:
+        if not stuck and verify.crash_signal(status):
+            shown += crashes(target, status, began)
+    tested = bool(issues(output)) or any(verdict == "failed"
+                                         for _, verdict in verify.SUMMARY.findall(output))
+    return shown + tail[:120], tested, broke, stopped
 
 
 def suites_self_test():
@@ -600,31 +617,36 @@ def failed_round_self_test():
 # ADR 0014 D124
 def crash_self_test(listing, suites, output, died):
     """A round whose bundle a signal ended after every test passed names the signal, and the
-    crash report written in that round, not one from an earlier round, with its crashed thread's
-    frames; the report is a real one, the fixture verify.py's own self-test reads."""
+    crash report of that round's process, by its pid: not another app's written in the same
+    round, and not one from an earlier round, even when the first round's report comes late,
+    after the round. The report is a real one, the fixture verify.py's own self-test reads."""
     verify = verify_script()
     with tempfile.TemporaryDirectory() as folder:
         reports, kept = pathlib.Path(folder, "reports"), pathlib.Path(folder, "kept")
         reports.mkdir()
+        kept.mkdir()
         written, late = [], []
 
-        def crashing(pattern, target=None):
-            pid = 1001 + len(written)
-            late.append(write_report(reports, pid, "swiftpm-testing-helper",
-                                     0.6 if pid == 1001 else 0))
-            write_report(reports, 4000 + pid, "SomeOtherApp", 0)
-            written.append(pid)
-            return -6, output, False
-        home, verify.CRASH_REPORTS = verify.CRASH_REPORTS, reports
+        class Crashing:
+            def run(self, name, filters, log, limit):
+                pid = 1001 + len(written)
+                late.append(write_report(reports, pid, "swiftpm-testing-helper",
+                                         0.6 if pid == 1001 else 0))
+                write_report(reports, 4000 + pid, "xctest", 0)
+                written.append(pid)
+                pathlib.Path(log).write_text(output, encoding="utf-8")
+                return -6, 0.1, pid
+        rounds = Rounds(Crashing(), str(kept))
+        home, wait = verify.CRASH_REPORTS, verify.CRASH_WAIT
+        verify.CRASH_REPORTS, verify.CRASH_WAIT = reports, 3
         try:
-            log = failed_rounds(listing, suites, run=crashing,
-                                crashes=functools.partial(crash_lines, kept=str(kept)))
+            log = failed_rounds(listing, suites, run=rounds, crashes=rounds.crashes)
         finally:
-            verify.CRASH_REPORTS = home
+            verify.CRASH_REPORTS, verify.CRASH_WAIT = home, wait
             for timer in late:
                 timer.join()
     wanted = ["    AwaazTests: every test passed but the test process exited with signal 6 (SIGABRT)",
-              f"    crash report: {kept / 'swiftpm-testing-helper-1002.ips'} "
+              f"    crash report: {kept / 'round-2-AwaazTests.crash.ips'} "
               "(swiftpm-testing-helper, pid 1002)",
               "        #0 readAfterFree() Buffer.swift:5", died]
     missing = [line for line in wanted if line not in log]
@@ -688,8 +710,9 @@ def failed_rounds(listing, suites, output="", code=1, run=None, crashes=None):
 # ADR 0014 D124
 def runner_self_test():
     """A round's bundle runs as script/verify.py runs every bundle, here with a Python child in
-    place of the testing helper: it sees both width variables, at the one width verify.py sets,
-    and the gate gets the process's own exit, a status, or a signal as a negative one."""
+    place of the testing helper: it is the target's bundle, it gets the filter, it sees both
+    width variables, at the one width verify.py sets, the gate gets the process's own exit, a
+    status, or a signal as a negative one, and the runner keeps its pid for its crash report."""
     verify = verify_script()
     width = verify.width_environment()
     names = ["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH", "AWAAZ_TEST_WIDTH"]
@@ -700,17 +723,21 @@ def runner_self_test():
     bundles = object.__new__(verify.Bundles)
     with tempfile.TemporaryDirectory() as logs:
         bundles.env, bundles.products = dict(os.environ), pathlib.Path(logs)
-        run = bundle_runner(bundles, logs)
+        rounds = Rounds(bundles, logs)
         for label, code, wanted in [
             ("the width", f"print(' '.join(os.environ.get(name, '-') for name in {names!r}))",
              (0, [width[name] for name in names], False)),
+            ("the target's bundle, with the filter", "print(' '.join(sys.argv[1:]))",
+             (0, ["AwaazTests", "pattern"], False)),
             ("an exit after the run", "print('ran', flush=True); os._exit(3)", (3, ["ran"], False)),
             ("a signal after the run", "print('ran', flush=True); os.kill(os.getpid(), 15)",
              (-15, ["ran"], False)),
+            ("its pid", "print(os.getpid())", None),
         ]:
             bundles.command = lambda name, filters=(), code=code: [
-                sys.executable, "-I", "-c", f"import os; {code}"]
-            status, output, hung = run("pattern", "AwaazTests")
+                sys.executable, "-I", "-c", f"import os, sys; {code}", name, *filters]
+            status, output, hung = rounds("pattern", "AwaazTests")
+            wanted = wanted or (0, [str(rounds.pids["AwaazTests"])], False)
             if (status, output.split(), hung) != wanted:
                 problems.append(f"runner: {label}: {(status, output.split(), hung)!r}, "
                                 f"not {wanted!r}")
@@ -825,51 +852,41 @@ def verify_script():
 
 
 # ADR 0014 D124
-def bundle_runner(bundles, logs):
-    """The gate's run(pattern, target): runs the target's test bundle with the filter, straight
-    from the build as script/verify.py runs every bundle, in its environment and so at its width,
-    and returns the process's own exit status, negative for a signal, its output, and whether it
-    ran past ROUND_LIMIT and was stopped, with the stacks verify.py samples beside its log. Each
-    run's log stays in logs, for the job to upload."""
-    runs = {}
+class Rounds:
+    """The gate's run(pattern, target) and crashes(target, status, since) on the bundles of a
+    real build. A run runs the target's test bundle with the filter, straight from the build as
+    script/verify.py runs every bundle, in its environment and so at its width, and returns the
+    process's own exit status, negative for a signal, its output, and whether it ran past
+    ROUND_LIMIT and was stopped, with the stacks verify.py samples beside its log. It keeps the
+    process's id, so crashes finds the crash report of that process and no other. Each run's log
+    and report stay in logs, for the job to upload."""
 
-    def run(pattern, target):
-        runs[target] = runs.get(target, 0) + 1
-        log = os.path.join(logs, f"round-{runs[target]}-{target}.log")
-        status, _, _ = bundles.run(target, [pattern], log, ROUND_LIMIT)
-        with open(log, encoding="utf-8", errors="replace") as text:
+    def __init__(self, bundles, logs):
+        self.bundles, self.logs, self.runs, self.pids = bundles, logs, {}, {}
+
+    def log(self, target, suffix):
+        return os.path.join(self.logs, f"round-{self.runs[target]}-{target}{suffix}")
+
+    def __call__(self, pattern, target):
+        self.runs[target] = self.runs.get(target, 0) + 1
+        status, _, self.pids[target] = self.bundles.run(
+            target, [pattern], self.log(target, ".log"), ROUND_LIMIT)
+        with open(self.log(target, ".log"), encoding="utf-8", errors="replace") as text:
             output = text.read()
         return (1, output, True) if status is None else (status, output, False)
-    return run
+
+    def crashes(self, target, status, since):
+        return [f"{target}: {line}" if line.startswith("no ") else line
+                for line in verify_script().crash_lines(
+                    self.pids[target], since, self.log(target, ".crash.ips"))]
 
 
 # ADR 0014 D124
-def crash_lines(since, wait, kept):
-    """The crash reports macOS wrote since `since`, each copied into kept for the job to upload,
-    and named with its process and the top frames of its crashed thread. When wait is not 0 it
-    waits up to that many seconds for the first, which ReportCrash writes a moment after the
-    process dies."""
-    verify = verify_script()
-    give_up = time.monotonic() + wait
-    found = verify.crash_reports(since)
-    while not found and time.monotonic() < give_up:
-        time.sleep(0.5)
-        found = verify.crash_reports(since)
-    shown = []
-    os.makedirs(kept, exist_ok=True)
-    for index, (path, report) in enumerate(found):
-        copy = os.path.join(kept, path.name)
-        shutil.copyfile(path, copy)
-        if index >= CRASHES_SHOWN:
-            continue
-        with open(copy, encoding="utf-8", errors="replace") as text:
-            frames = verify.crash_frames(text.read())
-        shown.append(f"crash report: {copy} ({report.get('procName', '?')}, "
-                     f"pid {report.get('pid', '?')})")
-        shown += [f"    {frame}" for frame in frames[:verify.FRAMES_SHOWN]]
-    if len(found) > CRASHES_SHOWN:
-        shown.append(f"... {len(found) - CRASHES_SHOWN} more crash reports in {kept}")
-    return shown
+def keep_round_logs(round, source, kept):
+    """Copies verify.py's logs of a round of every target into kept/round-N, since verify.py
+    clears its log folder at its next run."""
+    if os.path.isdir(source):
+        shutil.copytree(source, os.path.join(kept, f"round-{round}"), dirs_exist_ok=True)
 
 
 def issues(output):
@@ -897,15 +914,13 @@ def whole(rounds, dry_run):
     failed = []
     try:
         for round in range(1, rounds + 1):
-            began = time.time()
             result = subprocess.run(
                 ["script/verify.py", "tests", "--force", "--skip", "AwaazUITests"],
                 env={**os.environ, "AWAAZ_TESTS_LIMIT": "900"})
             print(f"round {round}: {'passed' if result.returncode == 0 else 'FAILED'}")
             if result.returncode != 0:
                 failed.append(round)
-                for line in crash_lines(began, 0, LOGS):
-                    print(f"    {line[:300]}")
+            keep_round_logs(round, os.path.join(SCRATCH, "verify-logs"), LOGS)
     finally:
         for hog in hogs:
             hog.kill()
@@ -956,9 +971,9 @@ def main():
     shutil.rmtree(LOGS, ignore_errors=True)
     os.makedirs(LOGS)
     hogs = loaded()
+    rounds = Rounds(bundles, LOGS)
     try:
-        return gate(suites, listing, args.rounds, bundle_runner(bundles, LOGS),
-                    functools.partial(crash_lines, kept=LOGS))
+        return gate(suites, listing, args.rounds, rounds, rounds.crashes)
     finally:
         for hog in hogs:
             hog.kill()

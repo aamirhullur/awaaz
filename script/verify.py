@@ -93,6 +93,9 @@ CRASH_WAIT = 30
 XCTEST_ISSUE = re.compile(r"\S.*?:\d+: error: -\[(\S+) (\S+)\] : ")
 # ADR 0014 D124
 SUMMARY = re.compile(r"Test run with (\d+) tests? in \d+ suites? (passed|failed)\b")
+NO_TESTS = 69
+CRASH_SIGNALS = {signal.SIGABRT, signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGTRAP,
+                 signal.SIGFPE, signal.SIGSYS}
 
 
 def run(args, check=False, **kwargs):
@@ -370,26 +373,69 @@ def ended(status):
 
 
 # ADR 0014 D124
+def crash_signal(status):
+    """Whether a process that ended with status died on a signal macOS writes a crash report
+    for; SIGKILL, SIGTERM, SIGINT, SIGPIPE, SIGHUP, SIGALRM and the user signals write none."""
+    return status is not None and status < 0 and -status in CRASH_SIGNALS
+
+
+# ADR 0014 D124
 def ending(status, text):
     """What a report says of a test process that exited with `status`, not 0, and printed
-    `text`, when a failed test does not explain it: every test passed and the process still
-    exited badly, the process ended before its run did and in which tests, or a signal ended it
-    after tests failed. None when tests failed and the process exited as a failed run does."""
+    `text`, when a failed test does not explain it: the filter matched no test, which Swift
+    Testing says with NO_TESTS, every test passed and the process still exited badly, the process
+    ended before its run did and in which tests, or a signal ended it after tests failed. None
+    when tests failed and the process exited as a failed run does. A SIGKILL is said to come
+    from outside, maybe the system short of memory, not from the code."""
+    if status == NO_TESTS:
+        return f"no test matched the filter (status {NO_TESTS})"
     how = ended(status)
     runs = SUMMARY.findall(text)
     if not runs:
         running = unfinished(text)
         more = len(running) - RUNNING_SHOWN
-        return (f"the test process exited with {how} before its run ended"
+        said = (f"the test process exited with {how} before its run ended"
                 + (f", running {', '.join(running[:RUNNING_SHOWN])}" if running else "")
                 + (f" and {more} more" if more > 0 else ""))
-    if all(verdict == "passed" for _, verdict in runs):
-        if not any(int(count) for count, _ in runs):
-            return f"no test ran, and the test process exited with {how}"
-        return f"every test passed but the test process exited with {how}"
-    if status < 0:
-        return f"tests failed, and the test process exited with {how}"
-    return None
+    elif all(verdict == "passed" for _, verdict in runs):
+        said = (f"every test passed but the test process exited with {how}"
+                if any(int(count) for count, _ in runs)
+                else f"no test ran, and the test process exited with {how}")
+    elif status < 0:
+        said = f"the test process exited with {how} after its tests failed"
+    else:
+        return None
+    if status == -signal.SIGKILL:
+        said += "; something killed it, possibly the system under memory pressure"
+    return said
+
+
+# ADR 0014 D94
+# ADR 0014 D124
+def what_failed(runs, reports, limit):
+    """Why a target whose runs did not all pass failed, for its FAIL line. runs holds each run's
+    (status, log, text), a status of None for one stopped past limit seconds. A hang names the
+    tests it was in, sanitizer reports are counted, and otherwise the failed tests are named,
+    then how each run ended that did not end as a failed run does (ending), its log named when
+    the target ran in more than one, so a shard that passed and exited badly never hides another
+    shard's failed tests."""
+    text = "".join(each for _, _, each in runs)
+    hung = [each for status, _, each in runs if status is None]
+    if hung:
+        stuck = [test for each in hung for test in unfinished(each)]
+        return (f"hung past {limit} s and was stopped, still in: "
+                f"{', '.join(stuck) or 'no test, before or after the run'}")
+    if reports:
+        return f"{reports} sanitizer reports"
+    notes = []
+    for status, log, each in runs:
+        said = ending(status, each) if status else None
+        if said:
+            notes.append(f"{Path(log).name}: {said}" if len(runs) > 1 else said)
+    names = failures(text)
+    if names or any(verdict == "failed" for _, verdict in SUMMARY.findall(text)):
+        return "; ".join([f"tests failed: {', '.join(names) or 'none named'}", *notes])
+    return "; ".join(notes) or "the tests did not run"
 
 
 def failures(text):
@@ -522,32 +568,42 @@ def crash_frames(report):
     return frames
 
 
-def crash_reports(since):
-    """Every crash report macOS wrote since `since`, newest first, as (path, report) pairs, the
-    report its JSON body; one that cannot be read is left out."""
-    found = []
-    for path in sorted(CRASH_REPORTS.glob("*.ips"), reverse=True):
-        try:
-            if path.stat().st_mtime < since:
-                continue
-            found.append((path, json.loads(path.read_text(errors="replace").split("\n", 1)[1])))
-        except (OSError, IndexError, ValueError):
-            continue
-    return found
-
-
 def crash_report(pid, since, wait=CRASH_WAIT):
     """The crash report macOS wrote for the test process `pid`, which ended after `since`, or
     None. ReportCrash writes it a moment after the process dies, so it is waited for, up to
     `wait` seconds."""
     give_up = time.monotonic() + wait
     while True:
-        for path, report in crash_reports(since):
-            if report.get("pid") == pid:
-                return path
+        for path in sorted(CRASH_REPORTS.glob("*.ips"), reverse=True):
+            try:
+                if path.stat().st_mtime < since:
+                    continue
+                text = path.read_text(errors="replace")
+                if json.loads(text.split("\n", 1)[1]).get("pid") == pid:
+                    return path
+            except (OSError, IndexError, ValueError):
+                continue
         if time.monotonic() > give_up:
             return None
         time.sleep(0.5)
+
+
+# ADR 0014 D124
+def crash_lines(pid, since, kept):
+    """For a test process a crash signal ended: the crash report macOS wrote for it, found by
+    its pid and waited for, copied to kept, with its process and the top frames of its crashed
+    thread; or a line saying none came."""
+    found = crash_report(pid, since, CRASH_WAIT)
+    if not found:
+        return [f"no crash report for pid {pid} came within {CRASH_WAIT} s"]
+    shutil.copyfile(found, kept)
+    report = Path(kept).read_text(errors="replace")
+    try:
+        process = json.loads(report.split("\n", 1)[1]).get("procName", "?")
+    except (IndexError, ValueError):
+        process = "?"
+    return ([f"crash report: {kept} ({process}, pid {pid})"]
+            + [f"    {frame}" for frame in crash_frames(report)[:FRAMES_SHOWN]])
 
 
 def sanitizer_report(text, marker, crash=None):
@@ -736,6 +792,30 @@ def self_test():
     ]:
         if ending(status, text) != wanted:
             problems.append(f"self-test: ending: {label}: {ending(status, text)!r}, not {wanted!r}")
+    for status, wanted in [(-6, True), (-11, True), (-int(signal.SIGBUS), True),
+                           (-9, False), (-15, False), (-13, False), (-1, False), (-14, False),
+                           (3, False), (None, False)]:
+        if crash_signal(status) != wanted:
+            problems.append(f"self-test: crash_signal({status}) is {not wanted}")
+    named = "\u2718 Test a() failed after 0.1 seconds with 1 issue.\n" + failed
+    for label, runs, wanted in [
+        ("a run that passed every test and exited 3", [(3, "a.log", passed)],
+         "every test passed but the test process exited with status 3"),
+        ("a shard that exited badly does not hide another shard's failed test",
+         [(1, "s-0.log", named), (3, "s-1.log", passed)],
+         "tests failed: a(); s-1.log: every test passed but the test process exited with status 3"),
+        ("a failed test, then a signal", [(-6, "a.log", named)],
+         "tests failed: a(); the test process exited with signal 6 (SIGABRT) after its tests "
+         "failed"),
+        ("a filter that matched nothing", [(NO_TESTS, "a.log", "")],
+         f"no test matched the filter (status {NO_TESTS})"),
+        ("a run that hung", [(None, "a.log", started)],
+         "hung past 300 s and was stopped, still in: a()"),
+        ("a run that exited 0 having run nothing", [(0, "a.log", "")], "the tests did not run"),
+    ]:
+        if what_failed(runs, 0, 300) != wanted:
+            problems.append(f"self-test: FAIL line: {label}: {what_failed(runs, 0, 300)!r}, "
+                            f"not {wanted!r}")
 
     for label, text, wanted in [
         ("tests ran", "\u2714 Test run with 12 tests in 2 suites passed after 0.1 seconds.\n", True),
@@ -834,17 +914,15 @@ def verify(check, args, root_tree, targets, toolchain):
             continue
         runs = results[name]
         seconds = max(seconds for _, seconds, _, _ in runs)
-        text = "".join(Path(log).read_text(errors="replace") for _, _, log, _ in runs)
+        texts = [(status, log, Path(log).read_text(errors="replace"))
+                 for status, _, log, _ in runs]
+        text = "".join(each for _, _, each in texts)
         reports = text.count(MARKERS[check]) if check in MARKERS else 0
         hung = [log for status, _, log, _ in runs if status is None]
-        failed = [status for status, _, _, _ in runs if status != 0 and status is not None]
         # ADR 0014 D94
-        # ADR 0014 D124
-        endings = [ending(status, Path(log).read_text(errors="replace"))
-                   for status, _, log, _ in runs if status not in (0, None)]
-        said = next((each for each in endings if each), None)
+        failed = [status for status, _, _, _ in runs if status != 0 and status is not None]
         # ADR 0014 D95
-        ran = all(tests_ran(Path(log).read_text(errors="replace")) for _, _, log, _ in runs)
+        ran = all(tests_ran(each) for _, _, each in texts)
         good = not hung and ran and not failed and reports == 0
         if good:
             remember(check, digests[name], seconds)
@@ -852,16 +930,15 @@ def verify(check, args, root_tree, targets, toolchain):
         else:
             forget(check, digests[name])
             ok = False
-            stuck = [test for log in hung
-                     for test in unfinished(Path(log).read_text(errors="replace"))]
-            what = (f"hung past {TIME_LIMITS[check]} s and was stopped, still in: "
-                    f"{', '.join(stuck) or 'no test, before or after the run'}" if hung
-                    else f"{reports} sanitizer reports" if reports
-                    else said if said
-                    else f"tests failed: {', '.join(failures(text)) or 'none named'}" if ran
-                    else "the tests did not run")
+            what = what_failed(texts, reports, TIME_LIMITS[check])
             say(f"    FAIL {name}: {what}; logs: {', '.join(str(log) for _, _, log, _ in runs)}")
             marker = MARKERS.get(check) if reports else None
+            # ADR 0014 D124
+            crashed = [] if marker else [(log, pid) for status, _, log, pid in runs
+                                         if crash_signal(status)]
+            for log, pid in crashed:
+                for line in crash_lines(pid, began, Path(log).with_suffix(".crash.ips")):
+                    say(f"    {line}")
             crash = None
             # ADR 0014 D121
             if marker and not first_report(text, marker)[2]:
