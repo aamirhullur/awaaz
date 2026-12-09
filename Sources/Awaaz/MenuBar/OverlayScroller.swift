@@ -34,6 +34,7 @@ struct OverlayScroller: NSViewRepresentable {
         private weak var watched: NSScrollView?
         private var scrolling = false
         private var posting = false
+        private var keyFrom: NSPoint?
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
@@ -59,17 +60,28 @@ struct OverlayScroller: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.pin() }
             }
             observers = [
-                listen(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
-                listen(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
+                listen(NSScrollView.willStartLiveScrollNotification, on: scroll) { pin, _ in
+                    pin.heard(.liveStarted)
+                },
+                listen(NSScrollView.didEndLiveScrollNotification, on: scroll) { pin, _ in
+                    pin.heard(.liveEnded)
+                },
+                listen(MeetingWindow.keyGoes) { $0.key(goes: $1) },
+                listen(MeetingWindow.keyWent) { $0.key(went: $1) },
             ]
         }
 
         private func listen(
-            _ name: Notification.Name, on scroll: NSScrollView, as kind: Mark.Kind
+            _ name: Notification.Name, on object: NSObject? = nil,
+            _ heard: @escaping @MainActor @Sendable (Pin, NSWindow?) -> Void
         ) -> any NSObjectProtocol {
-            NotificationCenter.default.addObserver(forName: name, object: scroll, queue: nil) {
-                [weak self] _ in
-                MainActor.assumeIsolated { self?.heard(kind) }
+            NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) {
+                [weak self] note in
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    heard(self, window)
+                }
             }
         }
 
@@ -89,17 +101,38 @@ struct OverlayScroller: NSViewRepresentable {
         }
 
         // ADR 0011 D384
-        private func scrollerMoved() {
+        private func key(goes window: NSWindow?) {
+            guard let scroll = watched, window != nil, window === scroll.window else { return }
+            keyFrom = scroll.contentView.bounds.origin
+        }
+
+        private func key(went window: NSWindow?) {
+            guard let scroll = watched, window != nil, window === scroll.window,
+                let from = keyFrom
+            else { return }
+            keyFrom = nil
+            let moves = scroll.contentView.bounds.origin != from
+            let responder = window?.firstResponder
+            PanelProbe.note(
+                "key moves \(moves) from \(from.y) to \(scroll.contentView.bounds.origin.y)"
+                    + " responder \(responder.map { "\(type(of: $0))" } ?? "none")"
+                    + " inside \((responder as? NSView)?.isDescendant(of: scroll) ?? false)"
+                    + " full keyboard \(NSApp?.isFullKeyboardAccessEnabled ?? false)")
+            if moves { stepped(.key) }
+        }
+
+        // ADR 0011 D384
+        private func stepped(_ kind: Mark.Kind) {
             guard let scroll = enclosingScrollView else { return }
             if !scrolling {
-                PanelProbe.note("scroller posts a live scroll")
+                PanelProbe.note("\(kind) posts a live scroll")
                 posting = true
                 let center = NotificationCenter.default
                 center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
                 center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
                 posting = false
             }
-            send(.scroller)
+            send(kind)
         }
 
         private func send(_ kind: Mark.Kind) {
@@ -130,7 +163,7 @@ struct OverlayScroller: NSViewRepresentable {
                         + " replaced in \(type(of: scroll))")
                 scroll.verticalScroller = scroller
             }
-            scroller.moved = { [weak self] in self?.scrollerMoved() }
+            scroller.moved = { [weak self] in self?.stepped(.scroller) }
         }
     }
 }
