@@ -29,6 +29,8 @@ jobs:
         run: script/restore-mtimes.py .build-verify/file-times.json
       - name: Build
         run: swift build --build-tests --scratch-path .build-verify
+      - name: Probe
+        run: swift test --skip-build --scratch-path .build-verify --filter 'WindowChurnStress/probe' 2>&1 | grep -E 'probe |passed|failed' || true
       - name: Churn
         env:
           AWAAZ_CHURN: "6000"
@@ -38,11 +40,11 @@ jobs:
           mkdir -p "$out/reports"
           touch "$out/started"
           for round in 1 2 3 4 5 6 7 8; do
-            for mode in fresh kept pooled; do
+            for mode in unclosed closed kept; do
               log="$out/$mode-$round.log"
               began=$(date +%s)
               AWAAZ_CHURN_MODE=$mode swift test --skip-build --scratch-path .build-verify \
-                --filter WindowChurnStress > "$log" 2>&1
+                --filter 'WindowChurnStress/churn' > "$log" 2>&1
               status=$?
               took=$(( $(date +%s) - began ))
               crash=$(grep -c 'count underflow' "$log")
@@ -50,11 +52,22 @@ jobs:
               echo "$mode round $round: exit $status, ${took}s, underflow lines $crash, ${done_line:-did not finish}" | tee -a "$out/summary.txt"
             done
           done
+          for round in $(seq 1 30); do
+            log="$out/real-$round.log"
+            began=$(date +%s)
+            swift test --skip-build --scratch-path .build-verify \
+              --filter 'FixableTextViewFocus|MainWindowSnapshots' > "$log" 2>&1
+            status=$?
+            took=$(( $(date +%s) - began ))
+            crash=$(grep -c 'count underflow' "$log")
+            echo "real round $round: exit $status, ${took}s, underflow lines $crash" | tee -a "$out/summary.txt"
+          done
           find ~/Library/Logs/DiagnosticReports -name '*.ips' -newer "$out/started" -exec cp {} "$out/reports/" \; 2>/dev/null
           ls "$out/reports" | tee -a "$out/summary.txt"
-          for mode in fresh kept pooled; do
-            echo "$mode: $(grep -c "^$mode round .*exit 0," "$out/summary.txt") of 8 processes exited 0, $(grep "^$mode round" "$out/summary.txt" | grep -vc 'underflow lines 0,') with an underflow" | tee -a "$out/summary.txt"
+          for mode in unclosed closed kept; do
+            echo "$mode: $(grep -c "^$mode round .*exit 0," "$out/summary.txt") of 8 processes exited 0, $(grep "^$mode round" "$out/summary.txt" | grep -vc 'underflow lines 0') with an underflow" | tee -a "$out/summary.txt"
           done
+          echo "real: $(grep -c '^real round .*exit 0,' "$out/summary.txt") of 30 processes exited 0, $(grep '^real round' "$out/summary.txt" | grep -vc 'underflow lines 0') with an underflow" | tee -a "$out/summary.txt"
           cat "$out/summary.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload
         if: ${{ !cancelled() }}
