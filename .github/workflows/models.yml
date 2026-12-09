@@ -34,6 +34,11 @@ on:
   schedule:
     - cron: "0 10 * * 1,4"
   workflow_dispatch:
+    inputs:
+      bench:
+        description: Run the live voices bench, about 10 more minutes
+        type: boolean
+        default: true
 
 concurrency:
   # ADR 0013 D350
@@ -68,7 +73,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: xcode-27
-    timeout-minutes: 30
+    # ADR 0016 D22
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.bench && 60 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -115,6 +121,27 @@ jobs:
             2>&1 | tee speaker-tests.log
           # ADR 0016 D20
           grep -E "Suite SpeakerPassTests passed" speaker-tests.log
+      # ADR 0016 D22
+      - name: Live voices bench
+        if: github.event_name == 'workflow_dispatch' && inputs.bench
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
+          export AWAAZ_LIVE_BENCH=1
+          swift test --skip-build --scratch-path .build-verify --filter LiveVoicesBenchTests \
+            2>&1 | tee live-voices-bench.log
+          grep -E "^BENCH" live-voices-bench.log > live-voices-bench.txt
+          grep -E "Suite LiveVoicesBenchTests passed" live-voices-bench.log
+      - name: Bench results
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.bench
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-voices-bench
+          path: |
+            live-voices-bench.txt
+            live-voices-bench.log
+          if-no-files-found: ignore
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

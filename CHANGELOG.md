@@ -6,6 +6,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Added
 
+- Groundwork for live speaker labels: while a call records, the speaker pass keeps a running sort of the voices it has heard, so the meeting panel can later label lines Speaker 1, Speaker 2 before the call ends. Nothing in the app shows it yet, and naming a voice Awaaz already knows while the call goes on is not decided.
 - Settings has a Meetings tab: each call app or service with a rule shows Ask, Always or Never, so Always chosen on the ask card can be changed back, and Add App sets a rule before a call. History's shortcut in Settings is now Command-7.
 - When a call starts, a card drops from the Awaaz item: "Keep this Zoom call as text?", with Keep, Not now and Always for Zoom. Keep records the call as text, Always also records that app's calls (or that service's, for a call in a browser) without asking, and the card goes away as Not now after 15 seconds.
 - Awaaz notices a call starting on its own: the Record menu lists a call as soon as its app takes the microphone, named by its service (Record Slack Huddle, Record Google Meet Call for a Meet tab in a browser). Recorders and note takers are never offered. Settings, Meetings changes a call app's rule back.

@@ -77,6 +77,25 @@ struct SpeakerPassTests {
         #expect(pass.windows == 0)
     }
 
+    // ADR 0016 D22
+    @Test func theVoicesHeardSoFarAreToldBeforeTheCallEnds() async throws {
+        let audio = try Fixture.synth()
+        let pass = SpeakerPass(models: try folder())
+        try await feed(pass, audio[...], at: 0)
+        let live = try #require(await pass.voicesSoFar())
+        #expect(live.windows == pass.windows)
+        #expect(live.voices.count >= 2)
+        let turns = try Fixture.synthTurns()
+        let told = turns.map { live.voice(from: $0.start, to: $0.end) }
+        let sorting = try await pass.finish()
+        let sorted = turns.map { sorting.speaker(from: $0.start, to: $0.end) }
+        print(
+            "speakers: \(live.voices.count) voices so far, turns told \(told), sorted at the end \(sorted)"
+        )
+        #expect(told.allSatisfy { $0 != nil }, "every turn of the script has a voice so far")
+        #expect(await pass.voicesSoFar() == nil, "a finished pass tells no voices")
+    }
+
     private func scriptScore() async throws -> (voices: Int, der: Double) {
         let pass = SpeakerPass(models: try folder())
         try await feed(pass, try Fixture.synth()[...], at: 0)
