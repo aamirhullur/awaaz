@@ -130,7 +130,7 @@ import Testing
 
     // ADR 0017 D52
     @Test func aStartWhenTheMicrophoneWasNeverAskedAsksAndRecordsOnceAllowed() async throws {
-        let asks = Asks(allow: true)
+        let asks = MicrophoneAsks(allow: true)
         try await MeetingCoordinatorTests().withCall(
             callApps: [], youFails: .microphoneNotAuthorized(.notDetermined), youFailures: 1,
             askMicrophone: { asks.ask() }
@@ -145,7 +145,7 @@ import Testing
 
     // ADR 0017 D52
     @Test func aMicrophoneRefusedAtTheFirstAskSaysHowToAllowIt() async throws {
-        let asks = Asks(allow: false)
+        let asks = MicrophoneAsks(allow: false)
         try await MeetingCoordinatorTests().withCall(
             callApps: [], youFails: .microphoneNotAuthorized(.notDetermined),
             askMicrophone: { asks.ask() }
@@ -205,7 +205,7 @@ import Testing
     var saved: SavedMeeting?
 }
 
-@MainActor final class Asks {
+@MainActor final class MicrophoneAsks {
     let allow: Bool
     var count = 0
 
