@@ -246,6 +246,18 @@ extension E2E {
             }
         }
 
+        @Test func openingThePanelWhileItIsOpenKeepsItOpen() async throws {
+            try await Self.withCall(opensWindow: false) { app in
+                let first = try await Self.openPanel(app)
+                let second = try await Self.openPanel(app)
+                #expect(CFEqual(first.raw, second.raw), "the same panel")
+                try await Task.sleep(for: .seconds(1))
+                #expect(
+                    Self.window(app, holding: "meeting.panel") != nil,
+                    "the panel is still open after the second open")
+            }
+        }
+
         static let escape: CGKeyCode = 53
 
         static func endWithAMark(_ app: AppSession) async throws -> AXElement {
