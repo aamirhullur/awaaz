@@ -749,6 +749,24 @@ import Testing
         }
     }
 
+    @Test func aNameSourceThisBuildDoesNotKnowReadsAsNone() throws {
+        try withStore { store in
+            let speaker = MeetingSpeakerRecord(label: 1, name: "Wren", nameSource: .person)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting, speakers: [speaker])
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meeting_speakers SET nameSource = ? WHERE id = ?",
+                    arguments: ["someday", speaker.id.uuidString])
+            }
+            let read = try #require(try store.meeting(id: meeting.id))
+            #expect(read.speakers.map(\.name) == ["Wren"])
+            #expect(read.speakers.map(\.nameSource) == [nil])
+            #expect(try store.meetings(limit: 10).map(\.meeting.id) == [meeting.id])
+            #expect(try store.voiceprints().isEmpty)
+        }
+    }
+
     @Test func deletingAMeetingTakesEverythingStoredForItAndNothingElse() throws {
         try withStore { store in
             let take = TakeRecord(

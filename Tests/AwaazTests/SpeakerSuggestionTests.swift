@@ -113,7 +113,7 @@ import Testing
             #expect(model.error == nil)
             let stored = try #require(try store.meeting(id: meeting)?.speakers.first)
             #expect(stored.name == "Cy")
-            #expect(stored.nameSource == .accepted, "a name the person took is theirs")
+            #expect(stored.nameSource == .person, "a name the person took is stored as typed")
             #expect(model.conversation?.turns.first?.speaker == "Cy")
             #expect(model.suggestions.isEmpty)
             #expect(said.lines == ["Speaker 1 named Cy"])
@@ -153,7 +153,7 @@ import Testing
 
             let stored = try #require(try store.meeting(id: meeting)?.speakers.first)
             #expect(stored.name == "Cy")
-            #expect(stored.nameSource == .accepted)
+            #expect(stored.nameSource == .person)
             #expect(said.lines == ["Speaker 1 named Cy"])
         }
     }
@@ -246,6 +246,34 @@ import Testing
 
             #expect(model.conversation?.turns.first?.speaker == "Bo")
             #expect(model.suggestions.isEmpty)
+        }
+    }
+
+    @Test func aNewerReadCancelsTheOnesItReplaces() async throws {
+        try await withOffers { model, store, _ in
+            try Self.learn(["Cy"], in: store)
+            let unsure = Self.unnamed(1, near: 0, at: 0.3)
+            let other = Self.unnamed(2, near: 1, at: 0.05)
+            let meeting = try Self.call([unsure, other], in: store)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            model.open(meeting)
+            let opened = try #require(model.suggesting)
+            undo.beginUndoGrouping()
+            model.rename(.speaker(other.id), to: "Bo", undo: undo)
+            undo.endUndoGrouping()
+            let renamed = try #require(model.suggesting)
+            undo.undo()
+            let undone = try #require(model.suggesting)
+
+            #expect(
+                opened.isCancelled, "undo reads the meeting as opened again, so this answer is old")
+            #expect(renamed.isCancelled)
+            #expect(!undone.isCancelled)
+            await opened.value
+            await renamed.value
+            await undone.value
+            #expect(model.suggestions == [unsure.id: "Cy"])
         }
     }
 
