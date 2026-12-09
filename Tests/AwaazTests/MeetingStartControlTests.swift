@@ -93,6 +93,10 @@ import Testing
             found.main.hint == "Records Northwind Conference Room Display and your microphone")
         let short = CallApp(bundleID: "com.example.twentyfour", name: "Twenty Four Letters Long")
         #expect(Self.control(.idle, byHand: .app(short)).main.title.hasSuffix("Letters Long"))
+        #expect(
+            MeetingStartControl.short("Lanternfish Desktop Edition") == "Lanternfish Desktop...")
+        #expect(
+            MeetingStartControl.short("Quillworthstationeryapp Pro") == "Quillworthstationerya...")
     }
 
     @Test func whileItRecordsThePressStopsAndTheLineSaysWhatIsRecording() {
