@@ -1,26 +1,13 @@
 #!/usr/bin/env bash
 # ADR 0014 D56
+# ADR 0014 D123
 set -uo pipefail
 
-reason=""
-if [ "$(uname -s)" != Darwin ]; then
-  reason="this is $(uname -s), not macOS"
-elif [ "$(uname -m)" != arm64 ]; then
-  reason="this Mac is $(uname -m), not Apple Silicon"
-elif [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 27 ]; then
-  reason="this is macOS $(sw_vers -productVersion), not 27"
-elif ! xcrun --find swift >/dev/null 2>&1; then
-  reason="Xcode's Swift toolchain is missing"
-fi
-
-if [ -n "$reason" ]; then
-  echo "Awaaz checks: none can run here ($reason). Edit only, and report every change as not verified, naming the checks it still needs."
-  exit 0
-fi
-
-echo "Awaaz checks: script/verify.py tests runs here; the sanitizers run nightly in CI and in script/release.sh."
-if [ -n "${SSH_CONNECTION:-}" ]; then
-  echo "This is an SSH session: the app's window cannot be driven, so nothing can be proven live."
+echo "Awaaz checks run on GitHub CI, not on this machine: do not run swift build, swift test, xcodebuild, script/build.sh, script/check.sh, script/verify.py, script/e2e.sh, script/run.sh or script/fetch-models.sh here. The one local build is script/release.sh, the maintainer's install at a terminal."
+echo "Run them: open a pull request (Lint, CI and, when the app changes, E2E start on each push), or start a run on any pushed branch with gh workflow run CI --ref <branch> and gh workflow run E2E --ref <branch>."
+echo "Read them: gh pr checks <number>, gh run list --branch <branch>, gh run view <run-id> --log-failed."
+if [ "$(uname -s)" = Darwin ] && xcrun --find swift-format >/dev/null 2>&1; then
+  echo "Lint here, which builds nothing: python3 -I script/lint-repo.py, and xcrun swift-format lint --strict --configuration .swift-format <files> for the Swift files you changed."
 else
-  echo "Live proof: script/e2e.sh for the window and menu bar, Awaaz Dev for the hotkey and take path."
+  echo "Lint here, which builds nothing: python3 -I script/lint-repo.py. swift-format needs Xcode, so CI runs it."
 fi

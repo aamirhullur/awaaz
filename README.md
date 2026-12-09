@@ -107,6 +107,8 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 
 ## Development
 
+Checks run on GitHub CI. A pull request runs the repo lint, the build and tests (`.github/workflows/ci.yml`), and the end-to-end suites when the app changes (`.github/workflows/e2e.yml`); `gh workflow run CI --ref <branch>` runs CI on any pushed branch. Agents working in this repo build and test only there, as [AGENTS.md](AGENTS.md) says. The scripts below are for a person building on their own Mac.
+
 | Command | Does |
 |---|---|
 | `script/build.sh && script/run.sh` | builds and opens Awaaz Dev, which runs beside Awaaz with its own data |

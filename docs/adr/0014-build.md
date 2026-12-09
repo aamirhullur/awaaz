@@ -338,11 +338,11 @@ Where: `script/build.sh` (script/build.sh E2E entitlements)
 
 The E2E app, and only it, lets a debugger or `leaks` attach, for the E2E leak check: the hardened runtime refuses task_for_pid otherwise, even to its own user.
 
-### D56. Session start reports provable checks
+### D56. Session start says where checks run
 
 Where: `script/can-verify.sh` (script/can-verify.sh)
 
-Says which of Awaaz's checks this machine can run, so a session knows what it can prove before it changes anything. The session start hook in .claude/settings.json runs it. Awaaz builds only on macOS 27 on Apple Silicon with Xcode 27; a cloud or Linux session can edit but prove nothing.
+Says where Awaaz's checks run, so a session knows how a change will be proven before it changes anything. The session start hook in .claude/settings.json runs it. Until D123 it named the checks a Mac with macOS 27, Apple Silicon and Xcode 27 could run there (`script/verify.py tests`, `script/e2e.sh`) and told any other machine it could prove nothing. D123 moved every build and test to GitHub CI, so it now says the same on every machine, and names swift-format beside the text lint only where Xcode's toolchain has it.
 
 ### D57. Read crash reports with python -I
 
@@ -739,3 +739,9 @@ A sanitizer failure printed only the report's first line, so a job log said a me
 Where: `script/check-model-pin.sh` (script/check-model-pin.sh), `.github/workflows/model-pin.yml` (model-pin.yml check job)
 
 The release named in PinnedModel.swift must serve an asset of the pinned size and SHA-256, read from the GitHub API's asset digest, and its URL must download without signing in, as the app downloads it. On 2026-10-29 a pin was committed whose archive was never uploaded, and every build that downloads its model got a 404 until 2026-12-07, with every test passing. CI runs the check on every push to main, on a pull request that changes the pin or the check, and weekly in case the release is deleted; the push keeps it running after GitHub turns off the weekly run in a repo with 60 days of no activity.
+
+### D123. Builds and tests run on GitHub CI, not the maintainer's Mac
+
+Where: `script/can-verify.sh` (script/can-verify.sh), `AGENTS.md`
+
+Agents working in this repo build and test only on GitHub CI, and AGENTS.md and the session start line (D56) say so on every machine. AGENTS.md said to build with `swift build` and test with `swift test`, and on a Mac that could build, the session start line named `script/verify.py tests` and `script/e2e.sh` as checks that ran there, so agents built and tested on the maintainer's Mac, the one the person dictates on, taking its cores, its disk and the heavy lock every worktree shares (D114: on 2026-12-07 five agents queued 11 minutes behind one hung test). The repo is public, so the hosted `xcode-27` runners cost nothing (D1), and a pull request runs the same checks there: Lint on every change; CI's format check, strict lint, `script/verify.py tests --skip AwaazUITests` and flake gate unless only Markdown or docs changed (D115); and E2E when the app or its tests change (ADR 0013 D346). `gh workflow run CI --ref <branch>` and `gh workflow run E2E --ref <branch>` run them on a pushed branch with no pull request. What stays local is the lint that builds nothing, `script/lint-repo.py` and swift-format, and `script/release.sh`, the maintainer's install at a terminal (D119), which is also the only run of AwaazUITests, whose screenshots match only on the Mac that recorded them, and runs both sanitizers before a release (D121). Nothing in the repo stops an agent running a build: AGENTS.md and the session start line are text, and the repo's Bash hook (D118) looks only for kill words.
