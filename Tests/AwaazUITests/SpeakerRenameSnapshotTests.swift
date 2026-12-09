@@ -113,7 +113,8 @@ extension OffscreenUI {
 
         // ADR 0011 D398
         @Test func suggestionsInThePeopleLine() {
-            let long = "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
+            let long =
+                "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
             let names = [
                 "You", "Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4", "Dee", "Them",
             ]

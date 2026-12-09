@@ -45,11 +45,14 @@ struct SpeakerSuggestionStyle: ButtonStyle {
                     RoundedRectangle(
                         cornerRadius: Brand.Meetings.nameWashRadius, style: .continuous
                     )
-                    .fill(isHovered || configuration.isPressed ? Brand.Color.picked : Brand.Color.hover)
+                    .fill(
+                        isHovered || configuration.isPressed
+                            ? Brand.Color.picked : Brand.Color.hover)
                 }
                 .contentShape(Rectangle())
                 .scaleEffect(
-                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1)
+                    configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1
+                )
                 .onHover { isHovered = $0 }
                 .animation(Brand.Motion.fade, value: isHovered)
                 .animation(Brand.Control.press, value: configuration.isPressed)

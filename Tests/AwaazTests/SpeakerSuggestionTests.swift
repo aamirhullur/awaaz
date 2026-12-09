@@ -7,7 +7,8 @@ import Testing
 // ADR 0011 D398
 @MainActor @Suite struct SpeakerSuggestionTests {
     static let people = [
-        "Cy", "Dee", "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard", "Bo", "Ana", "Eli", "Fay", "Gil", "Hal", "Ivy",
+        "Cy", "Dee", "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard", "Bo", "Ana", "Eli", "Fay", "Gil",
+        "Hal", "Ivy",
         "Jo", "Kai \u{14C}tomo-Delacroix", "Liesl", "Mo", "Nell", "Oskar", "Pia", "Quill", "Rhea",
         "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team",
     ]
@@ -55,7 +56,9 @@ import Testing
         return meeting.id
     }
 
-    static func unnamed(_ label: Int, near person: Int, at distance: Double, speech: Double = 40)
+    static func unnamed(
+        _ label: Int, near person: Int, at distance: Double, speech: Double = 40
+    )
         -> MeetingSpeakerRecord
     {
         MeetingSpeakerRecord(
@@ -186,7 +189,9 @@ import Testing
             model.accept(voices[2].id, undo: nil)
 
             let stored = try #require(try store.meeting(id: meeting)?.speakers)
-            #expect(stored.first { $0.id == voices[2].id }?.name == "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard")
+            #expect(
+                stored.first { $0.id == voices[2].id }?.name
+                    == "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard")
             #expect(model.suggestions.count == 19)
         }
     }
