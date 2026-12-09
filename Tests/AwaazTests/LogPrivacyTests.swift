@@ -59,9 +59,10 @@ import Testing
                 "context.people.count", "context.companies.count", "recording.id", "recording.id",
                 "recording.id", "recording.id", "left, format: .fixed(precision: 1)",
                 "Self.heldLimit", "lost, format: .fixed(precision: 1)",
-                "left, format: .fixed(precision: 1)",
+                "left, format: .fixed(precision: 1)", "live.id", "meeting",
+                "allowed.map(String.init) ?? \"unknown\"",
             ],
-            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, seconds of call audio left unheard or lost, and the held-audio limit"
+            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, seconds of call audio left unheard or lost, the held-audio limit, and the system audio check's answer (true, false or unknown)"
         ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
             ["meeting", "assignment.speakers.count", "meeting", "meeting"],
@@ -126,6 +127,10 @@ import Testing
         "AwaazAudio/TrackMicrophone.swift": .init(
             ["String(describing: device.transport)"], "the device's transport"),
         "AwaazAudio/TrackCapture.swift": .init(["self.name"], "the track's name"),
+        "AwaazAudio/SystemAudioGrant.swift": .init(
+            ["describe(output)", "output", "tapped"],
+            "the sample format of the default output and of the tap (rate, channels, bit depth, float or integer), never a device's name"
+        ),
         "AwaazHotkey/HotkeyMonitor.swift": .init(["self.hotkey.logName"], "the hotkey's name"),
         "AwaazInsert/FieldWatchEngine.swift": .init(
             [

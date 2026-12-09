@@ -90,7 +90,7 @@ import Testing
                 "status = AudioDeviceStart(device, procID)",
                 "AudioDeviceStop(device, stopped.procID)",
             ],
-            "starts and stops a device only on a Dispatch queue: the capture's device queue and each meeting track's queue (SourceSwitch)"
+            "starts and stops a device only on a Dispatch queue: the capture's device queue, each meeting track's queue (SourceSwitch), and the system audio check's queue for its own tap (SystemAudioGrant.checking)"
         ),
         "AwaazAudio/ProcessTap.swift": .init(
             [
@@ -101,7 +101,20 @@ import Testing
                 "AudioHardwareDestroyProcessTap(tap)",
                 "AudioHardwareDestroyAggregateDevice(device)",
                 "AudioHardwareDestroyProcessTap(tap)",
-            ], "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch)"),
+            ],
+            "makes and ends the call tap on the call track's Dispatch queue (SourceSwitch), and the system audio check's and probe's taps on the check's serial Dispatch queue through Blocking.run (SystemAudioGrant.checking)"
+        ),
+        "AwaazAudio/SystemAudioProbe.swift": .init(
+            [
+                "let made = AudioHardwareCreateProcessTap(description, &tap)",
+                "defer { AudioHardwareDestroyProcessTap(tap) }",
+                "let built = AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device)",
+                "defer { AudioHardwareDestroyAggregateDevice(device) }",
+                "let started = AudioDeviceStart(device, procedure)",
+                "if started == noErr { AudioDeviceStop(device, procedure) }",
+            ],
+            "the probe's tap steps, which report(scratch:) runs only through Blocking.run on the system audio check's serial Dispatch queue (SystemAudioGrant.checking)"
+        ),
         "AwaazAudio/OtherAudioMuter.swift": .init(
             [
                 "var status = AudioHardwareCreateProcessTap(description, &active.tap)",

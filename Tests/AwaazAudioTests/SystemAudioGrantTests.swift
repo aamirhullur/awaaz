@@ -56,16 +56,15 @@ import Testing
             })
     }
 
-    /// One output that the tone and the tap share: making the tap takes `setup` seconds, in which a tone already playing renders; the tap's first `startUp` seconds of reads are exact zeros whatever plays; once both run, the tap hears the tone.
-    final class SlowTap {
-        let setup: Double
-        let startUp: Double
+    final class OutputWithASlowTap {
+        let toneRenderedWhileTheTapIsMade: Double
+        let startUpZeros: Double
         var tone: SystemAudioGrant.Rendered?
         var tap: (heard: AsyncStream<Heard>.Continuation, stamp: @Sendable () -> Double)?
 
-        init(setup: Double, startUp: Double) {
-            self.setup = setup
-            self.startUp = startUp
+        init(toneRenderedWhileTheTapIsMade: Double, startUpZeros: Double) {
+            self.toneRenderedWhileTheTapIsMade = toneRenderedWhileTheTapIsMade
+            self.startUpZeros = startUpZeros
         }
 
         var parts: SystemAudioGrant.Parts {
@@ -73,24 +72,25 @@ import Testing
                 output: { SystemAudioGrantTests.format(bits: 32, float: true) },
                 play: { _, rendered in
                     self.tone = rendered
-                    self.hearTone()
+                    self.heardOnceBothRun()
                     return SystemAudioGrant.Playing(stop: {}, running: { true })
                 },
                 tap: { heard, stamp in
-                    self.tone?.add(UInt32(self.setup * SystemAudioGrant.rate))
+                    self.tone?.add(
+                        UInt32(self.toneRenderedWhileTheTapIsMade * SystemAudioGrant.rate))
                     self.tap = (heard, stamp)
-                    for _ in 0..<SystemAudioGrantTests.reads(self.startUp) {
+                    for _ in 0..<SystemAudioGrantTests.reads(self.startUpZeros) {
                         heard.yield(
                             .read(
                                 sounds: false, seconds: SystemAudioGrantTests.step,
                                 rendered: stamp()))
                     }
-                    self.hearTone()
+                    self.heardOnceBothRun()
                     return {}
                 })
         }
 
-        func hearTone() {
+        func heardOnceBothRun() {
             guard let tap, tone != nil else { return }
             tap.heard.yield(
                 .read(sounds: true, seconds: SystemAudioGrantTests.step, rendered: tap.stamp()))
@@ -108,7 +108,9 @@ import Testing
     }
 
     @Test func aSlowTapsStartUpZerosAreNeverReadAsDenied() async {
-        let output = SlowTap(setup: SystemAudioGrant.listen, startUp: SystemAudioGrant.listen)
+        let output = OutputWithASlowTap(
+            toneRenderedWhileTheTapIsMade: SystemAudioGrant.listen,
+            startUpZeros: SystemAudioGrant.listen)
         let answer = await SystemAudioGrant.check(with: output.parts)
         #expect(
             answer == true,
