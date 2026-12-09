@@ -102,10 +102,12 @@ extension OffscreenUI {
 
         // ADR 0011 D398
         @Test func renamePopoverWithASuggestion() {
+            let long =
+                "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
             Snapshots.assertScreens(
                 SpeakerRenameView(
                     name: "Speaker 2", lines: 4,
-                    suggestion: SpeakerSuggestion(name: "Cy") {}, rename: { _ in }, cancel: {}
+                    suggestion: SpeakerSuggestion(name: long) {}, rename: { _ in }, cancel: {}
                 )
                 .background(Color(nsColor: .windowBackgroundColor)),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopoverSuggestion")
