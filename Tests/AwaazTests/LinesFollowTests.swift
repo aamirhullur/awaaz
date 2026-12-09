@@ -195,7 +195,7 @@ import Testing
             "the person's last move left the list at the bottom, so it goes on to the new line")
     }
 
-    @Test func aCoastShortOfALineThatArrivedLeavesLatestShowing() {
+    @Test func aCoastDownThatALineOutrunsStillFollowsOnceItRests() {
         var follow = LinesFollow()
         _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
         _ = follow.moved(from: Self.place(600), to: Self.bottom, by: .person)
@@ -204,8 +204,43 @@ import Testing
         _ = follow.moved(from: Self.place(867, content: 1040), to: coasted, by: .person)
         let rested = follow.settled(at: coasted)
         #expect(
-            rested == .hold && !follow.isFollowing && follow.showsLatest(at: coasted),
-            "the scroll ended 35 pt short of the new line, so it is left there")
+            rested == .bottom && follow.isFollowing,
+            "the scroll reached the bottom and only went down after, 35 pt short of a new line")
+    }
+
+    @Test func aNotchDownAtTheBottomThatALineOutrunsStillFollowsOnceItEnds() {
+        var follow = LinesFollow()
+        #expect(follow.marked(.live, at: Self.bottom) == .stay)
+        let line = Self.place(867, content: 1044)
+        #expect(follow.moved(from: Self.bottom, to: line, by: .person) == .stay)
+        let down = Self.place(877, content: 1044)
+        #expect(follow.moved(from: line, to: down, by: .person) == .stay)
+        #expect(!follow.isFollowing, "the notch is still under way")
+        let ended = follow.liveEnded(at: down)
+        #expect(
+            ended == .bottom && follow.isFollowing,
+            "a move down from the bottom is not a move away from it, so the list goes on")
+    }
+
+    @Test func aLiveScrollUpWhoseReportComesAfterItsEndStillStopsFollowing() {
+        var follow = LinesFollow()
+        _ = follow.marked(.live, at: Self.bottom)
+        let up = follow.liveEnded(at: Self.place(700))
+        #expect(
+            up == .hold && !follow.isFollowing,
+            "the end's own offset shows the move up before any report of it")
+    }
+
+    @Test func aScrollUpThenPartWayBackDownLeavesLatestShowing() {
+        var follow = LinesFollow()
+        _ = follow.marked(.live, at: Self.bottom)
+        _ = follow.moved(from: Self.bottom, to: Self.place(830), by: .person)
+        let back = Self.place(850)
+        _ = follow.moved(from: Self.place(830), to: back, by: .person)
+        let ended = follow.liveEnded(at: back)
+        #expect(
+            ended == .hold && !follow.isFollowing && follow.showsLatest(at: back),
+            "the last move away from the bottom was up, and the way back stopped short")
     }
 
     @Test func noScrollIsAskedForThatWouldNotMove() {
@@ -744,5 +779,61 @@ import Testing
         #expect(
             rested == .bottom && follow.isFollowing,
             "at rest short of the bottom, the list goes the rest of the way")
+    }
+
+    @Test func anUnmarkedMoveUpStopsFollowingWhileAnAssistiveToolIsOn() {
+        var follow = LinesFollow()
+        follow.assisted = true
+        let up = follow.moved(from: Self.bottom, to: Self.place(800), by: .nobody)
+        #expect(
+            up == .hold && !follow.isFollowing,
+            "a row scrolled into view above is the person's, though nothing marked it")
+        let line = Self.place(800, content: 1040)
+        let grew = follow.moved(from: Self.place(800), to: line, by: .nobody)
+        let rested = follow.settled(at: line)
+        #expect(
+            grew == .stay && rested == .hold && follow.showsLatest(at: line),
+            "the next line pulls nothing back")
+    }
+
+    @Test func anUnmarkedMoveUpDuringACatchUpStopsItWhileAnAssistiveToolIsOn() {
+        var follow = LinesFollow()
+        follow.assisted = true
+        let grew = Self.place(867, content: 1040)
+        #expect(follow.moved(from: Self.bottom, to: grew, by: .nobody) == .bottom)
+        let up = follow.moved(from: grew, to: Self.place(800, content: 1040), by: .nobody)
+        #expect(
+            up == .hold && !follow.isFollowing, "the catch-up stops where the move left the list")
+    }
+
+    @Test func anUnmarkedMoveUpDuringLatestsJumpStopsItWhileAnAssistiveToolIsOn() {
+        var follow = Self.readingAbove(30_000, content: 104_700)
+        follow.assisted = true
+        #expect(follow.jump(at: Self.tall(30_000, content: 104_700)) == .end)
+        let flying = Self.tall(31_500, content: 104_700)
+        _ = follow.moved(from: Self.tall(30_000, content: 104_700), to: flying, by: .list)
+        let up = follow.moved(from: flying, to: Self.tall(31_396, content: 104_700), by: .list)
+        #expect(up == .hold && !follow.isFollowing, "a row scrolled into view stops the jump")
+    }
+
+    @Test func withAnAssistiveToolOnAShiftUpFromRowsMeasuredAgainStopsFollowing() {
+        var follow = Self.catchingUp()
+        follow.assisted = true
+        _ = follow.moved(
+            from: Self.tall(1444, content: 1650), to: Self.tall(1444, content: 1577), by: .nobody)
+        let shifted = follow.moved(
+            from: Self.tall(1444, content: 1577), to: Self.tall(1371, content: 1577), by: .nobody)
+        #expect(
+            shifted == .hold && !follow.isFollowing,
+            "the cost: the list stops short, one press of Latest away, and is never pulled back")
+    }
+
+    @Test func withAnAssistiveToolOnRowsShrinkingAtTheBottomKeepFollowing() {
+        var follow = LinesFollow()
+        follow.assisted = true
+        let shrunk = Self.place(847, content: 980)
+        let request = follow.moved(from: Self.bottom, to: shrunk, by: .nobody)
+        #expect(
+            request != .hold && follow.isFollowing, "still at the bottom, nobody moved away")
     }
 }
