@@ -19,7 +19,10 @@ struct MeetingExcerpt: Equatable {
         var content: Content
         var phrase: Int?
         // ADR 0017 D45
-        var speaker: String?
+        var settled: String?
+        var provisional: String?
+
+        var speaker: String? { provisional ?? settled }
     }
 
     private(set) var rows: [Row] = []
@@ -50,12 +53,19 @@ struct MeetingExcerpt: Equatable {
             .suffix(MeetMarks.lagLines)
         let lag = marks.lag(
             over: calls.map { MeetMarks.Line(start: rows[$0].start, end: rows[$0].end) })
+        let closed = marks.closed
         var changed = false
         for index in calls {
-            guard let name = marks.name(from: rows[index].start, to: rows[index].end, lag: lag),
-                name != rows[index].speaker
-            else { continue }
-            rows[index].speaker = name
+            var row = rows[index]
+            let name = marks.name(from: row.start, to: row.end, lag: lag)
+            let sure =
+                marks.isOpen(from: row.start, to: row.end, lag: lag)
+                ? nil : closed.name(from: row.start, to: row.end, lag: lag)
+            if let held = row.provisional, !marks.speaking.contains(held) { row.provisional = nil }
+            if let sure { row.settled = sure }
+            if let name { row.provisional = name == sure ? nil : name }
+            guard row != rows[index] else { continue }
+            rows[index] = row
             changed = true
         }
         return changed

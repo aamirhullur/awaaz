@@ -15,7 +15,8 @@ final class MeetCalls {
     static let limit = 8
 
     private(set) var meetings: [Key: MeetSignals] = [:]
-    @ObservationIgnored var now: () -> Date = Date.init
+    // ADR 0017 D47
+    @ObservationIgnored var now: () -> Date = { AppClock.now }
     // ADR 0017 D45
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored private var keys: [Int: Key] = [:]
