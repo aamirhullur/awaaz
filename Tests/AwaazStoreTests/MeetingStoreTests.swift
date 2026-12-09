@@ -767,6 +767,30 @@ import Testing
         }
     }
 
+    @Test func aMeetingNameFromASourceThisBuildDoesNotKnowIsLeftOut() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting)
+            try store.addMeetingNames(
+                [
+                    MeetingName(name: "Wren", source: .meet),
+                    MeetingName(name: "Juno", source: .invite),
+                ],
+                to: meeting.id)
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meeting_names SET source = ? WHERE name = ?",
+                    arguments: ["someday", "Wren"])
+            }
+            #expect(
+                try store.meetingNames(of: meeting.id) == [
+                    MeetingName(name: "Juno", source: .invite)
+                ]
+            )
+            #expect(try store.storedMeeting(id: meeting.id)?.names.map(\.name) == ["Juno"])
+        }
+    }
+
     @Test func deletingAMeetingTakesEverythingStoredForItAndNothingElse() throws {
         try withStore { store in
             let take = TakeRecord(
