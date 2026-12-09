@@ -207,7 +207,7 @@ final class CallWatcher {
         }
         // ADR 0017 D34
         for gone in self.apps.subtracting(apps) { letGo(gone) }
-        for back in apps.subtracting(self.apps) { startHold(for: back) }
+        for back in apps.subtracting(self.apps) { startHold(back) }
         self.apps = apps
         evaluate()
         logger.notice(
@@ -228,12 +228,12 @@ final class CallWatcher {
     // ADR 0017 D39
     func launched(_ bundleID: String) {
         guard quitting.remove(bundleID) != nil else { return }
-        startHold(for: bundleID)
+        startHold(bundleID)
         evaluate()
     }
 
     // ADR 0017 D34
-    private func startHold(for bundleID: String) {
+    private func startHold(_ bundleID: String) {
         holding[bundleID]?.cancel()
         holding[bundleID] = Task { [weak self, clock = parts.clock] in
             try? await clock.sleep(for: Self.hold)
