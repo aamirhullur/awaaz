@@ -61,7 +61,7 @@ import Testing
                 "Self.heldLimit", "lost, format: .fixed(precision: 1)",
                 "left, format: .fixed(precision: 1)", "live.id", "meeting",
                 "allowed.map(String.init) ?? \"unknown\"", "recording.id", "recording.id",
-                "meet.everyone.count", "meet.turns.count",
+                "meet.everyone.count", "meet.turns.count", "recording.id",
             ],
             "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, how many names and speaking marks a Meet call had, seconds of call audio left unheard or lost, the held-audio limit, and the system audio check's answer (true, false or unknown)"
         ),
