@@ -247,9 +247,11 @@ extension SystemAudioGrant {
                 @Sendable @convention(block) (AudioQueueRef, AudioQueueBufferRef) -> Void = {
                     [self] output, buffer in
                     rendered.add(AVAudioFrameCount(Tone.frames))
-                    guard !ended.load(ordering: .relaxed) else { return }
-                    fill(buffer)
-                    AudioQueueEnqueueBuffer(output, buffer, 0, nil)
+                    audioQueue.withLock { stored in
+                        guard stored != nil else { return }
+                        fill(buffer)
+                        AudioQueueEnqueueBuffer(output, buffer, 0, nil)
+                    }
                 }
             var address = Tone.outputDevice
             let watching = AudioObjectAddPropertyListenerBlock(
@@ -301,12 +303,13 @@ extension SystemAudioGrant {
             AudioObjectRemovePropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject), &address, SystemAudioGrant.toneBuffers,
                 outputChanged)
-            audioQueue.withLock { output in
-                guard let made = output else { return }
-                AudioQueueStop(made, true)
-                AudioQueueDispose(made, true)
-                output = nil
+            let made = audioQueue.withLock { output in
+                defer { output = nil }
+                return output
             }
+            guard let made else { return }
+            AudioQueueStop(made, true)
+            AudioQueueDispose(made, true)
         }
 
         private func fill(_ buffer: AudioQueueBufferRef) {
