@@ -42,6 +42,8 @@ public struct FieldWatchResult: Sendable, Equatable {
     public var endedAfter: TimeInterval
     /// The region's UTF-16 range in the field when the watch ended; nil when the field emptied or the element went away.
     public var range: Range<Int>?
+    /// The process that owns the watched field; nil when it was not named.
+    public var pid: pid_t?
 
     /// Whether anything inside the region changed.
     public var isEdited: Bool {
@@ -57,7 +59,8 @@ public struct FieldWatchResult: Sendable, Equatable {
     public init(
         take: UUID, message: UUID = UUID(), bundleID: String?, appName: String?, pasted: String,
         final: String, isAllUser: Bool, ending: Ending, pastedAt: Date,
-        lastEditAfter: TimeInterval?, endedAfter: TimeInterval, range: Range<Int>? = nil
+        lastEditAfter: TimeInterval?, endedAfter: TimeInterval, range: Range<Int>? = nil,
+        pid: pid_t? = nil
     ) {
         self.take = take
         self.message = message
@@ -71,5 +74,6 @@ public struct FieldWatchResult: Sendable, Equatable {
         self.lastEditAfter = lastEditAfter
         self.endedAfter = endedAfter
         self.range = range
+        self.pid = pid
     }
 }
