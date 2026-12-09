@@ -27,7 +27,7 @@ import Testing
         let ending = Ending()
         let task = Task {
             defer { ending.ended = true }
-            try await clock.sleep(for: .seconds(1))
+            try await clock.sleep(until: clock.now.advanced(by: .seconds(1)))
         }
         #expect(await eventually { clock.sleeping == 1 || ending.ended })
         let left = clock.pending
@@ -44,7 +44,7 @@ import Testing
         defer { clock.stop() }
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await clock.sleep(for: .seconds(1))
+            try await clock.sleep(until: clock.now.advanced(by: .seconds(1)))
         }
         let result = await task.result
         #expect(throws: CancellationError.self) { try result.get() }

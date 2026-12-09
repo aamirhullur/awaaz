@@ -103,6 +103,7 @@ import Testing
         defer { clock.stop() }
         // ADR 0013 D410
         let preview = PreviewModel(clock: clock)
+        preview.announce = { _ in }
         let coordinator = TakeCoordinator(
             preview: preview, history: HistoryModel(profiles: profiles),
             vocabulary: VocabularyModel(), profiles: profiles, settings: settings, parts: parts)
