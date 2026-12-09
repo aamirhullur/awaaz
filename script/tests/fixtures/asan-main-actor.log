@@ -1,0 +1,49 @@
+\u25c7 Test run started.
+\u21b3 Testing Library Version: 2084
+\u21b3 Target Platform: arm64e-apple-macos14.0
+\u25c7 Suite MainBufferTests started.
+\u25c7 Test aFreedBufferIsReadOnTheMainActor() started.
+=================================================================
+==2233==ERROR: AddressSanitizer: heap-use-after-free on address 0x604000002a98 at pc 0x000102ae362c bp 0x00016d5581b0 sp 0x00016d5581a8
+READ of size 8 at 0x604000002a98 thread T0
+    #0 0x000102ae3628 in readAfterFree() Buffer.swift:5
+    #1 0x000102ae0fd0 in freestanding macro expansion #1 of expect in module DemoTests file BufferTests.swift line 16 column 9 @__swiftmacro_9DemoTests0022BufferTestsswift_tiAIefMX15_8_6expectfMf_.swift:1
+    #2 0x000102ae0fd0 in MainBufferTests.aFreedBufferIsReadOnTheMainActor() BufferTests.swift:16
+    #3 0x000102ae04b0 in $s9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_7__localfMu0_ #1 @Sendable (_:) in static MainBufferTests.$s9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_17Z57dbd02e267550b7fMu_@Sendable () @__swiftmacro_9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_.swift:5
+    #4 0x0002bdf3fc4c in swift::runJobInEstablishedExecutorContext(swift::Job*, swift::SerialExecutorRef, swift::TaskExecutorRef)+0x144 (libswift_Concurrency.dylib:arm64e+0x2c4c)
+
+0x604000002a98 is located 8 bytes inside of 32-byte region [0x604000002a90,0x604000002ab0)
+freed by thread T0 here:
+    #0 0x0001030ad368 in free+0x7c (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x41368)
+    #1 0x000102ae35fc in readAfterFree() Buffer.swift:4
+    #2 0x000102ae0fd0 in freestanding macro expansion #1 of expect in module DemoTests file BufferTests.swift line 16 column 9 @__swiftmacro_9DemoTests0022BufferTestsswift_tiAIefMX15_8_6expectfMf_.swift:1
+    #3 0x000102ae0fd0 in MainBufferTests.aFreedBufferIsReadOnTheMainActor() BufferTests.swift:16
+    #4 0x000102ae04b0 in $s9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_7__localfMu0_ #1 @Sendable (_:) in static MainBufferTests.$s9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_17Z57dbd02e267550b7fMu_@Sendable () @__swiftmacro_9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_.swift:5
+    #5 0x0002bdf3fc4c in swift::runJobInEstablishedExecutorContext(swift::Job*, swift::SerialExecutorRef, swift::TaskExecutorRef)+0x144 (libswift_Concurrency.dylib:arm64e+0x2c4c)
+
+previously allocated by thread T0 here:
+    #0 0x0001030ad7e4 in posix_memalign+0x88 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x417e4)
+    #1 0x000191453f68 in _malloc_type_posix_memalign_outlined+0x40 (libsystem_malloc.dylib:arm64e+0x1ef68)
+    #2 0x0001a5bbcdb4 in swift_slowAlloc+0x60 (libswiftCore.dylib:arm64e+0x4db4)
+    #3 0x000102ae35c8 in readAfterFree() Buffer.swift:2
+    #4 0x000102ae0fd0 in freestanding macro expansion #1 of expect in module DemoTests file BufferTests.swift line 16 column 9 @__swiftmacro_9DemoTests0022BufferTestsswift_tiAIefMX15_8_6expectfMf_.swift:1
+    #5 0x000102ae0fd0 in MainBufferTests.aFreedBufferIsReadOnTheMainActor() BufferTests.swift:16
+    #6 0x000102ae04b0 in $s9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_7__localfMu0_ #1 @Sendable (_:) in static MainBufferTests.$s9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_17Z57dbd02e267550b7fMu_@Sendable () @__swiftmacro_9DemoTests010MainBufferB0V06aFreedd11IsReadOnTheC5Actor4TestfMp_.swift:5
+    #7 0x0002bdf3fc4c in swift::runJobInEstablishedExecutorContext(swift::Job*, swift::SerialExecutorRef, swift::TaskExecutorRef)+0x144 (libswift_Concurrency.dylib:arm64e+0x2c4c)
+
+SUMMARY: AddressSanitizer: heap-use-after-free Buffer.swift:5 in readAfterFree()
+Shadow bytes around the buggy address:
+  0x604000002800: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+  0x604000002880: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+  0x604000002900: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fd
+  0x604000002980: fa fa 00 00 00 00 00 00 fa fa 00 00 00 00 00 00
+  0x604000002a00: fa fa 00 00 00 00 00 04 fa fa 00 00 00 00 00 fa
+=>0x604000002a80: fa fa fd[fd]fd fd fa fa fa fa fa fa fa fa fa fa
+  0x604000002b00: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x604000002b80: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x604000002c00: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x604000002c80: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x604000002d00: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 

@@ -831,7 +831,7 @@ import Testing
                 outcome = outcomes[len(runs)]
                 runs.append({"name": name, "filters": filters, "extra": extra or {}})
                 Path(log).write_text(outcome["log"] + (verify.WARMED + "\n" if outcome["read"] else ""))
-                return outcome.get("status"), 0.5
+                return outcome.get("status"), 0.5, 4242
         failure = verify.warm_text_reader(StandIn(), Path(sys.argv[2]), 300)
         print(json.dumps({"failure": failure, "runs": runs, "said": said, "warmed": verify.WARMED}))
         """#
@@ -975,7 +975,7 @@ import Testing
             def run(self, name, filters, log, limit, extra=None):
                 ran.append("warm-up" if extra else name)
                 Path(log).write_text(logs["warm-up" if extra else "passed"])
-                return (1 if extra else 0), 0.5
+                return (1 if extra else 0), 0.5, 4242
         verify.Bundles = StandIn
         targets = {name: {"type": "test", "path": f"Tests/{name}", "dependencies": []}
                    for name in ["AwaazTests", "AwaazUITests"]}
