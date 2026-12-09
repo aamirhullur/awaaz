@@ -1,0 +1,193 @@
+import AwaazStore
+import Foundation
+import Testing
+
+@testable import Awaaz
+
+// ADR 0011 D398
+@MainActor @Suite struct SpeakerSuggestionTests {
+    static let people = [
+        "Cy", "Dee", "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard", "Bo", "Ana", "Eli", "Fay", "Gil", "Hal", "Ivy",
+        "Jo", "Kai \u{14C}tomo-Delacroix", "Liesl", "Mo", "Nell", "Oskar", "Pia", "Quill", "Rhea",
+        "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team",
+    ]
+
+    static func voiceprint(of person: Int, size: Int = 3) -> [Float] {
+        (0..<size).map { $0 == person ? 1 : 0 }
+    }
+
+    static func voice(near person: Int, at distance: Double, size: Int = 3) -> [Float] {
+        let cosine = 1 - distance
+        return (0..<size).map { axis -> Float in
+            if axis == person { return Float(cosine) }
+            return axis == size - 1 ? Float((1 - cosine * cosine).squareRoot()) : 0
+        }
+    }
+
+    static func learn(_ names: [String], size: Int = 3, in store: TakeStore) throws {
+        let speakers = names.enumerated().map { index, name in
+            MeetingSpeakerRecord(
+                label: index + 1, name: name, nameSource: .person,
+                voice: voiceprint(of: index, size: size), speech: 60)
+        }
+        try store.createMeeting(
+            MeetingRecord(
+                startedAt: MeetingsModelTests.now.addingTimeInterval(-90_000),
+                endedAt: MeetingsModelTests.now.addingTimeInterval(-89_000), appName: "Zoom",
+                state: .ready, locale: "en_US"),
+            speakers: speakers)
+    }
+
+    static func call(
+        _ speakers: [MeetingSpeakerRecord], state: MeetingRecord.State = .ready,
+        in store: TakeStore
+    ) throws -> UUID {
+        let meeting = MeetingRecord(
+            startedAt: MeetingsModelTests.now.addingTimeInterval(-600),
+            endedAt: state == .recording ? nil : MeetingsModelTests.now.addingTimeInterval(-60),
+            appName: "Zoom", state: state, locale: "en_US")
+        try store.createMeeting(meeting, speakers: speakers)
+        for (index, speaker) in speakers.enumerated() {
+            try store.appendLine(
+                to: meeting.id, track: .call, speakerID: speaker.id, start: Double(index * 10),
+                end: Double(index * 10 + 9), heard: "we ship on monday", text: "We ship on Monday.")
+        }
+        return meeting.id
+    }
+
+    static func unnamed(_ label: Int, near person: Int, at distance: Double, speech: Double = 40)
+        -> MeetingSpeakerRecord
+    {
+        MeetingSpeakerRecord(
+            label: label, voice: voice(near: person, at: distance), speech: speech)
+    }
+
+    @Test func anUnsureVoiceIsOfferedTheNameItSoundsLike() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            try Self.learn(["Cy", "Dee"], in: store)
+            let unsure = Self.unnamed(1, near: 0, at: 0.35)
+            let far = Self.unnamed(2, near: 1, at: 0.8)
+            let quiet = Self.unnamed(3, near: 1, at: 0.05, speech: 10)
+            let meeting = try Self.call([unsure, far, quiet], in: store)
+            model.open(meeting)
+            #expect(model.suggestions == [unsure.id: "Cy"])
+            #expect(model.conversation?.turns.first?.speaker == "Speaker 1")
+        }
+    }
+
+    @Test func acceptingTheNameGivesItFromTheVoiceprintAndUndoTakesItBack() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            try Self.learn(["Cy", "Dee"], in: store)
+            let unsure = Self.unnamed(1, near: 0, at: 0.35)
+            let meeting = try Self.call([unsure], in: store)
+            model.open(meeting)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            model.accept(unsure.id, undo: undo)
+            undo.endUndoGrouping()
+
+            #expect(model.error == nil)
+            let stored = try #require(try store.meeting(id: meeting)?.speakers.first)
+            #expect(stored.name == "Cy")
+            #expect(stored.nameSource == .voiceprint)
+            #expect(model.conversation?.turns.first?.speaker == "Cy")
+            #expect(model.suggestions.isEmpty)
+            #expect(try store.voiceprints().first { $0.name == "Cy" }?.speech == 60)
+
+            undo.undo()
+            #expect(model.conversation?.turns.first?.speaker == "Speaker 1")
+            #expect(model.suggestions == [unsure.id: "Cy"])
+        }
+    }
+
+    @Test func twoVoicesThatSoundLikeOnePersonLoseTheOfferOnceOneTakesTheName() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            try Self.learn(["Cy"], in: store)
+            let first = Self.unnamed(1, near: 0, at: 0.25)
+            let second = Self.unnamed(2, near: 0, at: 0.4)
+            let meeting = try Self.call([first, second], in: store)
+            model.open(meeting)
+            #expect(model.suggestions == [first.id: "Cy", second.id: "Cy"])
+
+            model.accept(second.id, undo: nil)
+
+            #expect(model.suggestions.isEmpty)
+            let speakers = try #require(try store.meeting(id: meeting)?.speakers)
+            #expect(speakers.first { $0.id == first.id }?.name == nil)
+            #expect(speakers.first { $0.id == second.id }?.name == "Cy")
+        }
+    }
+
+    @Test func typingAnotherNameReplacesTheOffer() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            try Self.learn(["Cy"], in: store)
+            let unsure = Self.unnamed(1, near: 0, at: 0.3)
+            let meeting = try Self.call([unsure], in: store)
+            model.open(meeting)
+            #expect(model.suggestions == [unsure.id: "Cy"])
+
+            model.rename(.speaker(unsure.id), to: "Bo", undo: nil)
+
+            #expect(model.suggestions.isEmpty)
+            let stored = try #require(try store.meeting(id: meeting)?.speakers.first)
+            #expect(stored.name == "Bo")
+            #expect(stored.nameSource == .person)
+        }
+    }
+
+    @Test func withNoVoiceprintsNothingIsOffered() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            let meeting = try Self.call([Self.unnamed(1, near: 0, at: 0.1)], in: store)
+            model.open(meeting)
+            #expect(model.suggestions.isEmpty)
+            #expect(model.error == nil)
+        }
+    }
+
+    @Test func aNameTheMeetingAlreadyHasIsNotOffered() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            try Self.learn(["Cy"], in: store)
+            let meet = MeetingSpeakerRecord(
+                label: 1, name: "Cy", nameSource: .meet, voice: Self.voice(near: 0, at: 0.6),
+                speech: 40)
+            let meeting = try Self.call([meet, Self.unnamed(2, near: 0, at: 0.1)], in: store)
+            model.open(meeting)
+            #expect(model.suggestions.isEmpty)
+        }
+    }
+
+    @Test func aCallStillRecordingOffersNothing() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            try Self.learn(["Cy"], in: store)
+            let meeting = try Self.call(
+                [Self.unnamed(1, near: 0, at: 0.3)], state: .recording, in: store)
+            model.open(meeting)
+            #expect(model.suggestions.isEmpty)
+        }
+    }
+
+    @Test func twentyVoicesWithLongAndAccentedNamesAreEachOffered() async throws {
+        try await MeetingsModelTests().withMeetings(seeded: false) { model, store, _ in
+            let size = Self.people.count + 1
+            try Self.learn(Self.people, size: size, in: store)
+            let voices = Self.people.indices.map { person in
+                MeetingSpeakerRecord(
+                    label: person + 1, voice: Self.voice(near: person, at: 0.3, size: size),
+                    speech: 40)
+            }
+            let meeting = try Self.call(voices, in: store)
+            model.open(meeting)
+            #expect(model.suggestions.count == 20)
+            for (person, voice) in voices.enumerated() {
+                #expect(model.suggestions[voice.id] == Self.people[person])
+            }
+
+            model.accept(voices[2].id, undo: nil)
+
+            let stored = try #require(try store.meeting(id: meeting)?.speakers)
+            #expect(stored.first { $0.id == voices[2].id }?.name == "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard")
+            #expect(model.suggestions.count == 19)
+        }
+    }
+}

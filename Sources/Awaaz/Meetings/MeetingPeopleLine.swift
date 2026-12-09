@@ -11,6 +11,9 @@ struct MeetingPeopleLine: View {
     var lines: [MeetingConversation.Voice: Int] = [:]
     let canRename: Bool
     let rename: (MeetingConversation.Voice, String) -> Void
+    // ADR 0011 D398
+    var suggestions: [UUID: String] = [:]
+    var accept: (UUID) -> Void = { _ in }
     @State private var renaming: MeetingConversation.Voice?
 
     var body: some View {
@@ -23,13 +26,20 @@ struct MeetingPeopleLine: View {
                     }
                     if let index = item.person, people.indices.contains(index) {
                         let person = people[index]
+                        let offered = suggestion(for: person.voice)
                         SpeakerNameButton(
-                            name: person.name, trailing: item.after,
+                            name: person.name, trailing: offered == nil ? item.after : "",
                             isEveryoneElse: person.voice == .them,
                             lines: lines[person.voice] ?? 0, canRename: canRename,
-                            isRenaming: binding(for: person.voice)
+                            isRenaming: binding(for: person.voice), suggestion: offered
                         ) { name in
                             rename(person.voice, name)
+                        }
+                        if let offered {
+                            SpeakerSuggestionButton(suggestion: offered, speaker: person.name)
+                            if !item.after.isEmpty {
+                                Text(item.after)
+                            }
                         }
                     } else if !item.after.isEmpty {
                         Text(item.after)
@@ -41,6 +51,14 @@ struct MeetingPeopleLine: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("With \(people.map(\.name).formatted(.list(type: .and)))")
+    }
+
+    // ADR 0011 D398
+    private func suggestion(for voice: MeetingConversation.Voice) -> SpeakerSuggestion? {
+        guard canRename, case .speaker(let id) = voice, let name = suggestions[id] else {
+            return nil
+        }
+        return SpeakerSuggestion(name: name) { accept(id) }
     }
 
     private func binding(for voice: MeetingConversation.Voice) -> Binding<Bool> {

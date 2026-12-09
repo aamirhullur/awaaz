@@ -16,6 +16,8 @@ extension Brand {
         static let nameWash: CGFloat = 4
         static let nameWashRadius: CGFloat = 4
         static let nameReach: CGFloat = 4
+        // ADR 0011 D398
+        static let suggestionWidth: CGFloat = 160
     }
 }
 

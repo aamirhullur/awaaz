@@ -7,6 +7,7 @@ struct MeetingDetailView: View {
     @Bindable var model: MeetingsModel
     let delete: () -> Void
     var rename: (MeetingConversation.Voice, String) -> Void = { _, _ in }
+    var accept: (UUID) -> Void = { _ in }
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
     @State private var atBottom = true
@@ -158,7 +159,8 @@ struct MeetingDetailView: View {
                     ForEach(conversation.turns) { turn in
                         MeetingTurnView(
                             turn: turn, isRevealed: turn.lines.contains { $0.id == model.revealed },
-                            voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen
+                            voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen,
+                            suggestion: suggestion(for: turn.voice)
                         ) { name in
                             rename(turn.voice, name)
                         }
@@ -201,7 +203,8 @@ struct MeetingDetailView: View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             MeetingPeopleLine(
                 people: conversation.people, lines: conversation.lineCounts,
-                canRename: model.canRenameOpen, rename: rename
+                canRename: model.canRenameOpen, rename: rename, suggestions: model.suggestions,
+                accept: accept
             )
             .font(Brand.Journal.meta)
             .foregroundStyle(Brand.Color.textSecondary)
@@ -218,6 +221,14 @@ struct MeetingDetailView: View {
             }
         }
         .padding(.leading, Brand.Journal.timeColumnWidth + Brand.Journal.columnGap)
+    }
+
+    // ADR 0011 D398
+    private func suggestion(for voice: MeetingConversation.Voice) -> SpeakerSuggestion? {
+        guard model.canRenameOpen, case .speaker(let id) = voice,
+            let name = model.suggestions[id]
+        else { return nil }
+        return SpeakerSuggestion(name: name) { accept(id) }
     }
 
     private var results: some View {

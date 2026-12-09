@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazSpeakers
 import AwaazStore
 import Foundation
 import Observation
@@ -32,6 +33,8 @@ final class MeetingsModel {
         }
     }
     private(set) var found: [MeetingConversation.Turn] = []
+    // ADR 0011 D398
+    private(set) var suggestions: [UUID: String] = [:]
     private(set) var revealed: Int64?
     var scrollRequest: Int64?
     private(set) var error: String?
@@ -87,6 +90,7 @@ final class MeetingsModel {
             hasOlder = false
             conversation = nil
             found = []
+            suggestions = [:]
             return
         }
         do {
@@ -122,6 +126,7 @@ final class MeetingsModel {
         conversation = nil
         query = ""
         found = []
+        suggestions = [:]
         revealed = nil
     }
 
@@ -175,7 +180,10 @@ final class MeetingsModel {
     }
 
     // ADR 0011 D373
-    func rename(_ voice: MeetingConversation.Voice, to name: String, undo: UndoManager?) {
+    func rename(
+        _ voice: MeetingConversation.Voice, to name: String,
+        source: MeetingSpeakerRecord.NameSource = .person, undo: UndoManager?
+    ) {
         guard let store, let conversation, canRenameOpen else { return }
         let name = Self.speakerName(name)
         guard !name.isEmpty, name != conversation.name(of: voice) else { return }
@@ -183,7 +191,7 @@ final class MeetingsModel {
         do {
             switch voice {
             case .speaker(let id):
-                try store.renameSpeaker(id: id, to: name)
+                try store.renameSpeaker(id: id, to: name, source: source)
             case .you:
                 try store.nameUnsortedLines(
                     of: meeting, track: .you, speaker: conversation.you, to: name)
@@ -197,6 +205,41 @@ final class MeetingsModel {
         }
         reload()
         registerUndo(to: SpeakerNames(conversation.transcript), undo: undo)
+    }
+
+    // ADR 0011 D398
+    func accept(_ speaker: UUID, undo: UndoManager?) {
+        guard let name = suggestions[speaker] else { return }
+        rename(.speaker(speaker), to: name, source: .voiceprint, undo: undo)
+    }
+
+    // ADR 0011 D398
+    static func suggestions(
+        for transcript: MeetingTranscript, voiceprints: [Voiceprint]
+    ) -> [UUID: String] {
+        let held = Set(transcript.speakers.compactMap(\.name))
+        let unnamed = transcript.speakers.compactMap {
+            speaker -> (id: UUID, voice: [Float], speech: TimeInterval)? in
+            guard speaker.name == nil, let voice = speaker.voice, let speech = speaker.speech
+            else { return nil }
+            return (speaker.id, voice, speech)
+        }
+        guard !unnamed.isEmpty, !voiceprints.isEmpty else { return [:] }
+        let matches = VoiceprintMatch.match(
+            unnamed.map { (voice: $0.voice, speech: $0.speech) },
+            against: voiceprints.map(\.embedding),
+            taken: Set(voiceprints.indices.filter { held.contains(voiceprints[$0].name) }))
+        var suggestions: [UUID: String] = [:]
+        for (speaker, match) in zip(unnamed, matches) {
+            switch match {
+            case .named(let index), .ask(let index, _):
+                let name = voiceprints[index].name
+                if !held.contains(name) { suggestions[speaker.id] = name }
+            case .unknown, .tooLittleSpeech:
+                continue
+            }
+        }
+        return suggestions
     }
 
     // ADR 0011 D374
@@ -261,6 +304,22 @@ final class MeetingsModel {
         if conversation != self.conversation {
             self.conversation = conversation
             found = conversation.found(query)
+            suggestions = isOpenSettled ? suggest(for: transcript, from: store) : [:]
+        }
+    }
+
+    // ADR 0011 D398
+    private func suggest(
+        for transcript: MeetingTranscript, from store: TakeStore
+    ) -> [UUID: String] {
+        guard transcript.speakers.contains(where: { $0.name == nil && $0.voice != nil }) else {
+            return [:]
+        }
+        do {
+            return Self.suggestions(for: transcript, voiceprints: try store.voiceprints())
+        } catch {
+            Logger.app.error("voiceprints not read, no name is suggested: \(error)")
+            return [:]
         }
     }
 
