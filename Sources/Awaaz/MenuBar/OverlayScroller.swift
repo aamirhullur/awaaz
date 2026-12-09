@@ -193,8 +193,16 @@ final class LinesScroller: NSScroller {
         marking("action \(hitPart.rawValue)") { super.sendAction(action, to: target) }
     }
 
+    private var scrollView: NSScrollView? {
+        var view = superview
+        while let next = view, !(next is NSScrollView) {
+            view = next.superview
+        }
+        return view as? NSScrollView
+    }
+
     private func marking<Result>(_ call: String, _ body: () -> Result) -> Result {
-        let clip = enclosingScrollView?.contentView
+        let clip = scrollView?.contentView
         let before = clip?.bounds.origin
         calls += 1
         let result = body()
