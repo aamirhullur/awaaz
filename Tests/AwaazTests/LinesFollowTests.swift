@@ -46,74 +46,80 @@ import Testing
         #expect(!follow.isFollowing)
     }
 
-    @Test func aScrollByAccessibilityOrTheScrollerStopsFollowingAndHoldsThere() {
+    @Test func aScrollerSetStopsFollowingAndHoldsWhereItLeavesTheList() {
         var follow = LinesFollow()
-        let moved = follow.moved(from: Self.bottom, to: Self.place(0), by: .nobody)
-        #expect(moved == .hold && !follow.isFollowing)
-        let again = follow.moved(from: Self.place(0), to: Self.place(300), by: .nobody)
-        #expect(again == .hold && !follow.isFollowing, "each move of the reader's holds")
-        let down = follow.moved(from: Self.place(300), to: Self.bottom, by: .nobody)
-        #expect(down == .stay && follow.isFollowing, "back at the bottom the list follows")
+        let set = follow.marked(.scroller, at: Self.place(0))
+        #expect(set == .hold && !follow.isFollowing)
+        let again = follow.marked(.scroller, at: Self.place(300))
+        #expect(again == .hold && !follow.isFollowing, "each set holds where it leaves the list")
+        let end = follow.marked(.scroller, at: Self.bottom)
+        #expect(end == .hold && follow.isFollowing, "a set to the end follows again")
+        let grew = follow.moved(from: Self.bottom, to: Self.place(867, content: 1040), by: .nobody)
+        #expect(grew == .bottom)
     }
 
-    @Test func aMoveWithNoPhaseDuringACatchUpIsTheListsUntilItReachesTheBottom() {
+    @Test func aKnobDragStopsFollowingUntilItIsLetGoAtTheBottom() {
+        var follow = LinesFollow()
+        #expect(follow.marked(.live, at: Self.bottom) == .stay)
+        #expect(!follow.isFollowing && !follow.showsLatest(at: Self.bottom))
+        _ = follow.moved(from: Self.bottom, to: Self.place(500), by: .nobody)
+        #expect(follow.showsLatest(at: Self.place(500)), "away from the bottom, Latest shows")
+        let grew = follow.moved(
+            from: Self.place(500), to: Self.place(500, content: 1040), by: .nobody)
+        #expect(grew == .stay, "a line that comes while the knob is held moves nothing")
+        let down = Self.place(907, content: 1040)
+        _ = follow.moved(from: Self.place(500, content: 1040), to: down, by: .nobody)
+        let up = follow.liveEnded(at: down)
+        #expect(up == .stay && follow.isFollowing, "let go at the bottom, the list follows again")
+    }
+
+    @Test func aMoveWithNoMarkerNeverStopsFollowing() {
         var follow = LinesFollow()
         let grew = follow.moved(from: Self.bottom, to: Self.place(867, content: 1040), by: .nobody)
         #expect(grew == .bottom)
         let up = follow.moved(
             from: Self.place(880, content: 1040), to: Self.place(270, content: 1040), by: .nobody)
-        #expect(up == .bottom && follow.isFollowing, "with no person's phase, the catch-up goes on")
+        #expect(up == .bottom && follow.isFollowing, "with no marker, the catch-up goes on")
         _ = follow.moved(
             from: Self.place(270, content: 1040), to: Self.place(907, content: 1040), by: .nobody)
         let again = follow.moved(
             from: Self.place(907, content: 1040), to: Self.place(300, content: 1040), by: .nobody)
-        #expect(
-            again == .stay && !follow.isFollowing,
-            "at the bottom, the scroller's move is the reader's")
+        #expect(again == .bottom && follow.isFollowing, "at the bottom too, it is the list's")
         let rested = follow.settled(at: Self.place(300, content: 1040))
-        #expect(rested == .hold, "at rest away from the bottom, the list is held where it is")
+        #expect(rested == .bottom && follow.isFollowing)
     }
 
-    @Test func aMoveWithNoPhaseDuringTheListsOwnScrollIsNotHeldUntilItRests() {
+    @Test func aMoveWithNoMarkerNeverTurnsFollowingBackOn() {
         var follow = LinesFollow()
-        #expect(follow.jump(at: Self.place(0)) == .end)
-        let step = follow.moved(from: Self.place(0), to: Self.place(400), by: .nobody)
-        #expect(step == .stay && follow.isFollowing)
-        #expect(follow.settled(at: Self.bottom) == .stay)
+        _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
+        #expect(follow.settled(at: Self.place(600)) == .hold)
+        let down = follow.moved(from: Self.place(600), to: Self.bottom, by: .nobody)
+        #expect(down == .stay && !follow.isFollowing, "only a person's scroll follows again")
+        #expect(!follow.showsLatest(at: Self.bottom), "Latest shows only where its scroll moves")
         let grew = follow.moved(from: Self.bottom, to: Self.place(867, content: 1040), by: .nobody)
-        #expect(grew == .bottom)
-        let up = follow.moved(
-            from: Self.place(880, content: 1040), to: Self.place(840, content: 1040), by: .nobody)
-        #expect(up == .bottom && follow.isFollowing, "a step up of the list's own scroll")
-        let landed = follow.moved(
-            from: Self.place(840, content: 1040), to: Self.place(907, content: 1040), by: .nobody)
-        #expect(landed == .stay && follow.isFollowing)
-        let next = follow.moved(
-            from: Self.place(907, content: 1040), to: Self.place(800, content: 1040), by: .nobody)
-        #expect(
-            next == .stay && !follow.isFollowing,
-            "from the bottom it is the reader's, not held while the list's scroll is under way")
-        #expect(follow.settled(at: Self.place(800, content: 1040)) == .hold)
-        let reader = follow.moved(
-            from: Self.place(800, content: 1040), to: Self.place(500, content: 1040), by: .nobody)
-        #expect(reader == .hold, "once it rests, the reader's move is held")
+        #expect(grew == .stay && follow.showsLatest(at: Self.place(867, content: 1040)))
     }
 
-    @Test func aNudgeWithinTheSlackKeepsFollowing() {
+    @Test func aNudgeWithinTheSlackFollowsOnceItEnds() {
         var follow = LinesFollow()
         let nudged = Self.place(867 - LinesFollow.slack)
         let nudge = follow.moved(from: Self.bottom, to: nudged, by: .person)
-        #expect(nudge == .stay && follow.isFollowing)
-        let grew = follow.moved(
-            from: nudged, to: Self.place(nudged.offset, content: 1040), by: .nobody)
-        #expect(grew == .bottom)
+        #expect(nudge == .stay && !follow.showsLatest(at: nudged), "Latest stays hidden")
+        let line = Self.place(nudged.offset, content: 1040)
+        let grew = follow.moved(from: nudged, to: line, by: .nobody)
+        #expect(grew == .stay, "nothing scrolls while the person's scroll is under way")
+        let rested = follow.settled(at: line)
+        #expect(
+            rested == .bottom && follow.isFollowing,
+            "the scroll ended within the slack before the line came, so the list follows on to it")
     }
 
     @Test func scrollingBackToTheBottomFollowsAgain() {
         var follow = LinesFollow()
         _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
         let back = follow.moved(from: Self.place(600), to: Self.bottom, by: .person)
-        #expect(back == .stay && follow.isFollowing)
+        #expect(back == .stay && !follow.showsLatest(at: Self.bottom))
+        #expect(follow.settled(at: Self.bottom) == .stay && follow.isFollowing)
     }
 
     @Test func theJumpFollowsAtOnceAndItsOwnMovesDoNotStopIt() {
@@ -131,9 +137,10 @@ import Testing
         _ = follow.moved(
             from: Self.place(867, content: 1040), to: Self.place(907, content: 1040), by: .nobody)
         #expect(follow.isFollowing)
+        _ = follow.marked(.live, at: Self.place(907, content: 1040))
         _ = follow.moved(
             from: Self.place(907, content: 1040), to: Self.place(500, content: 1040), by: .nobody)
-        #expect(!follow.isFollowing, "once at the bottom, a move up stops following again")
+        #expect(!follow.isFollowing, "once at the bottom, a person's scroll up stops it again")
     }
 
     @Test func thePersonTakesOverAJump() {
@@ -159,8 +166,8 @@ import Testing
     @Test func aWheelStepUpThatAlsoMeasuresRowsAboveStopsFollowing() {
         var follow = LinesFollow()
         let measured = Self.place(827, content: 1060)
-        let up = follow.moved(from: Self.bottom, to: measured, by: .nobody)
-        #expect(up == .hold && !follow.isFollowing, "the step up is the reader's, not a new line")
+        let up = follow.moved(from: Self.bottom, to: measured, by: .person)
+        #expect(up == .stay && !follow.isFollowing, "the step up is the reader's, not a new line")
         let rested = follow.settled(at: measured)
         #expect(rested == .hold, "nothing pulls the reader back down")
     }
@@ -179,16 +186,26 @@ import Testing
         var follow = LinesFollow()
         _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
         _ = follow.moved(from: Self.place(600), to: Self.bottom, by: .person)
-        let grew = follow.moved(
-            from: Self.bottom, to: Self.place(867, content: 1040), by: .person)
+        let line = Self.place(867, content: 1040)
+        let grew = follow.moved(from: Self.bottom, to: line, by: .person)
+        #expect(grew == .stay, "a line arriving is not the person scrolling up")
+        let rested = follow.settled(at: line)
         #expect(
-            grew == .stay && follow.isFollowing, "a line arriving is not the person scrolling up")
-        let coasted = follow.moved(
-            from: Self.place(867, content: 1040), to: Self.place(872, content: 1040), by: .person)
-        #expect(coasted == .stay && follow.isFollowing)
-        let rested = follow.settled(at: Self.place(872, content: 1040))
+            rested == .bottom && follow.isFollowing,
+            "the person's last move left the list at the bottom, so it goes on to the new line")
+    }
+
+    @Test func aCoastShortOfALineThatArrivedLeavesLatestShowing() {
+        var follow = LinesFollow()
+        _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
+        _ = follow.moved(from: Self.place(600), to: Self.bottom, by: .person)
+        _ = follow.moved(from: Self.bottom, to: Self.place(867, content: 1040), by: .person)
+        let coasted = Self.place(872, content: 1040)
+        _ = follow.moved(from: Self.place(867, content: 1040), to: coasted, by: .person)
+        let rested = follow.settled(at: coasted)
         #expect(
-            rested == .bottom, "once the scroll comes to rest, the list goes on to the new line")
+            rested == .hold && !follow.isFollowing && follow.showsLatest(at: coasted),
+            "the scroll ended 35 pt short of the new line, so it is left there")
     }
 
     @Test func noScrollIsAskedForThatWouldNotMove() {
@@ -206,9 +223,11 @@ import Testing
         var follow = LinesFollow()
         let short = Self.place(867 - LinesFollow.slack)
         _ = follow.moved(from: Self.place(600), to: short, by: .person)
-        #expect(follow.isFollowing, "within the slack the reader is at the bottom")
+        #expect(!follow.showsLatest(at: short), "within the slack the reader is at the bottom")
         let rested = follow.settled(at: short)
-        #expect(rested == .bottom, "the list scrolls the last points to the newest line")
+        #expect(
+            rested == .bottom && follow.isFollowing,
+            "the list scrolls the last points to the newest line")
     }
 
     @Test func aCatchUpThatLandsShortAndNeverRestsGoesTheRestOfTheWay() {
@@ -323,7 +342,9 @@ import Testing
         _ = follow.moved(from: Self.place(100), to: Self.place(500), by: .list)
         _ = follow.moved(from: Self.place(500), to: Self.place(460), by: .person)
         _ = follow.moved(from: Self.place(460), to: Self.bottom, by: .list)
-        #expect(!follow.isFollowing, "no rest was reported, so Latest shows at the bottom")
+        #expect(
+            !follow.isFollowing && !follow.showsLatest(at: Self.bottom),
+            "the person's scroll has not ended, and at the bottom Latest stays hidden")
         let jumped = follow.jump(at: Self.bottom)
         #expect(jumped == .stay && follow.isFollowing, "a press there has nothing to move")
         let line = follow.moved(
@@ -364,8 +385,10 @@ import Testing
                     var follow = LinesFollow()
                     _ = follow.moved(from: Self.bottom, to: start, by: .person)
                     _ = follow.moved(from: start, to: end, by: mover)
+                    let during = follow.showsLatest(at: end)
+                    _ = follow.settled(at: end)
                     #expect(
-                        follow.isFollowing || !end.isFlush,
+                        !(during || follow.showsLatest(at: end)) || !end.isFlush,
                         "Latest shows at \(end.offset) of \(end.bottom) only if its scroll moves")
                 }
             }
@@ -492,7 +515,7 @@ import Testing
             "the panel grew 7 pt between the rows' shrink and the offset's shift")
     }
 
-    @Test func aScrollerMoveAtRestRightAfterRowsShrinkIsTheReaders() {
+    @Test func aMoveWithNoMarkerAwayFromTheBottomIsHeldWhileNotFollowing() {
         var follow = LinesFollow()
         _ = follow.moved(from: Self.bottom, to: Self.place(600), by: .person)
         _ = follow.settled(at: Self.place(600))
@@ -502,7 +525,31 @@ import Testing
             from: Self.place(600, content: 977), to: Self.place(590, content: 977), by: .nobody)
         #expect(
             up == .hold && !follow.isFollowing,
-            "with no scroll of the list's own under way, only the reader moves the list")
+            "the position is set to where the move left it, so the next size change keeps it")
+    }
+
+    @Test func aScrollAtTheBottomKeepsLatestHiddenAndFollowsWhenItEnds() {
+        var follow = LinesFollow()
+        #expect(follow.marked(.live, at: Self.bottom) == .stay)
+        #expect(follow.marked(.phase, at: Self.bottom) == .stay)
+        #expect(!follow.isFollowing && !follow.showsLatest(at: Self.bottom))
+        #expect(follow.settled(at: Self.bottom) == .stay, "the live scroll has not ended")
+        let ended = follow.liveEnded(at: Self.bottom)
+        #expect(ended == .stay && follow.isFollowing, "a notch down at the bottom moves nothing")
+    }
+
+    @Test func aLiveScrollWhoseEndNeverComesShowsLatestOnceALineArrives() {
+        var follow = LinesFollow()
+        _ = follow.marked(.live, at: Self.bottom)
+        _ = follow.settled(at: Self.bottom)
+        let line = Self.place(867, content: 1040)
+        let grew = follow.moved(from: Self.bottom, to: line, by: .nobody)
+        #expect(grew == .stay && follow.showsLatest(at: line), "the new line is one press away")
+        #expect(follow.jump(at: line) == .end && follow.isFollowing)
+        let next = follow.moved(from: line, to: Self.place(907, content: 1040), by: .nobody)
+        #expect(next == .stay && follow.isFollowing)
+        let rested = follow.settled(at: Self.place(907, content: 1040))
+        #expect(rested == .stay && follow.isFollowing, "Latest ends the scroll that never ended")
     }
 
     static func catchingUp() -> LinesFollow {
