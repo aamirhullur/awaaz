@@ -9,7 +9,7 @@ import Testing
 extension OffscreenUI {
     // ADR 0011 D384
     @MainActor
-    @Suite(.enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
+    @Suite(.benchmark)
     struct MeetingPanelBenchmark {
         @Test(arguments: [30, 500, 3000]) func aLongCall(lines count: Int) throws {
             let start = Self.footprint()

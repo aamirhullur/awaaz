@@ -816,6 +816,7 @@ import Testing
         let runs: [Run]
         let said: [String]
         let warmed: String
+        let noReader: String
     }
 
     static let warmDriver = #"""
@@ -833,7 +834,8 @@ import Testing
                 Path(log).write_text(outcome["log"] + (verify.WARMED + "\n" if outcome["read"] else ""))
                 return outcome.get("status"), 0.5, 4242
         failure = verify.warm_text_reader(StandIn(), Path(sys.argv[2]), 300)
-        print(json.dumps({"failure": failure, "runs": runs, "said": said, "warmed": verify.WARMED}))
+        print(json.dumps({"failure": failure, "runs": runs, "said": said, "warmed": verify.WARMED,
+                          "noReader": verify.NO_READER}))
         """#
 
     static func warmUp(_ outcomes: [Outcome]) async throws -> WarmUp {
@@ -920,6 +922,31 @@ import Testing
         #expect(
             source.contains("static let warmed = \"\(warm.warmed)\""),
             "verify.py waits for \(warm.warmed), which the warm-up does not write")
+        // ADR 0013 D414
+        let skips = try String(
+            contentsOf: SourceScan.root.appending(path: "Tests/AwaazUITests/Harness/Skips.swift"),
+            encoding: .utf8)
+        #expect(source.contains(".readsText"), "the warm-up does not skip where the tests skip")
+        #expect(
+            skips.contains(warm.noReader),
+            "verify.py lets the shards start on \(warm.noReader), which .readsText does not say")
+    }
+
+    static let noNeuralEngine = Outcome(
+        status: 0,
+        log: "\u{25C7} Test run started.\n\u{279C} Test warmsTheTextReader() skipped: "
+            + "\"Vision's accurate text reader compiles through the Neural Engine, and this Mac has no Neural Engine\"\n"
+            + "\u{2714} Test run with 1 test in 2 suites passed after 0.001 seconds.\n")
+
+    // ADR 0013 D414
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatSkipsForWantOfANeuralEngineLetsTheShardsStart() async throws {
+        let warm = try await Self.warmUp([Self.noNeuralEngine])
+        #expect(warm.failure == nil)
+        #expect(warm.runs.count == 1)
+        #expect(
+            warm.said.contains { $0.contains("warm-up skipped") && $0.contains(warm.noReader) },
+            "\(warm.said)")
     }
 
     // ADR 0013 D399
@@ -964,8 +991,6 @@ import Testing
         spec.loader.exec_module(verify)
         folder, logs, ran, said = Path(sys.argv[2]), json.loads(sys.argv[3]), [], []
         verify.say = said.append
-        hosted = sys.argv[4] == "hosted"
-        verify.on_hosted_runner = lambda environment=None: hosted
         verify.CACHE = folder / "cache"
         verify.CHECKS = {"tests": {"scratch": str(folder / "scratch"), "flags": []}}
         verify.bounded.run = lambda command, limit, **kwargs: subprocess.CompletedProcess(command, 0, "", "")
@@ -973,11 +998,11 @@ import Testing
             def __init__(self, scratch, flags):
                 pass
             def tests(self, name):
-                return ["AwaazUITests.OffscreenUI/aPage()"]
+                return [] if logs.get("listed") == "none" else ["AwaazUITests.OffscreenUI/aPage()"]
             def run(self, name, filters, log, limit, extra=None):
                 ran.append("warm-up" if extra else name)
                 Path(log).write_text(logs["warm-up" if extra else "passed"])
-                return (1 if extra else 0), 0.5, 4242
+                return (int(logs.get("warm-status", "1")) if extra else 0), 0.5, 4242
         verify.Bundles = StandIn
         targets = {name: {"type": "test", "path": f"Tests/{name}", "dependencies": []}
                    for name in ["AwaazTests", "AwaazUITests"]}
@@ -992,20 +1017,17 @@ import Testing
         let said: [String]
     }
 
-    static func verified(hosted: Bool) async throws -> Verified {
+    static let passedLog = "\u{2714} Test run with 1 test in 1 suite passed after 0.100 seconds.\n"
+
+    static func verified(_ logs: [String: String]) async throws -> Verified {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-verify-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let logs = [
-            "warm-up": Self.compileFailed.log,
-            "passed": "\u{2714} Test run with 1 test in 1 suite passed after 0.100 seconds.\n",
-        ]
         let ran = try await Self.python([
             "-c", Self.verifyDriver, Self.scripts + "/verify.py",
             folder.path(percentEncoded: false),
             String(decoding: try JSONEncoder().encode(logs), as: UTF8.self),
-            hosted ? "hosted" : "local",
         ])
         try #require(ran.status == 0, "\(ran.output)")
         let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
@@ -1015,7 +1037,9 @@ import Testing
     // ADR 0013 D399
     @Test(.timeLimit(.minutes(1)))
     func aWarmUpThatReadsNothingFailsOnlyTheUITestsAndTheOtherTargetsRun() async throws {
-        let verified = try await Self.verified(hosted: false)
+        let verified = try await Self.verified([
+            "warm-up": Self.compileFailed.log, "passed": Self.passedLog,
+        ])
         #expect(!verified.ok)
         #expect(verified.ran == ["AwaazTests", "warm-up", "warm-up"], "\(verified.ran)")
         #expect(
@@ -1028,38 +1052,39 @@ import Testing
 
     // ADR 0013 D414
     @Test(.timeLimit(.minutes(1)))
-    func onGitHubsHostedRunnerTheUIShardsRunWithoutAWarmUp() async throws {
-        let verified = try await Self.verified(hosted: true)
+    func onAMacWithoutANeuralEngineTheUIShardsRunAndAPassSaysWhatItSkipped() async throws {
+        let skipped =
+            "\u{279C} Test aCutLabelIsSeen() skipped: \"this Mac has no Neural Engine\"\n"
+        let verified = try await Self.verified([
+            "warm-up": Self.noNeuralEngine.log, "warm-status": "0",
+            "passed": skipped + Self.passedLog,
+        ])
         #expect(verified.ok)
-        #expect(verified.ran == ["AwaazTests", "AwaazUITests"], "\(verified.ran)")
+        #expect(verified.ran == ["AwaazTests", "AwaazUITests", "warm-up"], "\(verified.ran)")
         #expect(
-            verified.said.contains { $0.contains("warm-up is skipped on GitHub's hosted runner") },
+            verified.said.contains { $0.contains("warm-up skipped") }, "\(verified.said)")
+        #expect(
+            verified.said.contains { $0.hasPrefix("    pass AwaazUITests in ") }, "\(verified.said)"
+        )
+        #expect(verified.said.contains("      1 skipped:"), "\(verified.said)")
+        #expect(
+            verified.said.contains("      - 1: this Mac has no Neural Engine: aCutLabelIsSeen()"),
             "\(verified.said)")
     }
 
-    static let hostedDriver = #"""
-        import importlib.util, json, sys
-        spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
-        verify = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(verify)
-        print("true" if verify.on_hosted_runner(json.loads(sys.argv[2])) else "false")
-        """#
-
     // ADR 0013 D414
-    @Test(arguments: [
-        ["GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"],
-        ["GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"],
-        ["GITHUB_ACTIONS": "true"],
-        ["RUNNER_ENVIRONMENT": "github-hosted"],
-        [:],
-    ])
-    func verifyKnowsTheHostedRunnerAsTheTestsDo(environment: [String: String]) async throws {
-        let ran = try await Self.python([
-            "-c", Self.hostedDriver, Self.scripts + "/verify.py",
-            String(decoding: try JSONEncoder().encode(environment), as: UTF8.self),
+    @Test(.timeLimit(.minutes(1)))
+    func aUIBundleThatListsNoTestFailsAsOne() async throws {
+        let verified = try await Self.verified([
+            "warm-up": Self.noNeuralEngine.log, "warm-status": "0", "passed": Self.passedLog,
+            "listed": "none",
         ])
-        try #require(ran.status == 0, "\(ran.output)")
-        let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
-        #expect(String(last) == String(HostedRunner.hosted(environment)), "\(ran.output)")
+        #expect(!verified.ok)
+        #expect(
+            verified.said.contains(
+                "    FAIL AwaazUITests: the bundle listed no test, so nothing ran"),
+            "\(verified.said)")
+        #expect(
+            verified.said.contains { $0.hasPrefix("    pass AwaazTests in ") }, "\(verified.said)")
     }
 }

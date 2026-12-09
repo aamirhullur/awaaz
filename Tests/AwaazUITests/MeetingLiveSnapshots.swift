@@ -704,7 +704,30 @@ extension OffscreenUI {
                     for: .milliseconds(400))
                 try Offscreen.writeStrip(
                     frames, named: "meeting-latest-appears-\(appearance.rawValue)")
-                #expect(frames.count > 2)
+                try Offscreen.host(
+                    PanelMotion(model: LinesModel(Self.manyExcerpt(40))),
+                    size: .width(Brand.Meeting.width + 24), appearance: appearance
+                ) { host in
+                    let scroll = try #require(PanelScroll(host))
+                    try #require(
+                        PanelScroll.pump(host) { scroll.isAtBottom },
+                        "the panel opens at the newest line")
+                    let disc = scroll.latestDisc(in: host)
+                    let bottom = try #require(PanelScroll.still(host)?.cropping(to: disc))
+                    scroll.wheel(by: 60)
+                    try #require(
+                        PanelScroll.pump(host) { !scroll.isAtBottom }, "the lines leave the bottom")
+                    let up = try #require(PanelScroll.still(host)?.cropping(to: disc))
+                    scroll.wheel(by: 1_000_000)
+                    try #require(PanelScroll.pump(host) { scroll.offset < 1 }, "at the first line")
+                    let top = try #require(PanelScroll.still(host)?.cropping(to: disc))
+                    #expect(
+                        Sheet.difference(Sheet.Pixels(up), Sheet.Pixels(top)).changed == 0,
+                        "60 pt up, Latest is drawn as it is at the first line")
+                    #expect(
+                        Sheet.difference(Sheet.Pixels(bottom), Sheet.Pixels(top)).changed > 0,
+                        "at the newest line no Latest is drawn")
+                }
             }
         }
 

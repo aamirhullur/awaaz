@@ -1,3 +1,4 @@
+import AwaazTestSupport
 import Foundation
 import Testing
 
@@ -109,7 +110,7 @@ struct SpeakerPassTests {
     // ADR 0016 D20
     @Test(
         .enabled(
-            if: Fixture.hasNeuralEngine,
+            if: NeuralEngine.isPresent,
             "its thresholds hold for Neural Engine output, and this Mac has no Neural Engine"))
     func theFourVoicesOfTheScriptAreHeard() async throws {
         let score = try await scriptScore()
@@ -120,7 +121,7 @@ struct SpeakerPassTests {
     // ADR 0016 D20
     @Test(
         .enabled(
-            if: !Fixture.hasNeuralEngine,
+            if: !NeuralEngine.isPresent,
             "this Mac has a Neural Engine, so theFourVoicesOfTheScriptAreHeard holds the full score"
         ))
     func withoutANeuralEngineTheScriptKeepsMostOfItsVoices() async throws {

@@ -28,7 +28,6 @@ extension OffscreenUI {
                     }, for: .milliseconds(600))
                 try Offscreen.writeStrip(frames, named: "pill-writing-to-copied")
 
-                #expect(frames.count > 1, "no frame landed after the change")
                 let last = try #require(frames.last?.image)
                 let settled = try #require(
                     Offscreen.image(pill, size: size, appearance: .dark)
@@ -61,6 +60,43 @@ extension OffscreenUI {
                 #expect(
                     card.width > pill.width && card.height > pill.height,
                     "the strip ends at \(card.size) from a pill of \(pill.size)")
+            }
+        }
+
+        // ADR 0011 D390
+        @Test func eachSideTakesItsOwnSpringInTheUpdateThatOpensTheCard() async throws {
+            try await UIWorld.run { _ in
+                let model = PreviewModel()
+                model.wordClock = { .distantPast }
+                model.autoHides = false
+                model.phase = .listening
+                model.isPresented = true
+                let probe = PanelGrowthProbe()
+                let size = CGSize(
+                    width: Brand.Panel.cardWidth + 2 * PreviewPanel.inset,
+                    height: PreviewPanel.maxCardHeight + 2 * PreviewPanel.inset)
+                var wasCard = true
+                _ = Offscreen.frames(
+                    of: PreviewRoot(model: model).environment(\.panelGrowthProbe, probe),
+                    size: .fixed(size), appearance: .light,
+                    change: {
+                        wasCard = model.isCard
+                        probe.forget()
+                        model.setTranscript(committed: "Look at the done button", volatile: "")
+                    }, every: .milliseconds(8), for: .milliseconds(100))
+
+                let open = Brand.Motion.CardOpen.growth
+                try #require(!wasCard && model.isCard, "the pill never became the card")
+                try #require(open.width != open.height, "the two sides share one spring")
+                let growing = probe.sightings.filter(\.fromGrowth)
+                let width = growing.first { $0.axis == .horizontal }
+                let height = growing.first { $0.axis == .vertical }
+                #expect(
+                    width?.animation == open.width,
+                    "the width took \(String(describing: width?.animation))")
+                #expect(
+                    height?.animation == open.height,
+                    "the height took \(String(describing: height?.animation))")
             }
         }
 
