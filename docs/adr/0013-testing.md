@@ -1266,11 +1266,11 @@ Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock)
 
 A clock that moves only when a test moves it, for the coordinator's deadlines, the pill's holds and the microphone's release tail: a sleep on it waits until `advance` or `run` reaches its deadline, so a test never waits on real time for a hold to pass, and a deadline never fires because a loaded machine (or a sanitizer) ran the real work slowly. Written here rather than taken from swift-clocks: its TestClock finds new sleepers only by yielding a fixed number of times, where `run` here waits for a due sleeper on real time, which holds up under a 15 times slower sanitizer run, and it brings two more packages for one small type. `advance` here yields a fixed number of times too (D219), for the same missing API.
 
-### D218. Cancel before register sets flag first
+### D218. A sleeper checks for a cancel under the lock it registers with
 
-Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.register)
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.register, TestClock.init), `Tests/AwaazTests/TestClockCancelTests.swift` (TestClockCancelTests)
 
-A cancel that came first found no sleeper to end, and it sets the flag before it runs.
+A cancel sets the task's flag and then runs its handler, which takes the clock's lock to end the sleeper. The sleeper reads the flag inside that same lock, so either it sees the cancel and ends at once, or the handler finds it registered and ends it. It used to read the flag just before taking the lock, and a cancel that landed between the two found no sleeper to end, while the sleeper registered anyway and slept until the test stopped the clock. A take's finish cancels its spare budget sleeps once the transcript is in and then waits for them, so a leaked one held the take in finalizing until the test gave up: under Address Sanitizer on a GitHub runner, `aStalePutBackLeavesANewerTakesPillAlone` (run 48155773861) and `aLearnedRuleIsAnnouncedAfterNoticesGoQuiet` (run 48181520351) each left a take finalizing with one `liveFinish` sleep pending, and in the second a sample showed the pool idle and the take never logged its move to shaping. `TestClock(beforeRegistering:)` runs a closure in that gap, and `TestClockCancelTests` cancels the task there, which leaked the sleeper every time before this and ends it now.
 
 ### D219. Advance lets main actor run per wake
 
