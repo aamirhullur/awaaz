@@ -111,6 +111,7 @@ final class FakeCall {
     var you = Voice()
     private(set) var meeting: UUID?
     private(set) var played = 0.0
+    // ADR 0017 D47
     private(set) var recordedFrom = 0.0
 
     init(

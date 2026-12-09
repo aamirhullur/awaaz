@@ -140,8 +140,12 @@ import Testing
         let marks = MeetMarks(signals, since: start, now: start.addingTimeInterval(9))
         #expect(
             marks.marks == [
-                Mark(name: "Tamsin", start: 2, end: 5), Mark(name: "Odile", start: 6, end: 9),
+                Mark(name: "Tamsin", start: 2, end: 5),
+                Mark(name: "Odile", start: 6, end: 9, open: true),
             ])
+        #expect(marks.speaking == ["Odile"])
+        #expect(marks.closed.marks == [Mark(name: "Tamsin", start: 2, end: 5)])
+        #expect(marks.closed.speaking.isEmpty)
         #expect(signals.everyone == ["Odile", "Tamsin"])
     }
 }

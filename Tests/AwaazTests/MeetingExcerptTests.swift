@@ -134,6 +134,50 @@ import Testing
         #expect(excerpt.rows[0].speaker == "Juno Achterberg")
     }
 
+    @Test func aNameOnlyAnOpenTurnGaveGoesWhenTheTurnEndsBeforeTheRow() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 1), line(.call, at: 7)])
+        let ids = excerpt.rows.map(\.id)
+        let opened = excerpt.name(
+            by: MeetMarks([Mark(name: "Odile Fenwick", start: 1, end: 10, open: true)]))
+        #expect(opened)
+        #expect(excerpt.rows.map(\.speaker) == ["Odile Fenwick", "Odile Fenwick"])
+        let ended = excerpt.name(by: MeetMarks([Mark(name: "Odile Fenwick", start: 1, end: 3.5)]))
+        #expect(ended)
+        #expect(excerpt.rows.map(\.id) == ids)
+        #expect(
+            excerpt.rows.map(\.speaker) == ["Odile Fenwick", nil],
+            "her turn ran to now only until Meet said it ended at 3.5 s")
+    }
+
+    @Test func aRowInsideATurnKeepsItsNameWhenTheTurnEnds() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 1)])
+        _ = excerpt.name(
+            by: MeetMarks([Mark(name: "Odile Fenwick", start: 0.5, end: 2.6, open: true)]))
+        #expect(excerpt.rows[0].speaker == "Odile Fenwick")
+        _ = excerpt.name(by: MeetMarks([Mark(name: "Odile Fenwick", start: 0.5, end: 4)]))
+        #expect(excerpt.rows[0].speaker == "Odile Fenwick")
+        let again = excerpt.name(by: MeetMarks([Mark(name: "Odile Fenwick", start: 0.5, end: 0.9)]))
+        #expect(!again)
+        #expect(
+            excerpt.rows[0].speaker == "Odile Fenwick",
+            "an ended turn's name stays, never back to none")
+    }
+
+    @Test func aRowGoesBackToItsNameFromEndedTurnsWhenAnOpenTurnOverItEndsBeforeIt() {
+        var excerpt = MeetingExcerpt()
+        excerpt.add([line(.call, at: 1)])
+        let tamsin = Mark(name: "Tamsin Rook", start: 1, end: 1.8)
+        _ = excerpt.name(by: MeetMarks([tamsin]))
+        #expect(excerpt.rows[0].speaker == "Tamsin Rook")
+        _ = excerpt.name(
+            by: MeetMarks([tamsin, Mark(name: "Odile Fenwick", start: 1.8, end: 3.5, open: true)]))
+        #expect(excerpt.rows[0].speaker == "Odile Fenwick")
+        _ = excerpt.name(by: MeetMarks([tamsin, Mark(name: "Odile Fenwick", start: 1.8, end: 2)]))
+        #expect(excerpt.rows[0].speaker == "Tamsin Rook")
+    }
+
     @Test func aPhraseHeardInPiecesIsNamedOverItsWholeSpan() {
         var excerpt = MeetingExcerpt()
         excerpt.add([line(.call, at: 1, phrase: 3)])
