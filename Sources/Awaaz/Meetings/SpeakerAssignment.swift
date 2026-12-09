@@ -1,3 +1,4 @@
+import AwaazMeetings
 import AwaazSpeakers
 import AwaazStore
 import Foundation
@@ -7,24 +8,102 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
     let speakers: [MeetingSpeakerRecord]
     let lines: [Int64: UUID]
 
-    init(_ lines: [MeetingLineRecord], by sorting: SpeakerSorting) {
-        var records: [Int: MeetingSpeakerRecord] = [:]
-        var speakers: [MeetingSpeakerRecord] = []
-        var assigned: [Int64: UUID] = [:]
-        for line in lines.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) })
-        where line.track == .call {
-            guard let voice = sorting.speaker(from: line.start, to: line.end) else { continue }
-            let speaker =
-                records[voice]
+    // ADR 0017 D43
+    init(
+        _ lines: [MeetingLineRecord], by sorting: SpeakerSorting?, marks: MeetMarks? = nil,
+        voiceprints: [Voiceprint] = []
+    ) {
+        let calls = lines.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) })
+            .filter { $0.track == .call }
+        let voices = calls.map { sorting?.speaker(from: $0.start, to: $0.end) }
+        let naming = marks.map { marks in
+            marks.names(
+                of: zip(calls, voices).map {
+                    MeetMarks.Line(start: $0.start, end: $0.end, voice: $1)
+                })
+        }
+        var named: [Int: (name: String, source: MeetingSpeakerRecord.NameSource)] = [:]
+        for voice in 0..<(sorting?.speakers ?? 0) {
+            if let name = naming?.voices[voice] {
+                named[voice] = (name, .meet)
+            } else if let sorting,
+                case .named(let index) = VoiceprintMatch.match(
+                    sorting.centroids[voice], speech: sorting.speech[voice],
+                    against: voiceprints.map(\.embedding))
+            {
+                named[voice] = (voiceprints[index].name, .voiceprint)
+            }
+        }
+        enum Key: Hashable {
+            case voice(Int)
+            case name(String)
+        }
+        var keys: [Key: Int] = [:]
+        var groups: [(name: String?, voices: Set<Int>, meetLines: Bool)] = []
+        var assigned: [Int64: Int] = [:]
+        var unvoiced = naming?.lines.makeIterator()
+        for (line, voice) in zip(calls, voices) {
+            let key: Key
+            if let voice {
+                key = named[voice].map { Key.name($0.name) } ?? Key.voice(voice)
+            } else if case .some(.some(let name)) = unvoiced?.next() {
+                key = .name(name)
+            } else {
+                continue
+            }
+            let group =
+                keys[key]
                 ?? {
-                    let record = MeetingSpeakerRecord(label: speakers.count + 1)
-                    records[voice] = record
-                    speakers.append(record)
-                    return record
+                    let name: String? = if case .name(let name) = key { name } else { nil }
+                    groups.append((name, [], false))
+                    keys[key] = groups.count - 1
+                    return groups.count - 1
                 }()
-            assigned[line.id] = speaker.id
+            if let voice {
+                groups[group].voices.insert(voice)
+            } else {
+                groups[group].meetLines = true
+            }
+            assigned[line.id] = group
+        }
+        let speakers = groups.enumerated().map { index, group in
+            // ADR 0007 D114
+            let sources = Set(group.voices.compactMap { named[$0]?.source })
+            let source: MeetingSpeakerRecord.NameSource? =
+                if group.name == nil {
+                    nil
+                } else if sources.contains(.meet) || (sources.isEmpty && group.meetLines) {
+                    .meet
+                } else {
+                    .voiceprint
+                }
+            let teaching = group.voices.filter { named[$0]?.source == source }
+            let heard = sorting.flatMap { Self.voice(of: teaching, in: $0) }
+            return MeetingSpeakerRecord(
+                label: index + 1, name: group.name, nameSource: source,
+                voice: heard?.voice, speech: heard?.speech)
         }
         self.speakers = speakers
-        self.lines = assigned
+        self.lines = assigned.mapValues { speakers[$0].id }
+    }
+
+    // ADR 0007 D114
+    static func voice(
+        of voices: Set<Int>, in sorting: SpeakerSorting
+    ) -> (
+        voice: [Float], speech: TimeInterval
+    )? {
+        var sum: [Double] = []
+        var speech = 0.0
+        for voice in voices.sorted() where sorting.centroids.indices.contains(voice) {
+            guard let unit = VoiceprintMatch.unit(sorting.centroids[voice]) else { continue }
+            let seconds = sorting.speech[voice]
+            if sum.isEmpty { sum = Array(repeating: 0, count: unit.count) }
+            guard sum.count == unit.count else { continue }
+            for index in unit.indices { sum[index] += Double(unit[index]) * seconds }
+            speech += seconds
+        }
+        guard speech > 0, let unit = VoiceprintMatch.unit(sum.map(Float.init)) else { return nil }
+        return (unit, speech)
     }
 }

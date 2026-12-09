@@ -17,13 +17,20 @@ struct MeetingPanelContent: View {
     let minute: Int
     let isPaused: Bool
     let excerpt: MeetingExcerpt
+    // ADR 0011 D397
+    var people: [String] = []
     var markKeys = MarkKeys.standard
     var actions = Actions()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.bottom, Brand.Meeting.sectionGap - 1)
+                .padding(.bottom, people.isEmpty ? Brand.Meeting.sectionGap - 1 : 0)
+            if !people.isEmpty {
+                MeetingPanelPeople(people: people, names: names)
+                    .padding(.top, Brand.Meeting.peopleGap)
+                    .padding(.bottom, Brand.Meeting.sectionGap - 1)
+            }
             section(inset: false) { lines }
             section { controls }
         }
@@ -82,8 +89,12 @@ struct MeetingPanelContent: View {
         }
     }
 
+    private var names: ShortNames {
+        ShortNames(people + excerpt.rows.compactMap(\.speaker))
+    }
+
     private var lines: some View {
-        MeetingPanelLines(excerpt: excerpt, isPaused: isPaused)
+        MeetingPanelLines(excerpt: excerpt, isPaused: isPaused, names: names)
     }
 
     private var controls: some View {
@@ -136,6 +147,55 @@ struct MeetingPanelContent: View {
                 RoundedRectangle(cornerRadius: Brand.Meeting.keycapRadius, style: .continuous)
                     .strokeBorder(Brand.Color.hairline, lineWidth: 0.5)
             }
+    }
+}
+
+// ADR 0011 D397
+struct MeetingPanelPeople: View {
+    let people: [String]
+    let names: ShortNames
+
+    var body: some View {
+        let shown = people.map { names[$0] }
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.counts(of: shown.count), id: \.self) { count in
+                Text(Self.line(shown, showing: count))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            HStack(spacing: 0) {
+                Text("With \(shown.first ?? "")")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let others = Self.others(shown.count - 1) {
+                    Text(" and \(others)")
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+        }
+        .font(Brand.Meeting.people)
+        .foregroundStyle(Brand.Color.textSecondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("With \(people.formatted(.list(type: .and)))")
+        .accessibilityIdentifier("meeting.people")
+    }
+
+    static func counts(of total: Int) -> [Int] {
+        Array((1...max(1, min(total, Brand.Meeting.peopleShown))).reversed())
+    }
+
+    static func line(_ names: [String], showing count: Int) -> String {
+        guard let others = Self.others(names.count - count) else {
+            return "With \(names.formatted(.list(type: .and)))"
+        }
+        return "With \((names.prefix(count) + [others]).formatted(.list(type: .and)))"
+    }
+
+    static func others(_ more: Int) -> String? {
+        guard more > 0 else { return nil }
+        return more == 1 ? "1 other" : "\(more) others"
     }
 }
 
