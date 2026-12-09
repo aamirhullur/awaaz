@@ -3,10 +3,12 @@
 so a hung build can never hold a lock that other worktrees wait on.
 
 Usage: script/bounded.py [--lock <file>] <seconds>|heavy <command> [<argument> ...]
-  Exits with the command's status, or 124 when the bound stopped it. `heavy` is the bound for
-  work under the shared heavy lock: AWAAZ_HEAVY_TIMEOUT seconds, 900 when unset.
+  Exits with the command's status, 124 when the bound stopped it, or 125 when a process it
+  started still ran 60 s after a KILL, which it names. `heavy` is the bound for work under the
+  shared heavy lock: AWAAZ_HEAVY_TIMEOUT seconds, 900 when unset.
   --lock  holds an exclusive lock on <file> while the command runs, waiting for it first, and
-          lets it go only once every process the command started has ended.
+          lets it go only once every process the command started has ended, or has outlived a
+          KILL by 60 s.
 """
 
 import fcntl
@@ -19,7 +21,9 @@ import time
 
 DEFAULT = 15 * 60
 TIMED_OUT = 124
+LEFT_RUNNING = 125
 GRACE = 5
+AFTER_KILL = 60
 DRAIN = 2
 
 
@@ -60,20 +64,34 @@ def signal_all(pids, group, sent):
         pass
 
 
+def left(process, pids, seconds):
+    """The ones of `pids` still running once all have ended or `seconds` have passed."""
+    deadline = time.monotonic() + seconds
+    while True:
+        process.poll()
+        pids = [each for each in pids if alive(each)]
+        if not pids or time.monotonic() >= deadline:
+            return pids
+        time.sleep(0.1)
+
+
 def stop(process):
     """Ends `process` and every process it started, its group and anything that left it: a
-    TERM, then after GRACE seconds a KILL for any left."""
+    TERM, then after GRACE seconds a KILL for any left, then a wait for those to end. Returns
+    the ones still running AFTER_KILL seconds after the KILL, after naming them: only a
+    process the kernel holds outlives a KILL that long."""
     # ADR 0014 D114
     pids = tree(process.pid)
-    for sent in (signal.SIGTERM, signal.SIGKILL):
-        signal_all(pids, process.pid, sent)
-        deadline = time.monotonic() + GRACE
-        while time.monotonic() < deadline:
-            process.poll()
-            pids = [each for each in pids if alive(each)]
-            if not pids:
-                return
-            time.sleep(0.1)
+    signal_all(pids, process.pid, signal.SIGTERM)
+    pids = left(process, pids, GRACE)
+    if not pids:
+        return []
+    signal_all(pids, process.pid, signal.SIGKILL)
+    pids = left(process, pids, AFTER_KILL)
+    if pids:
+        print(f"error: process {', '.join(map(str, pids))} of {' '.join(map(str, process.args))}"
+              f" still ran {AFTER_KILL:g} s after a KILL", file=sys.stderr, flush=True)
+    return pids
 
 
 def drain(process):
@@ -96,8 +114,7 @@ def run(command, seconds, **options):
     process = subprocess.Popen(command, start_new_session=True, **options)
 
     def interrupted(number, _frame):
-        stop(process)
-        sys.exit(128 + number)
+        sys.exit(LEFT_RUNNING if stop(process) else 128 + number)
 
     previous = {}
     if threading.current_thread() is threading.main_thread():
@@ -108,11 +125,13 @@ def run(command, seconds, **options):
             output, errors = process.communicate(timeout=seconds)
             return subprocess.CompletedProcess(command, process.returncode, output, errors)
         except subprocess.TimeoutExpired:
-            stop(process)
+            running = stop(process)
             output, errors = drain(process)
-            print(f"error: {' '.join(map(str, command))} ran past {seconds} s and was stopped",
+            print(f"error: {' '.join(map(str, command))} ran past {seconds} s and "
+                  + ("could not be stopped" if running else "was stopped"),
                   file=sys.stderr, flush=True)
-            return subprocess.CompletedProcess(command, TIMED_OUT, output, errors)
+            return subprocess.CompletedProcess(command, LEFT_RUNNING if running else TIMED_OUT,
+                                               output, errors)
     finally:
         for each, handler in previous.items():
             signal.signal(each, handler)
