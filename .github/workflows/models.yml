@@ -82,6 +82,8 @@ jobs:
         run: |
           echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
           echo "AWAAZ_MODELS_DIR=$HOME/awaaz-models" >> "$GITHUB_ENV"
+          # ADR 0016 D23
+          touch "$RUNNER_TEMP/job-started"
       # ADR 0016 D20
       - name: Restore models
         id: models
@@ -113,6 +115,11 @@ jobs:
         run: |
           set -o pipefail
           swift build --build-tests --scratch-path .build-verify 2>&1 | tee build.log
+      # ADR 0016 D23
+      - name: Backtraces
+        run: |
+          echo "SWIFT_BACKTRACE=enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned" \
+            >> "$GITHUB_ENV"
       - name: Speaker tests
         run: |
           set -o pipefail
@@ -142,6 +149,27 @@ jobs:
             live-voices-bench.txt
             live-voices-bench.log
           if-no-files-found: ignore
+      # ADR 0016 D23
+      - name: Crash reports
+        if: failure()
+        run: |
+          reports="$HOME/Library/Logs/DiagnosticReports"
+          new() { find "$reports" -name '*.ips' -newer "$RUNNER_TEMP/job-started" 2>/dev/null; }
+          if grep -qs "unexpected signal" speaker-tests.log live-voices-bench.log; then
+            for _ in $(seq 60); do
+              [ -n "$(new)" ] && break
+              sleep 0.5
+            done
+          fi
+          mkdir -p crash-reports
+          new | while read -r report; do cp "$report" crash-reports/; done
+          for report in crash-reports/*.ips; do
+            [ -e "$report" ] || { echo "no crash report since the job started"; break; }
+            echo "crash report: $report"
+            python3 -I -c 'import sys; sys.path.insert(0, "script"); import verify; print("\n".join(
+              "    " + frame for frame in verify.crash_frames(open(sys.argv[1], errors="replace").read())))' \
+              "$report"
+          done
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,4 +178,5 @@ jobs:
           path: |
             build.log
             speaker-tests.log
+            crash-reports
           if-no-files-found: ignore
