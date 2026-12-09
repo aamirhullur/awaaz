@@ -1274,9 +1274,11 @@ A cancel sets the task's flag and then runs its handler, which takes the clock's
 
 ### D219. Advance lets main actor run per wake
 
-Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:))
+Where: `Tests/AwaazTestSupport/TestClock.swift` (TestClock.advance(by:), TestClock.wakeNext, TestClock.init), `Tests/AwaazTests/TestClockAdvanceTests.swift` (TestClockAdvanceTests)
 
 Moves the clock on by `duration`, waking each sleep due on the way in deadline order and letting the main actor run after each, so a sleep a woken task starts within the span is usually woken too. It lets them run by yielding a fixed 20 times, because Swift Concurrency has no public way to learn that every task a wake resumed has suspended again or finished: the executor is opaque, and the only hooks into it (`swift_task_enqueueGlobal_hook`) are private runtime API that changes scheduling for the whole test process (issue #48, closed for this reason). The yields are a courtesy, not a promise: on a loaded runner the woken task can run after `advance` has returned. So a test that checks what a wake did waits for it, with `eventually` on the effect or with `run(until:)`, and reads state right after an `advance` only to check that nothing has happened yet while nothing is due (D408). A source scan cannot hold tests to this: a check that nothing has happened yet reads the same as a check of what a wake did (`#expect(preview.phase == .inserted)` 1 ms before a hold ends, `#expect(preview.phase == .idle)` after it), and of the 88 `advance` calls under Tests/ on 2026-12-09, 42 are followed by a plain read of the first kind or of the clock itself. `TestClock(wakesLate: true)` (D408) holds a suite to it instead.
+
+When nothing more is due by the target, the same lock that found nothing moves the clock to the target. `advance` used to look and move under two separate locks, and a sleep that started between them, due at or before the target, was listed against the old time and then left waiting past its deadline until the clock moved again. `TestClock(afterLastWake:)` runs a closure at that point, and `TestClockAdvanceTests` starts a sleep there that is due at the target, which was left waiting every time before this and now ends at once.
 
 ### D220. TestClock.run never jumps during real work
 

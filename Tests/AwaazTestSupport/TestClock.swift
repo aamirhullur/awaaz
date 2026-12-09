@@ -176,12 +176,11 @@ public nonisolated final class TestClock: Clock, Sendable {
             state.advancing += 1
             return state.now.advanced(by: duration)
         }
-        while let next = wakeNext(until: target) {
+        while let next = wakeNext(until: target, movingThere: true) {
             next.continuation.resume()
             await settle()
         }
         afterLastWake(self, target)
-        state.withLock { $0.now = max($0.now, target) }
         await settle()
         let late = state.withLock { state -> [CheckedContinuation<Void, Never>] in
             state.advancing -= 1
@@ -201,7 +200,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         let real = ContinuousClock()
         let giveUp = real.now + realWorkGiveUp
         while !condition() {
-            if let next = wakeNext(until: limit) {
+            if let next = wakeNext(until: limit, movingThere: false) {
                 next.continuation.resume()
                 await settle()
                 continue
@@ -230,14 +229,17 @@ public nonisolated final class TestClock: Clock, Sendable {
         state.withLock { $0.now = $0.now.advanced(by: duration) }
     }
 
-    private func wakeNext(until target: Instant) -> Sleeper? {
+    private func wakeNext(until target: Instant, movingThere: Bool) -> Sleeper? {
         state.withLock { state in
             guard
                 let index = state.sleepers.indices.min(by: {
                     state.sleepers[$0].deadline < state.sleepers[$1].deadline
                 }),
                 state.sleepers[index].deadline <= target
-            else { return nil }
+            else {
+                if movingThere { state.now = max(state.now, target) }
+                return nil
+            }
             let sleeper = state.sleepers.remove(at: index)
             state.now = max(state.now, sleeper.deadline)
             state.woken += 1
