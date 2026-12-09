@@ -73,6 +73,7 @@ enum Snapshots {
             try FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: true)
             try png.write(to: url)
+            print("captured \(url.path) in place of comparing it with its reference")
         } catch {
             Issue.record("\(url.lastPathComponent): \(error)")
         }
