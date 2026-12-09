@@ -234,17 +234,19 @@ private final class InputWatch: Sendable {
         let started = recording.subtracting(told?.recording ?? [])
         let heard = started.filter { name in
             guard let trigger, let last else { return false }
-            if trigger.object == HAL.system,
-                trigger.selector == kAudioHardwarePropertyProcessObjectList
-            {
+            if read.at - last.at <= Self.tie { return true }
+            switch trigger.selector {
+            case kAudioHardwarePropertyProcessObjectList where trigger.object == HAL.system:
                 return found.contains {
                     $0.isRecording && !last.listed.contains($0.object) && app($0) == name
                 }
+            case kAudioDevicePropertyDeviceIsRunningSomewhere:
+                return !last.running.contains(trigger.object)
+                    && read.running.contains(trigger.object)
+            default:
+                return trigger.object != HAL.system
+                    && found.contains { $0.object == trigger.object && app($0) == name }
             }
-            guard trigger.selector != kAudioDevicePropertyDeviceIsRunningSomewhere,
-                trigger.object != HAL.system
-            else { return true }
-            return found.contains { $0.object == trigger.object && app($0) == name }
         }
         return AudioUse(
             recording: recording, playing: playing,
