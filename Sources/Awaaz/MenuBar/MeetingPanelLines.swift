@@ -207,6 +207,7 @@ struct MeetingPanelLines: View {
     // ADR 0011 D384
     private static var assistive: Bool {
         NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+            || PanelProbe.assisted
     }
 
     private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
