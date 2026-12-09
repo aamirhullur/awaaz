@@ -35,6 +35,7 @@ final class PreviewModel {
     // ADR 0011 D239
     @ObservationIgnored var noticeActionFrame = CGRect.null
     @ObservationIgnored var carryDone: (() -> Void)?
+    @ObservationIgnored var wentIdle: () -> Void = {}
     // ADR 0011 D240
     var carryDoneFrame = CGRect.null
     // ADR 0011 D241
@@ -228,6 +229,8 @@ final class PreviewModel {
         if let announcement = phase.announcement {
             announce(announcement)
         }
+        // ADR 0011 D389
+        if phase == .idle { wentIdle() }
     }
 
     private func runNoticeHold() {
