@@ -273,6 +273,22 @@ extension E2E {
             }
         }
 
+        // ADR 0011 D377
+        @Test func aClosingPanelLeavesAccessibilityAsItStartsToFade() async throws {
+            try await Self.withCall(opensWindow: false) { app in
+                let panel = try await Self.openPanel(app)
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                try #require(app.statusItem).press()
+                #expect(
+                    Self.window(app, holding: "meeting.panel") == nil,
+                    "no window holds the panel once the click that closes it returns")
+                #expect(
+                    !app.windows.contains { CFEqual($0.raw, panel.raw) },
+                    "the fading panel is not among the app's windows")
+                #expect(!Self.holdsTheKeys(app), "the focused window no longer holds the panel")
+            }
+        }
+
         static let escape: CGKeyCode = 53
 
         // ADR 0013 D415
