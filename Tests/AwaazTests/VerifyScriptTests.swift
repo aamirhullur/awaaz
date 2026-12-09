@@ -504,7 +504,7 @@ import Testing
             """)
         let pid = said.split(separator: " ").last.map(String.init) ?? ""
         #expect(said.hasSuffix("0 gone \(pid)"), "\(said)")
-        #expect(said.contains("left process \(pid) ("), "\(said)")
+        #expect(said.contains("left process") && said.contains("\(pid) (/bin/sleep)"), "\(said)")
     }
 
     // ADR 0014 D114

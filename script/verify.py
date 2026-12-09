@@ -532,10 +532,12 @@ def verify(check, args, root_tree, targets, toolchain):
     build = bounded.run(["swift", "build", "--build-tests", "--scratch-path", config["scratch"],
                          *config["flags"]], bounded.limit(), cwd=ROOT, text=True,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if build.returncode in (bounded.TIMED_OUT, bounded.LEFT_RUNNING):
-        say(f"error: the {check} build ran past {bounded.limit()} s and "
-            + ("was stopped" if build.returncode == bounded.TIMED_OUT else "could not be stopped")
-            + " (AWAAZ_HEAVY_TIMEOUT)")
+    if build.returncode == bounded.TIMED_OUT:
+        say(f"error: the {check} build ran past {bounded.limit()} s and was stopped"
+            " (AWAAZ_HEAVY_TIMEOUT)")
+        return False
+    if build.returncode == bounded.LEFT_RUNNING:
+        say(f"error: a process of the {check} build could not be stopped; the error above names it")
         return False
     if build.returncode != 0:
         build_log = logs / "build.log"

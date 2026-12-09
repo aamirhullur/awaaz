@@ -4,12 +4,12 @@ so a hung build can never hold a lock that other worktrees wait on.
 
 Usage: script/bounded.py [--lock <file>] <seconds>|heavy <command> [<argument> ...]
   Exits with the command's status, 124 when the bound stopped it, or 125 when a process it
-  started still ran 60 s after a KILL, which it names. A process the command leaves running
-  when it ends is named and stopped too. `heavy` is the bound for work under the shared heavy
-  lock: AWAAZ_HEAVY_TIMEOUT seconds, 900 when unset.
+  started still ran 60 s after a KILL, or could not be looked at, which it names. A process
+  the command leaves running when it ends is named and stopped too. `heavy` is the bound for
+  work under the shared heavy lock: AWAAZ_HEAVY_TIMEOUT seconds, 900 when unset.
   --lock  holds an exclusive lock on <file> while the command runs, waiting for it first, and
-          lets it go only once every process the command started has ended, or has outlived a
-          KILL by 60 s.
+          lets it go only once every process the command started has ended, or 60 s after a
+          KILL with exit 125.
 """
 
 import fcntl
@@ -41,90 +41,146 @@ def alive(pid):
     return bool(state) and not state.startswith("Z")
 
 
-def tree(group, *roots):
-    """`roots`, every process in `group`, and every process they started, found by parent, so
-    one that left the group or the session with setsid is found too, while its parent lives,
-    and one whose parent ended is found by its group."""
-    members = subprocess.run(["pgrep", "-g", str(group)], text=True, capture_output=True)
-    found, pending = [], [*roots, *(int(each) for each in members.stdout.split())]
-    while pending:
-        parent = pending.pop()
-        if parent in found:
-            continue
-        found.append(parent)
-        children = subprocess.run(["pgrep", "-P", str(parent)], text=True, capture_output=True)
-        pending += [int(child) for child in children.stdout.split() if int(child) not in found]
-    return found
+def listing():
+    """Every running process, as {pid: (parent, group, program)}, leaving out zombies and the ps
+    that listed them."""
+    with subprocess.Popen(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,comm="], text=True,
+                          stdout=subprocess.PIPE) as lister:
+        listed, _ = lister.communicate()
+    if lister.returncode:
+        raise subprocess.CalledProcessError(lister.returncode, lister.args)
+    rows = {}
+    for line in filter(str.strip, listed.splitlines()):
+        pid, parent, group, state, program = (line.split(None, 4) + [""])[:5]
+        if int(pid) != lister.pid and not state.startswith("Z"):
+            rows[int(pid)] = (int(parent), int(group), program.strip())
+    return rows
 
 
 def shown(command):
     return " ".join(map(str, command))
 
 
-def named(pids):
-    """`pids`, each with the program it runs, as ps names it."""
-    listed = subprocess.run(["ps", "-o", "pid=,comm=", "-p", ",".join(map(str, pids))],
-                            text=True, capture_output=True).stdout
-    names = dict(line.split(None, 1) for line in listed.strip().splitlines() if " " in line.strip())
-    return ", ".join(f"{each} ({names.get(str(each), 'ended').strip()})" for each in pids)
+class Processes:
+    """The command's processes: every process in one of its sessions or groups, every one they
+    started, found by parent, and every one found before that still runs. The command starts in
+    a session and group of its own; a process stays in its parent's session unless it calls
+    setsid, which starts one only its own descendants can join, and a group lies in one session.
+    So these sessions and groups hold only the command's processes, and one in a group of its
+    own, or whose parent ended, is found too."""
 
+    def __init__(self, process):
+        self.process = process
+        self.sessions, self.groups, self.group_of = {process.pid}, {process.pid}, {}
+        self.found = [] if process.poll() is not None else [process.pid]
+        self.names = {}
+        self.failure = None
+        self.ended = False
 
-def signal_all(pids, group, sent):
-    for each in pids:
+    def look(self, sent, signalled):
+        """The command's processes running now, after sending `sent` to each one listed that is
+        not in `signalled`, and to its group. One counts as running when the listing shows it or
+        `alive` says so, and a look that cannot tell counts the ones it knows and keeps the error
+        in `failure`. A session or group is asked for only until a look finds no process in it,
+        so an id the system gives out again is never signalled."""
+        self.failure = None
+        if not self.sessions and not self.groups and not self.found:
+            return []
         try:
-            os.kill(each, sent)
-        except (ProcessLookupError, PermissionError):
-            pass
-    if group is None:
-        return
-    try:
-        os.killpg(group, sent)
-    except (ProcessLookupError, PermissionError):
-        pass
+            rows = listing()
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            self.failure, rows = error, None
+        sessions, unsure = {}, False
+        for pid in rows or {}:
+            try:
+                sessions[pid] = os.getsid(pid)
+            except ProcessLookupError:
+                unsure = True
+            except OSError as error:
+                self.failure, unsure = error, True
+        members = [pid for pid, (_, group, _) in (rows or {}).items()
+                   if group in self.groups or sessions.get(pid) in self.sessions]
+        if rows is not None:
+            self.groups = {rows[pid][1] for pid in members}
+            if not unsure:
+                self.sessions = {sessions[pid] for pid in members if pid in sessions}
+        rows = rows or {}
+        self.group_of = {pid: rows[pid][1] for pid in members}
+        children = {}
+        for pid, (parent, _, _) in rows.items():
+            children.setdefault(parent, []).append(pid)
+        listed = list(dict.fromkeys(members + self.found))
+        for pid in listed:
+            listed += [child for child in children.get(pid, []) if child not in listed]
+        for pid in listed:
+            if pid in rows:
+                self.names.setdefault(pid, rows[pid][2])
+        self.signal([pid for pid in listed if pid not in signalled], sent)
+        signalled.update(listed)
+        self.process.poll()
+        running = []
+        for pid in listed:
+            try:
+                if alive(pid) or pid in rows:
+                    running.append(pid)
+            except (OSError, subprocess.SubprocessError) as error:
+                self.failure = error
+                running.append(pid)
+        self.sessions |= {sessions[pid] for pid in running if pid in sessions}
+        self.found = running
+        return running
 
+    def signal(self, pids, sent):
+        for group in {self.group_of[pid] for pid in pids if pid in self.group_of}:
+            try:
+                os.killpg(group, sent)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for pid in pids:
+            try:
+                os.kill(pid, sent)
+            except (ProcessLookupError, PermissionError):
+                pass
 
-def left(process, pids, seconds, sent):
-    """The command's processes still running once all have ended or `seconds` have passed.
-    Each look lists them again, from `pids`, the command's group and every process those
-    started, and sends `sent` to each one new to this wait, the group with the first. A look
-    that finds none running is followed by one more, for a process started just before its
-    parent ended."""
-    deadline = time.monotonic() + seconds
-    signalled, quiet = [], False
-    while True:
-        listed = tree(process.pid, *pids)
-        fresh = [each for each in listed if each not in signalled]
-        if fresh:
-            signal_all(fresh, None if signalled else process.pid, sent)
-            signalled += fresh
-        process.poll()
-        pids = [each for each in listed if alive(each)]
-        if not pids:
-            if quiet:
-                return pids
-            quiet = True
-            continue
-        quiet = False
-        if time.monotonic() >= deadline:
-            return pids
-        time.sleep(0.1)
+    def wait(self, seconds, sent):
+        """Whether all have ended within `seconds`, sending `sent` to each one once. All have
+        ended once two looks in a row find none running and fail at nothing: the second finds
+        a process started just before the last one found ended."""
+        deadline = time.monotonic() + seconds
+        signalled, quiet = set(), False
+        while True:
+            running = self.look(sent, signalled)
+            if not running and not self.failure:
+                if quiet:
+                    return True
+                quiet = True
+                continue
+            quiet = False
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
 
 
 def stop(process):
-    """Ends the command and every process it started: its group, anything that left the group,
-    and anything started meanwhile, listed again at each look. A TERM, then after GRACE
-    seconds a KILL for any left, then a wait for those to end. Returns the ones still running
-    AFTER_KILL seconds after the KILL, after naming them: only a process the kernel holds
-    outlives a KILL that long."""
+    """Ends the command and every process it started (see Processes): a TERM, then after GRACE
+    seconds a KILL for any left, then a wait for those to end. Returns the Processes, with
+    `ended` False when one still ran, or could not be looked at, AFTER_KILL seconds after the
+    KILL, after naming it: only a process the kernel holds outlives a KILL that long."""
     # ADR 0014 D114
-    pids = [] if process.poll() is not None else [process.pid]
-    pids = left(process, pids, GRACE, signal.SIGTERM)
-    if pids:
-        pids = left(process, pids, AFTER_KILL, signal.SIGKILL)
-    if pids:
-        print(f"error: process {', '.join(map(str, pids))} of {shown(process.args)}"
-              f" still ran {AFTER_KILL:g} s after a KILL", file=sys.stderr, flush=True)
-    return pids
+    processes = Processes(process)
+    processes.ended = (processes.wait(GRACE, signal.SIGTERM)
+                       or processes.wait(AFTER_KILL, signal.SIGKILL))
+    if not processes.ended:
+        which = (f"process {', '.join(map(str, processes.found))} of" if processes.found
+                 else "the processes of")
+        if processes.failure:
+            print(f"error: could not tell whether {which} {shown(process.args)} ended"
+                  f" {AFTER_KILL:g} s after a KILL: {processes.failure}", file=sys.stderr,
+                  flush=True)
+        else:
+            print(f"error: {which} {shown(process.args)} still ran {AFTER_KILL:g} s after a"
+                  " KILL", file=sys.stderr, flush=True)
+    return processes
 
 
 def drain(process):
@@ -142,20 +198,21 @@ def drain(process):
 def run(command, seconds, **options):
     """`command` run to its end, as subprocess.run does, or stopped once it ran past `seconds`,
     with the return code TIMED_OUT. The command runs in a session of its own, so it can be
-    stopped whole, and a process it leaves running when it ends is named and stopped too. An
-    interrupt here is passed on to all of it before this returns: one that comes before the
-    command starts keeps it from starting, one that comes while it starts is held until it
-    exists, and one that comes during a stop is held until that stop has finished."""
+    stopped whole, and once it ends, every process of it still running is stopped and named,
+    the same way. An interrupt here is passed on to all of it before this returns: one that
+    comes before the command starts keeps it from starting, one that comes while it starts is
+    held until it exists, and one that comes during a stop is held until that stop has
+    finished."""
     # ADR 0014 D114
     process, held, stopping = None, [], []
 
     def halt(number):
         stopping.append(number)
-        running = stop(process)
-        if running:
-            print(f"error: {shown(command)} got {signal.Signals(number).name} and could not be"
-                  " stopped", file=sys.stderr, flush=True)
-        sys.exit(LEFT_RUNNING if running else 128 + number)
+        if stop(process).ended:
+            sys.exit(128 + number)
+        print(f"error: {shown(command)} got {signal.Signals(number).name} and could not be"
+              " stopped", file=sys.stderr, flush=True)
+        sys.exit(LEFT_RUNNING)
 
     def interrupted(number, _frame):
         if process is None or stopping:
@@ -163,10 +220,10 @@ def run(command, seconds, **options):
         else:
             halt(number)
 
-    def settled(running, status, output, errors):
+    def settled(ended, status, output, errors):
         if held:
-            sys.exit(LEFT_RUNNING if running else 128 + held[0])
-        return subprocess.CompletedProcess(command, LEFT_RUNNING if running else status, output,
+            sys.exit(128 + held[0] if ended else LEFT_RUNNING)
+        return subprocess.CompletedProcess(command, status if ended else LEFT_RUNNING, output,
                                            errors)
 
     previous = {}
@@ -183,23 +240,20 @@ def run(command, seconds, **options):
             output, errors = process.communicate(timeout=seconds)
         except subprocess.TimeoutExpired:
             stopping.append(0)
-            running = stop(process)
+            stopped = stop(process)
             output, errors = drain(process)
             print(f"error: {shown(command)} ran past {seconds} s and "
-                  + ("could not be stopped" if running else "was stopped"),
+                  + ("was stopped" if stopped.ended else "could not be stopped"),
                   file=sys.stderr, flush=True)
-            return settled(running, TIMED_OUT, output, errors)
-        stray = [each for each in tree(process.pid) if alive(each)]
-        if not stray:
-            return subprocess.CompletedProcess(command, process.returncode, output, errors)
+            return settled(stopped.ended, TIMED_OUT, output, errors)
         stopping.append(0)
-        print(f"warning: {shown(command)} ended and left process {named(stray)} running;"
-              " stopping it", file=sys.stderr, flush=True)
-        running = stop(process)
-        if running:
-            print(f"error: {shown(command)} ended, and what it left running could not be stopped",
+        swept = stop(process)
+        if swept.names:
+            left = ", ".join(f"{pid} ({name})" for pid, name in swept.names.items())
+            print(f"warning: {shown(command)} ended and left process {left} running; "
+                  + ("it was stopped" if swept.ended else "it could not be stopped"),
                   file=sys.stderr, flush=True)
-        return settled(running, process.returncode, output, errors)
+        return settled(swept.ended, process.returncode, output, errors)
     finally:
         for each, handler in previous.items():
             signal.signal(each, handler)
