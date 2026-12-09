@@ -483,6 +483,9 @@ final class CardRig {
         hold.isPointerOn = true
         hold.isPointerOn = false
         await clock.advance(by: .seconds(20))
+        // ADR 0013 D411
+        #expect(
+            clock.sleeping == 0, "the pointer coming and going starts no hold: \(clock.pending)")
         #expect(ended == 0)
     }
 }
