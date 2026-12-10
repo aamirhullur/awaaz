@@ -191,7 +191,6 @@ struct MeetingPanelLines: View {
             case .liveStarted: follow.marked(.live, at: here)
             case .liveEnded: follow.liveEnded(at: here)
             case .scroller: follow.marked(.scroller, at: here)
-            case .key: follow.marked(.key, at: here)
             }
         PanelProbe.note(
             "mark \(mark.kind) at \(Self.probe(here)) req \(request)"

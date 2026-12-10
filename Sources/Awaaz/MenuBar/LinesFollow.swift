@@ -45,7 +45,6 @@ nonisolated struct LinesFollow: Equatable {
         case live
         case phase
         case scroller
-        case key
     }
 
     enum Scroll {
@@ -79,7 +78,7 @@ nonisolated struct LinesFollow: Equatable {
         asked = .stay
         from = nil
         scrolling = false
-        if marker == .scroller || marker == .key {
+        if marker == .scroller {
             if reading {
                 read(to: place)
             } else {
