@@ -74,7 +74,11 @@ nonisolated struct LinesFollow: Equatable {
         !isFollowing && !place.isAtBottom
     }
 
-    mutating func began() {}
+    mutating func began() {
+        if !reading {
+            toward = nil
+        }
+    }
 
     mutating func went(_ way: Toward) {
         toward = way
@@ -201,7 +205,7 @@ nonisolated struct LinesFollow: Equatable {
         if let toward {
             isFollowing = toward == .bottom && (bottomed || place.isAtBottom)
         } else {
-            isFollowing = wasFollowing
+            isFollowing = wasFollowing && place.isAtBottom
         }
         toward = nil
         return isFollowing ? catchUp(at: place) : .hold
