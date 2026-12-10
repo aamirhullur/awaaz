@@ -49,6 +49,7 @@ extension E2E {
             case plain
             case assisted
             case keyboard
+            case bars
         }
 
         enum State: String, CaseIterable {
@@ -58,6 +59,7 @@ extension E2E {
             case idle
             case resume
             case pages
+            case settle
         }
 
         static let folder = E2EEnvironment.artifacts.appending(
@@ -71,6 +73,9 @@ extension E2E {
         static let unmarked: [Input] = [.axScroll, .axPage]
 
         static func plan(loaded: Bool, _ kind: Session) -> [(State, Input, Int)] {
+            let settles: [(State, Input, Int)] = Array(
+                repeating: (State.settle, Input.notch, 0), count: kind == .bars ? 5 : 2)
+            if kind == .bars { return settles + [(State.idle, Input.notch, 0)] }
             guard kind != .keyboard else { return [] }
             let assisted = kind == .assisted
             let inputs: [Input] = assisted ? unmarked : Input.allCases.filter { $0.key == nil }
@@ -89,7 +94,7 @@ extension E2E {
             let resume: [(State, Input, Int)] = Array(
                 repeating: (State.resume, Input.notch, 0), count: assisted ? 0 : 2)
             let pages: [(State, Input, Int)] = [(State.pages, Input.axPage, 0)]
-            return rest + jump + catchUp + idle + resume + pages
+            return rest + jump + catchUp + idle + resume + pages + (assisted ? [] : settles)
         }
 
         static func keyPlan(_ keys: [Input], rounds: Int) -> [(State, Input, Int)] {
@@ -125,7 +130,7 @@ extension E2E {
             try FileManager.default.createDirectory(
                 at: Self.folder, withIntermediateDirectories: true)
             let record = Record(file: Self.folder.appending(path: "inputs.log"))
-            for kind in [Session.plain, .assisted, .keyboard] {
+            for kind in [Session.plain, .assisted, .keyboard, .bars] {
                 try await Self.session(kind, record)
             }
         }
@@ -143,6 +148,7 @@ extension E2E {
                         appLog.path(percentEncoded: false), PanelProbe.seedFlag,
                     ] + (kind == .assisted ? [PanelProbe.assistedFlag] : [])
                         + (kind == .keyboard ? ["-AppleKeyboardUIMode", "2"] : [])
+                        + (kind == .bars ? ["-AppleShowScrollBars", "Always"] : [])
                 }
             ) { app in
                 try #require(app.statusItem).press()
@@ -183,7 +189,7 @@ extension E2E {
                         keys = try await Self.scan(
                             probe, ["opened", "tab 1", "tab 2", "tab 3", "tab 4"], quiet,
                             stopsAtFirst: true)
-                    case .assisted:
+                    case .assisted, .bars:
                         break
                     }
                 } catch {
@@ -221,7 +227,7 @@ extension E2E {
         ) async throws {
             let load = loaded ? "loaded" : "unloaded"
             let name =
-                [.idle, .resume, .pages].contains(state)
+                [.idle, .resume, .pages, .settle].contains(state)
                 ? "\(state.rawValue) \(load)"
                 : "\(state.rawValue) \(input.rawValue) \(load)"
                     + (state == .jump ? " after \(delay) ms" : "")
@@ -245,6 +251,10 @@ extension E2E {
                 try await pages(probe)
                 probe.record.note("trial \(name) end \(ending(probe))")
                 return
+            case .settle:
+                try await settle(probe)
+                probe.record.note("trial \(name) end \(ending(probe))")
+                return
             case .rest:
                 try await follow(probe)
                 _ = try await probe.tail.next("a new line", timeout: .seconds(8), grew)
@@ -262,18 +272,7 @@ extension E2E {
                 }
                 probe.record.note("saw \(line)")
             case .jump:
-                try probe.bar.set("AXValue", 0.3 as NSNumber)
-                let shown = try? await probe.app.element(
-                    .id("meeting.latest"), in: probe.panel, timeout: .seconds(2))
-                if shown == nil {
-                    probe.record.note("no latest after the ax move, notches instead")
-                    for _ in 0..<3 {
-                        try Pointer.scroll(Pointer.Wheel(lines: 1), at: probe.middle)
-                        try await pause(30)
-                    }
-                }
-                let latest = try await probe.app.element(.id("meeting.latest"), in: probe.panel)
-                _ = try await probe.tail.quiet(for: 500, timeout: 4000)
+                let latest = try await leave(probe)
                 if input == .axScroll { row = rowAbove(probe) }
                 if [.knob, .trackClick].contains(input) {
                     try await reveal(barSpot(input, probe), probe)
@@ -286,6 +285,44 @@ extension E2E {
             try await send(input, state, row, probe)
             try await pause(1500)
             probe.record.note("trial \(name) end \(ending(probe))")
+        }
+
+        static func leave(_ probe: Panel) async throws -> AXElement {
+            try probe.bar.set("AXValue", 0.3 as NSNumber)
+            let shown = try? await probe.app.element(
+                .id("meeting.latest"), in: probe.panel, timeout: .seconds(2))
+            if shown == nil {
+                probe.record.note("no latest after the ax move, notches instead")
+                for _ in 0..<3 {
+                    try Pointer.scroll(Pointer.Wheel(lines: 1), at: probe.middle)
+                    try await pause(30)
+                }
+            }
+            let latest = try await probe.app.element(.id("meeting.latest"), in: probe.panel)
+            _ = try await probe.tail.quiet(for: 500, timeout: 4000)
+            return latest
+        }
+
+        static func settle(_ probe: Panel) async throws {
+            try await follow(probe)
+            let latest = try await leave(probe)
+            probe.record.note("press latest")
+            try latest.press()
+            probe.record.note("pressed")
+            let line = try? await probe.tail.next("a new line", timeout: .seconds(8), grew)
+            probe.record.note("settle next line \(line != nil)")
+            let quiet = try await probe.tail.quiet(for: 700, timeout: 4000)
+            probe.record.note("settle rests quiet \(quiet) \(resting(probe))")
+        }
+
+        static func resting(_ probe: Panel) -> String {
+            _ = probe.tail.lines()
+            guard let rest = probe.tail.rest else { return "short unknown" }
+            let bottom = rest.content - rest.visible
+            let clip = probe.tail.clip.map { String(format: "%.1f", bottom - $0) } ?? "unknown"
+            return "short \(String(format: "%.1f", bottom - rest.offset)) clip short \(clip)"
+                + " following \(probe.tail.following.map { "\($0)" } ?? "unknown")"
+                + " latest \(probe.panel.first(.id("meeting.latest")) != nil)"
         }
 
         static func ending(_ probe: Panel) -> String {
@@ -590,6 +627,8 @@ extension E2E {
         final class Tail {
             let file: URL
             private(set) var following: Bool?
+            private(set) var rest: (offset: Double, content: Double, visible: Double)?
+            private(set) var clip: Double?
             private var offset: UInt64 = 0
             private var partial = ""
 
@@ -610,6 +649,18 @@ extension E2E {
                 for part in parts {
                     if part.contains(" following true ") { following = true }
                     if part.contains(" following false ") { following = false }
+                    let words = part.split(separator: " ")
+                    if words.count > 10, words[2] == "moved", words[7] == "->" {
+                        let place = words[8].split(separator: "/").compactMap { Double($0) }
+                        if place.count == 2, let visible = Double(words[10]) {
+                            rest = (place[0], place[1], visible)
+                        }
+                    }
+                    if words.count > 5, words[2] == "clip", words[3] == "clip",
+                        let y = Double(words[5])
+                    {
+                        clip = y
+                    }
                 }
                 return parts
             }

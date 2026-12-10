@@ -51,8 +51,8 @@ struct OverlayScroller: NSViewRepresentable {
                 stop()
                 return
             }
-            pin()
             PanelProbe.watch(scroll)
+            pin()
             guard scroll !== watched else { return }
             stop()
             watched = scroll
