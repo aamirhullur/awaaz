@@ -78,7 +78,7 @@ nonisolated enum E2EMode {
         let file = pressReadLog(in: root)
         let app = NSApplication.shared
         let note =
-            "\(Int(ProcessInfo.processInfo.systemUptime * 1000)) ms, active \(app.isActive), key window \(app.keyWindow?.identifier?.rawValue ?? "none"): \(line)\n"
+            "\(Int(ProcessInfo.processInfo.systemUptime * 1000)) ms, active \(app.isActive), key window \(OwnWindows.keyWindow): \(line)\n"
         let before = (try? Data(contentsOf: file)) ?? Data()
         do {
             try (before + Data(note.utf8)).write(to: file, options: .atomic)

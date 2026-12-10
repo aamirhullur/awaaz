@@ -58,7 +58,8 @@ final class TakeCoordinator {
         var pointer: @MainActor () -> CGPoint? = { CGEvent(source: nil)?.location }
         var ownWindowCovers: @MainActor (CGPoint) -> Bool = { OwnWindows.cover($0) }
         // ADR 0006 D46
-        var ownPanelHoldsKeys: @MainActor () -> Bool = { OwnWindows.holdTheKeysWhileInactive() }
+        var pressGivesWay: @MainActor () -> Bool = { OwnWindows.pressGivesWay() }
+        var frontChanges: @MainActor () -> AsyncStream<Void> = { FrontChanges.stream() }
         // ADR 0013 D416
         var notePressRead: @MainActor (String) -> Void = { _ in }
         var carryEvents: @MainActor () -> any CarryEvents = { GlobalCarryEvents() }
@@ -323,7 +324,8 @@ final class TakeCoordinator {
     @ObservationIgnored private let frontApp: @MainActor () -> FrontApp?
     @ObservationIgnored private let pointer: @MainActor () -> CGPoint?
     @ObservationIgnored private let ownWindowCovers: @MainActor (CGPoint) -> Bool
-    @ObservationIgnored private let ownPanelHoldsKeys: @MainActor () -> Bool
+    @ObservationIgnored private let pressGivesWay: @MainActor () -> Bool
+    @ObservationIgnored private let frontChanges: @MainActor () -> AsyncStream<Void>
     @ObservationIgnored private let notePressRead: @MainActor (String) -> Void
     @ObservationIgnored private let landingSettle: Duration
     @ObservationIgnored let boxes: BoxesModel
@@ -367,7 +369,8 @@ final class TakeCoordinator {
         frontApp = parts.frontApp
         pointer = parts.pointer
         ownWindowCovers = parts.ownWindowCovers
-        ownPanelHoldsKeys = parts.ownPanelHoldsKeys
+        pressGivesWay = parts.pressGivesWay
+        frontChanges = parts.frontChanges
         notePressRead = parts.notePressRead
         landingSettle = parts.landingSettle
         boxes = BoxesModel(defaults: parts.defaults)
@@ -1046,8 +1049,8 @@ final class TakeCoordinator {
         undoing = nil
         preview.autoHides = true
         // ADR 0006 D46
-        let givesWay = ownPanelHoldsKeys()
-        notePressRead("press, the panel holds the keys: \(givesWay)")
+        let givesWay = pressGivesWay()
+        notePressRead("press, gives way: \(givesWay)")
         dictating?(.began(pressedAt))
         notePressRead("press, gave way")
         let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
@@ -1107,16 +1110,22 @@ final class TakeCoordinator {
 
     // ADR 0006 D46
     private func readOnceTheKeysAreBack(take id: UUID, rawShortcutHeld rawHeld: Bool) {
-        let front = windowReader.frontmostApp()?.pid
-        notePressRead(
-            "read starts, front app \(front.map(String.init) ?? "none"), awaaz \(getpid())")
+        let reader = windowReader
+        let own = getpid()
+        let fronts = frontChanges()
         let context = context
         let landing = landing
         let started = ContinuousClock.now
         sessions[id]?.pressRead = Task { [weak self] in
             guard let self else { return }
+            let front = await settled(hearing: fronts, within: Self.keysBackLimit) {
+                reader.frontmostApp().map(\.pid).flatMap { $0 == own ? nil : $0 }
+            }
+            notePressRead(
+                "front app \(front.map(String.init) ?? "still awaaz"), after \((ContinuousClock.now - started).milliseconds) ms"
+            )
             var back: FocusSnapshot?
-            if let front, front != getpid() {
+            if let front {
                 let changes = await AccessibilityRequests.ask(front) {
                     landing.focusChanges(in: front)
                 }
@@ -1852,7 +1861,7 @@ final class TakeCoordinator {
 
     static let landingChecks = 4
     // ADR 0006 D46
-    static let keysBackLimit: Duration = .seconds(1)
+    static let keysBackLimit: Duration = .seconds(2)
 
     // ADR 0005 D32
     private func land(in front: FrontApp) async -> Found {
@@ -1919,12 +1928,19 @@ final class TakeCoordinator {
         in pid: pid_t, hearing changes: AsyncStream<Void>, within deadline: Duration,
         where accepts: @escaping @Sendable (FocusSnapshot) -> Bool
     ) async -> FocusSnapshot? {
-        let found = { [focus] () async -> FocusSnapshot? in
+        await settled(hearing: changes, within: deadline) { [focus] () async -> FocusSnapshot? in
             guard let now = await AccessibilityRequests.ask(pid, { focus.snapshot() }),
                 now.pid == pid, accepts(now)
             else { return nil }
             return now
         }
+    }
+
+    // ADR 0005 D32
+    private func settled<Found>(
+        hearing changes: AsyncStream<Void>, within deadline: Duration,
+        _ found: () async -> Found?
+    ) async -> Found? {
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         wake.yield()
         return await withDiscardingTaskGroup { group in
