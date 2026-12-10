@@ -1,3 +1,4 @@
+import AwaazContext
 import AwaazCore
 import AwaazInsert
 import Foundation
@@ -5,7 +6,10 @@ import Synchronization
 
 extension TakeCoordinator.Parts {
     // ADR 0013 D58
-    mutating func e2e(root: URL, heard: String, carries: Bool = E2EMode.carries) {
+    mutating func e2e(
+        root: URL, heard: String, carries: Bool = E2EMode.carries,
+        readsFocus: Bool = E2EMode.readsFocus
+    ) {
         let outside = E2EOutside()
         let log = LandingLog(file: E2EMode.landingLog(in: root))
         // ADR 0013 D59
@@ -24,6 +28,11 @@ extension TakeCoordinator.Parts {
         otherAudio = outside
         rawShortcutHeld = { false }
         frontApp = { nil }
+        // ADR 0013 D416
+        if readsFocus {
+            focus = AccessibilityFocusReader()
+            accessibility = SystemAccessibility()
+        }
         if carries {
             focus = AccessibilityFocusReader()
             landing = ClickOnlyLanding()
