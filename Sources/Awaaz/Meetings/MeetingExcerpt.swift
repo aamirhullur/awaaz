@@ -1,4 +1,6 @@
 import AwaazMeetings
+import AwaazSpeakers
+import AwaazStore
 import Foundation
 
 // ADR 0017 D22
@@ -21,11 +23,29 @@ struct MeetingExcerpt: Equatable {
         // ADR 0017 D45
         var settled: String?
         var provisional: String?
+        // ADR 0016 D25
+        var voice: LiveSpeakers.Label?
+        // ADR 0017 D55
+        var invited: String?
+        // ADR 0016 D26
+        var voiceprint: String?
 
         var speaker: String? { provisional ?? settled }
+
+        // ADR 0017 D55
+        var name: String? {
+            let names: [MeetingSpeakerRecord.NameSource: String?] = [
+                .meet: speaker, .calendar: invited, .voiceprint: voiceprint,
+            ]
+            return SpeakerNameOrder.first(names.compactMapValues(\.self))?.name
+        }
     }
 
     private(set) var rows: [Row] = []
+    private var speakers = LiveSpeakers()
+    // ADR 0017 D55
+    private(set) var invited: String?
+    private var meetNamed = false
     private var marks: [Double] = []
     private var made = 0
 
@@ -38,6 +58,10 @@ struct MeetingExcerpt: Equatable {
                 case .line(let track, let text) = rows[index].content
             {
                 rows[index].content = .line(track, text + " " + line.text)
+                if line.end > rows[index].end, let voice = rows[index].voice {
+                    // ADR 0016 D25
+                    rows[index].voice = LiveSpeakers.Label(speaker: voice.speaker, holds: false)
+                }
                 rows[index].end = max(rows[index].end, line.end)
                 continue
             }
@@ -68,6 +92,59 @@ struct MeetingExcerpt: Equatable {
             rows[index] = row
             changed = true
         }
+        meetNamed = meetNamed || rows.contains { $0.speaker != nil }
+        return offerCalendar() || changed
+    }
+
+    // ADR 0016 D25
+    mutating func label(by live: LiveVoices, voiceprints: [Voiceprint] = []) -> Bool {
+        var changed = false
+        for index in rows.indices where rows[index].content.track == .call {
+            let row = rows[index]
+            guard row.voice?.holds != true else { continue }
+            let voice = speakers.label(from: row.start, to: row.end, shown: row.voice, by: live)
+            guard voice != row.voice else { continue }
+            rows[index].voice = voice
+            changed = true
+        }
+        // ADR 0016 D26
+        let given = Set(rows.compactMap(\.speaker))
+        _ = speakers.name(
+            by: live, against: voiceprints.map(\.embedding),
+            taken: Set(voiceprints.indices.filter { given.contains(voiceprints[$0].name) }))
+        for index in rows.indices where rows[index].content.track == .call {
+            let name = rows[index].voice?.speaker
+                .flatMap { speakers.voiceprint(of: $0) }.map { voiceprints[$0].name }
+            guard name != rows[index].voiceprint else { continue }
+            rows[index].voiceprint = name
+            changed = true
+        }
+        return offerCalendar() || changed
+    }
+
+    // ADR 0017 D55
+    mutating func invite(_ name: String?) -> Bool {
+        guard name != invited else { return false }
+        invited = name
+        _ = offerCalendar()
+        return true
+    }
+
+    // ADR 0017 D55
+    private var calendar: String? {
+        guard let invited, !meetNamed, !rows.contains(where: { $0.voiceprint == invited })
+        else { return nil }
+        return invited
+    }
+
+    private mutating func offerCalendar() -> Bool {
+        let name = calendar
+        var changed = false
+        for index in rows.indices
+        where rows[index].content.track == .call && rows[index].invited != name {
+            rows[index].invited = name
+            changed = true
+        }
         return changed
     }
 
@@ -96,7 +173,8 @@ struct MeetingExcerpt: Equatable {
             guard before != .dictation, after != .dictation else { return }
         }
         made += 1
-        rows.insert(
-            Row(id: made, start: start, end: end, content: content, phrase: phrase), at: index)
+        var row = Row(id: made, start: start, end: end, content: content, phrase: phrase)
+        if content.track == .call { row.invited = calendar }
+        rows.insert(row, at: index)
     }
 }

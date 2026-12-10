@@ -207,14 +207,18 @@ struct LiveVoicesBenchTests {
         mutating func add(_ samples: [Float], at start: Double) async throws {
             let first = WindowFeed.sample(at: start)
             for slice in feed.slices(of: samples, at: first) {
-                try await run(final: false, silentUntil: first)
+                try await run(final: false, silentUntil: first, silenceGoesOn: samples.isEmpty)
                 feed.append(slice)
             }
-            try await run(final: false, silentUntil: first)
+            try await run(final: false, silentUntil: first, silenceGoesOn: samples.isEmpty)
         }
 
-        mutating func run(final: Bool, silentUntil end: Int = 0) async throws {
-            let ready = feed.ready(final: final, silentUntil: end)
+        mutating func run(
+            final: Bool, silentUntil end: Int = 0, silenceGoesOn: Bool = false
+        )
+            async throws
+        {
+            let ready = feed.ready(final: final, silentUntil: end, silenceGoesOn: silenceGoesOn)
             if !ready.run.isEmpty {
                 let analysis = try await SpeakerPass.analyze(
                     feed.audio, windows: ready.run, models: models, config: Self.config,
@@ -309,6 +313,8 @@ struct LiveVoicesBenchTests {
         case follows
         case firstSticks = "first sticks"
         case sticksAfterAMinute = "sticks after 1 min"
+        // ADR 0016 D25
+        case holdsOnceHeard = "holds once every window ran"
     }
 
     struct Shown {
@@ -320,6 +326,7 @@ struct LiveVoicesBenchTests {
         var changes = 0
         var late = 0
         var changed: Set<Int> = []
+        var held: Set<Int> = []
 
         init(_ settle: Settle, lines: Int) {
             self.settle = settle
@@ -328,15 +335,19 @@ struct LiveVoicesBenchTests {
             first = Array(repeating: nil, count: lines)
         }
 
-        mutating func see(_ heard: [Int: Int], shown: [Int], at time: Double) {
+        mutating func see(
+            _ heard: [Int: Int], shown: [Int], heardThrough: Set<Int>, at time: Double
+        ) {
             for (line, voice) in heard {
                 switch settle {
+                case .holdsOnceHeard: if !held.contains(line) { self.voice[line] = voice }
                 case .follows: self.voice[line] = voice
                 case .firstSticks: if self.voice[line] == nil { self.voice[line] = voice }
                 case .sticksAfterAMinute:
                     if self.voice[line] == nil || time < 60 { self.voice[line] = voice }
                 }
             }
+            if settle == .holdsOnceHeard { held.formUnion(heardThrough) }
             for line in shown {
                 guard let voice = self.voice[line] else { continue }
                 let label = numbers[voice] ?? numbers.count + 1
@@ -369,7 +380,10 @@ struct LiveVoicesBenchTests {
             for line in visible.suffix(30) {
                 heard[line] = rule.voice(from: lines[line].start, to: lines[line].end)
             }
-            for index in shown.indices { shown[index].see(heard, shown: visible, at: time) }
+            let heardThrough = Set(visible.filter { rule.hasHeard(through: lines[$0].end) })
+            for index in shown.indices {
+                shown[index].see(heard, shown: visible, heardThrough: heardThrough, at: time)
+            }
         }
         for (index, event) in played.events.enumerated() {
             let start = max(event.at, busy)
@@ -587,6 +601,8 @@ protocol LiveRule {
     var voices: Int { get }
     mutating func take(_ analysis: WindowAnalysis, after all: ArraySlice<WindowAnalysis>) throws
     func voice(from start: Double, to end: Double) -> Int?
+    // ADR 0016 D25
+    func hasHeard(through end: Double) -> Bool
 }
 
 struct Join: LiveRule {
@@ -600,6 +616,10 @@ struct Join: LiveRule {
 
     func voice(from start: Double, to end: Double) -> Int? {
         live.voice(from: start, to: end)
+    }
+
+    func hasHeard(through end: Double) -> Bool {
+        live.hasHeard(through: end)
     }
 }
 
@@ -684,5 +704,9 @@ struct Recluster: LiveRule {
             return fromSorting[speaker]
         }
         return live.voice(from: start, to: end).flatMap { fromLive[$0] }
+    }
+
+    func hasHeard(through end: Double) -> Bool {
+        live.hasHeard(through: end)
     }
 }

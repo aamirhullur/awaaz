@@ -45,10 +45,10 @@ public final class SpeakerPass: VoiceSorting {
         precondition(!finishing, "a pass takes no audio once it finishes")
         let first = WindowFeed.sample(at: start)
         for slice in feed.slices(of: samples, at: first) {
-            try await run(final: false, silentUntil: first)
+            try await run(final: false, silentUntil: first, silenceGoesOn: samples.isEmpty)
             feed.append(slice)
         }
-        try await run(final: false, silentUntil: first)
+        try await run(final: false, silentUntil: first, silenceGoesOn: samples.isEmpty)
         try Task.checkCancellation()
     }
 
@@ -86,8 +86,10 @@ public final class SpeakerPass: VoiceSorting {
     }
 
     // ADR 0016 D8
-    private func run(final: Bool, silentUntil end: Int = 0) async throws {
-        let ready = feed.ready(final: final, silentUntil: end)
+    private func run(
+        final: Bool, silentUntil end: Int = 0, silenceGoesOn: Bool = false
+    ) async throws {
+        let ready = feed.ready(final: final, silentUntil: end, silenceGoesOn: silenceGoesOn)
         if !ready.run.isEmpty {
             try Task.checkCancellation()
             let models = try await loaded()
