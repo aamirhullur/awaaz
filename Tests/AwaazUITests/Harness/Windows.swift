@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 
-// ADR 0013 D415
+// ADR 0013 D418
 @MainActor
 enum Windows {
     private static var made: [HarnessWindow] = []
@@ -71,7 +71,7 @@ final class ActiveWindow: HarnessWindow {
     }
 }
 
-// ADR 0013 D415
+// ADR 0013 D418
 nonisolated struct ClosesItsWindows: SuiteTrait, TestTrait, TestScoping {
     nonisolated struct LeftOpen: Error, CustomStringConvertible {
         let windows: [String]
