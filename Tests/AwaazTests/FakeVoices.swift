@@ -4,6 +4,8 @@ import Foundation
 import Synchronization
 import Testing
 
+@testable import AwaazSpeakers
+
 nonisolated final class FakeVoices: VoiceSorting, Sendable {
     struct Added: Equatable {
         let start: Double
@@ -14,6 +16,9 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
 
     private struct State {
         var added: [Added] = []
+        var silences: [Double] = []
+        var offers: [Added] = []
+        var heard: [(start: Double, end: Double, speaker: Int?)] = []
         var log: [String] = []
         var adding = 0
         var finishes = 0
@@ -34,13 +39,15 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     private let speech: [TimeInterval]?
     private let addFails: Bool
     private let finishFails: Bool
+    private let tellsVoices: Bool
     private let onCancel: @Sendable () -> Void
 
     init(
         speakers: [Int?] = [], centroids: [[Float]] = [], speech: [TimeInterval]? = nil,
-        addFails: Bool = false, finishFails: Bool = false,
+        addFails: Bool = false, finishFails: Bool = false, tellsVoices: Bool = false,
         onCancel: @escaping @Sendable () -> Void = {}
     ) {
+        self.tellsVoices = tellsVoices
         self.speakers = speakers
         self.centroids = centroids
         self.speech = speech
@@ -50,6 +57,8 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     }
 
     var added: [Added] { state.withLock { $0.added } }
+    var silences: [Double] { state.withLock { $0.silences } }
+    var offers: [Added] { state.withLock { $0.offers } }
     var log: [String] { state.withLock { $0.log } }
     var adding: Int { state.withLock { $0.adding } }
     var finishes: Int { state.withLock { $0.finishes } }
@@ -85,6 +94,17 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     }
 
     func add(_ samples: [Float], at start: TimeInterval) async throws {
+        // ADR 0016 D25
+        state.withLock {
+            $0.offers.append(Added(start: start, end: start + Double(samples.count) / 16_000))
+        }
+        if samples.isEmpty {
+            state.withLock {
+                $0.silences.append(start)
+                $0.heard.append((start, start, nil))
+            }
+            return
+        }
         state.withLock { $0.adding += 1 }
         defer { state.withLock { $0.adding -= 1 } }
         await withTaskCancellationHandler {
@@ -108,12 +128,50 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             throw Failure()
         }
         state.withLock {
-            $0.added.append(Added(start: start, end: start + Double(samples.count) / 16_000))
+            let end = start + Double(samples.count) / 16_000
+            let speaker = speakers.indices.contains($0.added.count) ? speakers[$0.added.count] : nil
+            $0.added.append(Added(start: start, end: end))
+            $0.heard.append((start, end, speaker))
             $0.log.append("added")
         }
     }
 
-    func voicesSoFar() async -> LiveVoices? { nil }
+    // ADR 0016 D25
+    func voicesSoFar() async -> LiveVoices? {
+        guard tellsVoices else { return nil }
+        var live = LiveVoices()
+        for heard in state.withLock({ $0.heard }) {
+            live.take(Self.window(through: heard.end, from: heard.start, speaker: heard.speaker))
+        }
+        return live
+    }
+
+    static func window(
+        through end: Double, from start: Double, speaker: Int?
+    )
+        -> WindowAnalysis
+    {
+        let offset = end - 10
+        let weights = (0..<20).map { frame -> [Float] in
+            let time = offset + Double(frame) * 0.5
+            return (0..<3).map { local in
+                local == 0 && speaker != nil && time + 0.5 > start && time < end ? 1 : 0
+            }
+        }
+        let embeddings = speaker.map { speaker in
+            [
+                TimedEmbedding(
+                    chunkIndex: 0, speakerIndex: 0, startFrame: 0, endFrame: 20, frameWeights: [],
+                    startTime: 0, endTime: 0,
+                    embedding256: (0..<3).map { $0 == speaker ? 1 : 0 }, rho128: [])
+            ]
+        }
+        return WindowAnalysis(
+            SegmentationOutput(
+                logProbs: [], speakerWeights: [weights], numChunks: 1, numFrames: 20,
+                numSpeakers: 3, chunkOffsets: [offset], frameDuration: 0.5),
+            embeddings ?? [])
+    }
 
     func finish() async throws -> SpeakerSorting {
         await withTaskCancellationHandler {

@@ -101,9 +101,11 @@ extension CalendarEvent.Attendee {
             ? address.absoluteString.dropFirst("mailto:".count).removingPercentEncoding : nil
         let kind: Kind =
             switch participant.participantType {
+            case .person: .person
             case .room, .resource: .room
             case .group: .group
-            default: .person
+            // ADR 0017 D55
+            default: .unknown
             }
         self.init(
             name: participant.name, email: email, kind: kind, isYou: participant.isCurrentUser,

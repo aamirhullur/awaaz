@@ -9,14 +9,15 @@ extension MeetingCoordinator {
     @concurrent
     nonisolated static func completeSorting(
         of meeting: UUID, with sorting: SpeakerSorting?, marks: MeetMarks? = nil,
-        in store: TakeStore
+        invited: String? = nil, in store: TakeStore
     ) async {
         let logger = Logger.app
-        if sorting != nil || marks?.isEmpty == false {
+        // ADR 0017 D55
+        if sorting != nil || marks?.isEmpty == false || invited != nil {
             do {
                 let lines = try store.meeting(id: meeting)?.lines ?? []
                 let assignment = SpeakerAssignment(
-                    lines, by: sorting, marks: marks,
+                    lines, by: sorting, marks: marks, invited: invited,
                     voiceprints: sorting == nil ? [] : voiceprints(in: store))
                 try store.completeSpeakerSorting(
                     of: meeting, speakers: assignment.speakers, lines: assignment.lines)
@@ -25,7 +26,7 @@ extension MeetingCoordinator {
                 }
                 // ADR 0017 D44
                 logger.notice(
-                    "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers, \(named(.meet), privacy: .public) named by Meet and \(named(.voiceprint), privacy: .public) by voiceprint"
+                    "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers, \(named(.meet), privacy: .public) named by Meet, \(named(.calendar), privacy: .public) by the calendar and \(named(.voiceprint), privacy: .public) by voiceprint"
                 )
                 return
             } catch {
@@ -38,6 +39,12 @@ extension MeetingCoordinator {
         } catch {
             logger.error("meeting \(meeting, privacy: .public) ready not stored: \(error)")
         }
+    }
+
+    // ADR 0016 D26
+    @concurrent
+    nonisolated static func liveVoiceprints(in store: TakeStore) async -> [Voiceprint] {
+        voiceprints(in: store)
     }
 
     // ADR 0007 D114

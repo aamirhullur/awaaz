@@ -129,7 +129,7 @@ struct MeetingPanelContent: View {
     }
 
     private var names: ShortNames {
-        ShortNames(people + excerpt.rows.compactMap(\.speaker))
+        ShortNames(people + excerpt.rows.compactMap(\.name))
     }
 
     private var lines: some View {

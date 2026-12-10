@@ -116,4 +116,90 @@ import Testing
         #expect(context.knownNames == ["Mira Castellanos", "Quillon", "Kestrel"])
         #expect(Self.context("standup with quillon", quillon).companies == [])
     }
+
+    // ADR 0017 D55
+    static let zoom = "us.zoom.xos"
+
+    static func invited(
+        _ attendees: [Attendee], link: String? = "https://zoom.us/j/4155550123",
+        app: String? = zoom, isBrowser: Bool = false
+    ) -> String? {
+        let start = Date(timeIntervalSinceReferenceDate: 812_000_000)
+        return MeetingEventContext(
+            CalendarEvent(
+                title: "Sync", start: start, end: start, origin: .own,
+                url: link.flatMap(URL.init(string:)), attendees: attendees),
+            callApp: app, isBrowser: isBrowser
+        ).invited
+    }
+
+    @Test func theOneOtherPersonInvitedIsTheInvitee() {
+        let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
+        let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        let ines = Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example")
+        #expect(Self.invited([you, jonah]) == "Jonah Abernathy")
+        #expect(Self.invited([you, jonah, ines]) == nil, "two others: no guess")
+        #expect(Self.invited([you]) == nil)
+        let again = Attendee(name: "mira castellanos", email: "mira@kestrel.example")
+        #expect(
+            Self.invited([you, jonah, again]) == "Jonah Abernathy",
+            "the person listed again is still the person")
+        let declined = Attendee(
+            name: "Ines Okafor", email: "ines@orbitlabs.example", response: .declined)
+        #expect(Self.invited([you, jonah, declined]) == "Jonah Abernathy")
+        let room = Attendee(name: "Studio 4B", email: "studio4b@rooms.example", kind: .room)
+        #expect(Self.invited([you, jonah, room]) == "Jonah Abernathy")
+        let twice = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        #expect(Self.invited([you, jonah, twice]) == "Jonah Abernathy")
+        let nameless = Attendee(name: nil, email: "ops@kestrel.example")
+        #expect(
+            Self.invited([you, jonah, nameless]) == nil,
+            "someone with no name is still someone else")
+    }
+
+    @Test func anInviteeOfNoKnownKindOrAGroupLeavesTheCallUnnamed() {
+        let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
+        let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        let unknown = Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example", kind: .unknown)
+        let group = Attendee(name: "Design list", email: "design@kestrel.example", kind: .group)
+        #expect(Self.invited([you, unknown]) == nil)
+        #expect(Self.invited([you, group]) == nil)
+        #expect(
+            Self.invited([you, jonah, unknown]) == nil, "an entry of no known kind may be a person")
+        #expect(Self.invited([you, jonah, group]) == nil, "a list may bring several people")
+        let declinedGroup = Attendee(
+            name: "Design list", email: "design@kestrel.example", kind: .group,
+            response: .declined)
+        #expect(Self.invited([you, jonah, declinedGroup]) == "Jonah Abernathy")
+    }
+
+    @Test func theOwnersOwnAddressUnderAnotherNameIsTheOwnerButANamesakeIsSomeoneElse() {
+        let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
+        let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        let alias = Attendee(name: "M. Castellanos", email: "MIRA@kestrel.example")
+        #expect(Self.invited([you, jonah, alias]) == "Jonah Abernathy")
+        let namesake = Attendee(name: "Mira Castellanos", email: "mira@orbitlabs.example")
+        #expect(Self.invited([you, namesake]) == "Mira Castellanos")
+        #expect(
+            Self.invited([you, jonah, namesake]) == nil, "two other people, one named as the owner")
+    }
+
+    @Test func onlyAnEventLinkingACallTheRecordedAppCanBeNamesTheInvitee() {
+        let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
+        let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        #expect(Self.invited([you, jonah]) == "Jonah Abernathy")
+        #expect(Self.invited([you, jonah], link: nil) == nil, "no link: any huddle could match")
+        #expect(Self.invited([you, jonah], app: "com.microsoft.teams2") == nil)
+        #expect(Self.invited([you, jonah], app: nil) == nil)
+        #expect(
+            Self.invited(
+                [you, jonah], link: "https://meet.google.com/abc-defg-hij",
+                app: "com.google.Chrome", isBrowser: true) == "Jonah Abernathy")
+        #expect(
+            MeetingEventContext(
+                CalendarEvent(
+                    title: "Sync", start: .now, end: .now, origin: .own,
+                    url: URL(string: "https://zoom.us/j/1"), attendees: [you, jonah])
+            ).invited == nil, "a context read with no call app names no one")
+    }
 }
