@@ -37,6 +37,7 @@ enum PanelProbe {
     private static var opened = false
     private static var handle: FileHandle?
     private static var monitor: Any?
+    private static var style: NSKeyValueObservation?
     private static var observers: [any NSObjectProtocol] = []
     private static weak var watched: NSScrollView?
     private static var clipY: CGFloat?
@@ -57,6 +58,10 @@ enum PanelProbe {
         clip.postsBoundsChangedNotifications = true
         clipY = clip.bounds.origin.y
         note("watch scroll \(ObjectIdentifier(scroll).hashValue) clip y \(clip.bounds.origin.y)")
+        styled("at watch")
+        style = scroll.observe(\.scrollerStyle) { _, _ in
+            MainActor.assumeIsolated { styled("changed") }
+        }
         observers = [
             observe(NSScrollView.willStartLiveScrollNotification, on: scroll, "live start"),
             observe(NSScrollView.didLiveScrollNotification, on: scroll, "live scroll"),
@@ -71,6 +76,20 @@ enum PanelProbe {
         NotificationCenter.default.addObserver(forName: name, object: view, queue: nil) { _ in
             MainActor.assumeIsolated { noted(label) }
         }
+    }
+
+    private static func styled(_ why: String) {
+        guard let scroll = watched else { return }
+        let bar = scroll.verticalScroller.map { "\(type(of: $0)) width \($0.frame.width)" }
+        note(
+            "style \(why) \(name(scroll.scrollerStyle))"
+                + " preferred \(name(NSScroller.preferredScrollerStyle))"
+                + " bar \(bar ?? "none") clip width \(scroll.contentView.bounds.width)"
+                + " content width \(scroll.documentView?.frame.width ?? 0)")
+    }
+
+    private static func name(_ style: NSScroller.Style) -> String {
+        style == .overlay ? "overlay" : "legacy"
     }
 
     private static func noted(_ label: String) {
