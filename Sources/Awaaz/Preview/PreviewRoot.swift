@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 // ADR 0011 D275
 struct PreviewRoot: View {
@@ -38,4 +39,33 @@ struct PreviewRoot: View {
 extension Transaction {
     // ADR 0011 D390
     @Entry var panelGrowth: Brand.Motion.Growth?
+}
+
+// ADR 0011 D390
+nonisolated final class PanelGrowthProbe: Sendable {
+    nonisolated struct Sighting: Equatable, Sendable {
+        let axis: Axis
+        let animation: Animation?
+        let fromGrowth: Bool
+    }
+
+    private let seen = Mutex<[Sighting]>([])
+
+    func saw(_ axis: Axis, _ animation: Animation?, fromGrowth: Bool) {
+        let sighting = Sighting(axis: axis, animation: animation, fromGrowth: fromGrowth)
+        seen.withLock { $0.append(sighting) }
+    }
+
+    var sightings: [Sighting] {
+        seen.withLock { $0 }
+    }
+
+    func forget() {
+        seen.withLock { $0.removeAll() }
+    }
+}
+
+extension EnvironmentValues {
+    // ADR 0011 D390
+    @Entry var panelGrowthProbe: PanelGrowthProbe? = nil
 }

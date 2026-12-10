@@ -117,7 +117,8 @@ public enum Brand {
         public static let panelShow: Animation = .spring(response: 0.32, dampingFraction: 1.0)
         public static let panelHide: Animation = .spring(response: 0.24, dampingFraction: 1.0)
         // ADR 0011 D68
-        public static let panelGrow: Animation = .spring(response: 0.28, dampingFraction: 1.0)
+        public static let panelGrow: Animation = .spring(panelGrowSpring)
+        public static let panelGrowSpring = Spring(response: 0.28, dampingRatio: 1.0)
         public static let stateSwap: Animation = .spring(stateSwapSpring)
         public static let stateSwapSpring = Spring(response: 0.22, dampingRatio: 1.0)
         // ADR 0011 D69

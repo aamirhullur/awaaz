@@ -34,6 +34,7 @@ READER = re.compile(r"e5rt|nilError|create_precompiled_compute_operation")
 ENDED = re.compile(
     r"^\S+ Test (?!run with |case )(.+?)(?: with \d+ test cases?)?"
     r" (?:(passed|failed) after |(skipped)\b)", re.MULTILINE)
+SKIPPED = re.compile(r'^\S+ Test (.+?) skipped(?:: "(.*)")?', re.MULTILINE)
 ABORT = re.compile(r"Terminating app due to|Fatal error:|libc\+\+abi: terminating")
 SHOWN = 300
 
@@ -88,6 +89,16 @@ def one_round(bundles, groups, folder, limit, jobs):
     shutil.rmtree(strips, ignore_errors=True)
     began = time.monotonic()
     unwarmed = verify.warm_text_reader(bundles, folder, limit)
+    warm_logs = "\n".join(log.read_text(errors="replace")
+                          for log in sorted(folder.glob(f"{TARGET}-warm-*.log")))
+    if unwarmed is not None:
+        warm_up, warm = "read nothing", unwarmed
+    elif verify.WARMED in warm_logs:
+        warm_up, warm = "read", "read a line"
+    else:
+        # ADR 0013 D414
+        warm_up = "skipped"
+        warm = f"skipped, as every test that reads text does: {verify.NO_READER}"
     warm_seconds = time.monotonic() - began
     extra = {CAPTURE_KEY: str(captures.resolve())}
     logs = [folder / f"{TARGET}-{index}.log" for index in range(len(groups))]
@@ -108,8 +119,7 @@ def one_round(bundles, groups, folder, limit, jobs):
             shard.update(shard_ending(status, shard_text, pid, since, folder, log))
         shards.append(shard)
     text = "\n".join(texts)
-    warm_text = "\n".join(log.read_text(errors="replace")
-                          for log in sorted(folder.glob(f"{TARGET}-warm-*.log")))
+    warm_text = warm_logs
     outcomes = [done or skipped for _, done, skipped in ENDED.findall(text)]
     listed = sum(shard["listed"] for shard in shards)
     passed = outcomes.count("passed")
@@ -121,8 +131,8 @@ def one_round(bundles, groups, folder, limit, jobs):
         if READER.search(line) and line.strip()[:SHOWN] not in reader:
             reader.append(line.strip()[:SHOWN])
     return {
-        "warmed": unwarmed is None,
-        "warm": "read a line" if unwarmed is None else unwarmed,
+        "warm_up": warm_up,
+        "warm": warm,
         "warm_seconds": round(warm_seconds, 1),
         "seconds": round(seconds, 1),
         "shards": shards,
@@ -130,6 +140,8 @@ def one_round(bundles, groups, folder, limit, jobs):
         "passed": passed,
         "failed": failed,
         "skipped": skipped,
+        "skipped_names": sorted({f"{name}: {why or 'no reason given'}"[:SHOWN]
+                                 for name, why in SKIPPED.findall(text)}),
         "never_ran": sum(shard["never_ran"] for shard in shards),
         "crashed": sum(1 for shard in shards if shard["status"] is None or shard["status"] < 0),
         "issues": {name: first_issue(issues[name]) for name in failed if name in issues},
@@ -163,7 +175,7 @@ def summary(rounds, stable, limit):
         slowest = max((shard["seconds"] for shard in found["shards"]), default=0)
         lines.append(
             f"| {number} | {'pass' if found['ok'] else 'FAIL'} | "
-            f"{'read' if found['warmed'] else 'read nothing'} ({found['warm_seconds']} s) | "
+            f"{found['warm_up']} ({found['warm_seconds']} s) | "
             f"{found['listed']} | {found['passed']} | {len(found['failed'])} | "
             f"{found['skipped']} | {found['never_ran']} | {found['crashed']} | "
             f"{found['captures']} | {found['seconds']} | {slowest} | {len(found['reader'])} |")
@@ -172,7 +184,7 @@ def summary(rounds, stable, limit):
     lines.append("")
     for number, found in enumerate(rounds, 1):
         lines.append(f"Round {number}:")
-        if not found["warmed"]:
+        if found["warm_up"] == "read nothing":
             lines.append(f"- warm-up, where verify.py would stop and this script goes on: "
                          f"{found['warm']}")
         if found["listed"] == 0:
@@ -189,6 +201,10 @@ def summary(rounds, stable, limit):
             lines.append(f"- failed `{name}`: {found['issues'].get(name, 'no issue line')}")
         for line in found["reader"]:
             lines.append(f"- text reader: {line}")
+        if found["warm_up"] == "skipped":
+            lines.append(f"- warm-up: {found['warm']}")
+        for name in found["skipped_names"]:
+            lines.append(f"- skipped `{name}`")
         lines.append("")
     lines.append(f"Captures the same byte for byte in every round: {stable['same']}; "
                  f"different between rounds: {len(stable['varied'])}; "

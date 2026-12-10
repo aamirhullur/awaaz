@@ -42,16 +42,15 @@ enum Offscreen {
                 .environment(\.calendar, AppClock.calendar)
                 .environment(\.timeZone, AppClock.calendar.timeZone)
                 .environment(\.colorScheme, appearance.colorScheme)
+                // ADR 0013 D417
+                .environment(\._accessibilityReduceMotion, false)
                 // ADR 0013 D266
                 .background(Brand.Color.background))
         let host = NSHostingView(rootView: root)
         host.appearance = appearance.appearance
         let frame = CGRect(origin: .zero, size: initialSize(size))
-        let window = ActiveWindow(
-            contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = Windows.active(frame)
         window.appearance = appearance.appearance
-        window.animationBehavior = .none
         window.contentView = host
         host.frame = frame
         window.drawAsKey()
@@ -93,9 +92,12 @@ enum Offscreen {
             var frames = [frame(of: host, at: .zero)]
             let clock = ContinuousClock()
             let start = clock.now
+            var pumped = Duration.zero
             change(host)
-            while clock.now - start < span {
+            while pumped < span {
+                let turn = clock.now
                 pump(interval / .seconds(1))
+                pumped += clock.now - turn
                 host.layoutSubtreeIfNeeded()
                 frames.append(frame(of: host, at: clock.now - start))
             }
@@ -222,19 +224,5 @@ enum Offscreen {
         let image = NSImage(size: bounds.size)
         image.addRepresentation(bitmap)
         return image
-    }
-}
-
-// ADR 0013 D272
-private final class ActiveWindow: NSWindow {
-    override var isKeyWindow: Bool { true }
-    override var isMainWindow: Bool { true }
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-
-    // ADR 0013 D273
-    func drawAsKey() {
-        becomeKey()
-        becomeMain()
     }
 }

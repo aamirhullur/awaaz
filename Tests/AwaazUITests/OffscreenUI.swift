@@ -6,7 +6,7 @@ import Testing
 
 // ADR 0013 D293
 @MainActor
-@Suite("Offscreen UI", .serialized)
+@Suite("Offscreen UI", .serialized, .closesItsWindows)
 struct OffscreenUI {
     // ADR 0013 D294
     @Test func neverShowsAWindowOrTakesFocus() async throws {

@@ -74,6 +74,9 @@ WARM_TEST = "warmsTheTextReader"
 WARM_KEY = "AWAAZ_WARM_TEXT_READER"
 WARMED = "TextCheckWarmUp: the text reader read a line"
 COMPILE_FAILED = "create_precompiled_compute_operation"
+# ADR 0013 D414
+NO_READER = "this Mac has no Neural Engine"
+SKIP = re.compile(r'^\S+ Test (.+?) skipped(?:: "(.*)")?$', re.MULTILINE)
 # ADR 0014 D112
 SHOWN_PER_FAILURE = 40
 SHOWN_IN_ALL = 400
@@ -284,6 +287,21 @@ class Bundles:
         return status, time.monotonic() - started, process.pid
 
 
+# ADR 0013 D414
+def skip_lines(text):
+    """The tests a passing run skipped, by the reason each gave: a count, then a line a reason
+    with its tests, so a green run says what it did not run."""
+    reasons = {}
+    for name, why in SKIP.findall(text):
+        reasons.setdefault(why or "no reason given", []).append(name)
+    if not reasons:
+        return []
+    count = sum(len(names) for names in reasons.values())
+    return ([f"      {count} skipped:"]
+            + [f"      - {len(names)}: {why}: {', '.join(sorted(names))}"[:SHOWN_WIDTH]
+               for why, names in sorted(reasons.items())])
+
+
 def warm_failure(status, text, limit):
     """What a warm-up that read no text did instead, for its FAIL line."""
     if status is None:
@@ -312,6 +330,11 @@ def warm_text_reader(bundles, logs, limit):
         status, _, _ = bundles.run("AwaazUITests", [WARM_TEST], log, limit, {WARM_KEY: "1"})
         text = Path(log).read_text(errors="replace")
         if status == 0 and WARMED in text:
+            return None
+        # ADR 0013 D414
+        if status == 0 and NO_READER in text:
+            say(f"    the text reader's warm-up skipped, as every test that reads text does: "
+                f"{NO_READER}")
             return None
         what = warm_failure(status, text, limit)
         tries.append(f"try {attempt} {what}, log {log}")
@@ -941,7 +964,13 @@ def verify(check, args, root_tree, targets, toolchain):
             ok = False
             say(f"    FAIL {name}: {unwarmed}")
             continue
-        runs = results[name]
+        runs = results.get(name)
+        # ADR 0013 D414
+        if not runs:
+            forget(check, digests[name])
+            ok = False
+            say(f"    FAIL {name}: the bundle listed no test, so nothing ran")
+            continue
         seconds = max(seconds for _, seconds, _, _ in runs)
         texts = [(status, log, Path(log).read_text(errors="replace"))
                  for status, _, log, _ in runs]
@@ -956,6 +985,8 @@ def verify(check, args, root_tree, targets, toolchain):
         if good:
             remember(check, digests[name], seconds)
             say(f"    pass {name} in {seconds:.0f} s")
+            for line in skip_lines(text):
+                say(line)
         else:
             forget(check, digests[name])
             ok = False
