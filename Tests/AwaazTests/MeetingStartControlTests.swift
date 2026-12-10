@@ -155,12 +155,23 @@ import Testing
         #expect(control.main.failure == nil)
         #expect(control.byHand?.failure == "Awaaz can't use the microphone.")
         #expect(control.line == "Records Chorus and your microphone")
-        let gone = Self.control(
-            .idle, callApps: [Self.chorus],
+    }
+
+    // ADR 0011 D398
+    @Test func aStartByHandThatFailedKeepsItsReasonWhenTheAppInFrontChanges() {
+        let emberFailed = Self.failed(
+            .microphone, .chosen(app: Self.ember.bundleID, name: Self.ember.name))
+        let settingsInFront = Self.control(.idle, callApps: [Self.chorus], failed: emberFailed)
+        #expect(settingsInFront.byHand?.press == .recordByHand(.everyApp))
+        #expect(settingsInFront.byHand?.failure == "Awaaz can't use the microphone.")
+        #expect(settingsInFront.main.failure == nil, "the found call did not fail")
+        #expect(settingsInFront.opensMicrophoneSettings)
+        let callGone = Self.control(
+            .idle,
             failed: Self.failed(
-                .tracks, .chosen(app: Self.ember.bundleID, name: Self.ember.name)))
-        #expect(gone.main.failure == "Could not record the call.", "a start no longer offered")
-        #expect(gone.byHand?.failure == nil)
+                .tracks, .found(app: Self.chorus.bundleID, name: Self.chorus.name)))
+        #expect(callGone.byHand == nil)
+        #expect(callGone.main.failure == "Could not record the call.", "the one start left")
     }
 
     // ADR 0011 D398

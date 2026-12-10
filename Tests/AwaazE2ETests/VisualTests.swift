@@ -32,10 +32,13 @@ enum VisualChecks {
                 .id("dictionary.tab.neverLearn"),
             ]
         case .apps:
-            [.id("apps.addApp"), .id("apps.profileList.terminal"), .id("apps.level")]
+            [
+                .id("page.subtitle"), .id("apps.addApp"), .id("apps.profileList.terminal"),
+                .id("apps.level"),
+            ]
         case .privacy:
             [
-                .role("AXHeading", "Nothing you say leaves this Mac"),
+                .role("AXHeading", "Nothing you say leaves this Mac"), .id("page.subtitle"),
                 .role("AXStaticText", "Network"),
             ]
         case .settings:

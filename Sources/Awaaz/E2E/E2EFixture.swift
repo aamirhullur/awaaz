@@ -14,6 +14,10 @@ nonisolated struct E2EFixture: Sendable {
     static let mail = App(name: "Mail", bundleID: "com.apple.mail")
     static let textEdit = App(name: "TextEdit", bundleID: "com.apple.TextEdit")
     static let messages = App(name: "Messages", bundleID: "com.apple.MobileSMS")
+    // ADR 0011 D398
+    static let longAppFlag = "--e2e-long-app"
+    static let longMail = App(
+        name: "Bramblewood Correspondence Studio", bundleID: "com.example.bramblewood")
 
     static let missedTodayID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000004")!
     static let audioTakeID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000006")!
@@ -51,7 +55,7 @@ nonisolated struct E2EFixture: Sendable {
     // ADR 0013 D325
     let meetings: [StoredMeeting]
 
-    init(now: Date, calendar: Calendar = .current) {
+    init(now: Date, calendar: Calendar = .current, mail: App = Self.mail) {
         self.now = now
         self.calendar = calendar
         let today = calendar.startOfDay(for: now)
@@ -84,7 +88,7 @@ nonisolated struct E2EFixture: Sendable {
                 "Remember to water the ferns before the weekend.",
                 raw: "remember to water the ferns before the weekend"),
             take(
-                2, at(0, 10, 47), seconds: 20, Self.mail, landed: true,
+                2, at(0, 10, 47), seconds: 20, mail, landed: true,
                 "Thanks for the notes, I will send the draft over by Friday afternoon."),
             take(
                 3, at(0, 13, 5), seconds: 9, Self.notes, landed: true,
@@ -94,7 +98,7 @@ nonisolated struct E2EFixture: Sendable {
                 5, at(0, 16, 2), seconds: 4, Self.messages, landed: true, "On my way, see you soon."
             ),
             take(
-                6, at(0, 17, 45), seconds: 15, Self.mail, landed: true,
+                6, at(0, 17, 45), seconds: 15, mail, landed: true,
                 "Could we move the review to Thursday morning instead?"),
             take(
                 7, at(-1, 11, 0), seconds: 10, Self.notes, landed: true,
@@ -112,7 +116,7 @@ nonisolated struct E2EFixture: Sendable {
                 at: at(-3, 10, 20)),
             Learned(
                 replacement: Replacement(spoken: "tail scale", written: "Tailscale"),
-                app: Self.mail, at: at(0, 11, 0)),
+                app: mail, at: at(0, 11, 0)),
             Learned(
                 replacement: Replacement(spoken: "flicker pro", written: "Flickr Pro"),
                 app: Self.notes, at: at(0, 13, 10)),
