@@ -183,7 +183,12 @@ final class AppState {
             let unheard = MeetingFixture.unheard
             meetingParts.callTrack = { _ in MeetingFixture.Audio(loudness: unheard ? 0 : 0.3) }
             meetingParts.systemAudio = { !unheard }
-            meetingParts.youTrack = { _ in MeetingFixture.Audio(loudness: 0.2) }
+            // ADR 0011 D398
+            let refused = MeetingFixture.refused
+            meetingParts.youTrack = { _ in
+                if refused { return MeetingFixture.Refused() }
+                return MeetingFixture.Audio(loudness: 0.2)
+            }
             meetingParts.route = { .headphones }
             // ADR 0013 D358
             let isBrowser = MeetingFixture.isBrowser
@@ -196,7 +201,8 @@ final class AppState {
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
         // ADR 0017 D50
-        frontApp = FrontCallApp(parts: E2EMode.isActive ? .quiet : FrontCallApp.Parts())
+        frontApp = FrontCallApp(
+            parts: E2EMode.isActive ? MeetingFixture.frontParts : FrontCallApp.Parts())
         coordinator.pastes = pastesTakes
         wirePruner()
         apply(settings)
