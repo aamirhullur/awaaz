@@ -55,32 +55,55 @@ extension E2E {
             }
         }
 
-        // ADR 0011 D382
-        // ADR 0013 D415
-        static func openPanelOnceTheTakeIsStored(_ app: AppSession) async throws -> AXElement {
-            for _ in 0..<5 {
-                if let open = window(app, holding: "meeting.panel") { return open }
-                try #require(app.statusItem).press()
-                if let panel = try? await Wait.value(
-                    "the meeting panel", timeout: .seconds(1),
-                    {
-                        window(app, holding: "meeting.panel")
-                    })
-                {
-                    return panel
-                }
-            }
-            return try #require(window(app, holding: "meeting.panel"), "the panel after the take")
-        }
-
         static func holdsTheKeys(_ app: AppSession) -> Bool {
             app.app.focusedWindow?.first(.id("meeting.panel")) != nil
         }
 
         // ADR 0013 D415
-        static func panelClosed(_ app: AppSession) -> Bool {
-            window(app, holding: "meeting.panel") == nil && SystemFocus.frontPID != app.pid
+        static func windowID(of panel: AXElement, in app: AppSession) async throws -> CGWindowID {
+            try await Wait.value("the window server's id for the open panel") {
+                () -> CGWindowID? in
+                guard let frame = panel.frame, let shown = Screenshot.onScreenWindows(pid: app.pid)
+                else { return nil }
+                let matching = shown.filter { Screenshot.matches($0.bounds, frame) }
+                return matching.count == 1 ? matching[0].id : nil
+            }
         }
+
+        // ADR 0013 D415
+        static func panelClosed(_ app: AppSession, window id: CGWindowID) -> Bool {
+            window(app, holding: "meeting.panel") == nil
+                && Screenshot.onScreenWindows(pid: app.pid)?.contains { $0.id == id } == false
+                && SystemFocus.frontPID != app.pid
+        }
+
+        // ADR 0011 D377
+        static func element(at point: CGPoint, in app: AppSession) -> AXElement? {
+            var found: AXUIElement?
+            guard
+                AXUIElementCopyElementAtPosition(
+                    app.app.raw, Float(point.x), Float(point.y), &found) == .success,
+                let found
+            else { return nil }
+            return AXElement(raw: found)
+        }
+
+        static func lies(_ element: AXElement?, in panel: AXElement, at end: AXElement) -> Bool {
+            var current = element
+            for _ in 0..<32 {
+                guard let here = current else { return false }
+                if CFEqual(here.raw, panel.raw) || CFEqual(here.raw, end.raw)
+                    || here.identifier == "meeting.panel"
+                {
+                    return true
+                }
+                current = here.parent
+            }
+            return false
+        }
+
+        // ADR 0013 D415
+        static let lineTimeout: Duration = .seconds(20)
 
         static func rows(_ panel: AXElement) -> [String] {
             panel.first(.id("meeting.lines")).map(Self.lineElements)?.compactMap(\.text) ?? []
@@ -104,6 +127,7 @@ extension E2E {
         }
 
         // ADR 0017 D50
+        // ADR 0013 D415
         @Test func aMeetingStartedByHandFromTheMenuRecordsEverythingAndEnds() async throws {
             try await withApp(
                 #function,
@@ -130,10 +154,16 @@ extension E2E {
                 }
                 let panel = try await Self.openPanel(app)
                 _ = try await app.element(.containing("Meeting"), in: panel)
-                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+                _ = try await app.element(
+                    .containing(MeetingFixture.theirLines[0]), in: panel,
+                    timeout: Self.lineTimeout)
                 try await app.screenshot(
                     "meeting-panel-by-hand", window: panel, comparesWithReference: false)
+                let id = try await Self.windowID(of: panel, in: app)
                 try await app.press(.button("End"), in: panel)
+                try await Wait.until("the panel to close as the meeting ends") {
+                    Self.panelClosed(app, window: id)
+                }
                 try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
                 let byHand = try await Self.exported(app).filter { call in
                     let meeting = call["meeting"] as? [String: Any]
@@ -147,6 +177,7 @@ extension E2E {
             }
         }
 
+        // ADR 0013 D415
         @Test func aCallLivesInTheMenuBarFromStartToEnd() async throws {
             try await Self.withCall { app in
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "nothing pops up")
@@ -160,27 +191,23 @@ extension E2E {
                     rested.minX == opened.minX && rested.width == opened.width,
                     "the panel opens where it rests, \(opened) then \(rested)")
                 try await Self.shootItem(app, "meeting-item-open")
-                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
-                _ = try await app.element(.containing(MeetingFixture.yourLines[0]), in: panel)
+                _ = try await app.element(
+                    .containing(MeetingFixture.theirLines[0]), in: panel,
+                    timeout: Self.lineTimeout)
+                _ = try await app.element(
+                    .containing(MeetingFixture.yourLines[0]), in: panel, timeout: Self.lineTimeout)
                 for control in ["Mark", "Pause", "End"] {
                     _ = try await app.element(.button(control), in: panel)
                 }
                 try await app.screenshot(
                     "meeting-panel", window: panel, comparesWithReference: false)
 
+                let marking = try await Self.windowID(of: panel, in: app)
                 try await app.press(.button("Mark"), in: panel)
-                let tag = try await Wait.value("the mark tag") {
-                    Self.window(app, holding: "meeting.marked")
+                try await Wait.until("marking to close the panel") {
+                    Self.panelClosed(app, window: marking)
                 }
-                #expect(
-                    Self.window(app, holding: "meeting.panel") == nil, "marking closes the panel")
-                #expect(tag.first(.containing("Marked at 0m")) != nil)
                 #expect(Self.item(app).contains("recording a call"), "the item stays as it was")
-                try await app.screenshot(
-                    "meeting-marked", window: tag, comparesWithReference: false)
-                try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
-                    Self.window(app, holding: "meeting.marked") == nil
-                }
 
                 let marked = try await Self.openPanel(app)
                 _ = try await app.element(.containing(", marked"), in: marked)
@@ -213,9 +240,10 @@ extension E2E {
                 #expect(Self.item(app).contains("recording a call"), "the call goes on")
 
                 let ending = try await Self.openPanel(app)
+                let id = try await Self.windowID(of: ending, in: app)
                 try await app.press(.button("End"), in: ending)
                 try await Wait.until("the panel to close as the call ends") {
-                    Self.panelClosed(app)
+                    Self.panelClosed(app, window: id)
                 }
                 try await Wait.until("the ordinary item and menu") {
                     !Self.item(app).contains("call")
@@ -228,11 +256,14 @@ extension E2E {
             }
         }
 
+        // ADR 0013 D415
         @Test func aTakeMidCallLandsAndStaysOutOfTheMeeting() async throws {
             try await Self.withCall { app in
                 let open = try await Self.openPanel(app)
-                _ = try await app.element(.containing(MeetingFixture.yourLines[0]), in: open)
+                _ = try await app.element(
+                    .containing(MeetingFixture.yourLines[0]), in: open, timeout: Self.lineTimeout)
                 try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let stored = try await Wait.value("the count of stored takes") { app.storedTakes }
                 app.keys(.press)
                 try await Wait.until("the panel to close as the take begins") {
                     Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
@@ -241,17 +272,19 @@ extension E2E {
                 try await Task.sleep(for: .milliseconds(600))
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "no panel mid-take")
                 app.keys(.release)
-                try await Wait.until("the take to land", timeout: .seconds(10)) {
-                    app.landings.count == 1
+                try await Wait.until("the take to be stored", timeout: .seconds(10)) {
+                    app.storedTakes == stored + 1
                 }
+                let panel = try await Self.openPanel(app)
+                #expect(app.landings.count == 1)
                 #expect(app.landings.first?.localizedCaseInsensitiveContains(Self.heard) == true)
-                let panel = try await Self.openPanelOnceTheTakeIsStored(app)
                 _ = try await app.element(.containing("Your dictation, not kept"), in: panel)
                 try await app.screenshot(
                     "meeting-panel-dictation", window: panel, comparesWithReference: false)
+                let id = try await Self.windowID(of: panel, in: app)
                 try await app.press(.button("End"), in: panel)
                 try await Wait.until("the panel to close as the call ends") {
-                    Self.panelClosed(app)
+                    Self.panelClosed(app, window: id)
                 }
                 try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
                 let call = try await Self.exportedCall(app)
@@ -278,6 +311,7 @@ extension E2E {
                     (try? String(contentsOf: opened, encoding: .utf8)) == settings + "\n"
                 }
                 let again = try await Self.openPanel(app)
+                let id = try await Self.windowID(of: again, in: app)
                 try await app.press(.button("Awaaz Menu"), in: again)
                 try await Wait.until("the line in the Awaaz menu") {
                     app.statusMenuItems.contains { $0.title == MeetingMenu.unheardLine }
@@ -289,7 +323,7 @@ extension E2E {
                 }
                 #expect(Self.item(app).contains("recording a call"), "the call goes on")
                 try await Wait.until("the panel the menu closed to be gone") {
-                    Self.panelClosed(app)
+                    Self.panelClosed(app, window: id)
                 }
             }
         }
@@ -297,14 +331,19 @@ extension E2E {
         // ADR 0011 D378
         @Test(.tags(.keysToProcess)) func aSecondClickAndEscapeCloseThePanel() async throws {
             try await Self.withCall { app in
-                _ = try await Self.openPanel(app)
+                let clicked = try await Self.openPanel(app)
+                let first = try await Self.windowID(of: clicked, in: app)
                 try #require(app.statusItem).press()
                 try await Wait.until("a second click to close the panel") {
-                    Self.panelClosed(app)
+                    Self.panelClosed(app, window: first)
                 }
-                _ = try await Self.openPanel(app)
+                let escaped = try await Self.openPanel(app)
+                let second = try await Self.windowID(of: escaped, in: app)
                 try await app.keysToProcess([Self.escape], expecting: "Escape to close the panel") {
-                    Self.panelClosed(app)
+                    Self.window(app, holding: "meeting.panel") == nil
+                }
+                try await Wait.until("the panel Escape closed to be gone") {
+                    Self.panelClosed(app, window: second)
                 }
             }
         }
@@ -320,8 +359,11 @@ extension E2E {
                 #expect(
                     still.map { CFEqual($0.raw, first.raw) } == true,
                     "the first panel is still open after the second open")
+                let id = try await Self.windowID(of: first, in: app)
                 try #require(app.statusItem).press()
-                try await Wait.until("a click to close the panel") { Self.panelClosed(app) }
+                try await Wait.until("a click to close the panel") {
+                    Self.panelClosed(app, window: id)
+                }
             }
         }
 
@@ -330,6 +372,13 @@ extension E2E {
             try await Self.withCall(opensWindow: false) { app in
                 let panel = try await Self.openPanel(app)
                 try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let id = try await Self.windowID(of: panel, in: app)
+                let end = try await app.element(.button("End"), in: panel)
+                let button = try #require(end.frame)
+                let spot = CGPoint(x: button.midX, y: button.midY)
+                #expect(
+                    Self.lies(Self.element(at: spot, in: app), in: panel, at: end),
+                    "hit testing at End finds the open panel")
                 try #require(app.statusItem).press()
                 #expect(
                     Self.window(app, holding: "meeting.panel") == nil,
@@ -338,9 +387,28 @@ extension E2E {
                     !app.windows.contains { CFEqual($0.raw, panel.raw) },
                     "the fading panel is not among the app's windows")
                 #expect(!Self.holdsTheKeys(app), "the focused window no longer holds the panel")
+                #expect(
+                    !Self.lies(Self.element(at: spot, in: app), in: panel, at: end),
+                    "hit testing where End was finds nothing in the fading panel")
                 try await Wait.until("the focus to leave Awaaz as the fade ends") {
-                    Self.panelClosed(app)
+                    Self.panelClosed(app, window: id)
                 }
+            }
+        }
+
+        // ADR 0013 D415
+        @Test func aPanelCountsAsClosedOnlyOnceItIsOffTheScreen() async throws {
+            try await Self.withCall { app in
+                let panel = try await Self.openPanel(app)
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let id = try await Self.windowID(of: panel, in: app)
+                try #require(app.statusItem).press()
+                try await Wait.until("a click to close the panel") {
+                    Self.panelClosed(app, window: id)
+                }
+                #expect(
+                    Screenshot.onScreenWindows(pid: app.pid)?.contains { $0.id == id } == false,
+                    "the closed panel's window is off the screen")
             }
         }
 
@@ -349,24 +417,27 @@ extension E2E {
         // ADR 0013 D415
         static func endWithAMark(_ app: AppSession) async throws -> AXElement {
             let panel = try await Self.openPanel(app)
-            try await Self.lineFromThem(in: panel, timeout: .seconds(20))
+            try await Self.lineFromThem(in: panel)
+            let marking = try await Self.windowID(of: panel, in: app)
             try await app.press(.button("Mark"), in: panel)
-            _ = try await Wait.value("the mark tag") { Self.window(app, holding: "meeting.marked") }
-            try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
-                Self.window(app, holding: "meeting.marked") == nil
+            try await Wait.until("marking to close the panel") {
+                Self.panelClosed(app, window: marking)
             }
             let ending = try await Self.openPanel(app)
+            _ = try await app.element(.containing(", marked"), in: ending)
+            let id = try await Self.windowID(of: ending, in: app)
             try await app.press(.button("End"), in: ending)
-            try await Wait.until("the panel to close as the call ends") { Self.panelClosed(app) }
+            try await Wait.until("the panel to close as the call ends") {
+                Self.panelClosed(app, window: id)
+            }
             return try await Wait.value("the saved card", timeout: .seconds(20)) {
                 Self.window(app, holding: "meeting.saved")
             }
         }
 
         // ADR 0013 D415
-        static func lineFromThem(in panel: AXElement, timeout: Duration = .seconds(5)) async throws
-        {
-            try await Wait.until("a line from them in this meeting", timeout: timeout) {
+        static func lineFromThem(in panel: AXElement) async throws {
+            try await Wait.until("a line from them in this meeting", timeout: Self.lineTimeout) {
                 MeetingFixture.theirLines.contains { panel.first(.containing($0)) != nil }
             }
         }
@@ -642,9 +713,10 @@ extension E2E {
                 #expect(
                     Self.rows(panel).last == followed, "Latest moved with no new line to follow")
 
+                let id = try await Self.windowID(of: panel, in: app)
                 try #require(app.statusItem).press()
                 try await Wait.until("a second click to close the panel") {
-                    Self.panelClosed(app)
+                    Self.panelClosed(app, window: id)
                 }
             }
         }
