@@ -22,6 +22,8 @@ nonisolated enum E2EMode {
     static let carryFlag = "--e2e-carry"
     static let answersOtherAppsFlag = "--e2e-answers-other-apps"
     static let meetNamesFlag = "--e2e-meet-names"
+    // ADR 0013 D416
+    static let readsFocusFlag = "--e2e-reads-focus"
     static let defaultHeard = "hello from the end to end harness"
 
     static let root: URL? = root(
@@ -33,6 +35,8 @@ nonisolated enum E2EMode {
     static var staysInBackground: Bool { isActive }
 
     static var carries: Bool { isActive && CommandLine.arguments.contains(carryFlag) }
+
+    static var readsFocus: Bool { isActive && CommandLine.arguments.contains(readsFocusFlag) }
 
     static var isE2EBundle: Bool { Bundle.main.bundleIdentifier == bundleID }
 
