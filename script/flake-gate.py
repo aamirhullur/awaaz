@@ -12,9 +12,10 @@ or one whose braces the gate cannot balance), every test target but the UI snaps
 times instead. The machine is kept busy with two processes per core for every round, the load
 main passes ten times out of ten, and each round runs at most as many tests at once as
 script/verify.py asks of every bundle (ADR 0013 D395), so a test that assumes how fast the
-machine is fails here, before it lands. A suite whose every file can only read source, with no
-clock, wait, task, lock, process or app code in it, runs in the first round only (ADR 0013
-D419), since every round would read the same files.
+machine is fails here, before it lands. A suite whose own files can only read source, naming
+only types from a short allowed list and calling no clock, wait, lock, process, random or
+file-writing function, runs in the first round only (ADR 0013 D419), since every round would
+read the same files.
 
 A round passes only once every suite asked for reported a result (ADR 0014 D95): a test bundle
 exits 0 when its filter matches nothing. A suite skipped by its own condition counts as a result and
@@ -256,25 +257,93 @@ SCAN_IMPORTS = {"Foundation", "Testing"}
 IMPORT = re.compile(
     r"^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:(?:struct|class|enum|protocol|typealias|func|var|let)[ \t]+)?"
     r"(\w+)", re.M)
-UNTIMED = re.compile(
-    r"\b(?:async|await|Task|TaskGroup|withTaskGroup|withThrowingTaskGroup|withDiscardingTaskGroup"
-    r"|Thread|DispatchQueue|DispatchGroup|DispatchSemaphore|OperationQueue|RunLoop|Timer|Date"
-    r"|Clock|ContinuousClock|SuspendingClock|DispatchTime|CFAbsoluteTimeGetCurrent|ProcessInfo"
-    r"|Process|ChildProcess|NSApp|NSApplication|MainActor|Mutex|Atomic|NSLock|confirmation"
-    r"|timeLimit|eventually)\b|(?<![\w.])(?:sleep|usleep|nanosleep)\s*\(")
+IMPORT_LINE = re.compile(r"^[ \t]*(?:@\w+[ \t]+)*import\b.*$", re.M)
+# ADR 0013 D419
+SCAN_TYPES = {
+    "AnyRegexOutput", "Array", "Bool", "Character", "Dictionary", "Double", "Equatable", "Error",
+    "Hashable", "Int", "Optional", "Range", "Regex", "Self", "Sendable", "Set", "String",
+    "Substring", "UInt8", "UTF8",
+    "CharacterSet", "FileManager", "URL",
+    "Comment", "Issue", "SourceLocation", "Suite", "Tag", "Test",
+    "CodeComment", "CommentLexer", "CommentRule", "Lexed", "SourceScan"}
+TYPE_NAME = re.compile(r"(?<![\w.$])([A-Z]\w*)")
+OWN_TYPE = re.compile(r"\b(?:struct|enum|protocol|typealias)\s+([A-Za-z_]\w*)")
+GENERIC = re.compile(r"\b(?:func|struct|enum)\s+\w+\s*<([^>]*)>")
+UNSAFE = re.compile(
+    r"\b(?:async|await|actor|lazy|deinit|timeLimit|confirmation|temporaryDirectory)\b"
+    r"|@unchecked\b|\bnonisolated\s*\(\s*unsafe\b|\bclass\s+(?!func\b|var\b|let\b)\w"
+    r"|\b(?:static|class)\s+(?:[\w()]+\s+)*var\s+\w+\s*(?::[^={\n]*)?(?:=|\n)"
+    r"|^(?:(?:private|fileprivate|internal|public|nonisolated)\s+)*var\b"
+    r"|(?<![\w.])(?:sleep|usleep|nanosleep|system|popen|fork|exec\w*|time|getenv|setenv|unsetenv"
+    r"|rand|drand48|posix_\w+|pthread_\w+|os_\w+|dispatch_\w+|mach_\w+|clock_\w+)\s*\("
+    r"|\b(?:os|pthread|mach|dispatch|clock)_\w+"
+    r"|\b(?:random|arc4random|shuffle)\w*\s*\("
+    r"|\b(?:write|createFile|createDirectory|removeItem|moveItem|copyItem|replaceItem|trashItem"
+    r"|setAttributes)\s*\("
+    r"|\bURL\s*\(\s*string\s*:", re.M)
 DECLARED = re.compile(r"\b(?:struct|class|enum|actor|extension)\s+[A-Za-z_]")
 
 
+def interpolated(text, at, end):
+    """The string literal from at to end blanked, the code in its interpolations `\\( )` kept."""
+    kept = list(re.sub(r"[^\n]", " ", text[at:end]))
+    opening = re.compile(r'(#*)("""|")').match(text, at)
+    if not opening:
+        return "".join(kept)
+    escape = "\\" + "#" * len(opening.group(1))
+    at = opening.end()
+    while at < end:
+        if not text.startswith(escape, at):
+            at += 1
+            continue
+        at += len(escape)
+        if not text.startswith("(", at):
+            at += 1
+            continue
+        close = code_end(text, at + 1, ")")
+        inner = with_interpolations(text[at + 1:close - 1])
+        start = at + 1 - (end - len(kept))
+        kept[start:start + len(inner)] = inner
+        at = close
+    return "".join(kept)
+
+
+def with_interpolations(text):
+    """code_only, but the code inside each string's interpolations kept, so a call there is read
+    as the code it is."""
+    parts = []
+    at = done = 0
+    while at < len(text):
+        end = literal_end(text, at) if text[at] in '/"#`' else None
+        if end is None:
+            at += 1
+            continue
+        parts += [text[done:at], interpolated(text, at, end)]
+        at = done = end
+    parts.append(text[done:])
+    return "".join(parts)
+
+
 # ADR 0013 D419
-def source_scan(text):
+def source_scan(text, scans=frozenset()):
     """Whether a test file can only be a source scan, whose result is a function of the files it
-    reads: it imports nothing but Foundation and Testing, so neither the app nor the test rigs,
-    every type it declares or extends is nonisolated, off the main actor the test target defaults
-    to, and its code, strings and comments left out, names no clock, wait, task, thread, lock,
-    process or time limit. Such a file gives the same answer on every round, so one round under
-    load shows all ten would."""
-    code = code_only(text)
-    if set(IMPORT.findall(code)) - SCAN_IMPORTS or UNTIMED.search(code):
+    reads. An allow-list for what it names: it imports nothing but Foundation and Testing, so
+    neither the app nor the test rigs; every type it declares or extends is a nonisolated struct
+    or enum, off the main actor the test target defaults to; and every type its code names,
+    interpolations included, is one it declares, one of SCAN_TYPES, values, the file system's
+    reading side, Testing's own and the repo's source scan helpers, or a suite in scans. A deny-list for the calls,
+    too many to list as allowed: its code, interpolations included, makes no async call, keeps
+    no stored static or global var, no class, actor or unchecked state, and calls no C clock,
+    sleep, lock, thread, process, environment, random or file-writing function. These checks
+    cover the suite's own files; the helpers it calls are taken on trust. Such a file gives the
+    same answer on every round, so one round under load shows all ten would."""
+    code = with_interpolations(text)
+    if set(IMPORT.findall(code)) - SCAN_IMPORTS or UNSAFE.search(code):
+        return False
+    named = TYPE_NAME.findall(IMPORT_LINE.sub("", code))
+    own = set(OWN_TYPE.findall(code)) | {
+        name.split(":")[0].strip() for group in GENERIC.findall(code) for name in group.split(",")}
+    if set(named) - SCAN_TYPES - own - set(scans):
         return False
     return all("nonisolated" in code[code.rfind("\n", 0, found.start()) + 1:found.start()]
                for found in DECLARED.finditer(code))
@@ -283,19 +352,29 @@ def source_scan(text):
 # ADR 0013 D419
 def scan_suites(files):
     """The suites every file that declares or extends them is a source scan, so a suite with a
-    test or a helper anywhere that can depend on timing is not one."""
-    scans, timed = set(), set()
-    for text in files.values():
-        found = suites_of(text) or set()
-        (scans if source_scan(text) else timed).update(found)
-    return scans - timed
+    test or a helper in any of its own files that can depend on timing is not one. A file may
+    name another suite, for its helpers, only when that suite is a scan too: the scans shrink
+    until none names a suite that is not one. A helper type it calls from another file that is
+    not a suite is not traced."""
+    found = [(suites_of(text) or set(), text) for text in files.values()]
+    scans = set().union(*(suites for suites, _ in found))
+    while True:
+        timed = set().union(*(suites for suites, text in found if not source_scan(text, scans)))
+        if not scans & timed:
+            return scans
+        scans -= timed
 
 
 def changed_suites(base):
     names = subprocess.run(
         ["git", "diff", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "Tests/"],
         capture_output=True, text=True, check=True).stdout.split()
-    files = test_files()
+    return suites_asked(names, test_files())
+
+
+def suites_asked(names, files):
+    """The suites the changed files ask for, the shared files among them, and the suites
+    asked for that are source scans (ADR 0013 D419)."""
     changed = [name for name in names if name in files]
     suites = set()
     shared = []
@@ -559,21 +638,27 @@ def suites_self_test():
 
 
 # ADR 0013 D419
-def scans_self_test(both):
+def scans_self_test():
     """Which suites run once as source scans, and that the gate runs them in the first round only
     while every other suite asked for runs every round."""
     problems = []
     scan = ("import Foundation\nimport Testing\n\n@Suite nonisolated struct ScanTests {\n"
             "    static let said = \"await Task.sleep(for: .seconds(1)) // Date()\"\n"
+            "    static let shown = \"\\(SourceScan.files().count) files\"\n"
             "    // DispatchQueue.main.async { }\n"
             "    static var sleep: Regex<AnyRegexOutput> { SourceScan.regex(#\"sleep\\(\"#) }\n"
             "    @Test func everyFileIsRead() throws {\n"
-            "        for file in SourceScan.files() { _ = try SourceScan.text(of: file) }\n"
+            "        var read: [String: Int] = [:]\n"
+            "        for file in SourceScan.files() { read[file] = try SourceScan.text(of: file).count }\n"
+            "        #expect(read.count == SourceScan.files().count)\n"
             "    }\n}\n")
     if not source_scan(scan):
         problems.append("scans: a file that only reads source, its clock and waits in strings, "
                         "comments and member names, is not a scan")
     body = "    @Test func everyFileIsRead() throws {\n"
+
+    def line(code):
+        return scan.replace(body, body + f"        {code}\n")
     for label, text in [
         ("an app import", scan.replace("import Testing\n", "import Testing\n@testable import Awaaz\n")),
         ("the test rigs", scan.replace("import Testing\n", "import Testing\nimport AwaazTestSupport\n")),
@@ -581,45 +666,102 @@ def scans_self_test(both):
         ("a nested type on the main actor",
          scan.replace(body, "    struct Helper {}\n" + body)),
         ("an async test", scan.replace("func everyFileIsRead() throws", "func everyFileIsRead() async throws")),
-        ("a task", scan.replace(body, body + "        Task { }\n")),
-        ("a clock read", scan.replace(body, body + "        _ = Date()\n")),
-        ("a sleep call", scan.replace(body, body + "        sleep(1)\n")),
-        ("a child process", scan.replace(body, body + "        _ = Process()\n")),
-        ("a dispatch queue", scan.replace(body, body + "        DispatchQueue.main.sync {}\n")),
+        ("a task", line("Task { }")),
+        ("a clock read", line("_ = Date()")),
+        ("a sleep call", line("sleep(1)")),
+        ("a child process", line("_ = Process()")),
+        ("a dispatch queue", line("DispatchQueue.main.sync {}")),
         ("a time limit", scan.replace("@Test func", "@Test(.timeLimit(.minutes(1))) func")),
-        ("a lock", scan.replace(body, body + "        let lock = NSLock()\n")),
+        ("a lock", line("let lock = NSLock()")),
+        ("a dispatch wall time", line("_ = DispatchWallTime.now()")),
+        ("a dispatch source", line("_ = DispatchSource.makeTimerSource()")),
+        ("a dispatch work item", line("_ = DispatchWorkItem {}")),
+        ("a pthread call", line("_ = pthread_self()")),
+        ("an unfair lock", line("var lock = os_unfair_lock()")),
+        ("a condition", line("_ = NSCondition()")),
+        ("a recursive lock", line("_ = NSRecursiveLock()")),
+        ("a mach clock", line("_ = mach_absolute_time()")),
+        ("a C clock", line("clock_gettime(CLOCK_MONOTONIC, &now)")),
+        ("the time of day", line("_ = time(nil)")),
+        ("a URL session", line("_ = URLSession.shared")),
+        ("a data read", line("_ = try Data(contentsOf: URL(filePath: \"/a\"))")),
+        ("a shell call", line("_ = system(\"true\")")),
+        ("a spawned process", line("posix_spawn(&pid, \"/bin/true\", nil, nil, nil, nil)")),
+        ("the temporary directory", line("_ = FileManager.default.temporaryDirectory")),
+        ("a file write", line("try \"a\".write(to: URL(filePath: \"/a\"), atomically: true, encoding: .utf8)")),
+        ("a created file", line("_ = FileManager.default.createFile(atPath: \"/a\", contents: nil)")),
+        ("a random number", line("_ = Int.random(in: 0..<9)")),
+        ("an environment read", line("_ = getenv(\"HOME\")")),
+        ("a network address", line("_ = try String(contentsOf: URL(string: \"https://example.com\")!)")),
+        ("a notification", line("_ = NotificationCenter.default")),
+        ("unsafe nonisolated state", scan.replace(body, "    nonisolated(unsafe) static let x = [1]\n" + body)),
+        ("a stored static var", scan.replace(body, "    static var count = 0\n" + body)),
+        ("a stored static var with a type", scan.replace(body, "    static var count: Int\n" + body)),
+        ("a stored global var", scan + "var calls = 0\n"),
+        ("a class suite", scan.replace("@Suite nonisolated struct", "@Suite nonisolated final class")),
+        ("an unchecked sendable", scan + "nonisolated struct Box: @unchecked Sendable {}\n"),
+        ("a clock read inside a string's interpolation", line("_ = \"\\(Date())\"")),
+        ("a sleep inside a raw string's interpolation", line("_ = #\"\\#(sleep(1))\"#")),
+        ("a module-qualified sleep", line("Foundation.sleep(1)")),
     ]:
         if source_scan(text):
             problems.append(f"scans: a file with {label} counts as a scan")
     files = {"Tests/A/ScanTests.swift": scan,
              "Tests/A/ScanTests+Wait.swift": "import Testing\n\nextension ScanTests {\n"
                                              "    @Test func waits() async {}\n}\n",
-             "Tests/A/OtherTests.swift": scan.replace("ScanTests", "OtherTests")}
-    if scan_suites(files) != {"OtherTests"}:
-        problems.append(f"scans: a scan extended elsewhere with a timed test: {sorted(scan_suites(files))}")
+             "Tests/A/OtherTests.swift": scan.replace("ScanTests", "OtherTests"),
+             "Tests/A/LoneTests.swift": scan.replace("ScanTests", "LoneTests"),
+             "Tests/A/UserTests.swift": scan.replace("ScanTests", "UserTests").replace(
+                 "SourceScan.files().count", "ScanTests.said.count"),
+             "Tests/A/FriendTests.swift": scan.replace("ScanTests", "FriendTests").replace(
+                 "SourceScan.files().count", "OtherTests.said.count")}
+    if scan_suites(files) != {"OtherTests", "FriendTests", "LoneTests"}:
+        problems.append(f"scans: a scan extended elsewhere with a timed test, or one that names "
+                        f"it: {sorted(scan_suites(files))}")
+    with contextlib.redirect_stdout(io.StringIO()):
+        asked = suites_asked(["Tests/A/OtherTests.swift", "Tests/A/ScanTests+Wait.swift"], files)
+    if asked != (["FriendTests", "OtherTests", "ScanTests", "UserTests"], [], ["FriendTests", "OtherTests"]):
+        problems.append(f"scans: the changed suites' scans are those asked for that are scans: {asked}")
     listing = ("AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n")
     suites = ["LinesFollowTests", "ModalLoopTests"]
-    for label, once, wanted in [
+
+    def answering(pattern, silent=()):
+        named = [suite for suite in suites
+                 if re.search(pattern, f"AwaazTests.{suite}/a()") and suite not in silent]
+        return "".join(f"\u2714 Suite {suite} passed after 0.1 s.\n" for suite in named) + (
+            f"\u2714 Test run with {len(named)} tests in {len(named)} suites passed after 1 s.\n")
+    for label, once, wanted, rounds in [
         ("a scan runs in the first round, the other suite every round", ["LinesFollowTests"],
-         [suite_filter(suites)] + [suite_filter(["ModalLoopTests"])] * 9),
-        ("only scans stop after the first round", suites, [suite_filter(suites)]),
-        ("no scan runs every suite every round", [], [suite_filter(suites)] * 10),
+         [suite_filter(suites)] + [suite_filter(["ModalLoopTests"])] * 9, 10),
+        ("only scans stop after the first round", suites, [suite_filter(suites)], 1),
+        ("no scan runs every suite every round", [], [suite_filter(suites)] * 10, 10),
     ]:
         asked = []
 
         def run(pattern, target=None):
             asked.append(pattern)
-            return 0, both, False
+            return 0, answering(pattern), False
         log = io.StringIO()
         with contextlib.redirect_stdout(log):
             code = gate(suites, listing, 10, run, once=once)
-        if (code, asked) != (0, wanted):
-            problems.append(f"scans: {label}: exit {code}, ran {asked}")
-    failing = both.replace("ModalLoopTests passed", "ModalLoopTests failed")
+        if (code, asked) != (0, wanted) or f"flake gate: {rounds} rounds " not in log.getvalue():
+            problems.append(f"scans: {label}: exit {code}, ran {asked}: {log.getvalue()[-200:]}")
+
+    def mute(pattern, target=None):
+        return 0, answering(pattern, ["LinesFollowTests"]), False
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        code = gate(suites, listing, 10, mute, once=["LinesFollowTests"])
+    if code != 1 or "FAILED in rounds [1]" not in log.getvalue():
+        problems.append("scans: a scan that reports nothing in round 1 still fails the gate: "
+                        + log.getvalue()[-300:])
 
     def late(pattern, target=None):
         late.calls += 1
-        return (1, failing, False) if late.calls == 7 else (0, both, False)
+        output = answering(pattern)
+        if late.calls == 7:
+            return 1, output.replace("ModalLoopTests passed", "ModalLoopTests failed"), False
+        return 0, output, False
     late.calls = 0
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
@@ -964,7 +1106,7 @@ def self_test():
         if shown != wanted:
             problems.append(f"round: {label}: {shown!r}, not {wanted!r}")
     problems += gate_self_test(both, skipping)
-    problems += scans_self_test(both)
+    problems += scans_self_test()
     problems += failed_round_self_test()
     problems += whole_logs_self_test()
     problems += suites_self_test()
