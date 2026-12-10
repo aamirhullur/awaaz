@@ -149,11 +149,12 @@ import Testing
             return id == browser
         }
         front.activated(Self.sparrow)
+        let stale = Task.immediate { await front.settled() }
         await quit()
         open.yield()
         open.finish()
-        await front.settled()
-        #expect(front.start == .everyApp, "the read of an app that quit names nothing")
+        await stale.value
+        #expect(front.start == .everyApp, "the read of an app that quit names nothing as it ends")
         front.stop()
     }
 
