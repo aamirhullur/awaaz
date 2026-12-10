@@ -582,11 +582,36 @@ def prints_usage(text):
     return bool(re.search(r"usage:", text, re.IGNORECASE))
 
 
+# ADR 0014 D127
+TYPE_DECLARATION = re.compile(r"\b(?:struct|class|enum|actor|extension)\s+([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)")
+TEST_ID = re.compile(r"([A-Z][A-Za-z0-9]*(?:/[A-Z][A-Za-z0-9]*)*)/([a-z][A-Za-z0-9]*)?")
+
+
+class TestIds:
+    def __init__(self, repo):
+        self.targets = {p.split("/")[1] for p in repo.paths if p.startswith("Tests/") and p.count("/") > 1}
+        self.files = []
+        for path in repo.paths:
+            if path.startswith("Tests/") and path.endswith(".swift"):
+                text = repo.text(path) or ""
+                types = {part for name in TYPE_DECLARATION.findall(text) for part in name.split(".")}
+                self.files.append((types, set(re.findall(r"\bfunc\s+([a-z][A-Za-z0-9_]*)", text))))
+
+    def problem(self, suites, test=None):
+        shown = "/".join(suites)
+        if len(suites) == 1 and suites[0] in self.targets:
+            return None
+        declaring = [funcs for types, funcs in self.files if set(suites) <= types]
+        if not declaring:
+            return f"`{shown}` is no suite declared in Tests/; cite the type a --filter matches, not a file name"
+        if test and not any(test in funcs for funcs in declaring):
+            return f"test `{test}` is not in suite `{shown}`"
+        return None
+
+
 def check_doc_refs(repo):
     problems = []
-    test_words = repo.words(("Tests/",)) | {
-        os.path.splitext(os.path.basename(p))[0] for p in repo.paths if p.startswith("Tests/")
-    } | {p.split("/")[1] for p in repo.paths if p.startswith("Tests/") and p.count("/") > 1}
+    test_ids = TestIds(repo)
     code_words = repo.words(CODE_PREFIXES)
     env_cache = {}
     for path in doc_ref_files(repo):
@@ -598,7 +623,7 @@ def check_doc_refs(repo):
                 continue
             spans = [line.strip()] if in_fence else re.findall(r"`([^`\n]+)`", line)
             for span in spans:
-                for message in span_problems(repo, span, test_words, code_words, env_cache, in_fence):
+                for message in span_problems(repo, span, test_ids, code_words, env_cache, in_fence):
                     problems.append(problem(path, number, "doc-refs", message))
     problems += check_links(repo)
     return problems
@@ -633,7 +658,7 @@ def check_links(repo):
     return problems
 
 
-def span_problems(repo, span, test_words, code_words, env_cache, in_fence):
+def span_problems(repo, span, test_ids, code_words, env_cache, in_fence):
     tokens = re.split(r"\s+|&&|\|\||;|\(|\)", span.strip())
     tokens = [t.strip("'\"") for t in tokens if t]
     script = None
@@ -666,17 +691,18 @@ def span_problems(repo, span, test_words, code_words, env_cache, in_fence):
             if prints_usage(body) and flag.group(1) not in body:
                 yield f"`{script}` has no {flag.group(1)} flag"
             continue
-        test = re.fullmatch(r"([A-Z][A-Za-z0-9]*)/([a-z][A-Za-z0-9]*)?", token)
+        test = TEST_ID.fullmatch(token)
         if test:
-            for name in test.groups():
-                if name and name not in test_words:
-                    yield f"test or suite `{name}` is not in Tests/"
+            message = test_ids.problem(test.group(1).split("/"), test.group(2))
+            if message:
+                yield message
     if in_fence:
         return
     whole = span.strip()
     if re.fullmatch(r"[A-Z][A-Za-z0-9]*(Tests|Test|Snapshots)", whole):
-        if whole not in test_words:
-            yield f"test suite `{whole}` is not in Tests/"
+        message = test_ids.problem([whole])
+        if message:
+            yield message
     elif re.fullmatch(r"[a-z]+[A-Z][A-Za-z0-9]*", whole) and len(whole) >= 12:
         if whole not in code_words:
             yield f"`{whole}` names nothing in the code"
@@ -842,6 +868,7 @@ def self_test():
     pointer = "// ADR" + " 0001 D"
     home = "/Us" + "ers/"
     at = "@"
+    live_suite = "extension OffscreenUI {\n    @Suite struct LiveSnapshots {\n        @Test func aRowFits() {}\n    }\n}\n"
     escapes = (
         "static let assumeIsolated: Reviewed = [\"Awaaz/A.swift\": (%s, \"an observer on queue .main\")]\n"
         "static let uncheckedSendable: Reviewed = [:]\nstatic let detachedInApp: Reviewed = [:]\n"
@@ -875,6 +902,9 @@ def self_test():
         ("doc-refs", {}, {"docs/a.md": "Set `AWAAZ_NOWHERE=1`.\n"}),
         ("doc-refs", {}, {"docs/a.md": "See `MissingTests`.\n"}),
         ("doc-refs", {"docs/a.md": "Use `drive.sh --filter 'FooTests/'` and `Page`.\n", "script/drive.sh": "#!/bin/sh\necho usage: drive.sh --filter X\n"}, {"docs/a.md": "Use `drive.sh --filter 'Page/goneTestName'`.\n", "script/drive.sh": "#!/bin/sh\n"}),
+        ("doc-refs", {"docs/a.md": "See `OffscreenUI/LiveSnapshots/aRowFits`, `AwaazUITests` and `~/Library/Application Support/Awaaz`.\n", "Tests/AwaazUITests/LiveSnapshotTests.swift": live_suite}, {"docs/a.md": "See `LiveSnapshotTests`.\n", "Tests/AwaazUITests/LiveSnapshotTests.swift": live_suite}),
+        ("doc-refs", {"docs/a.md": "See `OffscreenUI/LiveSnapshots/`.\n", "Tests/AwaazUITests/LiveSnapshotTests.swift": live_suite}, {"docs/a.md": "See `LiveSnapshotTests/aRowFits`.\n", "Tests/AwaazUITests/LiveSnapshotTests.swift": live_suite}),
+        ("doc-refs", {"docs/a.md": "See `LiveSnapshots/aRowFits`.\n", "Tests/AwaazUITests/LiveSnapshotTests.swift": live_suite}, {"docs/a.md": "See `FooTests/aRowFits`.\n", "Tests/AwaazUITests/LiveSnapshotTests.swift": live_suite}),
         ("doc-refs", {"docs/a.md": "Set `SNAPSHOT_TESTING_RECORD=all`.\n"}, {"docs/a.md": "Use `escapeStoresNothingAtAll`.\n"}),
         ("personal", {"Tests/A.swift": "let notes = \"help" + at + "zoom.us, someone" + at + "meet.google.com\"\n"}, {"Tests/A.swift": "let notes = \"help" + at + "notzoom.us\"\n"}),
         ("personal", {"script/a.sh": "#!/bin/sh\ngit" + at + "github.com:owner/repo\n"}, {"script/a.sh": "#!/bin/sh\necho " + "/ho" + "me/someone/x\n"}),
