@@ -207,14 +207,18 @@ struct LiveVoicesBenchTests {
         mutating func add(_ samples: [Float], at start: Double) async throws {
             let first = WindowFeed.sample(at: start)
             for slice in feed.slices(of: samples, at: first) {
-                try await run(final: false, silentUntil: first)
+                try await run(final: false, silentUntil: first, silenceGoesOn: samples.isEmpty)
                 feed.append(slice)
             }
-            try await run(final: false, silentUntil: first)
+            try await run(final: false, silentUntil: first, silenceGoesOn: samples.isEmpty)
         }
 
-        mutating func run(final: Bool, silentUntil end: Int = 0) async throws {
-            let ready = feed.ready(final: final, silentUntil: end)
+        mutating func run(
+            final: Bool, silentUntil end: Int = 0, silenceGoesOn: Bool = false
+        )
+            async throws
+        {
+            let ready = feed.ready(final: final, silentUntil: end, silenceGoesOn: silenceGoesOn)
             if !ready.run.isEmpty {
                 let analysis = try await SpeakerPass.analyze(
                     feed.audio, windows: ready.run, models: models, config: Self.config,

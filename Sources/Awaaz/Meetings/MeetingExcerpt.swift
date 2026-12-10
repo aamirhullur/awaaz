@@ -42,6 +42,10 @@ struct MeetingExcerpt: Equatable {
                 case .line(let track, let text) = rows[index].content
             {
                 rows[index].content = .line(track, text + " " + line.text)
+                if line.end > rows[index].end, let voice = rows[index].voice {
+                    // ADR 0016 D25
+                    rows[index].voice = LiveSpeakers.Label(speaker: voice.speaker, holds: false)
+                }
                 rows[index].end = max(rows[index].end, line.end)
                 continue
             }

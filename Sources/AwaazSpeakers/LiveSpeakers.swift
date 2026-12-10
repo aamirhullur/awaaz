@@ -5,7 +5,7 @@ import Foundation
 public struct LiveSpeakers: Sendable, Equatable {
     /// What one shown line reads.
     public struct Label: Sendable, Equatable {
-        /// The line's speaker, numbered from 1 in the order voices first label a line; nil when no window heard anyone over it.
+        /// The line's speaker, numbered from 1 in the order voices first hold a line's label; nil when no window heard anyone over it.
         public let speaker: Int?
         /// Whether every window over the line has run: a held label never changes again.
         public let holds: Bool
@@ -29,10 +29,10 @@ public struct LiveSpeakers: Sendable, Equatable {
         if let shown, shown.holds { return shown }
         let holds = live.hasHeard(through: end)
         guard let voice = live.voice(from: start, to: end) else {
-            return holds ? Label(speaker: shown?.speaker, holds: true) : shown
+            return holds ? Label(speaker: nil, holds: true) : shown
         }
         let number = numbers[voice] ?? numbers.count + 1
-        numbers[voice] = number
+        if holds { numbers[voice] = number }
         return Label(speaker: number, holds: holds)
     }
 }
