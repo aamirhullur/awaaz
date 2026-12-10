@@ -47,4 +47,87 @@ import Testing
         #expect(scroll.contentView.bounds.origin != start, "the set moves the list")
         #expect(marks == 1, "one set is one mark, though AppKit sends the scroller's action in it")
     }
+
+    @Test func theListsOwnScrollMarksNothing() {
+        let (window, scroll, scroller) = Self.lines()
+        defer { window.close() }
+        var marks = 0
+        scroller.moved = { marks += 1 }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 400))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(scroll.contentView.bounds.origin.y == 400, "a catch-up moves the list")
+        #expect(marks == 0, "only the scroller's own calls are the person's")
+    }
+
+    static func scrollView() -> NSScrollView {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 133))
+        scroll.documentView = Rows(frame: NSRect(x: 0, y: 0, width: 300, height: 1000))
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .legacy
+        return scroll
+    }
+
+    static func pinned() -> (NSWindow, NSScrollView, OverlayScroller.Pin) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 133), styleMask: .borderless,
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let room = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 133))
+        window.contentView = room
+        let scroll = scrollView()
+        room.addSubview(scroll)
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        let pin = OverlayScroller.Pin()
+        scroll.documentView?.addSubview(pin)
+        return (window, scroll, pin)
+    }
+
+    @Test func thePinPutsItsOwnOverlayScrollerOnTheLines() throws {
+        let (window, scroll, _) = Self.pinned()
+        defer { window.close() }
+        let scroller = try #require(scroll.verticalScroller as? LinesScroller)
+        #expect(scroll.scrollerStyle == .overlay, "the lines keep their full width")
+        #expect(scroller.scrollerStyle == .overlay, "its scroller draws as overlay too")
+        scroll.scrollerStyle = .legacy
+        #expect(
+            scroll.scrollerStyle == .overlay && scroller.scrollerStyle == .overlay,
+            "a change of style is taken back")
+    }
+
+    @Test func aScrollerPutInItsPlaceIsReplacedAgain() {
+        let (window, scroll, _) = Self.pinned()
+        defer { window.close() }
+        scroll.verticalScroller = NSScroller()
+        #expect(scroll.verticalScroller is LinesScroller, "a swapped-in one would mark nothing")
+        #expect(scroll.verticalScroller?.scrollerStyle == .overlay)
+    }
+
+    @Test func theLiveScrollAScrollerMovePostsIsNotHeardAsAnother() throws {
+        let (window, scroll, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        let scroller = try #require(scroll.verticalScroller as? LinesScroller)
+        scroller.setAccessibilityValue(0.5 as NSNumber)
+        #expect(kinds == [.scroller], "one set is one mark, not a live scroll as well")
+    }
+
+    @Test func aPinMovedToOtherLinesHearsOnlyThem() throws {
+        let (window, first, pin) = Self.pinned()
+        defer { window.close() }
+        let second = Self.scrollView()
+        second.frame.origin.x = 300
+        window.contentView?.addSubview(second)
+        pin.removeFromSuperview()
+        second.documentView?.addSubview(pin)
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: first)
+        #expect(kinds.isEmpty, "the lines it left are not heard")
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: second)
+        #expect(kinds == [.liveStarted], "the lines it is on are")
+        #expect(second.verticalScroller is LinesScroller && second.scrollerStyle == .overlay)
+    }
 }

@@ -243,6 +243,38 @@ import Testing
             "the last move away from the bottom was up, and the way back stopped short")
     }
 
+    @Test func aNotchUpThatRowsMeasuredTallerAboveCarryDownStillStopsFollowing() {
+        var follow = LinesFollow()
+        #expect(follow.marked(.live, at: Self.bottom) == .stay)
+        let up = Self.place(927, content: 1100)
+        #expect(follow.moved(from: Self.bottom, to: up, by: .person) == .stay)
+        let ended = follow.liveEnded(at: up)
+        #expect(
+            ended == .hold && !follow.isFollowing && follow.showsLatest(at: up),
+            "the notch left the list 40 pt from the bottom, though rows above raised its offset")
+    }
+
+    @Test func rowsMeasuredTallerAboveDuringAScrollAtTheBottomKeepItFollowing() {
+        var follow = LinesFollow()
+        _ = follow.marked(.live, at: Self.bottom)
+        let shifted = Self.place(967, content: 1100)
+        _ = follow.moved(from: Self.bottom, to: shifted, by: .person)
+        let ended = follow.liveEnded(at: shifted)
+        #expect(
+            ended == .stay && follow.isFollowing, "the offset moved with the rows, not the reader")
+    }
+
+    @Test func aScrollerMoveDuringALiveScrollIsPartOfIt() {
+        var follow = LinesFollow()
+        _ = follow.marked(.live, at: Self.bottom)
+        let up = follow.marked(.scroller, at: Self.place(500))
+        #expect(up == .hold && !follow.isFollowing && follow.showsLatest(at: Self.place(500)))
+        let back = follow.marked(.scroller, at: Self.bottom)
+        #expect(back == .hold && !follow.isFollowing, "the live scroll is still under way")
+        let ended = follow.liveEnded(at: Self.bottom)
+        #expect(ended == .stay && follow.isFollowing, "its last move left the list at the bottom")
+    }
+
     @Test func noScrollIsAskedForThatWouldNotMove() {
         var follow = LinesFollow()
         let flush = Self.place(867 - LinesFollow.least / 2)
@@ -408,26 +440,22 @@ import Testing
         }
     }
 
-    @Test func latestShowsOnlyWhereItsScrollWouldMove() {
-        #expect(
-            LinesFollow.slack >= LinesFollow.least,
-            "Latest shows only beyond the slack, so its scroll is at least the least one asked for")
-        let near = stride(from: 850, through: 880, by: 0.5)
-        let ends = near.map { Self.place($0) } + near.map { Self.place($0, content: 1020) }
-        for start in [Self.place(500), Self.bottom] {
-            for end in ends {
-                for mover in [LinesFollow.Mover.person, .nobody] {
-                    var follow = LinesFollow()
-                    _ = follow.moved(from: Self.bottom, to: start, by: .person)
-                    _ = follow.moved(from: start, to: end, by: mover)
-                    let during = follow.showsLatest(at: end)
-                    _ = follow.settled(at: end)
+    @Test func latestPressedWhereverItShowsAsksForAScroll() {
+        var shown = 0
+        for content: CGFloat in [1000, 1020] {
+            for offset in stride(from: content - 150, through: content - 133, by: 0.25) {
+                let here = Self.place(offset, content: content)
+                var follow = LinesFollow()
+                _ = follow.marked(.scroller, at: here)
+                if follow.showsLatest(at: here) {
+                    shown += 1
                     #expect(
-                        !(during || follow.showsLatest(at: end)) || !end.isFlush,
-                        "Latest shows at \(end.offset) of \(end.bottom) only if its scroll moves")
+                        follow.jump(at: here) == .end,
+                        "Latest shows \(here.bottom - offset) pt short, so its press must scroll")
                 }
             }
         }
+        #expect(shown > 0, "Latest shows near the bottom once following is off")
     }
 
     @Test func linesShorterThanThePanelAreAlwaysAtTheBottom() {
