@@ -1,5 +1,6 @@
 import AwaazMeetings
 import AwaazSpeakers
+import AwaazStore
 import AwaazTestSupport
 import Foundation
 import Testing
