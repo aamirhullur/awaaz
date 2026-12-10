@@ -353,8 +353,14 @@ import Testing
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
+            func each() async {
+                items.forEach({ for x in xs { try? await Task.sleep(for: w) } })
+            }
+            func both() async {
+                run({ a() }, { for x in xs { try? await Task.sleep(for: w) } })
+            }
             """
-        #expect(Self.sleepsInLoops(text) == 1)
+        #expect(Self.sleepsInLoops(text) == 3)
     }
 
     @Test func aTimerCountsInEveryForm() {
