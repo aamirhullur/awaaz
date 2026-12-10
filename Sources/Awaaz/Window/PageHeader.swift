@@ -15,7 +15,8 @@ struct PageHeader<Title: View, Actions: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: Brand.Spacing.lg) {
+        // ADR 0011 D398
+        TitleFirst(spacing: Brand.Spacing.lg) {
             VStack(alignment: .leading, spacing: 0) {
                 title
                     .font(Brand.PageHeader.title)
@@ -35,9 +36,49 @@ struct PageHeader<Title: View, Actions: View>: View {
             HStack(spacing: Brand.PageHeader.actionsGap) {
                 actions
             }
-            .fixedSize()
         }
         .padding(.bottom, Brand.PageHeader.bottom)
+    }
+}
+
+// ADR 0011 D398
+struct TitleFirst: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let fit = measure(width: proposal.width, subviews)
+        let width = proposal.width ?? fit.title.width + spacing + fit.actions.width
+        return CGSize(width: width, height: max(fit.title.height, fit.actions.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        guard subviews.count == 2 else { return }
+        let fit = measure(width: bounds.width, subviews)
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+            proposal: fit.across)
+        subviews[1].place(
+            at: CGPoint(x: bounds.maxX, y: bounds.maxY), anchor: .bottomTrailing,
+            proposal: ProposedViewSize(fit.actions))
+    }
+
+    private func measure(
+        width: CGFloat?, _ subviews: Subviews
+    ) -> (
+        across: ProposedViewSize, title: CGSize, actions: CGSize
+    ) {
+        let title = subviews[0].sizeThatFits(.unspecified)
+        let wanted = subviews[1].sizeThatFits(.unspecified)
+        guard let width else { return (.unspecified, title, wanted) }
+        let room = max(0, width - title.width - spacing)
+        let actions =
+            wanted.width > room
+            ? subviews[1].sizeThatFits(ProposedViewSize(width: room, height: nil)) : wanted
+        let across = ProposedViewSize(width: max(0, width - spacing - actions.width), height: nil)
+        return (across, subviews[0].sizeThatFits(across), actions)
     }
 }
 
