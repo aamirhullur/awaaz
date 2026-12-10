@@ -72,7 +72,7 @@ final class ActiveWindow: HarnessWindow {
 }
 
 // ADR 0013 D415
-nonisolated struct ClosesItsWindows: SuiteTrait, TestScoping {
+nonisolated struct ClosesItsWindows: SuiteTrait, TestTrait, TestScoping {
     nonisolated struct LeftOpen: Error, CustomStringConvertible {
         let windows: [String]
 
