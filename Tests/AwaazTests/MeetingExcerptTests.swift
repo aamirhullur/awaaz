@@ -208,14 +208,16 @@ import Testing
         excerpt.add([line(.call, at: 1, phrase: 3)])
         live.take(FakeVoices.window(through: 3, from: 1, speaker: 0))
         live.take(FakeVoices.window(through: 13, from: 13, speaker: nil))
-        #expect(excerpt.label(by: live))
+        let labelled = excerpt.label(by: live)
+        #expect(labelled)
         #expect(excerpt.rows[0].voice == LiveSpeakers.Label(speaker: 1, holds: true))
         excerpt.add([line(.call, at: 3, phrase: 3)])
         #expect(
             excerpt.rows[0].voice == LiveSpeakers.Label(speaker: 1, holds: false),
             "no window has run over the end its phrase added")
         live.take(FakeVoices.window(through: 15, from: 15, speaker: nil))
-        #expect(excerpt.label(by: live))
+        let relabelled = excerpt.label(by: live)
+        #expect(relabelled)
         #expect(excerpt.rows[0].voice == LiveSpeakers.Label(speaker: 1, holds: true))
     }
 
