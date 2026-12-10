@@ -173,7 +173,7 @@ extension E2E {
         }
 
         // ADR 0011 D398
-        @Test func theSmallestWindowKeepsAHeadlineThatWrapsTwiceBelowTheTitleBar() async throws {
+        @Test func theSmallestWindowShowsAHeadlineThatWrapsTwice() async throws {
             try await withApp(arguments: { _ in [E2EFixture.longAppFlag] }) { app in
                 let window = try await app.mainWindow()
                 try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
