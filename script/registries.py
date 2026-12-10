@@ -825,6 +825,14 @@ def main_actor_limits(text):
 SPACE = re.compile(r"\s+|//[^\n]*")
 
 
+class Wrong(ValueError):
+    """A registry that reads but that its Swift test could not run as written; the message says what to fix."""
+
+    def __init__(self, message, line):
+        super().__init__(message)
+        self.line = line
+
+
 class Literal:
     """Reads the Swift literals a registry is written in: strings, arrays, sets, dictionaries."""
 
@@ -967,10 +975,15 @@ class Literal:
             self.expect("]")
             return []
         found = []
+        seen = {}
         while not self.peek("]"):
             self.space()
             line = self.text.count("\n", 0, self.index) + 1
             key = self.exact_string()
+            if key in seen:
+                raise Wrong(f'"{key}" is listed at line {seen[key]} and again here, and Swift traps on a '
+                            f"duplicate key in a dictionary literal; keep one entry", line)
+            seen[key] = line
             self.expect(":")
             if self.peek(".init("):
                 self.expect(".init(")
@@ -994,10 +1007,19 @@ class Literal:
 
 
 def declaration(text, constant):
-    match = re.search(r"\bstatic\s+let\s+" + re.escape(constant) + r"\b\s*(:[^=]*)?=", text)
-    if not match:
+    pattern = r"\bstatic\s+let\s+" + re.escape(constant) + r"\b"
+    code = lex(text).code
+    matches = []
+    for match in re.finditer(pattern + r"\s*(:[^=]*)?=", text):
+        line = text.count("\n", 0, match.start()) + 1
+        if line <= len(code) and re.search(pattern, code[line - 1]):
+            matches.append((match, line))
+    if not matches:
         raise ValueError(f"no `static let {constant}`")
-    return match.end(), text.count("\n", 0, match.start()) + 1
+    if len(matches) > 1:
+        raise Wrong(f"`static let {constant}` is declared at lines {', '.join(str(at) for _, at in matches)}, "
+                    f"which Swift does not compile; keep one", matches[1][1])
+    return matches[0][0].end(), matches[0][1]
 
 
 def read_constant(text, constant, kind):
@@ -1123,8 +1145,36 @@ REGISTRIES = [
              time_limits, "drop the limit (ADR 0013 D354)"),
 ]
 
-REGISTRY_TYPES = re.compile(
-    r"\bstatic\s+let\s+(\w+)\s*:\s*(Reviewed|\[String:\s*SourceScan\.Review\]|\[String:\s*\(count:\s*Int,\s*why:\s*String\)\])\s*=")
+REVIEW_VALUE = r"(?:SourceScan\s*\.\s*Review|\(\s*count\s*:\s*Int\s*,\s*why\s*:\s*String\s*\))"
+REGISTRY_TYPE = (r"(?:\[\s*String\s*:\s*" + REVIEW_VALUE + r"\s*\]|Dictionary\s*<\s*String\s*,\s*"
+                 + REVIEW_VALUE + r"\s*>)")
+REGISTRY_ALIAS = re.compile(r"\btypealias\s+(\w+)\s*=\s*" + REGISTRY_TYPE + r"\s*$", re.M)
+STATIC_LET = re.compile(r"\bstatic\s+let\s+(\w+)\s*:\s*([^=]+?)\s*=", re.S)
+FILE_SET = re.compile(r"Set\s*<\s*String\s*>|\[\s*String\s*\]")
+
+
+def registries_declared(tree):
+    """Every suite constant written as a registry: a review dictionary in any spelling or alias, or a list of .swift files."""
+    codes = {path: "\n".join(lex(tree.text(path) or "").code) for path in tree.paths
+             if path.startswith(SUITES) and path.endswith(".swift")}
+    aliases = {match.group(1) for code in codes.values() for match in REGISTRY_ALIAS.finditer(code)}
+    alias = r"(?:\w+\s*\.\s*)?(?:" + "|".join(sorted(aliases)) + r")" if aliases else None
+    declared = set()
+    for path, code in codes.items():
+        text = tree.text(path)
+        suite = path[len(SUITES):-len(".swift")]
+        for match in STATIC_LET.finditer(code):
+            kind = match.group(2)
+            if re.fullmatch(REGISTRY_TYPE, kind) or (alias and re.fullmatch(alias, kind)):
+                declared.add(f"{suite}.{match.group(1)}")
+            elif FILE_SET.fullmatch(kind):
+                try:
+                    values = Literal(text, declaration(text, match.group(1))[0]).text_list()
+                except ValueError:
+                    continue
+                if any(value.endswith(".swift") for value in values):
+                    declared.add(f"{suite}.{match.group(1)}")
+    return declared
 
 
 def constants_of(tree):
@@ -1182,14 +1232,20 @@ def file_path(tree, file):
     return ("Sources/" if "Sources/" + file in tree.known else "Tests/") + file
 
 
+SHAPES = {"counts": (int, "a (count, why) pair"), "texts": (list, "a .init([texts], why) review")}
+
+
+def shape(value):
+    if isinstance(value, int):
+        return "a count"
+    if isinstance(value, list):
+        return "a list of texts"
+    return "a string"
+
+
 def check(tree):
     problems = []
-    listed_registries = set()
-    for path in tree.paths:
-        if path.startswith(SUITES) and path.endswith(".swift"):
-            for match in REGISTRY_TYPES.finditer(tree.text(path) or ""):
-                suite = path[len(SUITES):-len(".swift")]
-                listed_registries.add(f"{suite}.{match.group(1)}")
+    listed_registries = registries_declared(tree)
     known = {registry.name for registry in REGISTRIES}
     for missing in sorted(listed_registries - known):
         suite = missing.split(".")[0]
@@ -1202,7 +1258,14 @@ def check(tree):
             continue
         try:
             entries, line = read_constant(text, registry.constant, "set" if registry.kind == "files" else "entries")
+            for key, value, at in entries:
+                if registry.kind in SHAPES and not isinstance(value, SHAPES[registry.kind][0]):
+                    raise Wrong(f'"{key}" has {shape(value)}, and {registry.name} takes {SHAPES[registry.kind][1]}; '
+                                f"write it in that form", at)
             found = registry.scan(tree, constants)
+        except Wrong as error:
+            problems.append(f"{registry.path}:{error.line}: registry: cannot read {registry.name}: {error}")
+            continue
         except ValueError as error:
             problems.append(f"{registry.path}:1: registry: cannot read {registry.name} ({error}); write it as a "
                             f"dictionary literal of string keys and (count, why) or .init([texts], why) values")
@@ -1425,6 +1488,29 @@ def self_test():
     unscanned = dict(good, **{"Tests/AwaazTests/IdleFreeTests.swift": SUITE_SAMPLE.replace(
         "static let tickingTimelines", "static let newRule: Reviewed = [:]\n    static let tickingTimelines")})
     expect("a registry with no scan here fails", len([p for p in check(sample_tree(unscanned)) if "newRule" in p]), 1)
+    shapes = dict(good, **{"Tests/AwaazTests/NewTests.swift": (
+        "struct NewTests {\n    typealias Counted = [String: (count: Int, why: String)]\n"
+        "    static let files: Set<String> = [\n        \"Awaaz/A.swift\"\n    ]\n"
+        "    static let words: Set<String> = [\"uh\", \"um\"]\n"
+        "    static let spelled: Dictionary<String, SourceScan.Review> = [:]\n"
+        "    static let aliased: Counted = [:]\n"
+        "    static let borrowed: IdleFreeTests.Reviewed = [:]\n"
+        "    static let sample = \"static let quoted: Set<String> = [\\\"Awaaz/A.swift\\\"]\"\n}\n")})
+    unscanned = sorted(p.split(" ")[2] for p in check(sample_tree(shapes)) if "does not scan" in p)
+    expect("every registry shape with no scan here fails", unscanned,
+           ["NewTests.aliased", "NewTests.borrowed", "NewTests.files", "NewTests.spelled"])
+    twice = dict(good, **{"Tests/AwaazTests/IdleFreeTests.swift": SUITE_SAMPLE.replace(
+        "        ),\n    ]", "        ),\n        \"Awaaz/A.swift\": (1, \"again\"),\n    ]")})
+    expect("a key listed twice fails at its second line", [p.split(" registry")[0] for p in check(sample_tree(twice))
+                                                           if "listed at line" in p], ["Tests/AwaazTests/IdleFreeTests.swift:9:"])
+    declared = dict(good, **{"Tests/AwaazTests/IdleFreeTests.swift": SUITE_SAMPLE.replace(
+        "    static let tickingTimelines", "    static let selfRescheduling: Reviewed = [:]\n    static let tickingTimelines")})
+    expect("a registry declared twice fails", len([p for p in check(sample_tree(declared)) if "declared at lines 4, 10" in p]), 1)
+    shaped = dict(good, **{"Tests/AwaazTests/IdleFreeTests.swift": SUITE_SAMPLE.replace(
+        "\"Awaaz/A.swift\": (\n", "\"Awaaz/A.swift\": .init(\n            [\"x\"],\n")})
+    expect("a value of the wrong shape is named, not a crash", [p for p in check(sample_tree(shaped)) if "has a list of texts" in p],
+           ["Tests/AwaazTests/IdleFreeTests.swift:6: registry: cannot read IdleFreeTests.sleepsInLoops: \"Awaaz/A.swift\" has "
+            "a list of texts, and IdleFreeTests.sleepsInLoops takes a (count, why) pair; write it in that form"])
     return failures
 
 
