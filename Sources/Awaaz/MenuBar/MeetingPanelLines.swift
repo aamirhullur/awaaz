@@ -14,7 +14,7 @@ struct MeetingPanelLines: View {
     @State private var landing = false
     @State private var place = LinesFollow.Place()
     @State private var above: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.latestPresses) private var latestPresses
 
     var body: some View {
@@ -38,10 +38,9 @@ struct MeetingPanelLines: View {
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollIndicatorsFlash(onAppear: true)
-        .onScrollPhaseChange { old, phase, context in
+        .onScrollPhaseChange { _, phase, context in
             mover = LinesFollow.Mover(phase)
             let here = LinesFollow.Place(context.geometry)
-            PanelProbe.note("phase \(old) -> \(phase) at \(Self.probe(here)) \(follow.probe)")
             switch mover {
             case .person:
                 scroll(follow.marked(.phase, at: here), at: here)
@@ -56,9 +55,6 @@ struct MeetingPanelLines: View {
             place = new
             if follow.assisted != Self.assistive { follow.assisted = Self.assistive }
             let request = follow.moved(from: old, to: new, by: mover)
-            PanelProbe.note(
-                "moved \(mover) \(Self.probe(old)) -> \(Self.probe(new)) req \(request)"
-                    + " landing \(landing) byUser \(position.isPositionedByUser) \(follow.probe)")
             if landing, new.offset != old.offset {
                 landing = false
                 scroll(follow.settled(at: new), at: new)
@@ -94,8 +90,6 @@ struct MeetingPanelLines: View {
     }
 
     private var showsLatest: Bool { follow.showsLatest(at: place) }
-
-    private var reduceMotion: Bool { systemReduceMotion && PanelProbe.file == nil }
 
     private var arrival: AnyTransition {
         reduceMotion
@@ -178,7 +172,6 @@ struct MeetingPanelLines: View {
     }
 
     private func jumpToLatest() {
-        PanelProbe.note("latest pressed at \(Self.probe(place))")
         scroll(follow.jump(at: place), at: place)
     }
 
@@ -192,14 +185,7 @@ struct MeetingPanelLines: View {
             case .liveEnded: follow.liveEnded(at: here)
             case .scroller: follow.marked(.scroller, at: here)
             }
-        PanelProbe.note(
-            "mark \(mark.kind) at \(Self.probe(here)) req \(request)"
-                + " byUser \(position.isPositionedByUser) \(follow.probe)")
         scroll(request, at: here)
-    }
-
-    private static func probe(_ place: LinesFollow.Place) -> String {
-        "\(place.offset)/\(place.content) vis \(place.visible)"
     }
 
     private static let end = "meeting.lines.end"
@@ -207,15 +193,9 @@ struct MeetingPanelLines: View {
     // ADR 0011 D384
     private static var assistive: Bool {
         NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
-            || PanelProbe.assisted
     }
 
     private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
-        if request != .stay {
-            PanelProbe.note(
-                "scroll \(request) at \(Self.probe(here)) byUser \(position.isPositionedByUser)"
-                    + " systemReduceMotion \(systemReduceMotion) animated \(!reduceMotion)")
-        }
         switch request {
         case .stay:
             break

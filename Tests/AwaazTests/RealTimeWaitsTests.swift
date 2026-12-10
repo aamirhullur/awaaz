@@ -140,10 +140,6 @@ import Testing
             ],
             "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, no panel opens mid-take, a click on the saved card leaves the focus where it was, and the card holds under the pointer past its time, new lines leave a scrolled-up panel where it was, and nothing records a second after Not now; nothing in Accessibility marks the end of a wait for nothing. The saved card's timings measure how long it stayed and how fast it lifted, never wait on it"
         ),
-        "AwaazE2ETests/ScrollProbeTests.swift": .init(
-            ["try await Task.sleep(for: .milliseconds(ms))"],
-            "a temporary probe that times scroll input against the panel's own moves and records what each signal reports; it asserts nothing"
-        ),
         "AwaazE2ETests/PanelMenuTests.swift": .init(
             [
                 "let clock = ContinuousClock()",
