@@ -52,7 +52,8 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
     }
 
     static func title(of meeting: MeetingRecord) -> String {
-        meeting.title ?? "\(meeting.appName ?? "Unknown") call"
+        // ADR 0017 D50
+        meeting.title ?? meeting.appName.map { "\($0) call" } ?? "Meeting"
     }
 
     static func durationLabel(_ duration: TimeInterval) -> String {
@@ -63,8 +64,15 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
         return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
     }
 
-    static func note(for state: MeetingRecord.State, after duration: TimeInterval) -> String? {
-        switch state {
+    static func note(
+        for state: MeetingRecord.State, ending: MeetingRecord.Ending? = nil,
+        after duration: TimeInterval
+    ) -> String? {
+        // ADR 0017 D53
+        if state == .ready, ending == .quiet {
+            return "Recording stopped on its own after 15 minutes with no speech."
+        }
+        return switch state {
         case .interrupted where duration < 1: "awaaz stopped before a line was heard."
         case .interrupted:
             "awaaz stopped \(durationLabel(duration)) in. The lines before that are kept."
