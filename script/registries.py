@@ -1258,7 +1258,9 @@ def self_test():
         "private func startHold(for bundleID: String) {\n    Task { try? await clock.sleep(for: Self.hold) }\n}\n"
         "static func settle(\n    for archive: ModelArchive\n) async {\n    try? await Task.sleep(for: .seconds(1))\n}\n"
         "func wait(_ id: Int, for reason: String) async {\n    try? await Task.sleep(for: .seconds(1))\n}\n"
-        "func reopen() async {\n    for descriptor: Int32 in 0...2 {\n        try? await Task.sleep(for: .seconds(1))\n    }\n}\n"), 1)
+        "func reopen() async {\n    for descriptor: Int32 in 0...2 {\n        try? await Task.sleep(for: .seconds(1))\n    }\n}\n"
+        "func each() async {\n    items.forEach({ for x in xs { try? await Task.sleep(for: w) } })\n}\n"
+        "func both() async {\n    run({ a() }, { for x in xs { try? await Task.sleep(for: w) } })\n}\n"), 3)
     expect("a call that schedules its own function again counts", self_rescheduling_calls(
         "func tick() {\n    work()\n    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.tick() }\n}\n"
         "func poll() {\n    queue.asyncAfter(deadline: .now() + 1, execute: poll)\n}\n"
