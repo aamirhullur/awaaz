@@ -102,6 +102,8 @@ final class AppState {
     let meetings: MeetingCoordinator
     // ADR 0017 D39
     let callWatcher: CallWatcher
+    // ADR 0017 D50
+    let frontApp: FrontCallApp
     @ObservationIgnored let pruner = TakePruner()
     @ObservationIgnored private let previewPanel: PreviewPanel?
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
@@ -181,7 +183,12 @@ final class AppState {
             let unheard = MeetingFixture.unheard
             meetingParts.callTrack = { _ in MeetingFixture.Audio(loudness: unheard ? 0 : 0.3) }
             meetingParts.systemAudio = { !unheard }
-            meetingParts.youTrack = { _ in MeetingFixture.Audio(loudness: 0.2) }
+            // ADR 0011 D398
+            let refused = MeetingFixture.refused
+            meetingParts.youTrack = { _ in
+                if refused { return MeetingFixture.Refused() }
+                return MeetingFixture.Audio(loudness: 0.2)
+            }
             meetingParts.route = { .headphones }
             // ADR 0013 D358
             let isBrowser = MeetingFixture.isBrowser
@@ -193,6 +200,9 @@ final class AppState {
             settings: settings, parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
+        // ADR 0017 D50
+        frontApp = FrontCallApp(
+            parts: E2EMode.isActive ? MeetingFixture.frontParts : FrontCallApp.Parts())
         coordinator.pastes = pastesTakes
         wirePruner()
         apply(settings)
@@ -203,6 +213,7 @@ final class AppState {
         if runLaunchDemo() || runReplay() { return }
         openStore()
         watchCalls()
+        frontApp.follow()
         remoteDoor = RemoteDoor(folder: StoreOpener.directory, hearing: AppHearing(app: self))
         remoteDoor?.allowed = settings.otherAppsMay
         englishDownload.installed = { [weak self] directory in
@@ -242,7 +253,8 @@ final class AppState {
         englishDownload: EnglishDownload.Phase = .notNeeded,
         meetingParts: MeetingCoordinator.Parts = MeetingCoordinator.Parts(),
         remoteFolder: URL? = nil,
-        callParts: CallWatcher.Parts = .quiet
+        callParts: CallWatcher.Parts = .quiet,
+        frontParts: FrontCallApp.Parts = .quiet
     ) {
         self.settings = settings
         self.defaults = defaults
@@ -259,6 +271,7 @@ final class AppState {
             settings: settings, parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
+        frontApp = FrontCallApp(parts: frontParts)
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
@@ -274,6 +287,7 @@ final class AppState {
         pruner.store = store
         pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
         watchCalls()
+        frontApp.follow()
     }
 
     func startEnglishDownload() {
@@ -424,6 +438,11 @@ final class AppState {
 
     func record(_ app: CallApp) async {
         await meetings.start(app: app.bundleID, name: app.name)
+    }
+
+    // ADR 0017 D50
+    func record(_ start: ManualStart) async {
+        await meetings.start(start.source)
     }
 
     // ADR 0017 D39

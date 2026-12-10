@@ -61,7 +61,7 @@ import Testing
                 "Self.heldLimit", "lost, format: .fixed(precision: 1)",
                 "left, format: .fixed(precision: 1)", "live.id", "meeting",
                 "allowed.map(String.init) ?? \"unknown\"", "recording.id", "recording.id",
-                "meet.everyone.count", "meet.turns.count",
+                "meet.everyone.count", "meet.turns.count", "recording.id", "recording.id",
             ],
             "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, how many names and speaking marks a Meet call had, seconds of call audio left unheard or lost, the held-audio limit, and the system audio check's answer (true, false or unknown)"
         ),
@@ -134,7 +134,10 @@ import Testing
         "AwaazAudio/TrackMicrophone.swift": .init(
             ["String(describing: device.transport)"], "the device's transport"),
         "AwaazAudio/TrackCapture.swift": .init(["self.name"], "the track's name"),
-        "AwaazAudio/InputUse.swift": .init(["status"], "a failed listener's OSStatus code"),
+        "AwaazAudio/InputUse.swift": .init(
+            ["signal.name", "status"],
+            "a failed listener's audio object number, its four-letter property and scope codes, and its OSStatus code"
+        ),
         "AwaazAudio/SystemAudioGrant.swift": .init(
             ["describe(output.format)", "output", "tapped"],
             "the sample format of the default output and of the tap (rate, channels, bit depth, float or integer), never a device's name"
