@@ -130,6 +130,7 @@ import Testing
                 "try await Task.sleep(for: .seconds(1))",
                 "try await Task.sleep(for: .seconds(1))",
                 "try await Task.sleep(for: MeetingFixture.every + .seconds(1))",
+                "try await Task.sleep(for: MeetingFixture.every + .seconds(1))",
                 "try await Task.sleep(for: MeetingFixture.every * 2)",
                 "try await Task.sleep(for: MeetingFixture.every * 2 + .seconds(1))",
                 "try await Task.sleep(for: .milliseconds(600))",
@@ -138,7 +139,7 @@ import Testing
                 "try await Task.sleep(for: .seconds(11))", "let pressed = ContinuousClock.now",
                 "#expect(ContinuousClock.now - pressed < .seconds(1))",
             ],
-            "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, no panel opens mid-take, a click on the saved card leaves the focus where it was, and the card holds under the pointer past its time, new lines leave a scrolled-up panel where it was, and nothing records a second after Not now; nothing in Accessibility marks the end of a wait for nothing. The saved card's timings measure how long it stayed and how fast it lifted, never wait on it"
+            "checks that nothing happens: the panel rests where it opened after 1 s, no line is written while paused across two of the stand-in call's lines, no panel opens mid-take, a click on the saved card leaves the focus where it was, and the card holds under the pointer past its time, new lines leave a scrolled-up panel where it was, and nothing records a second after Not now; nothing in Accessibility marks the end of a wait for nothing. A pause also waits out the stand-in call's last line from before it, whose audio can arrive one of its lines late, before the lines test moves the scroller, so no new line can put that move back; no Accessibility event marks the last line landing. The saved card's timings measure how long it stayed and how fast it lifted, never wait on it"
         ),
         "AwaazE2ETests/PanelMenuTests.swift": .init(
             [
@@ -163,15 +164,27 @@ import Testing
         }
     }
 
-    // ADR 0013 D318
-    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
+    static func found(in files: [String]) throws -> [String: [String]] {
         var found: [String: [String]] = [:]
-        for file in Self.sanitizedTestFiles() {
+        for file in files {
             let waits = Self.waitStatements(in: try SourceScan.testText(of: file))
             if !waits.isEmpty { found[file] = waits }
         }
+        return found
+    }
+
+    static func foundSanitized() throws -> [String: [String]] {
+        try found(in: sanitizedTestFiles())
+    }
+
+    static func foundEndToEnd() throws -> [String: [String]] {
+        try found(in: SourceScan.testFiles(under: "AwaazE2ETests"))
+    }
+
+    // ADR 0013 D318
+    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewed,
+            try Self.foundSanitized(), Self.reviewed,
             rule:
                 "move each wait to a TestClock or to the event it waits for (ADR 0013 D318)",
             list: "RealTimeWaitsTests.reviewed")
@@ -181,13 +194,8 @@ import Testing
     }
 
     @Test func everyRealTimeWaitInEndToEndTestsIsInTheWaitHelperOrReviewed() throws {
-        var found: [String: [String]] = [:]
-        for file in SourceScan.testFiles(under: "AwaazE2ETests") {
-            let waits = Self.waitStatements(in: try SourceScan.testText(of: file))
-            if !waits.isEmpty { found[file] = waits }
-        }
         for difference in SourceScan.differences(
-            found, Self.e2eReviewed,
+            try Self.foundEndToEnd(), Self.e2eReviewed,
             rule: "wait on a condition through Wait.until or Wait.value instead (ADR 0013 D175)",
             list: "RealTimeWaitsTests.e2eReviewed")
         {

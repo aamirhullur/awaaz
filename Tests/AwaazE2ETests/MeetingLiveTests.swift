@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import AwaazCore
+import AwaazStore
 import Foundation
 import ImageIO
 import ScreenCaptureKit
@@ -15,7 +17,7 @@ extension E2E {
 
         static func withCall(
             _ name: String = #function, opensWindow: Bool = true, unheard: Bool = false,
-            _ body: (AppSession) async throws -> Void
+            readsFocus: Bool = false, _ body: (AppSession) async throws -> Void
         ) async throws {
             try await withApp(
                 name, opensWindow: opensWindow,
@@ -25,6 +27,7 @@ extension E2E {
                         E2EMode.exportFlag,
                         root.appending(path: "export").path(percentEncoded: false),
                     ] + (unheard ? [MeetingFixture.unheardFlag] : [])
+                        + (readsFocus ? [E2EMode.readsFocusFlag] : [])
                 }
             ) { app in
                 try #require(app.statusItem).press()
@@ -46,32 +49,64 @@ extension E2E {
             app.windows.first { $0.first(.id(id)) != nil }
         }
 
+        // ADR 0013 D415
         static func openPanel(_ app: AppSession) async throws -> AXElement {
+            if let open = window(app, holding: "meeting.panel") { return open }
             try #require(app.statusItem).press()
             return try await Wait.value("the meeting panel") {
                 window(app, holding: "meeting.panel")
             }
         }
 
-        // ADR 0011 D382
-        static func openPanelOnceTheTakeIsStored(_ app: AppSession) async throws -> AXElement {
-            for _ in 0..<5 {
-                try #require(app.statusItem).press()
-                if let panel = try? await Wait.value(
-                    "the meeting panel", timeout: .seconds(1),
-                    {
-                        window(app, holding: "meeting.panel")
-                    })
-                {
-                    return panel
-                }
-            }
-            return try #require(window(app, holding: "meeting.panel"), "the panel after the take")
-        }
-
         static func holdsTheKeys(_ app: AppSession) -> Bool {
             app.app.focusedWindow?.first(.id("meeting.panel")) != nil
         }
+
+        // ADR 0013 D415
+        static func windowID(of panel: AXElement, in app: AppSession) async throws -> CGWindowID {
+            try await Wait.value("the window server's id for the open panel") {
+                () -> CGWindowID? in
+                guard let frame = panel.frame, let shown = Screenshot.onScreenWindows(pid: app.pid)
+                else { return nil }
+                let matching = shown.filter { Screenshot.matches($0.bounds, frame) }
+                return matching.count == 1 ? matching[0].id : nil
+            }
+        }
+
+        // ADR 0013 D415
+        static func panelClosed(_ app: AppSession, window id: CGWindowID) -> Bool {
+            window(app, holding: "meeting.panel") == nil
+                && Screenshot.onScreenWindows(pid: app.pid)?.contains { $0.id == id } == false
+                && SystemFocus.frontPID != app.pid
+        }
+
+        // ADR 0011 D377
+        static func element(at point: CGPoint, in app: AppSession) -> AXElement? {
+            var found: AXUIElement?
+            guard
+                AXUIElementCopyElementAtPosition(
+                    app.app.raw, Float(point.x), Float(point.y), &found) == .success,
+                let found
+            else { return nil }
+            return AXElement(raw: found)
+        }
+
+        static func lies(_ element: AXElement?, in panel: AXElement, at end: AXElement) -> Bool {
+            var current = element
+            for _ in 0..<32 {
+                guard let here = current else { return false }
+                if CFEqual(here.raw, panel.raw) || CFEqual(here.raw, end.raw)
+                    || here.identifier == "meeting.panel"
+                {
+                    return true
+                }
+                current = here.parent
+            }
+            return false
+        }
+
+        // ADR 0013 D415
+        static let lineTimeout: Duration = .seconds(20)
 
         static func rows(_ panel: AXElement) -> [String] {
             panel.first(.id("meeting.lines")).map(Self.lineElements)?.compactMap(\.text) ?? []
@@ -95,6 +130,7 @@ extension E2E {
         }
 
         // ADR 0017 D50
+        // ADR 0013 D415
         @Test func aMeetingStartedByHandFromTheMenuRecordsEverythingAndEnds() async throws {
             try await withApp(
                 #function,
@@ -121,10 +157,16 @@ extension E2E {
                 }
                 let panel = try await Self.openPanel(app)
                 _ = try await app.element(.containing("Meeting"), in: panel)
-                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+                _ = try await app.element(
+                    .containing(MeetingFixture.theirLines[0]), in: panel,
+                    timeout: Self.lineTimeout)
                 try await app.screenshot(
                     "meeting-panel-by-hand", window: panel, comparesWithReference: false)
+                let id = try await Self.windowID(of: panel, in: app)
                 try await app.press(.button("End"), in: panel)
+                try await Wait.until("the panel to close as the meeting ends") {
+                    Self.panelClosed(app, window: id)
+                }
                 try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
                 let byHand = try await Self.exported(app).filter { call in
                     let meeting = call["meeting"] as? [String: Any]
@@ -138,6 +180,169 @@ extension E2E {
             }
         }
 
+        // ADR 0011 D398
+        @Test func aMeetingStartsAndStopsFromTheMeetingsPage() async throws {
+            try await withApp(
+                #function,
+                arguments: { root in
+                    [
+                        MeetingFixture.flag, E2EMode.heardFlag, Self.heard, E2EMode.holdToTalkFlag,
+                        E2EMode.exportFlag,
+                        root.appending(path: "export").path(percentEncoded: false),
+                    ]
+                }
+            ) { app in
+                try await app.show(.meetings)
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                #expect(
+                    try await app.text(.id("meetings.recordLine"))
+                        == "Records Parley and your microphone")
+                #expect(try await app.element(record).help == "Records Parley and your microphone")
+                // ADR 0017 D50
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    byHand.with(text: .exact(MeetingMenu.recordTitle(ManualStart.everyApp))))
+                #expect(
+                    try await app.element(byHand).help
+                        == "Records all sound on this Mac and your microphone")
+                try await app.screenshot(
+                    "meetings-page-record", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                try await app.press(record)
+                _ = try await app.element(record.with(text: .exact(MeetingMenu.stopTitle)))
+                try await Wait.until("the recording item") {
+                    Self.item(app).contains("recording a call, 0 minutes")
+                }
+                _ = try await app.element(
+                    AXQuery.id("meetings.recordLine").with(text: .exact("Recording Parley call")))
+                let panel = try await Self.openPanel(app)
+                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+                let id = try await Self.windowID(of: panel, in: app)
+                try #require(app.statusItem).press()
+                try await Wait.until("the panel to close") {
+                    Self.panelClosed(app, window: id)
+                }
+                try await app.screenshot(
+                    "meetings-page-recording", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                try await app.press(record)
+                try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
+                try await Wait.until("the page offers a start again") {
+                    let title = app.elements(.id("meetings.record")).first?.snapshot.text
+                    return title?.hasPrefix("Record ") == true
+                }
+                let call = try await Self.exportedCall(app)
+                let lines = call["lines"] as? [[String: Any]] ?? []
+                #expect(
+                    lines.contains {
+                        ($0["text"] as? String)?.contains("Offline mode") == true
+                    }, "the call's lines, stopped from the page")
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func theNarrowestPageKeepsALongAppNameAndAFailedStartInside() async throws {
+            try await withApp(
+                #function,
+                arguments: { _ in
+                    [MeetingFixture.flag, MeetingFixture.frontFlag, MeetingFixture.refusedFlag]
+                }
+            ) { app in
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await app.show(.meetings)
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    byHand.with(text: .exact("Record Meeting in \(MeetingFixture.frontName)")))
+                #expect(
+                    try await app.element(byHand).help
+                        == "Records \(MeetingFixture.frontName) and your microphone")
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                try await app.press(record)
+                let failure = AXQuery.id("meetings.recordFailure")
+                _ = try await app.element(
+                    failure.with(text: .exact("Awaaz can't use the microphone.")))
+                #expect(
+                    try await app.text(.id("meetings.recordLine"))
+                        == "Records Parley and your microphone")
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "minimum-meetings-start",
+                    also: [byHand, failure, .id("meetings.microphoneSettings")])
+                try await app.screenshot(
+                    "meetings-page-narrow", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func theNarrowestPageKeepsTheTitleWholeBesideAWideAppName() async throws {
+            try await withApp(
+                #function, arguments: { _ in [MeetingFixture.wideFrontFlag] }
+            ) { app in
+                try await app.show(.meetings)
+                let title = AXQuery.role("AXHeading", "Meetings")
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact("Record Meeting in \(MeetingFixture.wideFrontName)")))
+                let whole = try #require(try await app.element(title).frame)
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "minimum-meetings-wide-name")
+                let narrow = try #require(try await app.element(title).frame)
+                #expect(
+                    narrow.width >= whole.width - 1 && narrow.height <= whole.height + 1,
+                    "the title keeps its room: \(narrow.size) at 760 pt, \(whole.size) at 980 pt")
+                try await app.screenshot(
+                    "meetings-page-narrow-wide-name", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func aFailedStartSaysWhyUnderTheStartThatFailed() async throws {
+            try await withApp(
+                #function, arguments: { _ in [MeetingFixture.flag, MeetingFixture.refusedFlag] }
+            ) { app in
+                try await app.show(.meetings)
+                let record = AXQuery.id("meetings.record")
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                try await app.press(
+                    byHand.with(text: .exact(MeetingMenu.recordTitle(ManualStart.everyApp))))
+                let reason = try await app.element(
+                    AXQuery.id("meetings.recordByHandFailure").with(
+                        text: .exact("Awaaz can't use the microphone.")))
+                #expect(
+                    app.mainWindowNow?.first(.id("meetings.recordFailure")) == nil,
+                    "the found call did not fail")
+                let failed = try #require(try await app.element(byHand).frame)
+                let found = try #require(try await app.element(record).frame)
+                let under = try #require(reason.frame)
+                #expect(under.minY >= failed.maxY - 1, "the reason is under the start that failed")
+                #expect(
+                    under.maxX <= failed.maxX + 1 || under.maxY <= found.minY + 1,
+                    "the reason is not under the found call: \(under), \(failed), \(found)")
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "meetings-start-by-hand-failed",
+                    also: [byHand, .id("meetings.recordByHandFailure")])
+            }
+        }
+
+        // ADR 0013 D415
         @Test func aCallLivesInTheMenuBarFromStartToEnd() async throws {
             try await Self.withCall { app in
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "nothing pops up")
@@ -151,27 +356,23 @@ extension E2E {
                     rested.minX == opened.minX && rested.width == opened.width,
                     "the panel opens where it rests, \(opened) then \(rested)")
                 try await Self.shootItem(app, "meeting-item-open")
-                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
-                _ = try await app.element(.containing(MeetingFixture.yourLines[0]), in: panel)
+                _ = try await app.element(
+                    .containing(MeetingFixture.theirLines[0]), in: panel,
+                    timeout: Self.lineTimeout)
+                _ = try await app.element(
+                    .containing(MeetingFixture.yourLines[0]), in: panel, timeout: Self.lineTimeout)
                 for control in ["Mark", "Pause", "End"] {
                     _ = try await app.element(.button(control), in: panel)
                 }
                 try await app.screenshot(
                     "meeting-panel", window: panel, comparesWithReference: false)
 
+                let marking = try await Self.windowID(of: panel, in: app)
                 try await app.press(.button("Mark"), in: panel)
-                let tag = try await Wait.value("the mark tag") {
-                    Self.window(app, holding: "meeting.marked")
+                try await Wait.until("marking to close the panel") {
+                    Self.panelClosed(app, window: marking)
                 }
-                #expect(
-                    Self.window(app, holding: "meeting.panel") == nil, "marking closes the panel")
-                #expect(tag.first(.containing("Marked at 0m")) != nil)
                 #expect(Self.item(app).contains("recording a call"), "the item stays as it was")
-                try await app.screenshot(
-                    "meeting-marked", window: tag, comparesWithReference: false)
-                try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
-                    Self.window(app, holding: "meeting.marked") == nil
-                }
 
                 let marked = try await Self.openPanel(app)
                 _ = try await app.element(.containing(", marked"), in: marked)
@@ -204,7 +405,11 @@ extension E2E {
                 #expect(Self.item(app).contains("recording a call"), "the call goes on")
 
                 let ending = try await Self.openPanel(app)
+                let id = try await Self.windowID(of: ending, in: app)
                 try await app.press(.button("End"), in: ending)
+                try await Wait.until("the panel to close as the call ends") {
+                    Self.panelClosed(app, window: id)
+                }
                 try await Wait.until("the ordinary item and menu") {
                     !Self.item(app).contains("call")
                         && app.statusMenuItems.contains { $0.title == "Settings..." }
@@ -216,11 +421,14 @@ extension E2E {
             }
         }
 
+        // ADR 0013 D415
         @Test func aTakeMidCallLandsAndStaysOutOfTheMeeting() async throws {
             try await Self.withCall { app in
                 let open = try await Self.openPanel(app)
-                _ = try await app.element(.containing(MeetingFixture.yourLines[0]), in: open)
+                _ = try await app.element(
+                    .containing(MeetingFixture.yourLines[0]), in: open, timeout: Self.lineTimeout)
                 try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let stored = try await Wait.value("the count of stored takes") { app.storedTakes }
                 app.keys(.press)
                 try await Wait.until("the panel to close as the take begins") {
                     Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
@@ -229,15 +437,20 @@ extension E2E {
                 try await Task.sleep(for: .milliseconds(600))
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "no panel mid-take")
                 app.keys(.release)
-                try await Wait.until("the take to land", timeout: .seconds(10)) {
-                    app.landings.count == 1
+                try await Wait.until("the take to be stored", timeout: .seconds(10)) {
+                    app.storedTakes == stored + 1
                 }
+                let panel = try await Self.openPanel(app)
+                #expect(app.landings.count == 1)
                 #expect(app.landings.first?.localizedCaseInsensitiveContains(Self.heard) == true)
-                let panel = try await Self.openPanelOnceTheTakeIsStored(app)
                 _ = try await app.element(.containing("Your dictation, not kept"), in: panel)
                 try await app.screenshot(
                     "meeting-panel-dictation", window: panel, comparesWithReference: false)
+                let id = try await Self.windowID(of: panel, in: app)
                 try await app.press(.button("End"), in: panel)
+                try await Wait.until("the panel to close as the call ends") {
+                    Self.panelClosed(app, window: id)
+                }
                 try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
                 let call = try await Self.exportedCall(app)
                 let lines = try #require(call["lines"] as? [[String: Any]])
@@ -246,7 +459,124 @@ extension E2E {
             }
         }
 
+        static let selected = "Move the review to Thursday"
+
+        // ADR 0013 D416
+        @Test func aTakeWithThePanelOpenGivesWayBeforeReadingTheAppInFront() async throws {
+            try Skip.unlessThePersonIsAway()
+            try await FrontStandIn.inFront(field: Self.selected) {
+                let standIn = try #require(SystemFocus.frontPID, "the stand-in in front")
+                try await Wait.until("the stand-in's words selected in its field") {
+                    Self.focusedField(of: standIn)?.attribute("AXSelectedText") as? String
+                        == Self.selected
+                }
+                try await Self.withCall(opensWindow: false, readsFocus: true) { app in
+                    _ = try await Self.openPanel(app)
+                    try await Wait.until("the open panel to hold the keys") {
+                        Self.holdsTheKeys(app)
+                    }
+                    let focused = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                    let store = try Self.store(of: app)
+                    let seeded = Set(app.fixture.takes.map(\.id))
+                    let pressed = Date.now
+                    let timeline = FocusTimeline(app: app, standIn: standIn)
+                    timeline.note("press")
+                    app.keys(.press)
+                    try await Wait.until("the panel to give way to the take") {
+                        timeline.sample()
+                        return Self.window(app, holding: "meeting.panel") == nil
+                            && !Self.holdsTheKeys(app)
+                    }
+                    timeline.note("release")
+                    app.keys(.release)
+                    let take = try await Wait.value("the take in the store", timeout: .seconds(10))
+                    {
+                        timeline.sample()
+                        return try store.takes(since: pressed).first { !seeded.contains($0.id) }
+                    }
+                    timeline.note("stored")
+                    let after = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                    let field = Self.focusedField(of: standIn) == nil ? "had no" : "had its"
+                    let seen =
+                        "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field; the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
+                    let notes = Self.pressReadLines(of: app)
+                    let gives = notes.firstIndex { $0.hasSuffix("press, gives way: true") }
+                    let gave = notes.firstIndex { $0.hasSuffix("press, gave way") }
+                    let front = notes.firstIndex { $0.contains(": front app \(standIn), after") }
+                    #expect(gives != nil, "the press gives way while the panel is open; \(seen)")
+                    #expect(
+                        gave != nil && front != nil && gave! < front!,
+                        "once the panel gave way Awaaz names the stand-in as the app in front; \(seen)"
+                    )
+                    #expect(
+                        notes.contains { $0.hasSuffix("transcript waits for the read") },
+                        "the transcript waits for the read; \(seen)")
+                    #expect(
+                        take.appBundleID == FrontStandIn.bundleID,
+                        "the take names the app in front; \(seen)")
+                }
+            }
+        }
+
+        // ADR 0013 D416
+        @MainActor final class FocusTimeline {
+            let app: AppSession
+            let standIn: pid_t
+            private(set) var lines: [String] = []
+            private var last: String?
+
+            init(app: AppSession, standIn: pid_t) {
+                self.app = app
+                self.standIn = standIn
+            }
+
+            func note(_ line: String) {
+                lines.append("\(Int(ProcessInfo.processInfo.systemUptime * 1000)) ms \(line)")
+            }
+
+            func sample() {
+                let focused = MeetingLive.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                let field = MeetingLive.focusedField(of: standIn) == nil ? "no field" : "its field"
+                let now = "focused app \(focused), stand-in \(field)"
+                guard now != last else { return }
+                last = now
+                note(now)
+            }
+        }
+
+        static func pressReadLines(of app: AppSession) -> [String] {
+            let text = try? String(
+                contentsOf: E2EMode.pressReadLog(in: app.root), encoding: .utf8)
+            return text.map { $0.split(separator: "\n").map(String.init) } ?? []
+        }
+
+        static func pressReads(of app: AppSession) -> String {
+            let lines = pressReadLines(of: app)
+            return lines.isEmpty ? "nothing" : lines.joined(separator: "; ")
+        }
+
+        static func focusedField(of pid: pid_t) -> AXElement? {
+            guard let value = AXElement.application(pid).attribute("AXFocusedUIElement"),
+                CFGetTypeID(value) == AXUIElementGetTypeID()
+            else { return nil }
+            return AXElement(raw: value as! AXUIElement)
+        }
+
+        static func name(of pid: pid_t?, app: AppSession, standIn: pid_t) -> String {
+            guard let pid else { return "no app" }
+            if pid == app.pid { return "Awaaz" }
+            if pid == standIn { return "the stand-in" }
+            return "process \(pid)"
+        }
+
+        static func store(of app: AppSession) throws -> TakeStore {
+            try TakeStore(
+                directory: E2EMode.storeDirectory(in: app.root),
+                custody: try E2EMode.custody(in: app.root), sweepsAudio: false)
+        }
+
         // ADR 0017 D46
+        // ADR 0013 D415
         @Test func aCallAwaazCannotHearSaysSoInThePanelAndMenu() async throws {
             try await Self.withCall(opensWindow: false, unheard: true) { app in
                 let panel = try await Self.openPanel(app)
@@ -262,6 +592,7 @@ extension E2E {
                     (try? String(contentsOf: opened, encoding: .utf8)) == settings + "\n"
                 }
                 let again = try await Self.openPanel(app)
+                let id = try await Self.windowID(of: again, in: app)
                 try await app.press(.button("Awaaz Menu"), in: again)
                 try await Wait.until("the line in the Awaaz menu") {
                     app.statusMenuItems.contains { $0.title == MeetingMenu.unheardLine }
@@ -272,38 +603,107 @@ extension E2E {
                         == settings + "\n" + settings + "\n"
                 }
                 #expect(Self.item(app).contains("recording a call"), "the call goes on")
+                try await Wait.until("the panel the menu closed to be gone") {
+                    Self.panelClosed(app, window: id)
+                }
             }
         }
 
         // ADR 0011 D378
         @Test(.tags(.keysToProcess)) func aSecondClickAndEscapeCloseThePanel() async throws {
             try await Self.withCall { app in
-                _ = try await Self.openPanel(app)
+                let clicked = try await Self.openPanel(app)
+                let first = try await Self.windowID(of: clicked, in: app)
                 try #require(app.statusItem).press()
                 try await Wait.until("a second click to close the panel") {
-                    Self.window(app, holding: "meeting.panel") == nil
+                    Self.panelClosed(app, window: first)
                 }
-                _ = try await Self.openPanel(app)
+                let escaped = try await Self.openPanel(app)
+                let second = try await Self.windowID(of: escaped, in: app)
                 try await app.keysToProcess([Self.escape], expecting: "Escape to close the panel") {
                     Self.window(app, holding: "meeting.panel") == nil
+                }
+                try await Wait.until("the panel Escape closed to be gone") {
+                    Self.panelClosed(app, window: second)
+                }
+            }
+        }
+
+        // ADR 0013 D415
+        @Test func openingThePanelWhileItIsOpenKeepsItOpen() async throws {
+            try await Self.withCall(opensWindow: false) { app in
+                let first = try await Self.openPanel(app)
+                let second = try await Self.openPanel(app)
+                #expect(CFEqual(first.raw, second.raw), "the same panel")
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let still = Self.window(app, holding: "meeting.panel")
+                #expect(
+                    still.map { CFEqual($0.raw, first.raw) } == true,
+                    "the first panel is still open after the second open")
+                let id = try await Self.windowID(of: first, in: app)
+                try #require(app.statusItem).press()
+                try await Wait.until("a click to close the panel") {
+                    Self.panelClosed(app, window: id)
+                }
+            }
+        }
+
+        // ADR 0011 D377
+        @Test func aClosingPanelLeavesAccessibilityAsItStartsToFade() async throws {
+            try await Self.withCall(opensWindow: false) { app in
+                let panel = try await Self.openPanel(app)
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let id = try await Self.windowID(of: panel, in: app)
+                let end = try await app.element(.button("End"), in: panel)
+                let button = try #require(end.frame)
+                let spot = CGPoint(x: button.midX, y: button.midY)
+                #expect(
+                    Self.lies(Self.element(at: spot, in: app), in: panel, at: end),
+                    "hit testing at End finds the open panel")
+                try #require(app.statusItem).press()
+                #expect(
+                    Self.window(app, holding: "meeting.panel") == nil,
+                    "no window holds the panel once the click that closes it returns")
+                #expect(
+                    !app.windows.contains { CFEqual($0.raw, panel.raw) },
+                    "the fading panel is not among the app's windows")
+                #expect(!Self.holdsTheKeys(app), "the focused window no longer holds the panel")
+                #expect(
+                    !Self.lies(Self.element(at: spot, in: app), in: panel, at: end),
+                    "hit testing where End was finds nothing in the fading panel")
+                try await Wait.until("the focus to leave Awaaz as the fade ends") {
+                    Self.panelClosed(app, window: id)
                 }
             }
         }
 
         static let escape: CGKeyCode = 53
 
+        // ADR 0013 D415
         static func endWithAMark(_ app: AppSession) async throws -> AXElement {
             let panel = try await Self.openPanel(app)
-            _ = try await app.element(
-                .containing(MeetingFixture.theirLines[0]), in: panel, timeout: .seconds(20))
+            try await Self.lineFromThem(in: panel)
+            let marking = try await Self.windowID(of: panel, in: app)
             try await app.press(.button("Mark"), in: panel)
-            try await Wait.until("the mark tag to leave", timeout: .seconds(4)) {
-                Self.window(app, holding: "meeting.marked") == nil
+            try await Wait.until("marking to close the panel") {
+                Self.panelClosed(app, window: marking)
             }
             let ending = try await Self.openPanel(app)
+            _ = try await app.element(.containing(", marked"), in: ending)
+            let id = try await Self.windowID(of: ending, in: app)
             try await app.press(.button("End"), in: ending)
+            try await Wait.until("the panel to close as the call ends") {
+                Self.panelClosed(app, window: id)
+            }
             return try await Wait.value("the saved card", timeout: .seconds(20)) {
                 Self.window(app, holding: "meeting.saved")
+            }
+        }
+
+        // ADR 0013 D415
+        static func lineFromThem(in panel: AXElement) async throws {
+            try await Wait.until("a line from them in this meeting", timeout: Self.lineTimeout) {
+                MeetingFixture.theirLines.contains { panel.first(.containing($0)) != nil }
             }
         }
 
@@ -457,6 +857,7 @@ extension E2E {
         }
 
         // ADR 0011 D385
+        // ADR 0013 D415
         @Test func theSavedCardLeavesAfterEightSecondsButNotWhileThePointerIsOnIt() async throws {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall { app in
@@ -539,12 +940,17 @@ extension E2E {
                 #expect(panel.first(.id("meeting.latest")) == nil, "no Latest at the bottom")
                 try await app.screenshot(
                     "meeting-panel-following", window: panel, comparesWithReference: false)
-                let newest = Self.rows(panel).last
 
+                try await Self.pause(app, panel)
+                let newest = Self.rows(panel).last
                 try bar.set("AXValue", 0 as NSNumber)
                 let latest = try await app.element(.id("meeting.latest"), in: panel)
                 try await Wait.until("the first line in view") { Self.position(bar) < 0.01 }
                 let held = Self.shown(lines)
+                try await app.press(.button("Resume"), in: panel)
+                try await Wait.until("the item recording again") {
+                    Self.item(app).contains("recording a call")
+                }
                 try await Task.sleep(for: MeetingFixture.every * 2 + .seconds(1))
                 #expect(Self.shown(lines) == held, "new lines never move what is being read")
                 #expect(Self.position(bar) < 0.01, "the panel stays at the first line")
@@ -564,6 +970,7 @@ extension E2E {
                 try await app.screenshot(
                     "meeting-panel-latest", window: panel, comparesWithReference: false)
 
+                try await Self.pause(app, panel)
                 let followed = Self.rows(panel).last
                 try bar.set("AXValue", 0.5 as NSNumber)
                 let again = try await app.element(.id("meeting.latest"), in: panel)
@@ -577,11 +984,19 @@ extension E2E {
                 #expect(
                     Self.rows(panel).last == followed, "Latest moved with no new line to follow")
 
+                let id = try await Self.windowID(of: panel, in: app)
                 try #require(app.statusItem).press()
                 try await Wait.until("a second click to close the panel") {
-                    Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
+                    Self.panelClosed(app, window: id)
                 }
             }
+        }
+
+        // ADR 0011 D384
+        static func pause(_ app: AppSession, _ panel: AXElement) async throws {
+            try await app.press(.button("Pause"), in: panel)
+            try await Wait.until("the paused item") { Self.item(app).contains("call paused") }
+            try await Task.sleep(for: MeetingFixture.every + .seconds(1))
         }
 
         static func scrollBar(_ lines: AXElement) -> AXElement? {

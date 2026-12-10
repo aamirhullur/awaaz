@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // ADR 0011 D384
@@ -32,21 +33,28 @@ struct MeetingPanelLines: View {
             }
             .padding(.top, Brand.Meeting.sectionGap)
             .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
-            .background { OverlayScroller() }
+            .background { OverlayScroller(marked: marked) }
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollIndicatorsFlash(onAppear: true)
         .onScrollPhaseChange { _, phase, context in
             mover = LinesFollow.Mover(phase)
-            if phase == .idle {
-                let here = LinesFollow.Place(context.geometry)
+            let here = LinesFollow.Place(context.geometry)
+            switch mover {
+            case .person:
+                scroll(follow.marked(.phase, at: here), at: here)
+            case .nobody where phase == .idle:
                 scroll(follow.settled(at: here), at: here)
+            default:
+                break
             }
         }
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
             old, new in
             place = new
+            let assistive = Self.assistive
+            if follow.assisted != assistive { follow.assisted = assistive }
             let request = follow.moved(from: old, to: new, by: mover)
             if landing, new.offset != old.offset {
                 landing = false
@@ -76,11 +84,13 @@ struct MeetingPanelLines: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if !follow.isFollowing {
+            if showsLatest {
                 latest.transition(latestTransition)
             }
         }
     }
+
+    private var showsLatest: Bool { follow.showsLatest(at: place) }
 
     private var arrival: AnyTransition {
         reduceMotion
@@ -98,7 +108,7 @@ struct MeetingPanelLines: View {
                 }
                 Color.black
                 fade(from: .bottom).overlay {
-                    Color.black.opacity(follow.isFollowing ? 1 : 0)
+                    Color.black.opacity(showsLatest ? 0 : 1)
                 }
             }
             RadialGradient(
@@ -111,10 +121,10 @@ struct MeetingPanelLines: View {
             )
             .padding(.bottom, Brand.Meeting.latestInset - Brand.Meeting.latestClear)
             .blendMode(.destinationOut)
-            .opacity(follow.isFollowing ? 0 : 1)
+            .opacity(showsLatest ? 1 : 0)
         }
         .compositingGroup()
-        .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: follow.isFollowing)
+        .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: showsLatest)
     }
 
     private static let latestReach = Brand.Meeting.latestSize / 2
@@ -166,7 +176,31 @@ struct MeetingPanelLines: View {
         scroll(follow.jump(at: place), at: place)
     }
 
+    // ADR 0011 D384
+    private func marked(_ mark: OverlayScroller.Mark) {
+        var here = place
+        here.offset = mark.offset
+        switch mark.kind {
+        case .liveStarted:
+            scroll(follow.marked(.live, at: here), at: here)
+        case .liveEnded:
+            scroll(follow.liveEnded(at: here), at: here)
+        case .wheelBegan:
+            follow.began()
+        case .wheel(let way):
+            follow.went(way)
+        case .scroller(let way):
+            follow.went(way)
+            scroll(follow.marked(.scroller, at: here), at: here)
+        }
+    }
+
     private static let end = "meeting.lines.end"
+
+    // ADR 0011 D384
+    private static var assistive: Bool {
+        NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+    }
 
     private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
         switch request {

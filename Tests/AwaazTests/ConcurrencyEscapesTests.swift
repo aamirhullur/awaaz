@@ -24,7 +24,10 @@ import Testing
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
-            1, "a key-value observation of a scroll view's scroller style, set on the main thread"
+            2,
+            "key-value observations of a scroll view's scroller style and vertical scroller, "
+                + "each set on the main thread, "
+                + "and AppKit's live scroll notifications, which it posts on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (
@@ -124,28 +127,44 @@ import Testing
         }
     }
 
+    static func foundAssumeIsolated() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern(#"assumeIsolated"#))
+    }
+
     @Test func everyAssumeIsolatedIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"assumeIsolated"#)), against: Self.assumeIsolated,
+            try Self.foundAssumeIsolated(), against: Self.assumeIsolated,
             what: "assumeIsolated calls")
+    }
+
+    static func foundUncheckedSendable() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern(#"@unchecked Sendable|nonisolated\(unsafe\)"#))
     }
 
     @Test func everyUncheckedSendableIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"@unchecked Sendable|nonisolated\(unsafe\)"#)),
-            against: Self.uncheckedSendable, what: "unchecked Sendable conformances")
+            try Self.foundUncheckedSendable(), against: Self.uncheckedSendable,
+            what: "unchecked Sendable conformances")
+    }
+
+    static func foundDetachedInApp() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz")
     }
 
     @Test func everyDetachedTaskInTheAppIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz"),
-            against: Self.detachedInApp, what: "detached tasks and Blocking.run calls")
+            try Self.foundDetachedInApp(), against: Self.detachedInApp,
+            what: "detached tasks and Blocking.run calls")
+    }
+
+    static func foundHitTests() throws -> [String: Int] {
+        try SourceScan.count(
+            Self.pattern(#"\.field\(at:|ringFrame\(at:|clickFocusedField\(at:|element\(at:"#),
+            in: "Awaaz")
     }
 
     @Test func everyHitTestAsksOwnWindowsFirst() throws {
-        let found = try SourceScan.count(
-            Self.pattern(#"\.field\(at:|ringFrame\(at:|clickFocusedField\(at:|element\(at:"#),
-            in: "Awaaz")
+        let found = try Self.foundHitTests()
         check(found, against: Self.hitTests, what: "hit tests at a point")
         for file in found.keys {
             let text = try SourceScan.text(of: Self.askedByCaller[file] ?? file)

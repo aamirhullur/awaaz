@@ -1,4 +1,5 @@
 import AppKit
+import AwaazContext
 import AwaazCore
 import AwaazInsert
 import Foundation
@@ -36,6 +37,19 @@ import Testing
         var parts = TakeCoordinator.Parts()
         parts.e2e(root: root, heard: "words", carries: false)
         #expect(parts.focus is E2EOutside)
+        #expect(parts.accessibility is E2EOutside)
+        #expect(!(parts.landing is ClickOnlyLanding))
+    }
+
+    // ADR 0013 D416
+    @Test func aReadsFocusRunReadsTheAppInFrontThroughAccessibility() throws {
+        let root = try Self.root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var parts = TakeCoordinator.Parts()
+        parts.e2e(root: root, heard: "words", carries: false, readsFocus: true)
+        #expect(parts.focus is AccessibilityFocusReader)
+        #expect(parts.accessibility is SystemAccessibility)
+        #expect(parts.pasteboard is E2EOutside)
         #expect(!(parts.landing is ClickOnlyLanding))
     }
 

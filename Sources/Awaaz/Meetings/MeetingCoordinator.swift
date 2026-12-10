@@ -68,6 +68,12 @@ final class MeetingCoordinator {
         }
     }
 
+    // ADR 0011 D398
+    nonisolated struct Failed: Equatable, Sendable {
+        let failure: StartFailure
+        let source: Source
+    }
+
     nonisolated enum Phase: Equatable, Sendable {
         case idle
         case starting(appName: String?)
@@ -242,7 +248,8 @@ final class MeetingCoordinator {
 
     private(set) var phase = Phase.idle
     // ADR 0017 D52
-    private(set) var failure: StartFailure?
+    private(set) var failed: Failed?
+    var failure: StartFailure? { failed?.failure }
     private(set) var linesStored = 0
     private(set) var isPaused = false
     private(set) var minute = 0
@@ -344,7 +351,7 @@ final class MeetingCoordinator {
         let bundleID = source.app
         let name = source.name
         phase = .starting(appName: name)
-        failure = nil
+        failed = nil
         // ADR 0017 D25
         var callIsBrowser = false
         if let bundleID { callIsBrowser = await isBrowser(bundleID, process(bundleID)) }
@@ -374,12 +381,13 @@ final class MeetingCoordinator {
                 let allowed = await askMicrophone()
                 phase = .idle
                 guard allowed else {
-                    return fail("the microphone was refused when asked", .microphone)
+                    return fail("the microphone was refused when asked", .microphone, of: source)
                 }
                 return await start(source, asking: false)
             }
             return fail(
-                "the tracks did not start: \(error)", refused == nil ? .tracks : .microphone)
+                "the tracks did not start: \(error)", refused == nil ? .tracks : .microphone,
+                of: source)
         }
         let locale = settings.locale ?? .current
         let meeting = MeetingRecord(
@@ -390,7 +398,7 @@ final class MeetingCoordinator {
         } catch {
             await call.stop()
             await you.stop()
-            return fail("the meeting was not stored: \(error)", .store)
+            return fail("the meeting was not stored: \(error)", .store, of: source)
         }
         let callFeed = AsyncStream<Feed>.makeStream()
         let youFeed = AsyncStream<Feed>.makeStream()
@@ -832,9 +840,9 @@ final class MeetingCoordinator {
         }
     }
 
-    private func fail(_ reason: String, _ failure: StartFailure) -> Bool {
+    private func fail(_ reason: String, _ failure: StartFailure, of source: Source) -> Bool {
         logger.error("meeting not started: \(reason)")
-        self.failure = failure
+        failed = Failed(failure: failure, source: source)
         phase = .idle
         return false
     }

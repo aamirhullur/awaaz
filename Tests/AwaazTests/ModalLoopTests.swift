@@ -19,7 +19,7 @@ import Testing
     nonisolated static let childKey = "AWAAZ_MODAL_LOOP_CHILD"
 
     // ADR 0012 D70
-    static var nestedLoop: Regex<AnyRegexOutput> {
+    nonisolated static var nestedLoop: Regex<AnyRegexOutput> {
         SourceScan.regex(
             #"popUp\(|popUpMenu\(|performClick|\.accessibilityPerformPress\(|runModal|popUpContextMenu|NSPrintOperation|RunLoop\b[\w.]*\s*\.\s*run\(|\.\s*run\(\s*(?:mode|until):|CFRunLoopRun|waitUntilExit|nextEvent\(matching:|trackEvents\(matching:|acceptInput\(forMode:"#
         )
@@ -50,7 +50,7 @@ import Testing
         ),
     ]
 
-    static func loops(in text: String) -> Int {
+    nonisolated static func loops(in text: String) -> Int {
         text.matches(of: nestedLoop).count
     }
 
@@ -78,7 +78,7 @@ import Testing
         #expect(Self.loops(in: code) == 12)
     }
 
-    @Test func everyNestedLoopIsReviewed() throws {
+    nonisolated static func found() throws -> [String: Int] {
         var found: [String: Int] = [:]
         for file in SourceScan.files() {
             found[file] = Self.loops(in: try SourceScan.text(of: file))
@@ -86,12 +86,17 @@ import Testing
         for file in SourceScan.testFiles() where !file.hasPrefix("AwaazUITests/") {
             found[file] = Self.loops(in: try SourceScan.testText(of: file))
         }
-        for (file, count) in found where count > 0 && Self.reviewed[file]?.count != count {
+        return found.filter { $0.value > 0 }
+    }
+
+    @Test func everyNestedLoopIsReviewed() throws {
+        let found = try Self.found()
+        for (file, count) in found where Self.reviewed[file]?.count != count {
             Issue.record(
                 "\(file) runs \(count) menu, modal or run loops; start a menu or modal through ModalLoop, and spin a run loop only on a thread of its own or in a child process (ADR 0012 D70)"
             )
         }
-        for file in Self.reviewed.keys where (found[file] ?? 0) == 0 {
+        for file in Self.reviewed.keys where found[file] == nil {
             Issue.record("\(file) no longer runs a loop; remove it from ModalLoopTests.reviewed")
         }
     }

@@ -21,7 +21,10 @@ enum VisualChecks {
                 .id("takes.filter"), .id("takes.search"),
             ]
         case .meetings:
-            [.role("AXHeading", "Meetings"), .id("page.subtitle"), .id("meetings.list")]
+            [
+                .role("AXHeading", "Meetings"), .id("page.subtitle"), .id("meetings.list"),
+                .id("meetings.record"), .id("meetings.recordLine"),
+            ]
         case .dictionary:
             [
                 .id("dictionary.search"), .id("dictionary.addWord"), .id("dictionary.tab.all"),
@@ -29,10 +32,13 @@ enum VisualChecks {
                 .id("dictionary.tab.neverLearn"),
             ]
         case .apps:
-            [.id("apps.addApp"), .id("apps.profileList.terminal"), .id("apps.level")]
+            [
+                .id("page.subtitle"), .id("apps.addApp"), .id("apps.profileList.terminal"),
+                .id("apps.level"),
+            ]
         case .privacy:
             [
-                .role("AXHeading", "Nothing you say leaves this Mac"),
+                .role("AXHeading", "Nothing you say leaves this Mac"), .id("page.subtitle"),
                 .role("AXStaticText", "Network"),
             ]
         case .settings:
@@ -48,7 +54,7 @@ enum VisualChecks {
     ]
 
     static func layout(
-        of page: Page, in app: AppSession, screen: String,
+        of page: Page, in app: AppSession, screen: String, also extra: [AXQuery] = [],
         sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let window = try await app.mainWindow()
@@ -70,7 +76,7 @@ enum VisualChecks {
         }
         frames.append(("pill.mini", try await app.element(.id("pill.mini")).frame ?? .zero))
         var controls: [(name: String, frame: CGRect)] = []
-        for query in primaryControls(of: page) {
+        for query in primaryControls(of: page) + extra {
             let element = try await app.element(query)
             controls.append(("\(query)", element.frame ?? .zero))
         }

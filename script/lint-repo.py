@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Checks the repo's text and metadata: python3 -I script/lint-repo.py [--self-test] [--pr]."""
+"""Checks the repo's text and metadata: python3 -I script/lint-repo.py [--self-test] [--pr] [--commit REV].
+
+With --commit it checks the tree of that commit instead of the working tree's tracked files, so a
+pre-push hook can lint the commit it pushes. The registry rule is script/registries.py."""
 
 import fnmatch
+import importlib.util
 import io
 import os
 import re
@@ -9,7 +13,7 @@ import subprocess
 import sys
 import tokenize
 
-USAGE = "usage: lint-repo.py [--self-test] [--pr]"
+USAGE = "usage: lint-repo.py [--self-test] [--pr] [--commit REV]"
 
 BINARY_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tiff", ".icns", ".mov", ".mp4", ".m4v",
@@ -69,11 +73,12 @@ BODY_HEADINGS = ("## Why", "## Scope", "## Verification")
 
 
 class Repo:
-    def __init__(self, root, paths, texts=None):
+    def __init__(self, root, paths, texts=None, disk=True):
         self.root = root
         self.paths = sorted(paths)
         self._texts = dict(texts or {})
         self._undecodable = set()
+        self._disk = disk
 
     @classmethod
     def from_git(cls, root):
@@ -83,7 +88,41 @@ class Repo:
         paths = [p for p in out.decode("utf-8").split("\0") if p]
         return cls(root, [p for p in paths if os.path.isfile(os.path.join(root, p))])
 
+    # ADR 0014 D125
+    @classmethod
+    def from_commit(cls, root, revision):
+        listing = subprocess.run(
+            ["git", "-C", root, "ls-tree", "-r", "-z", revision], capture_output=True, check=True
+        ).stdout
+        blobs = []
+        for entry in listing.split(b"\0"):
+            if not entry:
+                continue
+            meta, path = entry.split(b"\t", 1)
+            mode, kind, sha = meta.split(b" ")
+            if kind == b"blob" and mode != b"120000":
+                blobs.append((path.decode("utf-8"), sha))
+        batch = subprocess.run(
+            ["git", "-C", root, "cat-file", "--batch"], input=b"".join(sha + b"\n" for _, sha in blobs),
+            capture_output=True, check=True,
+        ).stdout
+        repo = cls(root, [path for path, _ in blobs], disk=False)
+        index = 0
+        for path, _ in blobs:
+            header_end = batch.index(b"\n", index)
+            size = int(batch[index:header_end].split(b" ")[2])
+            data = batch[header_end + 1:header_end + 1 + size]
+            index = header_end + 1 + size + 1
+            try:
+                repo._texts[path] = None if b"\0" in data else data.decode("utf-8")
+            except UnicodeDecodeError:
+                repo._undecodable.add(path)
+                repo._texts[path] = None
+        return repo
+
     def text(self, path):
+        if path not in self._texts and not self._disk:
+            return None
         if path not in self._texts:
             try:
                 with open(os.path.join(self.root, path), "rb") as handle:
@@ -753,6 +792,20 @@ def check_pull_request(root):
     return problems
 
 
+REGISTRIES = []
+
+
+def check_registries(repo):
+    if not REGISTRIES:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "registries.py")
+        spec = importlib.util.spec_from_file_location("registries", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        REGISTRIES.append(module)
+    registries = REGISTRIES[0]
+    return registries.check(registries.Tree(repo.paths, repo.text))
+
+
 TREE_RULES = {
     "adr": check_adr,
     "ascii": check_ascii,
@@ -764,6 +817,7 @@ TREE_RULES = {
     "md-placement": check_markdown_placement,
     "doc-refs": check_doc_refs,
     "python-isolated": check_python_isolated,
+    "registry": check_registries,
 }
 
 
@@ -788,6 +842,18 @@ def self_test():
     pointer = "// ADR" + " 0001 D"
     home = "/Us" + "ers/"
     at = "@"
+    escapes = (
+        "static let assumeIsolated: Reviewed = [\"Awaaz/A.swift\": (%s, \"an observer on queue .main\")]\n"
+        "static let uncheckedSendable: Reviewed = [:]\nstatic let detachedInApp: Reviewed = [:]\n"
+        "static let hitTests: Reviewed = [:]\n")
+    isolated = "MainActor.assumeIsolated { tick() }\n"
+    idle = (
+        "static let repeatingTimers: Reviewed = [:]\nstatic let selfRescheduling: Reviewed = [:]\n"
+        "static let sleepsInLoops: Reviewed = [\"Awaaz/A.swift\": (%s, \"a reason\")]\n"
+        "static let tickingTimelines: [String: SourceScan.Review] = [:]\n")
+    held = "func hold(for id: String) async {\n    try? await clock.sleep(for: hold)\n}\n"
+    looped = "func poll() async {\n    while true {\n        try? await Task.sleep(for: wait)\n    }\n}\n"
+    held = held + looped
     cases = [
         ("adr", {"Sources/A.swift": pointer + "2\n"}, {"Sources/A.swift": pointer + "3\n"}),
         ("adr", {}, {"docs/adr/0001-area.md": "### D1. One\n\n### D1. Again\n"}),
@@ -833,6 +899,10 @@ def self_test():
         ("heading-blank", {}, {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n- One.\n"}),
         ("changelog-list", {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- One.\n- Two.\n\n### Fixed\n\n- Three.\n", "docs/a.md": "- loose\n\n- list\n"}, {"CHANGELOG.md": "# Changelog\n\n### Added\n\n- One.\n\n- Two.\n"}),
         ("changelog-list", {"CHANGELOG.md": "- One.\n\n```\ncode\n```\n\n- Two.\n"}, {"CHANGELOG.md": "1. One.\n\n\n2. Two.\n"}),
+        ("registry", {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated},
+         {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated * 2}),
+        ("registry", {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held},
+         {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
     ]
     failures = []
     for rule, good, bad in cases:
@@ -860,6 +930,9 @@ def self_test():
             failures.append(f"self-test: {rule}: the good sample failed: {good()}")
         if not bad():
             failures.append(f"self-test: {rule}: the bad sample passed")
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if Repo(here, ["script/lint-repo.py"], {}, disk=False).text("script/lint-repo.py") is not None:
+        failures.append("self-test: commit: a file missing from the commit was read from the working tree")
     checked = {c[0] for c in cases} | {c[0] for c in pr_cases}
     missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
     failures += [f"self-test: {rule}: no samples" for rule in sorted(missing)]
@@ -868,6 +941,9 @@ def self_test():
 
 def main(argv):
     args = argv[1:]
+    revision = None
+    if len(args) == 2 and args[0] == "--commit":
+        revision, args = args[1], []
     if any(a not in ("--self-test", "--pr") for a in args):
         print(USAGE, file=sys.stderr)
         return 2
@@ -881,7 +957,7 @@ def main(argv):
     if "--pr" in args:
         problems += check_pull_request(root)
     else:
-        repo = Repo.from_git(root)
+        repo = Repo.from_git(root) if revision is None else Repo.from_commit(root, revision)
         for check in TREE_RULES.values():
             problems += check(repo)
     for line in problems:
