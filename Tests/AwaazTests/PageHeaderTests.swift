@@ -47,4 +47,25 @@ import Testing
             "the header is \(header) pt tall for a \(title) pt title over a \(wrapped) pt subtitle"
         )
     }
+
+    // ADR 0011 D399
+    @Test func theTitleStaysAtTheTopBesideTallerActions() {
+        let bounds = CGRect(x: 40, y: 8, width: 700, height: 60)
+        let frames = TitleFirst.frames(
+            in: bounds, title: CGSize(width: 140, height: 34),
+            actions: CGSize(width: 220, height: 60))
+        #expect(frames.title.minY == bounds.minY, "the title sits at the top, not on the caption")
+        #expect(frames.actions.minY == bounds.minY, "the button's top meets the title's top")
+        #expect(frames.title.minX == bounds.minX && frames.actions.maxX == bounds.maxX)
+    }
+
+    // ADR 0011 D399
+    @Test func shorterActionsStillSitOnTheSubtitlesLine() {
+        let bounds = CGRect(x: 40, y: 8, width: 700, height: 56)
+        let frames = TitleFirst.frames(
+            in: bounds, title: CGSize(width: 300, height: 56),
+            actions: CGSize(width: 120, height: 28))
+        #expect(frames.title.minY == bounds.minY && frames.title.maxY == bounds.maxY)
+        #expect(frames.actions.maxY == bounds.maxY, "the action lines up with the subtitle")
+    }
 }

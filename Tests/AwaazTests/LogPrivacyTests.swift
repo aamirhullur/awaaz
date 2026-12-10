@@ -70,10 +70,12 @@ import Testing
         ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
             [
-                "meeting", "assignment.speakers.count", "named(.meet)", "named(.voiceprint)",
+                "meeting", "assignment.speakers.count", "named(.meet)", "named(.calendar)",
+                "named(.voiceprint)",
                 "meeting", "meeting", "meeting",
             ],
-            "meeting ids, speaker counts and how many speakers Meet and voiceprints named"),
+            "meeting ids, speaker counts and how many speakers Meet, the calendar and voiceprints named"
+        ),
         "Awaaz/Meetings/MeetCalls.swift": .init(
             ["record?.roster.count ?? 0", "record?.turns.count ?? 0"],
             "how many names and speaking marks a Meet call had, counts only"),
@@ -87,8 +89,8 @@ import Testing
         "Awaaz/Meetings/MeetingsModel.swift": .init(
             ["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Meetings/CallWatcher.swift": .init(
-            ["apps.count", "self.calls.count", "self.calls.filter(\\.isKnown).count"],
-            "how many apps are on the microphone and how many calls are seen and known, counts only"
+            ["apps.count", "self.calls.count", "self.steady.count"],
+            "how many apps are on the microphone, how many calls are seen, and how many apps have held it 2 s, counts only"
         ),
         "Awaaz/History/HistoryModel.swift": .init(["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Take/AudioPump.swift": .init(

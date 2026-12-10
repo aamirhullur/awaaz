@@ -9,6 +9,9 @@ public struct CalendarEvent: Sendable, Equatable {
             case person
             case room
             case group
+            // ADR 0017 D55
+            /// An invitee the calendar does not say the kind of.
+            case unknown
         }
 
         /// What an invitee answered the invite with.
@@ -117,8 +120,8 @@ public struct CalendarEvent: Sendable, Equatable {
     /// Whether it invites anyone besides the person; a room booked is no one.
     public var invitesOthers: Bool { attendees.contains { !$0.isYou && $0.kind != .room } }
 
-    /// The invited people, without rooms or groups.
-    public var people: [Attendee] { attendees.filter { $0.kind == .person } }
+    /// The invited people, without rooms or groups; an invitee of no known kind counts as one.
+    public var people: [Attendee] { attendees.filter { $0.kind == .person || $0.kind == .unknown } }
 
     /// The call services its link or location names.
     public var services: Set<CallService> {

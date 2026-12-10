@@ -2,6 +2,7 @@ import AwaazMeetings
 import Testing
 
 @testable import Awaaz
+@testable import AwaazSpeakers
 
 // ADR 0017 D22
 @MainActor @Suite struct MeetingExcerptTests {
@@ -198,6 +199,26 @@ import Testing
         #expect(excerpt.rows.count == 1 && excerpt.rows[0].end == 5)
         _ = excerpt.name(by: MeetMarks([Mark(name: "Wren Halloway", start: 2.5, end: 5)]))
         #expect(excerpt.rows[0].speaker == "Wren Halloway")
+    }
+
+    // ADR 0016 D25
+    @Test func aHeldRowItsPhraseGoesOnFollowsItsWindowsAgainUntilTheyHaveRun() {
+        var excerpt = MeetingExcerpt()
+        var live = LiveVoices()
+        excerpt.add([line(.call, at: 1, phrase: 3)])
+        live.take(FakeVoices.window(through: 3, from: 1, speaker: 0))
+        live.take(FakeVoices.window(through: 13, from: 13, speaker: nil))
+        let labelled = excerpt.label(by: live)
+        #expect(labelled)
+        #expect(excerpt.rows[0].voice == LiveSpeakers.Label(speaker: 1, holds: true))
+        excerpt.add([line(.call, at: 3, phrase: 3)])
+        #expect(
+            excerpt.rows[0].voice == LiveSpeakers.Label(speaker: 1, holds: false),
+            "no window has run over the end its phrase added")
+        live.take(FakeVoices.window(through: 15, from: 15, speaker: nil))
+        let relabelled = excerpt.label(by: live)
+        #expect(relabelled)
+        #expect(excerpt.rows[0].voice == LiveSpeakers.Label(speaker: 1, holds: true))
     }
 
     @Test func onlyTheLatestCallRowsAreNamedAgain() {
