@@ -1,4 +1,5 @@
 import AwaazMeetings
+import AwaazSpeakers
 import Foundation
 
 // ADR 0017 D22
@@ -21,11 +22,14 @@ struct MeetingExcerpt: Equatable {
         // ADR 0017 D45
         var settled: String?
         var provisional: String?
+        // ADR 0016 D25
+        var voice: LiveSpeakers.Label?
 
         var speaker: String? { provisional ?? settled }
     }
 
     private(set) var rows: [Row] = []
+    private var speakers = LiveSpeakers()
     private var marks: [Double] = []
     private var made = 0
 
@@ -66,6 +70,20 @@ struct MeetingExcerpt: Equatable {
             if let name { row.provisional = name == sure ? nil : name }
             guard row != rows[index] else { continue }
             rows[index] = row
+            changed = true
+        }
+        return changed
+    }
+
+    // ADR 0016 D25
+    mutating func label(by live: LiveVoices) -> Bool {
+        var changed = false
+        for index in rows.indices where rows[index].content.track == .call {
+            let row = rows[index]
+            guard row.voice?.holds != true else { continue }
+            let voice = speakers.label(from: row.start, to: row.end, shown: row.voice, by: live)
+            guard voice != row.voice else { continue }
+            rows[index].voice = voice
             changed = true
         }
         return changed
