@@ -9,6 +9,7 @@ struct OverlayScroller: NSViewRepresentable {
         enum Kind: Equatable {
             case liveStarted
             case liveEnded
+            case wheelBegan
             case wheel(LinesFollow.Toward)
             case scroller(LinesFollow.Toward)
         }
@@ -71,7 +72,10 @@ struct OverlayScroller: NSViewRepresentable {
         }
 
         // ADR 0011 D384
-        func wheeled(by delta: CGFloat) {
+        func wheeled(
+            by delta: CGFloat, across sideways: CGFloat = 0, precise: Bool = false,
+            began: Bool = false
+        ) {
             guard delta != 0 else { return }
             send(.wheel(delta > 0 ? .top : .bottom))
         }

@@ -185,6 +185,8 @@ struct MeetingPanelLines: View {
             scroll(follow.marked(.live, at: here), at: here)
         case .liveEnded:
             scroll(follow.liveEnded(at: here), at: here)
+        case .wheelBegan:
+            follow.began()
         case .wheel(let way):
             follow.went(way)
         case .scroller(let way):
