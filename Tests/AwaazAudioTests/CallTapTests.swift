@@ -56,6 +56,27 @@ final class ProcessWorld: Sendable {
         await tap.stop()
     }
 
+    // ADR 0003 D222
+    @Test func aTapOfEveryAppLeavesOutVoiceOverAndSpokenContent() async throws {
+        let spared = [
+            AudioProcess(
+                object: 71, pid: 701, bundleID: "com.apple.VoiceOver", app: "com.apple.VoiceOver",
+                isPlaying: true),
+            AudioProcess(
+                object: 72, pid: 702, bundleID: "com.apple.speech.speechsynthesisd", app: "",
+                isPlaying: true),
+            AudioProcess(
+                object: 73, pid: 703, bundleID: "com.apple.accessibility.heard", app: "",
+                isPlaying: true),
+        ]
+        let world = ProcessWorld([Self.zoom, Self.awaaz] + spared)
+        let tap = world.tap(matching: CallTap.everyAppMatches)
+        _ = try await tap.start()
+        #expect(world.sources.latest("41")?.isRunning == true)
+        #expect(world.sources.count == 1)
+        await tap.stop()
+    }
+
     @Test func awaazNeverTapsItself() async throws {
         let world = ProcessWorld([Self.zoom, Self.awaaz])
         let tap = world.tap(matching: { _ in true })
