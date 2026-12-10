@@ -112,6 +112,17 @@ import Testing
     }
 
     // ADR 0012 D63
+    static func loopKeyword(
+        in header: String, _ loop: Regex<AnyRegexOutput>
+    ) -> Regex<AnyRegexOutput>.Match? {
+        header.matches(of: loop).last { keyword in
+            guard header[keyword.range].hasSuffix("for") else { return true }
+            let before = header[..<keyword.range.upperBound].dropLast(3)
+            return !"(,".contains(before.last { !$0.isWhitespace } ?? " ")
+        }
+    }
+
+    // ADR 0012 D63
     static func sleepsInLoops(_ text: String) -> Int {
         var loops: [(isLoop: Bool, isRepeat: Bool, parens: Int)] = []
         var header: [UInt8] = []
@@ -133,7 +144,7 @@ import Testing
                 switch byte {
                 case UInt8(ascii: "{"):
                     let text = String(decoding: header, as: UTF8.self)
-                    let keyword = text.matches(of: loop).last
+                    let keyword = Self.loopKeyword(in: text, loop)
                     if parens == 0, let keyword, !loops.contains(where: \.isLoop) {
                         found += Self.condition(keyword, of: text).matches(of: sleep).count
                     }
@@ -222,9 +233,13 @@ import Testing
         }
     }
 
+    static func foundRepeatingTimers() throws -> [String: Int] {
+        try SourceScan.count(Self.timer)
+    }
+
     @Test func everyRepeatingTimerIsReviewed() throws {
         check(
-            try SourceScan.count(Self.timer), against: Self.repeatingTimers,
+            try Self.foundRepeatingTimers(), against: Self.repeatingTimers,
             what: "repeating timers")
     }
 
@@ -232,14 +247,18 @@ import Testing
         SourceScan.statements(of: text).map(\.code).filter { $0.contains(ticking) }
     }
 
-    @Test func everyTimelineThatTicksOnItsOwnIsReviewed() throws {
+    static func foundTickingTimelines() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {
             let timelines = Self.tickingStatements(in: try SourceScan.text(of: file))
             if !timelines.isEmpty { found[file] = timelines }
         }
+        return found
+    }
+
+    @Test func everyTimelineThatTicksOnItsOwnIsReviewed() throws {
         for difference in SourceScan.differences(
-            found, Self.tickingTimelines,
+            try Self.foundTickingTimelines(), Self.tickingTimelines,
             rule:
                 "a TimelineView with .everyMinute, .periodic or an unpaused .animation wakes on a schedule and Awaaz is idle-free (ADR 0012 D62): make it event driven",
             list: "IdleFreeTests.tickingTimelines")
@@ -265,24 +284,34 @@ import Testing
         #expect(Self.tickingStatements(in: text).count == 4)
     }
 
-    @Test func everyCallThatSchedulesItsOwnFunctionIsReviewed() throws {
+    static func foundSelfRescheduling() throws -> [String: Int] {
         var found: [String: Int] = [:]
         for file in SourceScan.files() {
             let count = Self.selfReschedulingCalls(try SourceScan.text(of: file))
             if count > 0 { found[file] = count }
         }
+        return found
+    }
+
+    @Test func everyCallThatSchedulesItsOwnFunctionIsReviewed() throws {
         check(
-            found, against: Self.selfRescheduling,
+            try Self.foundSelfRescheduling(), against: Self.selfRescheduling,
             what: "calls that schedule their own function again")
     }
 
-    @Test func everySleepInALoopIsReviewed() throws {
+    static func foundSleepsInLoops() throws -> [String: Int] {
         var found: [String: Int] = [:]
         for file in SourceScan.files() {
             let count = Self.sleepsInLoops(try SourceScan.text(of: file))
             if count > 0 { found[file] = count }
         }
-        check(found, against: Self.sleepsInLoops, what: "sleeps inside a loop")
+        return found
+    }
+
+    @Test func everySleepInALoopIsReviewed() throws {
+        check(
+            try Self.foundSleepsInLoops(), against: Self.sleepsInLoops,
+            what: "sleeps inside a loop")
     }
 
     @Test func aSleepCountsOnlyInsideALoop() {
@@ -304,6 +333,28 @@ import Testing
             }
             """
         #expect(Self.sleepsInLoops(text) == 3)
+    }
+
+    @Test func aForArgumentLabelIsNoLoop() {
+        let text = """
+            private func startHold(for bundleID: String) {
+                Task { try? await clock.sleep(for: Self.hold) }
+            }
+            static func settle(
+                for archive: ModelArchive
+            ) async {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            func wait(_ id: Int, for reason: String) async {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            func reopen() async {
+                for descriptor: Int32 in 0...2 {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            """
+        #expect(Self.sleepsInLoops(text) == 1)
     }
 
     @Test func aTimerCountsInEveryForm() {
