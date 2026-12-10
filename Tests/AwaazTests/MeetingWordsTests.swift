@@ -74,7 +74,7 @@ nonisolated final class CallWindow: AccessibilityReading {
 
     func windowTitle(pid: pid_t) -> String? { "Untitled" }
 
-    func focusedText() -> FocusedText { FocusedText() }
+    func focusedText(pid: pid_t) -> FocusedText { FocusedText() }
 }
 
 // ADR 0017 D25

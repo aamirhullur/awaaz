@@ -21,7 +21,7 @@ nonisolated struct E2EOutside: FocusReading, AccessibilityReading, PasteboardRea
 
     func windowTitle(pid: pid_t) -> String? { "Landing" }
 
-    func focusedText() -> FocusedText { FocusedText() }
+    func focusedText(pid: pid_t) -> FocusedText { FocusedText() }
 
     func windowText(pid: pid_t) -> String { "" }
 
