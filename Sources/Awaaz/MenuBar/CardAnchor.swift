@@ -3,6 +3,7 @@ import AppKit
 // ADR 0011 D386
 final class CardAnchor: NSObject {
     var menuOpens: () -> Void = {}
+    var menuCloses: () -> Void = {}
     var itemMoves: () -> Void = {}
     var highlight: (Bool) -> Void = { _ in }
     private(set) var menuTracks = false
@@ -49,6 +50,7 @@ final class CardAnchor: NSObject {
 
     @objc private func menuEnds() {
         menuTracks = false
+        menuCloses()
     }
 
     @objc private func windowMoves(_ note: Notification) {

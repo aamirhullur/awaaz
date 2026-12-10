@@ -421,6 +421,38 @@ import Testing
     }
 
     // ADR 0017 D27
+    // ADR 0017 D54
+    @Test func anAskIsNamedOnlyByAnEventLinkedToACallTheAppRuns() {
+        func asked(_ location: String?, notes: String? = nil, in app: String) -> String? {
+            let review = Self.event(
+                "Design review", from: -5, to: 25, location: location, notes: notes)
+            return EventMatch.askedEvent(
+                at: Self.start, in: app, isBrowser: Browsers.contains(app), among: [review])?.title
+        }
+        let teams = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc"
+        #expect(asked(nil, in: Self.zoomApp) == nil)
+        #expect(asked("Room 4", in: Self.browser) == nil)
+        #expect(asked(Self.zoomLink, in: Self.zoomApp) == "Design review")
+        #expect(asked(Self.zoomLink, in: Self.browser) == "Design review")
+        #expect(asked(Self.zoomLink, in: Self.slack) == nil)
+        #expect(asked(nil, notes: Self.meetLink, in: Self.browser) == "Design review")
+        #expect(asked(nil, notes: Self.meetLink, in: Self.zoomApp) == nil)
+        #expect(asked(teams, in: "com.microsoft.teams2") == "Design review")
+        #expect(asked(teams, in: Self.browser) == "Design review")
+    }
+
+    // ADR 0017 D54
+    @Test(arguments: [(-15.0, true), (-15.1, false), (2.0, true), (2.1, false)])
+    func anAskIsNamedByAnEventBegunUpToFifteenMinutesOrStartingWithinTwo(
+        minutes: Double, names: Bool
+    ) {
+        let review = Self.event(
+            "Design review", from: minutes, to: minutes + 30, location: Self.zoomLink)
+        let named = EventMatch.askedEvent(
+            at: Self.start, in: Self.zoomApp, isBrowser: false, among: [review])
+        #expect((named != nil) == names)
+    }
+
     @Test func aServiceRunsInItsOwnAppOrAKnownBrowser() {
         #expect(Self.runs(.meet, in: Self.browser))
         #expect(Self.runs(.meet, in: "com.apple.Safari"))

@@ -1,13 +1,16 @@
 import AppKit
 import AwaazCore
+import AwaazMeetings
 import SwiftUI
 
 // ADR 0011 D388
 struct SettingsMeetingsSection: View {
     @Environment(AppState.self) private var appState
+    @State private var browsers: Set<String> = []
 
     var body: some View {
         let rules = appState.settings.callRules
+        let rows = CallRuleRow.rows(rules, appName: Self.appName, isBrowser: isBrowser)
         AwaazCard {
             VStack(spacing: 0) {
                 SettingRow(
@@ -22,12 +25,28 @@ struct SettingsMeetingsSection: View {
                 } trailing: {
                     addMenu(rules)
                 }
-                ForEach(CallRuleRow.rows(rules, appName: Self.appName)) { row in
+                ForEach(rows) { row in
                     AwaazCardDivider()
-                    self.row(row, rule: rules[row.key] ?? .ask)
+                    self.row(row, rule: row.shown(rules[row.key] ?? .ask))
                 }
             }
         }
+        // ADR 0017 D35
+        .task(id: Set(rules.keys)) { browsers = await Self.browsers(among: Set(rules.keys)) }
+    }
+
+    private func isBrowser(_ key: String) -> Bool {
+        Browsers.contains(key) || browsers.contains(key)
+    }
+
+    // ADR 0017 D35
+    static func browsers(among keys: Set<String>) async -> Set<String> {
+        var found: Set<String> = []
+        for key in keys.sorted() where CallApps.Service(rawValue: key) == nil {
+            let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: key)
+            if await Browsers.contains(key, at: app) { found.insert(key) }
+        }
+        return found
     }
 
     static func appName(_ bundleID: String) -> String? {
@@ -86,7 +105,7 @@ struct SettingsMeetingsSection: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             AwaazSegmented(
-                title: "Calls in \(row.name)", options: CallRule.allCases,
+                title: "Calls in \(row.name)", options: row.options,
                 selection: Binding(get: { rule }, set: { set(row.key, $0) }), label: \.title
             )
             .accessibilityIdentifier("settings.meetings.\(row.key)")
