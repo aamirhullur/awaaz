@@ -31,8 +31,9 @@ import Testing
             shown == Label(speaker: 1, holds: true),
             "a window starting at the line's end has run, so none still to come covers it")
         live.take(Self.window(at: 4, [(LiveVoicesTests.ana, 0..<4)]))
+        let later = speakers.label(from: 4, to: 4.5, shown: nil, by: live)
         #expect(
-            speakers.label(from: 4, to: 4.5, shown: nil, by: live)?.speaker == 2,
+            later?.speaker == 2,
             "a voice whose line never held took no number, so no Speaker is skipped")
     }
 
@@ -42,13 +43,15 @@ import Testing
         live.take(Self.window(at: 0, [(LiveVoicesTests.ana, 0..<4)]))
         live.take(Self.window(at: 2, [(LiveVoicesTests.bo, 0..<4)]))
         let held = Label(speaker: 5, holds: true)
-        #expect(speakers.label(from: 0, to: 2, shown: held, by: live) == held)
+        let kept = speakers.label(from: 0, to: 2, shown: held, by: live)
+        #expect(kept == held)
         let first = speakers.label(from: 0, to: 2, shown: nil, by: live)
         #expect(first == Label(speaker: 1, holds: true))
         live.take(Self.window(at: 400, [(LiveVoicesTests.bo, 0..<4)]))
         #expect(live.voice(from: 0, to: 2) == nil, "who spoke then is let go")
+        let after = speakers.label(from: 0, to: 2, shown: first, by: live)
         #expect(
-            speakers.label(from: 0, to: 2, shown: first, by: live) == first,
+            after == first,
             "the line keeps its label after the running sort forgets it")
     }
 
@@ -57,22 +60,26 @@ import Testing
         var speakers = LiveSpeakers()
         live.take(Self.window(at: 0, [(LiveVoicesTests.ana, 0..<2), (LiveVoicesTests.bo, 2..<4)]))
         live.take(Self.window(at: 2, []))
+        let bo = speakers.label(from: 1, to: 2, shown: nil, by: live)
+        let ana = speakers.label(from: 0, to: 1, shown: nil, by: live)
+        let boAgain = speakers.label(from: 1.5, to: 2, shown: nil, by: live)
         #expect(
-            speakers.label(from: 1, to: 2, shown: nil, by: live)?.speaker == 1,
+            bo?.speaker == 1,
             "Bo labels a line first, so Bo is Speaker 1 though Ana was heard first")
-        #expect(speakers.label(from: 0, to: 1, shown: nil, by: live)?.speaker == 2)
-        #expect(speakers.label(from: 1.5, to: 2, shown: nil, by: live)?.speaker == 1)
+        #expect(ana?.speaker == 2)
+        #expect(boAgain?.speaker == 1)
     }
 
     @Test func aLineNoWindowHeardReadsThemAndHoldsSo() {
         var live = LiveVoices()
         var speakers = LiveSpeakers()
         live.take(Self.window(at: 0, [(LiveVoicesTests.ana, 0..<2)]))
-        #expect(speakers.label(from: 1.2, to: 1.8, shown: nil, by: live) == nil)
+        let unheard = speakers.label(from: 1.2, to: 1.8, shown: nil, by: live)
+        #expect(unheard == nil)
         live.take(Self.window(at: 2, []))
+        let heard = speakers.label(from: 1.2, to: 1.8, shown: nil, by: live)
         #expect(
-            speakers.label(from: 1.2, to: 1.8, shown: nil, by: live)
-                == Label(speaker: nil, holds: true),
+            heard == Label(speaker: nil, holds: true),
             "every window over it has run and none heard anyone")
     }
 
