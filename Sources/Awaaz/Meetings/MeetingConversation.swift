@@ -143,7 +143,8 @@ nonisolated struct MeetingConversation: Equatable {
     }
 
     var note: String? {
-        MeetingListRow.note(for: transcript.meeting.state, after: duration)
+        MeetingListRow.note(
+            for: transcript.meeting.state, ending: transcript.meeting.ending, after: duration)
     }
 
     // ADR 0011 D362

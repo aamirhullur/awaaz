@@ -26,5 +26,5 @@ struct MeetingsEmptyView: View {
     }
 
     static let body =
-        "On a call, choose Record from awaaz in the menu bar.\nWhat is said lands here as text. No audio is kept."
+        "On a call, press Record above or choose it from awaaz in the menu bar.\nWhat is said lands here as text. No audio is kept."
 }

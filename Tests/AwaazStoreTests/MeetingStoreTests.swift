@@ -50,7 +50,22 @@ import Testing
                 try Migrations.migrator.migrate(queue, upTo: "v11")
                 try queue.write { db in
                     for take in takes {
-                        try TakeRow(take, createdAt: Self.day).insert(db)
+                        let row = try TakeRow(take, createdAt: Self.day)
+                        try db.execute(
+                            sql: """
+                                INSERT INTO takes (id, startedAt, durationMs, mode, rawText,
+                                finalText, appBundleID, appName, windowTitle, audioPath, receipt,
+                                createdAt, levels, liveText, microphone, microphoneTransport,
+                                bridgedMs, dictionaryChanges, landing)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                            arguments: [
+                                row.id, row.startedAt, row.durationMs, row.mode, row.rawText,
+                                row.finalText, row.appBundleID, row.appName, row.windowTitle,
+                                row.audioPath, row.receipt, row.createdAt, row.levels,
+                                row.liveText, row.microphone, row.microphoneTransport,
+                                row.bridgedMs, row.dictionaryChanges, row.landing,
+                            ])
                     }
                     try db.execute(
                         sql: "INSERT INTO vocabulary_words (word) VALUES (?)",
@@ -85,7 +100,16 @@ import Testing
                     configuration: TakeStore.configuration(key: key))
                 try Migrations.migrator.migrate(queue, upTo: "v12")
                 try queue.write { db in
-                    try MeetingRow(old).insert(db)
+                    let row = MeetingRow(old)
+                    try db.execute(
+                        sql: """
+                            INSERT INTO meetings (id, startedAt, endedAt, title, appBundleID,
+                            appName, state, locale) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            row.id, row.startedAt, row.endedAt, row.title, row.appBundleID,
+                            row.appName, row.state, row.locale,
+                        ])
                     try db.execute(
                         sql: "INSERT INTO meeting_marks VALUES (?, ?, ?, ?)",
                         arguments: [old.id.uuidString, "Priya", 2.0, 4.0])
@@ -261,6 +285,41 @@ import Testing
             #expect(throws: TakeStoreError.meetingNotFound(missing)) {
                 try store.endMeeting(id: missing, at: end, state: .ready)
             }
+        }
+    }
+
+    // ADR 0007 D115
+    @Test func aMeetingKeepsWhyItEndedOnItsOwn() throws {
+        try withStore { store in
+            let quiet = Self.meeting()
+            let stopped = Self.meeting()
+            try store.createMeeting(quiet)
+            try store.createMeeting(stopped)
+            let end = Self.day.addingTimeInterval(1800)
+            try store.endMeeting(id: quiet.id, at: end, state: .sorting, ending: .quiet)
+            try store.setMeetingState(id: quiet.id, to: .ready)
+            try store.endMeeting(id: stopped.id, at: end, state: .ready)
+            #expect(try store.meetingRecord(id: quiet.id)?.ending == .quiet)
+            #expect(try store.meetingRecord(id: quiet.id)?.state == .ready)
+            #expect(try store.meetingRecord(id: stopped.id)?.ending == nil)
+        }
+    }
+
+    // ADR 0007 D115
+    @Test func anEndingThisBuildDoesNotKnowReadsAsNoReason() throws {
+        try withStore { store in
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting)
+            let end = Self.day.addingTimeInterval(1800)
+            try store.endMeeting(id: meeting.id, at: end, state: .ready, ending: .quiet)
+            try store.queue.write { db in
+                try db.execute(
+                    sql: "UPDATE meetings SET ending = 'overtime' WHERE id = ?",
+                    arguments: [meeting.id.uuidString])
+            }
+            #expect(try store.meetingRecord(id: meeting.id)?.ending == nil)
+            #expect(try store.meeting(id: meeting.id)?.meeting.ending == nil)
+            #expect(try store.meetings(limit: 10).map(\.meeting.id) == [meeting.id])
         }
     }
 

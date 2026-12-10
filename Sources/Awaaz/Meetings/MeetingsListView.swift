@@ -27,28 +27,26 @@ struct MeetingsListView: View {
 
     @ViewBuilder private var header: some View {
         if model.hasMeetings {
-            VStack(alignment: .leading, spacing: Brand.Journal.subtitleGap) {
-                Text(Page.meetings.title)
-                    .font(Brand.Journal.title)
-                    .tracking(Brand.Journal.titleTracking)
-                    .foregroundStyle(Brand.Color.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                Text(count)
-                    .font(Brand.PageHeader.subtitle)
-                    .monospacedDigit()
-                    .foregroundStyle(Brand.Color.textSecondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("page.subtitle")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Brand.Window.pageMargin)
-            .padding(.top, Brand.PageHeader.top)
-            .padding(.bottom, Brand.Journal.headerBottom)
-            .overlay(alignment: .bottom) { Divider() }
-        } else {
-            PageHeader(Page.meetings.title)
+            withStart(subtitle: Text(count))
                 .padding(.horizontal, Brand.Window.pageMargin)
                 .padding(.top, Brand.PageHeader.top)
+                .overlay(alignment: .bottom) { Divider() }
+        } else {
+            withStart(subtitle: nil)
+                .padding(.horizontal, Brand.Window.pageMargin)
+                .padding(.top, Brand.PageHeader.top)
+        }
+    }
+
+    // ADR 0011 D398
+    private func withStart(subtitle: Text?) -> some View {
+        ViewThatFits(in: .horizontal) {
+            PageHeader(Page.meetings.title, subtitle: subtitle) {
+                MeetingStartButton(arrangement: .sideBySide)
+            }
+            PageHeader(Page.meetings.title, subtitle: subtitle) {
+                MeetingStartButton(arrangement: .stacked)
+            }
         }
     }
 
