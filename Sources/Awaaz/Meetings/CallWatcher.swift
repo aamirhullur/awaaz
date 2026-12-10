@@ -137,6 +137,9 @@ final class CallWatcher {
 
     var isFollowing: Bool { following != nil }
 
+    // ADR 0011 D387
+    var mayAsk: Bool { !meetingRuns() && starting == nil && held == nil }
+
     func meeting(isRunning: Bool) {
         // ADR 0017 D54
         if isRunning { dropReads() }
@@ -176,6 +179,7 @@ final class CallWatcher {
         held = nil
         guard kept || rules()[call.ruleKey] == .always else {
             logger.notice("call watch: a held start's rule is no longer Always")
+            watch.notStarted(call)
             act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
             return
         }
