@@ -539,8 +539,9 @@ extension E2E {
                 #expect(panel.first(.id("meeting.latest")) == nil, "no Latest at the bottom")
                 try await app.screenshot(
                     "meeting-panel-following", window: panel, comparesWithReference: false)
-                let newest = Self.rows(panel).last
 
+                try await Self.rest(bar, lines)
+                let newest = Self.rows(panel).last
                 try bar.set("AXValue", 0 as NSNumber)
                 let latest = try await app.element(.id("meeting.latest"), in: panel)
                 try await Wait.until("the first line in view") { Self.position(bar) < 0.01 }
@@ -564,6 +565,7 @@ extension E2E {
                 try await app.screenshot(
                     "meeting-panel-latest", window: panel, comparesWithReference: false)
 
+                try await Self.rest(bar, lines)
                 let followed = Self.rows(panel).last
                 try bar.set("AXValue", 0.5 as NSNumber)
                 let again = try await app.element(.id("meeting.latest"), in: panel)
@@ -581,6 +583,20 @@ extension E2E {
                 try await Wait.until("a second click to close the panel") {
                     Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
                 }
+            }
+        }
+
+        // ADR 0011 D384
+        static func rest(_ bar: AXElement, _ lines: AXElement) async throws {
+            var last = (Self.position(bar), Self.shown(lines))
+            var since = ContinuousClock.now
+            try await Wait.until("the lines to rest at the newest line", timeout: .seconds(10)) {
+                let now = (Self.position(bar), Self.shown(lines))
+                if now != last {
+                    last = now
+                    since = ContinuousClock.now
+                }
+                return now.0 > 0.99 && ContinuousClock.now - since >= .milliseconds(300)
             }
         }
 
