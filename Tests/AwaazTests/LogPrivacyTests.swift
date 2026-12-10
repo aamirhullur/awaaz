@@ -70,10 +70,12 @@ import Testing
         ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
             [
-                "meeting", "assignment.speakers.count", "named(.meet)", "named(.voiceprint)",
+                "meeting", "assignment.speakers.count", "named(.meet)", "named(.calendar)",
+                "named(.voiceprint)",
                 "meeting", "meeting", "meeting",
             ],
-            "meeting ids, speaker counts and how many speakers Meet and voiceprints named"),
+            "meeting ids, speaker counts and how many speakers Meet, the calendar and voiceprints named"
+        ),
         "Awaaz/Meetings/MeetCalls.swift": .init(
             ["record?.roster.count ?? 0", "record?.turns.count ?? 0"],
             "how many names and speaking marks a Meet call had, counts only"),

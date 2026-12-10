@@ -22,7 +22,8 @@ struct MeetingPanelRow: View {
         of row: MeetingExcerpt.Row, on track: Track, names: ShortNames
     ) -> (shown: String, spoken: String) {
         if track == .you { return ("You", "You") }
-        if let name = row.speaker { return (names[name], name) }
+        // ADR 0017 D55
+        if let name = row.name { return (names[name], name) }
         // ADR 0011 D400
         if let number = row.voice?.speaker { return ("Speaker \(number)", "Speaker \(number)") }
         return ("Them", "Them")
@@ -30,7 +31,7 @@ struct MeetingPanelRow: View {
 
     private func line(track: Track, text: String) -> some View {
         let speaker = Self.speaker(of: row, on: track, names: names)
-        let named = row.speaker != nil || row.voice?.speaker != nil
+        let named = row.name != nil || row.voice?.speaker != nil
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(speaker.shown)
                 .font(Brand.Meeting.speaker)

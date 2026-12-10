@@ -1,5 +1,6 @@
 import AwaazMeetings
 import AwaazSpeakers
+import AwaazStore
 import Foundation
 
 // ADR 0017 D22
@@ -24,12 +25,26 @@ struct MeetingExcerpt: Equatable {
         var provisional: String?
         // ADR 0016 D25
         var voice: LiveSpeakers.Label?
+        // ADR 0017 D55
+        var invited: String?
+        // ADR 0016 D26
+        var voiceprint: String?
 
         var speaker: String? { provisional ?? settled }
+
+        // ADR 0017 D55
+        var name: String? {
+            SpeakerNameOrder.first(
+                [.meet: speaker, .calendar: invited, .voiceprint: voiceprint].compactMapValues {
+                    $0
+                })?.name
+        }
     }
 
     private(set) var rows: [Row] = []
     private var speakers = LiveSpeakers()
+    // ADR 0017 D55
+    private(set) var invited: String?
     private var marks: [Double] = []
     private var made = 0
 
@@ -76,7 +91,7 @@ struct MeetingExcerpt: Equatable {
     }
 
     // ADR 0016 D25
-    mutating func label(by live: LiveVoices) -> Bool {
+    mutating func label(by live: LiveVoices, voiceprints: [Voiceprint] = []) -> Bool {
         var changed = false
         for index in rows.indices where rows[index].content.track == .call {
             let row = rows[index]
@@ -86,7 +101,29 @@ struct MeetingExcerpt: Equatable {
             rows[index].voice = voice
             changed = true
         }
+        // ADR 0016 D26
+        let given = Set(rows.compactMap(\.speaker) + [invited].compactMap(\.self))
+        _ = speakers.name(
+            by: live, against: voiceprints.map(\.embedding),
+            taken: Set(voiceprints.indices.filter { given.contains(voiceprints[$0].name) }))
+        for index in rows.indices where rows[index].content.track == .call {
+            let name = rows[index].voice?.speaker
+                .flatMap(speakers.voiceprint(of:)).map { voiceprints[$0].name }
+            guard name != rows[index].voiceprint else { continue }
+            rows[index].voiceprint = name
+            changed = true
+        }
         return changed
+    }
+
+    // ADR 0017 D55
+    mutating func invite(_ name: String?) -> Bool {
+        guard name != invited else { return false }
+        invited = name
+        for index in rows.indices where rows[index].content.track == .call {
+            rows[index].invited = name
+        }
+        return true
     }
 
     mutating func add(dictationAt start: Double) {
@@ -114,7 +151,8 @@ struct MeetingExcerpt: Equatable {
             guard before != .dictation, after != .dictation else { return }
         }
         made += 1
-        rows.insert(
-            Row(id: made, start: start, end: end, content: content, phrase: phrase), at: index)
+        var row = Row(id: made, start: start, end: end, content: content, phrase: phrase)
+        if content.track == .call { row.invited = invited }
+        rows.insert(row, at: index)
     }
 }

@@ -7,12 +7,16 @@ public struct MeetingEventContext: Sendable, Equatable {
     public let people: [String]
     /// The companies in the title, as the invitees' work addresses or its capitalized names give them.
     public let companies: [String]
+    // ADR 0017 D55
+    /// The one person invited besides the person, when the event invites exactly one other person; nil otherwise.
+    public let invited: String?
 
     /// Creates a context.
-    public init(title: String?, people: [String], companies: [String]) {
+    public init(title: String?, people: [String], companies: [String], invited: String? = nil) {
         self.title = title
         self.people = people
         self.companies = companies
+        self.invited = invited
     }
 
     /// Reads a context from `event`.
@@ -26,7 +30,24 @@ public struct MeetingEventContext: Sendable, Equatable {
         let fromTitle = Self.names(in: title).filter { !taken.contains($0.lowercased()) }
         self.init(
             title: title.isEmpty ? nil : title, people: people,
-            companies: Self.unique(fromMail + fromTitle))
+            companies: Self.unique(fromMail + fromTitle), invited: Self.invited(in: event))
+    }
+
+    // ADR 0017 D55
+    static func invited(in event: CalendarEvent) -> String? {
+        func keys(_ attendee: CalendarEvent.Attendee) -> Set<String> {
+            Set([attendee.email, name(of: attendee)].compactMap { $0?.lowercased() })
+        }
+        var seen = Set(event.attendees.filter(\.isYou).flatMap(keys))
+        let others = event.attendees.filter { attendee in
+            guard attendee.kind == .person, !attendee.isYou, attendee.response != .declined
+            else { return false }
+            let known = keys(attendee)
+            defer { seen.formUnion(known) }
+            return known.isEmpty || seen.isDisjoint(with: known)
+        }
+        guard others.count == 1 else { return nil }
+        return name(of: others[0])
     }
 
     /// Every name the meeting's lines can be checked against: the people, then the companies.

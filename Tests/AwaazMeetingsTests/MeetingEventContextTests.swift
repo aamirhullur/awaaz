@@ -116,4 +116,29 @@ import Testing
         #expect(context.knownNames == ["Mira Castellanos", "Quillon", "Kestrel"])
         #expect(Self.context("standup with quillon", quillon).companies == [])
     }
+
+    // ADR 0017 D55
+    @Test func theOneOtherPersonInvitedIsTheInvitee() {
+        let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
+        let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        let ines = Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example")
+        #expect(Self.context("Sync", [you, jonah]).invited == "Jonah Abernathy")
+        #expect(Self.context("Sync", [you, jonah, ines]).invited == nil, "two others: no guess")
+        #expect(Self.context("Sync", [you]).invited == nil)
+        let again = Attendee(name: "mira castellanos", email: "mira@kestrel.example")
+        #expect(
+            Self.context("Sync", [you, jonah, again]).invited == "Jonah Abernathy",
+            "the person listed again is still the person")
+        let declined = Attendee(
+            name: "Ines Okafor", email: "ines@orbitlabs.example", response: .declined)
+        #expect(Self.context("Sync", [you, jonah, declined]).invited == "Jonah Abernathy")
+        let room = Attendee(name: "Studio 4B", email: "studio4b@rooms.example", kind: .room)
+        #expect(Self.context("Sync", [you, jonah, room]).invited == "Jonah Abernathy")
+        let twice = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        #expect(Self.context("Sync", [you, jonah, twice]).invited == "Jonah Abernathy")
+        let nameless = Attendee(name: nil, email: "ops@kestrel.example")
+        #expect(
+            Self.context("Sync", [you, jonah, nameless]).invited == nil,
+            "someone with no name is still someone else")
+    }
 }

@@ -178,6 +178,8 @@ final class MeetingCoordinator {
         var speaker: SpeakerWorker?
         // ADR 0016 D25
         var voices: LiveVoices?
+        // ADR 0016 D26
+        var voiceprints: [Voiceprint] = []
         var voicing: Task<Void, Never>?
         var offeredThrough = 0.0
         var callSettled = -Double.infinity
@@ -433,7 +435,7 @@ final class MeetingCoordinator {
             let worker = SpeakerWorker(voices: voices)
             speakerWorker = worker
             live.speaker = worker
-            live.voicing = hearVoices(worker.heard, of: meeting.id)
+            live.voicing = hearVoices(worker.heard, of: meeting.id, in: store)
         }
         live.hearing = Task { [weak self] in await self?.hearPhrases(wakes) }
         live.minutes = countMinutes()
@@ -603,6 +605,8 @@ final class MeetingCoordinator {
         if let naming = live?.naming { await wait(on: naming, until: namingEnds) }
         guard live?.id == recording.id else { return }
         let callIsBrowser = live?.callIsBrowser == true
+        // ADR 0017 D55
+        let invited = live?.event?.invited
         takes.dictating = nil
         live = nil
         callHearing = .waiting
@@ -623,9 +627,10 @@ final class MeetingCoordinator {
                 if let call, let marks { await Self.keep(call, marks, of: recording.id, in: store) }
                 let speaker = closing.speaker?.canFinish == true ? closing.speaker : nil
                 // ADR 0016 D16
-                if speaker != nil || marks?.isEmpty == false {
+                if speaker != nil || marks?.isEmpty == false || invited != nil {
                     try await sort(
-                        recording, with: speaker, marks: marks, ending: ending, in: store)
+                        recording, with: speaker, marks: marks, invited: invited, ending: ending,
+                        in: store)
                 } else {
                     try await Self.end(
                         recording.id, at: AppClock.now, state: .ready, ending: ending, in: store)
@@ -647,7 +652,7 @@ final class MeetingCoordinator {
     // ADR 0016 D16
     private func sort(
         _ recording: Recording, with speaker: SpeakerWorker?, marks: MeetMarks?,
-        ending: MeetingRecord.Ending?, in store: TakeStore
+        invited: String?, ending: MeetingRecord.Ending?, in store: TakeStore
     ) async throws {
         let deadline = clock.deadline(after: SpeakerWorker.finishBudget)
         let endedAt = AppClock.now
@@ -665,7 +670,8 @@ final class MeetingCoordinator {
         phase = .sorting(recording)
         let sorting = await speaker?.awaitSorting(until: deadline)
         guard phase == .sorting(recording) else { return }
-        await Self.completeSorting(of: recording.id, with: sorting, marks: marks, in: store)
+        await Self.completeSorting(
+            of: recording.id, with: sorting, marks: marks, invited: invited, in: store)
     }
 
     // ADR 0017 D45
@@ -684,11 +690,13 @@ final class MeetingCoordinator {
 
     // ADR 0016 D25
     private func hearVoices(
-        _ heard: AsyncStream<LiveVoices>, of meeting: UUID
-    ) -> Task<
-        Void, Never
-    > {
+        _ heard: AsyncStream<LiveVoices>, of meeting: UUID, in store: TakeStore
+    ) -> Task<Void, Never> {
         Task { [weak self] in
+            // ADR 0016 D26
+            let voiceprints = await Self.liveVoiceprints(in: store)
+            guard let self, live?.id == meeting else { return }
+            live?.voiceprints = voiceprints
             for await voices in heard {
                 guard let self, live?.id == meeting else { return }
                 live?.voices = voices
@@ -699,9 +707,9 @@ final class MeetingCoordinator {
 
     // ADR 0016 D25
     private func labelLiveLines() {
-        guard let voices = live?.voices else { return }
+        guard let live, let voices = live.voices else { return }
         var labelled = excerpt
-        if labelled.label(by: voices) { excerpt = labelled }
+        if labelled.label(by: voices, voiceprints: live.voiceprints) { excerpt = labelled }
     }
 
     // ADR 0016 D25
@@ -864,6 +872,8 @@ final class MeetingCoordinator {
         if live?.id == recording.id {
             live?.event = context
             know(context.knownNames)
+            var invited = excerpt
+            if invited.invite(context.invited) { excerpt = invited }
         }
         // ADR 0017 D31
         logger.notice(

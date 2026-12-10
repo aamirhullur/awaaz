@@ -78,4 +78,50 @@ import Testing
         #expect(live.hasHeard(through: 0))
         #expect(!live.hasHeard(through: 0.1))
     }
+
+    static func heard(_ voice: [Float], for seconds: Double) -> LiveVoices {
+        var live = LiveVoices()
+        var at = 0.0
+        while at < seconds {
+            live.take(Self.window(at: at, [(voice, 0..<4)]))
+            at += 2
+        }
+        return live
+    }
+
+    // ADR 0016 D26
+    @Test func aSpeakerIsNamedByTheVoiceprintItMatchesOnceItHasSaidEnough() {
+        let prints = [LiveVoicesTests.bo, LiveVoicesTests.ana]
+        var speakers = LiveSpeakers()
+        var live = Self.heard(LiveVoicesTests.anaAgain, for: 20)
+        _ = speakers.label(from: 0, to: 2, shown: nil, by: live)
+        #expect(!speakers.name(by: live, against: prints, taken: []), "20 s is too little")
+        #expect(speakers.voiceprint(of: 1) == nil)
+        live = Self.heard(LiveVoicesTests.anaAgain, for: 40)
+        #expect(speakers.name(by: live, against: prints, taken: []))
+        #expect(speakers.voiceprint(of: 1) == 1)
+        #expect(!speakers.name(by: live, against: prints, taken: []), "named once")
+        #expect(speakers.voiceprint(of: 1) == 1, "and keeps the name")
+    }
+
+    // ADR 0016 D26
+    @Test func aVoiceprintTakenOrNotNearEnoughNamesNoOne() {
+        let live = Self.heard(LiveVoicesTests.anaAgain, for: 40)
+        var taken = LiveSpeakers()
+        _ = taken.label(from: 0, to: 2, shown: nil, by: live)
+        #expect(!taken.name(by: live, against: [LiveVoicesTests.ana], taken: [0]))
+        let ana = Self.heard(LiveVoicesTests.ana, for: 40)
+        var far = LiveSpeakers()
+        _ = far.label(from: 0, to: 2, shown: nil, by: ana)
+        #expect(
+            !far.name(by: ana, against: [LiveVoicesTests.nearAna], taken: []),
+            "0.35 away is a question, not a name")
+    }
+
+    // ADR 0016 D26
+    @Test func aVoiceThatLabelsNoLineIsNeverNamed() {
+        let live = Self.heard(LiveVoicesTests.ana, for: 40)
+        var speakers = LiveSpeakers()
+        #expect(!speakers.name(by: live, against: [LiveVoicesTests.ana], taken: []))
+    }
 }

@@ -18,6 +18,7 @@ public struct LiveSpeakers: Sendable, Equatable {
     }
 
     private var numbers: [Int: Int] = [:]
+    private var printed: [Int: Int] = [:]
 
     /// No line labelled yet.
     public init() {}
@@ -34,5 +35,35 @@ public struct LiveSpeakers: Sendable, Equatable {
         let number = numbers[voice] ?? numbers.count + 1
         numbers[voice] = number
         return Label(speaker: number, holds: holds)
+    }
+
+    // ADR 0016 D26
+    /// The voiceprint, by index, that named the speaker numbered `speaker`; nil while none has.
+    public func voiceprint(of speaker: Int) -> Int? {
+        printed[speaker]
+    }
+
+    // ADR 0016 D26
+    /// Names the speakers no voiceprint has named yet as `VoiceprintMatch.match(_:against:taken:)` names a call's voices, none by a voiceprint in `taken` or one already used; a speaker keeps its name for the rest of the call. Returns whether any was named.
+    public mutating func name(
+        by live: LiveVoices, against voiceprints: [[Float]], taken: Set<Int>
+    ) -> Bool {
+        let unnamed = numbers.filter {
+            printed[$0.value] == nil && live.voices.indices.contains($0.key)
+        }
+        .sorted { $0.value < $1.value }
+        guard !unnamed.isEmpty, !voiceprints.isEmpty else { return false }
+        let matches = VoiceprintMatch.match(
+            unnamed.map {
+                (voice: live.voices[$0.key].embedding, speech: live.voices[$0.key].speech)
+            },
+            against: voiceprints, taken: taken.union(printed.values))
+        var named = false
+        for (speaker, match) in zip(unnamed, matches) {
+            guard case .named(let index) = match else { continue }
+            printed[speaker.value] = index
+            named = true
+        }
+        return named
     }
 }
