@@ -25,10 +25,6 @@ nonisolated struct LinesFollow: Equatable {
         func grew(from old: Place) -> Bool {
             (content != old.content || visible != old.visible) && offset >= old.offset
         }
-
-        func rose(from old: Place) -> Bool {
-            offset < old.offset && bottom - offset > old.bottom - old.offset
-        }
     }
 
     enum Mover {
@@ -45,6 +41,12 @@ nonisolated struct LinesFollow: Equatable {
         }
     }
 
+    enum Marker {
+        case live
+        case phase
+        case scroller
+    }
+
     enum Scroll {
         case stay
         case hold
@@ -52,96 +54,161 @@ nonisolated struct LinesFollow: Equatable {
         case end
     }
 
+    enum Toward {
+        case top
+        case bottom
+    }
+
     private(set) var isFollowing = true
+    var assisted = false
     private var asked = Scroll.stay
     private var from: CGFloat?
     private var scrolling = false
-    private var shrunk: CGFloat = 0
+    private var reading = false
+    private var live = false
+    private var toward: Toward?
+    private var bottomed = false
+    private var wasFollowing = true
 
-    mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
-        let shifted = measured(from: old, to: new, by: mover)
-        if mover == .nobody, let from, new.offset == from, old.offset != from {
-            return .stay
-        }
-        let held =
-            mover == .nobody && !scrolling && new.offset != old.offset && !new.isAtBottom
-            && !new.grew(from: old)
-        if !shifted, new.rose(from: old), !new.isAtBottom {
-            isFollowing = false
-            asked = .stay
-            from = nil
-            return held ? .hold : .stay
-        }
-        switch mover {
-        case .person:
-            asked = .stay
-            from = nil
-            scrolling = false
-            isFollowing = new.isAtBottom || isFollowing && new.offset >= old.offset
-            return .stay
-        case .list:
-            from = nil
-            return .stay
-        case .nobody:
-            if asked == .end {
-                if new.isAtBottom {
-                    asked = .stay
-                    shrunk = 0
-                    return .stay
-                }
-                let stopped = new.offset == old.offset && new.offset != from
-                return new.grew(from: old) && stopped ? .end : .stay
-            }
-            if new.grew(from: old), old.isAtBottom || asked == .bottom {
-                return catchUp(at: new)
-            }
-            if asked == .bottom, !new.isAtBottom {
-                return catchUp(at: new)
-            }
-            if new.isAtBottom {
-                asked = .stay
-                shrunk = 0
-                isFollowing = true
-            } else if asked == .stay {
-                isFollowing = false
-            }
-            return held ? .hold : .stay
+    func showsLatest(at place: Place) -> Bool {
+        !isFollowing && !place.isAtBottom
+    }
+
+    mutating func began() {
+        if !reading {
+            toward = nil
         }
     }
 
-    private mutating func measured(from old: Place, to new: Place, by mover: Mover) -> Bool {
-        guard mover != .person, scrolling else {
-            shrunk = 0
-            return false
+    mutating func went(_ way: Toward) {
+        toward = way
+        if way == .top {
+            bottomed = false
         }
-        let drop = old.offset - new.offset
-        if drop < 0 || drop == 0 && new.content > old.content { shrunk = 0 }
-        shrunk += max(0, old.content - new.content)
-        guard drop > 0 else { return false }
-        guard drop < shrunk + LinesFollow.least else {
-            shrunk = 0
-            return false
-        }
-        shrunk = max(0, shrunk - drop)
-        return true
     }
 
-    mutating func settled(at place: Place) -> Scroll {
-        shrunk = 0
+    mutating func marked(_ marker: Marker, at place: Place) -> Scroll {
         asked = .stay
         from = nil
         scrolling = false
-        if place.isAtBottom { isFollowing = true }
+        if marker == .scroller {
+            if reading {
+                read(to: place)
+            } else {
+                isFollowing = toward == .bottom && place.isAtBottom
+                toward = nil
+            }
+            return .hold
+        }
+        if !reading {
+            reading = true
+            wasFollowing = isFollowing
+            bottomed = false
+            read(to: place)
+        }
+        live = live || marker == .live
+        isFollowing = false
+        return .stay
+    }
+
+    mutating func liveEnded(at place: Place) -> Scroll {
+        guard live else { return .stay }
+        read(to: place)
+        return ended(at: place)
+    }
+
+    mutating func moved(from old: Place, to new: Place, by mover: Mover) -> Scroll {
+        if mover == .person, !reading {
+            _ = marked(.phase, at: old)
+        }
+        if reading {
+            read(to: new)
+            return .stay
+        }
+        if assisted, isFollowing, new.offset < old.offset, new.offset != from, !new.isAtBottom {
+            asked = .stay
+            from = nil
+            scrolling = false
+            isFollowing = false
+            return .hold
+        }
+        if mover == .list {
+            if new.offset != from {
+                from = nil
+            }
+            if scrolling {
+                if new.offset > old.offset, !new.isAtBottom {
+                    return .stay
+                }
+                scrolling = false
+            }
+            if !isFollowing {
+                return .stay
+            }
+        }
+        if let from, new.offset == from, old.offset != from {
+            return .stay
+        }
+        if asked == .end {
+            if new.isAtBottom {
+                asked = .stay
+                return .stay
+            }
+            let stopped = new.offset == old.offset && new.offset != from
+            return new.grew(from: old) && stopped ? .end : .stay
+        }
+        guard isFollowing else {
+            let held =
+                !scrolling && new.offset != old.offset && !new.isAtBottom && !new.grew(from: old)
+            return held ? .hold : .stay
+        }
+        if new.grew(from: old) || !new.isAtBottom {
+            return catchUp(at: new)
+        }
+        asked = .stay
+        return .stay
+    }
+
+    mutating func settled(at place: Place) -> Scroll {
+        if live { return .stay }
+        if reading {
+            read(to: place)
+            return ended(at: place)
+        }
+        asked = .stay
+        from = nil
+        scrolling = false
         return isFollowing ? catchUp(at: place) : .hold
     }
 
     mutating func jump(at place: Place) -> Scroll {
-        shrunk = 0
+        toward = nil
+        bottomed = false
+        reading = false
+        live = false
         isFollowing = true
         from = place.offset
         asked = place.isFlush ? .stay : .end
         scrolling = asked == .end
         return asked
+    }
+
+    private mutating func read(to place: Place) {
+        if toward == .bottom, place.isAtBottom {
+            bottomed = true
+        }
+    }
+
+    private mutating func ended(at place: Place) -> Scroll {
+        reading = false
+        live = false
+        if let toward {
+            isFollowing = toward == .bottom && (bottomed || place.isAtBottom)
+        } else {
+            isFollowing = wasFollowing && place.isAtBottom
+        }
+        toward = nil
+        return isFollowing ? catchUp(at: place) : .hold
     }
 
     private mutating func catchUp(at place: Place) -> Scroll {

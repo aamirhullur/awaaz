@@ -812,6 +812,8 @@ private struct PanelScroll {
             event?.setIntegerValueField(
                 .scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
         }
+        Self.pin(in: view)?.wheeled(
+            by: CGFloat(points), precise: phase != nil, began: phase == .began)
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
     }
 
@@ -819,7 +821,13 @@ private struct PanelScroll {
         let event = CGEvent(
             scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0,
             wheel3: 0)
+        Self.pin(in: view)?.wheeled(by: 1)
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
+    }
+
+    private static func pin(in view: NSView) -> OverlayScroller.Pin? {
+        if let pin = view as? OverlayScroller.Pin { return pin }
+        return view.subviews.lazy.compactMap(pin(in:)).first
     }
 
     static func turn(_ host: NSView) {

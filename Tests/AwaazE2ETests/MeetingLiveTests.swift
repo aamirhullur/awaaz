@@ -940,12 +940,17 @@ extension E2E {
                 #expect(panel.first(.id("meeting.latest")) == nil, "no Latest at the bottom")
                 try await app.screenshot(
                     "meeting-panel-following", window: panel, comparesWithReference: false)
-                let newest = Self.rows(panel).last
 
+                try await Self.pause(app, panel)
+                let newest = Self.rows(panel).last
                 try bar.set("AXValue", 0 as NSNumber)
                 let latest = try await app.element(.id("meeting.latest"), in: panel)
                 try await Wait.until("the first line in view") { Self.position(bar) < 0.01 }
                 let held = Self.shown(lines)
+                try await app.press(.button("Resume"), in: panel)
+                try await Wait.until("the item recording again") {
+                    Self.item(app).contains("recording a call")
+                }
                 try await Task.sleep(for: MeetingFixture.every * 2 + .seconds(1))
                 #expect(Self.shown(lines) == held, "new lines never move what is being read")
                 #expect(Self.position(bar) < 0.01, "the panel stays at the first line")
@@ -965,6 +970,7 @@ extension E2E {
                 try await app.screenshot(
                     "meeting-panel-latest", window: panel, comparesWithReference: false)
 
+                try await Self.pause(app, panel)
                 let followed = Self.rows(panel).last
                 try bar.set("AXValue", 0.5 as NSNumber)
                 let again = try await app.element(.id("meeting.latest"), in: panel)
@@ -984,6 +990,13 @@ extension E2E {
                     Self.panelClosed(app, window: id)
                 }
             }
+        }
+
+        // ADR 0011 D384
+        static func pause(_ app: AppSession, _ panel: AXElement) async throws {
+            try await app.press(.button("Pause"), in: panel)
+            try await Wait.until("the paused item") { Self.item(app).contains("call paused") }
+            try await Task.sleep(for: MeetingFixture.every + .seconds(1))
         }
 
         static func scrollBar(_ lines: AXElement) -> AXElement? {
