@@ -98,7 +98,7 @@ import Testing
 
     @Test func theUITestsSpinOneTestAtATimeAndStartNoModalLoop() throws {
         let harness = try SourceScan.testText(of: "AwaazUITests/OffscreenUI.swift")
-        #expect(harness.contains(#"@Suite("Offscreen UI", .serialized)"#))
+        #expect(harness.contains(#"@Suite("Offscreen UI", .serialized, .closesItsWindows)"#))
         for file in SourceScan.testFiles(under: "AwaazUITests") {
             let text = try SourceScan.testText(of: file)
             #expect(!text.contains("ModalLoop"), "\(file) starts a ModalLoop beside render waits")
