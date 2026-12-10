@@ -186,6 +186,13 @@ public struct CallWatch: Sendable {
         return next()
     }
 
+    // ADR 0017 D39
+    /// Takes a start the watch asked for that was never made, as the call's rule was no longer Always once it could be: the call goes back to the head of the line, to be asked about while it holds the microphone, or passed over if its rule is now Never.
+    public mutating func notStarted(_ call: Call) {
+        guard known[call.id] != nil, !waiting.contains(call.id) else { return }
+        waiting.insert(call.id, at: 0)
+    }
+
     // ADR 0017 D35
     /// Whether Always can hold for the call: not for a call in a browser with no service, whose rule would be the whole browser's.
     public func takesAlways(_ call: Call) -> Bool { !unnamedInBrowser.contains(call.id) }
