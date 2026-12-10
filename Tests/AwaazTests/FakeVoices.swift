@@ -17,6 +17,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     private struct State {
         var added: [Added] = []
         var silences: [Double] = []
+        var offers: [Added] = []
         var heard: [(start: Double, end: Double, speaker: Int?)] = []
         var log: [String] = []
         var adding = 0
@@ -57,6 +58,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
 
     var added: [Added] { state.withLock { $0.added } }
     var silences: [Double] { state.withLock { $0.silences } }
+    var offers: [Added] { state.withLock { $0.offers } }
     var log: [String] { state.withLock { $0.log } }
     var adding: Int { state.withLock { $0.adding } }
     var finishes: Int { state.withLock { $0.finishes } }
@@ -93,6 +95,9 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
 
     func add(_ samples: [Float], at start: TimeInterval) async throws {
         // ADR 0016 D25
+        state.withLock {
+            $0.offers.append(Added(start: start, end: start + Double(samples.count) / 16_000))
+        }
         if samples.isEmpty {
             state.withLock {
                 $0.silences.append(start)
@@ -141,7 +146,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
         return live
     }
 
-    private static func window(
+    static func window(
         through end: Double, from start: Double, speaker: Int?
     )
         -> WindowAnalysis

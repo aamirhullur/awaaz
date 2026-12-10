@@ -56,11 +56,14 @@ import Testing
             #expect(call.meetings.eventContext?.invited == "Tamsin Hale")
             call.play(through: 3.5)
             try #require(await eventually { callRows(call).count == 1 })
-            #expect(shown(call) == ["Tamsin Hale"], "the first line is named before any voice is sorted")
+            #expect(
+                shown(call) == ["Tamsin Hale"], "the first line is named before any voice is sorted"
+            )
             call.play(through: 26)
             try #require(
                 await eventually {
-                    callRows(call).count == 3 && callRows(call).allSatisfy { $0.voice?.holds == true }
+                    callRows(call).count == 3
+                        && callRows(call).allSatisfy { $0.voice?.holds == true }
                 })
             #expect(shown(call) == Array(repeating: "Tamsin Hale", count: 3))
             await call.meetings.stop()
