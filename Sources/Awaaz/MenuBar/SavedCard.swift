@@ -20,6 +20,12 @@ struct SavedCard: View {
                 Text(saved.summary)
                     .font(Brand.Meeting.cardDetail)
                     .foregroundStyle(Brand.Color.textSecondary)
+                // ADR 0017 D53
+                if let reason = saved.reason {
+                    Text(reason)
+                        .font(Brand.Meeting.cardDetail)
+                        .foregroundStyle(Brand.Color.textSecondary)
+                }
             }
             .lineLimit(1)
             .accessibilityElement(children: .combine)

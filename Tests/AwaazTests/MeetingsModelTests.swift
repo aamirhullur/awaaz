@@ -145,6 +145,10 @@ import Testing
                 MeetingListRow.note(for: .interrupted, after: 0)
                     == "awaaz stopped before a line was heard.")
             #expect(MeetingListRow.note(for: .ready, after: 60) == nil)
+            // ADR 0017 D53
+            #expect(
+                MeetingListRow.note(for: .ready, ending: .quiet, after: 46 * 60)
+                    == "Recording stopped on its own after 15 minutes with no speech.")
         }
     }
 

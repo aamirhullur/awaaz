@@ -1,3 +1,4 @@
+import AwaazStore
 import Foundation
 
 // ADR 0011 D386
@@ -5,6 +6,8 @@ nonisolated struct SavedMeeting: Equatable, Sendable {
     let id: UUID
     let duration: TimeInterval
     let marks: Int
+    // ADR 0017 D53
+    var ending: MeetingRecord.Ending? = nil
 
     var summary: String {
         let length =
@@ -17,10 +20,19 @@ nonisolated struct SavedMeeting: Equatable, Sendable {
         return marks > 0 ? "\(length), \(marks) marked" : length
     }
 
+    // ADR 0017 D53
+    var reason: String? {
+        switch ending {
+        case .quiet: "Stopped after 15 min with no speech"
+        case nil: nil
+        }
+    }
+
     var announcement: String {
         var parts = ["Meeting saved", spokenLength]
         if marks > 0 { parts.append("\(marks) marked") }
-        return parts.joined(separator: ", ") + ". It is first on the Meetings page."
+        let why = ending == .quiet ? " It stopped after 15 minutes with no speech." : ""
+        return parts.joined(separator: ", ") + "." + why + " It is first on the Meetings page."
     }
 
     private var minutes: Int { Int(max(duration, 0) / 60) }
