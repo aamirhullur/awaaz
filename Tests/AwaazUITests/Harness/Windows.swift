@@ -89,9 +89,9 @@ nonisolated struct ClosesItsWindows: SuiteTrait, TestScoping {
         testCase == nil ? nil : self
     }
 
-    func provideScope(
+    @concurrent func provideScope(
         for test: Test, testCase: Test.Case?,
-        performing function: @Sendable () async throws -> Void
+        performing function: @concurrent @Sendable () async throws -> Void
     ) async throws {
         var failure: (any Error)?
         do {
