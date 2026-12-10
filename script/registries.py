@@ -538,18 +538,13 @@ def sleeps_in_loops(text):
                 keyword = loop_keyword(joined)
                 if parens == 0 and keyword and not any(loop[0] for loop in loops):
                     found += len(list(SLEEP.finditer(condition(keyword, joined))))
-                loops.append((keyword is not None, REPEAT_LOOP.search(joined) is not None, parens))
-                if parens == 0:
-                    header = []
-                else:
-                    header.append(char)
+                loops.append((keyword is not None, REPEAT_LOOP.search(joined) is not None, parens, header))
+                header, parens = [], 0
             elif char == "}":
-                opened = loops.pop() if loops else None
-                if (opened[2] if opened else 0) == 0:
-                    header = []
-                if parens > 0:
-                    header.append(char)
-                after_repeat = opened[1] if opened else False
+                opened = loops.pop() if loops else (False, False, 0, [])
+                parens = opened[2]
+                header = opened[3] + ["{}"] if parens else []
+                after_repeat = opened[1]
             elif char == ";" and parens == 0:
                 header = []
                 after_repeat = False
@@ -833,6 +828,15 @@ class Wrong(ValueError):
         self.line = line
 
 
+class Undeclared(ValueError):
+    """A `static let` the source does not declare; suite is set when a scan read it as a helper constant."""
+
+    def __init__(self, constant, suite=None):
+        super().__init__(f"no `static let {constant}`")
+        self.constant = constant
+        self.suite = suite
+
+
 class Literal:
     """Reads the Swift literals a registry is written in: strings, arrays, sets, dictionaries."""
 
@@ -1015,7 +1019,7 @@ def declaration(text, constant):
         if line <= len(code) and re.search(pattern, code[line - 1]):
             matches.append((match, line))
     if not matches:
-        raise ValueError(f"no `static let {constant}`")
+        raise Undeclared(constant)
     if len(matches) > 1:
         raise Wrong(f"`static let {constant}` is declared at lines {', '.join(str(at) for _, at in matches)}, "
                     f"which Swift does not compile; keep one", matches[1][1])
@@ -1154,26 +1158,28 @@ FILE_SET = re.compile(r"Set\s*<\s*String\s*>|\[\s*String\s*\]")
 
 
 def registries_declared(tree):
-    """Every suite constant written as a registry: a review dictionary in any spelling or alias, or a list of .swift files."""
+    """Every suite constant written as a registry, with its line: a review dictionary in any spelling or alias, or a list
+    of .swift files under a directory."""
     codes = {path: "\n".join(lex(tree.text(path) or "").code) for path in tree.paths
              if path.startswith(SUITES) and path.endswith(".swift")}
     aliases = {match.group(1) for code in codes.values() for match in REGISTRY_ALIAS.finditer(code)}
     alias = r"(?:\w+\s*\.\s*)?(?:" + "|".join(sorted(aliases)) + r")" if aliases else None
-    declared = set()
+    declared = {}
     for path, code in codes.items():
         text = tree.text(path)
         suite = path[len(SUITES):-len(".swift")]
         for match in STATIC_LET.finditer(code):
             kind = match.group(2)
+            line = code.count("\n", 0, match.start()) + 1
             if re.fullmatch(REGISTRY_TYPE, kind) or (alias and re.fullmatch(alias, kind)):
-                declared.add(f"{suite}.{match.group(1)}")
+                declared[f"{suite}.{match.group(1)}"] = line
             elif FILE_SET.fullmatch(kind):
                 try:
                     values = Literal(text, declaration(text, match.group(1))[0]).text_list()
                 except ValueError:
                     continue
-                if any(value.endswith(".swift") for value in values):
-                    declared.add(f"{suite}.{match.group(1)}")
+                if any("/" in value and value.endswith(".swift") for value in values):
+                    declared[f"{suite}.{match.group(1)}"] = line
     return declared
 
 
@@ -1186,7 +1192,10 @@ def constants_of(tree):
             text = tree.text(SUITES + suite + ".swift")
             if text is None:
                 raise ValueError(f"no {SUITES}{suite}.swift")
-            cache[key] = read_constant(text, constant_name, kind)[0]
+            try:
+                cache[key] = read_constant(text, constant_name, kind)[0]
+            except Undeclared as error:
+                raise Undeclared(error.constant, suite) from None
         return cache[key]
     return constant
 
@@ -1247,9 +1256,9 @@ def check(tree):
     problems = []
     listed_registries = registries_declared(tree)
     known = {registry.name for registry in REGISTRIES}
-    for missing in sorted(listed_registries - known):
+    for missing in sorted(listed_registries.keys() - known):
         suite = missing.split(".")[0]
-        problems.append(f"{SUITES}{suite}.swift:1: registry: {missing} is a registry script/registries.py does not "
+        problems.append(f"{SUITES}{suite}.swift:{listed_registries[missing]}: registry: {missing} is a registry script/registries.py does not "
                         f"scan; add its scan there so the lint checks it before CI (ADR 0014 D125)")
     constants = constants_of(tree)
     for registry in REGISTRIES:
@@ -1266,11 +1275,16 @@ def check(tree):
         except Wrong as error:
             problems.append(f"{registry.path}:{error.line}: registry: cannot read {registry.name}: {error}")
             continue
-        except ValueError as error:
-            if str(error).startswith("no `static let"):
+        except Undeclared as error:
+            if error.suite is None:
                 problems.append(f"{registry.path}:1: registry: {registry.name} is not declared, and script/registries.py "
                                 f"scans for it; declare it or remove its scan there (ADR 0014 D125)")
-                continue
+            else:
+                problems.append(f"{SUITES}{error.suite}.swift:1: registry: cannot read {registry.name}: its scan reads "
+                                f"{error.suite}.{error.constant}, which is not declared; declare it or change the scan in "
+                                f"script/registries.py (ADR 0014 D125)")
+            continue
+        except ValueError as error:
             problems.append(f"{registry.path}:1: registry: cannot read {registry.name} ({error}); write it as a "
                             f"dictionary literal of string keys and (count, why) or .init([texts], why) values")
             continue
@@ -1332,6 +1346,11 @@ def self_test():
         "func reopen() async {\n    for descriptor: Int32 in 0...2 {\n        try? await Task.sleep(for: .seconds(1))\n    }\n}\n"
         "func each() async {\n    items.forEach({ for x in xs { try? await Task.sleep(for: w) } })\n}\n"
         "func both() async {\n    run({ a() }, { for x in xs { try? await Task.sleep(for: w) } })\n}\n"), 3)
+    expect("a loop inside a closure argument ends with the closure", sleeps_in_loops(
+        "func f() async {\n    g({ for x in xs { a() } })\n    Task { try? await Task.sleep(for: w) }\n}\n"
+        "func h() async {\n    run({\n        for x in xs { a(x) }\n        Task { try? await Task.sleep(for: w) } })\n}\n"
+        "func i() async {\n    items.forEach({ for x in xs { a() }; if y { try? await Task.sleep(for: w) } })\n}\n"
+        "func j() async {\n    g(b: { for x in xs { a() } })\n    Task { try? await Task.sleep(for: w) }\n}\n"), 0)
     expect("a call that schedules its own function again counts", self_rescheduling_calls(
         "func tick() {\n    work()\n    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.tick() }\n}\n"
         "func poll() {\n    queue.asyncAfter(deadline: .now() + 1, execute: poll)\n}\n"
@@ -1499,10 +1518,15 @@ def self_test():
         "    static let spelled: Dictionary<String, SourceScan.Review> = [:]\n"
         "    static let aliased: Counted = [:]\n"
         "    static let borrowed: IdleFreeTests.Reviewed = [:]\n"
-        "    static let sample = \"static let quoted: Set<String> = [\\\"Awaaz/A.swift\\\"]\"\n}\n")})
+        "    static let sample = \"static let quoted: Set<String> = [\\\"Awaaz/A.swift\\\"]\"\n"
+        "    static let scanned: [String] = [\"Sources\", \"Tests\", \"Package.swift\"]\n}\n")})
     unscanned = sorted(p.split(" ")[2] for p in check(sample_tree(shapes)) if "does not scan" in p)
     expect("every registry shape with no scan here fails", unscanned,
            ["NewTests.aliased", "NewTests.borrowed", "NewTests.files", "NewTests.spelled"])
+    expect("a registry with no scan here fails at its declaration",
+           sorted(p.split(" ")[0] for p in check(sample_tree(shapes)) if "does not scan" in p),
+           ["Tests/AwaazTests/NewTests.swift:3:", "Tests/AwaazTests/NewTests.swift:7:",
+            "Tests/AwaazTests/NewTests.swift:8:", "Tests/AwaazTests/NewTests.swift:9:"])
     twice = dict(good, **{"Tests/AwaazTests/IdleFreeTests.swift": SUITE_SAMPLE.replace(
         "        ),\n    ]", "        ),\n        \"Awaaz/A.swift\": (1, \"again\"),\n    ]")})
     expect("a key listed twice fails at its second line", [p.split(" registry")[0] for p in check(sample_tree(twice))
@@ -1521,6 +1545,13 @@ def self_test():
            [p.split(": ", 2)[2] for p in check(sample_tree(gone)) if "repeatingTimers" in p],
            ["IdleFreeTests.repeatingTimers is not declared, and script/registries.py scans for it; declare it or "
             "remove its scan there (ADR 0014 D125)"])
+    helper = dict(good, **{"Tests/AwaazTests/CodeRulesTests.swift": (
+        "static let shared = #\"Bundle.main.bundleIdentifier ?? \"x\"\"#\n"
+        "static let reviewedSubsystems: [String: SourceScan.Review] = [:]\n")})
+    expect("a missing helper constant is named, not its registry",
+           [p.split(": ", 2)[2] for p in check(sample_tree(helper)) if "CodeRulesTests" in p],
+           ["cannot read CodeRulesTests.reviewedSubsystems: its scan reads CodeRulesTests.sharedSubsystem, which "
+            "is not declared; declare it or change the scan in script/registries.py (ADR 0014 D125)"])
     return failures
 
 

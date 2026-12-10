@@ -124,7 +124,7 @@ import Testing
 
     // ADR 0012 D63
     static func sleepsInLoops(_ text: String) -> Int {
-        var loops: [(isLoop: Bool, isRepeat: Bool, parens: Int)] = []
+        var loops: [(isLoop: Bool, isRepeat: Bool, parens: Int, header: [UInt8])] = []
         var header: [UInt8] = []
         var parens = 0
         var afterRepeat = false
@@ -148,13 +148,13 @@ import Testing
                     if parens == 0, let keyword, !loops.contains(where: \.isLoop) {
                         found += Self.condition(keyword, of: text).matches(of: sleep).count
                     }
-                    loops.append((keyword != nil, text.contains(repeatLoop), parens))
-                    if parens == 0 { header = [] } else { header.append(byte) }
+                    loops.append((keyword != nil, text.contains(repeatLoop), parens, header))
+                    (header, parens) = ([], 0)
                 case UInt8(ascii: "}"):
-                    let open = loops.popLast()
-                    if (open?.parens ?? 0) == 0 { header = [] }
-                    if parens > 0 { header.append(byte) }
-                    afterRepeat = open?.isRepeat ?? false
+                    let open = loops.popLast() ?? (false, false, 0, [])
+                    parens = open.parens
+                    header = parens > 0 ? open.header + Array("{}".utf8) : []
+                    afterRepeat = open.isRepeat
                 case UInt8(ascii: ";") where parens == 0:
                     header = []
                     afterRepeat = false
@@ -362,6 +362,28 @@ import Testing
             }
             """
         #expect(Self.sleepsInLoops(text) == 3)
+    }
+
+    @Test func aLoopInsideAClosureArgumentEndsWithTheClosure() {
+        let text = """
+            func f() async {
+                g({ for x in xs { a() } })
+                Task { try? await Task.sleep(for: w) }
+            }
+            func h() async {
+                run({
+                    for x in xs { a(x) }
+                    Task { try? await Task.sleep(for: w) } })
+            }
+            func i() async {
+                items.forEach({ for x in xs { a() }; if y { try? await Task.sleep(for: w) } })
+            }
+            func j() async {
+                g(b: { for x in xs { a() } })
+                Task { try? await Task.sleep(for: w) }
+            }
+            """
+        #expect(Self.sleepsInLoops(text) == 0)
     }
 
     @Test func aTimerCountsInEveryForm() {
