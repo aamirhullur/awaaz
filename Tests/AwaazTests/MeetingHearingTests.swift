@@ -351,9 +351,10 @@ nonisolated final class FakeGrant: Sendable {
             #expect(!call.meetings.callUnheard)
             #expect(
                 MeetingMenu(
-                    phase: call.meetings.phase, callApps: [], failure: nil, calendar: .denied,
-                    hasMeetings: false, now: .now, callUnheard: call.meetings.callUnheard
-                ).items.isEmpty)
+                    phase: call.meetings.phase, callApps: [], byHand: .everyApp, failure: nil,
+                    calendar: .denied, hasMeetings: false, now: .now,
+                    callUnheard: call.meetings.callUnheard
+                ).items == [.recordByHand(.everyApp)])
         }
     }
 }

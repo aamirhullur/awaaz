@@ -42,6 +42,8 @@ enum Offscreen {
                 .environment(\.calendar, AppClock.calendar)
                 .environment(\.timeZone, AppClock.calendar.timeZone)
                 .environment(\.colorScheme, appearance.colorScheme)
+                // ADR 0013 D417
+                .environment(\._accessibilityReduceMotion, false)
                 // ADR 0013 D266
                 .background(Brand.Color.background))
         let host = NSHostingView(rootView: root)
