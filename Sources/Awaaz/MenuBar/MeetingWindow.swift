@@ -67,6 +67,10 @@ final class MeetingWindow: NSPanel {
         motion.phase == .lifting ? [] : super.accessibilityChildren()
     }
 
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        motion.phase == .lifting ? nil : super.accessibilityHitTest(point)
+    }
+
     // ADR 0011 D385
     func trackPointer() {
         guard let contentView, tracking == nil else { return }
