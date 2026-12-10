@@ -633,9 +633,13 @@ extension OffscreenUI {
                 let bottom = scroll.offset
                 scroll.wheel(by: 0, phase: .began)
                 PanelScroll.turn(host)
-                scroll.wheel(by: 3, phase: .changed)
+                scroll.wheel(by: 10, phase: .changed)
                 PanelScroll.turn(host)
-                #expect(abs(bottom - scroll.offset - 3) < 0.5, "the scroll stopped 3 pt short")
+                scroll.wheel(by: -7, phase: .changed)
+                PanelScroll.turn(host)
+                #expect(
+                    abs(bottom - scroll.offset - 3) < 0.5,
+                    "the scroll back down stopped 3 pt short")
                 let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
                     scroll.wheel(by: 0, phase: .ended)
                 }
@@ -821,6 +825,8 @@ private struct PanelScroll {
             event?.setIntegerValueField(
                 .scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
         }
+        Self.pin(in: view)?.wheeled(
+            by: CGFloat(points), precise: phase != nil, began: phase == .began)
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
     }
 
@@ -828,7 +834,13 @@ private struct PanelScroll {
         let event = CGEvent(
             scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0,
             wheel3: 0)
+        Self.pin(in: view)?.wheeled(by: 1)
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
+    }
+
+    private static func pin(in view: NSView) -> OverlayScroller.Pin? {
+        if let pin = view as? OverlayScroller.Pin { return pin }
+        return view.subviews.lazy.compactMap(pin(in:)).first
     }
 
     static func turn(_ host: NSView) {

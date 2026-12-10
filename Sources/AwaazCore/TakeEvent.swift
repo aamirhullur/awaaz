@@ -2,6 +2,8 @@
 public enum TakeEvent: Sendable, Equatable {
     /// The push-to-talk key went down with this context and mode.
     case hotkeyDown(TakeContext, TakeMode)
+    /// The press's context and mode, read once Awaaz's own panel gave the keys back after the take began.
+    case contextRead(TakeContext, TakeMode)
     /// The push-to-talk key was released.
     case hotkeyUp
     /// Escape was pressed while the take was in flight.

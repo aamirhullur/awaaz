@@ -22,6 +22,8 @@ nonisolated enum E2EMode {
     static let carryFlag = "--e2e-carry"
     static let answersOtherAppsFlag = "--e2e-answers-other-apps"
     static let meetNamesFlag = "--e2e-meet-names"
+    // ADR 0013 D416
+    static let readsFocusFlag = "--e2e-reads-focus"
     static let defaultHeard = "hello from the end to end harness"
 
     static let root: URL? = root(
@@ -33,6 +35,8 @@ nonisolated enum E2EMode {
     static var staysInBackground: Bool { isActive }
 
     static var carries: Bool { isActive && CommandLine.arguments.contains(carryFlag) }
+
+    static var readsFocus: Bool { isActive && CommandLine.arguments.contains(readsFocusFlag) }
 
     static var isE2EBundle: Bool { Bundle.main.bundleIdentifier == bundleID }
 
@@ -63,6 +67,24 @@ nonisolated enum E2EMode {
 
     static func landingLog(in root: URL) -> URL {
         root.appending(path: "landings.txt")
+    }
+
+    // ADR 0013 D416
+    static func pressReadLog(in root: URL) -> URL {
+        root.appending(path: "press-reads.txt")
+    }
+
+    @MainActor static func notePressRead(_ line: String, in root: URL) {
+        let file = pressReadLog(in: root)
+        let app = NSApplication.shared
+        let note =
+            "\(Int(ProcessInfo.processInfo.systemUptime * 1000)) ms, active \(app.isActive), key window \(OwnWindows.keyWindow): \(line)\n"
+        let before = (try? Data(contentsOf: file)) ?? Data()
+        do {
+            try (before + Data(note.utf8)).write(to: file, options: .atomic)
+        } catch {
+            Logger.app.error("E2E press read not written: \(error)")
+        }
     }
 
     // ADR 0013 D36
@@ -152,8 +174,9 @@ nonisolated enum E2EMode {
         guard seedsFixture, let root else { return }
         seedsFixture = false
         do {
-            try E2EFixture(now: fixtureNow()).seed(
-                into: store, scratch: root.appending(path: "seed"))
+            let long = CommandLine.arguments.contains(E2EFixture.longAppFlag)
+            try E2EFixture(now: fixtureNow(), mail: long ? E2EFixture.longMail : E2EFixture.mail)
+                .seed(into: store, scratch: root.appending(path: "seed"))
             Logger.app.notice("E2E fixture seeded")
         } catch {
             Logger.app.error("E2E fixture failed: \(error)")

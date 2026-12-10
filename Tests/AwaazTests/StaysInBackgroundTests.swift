@@ -13,7 +13,7 @@ import Testing
         ),
         "Awaaz/MenuBar/AwaazStatusItem.swift": .init(
             ["window.makeKeyAndOrderFront(nil)", "window.orderFrontRegardless()"],
-            "the meeting panel and its mark tag are non-activating panels, which take no focus"
+            "the meeting panel takes the keys without activating the app, and its mark tag never takes them; an E2E test that opens the panel waits for it to close before it ends (ADR 0013 D415)"
         ),
         "Awaaz/Take/FocusReturn.swift": .init(
             ["guard activate() else { return false }"],
@@ -120,14 +120,18 @@ import Testing
             ])
     }
 
-    @Test func everyCallThatTakesTheFocusChecksTheE2EFlagOrIsReviewed() throws {
+    static func found() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() where file.hasPrefix("Awaaz/") {
             let calls = Self.unchecked(in: try SourceScan.text(of: file))
             if !calls.isEmpty { found[file] = calls }
         }
+        return found
+    }
+
+    @Test func everyCallThatTakesTheFocusChecksTheE2EFlagOrIsReviewed() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewed,
+            try Self.found(), Self.reviewed,
             rule:
                 "it activates the app, raises a window or takes the Dock icon with no check of E2EMode.staysInBackground before it, and an E2E run must never take the focus (ADR 0013 D35; a call reached through a helper or a closure handed in is out of this scan's reach)",
             list: "StaysInBackgroundTests")
