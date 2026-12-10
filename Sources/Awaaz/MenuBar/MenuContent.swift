@@ -75,7 +75,8 @@ struct MenuContent: View {
     @ViewBuilder private var meeting: some View {
         let menu = MeetingMenu(
             phase: appState.meetings.phase, callApps: appState.callApps,
-            failure: appState.meetings.failure, calendar: appState.calendarAccess,
+            byHand: appState.frontApp.start, failure: appState.meetings.failure,
+            calendar: appState.calendarAccess,
             hasMeetings: appState.transcripts.hasMeetings, now: appState.menuOpenedAt,
             callUnheard: appState.meetings.callUnheard)
         if !menu.items.isEmpty {
@@ -88,9 +89,17 @@ struct MenuContent: View {
                     Button(MeetingMenu.recordTitle(app)) {
                         Task.immediate { await appState.record(app) }
                     }
+                case .recordByHand(let start):
+                    Button(MeetingMenu.recordTitle(start)) {
+                        Task.immediate { await appState.record(start) }
+                    }
                 case .audioSettings:
                     Button(MeetingMenu.audioSettingsTitle) {
                         appState.meetings.openAudioSettings()
+                    }
+                case .microphoneSettings:
+                    Button(MeetingMenu.microphoneSettingsTitle) {
+                        appState.meetings.openMicrophoneSettings()
                     }
                 case .stop:
                     Button(MeetingMenu.stopTitle) {

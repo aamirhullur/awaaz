@@ -7,25 +7,84 @@ import Testing
 @Suite struct MeetingMenuTests {
     static let zoom = CallApp(bundleID: "us.zoom.xos", name: "zoom.us")
     static let safari = CallApp(bundleID: "com.apple.Safari", name: "Safari")
+    static let ember = CallApp(bundleID: "com.example.ember", name: "Ember")
     static let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     static let recording = MeetingCoordinator.Recording(
         id: UUID(), appBundleID: zoom.bundleID, appName: zoom.name, startedAt: start)
 
     @Test func withNothingRecordingEachAppOnTheMicrophoneCanBeRecorded() {
         let menu = MeetingMenu(
-            phase: .idle, callApps: [Self.safari, Self.zoom], failure: nil, calendar: .denied,
-            hasMeetings: false,
-            now: Self.start)
+            phase: .idle, callApps: [Self.safari, Self.zoom], byHand: .app(Self.safari),
+            failure: nil, calendar: .denied, hasMeetings: false, now: Self.start)
         #expect(menu.items == [.record(Self.safari), .record(Self.zoom)])
         #expect(MeetingMenu.recordTitle(Self.zoom) == "Record zoom.us Call")
     }
 
-    @Test func withNoAppOnTheMicrophoneTheMenuHasNoMeetingItems() {
+    // ADR 0017 D50
+    @Test func withNoCallFoundTheMenuStartsAMeetingInTheAppInFront() {
+        let menu = MeetingMenu(
+            phase: .idle, callApps: [], byHand: .app(Self.ember), failure: nil,
+            calendar: .denied, hasMeetings: false, now: Self.start)
+        #expect(menu.items == [.recordByHand(.app(Self.ember))])
+        #expect(MeetingMenu.recordTitle(.app(Self.ember)) == "Record Meeting in Ember")
+    }
+
+    // ADR 0017 D50
+    @Test func withNoCallFoundAndNoCallAppInFrontTheMenuStartsAMeetingOfEverything() {
+        let menu = MeetingMenu(
+            phase: .idle, callApps: [], byHand: .everyApp, failure: nil, calendar: .denied,
+            hasMeetings: false, now: Self.start)
+        #expect(menu.items == [.recordByHand(.everyApp)])
+        #expect(MeetingMenu.recordTitle(.everyApp) == "Record Meeting, All Sound")
+    }
+
+    // ADR 0017 D50
+    @Test func aFoundCallComesFirstAndTheStartByHandShowsUnlessItNamesTheSameApp() {
+        let other = MeetingMenu(
+            phase: .idle, callApps: [Self.zoom], byHand: .app(Self.ember), failure: nil,
+            calendar: .denied, hasMeetings: false, now: Self.start)
+        #expect(other.items == [.record(Self.zoom), .recordByHand(.app(Self.ember))])
+        let everything = MeetingMenu(
+            phase: .idle, callApps: [Self.zoom], byHand: .everyApp, failure: nil,
+            calendar: .denied, hasMeetings: false, now: Self.start)
+        #expect(everything.items == [.record(Self.zoom), .recordByHand(.everyApp)])
+        let same = MeetingMenu(
+            phase: .idle, callApps: [Self.zoom], byHand: .app(Self.zoom), failure: nil,
+            calendar: .denied, hasMeetings: false, now: Self.start)
+        #expect(same.items == [.record(Self.zoom)])
+    }
+
+    // ADR 0017 D50
+    @Test func aMeetingOfEverythingReadsAsAMeetingWhileItRecords() {
+        let recording = MeetingCoordinator.Recording(
+            id: UUID(), appBundleID: nil, appName: nil, startedAt: Self.start)
+        let menu = MeetingMenu(
+            phase: .recording(recording), callApps: [], failure: nil, calendar: .denied,
+            hasMeetings: false, now: Self.start.addingTimeInterval(65))
+        #expect(menu.items == [.line("Recording meeting, 1:05"), .stop])
         #expect(
             MeetingMenu(
-                phase: .idle, callApps: [], failure: nil, calendar: .denied, hasMeetings: false,
-                now: Self.start
-            ).items == [])
+                phase: .starting(appName: nil), callApps: [], failure: nil, calendar: .denied,
+                hasMeetings: false, now: Self.start
+            ).items == [.line("Starting to record")])
+        #expect(
+            MeetingMenu(
+                phase: .stopping(recording), callApps: [], failure: nil, calendar: .denied,
+                hasMeetings: false, now: Self.start
+            ).items == [.line("Finishing meeting")])
+    }
+
+    // ADR 0017 D52
+    @Test func aStartTheMicrophoneRefusedSaysSoAndOpensItsSetting() {
+        let menu = MeetingMenu(
+            phase: .idle, callApps: [], byHand: .everyApp, failure: .microphone,
+            calendar: .denied, hasMeetings: false, now: Self.start)
+        #expect(
+            menu.items == [
+                .line("Awaaz can't use the microphone."), .microphoneSettings,
+                .recordByHand(.everyApp),
+            ])
+        #expect(MeetingMenu.microphoneSettingsTitle == "Turn On Microphone Access...")
     }
 
     @Test func aRecordingShowsItsAppAndTimeAndAStop() {
@@ -75,7 +134,7 @@ import Testing
 
     @Test func aFailedStartSaysWhyAboveTheOffer() {
         let menu = MeetingMenu(
-            phase: .idle, callApps: [Self.zoom], failure: "Could not record the call.",
+            phase: .idle, callApps: [Self.zoom], byHand: .app(Self.zoom), failure: .tracks,
             calendar: .denied, hasMeetings: false, now: Self.start)
         #expect(menu.items == [.line("Could not record the call."), .record(Self.zoom)])
     }
@@ -83,8 +142,8 @@ import Testing
     // ADR 0011 D383
     @Test func theCalendarIsOfferedOnlyWhileUndecidedLastInTheSection() {
         let idle = MeetingMenu(
-            phase: .idle, callApps: [Self.zoom], failure: nil, calendar: .undecided,
-            hasMeetings: false, now: Self.start)
+            phase: .idle, callApps: [Self.zoom], byHand: .app(Self.zoom), failure: nil,
+            calendar: .undecided, hasMeetings: false, now: Self.start)
         #expect(idle.items == [.record(Self.zoom), .useCalendar])
         let recording = MeetingMenu(
             phase: .recording(Self.recording), callApps: [], failure: nil, calendar: .undecided,
@@ -92,8 +151,8 @@ import Testing
         #expect(recording.items == [.line("Recording zoom.us call, 0:00"), .stop, .useCalendar])
         for decided in [CalendarAccess.granted, .denied] {
             let menu = MeetingMenu(
-                phase: .idle, callApps: [Self.zoom], failure: nil, calendar: decided,
-                hasMeetings: true, now: Self.start)
+                phase: .idle, callApps: [Self.zoom], byHand: .app(Self.zoom), failure: nil,
+                calendar: decided, hasMeetings: true, now: Self.start)
             #expect(menu.items == [.record(Self.zoom)])
         }
         #expect(MeetingMenu.calendarTitle == "Name Meetings from Calendar...")
@@ -102,13 +161,15 @@ import Testing
     // ADR 0011 D383
     @Test func theCalendarIsOfferedOnlyToSomeoneWhoRecordsCalls() {
         let quiet = MeetingMenu(
-            phase: .idle, callApps: [], failure: nil, calendar: .undecided, hasMeetings: false,
-            now: Self.start)
-        #expect(quiet.items == [], "no call app and no meeting yet: nothing to name")
+            phase: .idle, callApps: [], byHand: .everyApp, failure: nil, calendar: .undecided,
+            hasMeetings: false, now: Self.start)
+        #expect(
+            quiet.items == [.recordByHand(.everyApp)],
+            "no call app and no meeting yet: nothing to name")
         let recorded = MeetingMenu(
-            phase: .idle, callApps: [], failure: nil, calendar: .undecided, hasMeetings: true,
-            now: Self.start)
-        #expect(recorded.items == [.useCalendar])
+            phase: .idle, callApps: [], byHand: .everyApp, failure: nil, calendar: .undecided,
+            hasMeetings: true, now: Self.start)
+        #expect(recorded.items == [.recordByHand(.everyApp), .useCalendar])
     }
 
     @Test(arguments: [

@@ -225,6 +225,12 @@ enum Migrations {
                 table.add(column: "speechSeconds", .double)
             }
         }
+        // ADR 0007 D115
+        migrator.registerMigration("v15") { db in
+            try db.alter(table: "meetings") { table in
+                table.add(column: "ending", .text)
+            }
+        }
         return migrator
     }
 }
