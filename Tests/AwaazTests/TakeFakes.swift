@@ -474,8 +474,8 @@ final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
         return "Untitled"
     }
 
-    func focusedText() -> FocusedText {
-        noteAsk(of: front.pid)
+    func focusedText(pid: pid_t) -> FocusedText {
+        noteAsk(of: pid)
         return FocusedText()
     }
 
@@ -521,7 +521,7 @@ struct FakeAccessibility: AccessibilityReading {
 
     func windowTitle(pid: pid_t) -> String? { "Untitled" }
 
-    func focusedText() -> FocusedText { FocusedText() }
+    func focusedText(pid: pid_t) -> FocusedText { FocusedText() }
 }
 
 struct QuietPasteboard: PasteboardReading {

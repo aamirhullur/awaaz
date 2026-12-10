@@ -370,7 +370,7 @@ final class TakeCoordinator {
         self.focus = focus
         let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)
         context = ContextCapture(
-            focus: { focus.snapshot() }, reader: parts.accessibility, clipboard: clipboard)
+            focus: { focus.snapshot(front: $0) }, reader: parts.accessibility, clipboard: clipboard)
         windowReader = parts.accessibility
         learning.isOn = settings.learnFromFixes
         learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }

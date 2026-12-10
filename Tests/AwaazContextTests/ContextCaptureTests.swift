@@ -13,13 +13,14 @@ import Testing
         reader: FakeAccessibility, pasteboard: FakePasteboardReader, focus: FocusSnapshot? = nil
     ) -> ContextCapture {
         ContextCapture(
-            focus: { focus }, reader: reader, clipboard: ClipboardWatcher(pasteboard: pasteboard))
+            focus: { _ in focus }, reader: reader,
+            clipboard: ClipboardWatcher(pasteboard: pasteboard))
     }
 
     @Test func assemblesEveryFieldFromTheReads() {
         let reader = FakeAccessibility(
             app: app, titles: [42: "Ideas", 43: "Other window"],
-            text: FocusedText(selection: "some words", value: "all the words"))
+            texts: [42: FocusedText(selection: "some words", value: "all the words")])
         let pasteboard = FakePasteboardReader(changeCount: 9, text: "copied")
         let before = Date.now
         let context = capture(reader: reader, pasteboard: pasteboard, focus: focus)
@@ -40,7 +41,7 @@ import Testing
             pid: 42, role: "AXTextField", isEditable: true, isSecure: true, caret: 8)
         let reader = FakeAccessibility(
             app: app, titles: [42: "Sign in"],
-            text: FocusedText(selection: "hunter2", value: "hunter2hunter2"))
+            texts: [42: FocusedText(selection: "hunter2", value: "hunter2hunter2")])
         let pasteboard = FakePasteboardReader(changeCount: 9, text: "hunter2")
         let context = capture(reader: reader, pasteboard: pasteboard, focus: secure)
             .snapshot(clipboardSince: 8)
@@ -68,24 +69,28 @@ import Testing
 
     @Test func oversizedFieldTextIsDropped() {
         let long = String(repeating: "x", count: ContextCapture.fieldTextLimit)
-        let reader = FakeAccessibility(app: app, text: FocusedText(value: long))
+        let reader = FakeAccessibility(app: app, texts: [42: FocusedText(value: long)])
         let pasteboard = FakePasteboardReader(changeCount: 1, text: nil)
-        let context = capture(reader: reader, pasteboard: pasteboard).snapshot(clipboardSince: 1)
+        let context = capture(reader: reader, pasteboard: pasteboard, focus: focus)
+            .snapshot(clipboardSince: 1)
         #expect(context.fieldText == nil)
     }
 
     @Test func fieldTextJustUnderTheLimitIsKept() {
         let text = String(repeating: "x", count: ContextCapture.fieldTextLimit - 1)
-        let reader = FakeAccessibility(app: app, text: FocusedText(value: text))
+        let reader = FakeAccessibility(app: app, texts: [42: FocusedText(value: text)])
         let pasteboard = FakePasteboardReader(changeCount: 1, text: nil)
-        let context = capture(reader: reader, pasteboard: pasteboard).snapshot(clipboardSince: 1)
+        let context = capture(reader: reader, pasteboard: pasteboard, focus: focus)
+            .snapshot(clipboardSince: 1)
         #expect(context.fieldText == text)
     }
 
     @Test func emptySelectionBecomesNil() {
-        let reader = FakeAccessibility(app: app, text: FocusedText(selection: "", value: "v"))
+        let reader = FakeAccessibility(
+            app: app, texts: [42: FocusedText(selection: "", value: "v")])
         let pasteboard = FakePasteboardReader(changeCount: 1, text: nil)
-        let context = capture(reader: reader, pasteboard: pasteboard).snapshot(clipboardSince: 1)
+        let context = capture(reader: reader, pasteboard: pasteboard, focus: focus)
+            .snapshot(clipboardSince: 1)
         #expect(context.selection == nil)
         #expect(context.fieldText == "v")
     }
@@ -108,7 +113,46 @@ import Testing
         #expect(context.windowTitle == nil)
     }
 
+    // ADR 0006 D46
+    @Test func theFocusIsAskedForWithTheAppInFront() {
+        let reader = FakeAccessibility(app: app)
+        let capture = ContextCapture(
+            focus: { [focus] front in front == 42 ? focus : nil }, reader: reader,
+            clipboard: ClipboardWatcher(
+                pasteboard: FakePasteboardReader(changeCount: 1, text: nil)))
+        #expect(capture.snapshot(clipboardSince: nil).focus == focus)
+    }
+
+    // ADR 0006 D46
+    @Test func theTextIsReadFromTheAppTheFocusIsIn() {
+        let launcher = FocusSnapshot(
+            pid: 43, role: "AXTextField", isEditable: true, isSecure: false, caret: 0)
+        let reader = FakeAccessibility(
+            app: app,
+            texts: [
+                42: FocusedText(selection: "behind", value: "behind"),
+                43: FocusedText(selection: "typed here", value: "typed here"),
+            ])
+        let pasteboard = FakePasteboardReader(changeCount: 1, text: nil)
+        let context = capture(reader: reader, pasteboard: pasteboard, focus: launcher)
+            .snapshot(clipboardSince: nil)
+        #expect(context.selection == "typed here")
+        #expect(context.fieldText == "typed here")
+        #expect(context.appBundleID == "com.apple.Notes")
+    }
+
+    // ADR 0006 D46
+    @Test func noFocusedElementReadsNoText() {
+        let reader = FakeAccessibility(
+            app: app, texts: [42: FocusedText(selection: "words", value: "words")])
+        let pasteboard = FakePasteboardReader(changeCount: 1, text: nil)
+        let context = capture(reader: reader, pasteboard: pasteboard)
+            .snapshot(clipboardSince: nil)
+        #expect(context.selection == nil)
+        #expect(context.fieldText == nil)
+    }
+
     @Test func productionInitialiserBuildsWithoutReading() {
-        _ = ContextCapture(focus: { nil })
+        _ = ContextCapture(focus: { _ in nil })
     }
 }

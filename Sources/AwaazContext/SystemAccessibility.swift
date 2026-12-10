@@ -22,10 +22,11 @@ public struct SystemAccessibility: AccessibilityReading {
         return Self.string(window, kAXTitleAttribute)
     }
 
-    public func focusedText() -> FocusedText {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, Self.messagingTimeout)
-        guard let element = Self.element(system, kAXFocusedUIElementAttribute) else {
+    // ADR 0006 D46
+    public func focusedText(pid: pid_t) -> FocusedText {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
+        guard let element = Self.element(app, kAXFocusedUIElementAttribute) else {
             return FocusedText()
         }
         AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)

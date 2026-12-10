@@ -62,10 +62,10 @@ import Testing
     // ADR 0012 D72
     static let accessibilityHelper =
         #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)(\(\))?\.(?!owner\()[a-z]\w*\("#
-        + #"|\.(snapshot\(\)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
+        + #"|\.(snapshot\((\)|front:)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
         + #"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"#
         + #"|focusChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"#
-        + #"|focusedText\(\)|windowText\(pid:)"#
+        + #"|focusedText\(pid:|windowText\(pid:)"#
 
     // ADR 0012 D72
     static let reviewedHelperCalls: [String: (count: Int, why: String)] = [
