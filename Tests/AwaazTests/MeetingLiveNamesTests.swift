@@ -22,8 +22,12 @@ import Testing
         ]
     }
 
+    private func callRows(_ call: FakeCall) -> [MeetingExcerpt.Row] {
+        call.meetings.excerpt.rows.filter { $0.content.track == .call }
+    }
+
     private func shown(_ call: FakeCall) -> [String] {
-        call.meetings.excerpt.rows.filter { $0.content.track == .call }.map {
+        callRows(call).map {
             MeetingPanelRow.speaker(of: $0, on: .call, names: ShortNames([])).shown
         }
     }
@@ -48,13 +52,17 @@ import Testing
         ) { call in
             threeCallLines(call)
             try await call.start()
-            #expect(await eventually { call.meetings.eventContext?.invited == "Tamsin Hale" })
+            try #require(await eventually { call.meetings.eventContext != nil })
+            #expect(call.meetings.eventContext?.invited == "Tamsin Hale")
             call.play(through: 3.5)
-            #expect(
-                await eventually { shown(call) == ["Tamsin Hale"] },
-                "the first line is named before any voice is sorted")
+            try #require(await eventually { callRows(call).count == 1 })
+            #expect(shown(call) == ["Tamsin Hale"], "the first line is named before any voice is sorted")
             call.play(through: 26)
-            #expect(await eventually { shown(call) == Array(repeating: "Tamsin Hale", count: 3) })
+            try #require(
+                await eventually {
+                    callRows(call).count == 3 && callRows(call).allSatisfy { $0.voice?.holds == true }
+                })
+            #expect(shown(call) == Array(repeating: "Tamsin Hale", count: 3))
             await call.meetings.stop()
             let transcript = try #require(call.transcript)
             #expect(transcript.speakers.map(\.name) == ["Tamsin Hale"])
