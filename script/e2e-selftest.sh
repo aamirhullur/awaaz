@@ -16,7 +16,7 @@ trap cleanup_work EXIT
 
 REPO="$WORK/repo"
 mkdir -p "$REPO/script" "$WORK/bin"
-cp "$TREE/script/e2e.sh" "$REPO/script/"
+cp "$TREE/script/e2e.sh" "$TREE/script/ci_only.py" "$REPO/script/"
 for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh script/e2e-front-app.swift; do
   if [ -f "$TREE/$optional" ]; then cp "$TREE/$optional" "$REPO/$optional"; fi
 done
@@ -123,6 +123,9 @@ state() {
 }
 alive() { state "$SLEEPER_PID"; }
 
+check "off CI: exit 2" 2 "$(env -u GITHUB_ACTIONS bash -c 'STUB_MODE=pass "$1/script/e2e.sh" --i-am-away' _ "$REPO" > "$WORK/out" 2>&1; echo $?)"
+check "off CI: names the refusal, runs nothing" "1 0" "$(count 'runs on GitHub CI only' "$WORK/out") $(cat "$STUB_SEEN" 2>/dev/null | grep -c .)"
+export GITHUB_ACTIONS=true
 check "every test ran and passed: exit 0" 0 "$(e2e pass --i-am-away)"
 check "no NOT VERIFIED line when every test ran" 0 "$(count 'NOT VERIFIED' "$WORK/out")"
 check "a real stream of several runs: exit 0" 0 "$(e2e real-shape --i-am-away)"
