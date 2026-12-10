@@ -628,10 +628,18 @@ final class CardRig {
         #expect(MeetingWindow(reach: .none).ignoresMouseEvents)
     }
 
+    // ADR 0011 D377
     @Test func aLiftStopsTheDropFromLanding() {
         let card = MeetingWindow(reach: .none)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        content.addSubview(NSButton(title: "Open", target: nil, action: nil))
+        card.contentView = content
         card.lift {}
         #expect(card.motion.phase == .lifting)
+        #expect(!card.isAccessibilityElement(), "a lifting window is no Accessibility element")
+        #expect(
+            card.accessibilityChildren()?.isEmpty != false,
+            "a lifting window has no Accessibility children")
     }
 
     @Test func aTurnEasesOnTheTurnCurveAndADropOnTheSettle() {

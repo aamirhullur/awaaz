@@ -101,11 +101,25 @@ nonisolated enum SystemFocus {
 nonisolated enum Screenshot {
     // ADR 0013 D173
     static func windowID(pid: pid_t, frame: CGRect) -> CGWindowID? {
-        guard
-            let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID)
-                as? [[String: Any]]
+        windows(pid: pid, [.optionAll])?.first { matches($0.bounds, frame) }?.id
+    }
+
+    // ADR 0013 D415
+    static func onScreenWindows(pid: pid_t) -> [(id: CGWindowID, bounds: CGRect)]? {
+        windows(pid: pid, [.optionOnScreenOnly])
+    }
+
+    static func matches(_ bounds: CGRect, _ frame: CGRect) -> Bool {
+        abs(bounds.minX - frame.minX) < 2 && abs(bounds.minY - frame.minY) < 2
+            && abs(bounds.width - frame.width) < 2
+    }
+
+    private static func windows(
+        pid: pid_t, _ option: CGWindowListOption
+    ) -> [(id: CGWindowID, bounds: CGRect)]? {
+        guard let list = CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]]
         else { return nil }
-        let candidates = list.compactMap { info -> (id: CGWindowID, bounds: CGRect)? in
+        return list.compactMap { info -> (id: CGWindowID, bounds: CGRect)? in
             guard (info[kCGWindowOwnerPID as String] as? pid_t) == pid,
                 let id = info[kCGWindowNumber as String] as? CGWindowID,
                 let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
@@ -113,11 +127,6 @@ nonisolated enum Screenshot {
             else { return nil }
             return (id, bounds)
         }
-        let close = candidates.filter {
-            abs($0.bounds.minX - frame.minX) < 2 && abs($0.bounds.minY - frame.minY) < 2
-                && abs($0.bounds.width - frame.width) < 2
-        }
-        return close.first?.id
     }
 
     // ADR 0013 D174
