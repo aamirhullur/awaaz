@@ -254,6 +254,32 @@ import Testing
             "the notch left the list 40 pt from the bottom, though rows above raised its offset")
     }
 
+    @Test func aNotchUpInTheSameReportAsRowsMeasuredShorterBelowStillStopsFollowing() {
+        var follow = LinesFollow()
+        #expect(follow.marked(.live, at: Self.bottom) == .stay)
+        let taller = Self.place(867, content: 1080)
+        #expect(follow.moved(from: Self.bottom, to: taller, by: .person) == .stay)
+        let up = Self.place(827, content: 1020)
+        #expect(follow.moved(from: taller, to: up, by: .person) == .stay)
+        let ended = follow.liveEnded(at: up)
+        #expect(
+            ended == .hold && !follow.isFollowing && follow.showsLatest(at: up),
+            "the offset went up 40 pt, though a shrink below brought the bottom 20 pt nearer")
+    }
+
+    @Test func aNotchUpThatRowsAboveCarryDownAsRowsBelowShrinkStillStopsFollowing() {
+        var follow = LinesFollow()
+        #expect(follow.marked(.live, at: Self.bottom) == .stay)
+        let taller = Self.place(867, content: 1080)
+        #expect(follow.moved(from: Self.bottom, to: taller, by: .person) == .stay)
+        let up = Self.place(877, content: 1070)
+        #expect(follow.moved(from: taller, to: up, by: .person) == .stay)
+        let ended = follow.liveEnded(at: up)
+        #expect(
+            ended == .hold && !follow.isFollowing && follow.showsLatest(at: up),
+            "the offset and the distance both say down, but the bottom fell, so neither is sure")
+    }
+
     @Test func rowsMeasuredTallerAboveDuringAScrollAtTheBottomKeepItFollowing() {
         var follow = LinesFollow()
         _ = follow.marked(.live, at: Self.bottom)
