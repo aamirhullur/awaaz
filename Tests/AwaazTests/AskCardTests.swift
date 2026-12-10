@@ -184,6 +184,38 @@ import Testing
         #expect(asked.announced.count == 2)
     }
 
+    // ADR 0011 D387
+    @Test func aRecordChosenAsTheMenuClosesShowsNoAskWaiting() async throws {
+        let rig = Rig()
+        let card = CardRig()
+        defer { card.clock.stop() }
+        var meetingStarts = false
+        rig.watcher.meetingRuns = { meetingStarts }
+        let asked = Asked(rig.watcher, card: card.card)
+        asked.cards.answers = { call, _ in rig.watcher.answered(call) }
+        rig.microphone.post(["us.zoom.xos"])
+        try #require(await rig.holdsTheMicrophone())
+        try #require(await eventually { card.card.isShown })
+        rig.microphone.post(["us.zoom.xos", CallWatcherTests.parley])
+        try #require(await eventually { rig.watcher.calls.count == 2 })
+        try #require(await rig.holdsTheMicrophone())
+        for _ in 0..<20 { await Task.yield() }
+        try #require(rig.watcher.asking == Self.zoom)
+        asked.cards.menuOpens()
+        try #require(await eventually { rig.watcher.asking == CallWatcherTests.parleyCall })
+        for _ in 0..<20 { await Task.yield() }
+        try #require(asked.announced.count == 1)
+        asked.cards.menuCloses()
+        meetingStarts = true
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!card.card.isShown, "no ask shows as the meeting chosen from the menu starts")
+        #expect(asked.announced.count == 1, "and none is announced")
+        rig.watcher.meeting(isRunning: true)
+        #expect(await eventually { rig.watcher.asking == nil })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!card.card.isShown && asked.announced.count == 1)
+    }
+
     static func review(at location: String?) -> CalendarEvent {
         let now = Date.now
         return CalendarEvent(

@@ -670,9 +670,28 @@ import Testing
         #expect(await eventually { rig.watcher.calls == [Self.meet] })
         #expect(await rig.holdsTheMicrophone())
         rig.rules = ["meet": .never]
+        rig.watcher.rulesChanged()
         rig.ready = true
         rig.watcher.startsAllowed()
         for _ in 0..<20 { await Task.yield() }
+        #expect(rig.started.isEmpty)
+        #expect(rig.watcher.asking == nil)
+    }
+
+    // ADR 0017 D39
+    @Test func aHeldStartWhoseRuleIsNowAskIsAskedAboutWhileItHoldsTheMicrophone() async {
+        let rig = Rig(rules: ["meet": .always])
+        rig.ready = false
+        rig.site = "meet.google.com"
+        rig.microphone.post([Self.ember])
+        #expect(await eventually { rig.watcher.calls == [Self.meet] })
+        #expect(await rig.holdsTheMicrophone())
+        for _ in 0..<20 { await Task.yield() }
+        rig.rules = ["meet": .ask]
+        rig.watcher.rulesChanged()
+        rig.ready = true
+        rig.watcher.startsAllowed()
+        #expect(await eventually { rig.watcher.asking == Self.meet })
         #expect(rig.started.isEmpty)
     }
 
