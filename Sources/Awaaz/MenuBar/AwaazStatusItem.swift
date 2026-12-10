@@ -171,9 +171,9 @@ final class AwaazStatusItem: NSObject {
             audioSettings: { [weak self] in self?.appState.meetings.openAudioSettings() })
         let content = LivePanel(
             meetings: appState.meetings, recording: recording,
-            appIcon: NSRunningApplication.runningApplications(
-                withBundleIdentifier: recording.appBundleID
-            ).first?.icon,
+            appIcon: recording.appBundleID.flatMap {
+                NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.icon
+            },
             markKeys: Self.markKeys, actions: actions,
             resized: { [weak self, weak window] in
                 Task { @MainActor in

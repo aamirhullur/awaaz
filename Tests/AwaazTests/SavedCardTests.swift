@@ -1,4 +1,5 @@
 import AppKit
+import AwaazStore
 import AwaazTestSupport
 import Foundation
 import GRDB
@@ -57,6 +58,17 @@ import Testing
             seconds: 120 * 60, marks: 0,
             text: "Meeting saved, 2 hours. It is first on the Meetings page."),
     ]
+
+    // ADR 0017 D53
+    @Test func aMeetingThatEndedOnItsOwnSaysWhy() {
+        let quiet = SavedMeeting(id: UUID(), duration: 46 * 60, marks: 0, ending: .quiet)
+        #expect(quiet.reason == "Stopped after 15 min with no speech")
+        #expect(
+            quiet.announcement
+                == "Meeting saved, 46 minutes. It stopped after 15 minutes with no speech. It is first on the Meetings page."
+        )
+        #expect(SavedMeeting(id: UUID(), duration: 46 * 60, marks: 0).reason == nil)
+    }
 
     @Test(arguments: announcements)
     func voiceOverHearsTheMeetingAndWhereToFindIt(_ line: Line) {
