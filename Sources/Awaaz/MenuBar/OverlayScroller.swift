@@ -132,9 +132,6 @@ struct OverlayScroller: NSViewRepresentable {
                 }
                 scroll.verticalScroller = scroller
             }
-            if scroller.scrollerStyle != .overlay {
-                scroller.scrollerStyle = .overlay
-            }
             scroller.moved = { [weak self] in self?.scrollerMoved() }
         }
     }

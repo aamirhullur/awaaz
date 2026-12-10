@@ -172,13 +172,10 @@ nonisolated struct LinesFollow: Equatable {
 
     private mutating func read(to place: Place) {
         if place.offset != readAt.offset {
-            let away = place.bottom - place.offset
-            let was = readAt.bottom - readAt.offset
-            if away > was {
-                bottomed = place.isAtBottom
-            } else if away < was, place.isAtBottom {
-                bottomed = true
-            }
+            let down =
+                place.offset > readAt.offset && place.bottom >= readAt.bottom
+                && place.bottom - place.offset < readAt.bottom - readAt.offset
+            bottomed = down ? bottomed || place.isAtBottom : place.isAtBottom
         }
         readAt = place
     }
