@@ -7,6 +7,7 @@ final class AskCards {
     enum Answer: Equatable {
         case keep(always: Bool)
         case notNow
+        case never
     }
 
     var answers: (CallWatch.Call, Answer) -> Void = { _, _ in }
@@ -17,27 +18,38 @@ final class AskCards {
     private let watcher: CallWatcher
     private var shown: CallWatch.Call?
     private var waiting: CallWatch.Call?
+    private var menuIsOpen = false
 
     init(watcher: CallWatcher, card: DropCard = DropCard()) {
         self.watcher = watcher
         self.card = card
-        card.freed = { [weak self] in self?.free() }
+        card.freed = { [weak self] in self?.showWaiting() }
         follow()
     }
 
-    static func ask(for call: CallWatch.Call) -> AskCard.Ask {
+    static func ask(
+        for call: CallWatch.Call, event: String? = nil, takesAlways: Bool = true
+    ) -> AskCard.Ask {
         AskCard.Ask(
             bundleID: call.bundleID, call: call.service?.inSentence ?? "\(call.appName) call",
-            ruleName: call.service?.title ?? call.appName)
+            ruleName: call.service?.title ?? call.appName, event: event, takesAlways: takesAlways)
     }
 
     func menuOpens() {
+        menuIsOpen = true
         if let waiting {
             self.waiting = nil
             return answers(waiting, .notNow)
         }
         guard shown != nil else { return }
         card.dismiss()
+    }
+
+    // ADR 0011 D387
+    func menuCloses() {
+        menuIsOpen = false
+        guard waiting != nil else { return }
+        Task { [weak self] in self?.showWaiting() }
     }
 
     private func follow() {
@@ -49,13 +61,14 @@ final class AskCards {
     }
 
     private func sync(_ asking: CallWatch.Call?) {
+        if asking != waiting { waiting = nil }
         guard asking != shown else { return }
         guard let asking else {
             shown = nil
             return card.dismiss()
         }
         // ADR 0011 D387
-        guard shown != nil || !card.isShown else {
+        guard shown != nil || !card.isShown, !menuIsOpen else {
             waiting = asking
             return
         }
@@ -64,15 +77,17 @@ final class AskCards {
 
     private func show(_ call: CallWatch.Call) {
         settleItem()
-        let ask = Self.ask(for: call)
+        let ask = Self.ask(
+            for: call, event: watcher.askingEvent, takesAlways: watcher.takesAlways(call))
         let content = AskCard(
             ask: ask, icon: icon(call.bundleID),
             keep: { [weak self] in self?.answered(call, .keep(always: $0)) },
-            notNow: { [weak self] in self?.answered(call, .notNow) })
+            notNow: { [weak self] in self?.answered(call, .notNow) },
+            never: { [weak self] in self?.answered(call, .never) })
         shown = call
         card.show(content, for: Brand.Meeting.askHold) { [weak self] in self?.gone(call) }
         guard shown == call else { return }
-        announce("Keep this \(ask.call) as text? Awaaz asks from the menu bar.")
+        announce("\(ask.title) Awaaz asks from the menu bar.")
     }
 
     func answered(_ call: CallWatch.Call, _ answer: Answer) {
@@ -82,10 +97,11 @@ final class AskCards {
         card.dismiss()
     }
 
-    private func free() {
-        guard let call = waiting else { return }
+    // ADR 0011 D387
+    private func showWaiting() {
+        guard !menuIsOpen, !card.isShown, let call = waiting, watcher.mayAsk else { return }
         waiting = nil
-        guard watcher.asking == call, !card.isShown else { return }
+        guard watcher.asking == call else { return }
         show(call)
     }
 

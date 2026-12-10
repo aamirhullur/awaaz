@@ -125,37 +125,46 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D387
+        static let asks: [(name: String, ask: AskCard.Ask, always: Bool)] = [
+            (
+                "parley",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley"),
+                false
+            ),
+            (
+                "meet",
+                AskCard.Ask(
+                    bundleID: "com.example.ember", call: "Google Meet call",
+                    ruleName: "Google Meet"),
+                false
+            ),
+            (
+                "huddle",
+                AskCard.Ask(
+                    bundleID: "com.example.ember", call: "Slack huddle", ruleName: "Slack"),
+                true
+            ),
+            (
+                "event",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                    event: "Design review"),
+                false
+            ),
+            (
+                "long",
+                AskCard.Ask(
+                    bundleID: "com.example.longname",
+                    call: "Riverbend Conference Bridge Enterprise call",
+                    ruleName: "Riverbend Conference Bridge Enterprise"),
+                false
+            ),
+        ]
+
+        // ADR 0011 D387
         @Test func askCard() {
-            let asks = [
-                (
-                    "parley",
-                    AskCard.Ask(
-                        bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley"),
-                    false
-                ),
-                (
-                    "meet",
-                    AskCard.Ask(
-                        bundleID: "com.example.ember", call: "Google Meet call",
-                        ruleName: "Google Meet"),
-                    false
-                ),
-                (
-                    "huddle",
-                    AskCard.Ask(
-                        bundleID: "com.example.ember", call: "Slack huddle", ruleName: "Slack"),
-                    true
-                ),
-                (
-                    "long",
-                    AskCard.Ask(
-                        bundleID: "com.example.longname",
-                        call: "Riverbend Conference Bridge Enterprise call",
-                        ruleName: "Riverbend Conference Bridge Enterprise"),
-                    false
-                ),
-            ]
-            for (name, ask, always) in asks {
+            for (name, ask, always) in Self.asks {
                 Snapshots.assertScreens(
                     AskCard(ask: ask, always: always)
                         .meetingSurface(radius: Brand.Meeting.radius)

@@ -269,6 +269,7 @@ final class AwaazStatusItem: NSObject {
             asks.menuOpens()
             saved.menuOpens()
         }
+        anchor.menuCloses = { [asks] in asks.menuCloses() }
         asks.settleItem = saved.settleItem
         asks.answers = { [appState] call, answer in
             appState.answer(call, answer)
