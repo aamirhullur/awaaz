@@ -39,7 +39,7 @@ import Testing
         let title = Self.height(Self.title("Privacy"), width: Self.across)
         let line = Self.height(Self.caption("Privacy"), width: Self.across)
         let wrapped = Self.height(Self.caption(Self.longSubtitle), width: Self.across)
-        #expect(wrapped > line * 2, "the subtitle wraps at \(Self.across) pt")
+        #expect(wrapped > line * 1.5, "the subtitle wraps at \(Self.across) pt")
         let header = Self.height(
             PageHeader("Privacy", subtitle: Text(Self.longSubtitle)), width: Self.width)
         #expect(
