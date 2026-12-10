@@ -35,6 +35,7 @@ nonisolated struct AXElement: @unchecked Sendable, CustomStringConvertible {
     // ADR 0013 D117
     var label: String? { string("AXDescription") }
     var value: String? { string("AXValue") }
+    var help: String? { string("AXHelp") }
     var isSelected: Bool? { bool("AXSelected") }
     var isEnabled: Bool? { bool("AXEnabled") }
 
