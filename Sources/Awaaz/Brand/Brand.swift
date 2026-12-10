@@ -286,6 +286,9 @@ public enum Brand {
         public static let copy = "doc.on.doc"
         public static let play = "play.fill"
         public static let pause = "pause.fill"
+        // ADR 0011 D398
+        public static let record = "record.circle"
+        public static let stopRecording = "stop.circle"
         public static let export = "square.and.arrow.up"
         public static let delete = "trash"
         public static let search = "magnifyingglass"
