@@ -19,7 +19,7 @@ import Testing
     nonisolated static let childKey = "AWAAZ_MODAL_LOOP_CHILD"
 
     // ADR 0012 D70
-    static var nestedLoop: Regex<AnyRegexOutput> {
+    nonisolated static var nestedLoop: Regex<AnyRegexOutput> {
         SourceScan.regex(
             #"popUp\(|popUpMenu\(|performClick|\.accessibilityPerformPress\(|runModal|popUpContextMenu|NSPrintOperation|RunLoop\b[\w.]*\s*\.\s*run\(|\.\s*run\(\s*(?:mode|until):|CFRunLoopRun|waitUntilExit|nextEvent\(matching:|trackEvents\(matching:|acceptInput\(forMode:"#
         )
@@ -50,7 +50,7 @@ import Testing
         ),
     ]
 
-    static func loops(in text: String) -> Int {
+    nonisolated static func loops(in text: String) -> Int {
         text.matches(of: nestedLoop).count
     }
 
@@ -78,7 +78,7 @@ import Testing
         #expect(Self.loops(in: code) == 12)
     }
 
-    static func found() throws -> [String: Int] {
+    nonisolated static func found() throws -> [String: Int] {
         var found: [String: Int] = [:]
         for file in SourceScan.files() {
             found[file] = Self.loops(in: try SourceScan.text(of: file))
