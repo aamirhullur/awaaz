@@ -8,5 +8,13 @@ let window = NSWindow(
     backing: .buffered, defer: false)
 window.title = "E2E stand-in"
 window.makeKeyAndOrderFront(nil)
+// ADR 0013 D416
+let arguments = CommandLine.arguments
+if let index = arguments.firstIndex(of: "--field"), arguments.indices.contains(index + 1) {
+    let field = NSTextField(string: arguments[index + 1])
+    field.frame = NSRect(x: 20, y: 48, width: 200, height: 24)
+    window.contentView?.addSubview(field)
+    field.selectText(nil)
+}
 app.activate()
 app.run()

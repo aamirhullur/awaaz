@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import AwaazCore
+import AwaazStore
 import Foundation
 import ImageIO
 import ScreenCaptureKit
@@ -15,7 +17,7 @@ extension E2E {
 
         static func withCall(
             _ name: String = #function, opensWindow: Bool = true, unheard: Bool = false,
-            _ body: (AppSession) async throws -> Void
+            readsFocus: Bool = false, _ body: (AppSession) async throws -> Void
         ) async throws {
             try await withApp(
                 name, opensWindow: opensWindow,
@@ -25,6 +27,7 @@ extension E2E {
                         E2EMode.exportFlag,
                         root.appending(path: "export").path(percentEncoded: false),
                     ] + (unheard ? [MeetingFixture.unheardFlag] : [])
+                        + (readsFocus ? [E2EMode.readsFocusFlag] : [])
                 }
             ) { app in
                 try #require(app.statusItem).press()
@@ -454,6 +457,122 @@ extension E2E {
                 #expect(!lines.isEmpty)
                 #expect(!lines.contains { ($0["text"] as? String)?.contains(Self.heard) == true })
             }
+        }
+
+        static let selected = "Move the review to Thursday"
+
+        // ADR 0013 D416
+        @Test func aTakeWithThePanelOpenGivesWayBeforeReadingTheAppInFront() async throws {
+            try Skip.unlessThePersonIsAway()
+            try await FrontStandIn.inFront(field: Self.selected) {
+                let standIn = try #require(SystemFocus.frontPID, "the stand-in in front")
+                try await Wait.until("the stand-in's words selected in its field") {
+                    Self.focusedField(of: standIn)?.attribute("AXSelectedText") as? String
+                        == Self.selected
+                }
+                try await Self.withCall(opensWindow: false, readsFocus: true) { app in
+                    _ = try await Self.openPanel(app)
+                    try await Wait.until("the open panel to hold the keys") {
+                        Self.holdsTheKeys(app)
+                    }
+                    let focused = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                    let store = try Self.store(of: app)
+                    let seeded = Set(app.fixture.takes.map(\.id))
+                    let pressed = Date.now
+                    let timeline = FocusTimeline(app: app, standIn: standIn)
+                    timeline.note("press")
+                    app.keys(.press)
+                    try await Wait.until("the panel to give way to the take") {
+                        timeline.sample()
+                        return Self.window(app, holding: "meeting.panel") == nil
+                            && !Self.holdsTheKeys(app)
+                    }
+                    timeline.note("release")
+                    app.keys(.release)
+                    let take = try await Wait.value("the take in the store", timeout: .seconds(10))
+                    {
+                        timeline.sample()
+                        return try store.takes(since: pressed).first { !seeded.contains($0.id) }
+                    }
+                    timeline.note("stored")
+                    let after = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                    let field = Self.focusedField(of: standIn) == nil ? "had no" : "had its"
+                    let seen =
+                        "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field; the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
+                    let notes = Self.pressReadLines(of: app)
+                    let gives = notes.firstIndex { $0.hasSuffix("press, gives way: true") }
+                    let gave = notes.firstIndex { $0.hasSuffix("press, gave way") }
+                    let front = notes.firstIndex { $0.contains(": front app \(standIn), after") }
+                    #expect(gives != nil, "the press gives way while the panel is open; \(seen)")
+                    #expect(
+                        gave != nil && front != nil && gave! < front!,
+                        "once the panel gave way Awaaz names the stand-in as the app in front; \(seen)"
+                    )
+                    #expect(
+                        notes.contains { $0.hasSuffix("transcript waits for the read") },
+                        "the transcript waits for the read; \(seen)")
+                    #expect(
+                        take.appBundleID == FrontStandIn.bundleID,
+                        "the take names the app in front; \(seen)")
+                }
+            }
+        }
+
+        // ADR 0013 D416
+        @MainActor final class FocusTimeline {
+            let app: AppSession
+            let standIn: pid_t
+            private(set) var lines: [String] = []
+            private var last: String?
+
+            init(app: AppSession, standIn: pid_t) {
+                self.app = app
+                self.standIn = standIn
+            }
+
+            func note(_ line: String) {
+                lines.append("\(Int(ProcessInfo.processInfo.systemUptime * 1000)) ms \(line)")
+            }
+
+            func sample() {
+                let focused = MeetingLive.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                let field = MeetingLive.focusedField(of: standIn) == nil ? "no field" : "its field"
+                let now = "focused app \(focused), stand-in \(field)"
+                guard now != last else { return }
+                last = now
+                note(now)
+            }
+        }
+
+        static func pressReadLines(of app: AppSession) -> [String] {
+            let text = try? String(
+                contentsOf: E2EMode.pressReadLog(in: app.root), encoding: .utf8)
+            return text.map { $0.split(separator: "\n").map(String.init) } ?? []
+        }
+
+        static func pressReads(of app: AppSession) -> String {
+            let lines = pressReadLines(of: app)
+            return lines.isEmpty ? "nothing" : lines.joined(separator: "; ")
+        }
+
+        static func focusedField(of pid: pid_t) -> AXElement? {
+            guard let value = AXElement.application(pid).attribute("AXFocusedUIElement"),
+                CFGetTypeID(value) == AXUIElementGetTypeID()
+            else { return nil }
+            return AXElement(raw: value as! AXUIElement)
+        }
+
+        static func name(of pid: pid_t?, app: AppSession, standIn: pid_t) -> String {
+            guard let pid else { return "no app" }
+            if pid == app.pid { return "Awaaz" }
+            if pid == standIn { return "the stand-in" }
+            return "process \(pid)"
+        }
+
+        static func store(of app: AppSession) throws -> TakeStore {
+            try TakeStore(
+                directory: E2EMode.storeDirectory(in: app.root),
+                custody: try E2EMode.custody(in: app.root), sweepsAudio: false)
         }
 
         // ADR 0017 D46
