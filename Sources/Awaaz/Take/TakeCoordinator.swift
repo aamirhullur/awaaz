@@ -62,6 +62,7 @@ final class TakeCoordinator {
         var frontChanges: @MainActor () -> AsyncStream<Void> = { FrontChanges.stream() }
         // ADR 0013 D416
         var notePressRead: @MainActor (String) -> Void = { _ in }
+        var noteFrontAccess: @MainActor (pid_t) async -> Void = { _ in }
         var carryEvents: @MainActor () -> any CarryEvents = { GlobalCarryEvents() }
         var carryOutline: @MainActor () -> any CarryOutlining = { CarryOutline() }
         var landingSettle: Duration = .milliseconds(80)
@@ -327,6 +328,7 @@ final class TakeCoordinator {
     @ObservationIgnored private let pressGivesWay: @MainActor () -> Bool
     @ObservationIgnored private let frontChanges: @MainActor () -> AsyncStream<Void>
     @ObservationIgnored private let notePressRead: @MainActor (String) -> Void
+    @ObservationIgnored private let noteFrontAccess: @MainActor (pid_t) async -> Void
     @ObservationIgnored private let landingSettle: Duration
     @ObservationIgnored let boxes: BoxesModel
     @ObservationIgnored private let carrier: Carrier
@@ -372,6 +374,7 @@ final class TakeCoordinator {
         pressGivesWay = parts.pressGivesWay
         frontChanges = parts.frontChanges
         notePressRead = parts.notePressRead
+        noteFrontAccess = parts.noteFrontAccess
         landingSettle = parts.landingSettle
         boxes = BoxesModel(defaults: parts.defaults)
         carrier = Carrier(events: parts.carryEvents(), duration: parts.carryDuration)
@@ -1136,6 +1139,7 @@ final class TakeCoordinator {
             notePressRead(
                 "keys back: \(back.map { "\($0.pid) \($0.role)" } ?? "no"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
+            if let front { await noteFrontAccess(front) }
             let captured = await AccessibilityRequests.ask(back?.pid) {
                 context.snapshot(clipboardSince: nil)
             }
