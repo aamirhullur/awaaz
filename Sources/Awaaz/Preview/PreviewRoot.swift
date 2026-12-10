@@ -1,5 +1,5 @@
-import Synchronization
 import SwiftUI
+import Synchronization
 
 // ADR 0011 D275
 struct PreviewRoot: View {
