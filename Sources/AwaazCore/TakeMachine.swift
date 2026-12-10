@@ -43,6 +43,16 @@ public struct TakeMachine: Sendable, Equatable {
             phase = .armed(context, mode)
             raw = ""
             return [.showPreview, .startCapture, .startRecognition(vocabulary: vocabulary)]
+        // ADR 0006 D46
+        case (.armed, .contextRead(let context, let mode)):
+            phase = .armed(context, mode)
+            return []
+        case (.recording(_, _, let committed, let volatile), .contextRead(let context, let mode)):
+            phase = .recording(context, mode, committed: committed, volatile: volatile)
+            return []
+        case (.finalizing(_, _, let committed), .contextRead(let context, let mode)):
+            phase = .finalizing(context, mode, committed: committed)
+            return []
         case (.armed(let context, let mode), .transcript(let committed, let volatile)),
             (.recording(let context, let mode, _, _), .transcript(let committed, let volatile)):
             phase = .recording(context, mode, committed: committed, volatile: volatile)

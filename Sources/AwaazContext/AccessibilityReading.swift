@@ -6,8 +6,8 @@ public protocol AccessibilityReading: Sendable {
     func frontmostApp() -> FrontmostApp?
     /// The title of the process's focused window.
     func windowTitle(pid: pid_t) -> String?
-    /// The selection and value of the process's focused element; nothing for a secure field.
-    func focusedText(pid: pid_t) -> FocusedText
+    /// The selection and value of the element with keyboard focus; nothing for a secure field.
+    func focusedText() -> FocusedText
     // ADR 0006 D40
     /// The text of the process's front window, a line break between separate pieces of it; empty when it cannot be read.
     func windowText(pid: pid_t) -> String
