@@ -1,4 +1,5 @@
 import AVFAudio
+import AVFoundation
 import AppKit
 import AwaazAudio
 import AwaazCore
@@ -17,14 +18,65 @@ import os
 final class MeetingCoordinator {
     nonisolated struct Recording: Equatable, Sendable {
         let id: UUID
-        let appBundleID: String
-        let appName: String
+        // ADR 0017 D50
+        let appBundleID: String?
+        let appName: String?
         let startedAt: Date
+
+        var callName: String {
+            appName.map { "\($0) call" } ?? "meeting"
+        }
+
+        var callTitle: String {
+            appName.map { "\($0) call" } ?? "Meeting"
+        }
+    }
+
+    // ADR 0017 D50
+    nonisolated enum Source: Equatable, Sendable {
+        case found(app: String, name: String)
+        case chosen(app: String, name: String)
+        case everyApp
+
+        var app: String? {
+            switch self {
+            case .found(let app, _), .chosen(let app, _): app
+            case .everyApp: nil
+            }
+        }
+
+        var name: String? {
+            switch self {
+            case .found(_, let name), .chosen(_, let name): name
+            case .everyApp: nil
+            }
+        }
+    }
+
+    // ADR 0017 D52
+    nonisolated enum StartFailure: Equatable, Sendable {
+        case microphone
+        case tracks
+        case store
+
+        var message: String {
+            switch self {
+            case .microphone: "Awaaz can't use the microphone."
+            case .tracks: "Could not record the call."
+            case .store: "Could not save the call."
+            }
+        }
+    }
+
+    // ADR 0011 D398
+    nonisolated struct Failed: Equatable, Sendable {
+        let failure: StartFailure
+        let source: Source
     }
 
     nonisolated enum Phase: Equatable, Sendable {
         case idle
-        case starting(appName: String)
+        case starting(appName: String?)
         case recording(Recording)
         case stopping(Recording)
         case sorting(Recording)
@@ -41,7 +93,10 @@ final class MeetingCoordinator {
 
     // ADR 0013 D80
     struct Parts {
-        var callTrack: (String) -> any TrackCapturing = { CallTap(app: $0) }
+        // ADR 0017 D50
+        var callTrack: (String?) -> any TrackCapturing = { app in
+            app.map { CallTap(app: $0) } ?? CallTap.everyApp()
+        }
         var youTrack: ([String]) -> any TrackCapturing = { TrackMicrophone(priority: $0) }
         var inputUse: any InputUseWatching = InputUse(isRunning: CallApp.isRunning)
         var route: () -> OutputRoute = { OtherAudioMuter.route() }
@@ -68,6 +123,8 @@ final class MeetingCoordinator {
         // ADR 0017 D46
         var systemAudio: @Sendable () async -> Bool? = { await SystemAudioGrant.check() }
         var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+        // ADR 0017 D52
+        var askMicrophone: () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
     }
 
     // ADR 0017 D17
@@ -106,7 +163,8 @@ final class MeetingCoordinator {
 
     private struct Live {
         let id: UUID
-        let callApp: String
+        // ADR 0017 D50
+        let callApp: String?
         let callIsBrowser: Bool
         let anchor: UInt64
         let locale: Locale
@@ -128,9 +186,14 @@ final class MeetingCoordinator {
         var grantCheck: Task<Void, Never>?
         var grace: Task<Void, Never>?
         var graceHeld = false
+        // ADR 0017 D50
+        var callAppSeen: Bool
         var callAppLeft = false
         var callAppPlays = false
         var sinceCallSpeech: @Sendable () -> Duration = { .zero }
+        // ADR 0017 D53
+        var sinceSpeech: @Sendable () -> Duration = { .zero }
+        var quiet: Task<Void, Never>?
         var minutes: Task<Void, Never>?
         var tag: Task<Void, Never>?
         // ADR 0017 D25
@@ -163,6 +226,8 @@ final class MeetingCoordinator {
     static let endGrace: Duration = .seconds(15)
     // ADR 0017 D10
     static let playingHeardWithin: Duration = .seconds(120)
+    // ADR 0017 D53
+    static let quietEnd: Duration = .seconds(15 * 60)
     // ADR 0017 D14
     static let quitDrain: Duration = .seconds(2)
     // ADR 0017 D11
@@ -177,9 +242,14 @@ final class MeetingCoordinator {
         SystemAudioGrant.giveUp + SystemAudioGrant.listen + grantCheckSetup)
     static let audioSettings = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
+    // ADR 0017 D52
+    static let microphoneSettings = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
 
     private(set) var phase = Phase.idle
-    private(set) var failure: String?
+    // ADR 0017 D52
+    private(set) var failed: Failed?
+    var failure: StartFailure? { failed?.failure }
     private(set) var linesStored = 0
     private(set) var isPaused = false
     private(set) var minute = 0
@@ -201,7 +271,7 @@ final class MeetingCoordinator {
     @ObservationIgnored var takeBegins: (() -> Void)?
 
     @ObservationIgnored private let takes: TakeCoordinator
-    @ObservationIgnored private let callTrack: (String) -> any TrackCapturing
+    @ObservationIgnored private let callTrack: (String?) -> any TrackCapturing
     @ObservationIgnored private let youTrack: ([String]) -> any TrackCapturing
     @ObservationIgnored private let inputUse: any InputUseWatching
     @ObservationIgnored private let route: () -> OutputRoute
@@ -213,6 +283,7 @@ final class MeetingCoordinator {
     @ObservationIgnored private let calendar: any MeetingCalendar
     @ObservationIgnored private let systemAudio: @Sendable () async -> Bool?
     @ObservationIgnored private let open: (URL) -> Void
+    @ObservationIgnored private let askMicrophone: () async -> Bool
     @ObservationIgnored private var live: Live?
     @ObservationIgnored private var speakerWorker: SpeakerWorker?
     @ObservationIgnored private let logger = Logger.app
@@ -232,6 +303,7 @@ final class MeetingCoordinator {
         calendar = parts.calendar
         systemAudio = parts.systemAudio
         open = parts.open
+        askMicrophone = parts.askMicrophone
         meet.changed = { [weak self] in self?.nameLiveLines() }
     }
 
@@ -265,11 +337,24 @@ final class MeetingCoordinator {
 
     @discardableResult
     func start(app bundleID: String, name: String) async -> Bool {
+        await start(.found(app: bundleID, name: name))
+    }
+
+    // ADR 0017 D50
+    @discardableResult
+    func start(_ source: Source) async -> Bool {
+        await start(source, asking: true)
+    }
+
+    private func start(_ source: Source, asking: Bool) async -> Bool {
         guard case .idle = phase, let store else { return false }
+        let bundleID = source.app
+        let name = source.name
         phase = .starting(appName: name)
-        failure = nil
+        failed = nil
         // ADR 0017 D25
-        let callIsBrowser = await isBrowser(bundleID, process(bundleID))
+        var callIsBrowser = false
+        if let bundleID { callIsBrowser = await isBrowser(bundleID, process(bundleID)) }
         let call = callTrack(bundleID)
         let you = youTrack(settings.microphonePriority)
         let anchor = hostTime(.now)
@@ -284,7 +369,25 @@ final class MeetingCoordinator {
                 throw error
             }
         } catch {
-            return fail("the tracks did not start: \(error)", message: "Could not record the call.")
+            // ADR 0017 D52
+            let refused: AVAuthorizationStatus? =
+                if case .microphoneNotAuthorized(let status)? = error as? CaptureError {
+                    status
+                } else {
+                    nil
+                }
+            if refused == .notDetermined, asking {
+                logger.notice("meeting not started yet: asking for the microphone")
+                let allowed = await askMicrophone()
+                phase = .idle
+                guard allowed else {
+                    return fail("the microphone was refused when asked", .microphone, of: source)
+                }
+                return await start(source, asking: false)
+            }
+            return fail(
+                "the tracks did not start: \(error)", refused == nil ? .tracks : .microphone,
+                of: source)
         }
         let locale = settings.locale ?? .current
         let meeting = MeetingRecord(
@@ -295,21 +398,31 @@ final class MeetingCoordinator {
         } catch {
             await call.stop()
             await you.stop()
-            return fail("the meeting was not stored: \(error)", message: "Could not save the call.")
+            return fail("the meeting was not stored: \(error)", .store, of: source)
         }
         let callFeed = AsyncStream<Feed>.makeStream()
         let youFeed = AsyncStream<Feed>.makeStream()
         let (wakes, waking) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        // ADR 0017 D50
+        let seen: Bool = if case .found = source { true } else { false }
         var live = Live(
             id: meeting.id, callApp: bundleID, callIsBrowser: callIsBrowser, anchor: anchor,
             locale: locale, call: call, you: you,
-            callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking)
+            callMarks: callFeed.continuation, youMarks: youFeed.continuation, wakes: waking,
+            callAppSeen: seen)
         live.cutting = [
             startCutting(audio.call, track: .call, feed: callFeed, anchor: anchor),
             startCutting(audio.you, track: .you, feed: youFeed, anchor: anchor),
         ]
-        live.watch = watch(callApp: bundleID)
+        // ADR 0017 D51
+        let dictating = takes.takesHeard
+        if dictating > 0 {
+            live.dictations = dictating
+            youFeed.continuation.yield(.skip(anchor))
+        }
+        live.watch = bundleID.map { watch(callApp: $0) }
         live.sinceCallSpeech = clock.stopwatch()
+        live.sinceSpeech = clock.stopwatch()
         if !hasRunningSpeakerWorker {
             let worker = SpeakerWorker(voices: voices)
             speakerWorker = worker
@@ -325,11 +438,15 @@ final class MeetingCoordinator {
         minute = 0
         markedMinute = nil
         excerpt = MeetingExcerpt()
+        // ADR 0017 D51
+        if dictating > 0 { excerpt.add(dictationAt: 0) }
         callHearing = .waiting
         people = []
         takes.dictating = { [weak self] in self?.dictation($0) }
         phase = .recording(recording)
         logger.notice("meeting \(meeting.id, privacy: .public) recording")
+        // ADR 0017 D53
+        if !seen { startQuietEnd(recording) }
         readCallWindow()
         nameLiveLines()
         return true
@@ -344,7 +461,7 @@ final class MeetingCoordinator {
     private func readCallWindow() {
         guard let live, !live.ending, live.windowRead == nil, !isPaused, settings.usesScreenWords,
             DictionaryMatcher.applies(to: live.locale), !live.callIsBrowser,
-            let pid = process(live.callApp)
+            let pid = live.callApp.flatMap(process)
         else { return }
         let id = live.id
         let takes = takes
@@ -383,6 +500,9 @@ final class MeetingCoordinator {
         if live.dictations == 0 { live.youMarks.yield(.skip(now)) }
         live.grace?.cancel()
         self.live?.grace = nil
+        // ADR 0017 D53
+        live.quiet?.cancel()
+        self.live?.quiet = nil
         logger.notice("meeting \(recording.id, privacy: .public) paused")
     }
 
@@ -395,6 +515,11 @@ final class MeetingCoordinator {
         if live.dictations == 0 { live.youMarks.yield(.keep(now)) }
         logger.notice("meeting \(recording.id, privacy: .public) resumed")
         if live.callAppLeft { startGrace(ending: recording) }
+        // ADR 0017 D53
+        if !live.callAppSeen {
+            self.live?.sinceSpeech = clock.stopwatch()
+            startQuietEnd(recording)
+        }
         readCallWindow()
     }
 
@@ -444,7 +569,7 @@ final class MeetingCoordinator {
     }
 
     // ADR 0017 D13
-    func stop() async {
+    func stop(ending: MeetingRecord.Ending? = nil) async {
         guard case .recording(let recording) = phase, let closing = live?.closing else { return }
         phase = .stopping(recording)
         let namingEnds = clock.deadline(after: Self.namingWait)
@@ -452,6 +577,7 @@ final class MeetingCoordinator {
         live?.tag?.cancel()
         markedMinute = nil
         live?.grace?.cancel()
+        live?.quiet?.cancel()
         live?.watch?.cancel()
         live?.grantCheck?.cancel()
         live?.ending = true
@@ -490,9 +616,11 @@ final class MeetingCoordinator {
                 let speaker = closing.speaker?.canFinish == true ? closing.speaker : nil
                 // ADR 0016 D16
                 if speaker != nil || marks?.isEmpty == false {
-                    try await sort(recording, with: speaker, marks: marks, in: store)
+                    try await sort(
+                        recording, with: speaker, marks: marks, ending: ending, in: store)
                 } else {
-                    try await Self.end(recording.id, at: AppClock.now, state: .ready, in: store)
+                    try await Self.end(
+                        recording.id, at: AppClock.now, state: .ready, ending: ending, in: store)
                 }
             } catch {
                 closing.speaker?.cancel()
@@ -511,12 +639,13 @@ final class MeetingCoordinator {
     // ADR 0016 D16
     private func sort(
         _ recording: Recording, with speaker: SpeakerWorker?, marks: MeetMarks?,
-        in store: TakeStore
+        ending: MeetingRecord.Ending?, in store: TakeStore
     ) async throws {
         let deadline = clock.deadline(after: SpeakerWorker.finishBudget)
         let endedAt = AppClock.now
         do {
-            try await Self.end(recording.id, at: endedAt, state: .sorting, in: store)
+            try await Self.end(
+                recording.id, at: endedAt, state: .sorting, ending: ending, in: store)
         } catch {
             speaker?.cancel()
             guard phase == .stopping(recording) else { return }
@@ -564,6 +693,7 @@ final class MeetingCoordinator {
             live?.ending = true
             live?.watch?.cancel()
             live?.grace?.cancel()
+            live?.quiet?.cancel()
             live?.grantCheck?.cancel()
         }
         return Task { [clock] in
@@ -601,8 +731,8 @@ final class MeetingCoordinator {
             return
         }
         let tasks = [
-            live.watch, live.hearing, live.grantCheck, live.grace, live.minutes, live.tag,
-            live.windowRead?.task, live.naming,
+            live.watch, live.hearing, live.grantCheck, live.grace, live.quiet, live.minutes,
+            live.tag, live.windowRead?.task, live.naming,
         ]
         for task in live.cutting + tasks.compactMap({ $0 }) {
             task.cancel()
@@ -674,14 +804,17 @@ final class MeetingCoordinator {
         let events = await calendar.events(
             from: recording.startedAt,
             to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60))
-        let callIsBrowser =
-            live?.id == recording.id
-            ? live?.callIsBrowser == true
-            : await isBrowser(recording.appBundleID, process(recording.appBundleID))
+        // ADR 0017 D50
+        var inBrowser = false
+        if let app = recording.appBundleID {
+            inBrowser =
+                live?.id == recording.id
+                ? live?.callIsBrowser == true : await isBrowser(app, process(app))
+        }
         guard
             let event = EventMatch.event(
                 recordingAt: recording.startedAt, in: recording.appBundleID,
-                isBrowser: callIsBrowser, among: events)
+                isBrowser: inBrowser, among: events)
         else {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return
@@ -707,9 +840,9 @@ final class MeetingCoordinator {
         }
     }
 
-    private func fail(_ reason: String, message: String) -> Bool {
+    private func fail(_ reason: String, _ failure: StartFailure, of source: Source) -> Bool {
         logger.error("meeting not started: \(reason)")
-        failure = message
+        failed = Failed(failure: failure, source: source)
         phase = .idle
         return false
     }
@@ -756,6 +889,8 @@ final class MeetingCoordinator {
         guard let anchor = live?.anchor, let wakes = live?.wakes,
             var phrases = live?.phrases.removeValue(forKey: track)
         else { return }
+        // ADR 0017 D53
+        if cut.spoke { live?.sinceSpeech = clock.stopwatch() }
         if track == .call {
             live?.callSettled = cut.settled
             if let change = cut.hearing { hearing(change) }
@@ -795,6 +930,11 @@ final class MeetingCoordinator {
 
     func openAudioSettings() {
         open(Self.audioSettings)
+    }
+
+    // ADR 0017 D52
+    func openMicrophoneSettings() {
+        open(Self.microphoneSettings)
     }
 
     // ADR 0017 D46
@@ -858,6 +998,15 @@ final class MeetingCoordinator {
     // ADR 0017 D10
     private func callApp(isRecording: Bool, isPlaying: Bool) {
         guard case .recording(let recording) = phase, let live else { return }
+        // ADR 0017 D50
+        guard live.callAppSeen || isRecording else { return }
+        if !live.callAppSeen {
+            self.live?.callAppSeen = true
+            // ADR 0017 D53
+            live.quiet?.cancel()
+            self.live?.quiet = nil
+            logger.notice("meeting \(recording.id, privacy: .public) call app took the microphone")
+        }
         self.live?.callAppLeft = !isRecording
         self.live?.callAppPlays = isPlaying
         if isRecording {
@@ -898,6 +1047,30 @@ final class MeetingCoordinator {
             )
             await stop()
         }
+    }
+
+    // ADR 0017 D53
+    private func startQuietEnd(_ recording: Recording) {
+        live?.quiet?.cancel()
+        live?.quiet = Task { [weak self, clock] in
+            while let left = self?.quietLeft(of: recording), left > .zero {
+                do {
+                    try await clock.sleep(for: left)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self, self.live?.id == recording.id else { return }
+            self.live?.quiet = nil
+            self.logger.notice(
+                "meeting \(recording.id, privacy: .public) ends: no one spoke for 15 minutes")
+            await self.stop(ending: .quiet)
+        }
+    }
+
+    private func quietLeft(of recording: Recording) -> Duration? {
+        guard let live, live.id == recording.id, !Task.isCancelled else { return nil }
+        return Self.quietEnd - live.sinceSpeech()
     }
 
     // ADR 0017 D16
@@ -1136,7 +1309,7 @@ extension MeetingCoordinator {
             else { return nil }
             return SavedMeeting(
                 id: meeting, duration: endedAt.timeIntervalSince(record.startedAt),
-                marks: try store.bookmarks(of: meeting).count)
+                marks: try store.bookmarks(of: meeting).count, ending: record.ending)
         } catch {
             Logger.app.error("meeting \(meeting, privacy: .public) not read back: \(error)")
             return nil
@@ -1184,9 +1357,10 @@ extension MeetingCoordinator {
 
     @concurrent
     private nonisolated static func end(
-        _ meeting: UUID, at date: Date, state: MeetingRecord.State, in store: TakeStore
+        _ meeting: UUID, at date: Date, state: MeetingRecord.State,
+        ending: MeetingRecord.Ending?, in store: TakeStore
     ) async throws {
-        try store.endMeeting(id: meeting, at: date, state: state)
+        try store.endMeeting(id: meeting, at: date, state: state, ending: ending)
     }
 
     @concurrent
