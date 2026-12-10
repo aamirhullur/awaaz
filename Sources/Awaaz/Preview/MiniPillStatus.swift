@@ -6,18 +6,18 @@ enum MiniPillStatus: Equatable {
     case paused
     case needsPermissions
     // ADR 0011 D357
-    case recording(app: String)
+    case recording(call: String)
 
     init(
         isPaused: Bool, permissionsMissing: Bool, activity: TakeCoordinator.Activity,
-        recording: String? = nil
+        recording: MeetingCoordinator.Recording? = nil
     ) {
         switch activity {
         case .listening: self = .listening
         case .writing: self = .writing
         case .idle, .error:
             if let recording {
-                self = .recording(app: recording)
+                self = .recording(call: recording.callTitle)
             } else if permissionsMissing {
                 self = .needsPermissions
             } else {
@@ -44,7 +44,7 @@ enum MiniPillStatus: Equatable {
         case .writing: "Almost there"
         case .paused: "Click to listen again"
         case .needsPermissions: "Click to grant access"
-        case .recording(let app): "\(app) call"
+        case .recording(let call): call
         }
     }
 
