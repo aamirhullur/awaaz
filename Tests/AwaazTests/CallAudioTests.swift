@@ -88,22 +88,31 @@ import Testing
         #expect("let engine = AVAudioEngine()".contains(Self.engine))
     }
 
-    @Test func noCallOrMeetingAudioIsWrittenToDisk() throws {
+    static func foundWriters() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() where Self.callFolders.contains(where: file.hasPrefix) {
             let writes = Self.statements(Self.writer, in: try SourceScan.text(of: file))
             if !writes.isEmpty { found[file] = writes }
         }
+        return found
+    }
+
+    static func foundRecorderUsers() throws -> [String] {
+        try SourceScan.files().filter {
+            SourceScan.code(try SourceScan.text(of: $0)).contains(Self.recorder)
+        }.sorted()
+    }
+
+    @Test func noCallOrMeetingAudioIsWrittenToDisk() throws {
         for difference in SourceScan.differences(
-            found, Self.writers,
+            try Self.foundWriters(), Self.writers,
             rule:
                 "it writes to disk in a call or meeting folder; call and meeting audio lives only in its streams and pieces (ADR 0003 D183)",
             list: "CallAudioTests.writers")
         {
             Issue.record(Comment(rawValue: difference))
         }
-        for file in SourceScan.files()
-        where SourceScan.code(try SourceScan.text(of: file)).contains(Self.recorder) {
+        for file in try Self.foundRecorderUsers() {
             #expect(
                 Self.recorderUsers.contains(file),
                 "\(file) uses the take recorder, which writes audio to disk; a call never reaches it (ADR 0003 D183; a file that reaches it through a helper of its own is out of this scan's reach)"
@@ -112,14 +121,18 @@ import Testing
     }
 
     // ADR 0003 D187
-    @Test func theCallTapNeverMutes() throws {
+    static func foundMutingTaps() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {
             let taps = Self.statements(Self.muting, in: try SourceScan.text(of: file))
             if !taps.isEmpty { found[file] = taps }
         }
+        return found
+    }
+
+    @Test func theCallTapNeverMutes() throws {
         for difference in SourceScan.differences(
-            found, Self.mutingTaps,
+            try Self.foundMutingTaps(), Self.mutingTaps,
             rule:
                 "it sets a tap's muteBehavior to mute; a muting tap silences the call for the person, and only the dictation muter mutes (ADR 0003 D187)",
             list: "CallAudioTests.mutingTaps")
