@@ -117,9 +117,8 @@ import Testing
         let ana = Self.heard(LiveVoicesTests.ana, for: 40)
         var far = LiveSpeakers()
         _ = far.label(from: 0, to: 2, shown: nil, by: ana)
-        #expect(
-            !far.name(by: ana, against: [LiveVoicesTests.nearAna], taken: []),
-            "0.35 away is a question, not a name")
+        let named = far.name(by: ana, against: [LiveVoicesTests.nearAna], taken: [])
+        #expect(!named, "0.35 away is a question, not a name")
     }
 
     // ADR 0016 D26
