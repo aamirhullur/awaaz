@@ -1,4 +1,4 @@
-import Foundation
+import Synchronization
 import SwiftUI
 
 // ADR 0011 D275
@@ -42,27 +42,26 @@ extension Transaction {
 }
 
 // ADR 0011 D390
-nonisolated final class PanelGrowthProbe: @unchecked Sendable {
-    nonisolated struct Sighting: Equatable {
+nonisolated final class PanelGrowthProbe: Sendable {
+    nonisolated struct Sighting: Equatable, Sendable {
         let axis: Axis
         let animation: Animation?
         let fromGrowth: Bool
     }
 
-    private let lock = NSLock()
-    private var seen: [Sighting] = []
+    private let seen = Mutex<[Sighting]>([])
 
     func saw(_ axis: Axis, _ animation: Animation?, fromGrowth: Bool) {
         let sighting = Sighting(axis: axis, animation: animation, fromGrowth: fromGrowth)
-        lock.withLock { seen.append(sighting) }
+        seen.withLock { $0.append(sighting) }
     }
 
     var sightings: [Sighting] {
-        lock.withLock { seen }
+        seen.withLock { $0 }
     }
 
     func forget() {
-        lock.withLock { seen.removeAll() }
+        seen.withLock { $0.removeAll() }
     }
 }
 
