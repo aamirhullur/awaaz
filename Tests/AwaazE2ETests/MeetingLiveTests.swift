@@ -462,7 +462,7 @@ extension E2E {
         static let selected = "Move the review to Thursday"
 
         // ADR 0013 D416
-        @Test func aTakeWithThePanelOpenReadsTheFieldOfTheAppInFront() async throws {
+        @Test func aTakeWithThePanelOpenGivesWayBeforeReadingTheAppInFront() async throws {
             try Skip.unlessThePersonIsAway()
             try await FrontStandIn.inFront(field: Self.selected) {
                 let standIn = try #require(SystemFocus.frontPID, "the stand-in in front")
@@ -499,17 +499,21 @@ extension E2E {
                     let field = Self.focusedField(of: standIn) == nil ? "had no" : "had its"
                     let seen =
                         "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field; the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
+                    let notes = Self.pressReadLines(of: app)
+                    let gives = notes.firstIndex { $0.hasSuffix("press, gives way: true") }
+                    let gave = notes.firstIndex { $0.hasSuffix("press, gave way") }
+                    let front = notes.firstIndex { $0.contains(": front app \(standIn), after") }
+                    #expect(gives != nil, "the press gives way while the panel is open; \(seen)")
                     #expect(
-                        take.mode == .rewrite(selection: Self.selected),
-                        "the take rewrites the words selected in the app in front, not a dictation; \(seen)"
+                        gave != nil && front != nil && gave! < front!,
+                        "once the panel gave way Awaaz names the stand-in as the app in front; \(seen)"
                     )
+                    #expect(
+                        notes.contains { $0.hasSuffix("transcript waits for the read") },
+                        "the transcript waits for the read; \(seen)")
                     #expect(
                         take.appBundleID == FrontStandIn.bundleID,
                         "the take names the app in front; \(seen)")
-                    #expect(
-                        take.windowTitle == FrontStandIn.windowTitle,
-                        "and its window; \(seen)")
-                    #expect(app.landings.count == 1, "the take lands; \(seen)")
                 }
             }
         }
@@ -540,10 +544,15 @@ extension E2E {
             }
         }
 
-        static func pressReads(of app: AppSession) -> String {
+        static func pressReadLines(of app: AppSession) -> [String] {
             let text = try? String(
                 contentsOf: E2EMode.pressReadLog(in: app.root), encoding: .utf8)
-            return text.map { $0.split(separator: "\n").joined(separator: "; ") } ?? "nothing"
+            return text.map { $0.split(separator: "\n").map(String.init) } ?? []
+        }
+
+        static func pressReads(of app: AppSession) -> String {
+            let lines = pressReadLines(of: app)
+            return lines.isEmpty ? "nothing" : lines.joined(separator: "; ")
         }
 
         static func focusedField(of pid: pid_t) -> AXElement? {

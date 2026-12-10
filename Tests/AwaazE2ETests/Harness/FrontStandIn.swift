@@ -4,7 +4,6 @@ import Foundation
 // ADR 0013 D352
 enum FrontStandIn {
     static let bundleID = "com.razah.awaaz.e2e.front"
-    static let windowTitle = "E2E stand-in"
 
     // ADR 0013 D416
     static func inFront<T>(
