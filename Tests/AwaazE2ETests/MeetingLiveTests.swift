@@ -421,6 +421,89 @@ extension E2E {
             }
         }
 
+        // ADR 0017 D14
+        @Test func quittingMidCallFromThePanelsMenuKeepsTheCallEndedAfterARelaunch() async throws {
+            try await Self.withCall { app in
+                let panel = try await Self.openPanel(app)
+                for line in [MeetingFixture.theirLines[0], MeetingFixture.yourLines[0]] {
+                    _ = try await app.element(
+                        .containing(line), in: panel, timeout: Self.lineTimeout)
+                }
+                try await app.press(.button("Awaaz Menu"), in: panel)
+                try await app.pressStatusMenuItem("Quit awaaz")
+                try await Wait.until("the app to quit mid-call", timeout: .seconds(10)) {
+                    !app.isRunning
+                }
+
+                try await app.relaunch()
+                #expect(!Self.item(app).contains("call"), "the relaunched app records nothing")
+                let call = try await Self.exportedCall(app)
+                let meeting = try #require(call["meeting"] as? [String: Any])
+                #expect(meeting["state"] as? String == "interrupted")
+                #expect(
+                    meeting["endedAt"] != nil,
+                    "Quit ends the call when it quits; only a call the app died in has no end")
+                let texts = try #require(call["lines"] as? [[String: Any]]).compactMap {
+                    $0["text"] as? String
+                }
+                for line in [MeetingFixture.theirLines[0], MeetingFixture.yourLines[0]] {
+                    #expect(
+                        texts.contains { $0.contains(line) },
+                        "the line shown before Quit is kept: \(line) in \(texts)")
+                }
+            }
+        }
+
+        // ADR 0017 D19
+        @Test func aTakeWhilePausedLandsAndTheCallStaysPausedAndQuiet() async throws {
+            try await Self.withCall { app in
+                let panel = try await Self.openPanel(app)
+                _ = try await app.element(
+                    .containing(MeetingFixture.yourLines[0]), in: panel, timeout: Self.lineTimeout)
+                try await app.press(.button("Pause"), in: panel)
+                _ = try await app.element(.containing("Paused"), in: panel)
+                try await Wait.until("the paused item") { Self.item(app).contains("call paused") }
+                try await Task.sleep(for: MeetingFixture.every + .seconds(1))
+                let paused = Self.rows(panel)
+
+                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
+                let stored = try await Wait.value("the count of stored takes") { app.storedTakes }
+                app.keys(.press)
+                try await Wait.until("the panel to close as the take begins") {
+                    Self.window(app, holding: "meeting.panel") == nil && !Self.holdsTheKeys(app)
+                }
+                try await Task.sleep(for: .seconds(2))
+                app.keys(.release)
+                try await Wait.until("the take to be stored", timeout: .seconds(10)) {
+                    app.storedTakes == stored + 1
+                }
+                #expect(app.landings.count == 1)
+                #expect(app.landings.first?.localizedCaseInsensitiveContains(Self.heard) == true)
+                #expect(Self.item(app).contains("call paused"), "the take leaves the call paused")
+
+                try await Task.sleep(for: MeetingFixture.every * 2)
+                let reopened = try await Self.openPanel(app)
+                _ = try await app.element(.containing("Paused"), in: reopened)
+                #expect(
+                    Self.rows(reopened) == paused,
+                    "nothing is written while paused, before or after the take")
+
+                try await app.press(.button("Resume"), in: reopened)
+                try await Wait.until("a new line after resuming", timeout: .seconds(10)) {
+                    Self.rows(reopened) != paused
+                }
+                let id = try await Self.windowID(of: reopened, in: app)
+                try await app.press(.button("End"), in: reopened)
+                try await Wait.until("the panel to close as the call ends") {
+                    Self.panelClosed(app, window: id)
+                }
+                try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
+                let call = try await Self.exportedCall(app)
+                let lines = try #require(call["lines"] as? [[String: Any]])
+                #expect(!lines.contains { ($0["text"] as? String)?.contains(Self.heard) == true })
+            }
+        }
+
         // ADR 0013 D415
         @Test func aTakeMidCallLandsAndStaysOutOfTheMeeting() async throws {
             try await Self.withCall { app in

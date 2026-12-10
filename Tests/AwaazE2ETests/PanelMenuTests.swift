@@ -7,7 +7,7 @@ extension E2E {
     // ADR 0012 D69
     @Suite @MainActor struct PanelMenu {
         static let held: Duration = .seconds(8)
-        static let stallLimit: Duration = .seconds(5)
+        static let stallLimit = HangWatchdog.stallLimit
 
         struct Answer: Sendable {
             let took: Duration
