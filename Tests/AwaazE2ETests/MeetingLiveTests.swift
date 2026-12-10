@@ -138,6 +138,167 @@ extension E2E {
             }
         }
 
+        // ADR 0011 D398
+        @Test func aMeetingStartsAndStopsFromTheMeetingsPage() async throws {
+            try await withApp(
+                #function,
+                arguments: { root in
+                    [
+                        MeetingFixture.flag, E2EMode.heardFlag, Self.heard, E2EMode.holdToTalkFlag,
+                        E2EMode.exportFlag,
+                        root.appending(path: "export").path(percentEncoded: false),
+                    ]
+                }
+            ) { app in
+                try await app.show(.meetings)
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                #expect(
+                    try await app.text(.id("meetings.recordLine"))
+                        == "Records Parley and your microphone")
+                #expect(try await app.element(record).help == "Records Parley and your microphone")
+                // ADR 0017 D50
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    byHand.with(text: .exact(MeetingMenu.recordTitle(ManualStart.everyApp))))
+                #expect(
+                    try await app.element(byHand).help
+                        == "Records all sound on this Mac and your microphone")
+                try await app.screenshot(
+                    "meetings-page-record", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                try await app.press(record)
+                _ = try await app.element(record.with(text: .exact(MeetingMenu.stopTitle)))
+                try await Wait.until("the recording item") {
+                    Self.item(app).contains("recording a call, 0 minutes")
+                }
+                _ = try await app.element(
+                    AXQuery.id("meetings.recordLine").with(text: .exact("Recording Parley call")))
+                let panel = try await Self.openPanel(app)
+                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+                try #require(app.statusItem).press()
+                try await Wait.until("the panel to close") {
+                    Self.window(app, holding: "meeting.panel") == nil
+                }
+                try await app.screenshot(
+                    "meetings-page-recording", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+                try await app.press(record)
+                try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
+                try await Wait.until("the page offers a start again") {
+                    let title = app.elements(.id("meetings.record")).first?.snapshot.text
+                    return title?.hasPrefix("Record ") == true
+                }
+                let call = try await Self.exportedCall(app)
+                let lines = call["lines"] as? [[String: Any]] ?? []
+                #expect(
+                    lines.contains {
+                        ($0["text"] as? String)?.contains("Offline mode") == true
+                    }, "the call's lines, stopped from the page")
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func theNarrowestPageKeepsALongAppNameAndAFailedStartInside() async throws {
+            try await withApp(
+                #function,
+                arguments: { _ in
+                    [MeetingFixture.flag, MeetingFixture.frontFlag, MeetingFixture.refusedFlag]
+                }
+            ) { app in
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await app.show(.meetings)
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    byHand.with(text: .exact("Record Meeting in \(MeetingFixture.frontName)")))
+                #expect(
+                    try await app.element(byHand).help
+                        == "Records \(MeetingFixture.frontName) and your microphone")
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                try await app.press(record)
+                let failure = AXQuery.id("meetings.recordFailure")
+                _ = try await app.element(
+                    failure.with(text: .exact("Awaaz can't use the microphone.")))
+                #expect(
+                    try await app.text(.id("meetings.recordLine"))
+                        == "Records Parley and your microphone")
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "minimum-meetings-start",
+                    also: [byHand, failure, .id("meetings.microphoneSettings")])
+                try await app.screenshot(
+                    "meetings-page-narrow", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func theNarrowestPageKeepsTheTitleWholeBesideAWideAppName() async throws {
+            try await withApp(
+                #function, arguments: { _ in [MeetingFixture.wideFrontFlag] }
+            ) { app in
+                try await app.show(.meetings)
+                let title = AXQuery.role("AXHeading", "Meetings")
+                let record = AXQuery.id("meetings.record")
+                _ = try await app.element(
+                    record.with(text: .exact("Record Meeting in \(MeetingFixture.wideFrontName)")))
+                let whole = try #require(try await app.element(title).frame)
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "minimum-meetings-wide-name")
+                let narrow = try #require(try await app.element(title).frame)
+                #expect(
+                    narrow.width >= whole.width - 1 && narrow.height <= whole.height + 1,
+                    "the title keeps its room: \(narrow.size) at 760 pt, \(whole.size) at 980 pt")
+                try await app.screenshot(
+                    "meetings-page-narrow-wide-name", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D398
+        @Test func aFailedStartSaysWhyUnderTheStartThatFailed() async throws {
+            try await withApp(
+                #function, arguments: { _ in [MeetingFixture.flag, MeetingFixture.refusedFlag] }
+            ) { app in
+                try await app.show(.meetings)
+                let record = AXQuery.id("meetings.record")
+                let byHand = AXQuery.id("meetings.recordByHand")
+                _ = try await app.element(
+                    record.with(text: .exact(MeetingMenu.recordTitle(Self.parley))))
+                try await app.press(
+                    byHand.with(text: .exact(MeetingMenu.recordTitle(ManualStart.everyApp))))
+                let reason = try await app.element(
+                    AXQuery.id("meetings.recordByHandFailure").with(
+                        text: .exact("Awaaz can't use the microphone.")))
+                #expect(
+                    app.mainWindowNow?.first(.id("meetings.recordFailure")) == nil,
+                    "the found call did not fail")
+                let failed = try #require(try await app.element(byHand).frame)
+                let found = try #require(try await app.element(record).frame)
+                let under = try #require(reason.frame)
+                #expect(under.minY >= failed.maxY - 1, "the reason is under the start that failed")
+                #expect(
+                    under.maxX <= failed.maxX + 1 || under.maxY <= found.minY + 1,
+                    "the reason is not under the found call: \(under), \(failed), \(found)")
+                try await VisualChecks.layout(
+                    of: .meetings, in: app, screen: "meetings-start-by-hand-failed",
+                    also: [byHand, .id("meetings.recordByHandFailure")])
+            }
+        }
+
         @Test func aCallLivesInTheMenuBarFromStartToEnd() async throws {
             try await Self.withCall { app in
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "nothing pops up")
