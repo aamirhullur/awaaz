@@ -312,14 +312,18 @@ import Testing
             SourceScan.differences(found, reviewed, rule: "r", list: "LogPrivacyTests").count == 2)
     }
 
-    @Test func everyPublicLogValueIsReviewed() throws {
+    static func found() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {
             let values = Self.publicValues(in: try SourceScan.text(of: file))
             if !values.isEmpty { found[file] = values }
         }
+        return found
+    }
+
+    @Test func everyPublicLogValueIsReviewed() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewed,
+            try Self.found(), Self.reviewed,
             rule:
                 "it is logged with privacy: .public, and logs keep private data redacted (ADR 0012 D66)",
             list: "LogPrivacyTests")
