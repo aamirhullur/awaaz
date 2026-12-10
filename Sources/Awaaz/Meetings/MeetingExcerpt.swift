@@ -34,10 +34,10 @@ struct MeetingExcerpt: Equatable {
 
         // ADR 0017 D55
         var name: String? {
-            SpeakerNameOrder.first(
-                [.meet: speaker, .calendar: invited, .voiceprint: voiceprint].compactMapValues {
-                    $0
-                })?.name
+            let names: [MeetingSpeakerRecord.NameSource: String?] = [
+                .meet: speaker, .calendar: invited, .voiceprint: voiceprint,
+            ]
+            return SpeakerNameOrder.first(names.compactMapValues(\.self))?.name
         }
     }
 
@@ -108,7 +108,7 @@ struct MeetingExcerpt: Equatable {
             taken: Set(voiceprints.indices.filter { given.contains(voiceprints[$0].name) }))
         for index in rows.indices where rows[index].content.track == .call {
             let name = rows[index].voice?.speaker
-                .flatMap(speakers.voiceprint(of:)).map { voiceprints[$0].name }
+                .flatMap { speakers.voiceprint(of: $0) }.map { voiceprints[$0].name }
             guard name != rows[index].voiceprint else { continue }
             rows[index].voiceprint = name
             changed = true
