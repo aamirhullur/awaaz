@@ -45,6 +45,7 @@ struct MeetingExcerpt: Equatable {
     private var speakers = LiveSpeakers()
     // ADR 0017 D55
     private(set) var invited: String?
+    private var meetNamed = false
     private var marks: [Double] = []
     private var made = 0
 
@@ -91,7 +92,8 @@ struct MeetingExcerpt: Equatable {
             rows[index] = row
             changed = true
         }
-        return changed
+        meetNamed = meetNamed || rows.contains { $0.speaker != nil }
+        return offerCalendar() || changed
     }
 
     // ADR 0016 D25
@@ -106,7 +108,7 @@ struct MeetingExcerpt: Equatable {
             changed = true
         }
         // ADR 0016 D26
-        let given = Set(rows.compactMap(\.speaker) + [invited].compactMap(\.self))
+        let given = Set(rows.compactMap(\.speaker))
         _ = speakers.name(
             by: live, against: voiceprints.map(\.embedding),
             taken: Set(voiceprints.indices.filter { given.contains(voiceprints[$0].name) }))
@@ -117,17 +119,33 @@ struct MeetingExcerpt: Equatable {
             rows[index].voiceprint = name
             changed = true
         }
-        return changed
+        return offerCalendar() || changed
     }
 
     // ADR 0017 D55
     mutating func invite(_ name: String?) -> Bool {
         guard name != invited else { return false }
         invited = name
-        for index in rows.indices where rows[index].content.track == .call {
-            rows[index].invited = name
-        }
+        _ = offerCalendar()
         return true
+    }
+
+    // ADR 0017 D55
+    private var calendar: String? {
+        guard let invited, !meetNamed, !rows.contains(where: { $0.voiceprint == invited })
+        else { return nil }
+        return invited
+    }
+
+    private mutating func offerCalendar() -> Bool {
+        let name = calendar
+        var changed = false
+        for index in rows.indices
+        where rows[index].content.track == .call && rows[index].invited != name {
+            rows[index].invited = name
+            changed = true
+        }
+        return changed
     }
 
     mutating func add(dictationAt start: Double) {
@@ -156,7 +174,7 @@ struct MeetingExcerpt: Equatable {
         }
         made += 1
         var row = Row(id: made, start: start, end: end, content: content, phrase: phrase)
-        if content.track == .call { row.invited = invited }
+        if content.track == .call { row.invited = calendar }
         rows.insert(row, at: index)
     }
 }

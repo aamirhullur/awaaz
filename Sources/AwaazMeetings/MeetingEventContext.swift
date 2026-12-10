@@ -8,7 +8,7 @@ public struct MeetingEventContext: Sendable, Equatable {
     /// The companies in the title, as the invitees' work addresses or its capitalized names give them.
     public let companies: [String]
     // ADR 0017 D55
-    /// The one person invited besides the person, when the event invites exactly one other person; nil otherwise.
+    /// The one person invited besides the person, when the event invites exactly one other person and links a call the recorded app can be; nil otherwise.
     public let invited: String?
 
     /// Creates a context.
@@ -19,8 +19,8 @@ public struct MeetingEventContext: Sendable, Equatable {
         self.invited = invited
     }
 
-    /// Reads a context from `event`.
-    public init(_ event: CalendarEvent) {
+    /// Reads a context from `event`, recorded in the call app `callApp`, a browser when `isBrowser` says so.
+    public init(_ event: CalendarEvent, callApp: String? = nil, isBrowser: Bool = false) {
         let title = Self.oneLine(event.title)
         let people = Self.unique(event.people.compactMap(Self.name(of:)))
         let fromMail = Self.unique(
@@ -30,21 +30,24 @@ public struct MeetingEventContext: Sendable, Equatable {
         let fromTitle = Self.names(in: title).filter { !taken.contains($0.lowercased()) }
         self.init(
             title: title.isEmpty ? nil : title, people: people,
-            companies: Self.unique(fromMail + fromTitle), invited: Self.invited(in: event))
+            companies: Self.unique(fromMail + fromTitle),
+            invited: Self.invited(in: event, callApp: callApp, isBrowser: isBrowser))
     }
 
     // ADR 0017 D55
-    static func invited(in event: CalendarEvent) -> String? {
-        func keys(_ attendee: CalendarEvent.Attendee) -> Set<String> {
-            Set([attendee.email, name(of: attendee)].compactMap { $0?.lowercased() })
-        }
-        var seen = Set(event.attendees.filter(\.isYou).flatMap(keys))
+    static func invited(in event: CalendarEvent, callApp: String?, isBrowser: Bool) -> String? {
+        guard let callApp,
+            event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
+        else { return nil }
+        let yours = Set(event.attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
+        var seen = Set<String>()
         let others = event.attendees.filter { attendee in
-            guard attendee.kind == .person, !attendee.isYou, attendee.response != .declined
+            let email = attendee.email?.lowercased()
+            guard attendee.kind == .person, !attendee.isYou, attendee.response != .declined,
+                email.map({ !yours.contains($0) }) ?? true
             else { return false }
-            let known = keys(attendee)
-            defer { seen.formUnion(known) }
-            return known.isEmpty || seen.isDisjoint(with: known)
+            guard let key = email ?? name(of: attendee)?.lowercased() else { return true }
+            return seen.insert(key).inserted
         }
         guard others.count == 1 else { return nil }
         return name(of: others[0])

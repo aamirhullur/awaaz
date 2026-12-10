@@ -14,12 +14,18 @@ import Testing
     nonisolated static let tamsin = CalendarEvent.Attendee(
         name: "Tamsin Hale", email: "tamsin@orbitlabs.example")
 
-    nonisolated static func oneOnOne(_ start: Date) -> [CalendarEvent] {
-        [
-            CalendarEvent(
-                title: "Tamsin and Mira", start: start.addingTimeInterval(-60),
-                end: start.addingTimeInterval(1800), origin: .own, attendees: [you, tamsin])
-        ]
+    nonisolated static let zoom = "us.zoom.xos"
+    nonisolated static let link = URL(string: "https://zoom.us/j/4155550123")
+
+    nonisolated static func oneOnOne(link: URL? = link) -> @Sendable (Date) -> [CalendarEvent] {
+        { start in
+            [
+                CalendarEvent(
+                    title: "Tamsin and Mira", start: start.addingTimeInterval(-60),
+                    end: start.addingTimeInterval(1800), origin: .own, url: link,
+                    attendees: [you, tamsin])
+            ]
+        }
     }
 
     private func callRows(_ call: FakeCall) -> [MeetingExcerpt.Row] {
@@ -45,13 +51,13 @@ import Testing
 
     @Test func aCallWithOneOtherInviteeNamesEveryCallLineLiveAndInTheSavedMeeting() async throws {
         let voices = FakeVoices(speakers: [0, 0, 0], tellsVoices: true)
-        let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne)
+        let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne())
         try await MeetingCoordinatorTests().withCall(
             voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() },
-            calendar: calendar
+            calendar: calendar, callApps: [Self.zoom]
         ) { call in
             threeCallLines(call)
-            try await call.start()
+            try await call.start(app: Self.zoom)
             try #require(await eventually { call.meetings.eventContext != nil })
             #expect(call.meetings.eventContext?.invited == "Tamsin Hale")
             call.play(through: 3.5)
@@ -82,21 +88,67 @@ import Testing
             [
                 CalendarEvent(
                     title: "Three of us", start: start.addingTimeInterval(-60),
-                    end: start.addingTimeInterval(1800), origin: .own,
+                    end: start.addingTimeInterval(1800), origin: .own, url: Self.link,
                     attendees: [Self.you, Self.tamsin, ines])
             ]
         }
         try await MeetingCoordinatorTests().withCall(
             voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() },
-            calendar: calendar
+            calendar: calendar, callApps: [Self.zoom]
         ) { call in
             threeCallLines(call)
-            try await call.start()
-            #expect(await eventually { call.meetings.eventContext != nil })
+            try await call.start(app: Self.zoom)
+            try #require(await eventually { call.meetings.eventContext != nil })
             call.play(through: 26)
-            #expect(await eventually { shown(call) == ["Speaker 1", "Speaker 2", "Speaker 1"] })
+            try #require(
+                await eventually { shown(call) == ["Speaker 1", "Speaker 2", "Speaker 1"] })
             await call.meetings.stop()
             #expect(call.transcript?.speakers.map(\.name) == [nil, nil])
+        }
+    }
+
+    @Test func anEventWithNoCallLinkNamesNoOne() async throws {
+        let voices = FakeVoices(speakers: [0, 0, 0], tellsVoices: true)
+        let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne(link: nil))
+        try await MeetingCoordinatorTests().withCall(
+            voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() },
+            calendar: calendar, callApps: [Self.zoom]
+        ) { call in
+            threeCallLines(call)
+            try await call.start(app: Self.zoom)
+            try #require(await eventually { call.meetings.eventContext != nil })
+            #expect(call.meetings.eventContext?.invited == nil)
+            call.play(through: 26)
+            try #require(
+                await eventually {
+                    callRows(call).count == 3
+                        && callRows(call).allSatisfy { $0.voice?.holds == true }
+                })
+            #expect(shown(call) == ["Speaker 1", "Speaker 1", "Speaker 1"])
+            await call.meetings.stop()
+            #expect(call.transcript?.speakers.map(\.name) == [nil])
+        }
+    }
+
+    @Test func anInviteeAloneNamesTheSavedLinesWithNoSortAndNoMarks() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne())
+        try await MeetingCoordinatorTests().withCall(
+            calendar: calendar, callApps: [Self.zoom]
+        ) { call in
+            threeCallLines(call)
+            try await call.start(app: Self.zoom)
+            try #require(await eventually { call.meetings.eventContext?.invited == "Tamsin Hale" })
+            call.play(through: 26)
+            try #require(await eventually { callRows(call).count == 3 })
+            #expect(shown(call) == Array(repeating: "Tamsin Hale", count: 3))
+            #expect(!call.meetings.hasRunningSpeakerWorker)
+            await call.meetings.stop()
+            let transcript = try #require(call.transcript)
+            #expect(transcript.speakers.map(\.name) == ["Tamsin Hale"])
+            #expect(transcript.speakers.map(\.nameSource) == [.calendar])
+            let calls = transcript.lines.filter { $0.track == .call }
+            #expect(calls.count == 3)
+            #expect(calls.allSatisfy { $0.speakerID == transcript.speakers.first?.id })
         }
     }
 
@@ -148,27 +200,60 @@ import Testing
     }
 
     // ADR 0016 D26
-    @Test func meetThenTheCalendarThenAVoiceprintName() {
-        let live = Self.heard([([0, 1, 0], 0)])
-        var excerpt = Self.excerpt([10, 20])
+    @Test func meetThenAVoiceprintThenTheCalendarName() {
+        let live = Self.heard([([1, 0, 0], 0), ([0, 1, 0], 100)])
+        var excerpt = Self.excerpt([10, 110])
         let cy = Voiceprint(name: "Cy Lindqvist", embedding: [0, 1, 0], speech: 60)
         _ = excerpt.label(by: live, voiceprints: [cy])
-        #expect(excerpt.rows.map(\.name) == ["Cy Lindqvist", "Cy Lindqvist"])
         let invited = excerpt.invite("Tamsin Hale")
         #expect(invited)
-        #expect(excerpt.rows.map(\.name) == ["Tamsin Hale", "Tamsin Hale"])
-        var row = excerpt.rows[0]
+        #expect(
+            excerpt.rows.map(\.name) == ["Tamsin Hale", "Cy Lindqvist"],
+            "the voiceprint names its own voice, the calendar only the voice nothing named")
+        var row = excerpt.rows[1]
         row.settled = "Odile Brun"
         #expect(row.name == "Odile Brun")
     }
 
     // ADR 0016 D26
-    @Test func aVoiceprintNeverGivesTheInviteesNameToAVoice() {
-        let live = Self.heard([([0, 1, 0], 0)])
-        var excerpt = Self.excerpt([10])
-        let cy = Voiceprint(name: "Cy Lindqvist", embedding: [0, 1, 0], speech: 60)
-        _ = excerpt.invite("Cy Lindqvist")
-        _ = excerpt.label(by: live, voiceprints: [cy])
-        #expect(excerpt.rows.map(\.voiceprint) == [nil], "the name is the invitee's already")
+    @Test func aVoiceprintOfTheInviteeKeepsTheCalendarFromNamingAnotherVoice() {
+        let live = Self.heard([([1, 0, 0], 0), ([0, 1, 0], 100)])
+        var excerpt = Self.excerpt([10, 110])
+        let tamsin = Voiceprint(name: "Tamsin Hale", embedding: [0, 1, 0], speech: 60)
+        let invited = excerpt.invite("Tamsin Hale")
+        #expect(invited)
+        #expect(excerpt.rows.map(\.name) == ["Tamsin Hale", "Tamsin Hale"])
+        _ = excerpt.label(by: live, voiceprints: [tamsin])
+        #expect(excerpt.rows.map(\.name) == [nil, "Tamsin Hale"])
+    }
+
+    // ADR 0017 D55
+    @Test func onceMeetNamesALineTheCalendarNamesNoOther() {
+        var excerpt = Self.excerpt([10, 110])
+        let invited = excerpt.invite("Tamsin Hale")
+        #expect(invited)
+        let named = excerpt.name(
+            by: MeetMarks([MeetMarks.Mark(name: "Tam Hale", start: 10, end: 11)]))
+        #expect(named)
+        #expect(excerpt.rows.map(\.name) == ["Tam Hale", nil])
+        excerpt.add([
+            HeardLine(track: .call, start: 200, end: 201, words: [], text: "hi", level: 0.2)
+        ])
+        #expect(excerpt.rows.map(\.name) == ["Tam Hale", nil, nil])
+    }
+
+    // ADR 0017 D55
+    @Test func meetsRosterLeavesTheCalendarNameOnlyForOneOtherPerson() {
+        var meet = MeetSignals()
+        #expect(SpeakerNameOrder.invited("Tamsin Hale", meet: nil) == "Tamsin Hale")
+        #expect(SpeakerNameOrder.invited("Tamsin Hale", meet: meet) == "Tamsin Hale")
+        meet.list([MeetingConversation.you, "Tam Hale"], code: nil)
+        #expect(SpeakerNameOrder.invited("Tamsin Hale", meet: meet) == "Tamsin Hale")
+        meet.list([MeetingConversation.you, "Tam Hale", "Ines Okafor"], code: nil)
+        #expect(SpeakerNameOrder.invited("Tamsin Hale", meet: meet) == nil)
+        meet.list([MeetingConversation.you, "Tam Hale"], code: nil)
+        #expect(
+            SpeakerNameOrder.invited("Tamsin Hale", meet: meet) == nil,
+            "anyone the call ever listed counts")
     }
 }

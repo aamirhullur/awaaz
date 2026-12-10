@@ -25,20 +25,25 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
         var named: [Int: (name: String, source: MeetingSpeakerRecord.NameSource)] = [:]
         let owners = Set(voices.compactMap { $0 })
         // ADR 0017 D55
+        let meetNamed =
+            naming.map { naming in
+                !naming.voices.isEmpty || naming.lines.contains { name in name != nil }
+            } ?? false
+        let calendar = meetNamed ? nil : invited
         for source in SpeakerNameOrder.sources {
             switch source {
             case .meet:
                 for voice in 0..<(sorting?.speakers ?? 0) {
-                    if let name = naming?.voices[voice] { named[voice] = (name, .meet) }
+                    if let name = naming?.voices[voice] { named[voice] = (name, source) }
                 }
             case .calendar:
-                guard let invited, !named.values.contains(where: { $0.name == invited })
+                guard let calendar, !named.values.contains(where: { $0.name == calendar })
                 else { continue }
                 let counts = voices.reduce(into: [Int: Int]()) { counts, voice in
                     if let voice, named[voice] == nil { counts[voice, default: 0] += 1 }
                 }
                 let most = counts.max { ($0.value, $1.key) < ($1.value, $0.key) }
-                if let most { named[most.key] = (invited, .calendar) }
+                if let most { named[most.key] = (calendar, source) }
             // ADR 0016 D23
             case .voiceprint:
                 guard let sorting else { continue }
@@ -52,7 +57,7 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
                     taken: Set(voiceprints.indices.filter { given.contains(voiceprints[$0].name) }))
                 for (voice, match) in zip(unnamed, matches) {
                     if case .named(let index) = match {
-                        named[voice] = (voiceprints[index].name, .voiceprint)
+                        named[voice] = (voiceprints[index].name, source)
                     }
                 }
             case .person, .you:
@@ -74,14 +79,14 @@ nonisolated struct SpeakerAssignment: Equatable, Sendable {
             var unvoicedSource: MeetingSpeakerRecord.NameSource?
             if let voice {
                 key = named[voice].map { Key.name($0.name) } ?? Key.voice(voice)
-            } else if case .some(.some(let name)) = unvoiced?.next() {
-                key = .name(name)
-                unvoicedSource = .meet
-            } else if let invited {
-                key = .name(invited)
-                unvoicedSource = .calendar
             } else {
-                continue
+                let offered: [MeetingSpeakerRecord.NameSource: String?] = [
+                    .meet: unvoiced?.next() ?? nil, .calendar: calendar,
+                ]
+                guard let given = SpeakerNameOrder.first(offered.compactMapValues(\.self))
+                else { continue }
+                key = .name(given.name)
+                unvoicedSource = given.source
             }
             let group =
                 keys[key]
