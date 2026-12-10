@@ -625,11 +625,13 @@ final class MeetingCoordinator {
                     MeetMarks($0, since: recording.startedAt, now: AppClock.now)
                 }
                 if let call, let marks { await Self.keep(call, marks, of: recording.id, in: store) }
+                // ADR 0017 D55
+                let invitee = SpeakerNameOrder.invited(invited, meet: call)
                 let speaker = closing.speaker?.canFinish == true ? closing.speaker : nil
                 // ADR 0016 D16
-                if speaker != nil || marks?.isEmpty == false || invited != nil {
+                if speaker != nil || marks?.isEmpty == false || invitee != nil {
                     try await sort(
-                        recording, with: speaker, marks: marks, invited: invited, ending: ending,
+                        recording, with: speaker, marks: marks, invited: invitee, ending: ending,
                         in: store)
                 } else {
                     try await Self.end(
@@ -674,6 +676,17 @@ final class MeetingCoordinator {
             of: recording.id, with: sorting, marks: marks, invited: invited, in: store)
     }
 
+    // ADR 0017 D55
+    private func offerCalendar(of recording: Recording) {
+        guard let live, live.id == recording.id else { return }
+        let call =
+            live.callIsBrowser ? meet.record(from: recording.startedAt, to: AppClock.now) : nil
+        var invited = excerpt
+        if invited.invite(SpeakerNameOrder.invited(live.event?.invited, meet: call)) {
+            excerpt = invited
+        }
+    }
+
     // ADR 0017 D45
     private func nameLiveLines() {
         guard case .recording(let recording) = phase, live?.callIsBrowser == true else { return }
@@ -681,6 +694,7 @@ final class MeetingCoordinator {
         guard let call = meet.record(from: recording.startedAt, to: now) else { return }
         let roster = call.roster.filter { $0 != MeetingConversation.you }
         if roster != people { people = roster }
+        offerCalendar(of: recording)
         guard !call.turns.isEmpty else { return }
         var named = excerpt
         if named.name(by: MeetMarks(call, since: recording.startedAt, now: now)) {
@@ -866,13 +880,13 @@ final class MeetingCoordinator {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return
         }
-        let context = MeetingEventContext(event)
+        let context = MeetingEventContext(
+            event, callApp: recording.appBundleID, isBrowser: inBrowser)
         // ADR 0017 D28
         if live?.id == recording.id {
             live?.event = context
             know(context.knownNames)
-            var invited = excerpt
-            if invited.invite(context.invited) { excerpt = invited }
+            offerCalendar(of: recording)
         }
         // ADR 0017 D31
         logger.notice(
