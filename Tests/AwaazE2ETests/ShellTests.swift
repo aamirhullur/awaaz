@@ -171,6 +171,27 @@ extension E2E {
                 }
             }
         }
+
+        // ADR 0011 D398
+        @Test func theSmallestWindowShowsAHeadlineThatWrapsTwice() async throws {
+            try await withApp(arguments: { _ in [E2EFixture.longAppFlag] }) { app in
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum width") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
+                }
+                try await app.show(.today)
+                _ = try await app.element(
+                    AXQuery.id("today.headline").with(
+                        text: .exact(
+                            "Today you said 52 words, the most to \(E2EFixture.longMail.name)")))
+                try await VisualChecks.check(.today, in: app, screen: "minimum-today-long-app")
+                try await app.screenshot(
+                    "minimum-today-long-app", window: app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
     }
 
     @Suite @MainActor struct Pill {
@@ -193,6 +214,7 @@ extension E2E {
     }
 
     @Suite @MainActor struct MenuBar {
+        // ADR 0017 D50
         @Test func menuHasEveryItem() async throws {
             try await withApp { app in
                 let titles = app.statusMenuItems.compactMap(\.title).filter { !$0.isEmpty }
@@ -200,6 +222,7 @@ extension E2E {
                 #expect(
                     titles == [
                         "Tap Right Option to dictate", "Pause Listening",
+                        "Record Meeting, All Sound",
                         LastTakeSummary(newest).header, LastTakeSummary(newest).firstLine,
                         "Copy", "Undo Last Take", "Fix a Word...", "Takes...", "Settings...",
                         "Paste Takes", "Quit awaaz",
