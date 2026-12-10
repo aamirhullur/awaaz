@@ -76,14 +76,18 @@ import Testing
         #expect(SourceScan.differences(found, reviewed, rule: "r", list: "l").count == 2)
     }
 
-    @Test func nothingButTheModelDownloadReachesTheNetwork() throws {
+    static func found() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {
             let reaches = Self.reaches(in: try SourceScan.text(of: file))
             if !reaches.isEmpty { found[file] = reaches }
         }
+        return found
+    }
+
+    @Test func nothingButTheModelDownloadReachesTheNetwork() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewed,
+            try Self.found(), Self.reviewed,
             rule:
                 "it reaches the network; Awaaz is local-only and only the model download leaves the Mac (ADR 0012 D68)",
             list: "LocalOnlyTests")

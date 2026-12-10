@@ -163,15 +163,27 @@ import Testing
         }
     }
 
-    // ADR 0013 D318
-    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
+    static func found(in files: [String]) throws -> [String: [String]] {
         var found: [String: [String]] = [:]
-        for file in Self.sanitizedTestFiles() {
+        for file in files {
             let waits = Self.waitStatements(in: try SourceScan.testText(of: file))
             if !waits.isEmpty { found[file] = waits }
         }
+        return found
+    }
+
+    static func foundSanitized() throws -> [String: [String]] {
+        try found(in: sanitizedTestFiles())
+    }
+
+    static func foundEndToEnd() throws -> [String: [String]] {
+        try found(in: SourceScan.testFiles(under: "AwaazE2ETests"))
+    }
+
+    // ADR 0013 D318
+    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewed,
+            try Self.foundSanitized(), Self.reviewed,
             rule:
                 "move each wait to a TestClock or to the event it waits for (ADR 0013 D318)",
             list: "RealTimeWaitsTests.reviewed")
@@ -181,13 +193,8 @@ import Testing
     }
 
     @Test func everyRealTimeWaitInEndToEndTestsIsInTheWaitHelperOrReviewed() throws {
-        var found: [String: [String]] = [:]
-        for file in SourceScan.testFiles(under: "AwaazE2ETests") {
-            let waits = Self.waitStatements(in: try SourceScan.testText(of: file))
-            if !waits.isEmpty { found[file] = waits }
-        }
         for difference in SourceScan.differences(
-            found, Self.e2eReviewed,
+            try Self.foundEndToEnd(), Self.e2eReviewed,
             rule: "wait on a condition through Wait.until or Wait.value instead (ADR 0013 D175)",
             list: "RealTimeWaitsTests.e2eReviewed")
         {
