@@ -94,6 +94,7 @@ extension E2E {
                     MeetingLive.item(app).contains("recording a call, 0 minutes")
                 }
                 let panel = try await MeetingLive.openPanel(app)
+                let id = try await MeetingLive.windowID(of: panel, in: app)
                 try await app.press(.button("Awaaz Menu"), in: panel)
                 let menu = try await Wait.value("the menu opened from the panel") {
                     app.statusItem?.children.first { $0.role == "AXMenu" }
@@ -119,6 +120,11 @@ extension E2E {
                     (answers.linesDuringTheHold ?? 0) > before,
                     "the call stored no line while the menu was open: \(before), then \(String(describing: answers.linesDuringTheHold)) in answers that came during the hold"
                 )
+                try await Wait.until(
+                    "the focus to come back once the menu is cancelled, with the panel it closed gone"
+                ) {
+                    MeetingLive.panelClosed(app, window: id)
+                }
             }
         }
     }
