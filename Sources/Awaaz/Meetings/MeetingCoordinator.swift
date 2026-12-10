@@ -1137,7 +1137,8 @@ final class MeetingCoordinator {
                     if track == .call, live?.id == id {
                         let piece = Self.voice(of: segment, in: window, level: level)
                         live?.speaker?.offer(piece)
-                        live?.offeredThrough = max(live?.offeredThrough ?? 0, piece.end)
+                        let through = max(live?.offeredThrough ?? 0, piece.end)
+                        live?.offeredThrough = through
                     }
                 // ADR 0017 D3
                 case .busy:
