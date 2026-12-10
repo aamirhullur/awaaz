@@ -6,10 +6,11 @@ struct OverlayScroller: NSViewRepresentable {
     var marked: (Mark) -> Void = { _ in }
 
     struct Mark {
-        enum Kind {
+        enum Kind: Equatable {
             case liveStarted
             case liveEnded
-            case scroller
+            case wheel(LinesFollow.Toward)
+            case scroller(LinesFollow.Toward)
         }
 
         let kind: Kind
@@ -30,6 +31,7 @@ struct OverlayScroller: NSViewRepresentable {
         var marked: (Mark) -> Void = { _ in }
         private var watches: [NSKeyValueObservation] = []
         private var observers: [any NSObjectProtocol] = []
+        private var wheels: Any?
         private weak var watched: NSScrollView?
         private var scrolling = false
         private var posting = false
@@ -60,6 +62,18 @@ struct OverlayScroller: NSViewRepresentable {
                 listen(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
                 listen(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
             ]
+            wheels = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                if let self, event.windowNumber == self.window?.windowNumber {
+                    self.wheeled(by: event.scrollingDeltaY)
+                }
+                return event
+            }
+        }
+
+        // ADR 0011 D384
+        func wheeled(by delta: CGFloat) {
+            guard delta != 0 else { return }
+            send(.wheel(delta > 0 ? .top : .bottom))
         }
 
         private func watching<Value>(
@@ -84,6 +98,10 @@ struct OverlayScroller: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
             }
             observers = []
+            if let wheels {
+                NSEvent.removeMonitor(wheels)
+            }
+            wheels = nil
             watches = []
             watched = nil
         }
@@ -95,7 +113,7 @@ struct OverlayScroller: NSViewRepresentable {
         }
 
         // ADR 0011 D384
-        private func scrollerMoved() {
+        private func scrollerMoved(_ way: LinesFollow.Toward) {
             guard let scroll = enclosingScrollView else { return }
             if !scrolling {
                 posting = true
@@ -104,7 +122,7 @@ struct OverlayScroller: NSViewRepresentable {
                 center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
                 posting = false
             }
-            send(.scroller)
+            send(.scroller(way))
         }
 
         private func send(_ kind: Mark.Kind) {
@@ -132,14 +150,14 @@ struct OverlayScroller: NSViewRepresentable {
                 }
                 scroll.verticalScroller = scroller
             }
-            scroller.moved = { [weak self] in self?.scrollerMoved() }
+            scroller.moved = { [weak self] way in self?.scrollerMoved(way) }
         }
     }
 }
 
 // ADR 0011 D384
 final class LinesScroller: NSScroller {
-    var moved: () -> Void = {}
+    var moved: (LinesFollow.Toward) -> Void = { _ in }
     private var calls = 0
 
     override class var isCompatibleWithOverlayScrollers: Bool { self == LinesScroller.self }
@@ -174,8 +192,10 @@ final class LinesScroller: NSScroller {
         calls += 1
         let result = body()
         calls -= 1
-        let moves = clip?.bounds.origin != before
-        if calls == 0, moves { moved() }
+        let after = clip?.bounds.origin
+        if calls == 0, let before, let after, after != before {
+            moved(after.y > before.y ? .bottom : .top)
+        }
         return result
     }
 }

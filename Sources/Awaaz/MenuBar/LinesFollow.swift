@@ -66,14 +66,20 @@ nonisolated struct LinesFollow: Equatable {
     private var scrolling = false
     private var reading = false
     private var live = false
+    private var toward: Toward?
     private var bottomed = false
-    private var readAt = Place()
+    private var wasFollowing = true
 
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
     }
 
-    mutating func went(_ way: Toward) {}
+    mutating func went(_ way: Toward) {
+        toward = way
+        if way == .top {
+            bottomed = false
+        }
+    }
 
     mutating func marked(_ marker: Marker, at place: Place) -> Scroll {
         asked = .stay
@@ -83,14 +89,16 @@ nonisolated struct LinesFollow: Equatable {
             if reading {
                 read(to: place)
             } else {
-                isFollowing = place.isAtBottom
+                isFollowing = toward == .bottom && place.isAtBottom
+                toward = nil
             }
             return .hold
         }
         if !reading {
             reading = true
-            bottomed = place.isAtBottom
-            readAt = place
+            wasFollowing = isFollowing
+            bottomed = false
+            read(to: place)
         }
         live = live || marker == .live
         isFollowing = false
@@ -168,6 +176,8 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     mutating func jump(at place: Place) -> Scroll {
+        toward = nil
+        bottomed = false
         reading = false
         live = false
         isFollowing = true
@@ -178,19 +188,20 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     private mutating func read(to place: Place) {
-        if place.offset != readAt.offset {
-            let down =
-                place.offset > readAt.offset && place.bottom >= readAt.bottom
-                && place.bottom - place.offset < readAt.bottom - readAt.offset
-            bottomed = down ? bottomed || place.isAtBottom : place.isAtBottom
+        if toward == .bottom, place.isAtBottom {
+            bottomed = true
         }
-        readAt = place
     }
 
     private mutating func ended(at place: Place) -> Scroll {
         reading = false
         live = false
-        isFollowing = bottomed || place.isAtBottom
+        if let toward {
+            isFollowing = toward == .bottom && (bottomed || place.isAtBottom)
+        } else {
+            isFollowing = wasFollowing
+        }
+        toward = nil
         return isFollowing ? catchUp(at: place) : .hold
     }
 

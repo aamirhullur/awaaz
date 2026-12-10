@@ -29,8 +29,10 @@ extension OffscreenUI {
                 }
                 print("BENCH \(count) lines, 50 new lines followed: \(Self.millions(follow))")
                 let scroll = try #require(Self.scrollView(in: host))
+                let pin = try #require(Self.pin(in: scroll))
                 let travel = Self.cost {
                     for _ in 0..<200 {
+                        pin.wheeled(by: 120)
                         scroll.scrollWheel(with: Self.wheel(by: 120))
                         Self.turn(host)
                     }
@@ -52,6 +54,11 @@ extension OffscreenUI {
         private static func scrollView(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView { return scroll }
             return view.subviews.lazy.compactMap(scrollView(in:)).first
+        }
+
+        private static func pin(in view: NSView) -> OverlayScroller.Pin? {
+            if let pin = view as? OverlayScroller.Pin { return pin }
+            return view.subviews.lazy.compactMap(pin(in:)).first
         }
 
         private static func wheel(by points: Int32) -> NSEvent {
