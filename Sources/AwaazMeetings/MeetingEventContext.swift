@@ -40,12 +40,14 @@ public struct MeetingEventContext: Sendable, Equatable {
             event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
         else { return nil }
         let yours = Set(event.attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
+        let invitees = event.attendees.filter { attendee in
+            attendee.kind != .room && !attendee.isYou && attendee.response != .declined
+                && (attendee.email.map { !yours.contains($0.lowercased()) } ?? true)
+        }
+        guard invitees.allSatisfy({ $0.kind == .person }) else { return nil }
         var seen = Set<String>()
-        let others = event.attendees.filter { attendee in
+        let others = invitees.filter { attendee in
             let email = attendee.email?.lowercased()
-            guard attendee.kind == .person, !attendee.isYou, attendee.response != .declined,
-                email.map({ !yours.contains($0) }) ?? true
-            else { return false }
             guard let key = email ?? name(of: attendee)?.lowercased() else { return true }
             return seen.insert(key).inserted
         }
