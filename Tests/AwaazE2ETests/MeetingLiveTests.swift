@@ -440,8 +440,10 @@ extension E2E {
                     {
                         try store.takes(since: pressed).first { !seeded.contains($0.id) }
                     }
+                    let after = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                    let field = Self.focusedField(of: standIn) == nil ? "had no" : "had its"
                     let seen =
-                        "while the panel held the keys, Accessibility named \(focused) as the focused app"
+                        "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field"
                     #expect(
                         take.mode == .rewrite(selection: Self.selected),
                         "the take rewrites the words selected in the app in front, not a dictation; \(seen)"
@@ -452,7 +454,7 @@ extension E2E {
                     #expect(
                         take.windowTitle == FrontStandIn.windowTitle,
                         "and its window; \(seen)")
-                    #expect(app.landings.count == 1, "the take lands")
+                    #expect(app.landings.count == 1, "the take lands; \(seen)")
                 }
             }
         }

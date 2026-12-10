@@ -2,6 +2,11 @@ import AppKit
 
 // ADR 0005 D4
 enum OwnWindows {
+    // ADR 0006 D46
+    static func holdTheKeysWhileInactive() -> Bool {
+        NSApplication.shared.keyWindow != nil && !NSApplication.shared.isActive
+    }
+
     // ADR 0005 D5
     static func cover(_ point: CGPoint) -> Bool {
         let frames = NSApplication.shared.windows

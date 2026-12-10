@@ -16,18 +16,13 @@ public struct AccessibilityFocusReader: FocusReading {
         focusedElement()?.snapshot
     }
 
-    // ADR 0006 D46
-    public func snapshot(front: pid_t?) -> FocusSnapshot? {
-        focusedElement(front: front)?.snapshot
-    }
-
     public func surroundings() -> CaretSurroundings? {
         Self.focusedUIElement().flatMap(AccessibilityWatchedField.init).flatMap(
             CaretSurroundings.read(from:))
     }
 
-    func focusedElement(front: pid_t? = nil) -> FocusedElement? {
-        guard let app = Self.focusedApplication(front: front) else { return nil }
+    func focusedElement() -> FocusedElement? {
+        guard let app = Self.focusedApplication() else { return nil }
         enableTreeIfFirstSeen(app)
         return Self.focusedUIElement(in: app).flatMap(Self.describe)
     }
@@ -37,27 +32,13 @@ public struct AccessibilityFocusReader: FocusReading {
     }
 
     // ADR 0005 D254
-    static func focusedApplication(front: pid_t? = nil) -> AXUIElement? {
-        guard let focused = element(systemWide(), kAXFocusedApplicationAttribute) else {
-            return nil
-        }
+    static func focusedApplication() -> AXUIElement? {
+        guard let app = element(systemWide(), kAXFocusedApplicationAttribute) else { return nil }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(focused, &pid) == .success else { return nil }
-        let typing = typingIn(holding: pid, front: front)
-        guard typing != getpid() || pthread_main_np() != 0 else { return nil }
-        guard typing != pid else {
-            AXUIElementSetMessagingTimeout(focused, messagingTimeout)
-            return focused
-        }
-        let app = AXUIElementCreateApplication(typing)
+        guard AXUIElementGetPid(app, &pid) == .success, pid != getpid() || pthread_main_np() != 0
+        else { return nil }
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
         return app
-    }
-
-    // ADR 0006 D46
-    static func typingIn(holding pid: pid_t, front: pid_t?, own: pid_t = getpid()) -> pid_t {
-        guard pid == own, let front, front != own else { return pid }
-        return front
     }
 
     static func focusedUIElement(in app: AXUIElement) -> AXUIElement? {

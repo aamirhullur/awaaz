@@ -4,7 +4,7 @@ import Darwin
 struct FakeAccessibility: AccessibilityReading {
     var app: FrontmostApp?
     var titles: [pid_t: String] = [:]
-    var texts: [pid_t: FocusedText] = [:]
+    var text = FocusedText()
 
     func frontmostApp() -> FrontmostApp? {
         app
@@ -14,7 +14,7 @@ struct FakeAccessibility: AccessibilityReading {
         titles[pid]
     }
 
-    func focusedText(pid: pid_t) -> FocusedText {
-        texts[pid] ?? FocusedText()
+    func focusedText() -> FocusedText {
+        text
     }
 }

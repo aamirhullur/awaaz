@@ -57,6 +57,8 @@ final class TakeCoordinator {
         // ADR 0005 D22
         var pointer: @MainActor () -> CGPoint? = { CGEvent(source: nil)?.location }
         var ownWindowCovers: @MainActor (CGPoint) -> Bool = { OwnWindows.cover($0) }
+        // ADR 0006 D46
+        var ownPanelHoldsKeys: @MainActor () -> Bool = { OwnWindows.holdTheKeysWhileInactive() }
         var carryEvents: @MainActor () -> any CarryEvents = { GlobalCarryEvents() }
         var carryOutline: @MainActor () -> any CarryOutlining = { CarryOutline() }
         var landingSettle: Duration = .milliseconds(80)
@@ -92,7 +94,7 @@ final class TakeCoordinator {
 
     private struct Session {
         let id: UUID
-        let mode: TakeMode
+        var mode: TakeMode
         let locale: Locale
         // ADR 0008 D10
         let dictionary: DictionaryMatcher?
@@ -100,6 +102,8 @@ final class TakeCoordinator {
         var screen = ScreenWords()
         // ADR 0006 D6
         var screenRead: Task<Void, Never>?
+        // ADR 0006 D46
+        var pressRead: Task<Void, Never>?
         let isLocked: Bool
         let audioURL: URL?
         let interval: OSSignpostIntervalState
@@ -317,6 +321,7 @@ final class TakeCoordinator {
     @ObservationIgnored private let frontApp: @MainActor () -> FrontApp?
     @ObservationIgnored private let pointer: @MainActor () -> CGPoint?
     @ObservationIgnored private let ownWindowCovers: @MainActor (CGPoint) -> Bool
+    @ObservationIgnored private let ownPanelHoldsKeys: @MainActor () -> Bool
     @ObservationIgnored private let landingSettle: Duration
     @ObservationIgnored let boxes: BoxesModel
     @ObservationIgnored private let carrier: Carrier
@@ -359,6 +364,7 @@ final class TakeCoordinator {
         frontApp = parts.frontApp
         pointer = parts.pointer
         ownWindowCovers = parts.ownWindowCovers
+        ownPanelHoldsKeys = parts.ownPanelHoldsKeys
         landingSettle = parts.landingSettle
         boxes = BoxesModel(defaults: parts.defaults)
         carrier = Carrier(events: parts.carryEvents(), duration: parts.carryDuration)
@@ -370,7 +376,7 @@ final class TakeCoordinator {
         self.focus = focus
         let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)
         context = ContextCapture(
-            focus: { focus.snapshot(front: $0) }, reader: parts.accessibility, clipboard: clipboard)
+            focus: { focus.snapshot() }, reader: parts.accessibility, clipboard: clipboard)
         windowReader = parts.accessibility
         learning.isOn = settings.learnFromFixes
         learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }
@@ -1035,8 +1041,12 @@ final class TakeCoordinator {
         learning.takeWillStart()
         undoing = nil
         preview.autoHides = true
-        let captured = context.snapshot(clipboardSince: nil)
-        let mode = Self.mode(for: captured, rawShortcutHeld: rawShortcutHeld())
+        // ADR 0006 D46
+        let givesWay = ownPanelHoldsKeys()
+        dictating?(.began(pressedAt))
+        let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
+        let rawHeld = rawShortcutHeld()
+        let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
         let id = UUID()
         let locale = settings.locale ?? .current
         let turns = Turns(
@@ -1069,9 +1079,10 @@ final class TakeCoordinator {
         }
         sessions[id] = session
         currentID = id
-        dictating?(.began(pressedAt))
         // ADR 0006 D7
-        if settings.usesScreenWords, session.dictionary != nil, captured.focus?.isSecure != true {
+        if !givesWay, settings.usesScreenWords, session.dictionary != nil,
+            captured.focus?.isSecure != true
+        {
             readScreen(take: id)
         }
         preview.isRawMode = mode == .raw
@@ -1084,7 +1095,44 @@ final class TakeCoordinator {
             "take \(id, privacy: .public) armed in \(captured.appName ?? "unknown app") as \(Self.name(of: mode), privacy: .public)\(locked ? ", locked" : "", privacy: .public)"
         )
         handle(.hotkeyDown(captured, mode), take: id)
+        if givesWay { readOnceTheKeysAreBack(take: id, rawShortcutHeld: rawHeld) }
         return id
+    }
+
+    // ADR 0006 D46
+    private func readOnceTheKeysAreBack(take id: UUID, rawShortcutHeld rawHeld: Bool) {
+        let front = windowReader.frontmostApp()?.pid
+        let context = context
+        let landing = landing
+        let started = ContinuousClock.now
+        sessions[id]?.pressRead = Task { [weak self] in
+            guard let self else { return }
+            var back: FocusSnapshot?
+            if let front, front != getpid() {
+                let changes = await AccessibilityRequests.ask(front) {
+                    landing.focusChanges(in: front)
+                }
+                back = await settledFocus(in: front, hearing: changes, within: Self.keysBackLimit) {
+                    _ in true
+                }
+            }
+            let captured = await AccessibilityRequests.ask(back?.pid) {
+                context.snapshot(clipboardSince: nil)
+            }
+            guard let session = sessions[id] else { return }
+            let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
+            sessions[id]?.mode = mode
+            logger.notice(
+                "take \(id, privacy: .public) read its press once the panel gave way, in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms\(back == nil ? ", the keys not back" : "", privacy: .public)"
+            )
+            handle(.contextRead(captured, mode), take: id)
+            // ADR 0006 D7
+            if settings.usesScreenWords, session.dictionary != nil,
+                captured.focus?.isSecure != true
+            {
+                readScreen(take: id)
+            }
+        }
     }
 
     private func lockLimitReached(take id: UUID) {
@@ -1128,6 +1176,7 @@ final class TakeCoordinator {
     static func name(of event: TakeEvent) -> String {
         switch event {
         case .hotkeyDown(_, let mode): "key down as \(name(of: mode))"
+        case .contextRead(_, let mode): "press read as \(name(of: mode))"
         case .hotkeyUp: "key up"
         case .escape: "escape"
         case .transcript: "transcript"
@@ -1496,6 +1545,9 @@ final class TakeCoordinator {
         }
         guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil
         else { return }
+        // ADR 0006 D46
+        await sessions[id]?.pressRead?.value
+        guard sessions[id] != nil else { return }
         switch result {
         case .success(let text):
             handle(.transcriptFinished(text), take: id)
@@ -1784,6 +1836,8 @@ final class TakeCoordinator {
     }
 
     static let landingChecks = 4
+    // ADR 0006 D46
+    static let keysBackLimit: Duration = .seconds(1)
 
     // ADR 0005 D32
     private func land(in front: FrontApp) async -> Found {
@@ -1840,13 +1894,22 @@ final class TakeCoordinator {
     private func editableFocus(
         in pid: pid_t, hearing changes: AsyncStream<Void>
     ) async -> FocusSnapshot? {
-        let editable = { [focus] () async -> FocusSnapshot? in
+        await settledFocus(in: pid, hearing: changes, within: landingSettle * Self.landingChecks) {
+            $0.isEditable
+        }
+    }
+
+    // ADR 0005 D32
+    private func settledFocus(
+        in pid: pid_t, hearing changes: AsyncStream<Void>, within deadline: Duration,
+        where accepts: @escaping @Sendable (FocusSnapshot) -> Bool
+    ) async -> FocusSnapshot? {
+        let found = { [focus] () async -> FocusSnapshot? in
             guard let now = await AccessibilityRequests.ask(pid, { focus.snapshot() }),
-                now.pid == pid, now.isEditable
+                now.pid == pid, accepts(now)
             else { return nil }
             return now
         }
-        let deadline = landingSettle * Self.landingChecks
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         wake.yield()
         return await withDiscardingTaskGroup { group in
@@ -1858,13 +1921,13 @@ final class TakeCoordinator {
                 wake.finish()
             }
             for await _ in wakes {
-                if let now = await editable() {
+                if let now = await found() {
                     group.cancelAll()
                     return now
                 }
             }
             group.cancelAll()
-            return await editable()
+            return await found()
         }
     }
 

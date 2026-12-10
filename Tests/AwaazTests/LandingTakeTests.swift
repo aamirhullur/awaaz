@@ -26,10 +26,15 @@ import Testing
         let ownWindow: OwnWindowCover
         let front: FrontCover
         let accessibility: MovableAccessibility
+        let panel: PanelKeys
     }
 
     final class OwnWindowCover {
         var covers = false
+    }
+
+    final class PanelKeys {
+        var held = false
     }
 
     final class FrontCover {
@@ -98,6 +103,8 @@ import Testing
         let ownWindow = OwnWindowCover()
         parts.pointer = { Self.pointer }
         parts.ownWindowCovers = { _ in ownWindow.covers }
+        let panel = PanelKeys()
+        parts.ownPanelHoldsKeys = { panel.held }
         let profiles = ProfilesModel()
         let clock = TestClock()
         defer { clock.stop() }
@@ -113,7 +120,8 @@ import Testing
                 coordinator: coordinator, preview: preview, focus: focus, landing: landing,
                 events: events, outline: outline, pastes: pastes, recognizer: recognizer,
                 store: store,
-                ownWindow: ownWindow, front: frontCover, accessibility: accessibility))
+                ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
+                panel: panel))
     }
 
     private func take(_ rig: Rig, count: Int = 1) async {
@@ -122,6 +130,37 @@ import Testing
         #expect(await eventually { rig.recognizer.fed >= fed + 10 })
         rig.coordinator.hotkeyEvent(.up)
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
+    }
+
+    // ADR 0006 D46
+    @Test func aPressWhileAwaazsPanelHoldsTheKeysReadsTheFieldOnceTheyAreBack() async throws {
+        try await withRig { rig in
+            rig.panel.held = true
+            rig.accessibility.text = FocusedText(
+                selection: "make it shorter", value: "make it shorter")
+            let asked = rig.focus.asks.all
+            var askedBeforeGivingWay: Int?
+            rig.coordinator.dictating = { [focus = rig.focus, panel = rig.panel] edge in
+                guard case .began = edge else { return }
+                askedBeforeGivingWay = focus.asks.all - asked
+                panel.held = false
+            }
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.landing.asks.all > 0 })
+            rig.focus.now = FocusSnapshot(
+                pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
+            rig.landing.focusChanged()
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(askedBeforeGivingWay == 0, "nothing is read while the panel holds the keys")
+            let stored = try #require(try rig.store.takes(limit: 1).first)
+            #expect(stored.mode == .rewrite(selection: "make it shorter"))
+            #expect(stored.appBundleID == "com.apple.Notes")
+            #expect(stored.windowTitle == "Untitled")
+            #expect(rig.pastes.strokes == 1)
+        }
     }
 
     // ADR 0005 D186
