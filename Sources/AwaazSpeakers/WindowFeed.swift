@@ -19,6 +19,7 @@ struct WindowFeed {
     struct Ready: Equatable {
         var run: [Int] = []
         var skipped = 0
+        var waits = false
         var next: Int
     }
 
@@ -31,6 +32,7 @@ struct WindowFeed {
     private(set) var gaps: [Range<Int>] = []
     private(set) var mostHeld = 0
     private(set) var skipped = 0
+    private(set) var waiting = false
 
     init(window: Int, step: Int) {
         precondition(window > 0 && step > 0 && step <= window, "windows overlap or touch")
@@ -45,7 +47,7 @@ struct WindowFeed {
 
     var audio: FeedAudio { FeedAudio(start: tailStart, samples: tail) }
 
-    var hasReady: Bool { next + window <= received }
+    var hasReady: Bool { !waiting && next + window <= received }
 
     // ADR 0016 D5
     func slices(of samples: [Float], at start: Int) -> [Slice] {
@@ -83,11 +85,15 @@ struct WindowFeed {
     }
 
     // ADR 0016 D7
-    func ready(final: Bool, silentUntil end: Int = 0) -> Ready {
+    func ready(final: Bool, silentUntil end: Int = 0, silenceGoesOn: Bool = false) -> Ready {
         var ready = Ready(next: next)
         while final ? ready.next < received : ready.next + window <= received {
             if skippable(ready.next, silentUntil: end) {
                 ready.skipped += 1
+            } else if !final && silenceGoesOn && mayTurnSkippable(ready.next) {
+                // ADR 0016 D25
+                ready.waits = true
+                break
             } else {
                 ready.run.append(ready.next)
             }
@@ -105,10 +111,17 @@ struct WindowFeed {
         }
     }
 
+    // ADR 0016 D25
+    func mayTurnSkippable(_ offset: Int) -> Bool {
+        guard let gap = gaps.last, gap.upperBound == received else { return false }
+        return gap.lowerBound <= max(0, offset - window + step)
+    }
+
     mutating func advance(past ready: Ready) {
         precondition(ready.next >= next, "windows are decided once, in order")
         next = ready.next
         skipped += ready.skipped
+        waiting = ready.waits
         let drop = min(max(0, next - tailStart), tail.count)
         tail.removeFirst(drop)
         tailStart += drop

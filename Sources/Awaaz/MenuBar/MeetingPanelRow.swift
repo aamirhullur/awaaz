@@ -1,4 +1,5 @@
 import AwaazMeetings
+import AwaazSpeakers
 import SwiftUI
 
 // ADR 0011 D378
@@ -18,21 +19,27 @@ struct MeetingPanelRow: View {
     }
 
     // ADR 0011 D397
-    private func speaker(_ track: Track) -> (shown: String, spoken: String) {
+    static func speaker(
+        of row: MeetingExcerpt.Row, on track: Track, names: ShortNames
+    ) -> (shown: String, spoken: String) {
         if track == .you { return ("You", "You") }
-        guard let name = row.speaker else { return ("Them", "Them") }
-        return (names[name], name)
+        // ADR 0017 D55
+        if let name = row.name { return (names[name], name) }
+        // ADR 0011 D400
+        if let number = row.voice?.speaker { return ("Speaker \(number)", "Speaker \(number)") }
+        return ("Them", "Them")
     }
 
     private func line(track: Track, text: String) -> some View {
-        let speaker = speaker(track)
+        let speaker = Self.speaker(of: row, on: track, names: names)
+        let named = row.name != nil || row.voice?.speaker != nil
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(speaker.shown)
                 .font(Brand.Meeting.speaker)
                 .foregroundStyle(
                     track == .you
                         ? Brand.Color.listening
-                        : row.speaker == nil ? Brand.Color.textTertiary : Brand.Color.textSecondary
+                        : named ? Brand.Color.textSecondary : Brand.Color.textTertiary
                 )
                 .lineLimit(1)
                 .truncationMode(speaker.shown.contains(" ") ? .middle : .tail)

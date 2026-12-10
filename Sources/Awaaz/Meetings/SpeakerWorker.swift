@@ -72,6 +72,8 @@ final class SpeakerWorker {
     }
 
     private let backlog: Backlog
+    // ADR 0016 D25
+    let heard: AsyncStream<LiveVoices>
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
@@ -86,13 +88,17 @@ final class SpeakerWorker {
         let pieces = AsyncStream { await backlog.next() }
         let (results, output) = AsyncStream.makeStream(
             of: SpeakerSorting.self, bufferingPolicy: .bufferingNewest(1))
+        let (heard, hearing) = AsyncStream.makeStream(
+            of: LiveVoices.self, bufferingPolicy: .bufferingNewest(1))
         self.backlog = backlog
+        self.heard = heard
         self.results = results
         self.output = output
         task = Task(priority: .utility) { [weak self, discard] in
-            if let sorting = await Self.sort(pieces, voices: voices, discard: discard) {
-                output.yield(sorting)
-            }
+            let sorting = await Self.sort(
+                pieces, voices: voices, discard: discard, hearing: hearing)
+            hearing.finish()
+            if let sorting { output.yield(sorting) }
             backlog.discard()
             output.finish()
             self?.task = nil
@@ -163,17 +169,24 @@ final class SpeakerWorker {
     @concurrent
     private nonisolated static func sort(
         _ pieces: AsyncStream<PieceQueue.Piece>,
-        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, discard: Discard
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, discard: Discard,
+        hearing: AsyncStream<LiveVoices>.Continuation
     ) async -> SpeakerSorting? {
         // ADR 0012 D65
         guard !discard.isSet, !Task.isCancelled,
             let voices = await Blocking.run(qos: .utility, voices)
         else { return nil }
         do {
+            var told = 0
             for await piece in pieces {
                 guard !discard.isSet else { return nil }
                 try Task.checkCancellation()
                 try await voices.add(piece.samples, at: piece.start)
+                // ADR 0016 D25
+                if let live = await voices.voicesSoFar(), live.windows > told {
+                    told = live.windows
+                    hearing.yield(live)
+                }
             }
             guard !discard.isSet else { return nil }
             try Task.checkCancellation()

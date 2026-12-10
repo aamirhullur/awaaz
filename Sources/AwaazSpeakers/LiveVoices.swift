@@ -22,6 +22,7 @@ public struct LiveVoices: Sendable {
     public private(set) var windows = 0
     private var spans: [SpeakerSpan] = []
     private var heardUntil = 0.0
+    private var windowSeconds = 0.0
 
     /// No voices yet.
     public init() {
@@ -41,6 +42,12 @@ public struct LiveVoices: Sendable {
         }
         guard let most = covered.max(), most > 0 else { return nil }
         return covered.firstIndex(of: most)
+    }
+
+    // ADR 0016 D25
+    /// Whether every window over the time up to `end` has run, so no window still to come covers any of it.
+    public func hasHeard(through end: TimeInterval) -> Bool {
+        windows > 0 && heardUntil >= end + windowSeconds
     }
 
     mutating func take(_ analysis: WindowAnalysis) {
@@ -77,7 +84,8 @@ public struct LiveVoices: Sendable {
                     }
                 }
             }
-            heardUntil = max(heardUntil, offset + Double(mask.count) * duration)
+            windowSeconds = Double(mask.count) * duration
+            heardUntil = max(heardUntil, offset + windowSeconds)
         }
         spans.removeAll { $0.end < heardUntil - Self.kept }
         windows += analysis.masks.count
