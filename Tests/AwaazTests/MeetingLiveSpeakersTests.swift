@@ -38,8 +38,9 @@ import Testing
             threeCallLines(call, quietAfter: 15)
             try await call.start()
             call.play(through: 26)
-            #expect(await eventually { shown(call) == ["Speaker 1", "Speaker 2", "Speaker 1"] })
-            #expect(
+            try #require(
+                await eventually { shown(call) == ["Speaker 1", "Speaker 2", "Speaker 1"] })
+            try #require(
                 await eventually { callRows(call).allSatisfy { $0.voice?.holds == true } },
                 "the settled silence after the last line lets every window over it run")
             let silences = voices.silences
@@ -76,7 +77,7 @@ import Testing
             threeCallLines(call, quietAfter: 15)
             try await call.start()
             call.play(through: 26)
-            #expect(
+            try #require(
                 await eventually {
                     callRows(call).count == 3
                         && callRows(call).allSatisfy { $0.voice?.holds == true }
