@@ -1101,7 +1101,7 @@ import Testing
             "the person brought the list to the bottom, and rows moved it after")
     }
 
-    @Test func aGestureWithNoInputLeavesFollowingAsItWas() {
+    @Test func aGestureWithNoInputThatEndsAtTheBottomLeavesFollowingAsItWas() {
         var follow = LinesFollow()
         _ = follow.marked(.live, at: Self.bottom)
         let shifted = Self.place(841, content: 974)
@@ -1111,11 +1111,61 @@ import Testing
             follow.liveEnded(at: Self.bottom) == .stay && follow.isFollowing,
             "fingers resting on the trackpad move nothing")
         follow.went(.top)
-        let nudged = Self.place(863)
-        _ = follow.moved(from: Self.bottom, to: nudged, by: .person)
-        _ = follow.settled(at: nudged)
-        _ = follow.marked(.live, at: nudged)
-        let ended = follow.liveEnded(at: Self.place(863, content: 990))
-        #expect(ended == .hold && !follow.isFollowing, "nor do they turn following back on")
+        let above = Self.place(600)
+        _ = follow.moved(from: Self.bottom, to: above, by: .person)
+        _ = follow.settled(at: above)
+        #expect(!follow.isFollowing)
+        _ = follow.marked(.live, at: above)
+        let shrunk = Self.place(600, content: 736)
+        _ = follow.moved(from: above, to: shrunk, by: .person)
+        let ended = follow.liveEnded(at: shrunk)
+        #expect(
+            ended == .hold && !follow.isFollowing,
+            "rows below measured shorter brought the bottom to the list, not the person")
+    }
+
+    @Test func aGestureWithNoInputThatEndsAwayFromTheBottomStopsFollowing() {
+        var follow = LinesFollow()
+        _ = follow.marked(.live, at: Self.bottom)
+        let up = Self.place(600)
+        _ = follow.moved(from: Self.bottom, to: up, by: .person)
+        let ended = follow.liveEnded(at: up)
+        #expect(
+            ended == .hold && !follow.isFollowing && follow.showsLatest(at: up),
+            "a scroll up the monitor missed is never pulled back down")
+        var phased = LinesFollow()
+        _ = phased.moved(from: Self.bottom, to: up, by: .person)
+        #expect(phased.settled(at: up) == .hold && !phased.isFollowing)
+    }
+
+    @Test func aWayRecordedBeforeAGestureBeganIsNotReadForIt() {
+        var follow = LinesFollow()
+        follow.went(.top)
+        follow.began()
+        _ = follow.marked(.live, at: Self.bottom)
+        let shifted = Self.place(841, content: 974)
+        _ = follow.moved(from: Self.bottom, to: shifted, by: .person)
+        _ = follow.moved(from: shifted, to: Self.bottom, by: .person)
+        #expect(
+            follow.liveEnded(at: Self.bottom) == .stay && follow.isFollowing,
+            "a wheel over the header before the touch says nothing about it")
+    }
+
+    @Test func aTouchDuringACoastKeepsTheCoastsWay() {
+        var follow = LinesFollow()
+        follow.went(.top)
+        let above = Self.place(600)
+        _ = follow.marked(.live, at: Self.bottom)
+        _ = follow.moved(from: Self.bottom, to: above, by: .person)
+        follow.began()
+        let ended = follow.liveEnded(at: above)
+        #expect(ended == .hold && !follow.isFollowing, "the touch that stops a flick up")
+        follow.went(.bottom)
+        _ = follow.marked(.live, at: above)
+        _ = follow.moved(from: above, to: Self.bottom, by: .person)
+        follow.began()
+        #expect(
+            follow.liveEnded(at: Self.bottom) == .stay && follow.isFollowing,
+            "the touch that ends a flick down to the bottom")
     }
 }

@@ -74,6 +74,8 @@ nonisolated struct LinesFollow: Equatable {
         !isFollowing && !place.isAtBottom
     }
 
+    mutating func began() {}
+
     mutating func went(_ way: Toward) {
         toward = way
         if way == .top {

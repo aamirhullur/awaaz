@@ -71,10 +71,10 @@ import Testing
         return scroll
     }
 
-    static func pinned() -> (NSWindow, NSScrollView, OverlayScroller.Pin) {
+    static func pinned(deferred: Bool = true) -> (NSWindow, NSScrollView, OverlayScroller.Pin) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 133), styleMask: .borderless,
-            backing: .buffered, defer: true)
+            backing: .buffered, defer: deferred)
         window.isReleasedWhenClosed = false
         let room = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 133))
         window.contentView = room
@@ -146,5 +146,100 @@ import Testing
         center.post(name: NSScrollView.willStartLiveScrollNotification, object: second)
         #expect(kinds == [.liveStarted], "the lines it is on are")
         #expect(second.verticalScroller is LinesScroller && second.scrollerStyle == .overlay)
+    }
+
+    @Test func liftOffJitterAfterAMoveUpIsNoWay() {
+        let (window, _, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        pin.wheeled(by: 8, precise: true)
+        pin.wheeled(by: -0.3, precise: true)
+        pin.wheeled(by: -0.9, precise: true)
+        #expect(kinds == [.wheel(.top)], "fingers settling as they lift went nowhere")
+    }
+
+    @Test func aSlowDragTheOtherWayCountsOnceItAddsUpPastTheJitter() {
+        let (window, _, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        pin.wheeled(by: -8, precise: true)
+        for _ in 0..<3 { pin.wheeled(by: 0.5, precise: true) }
+        #expect(kinds == [.wheel(.bottom)], "1.5 pt up could still be settling fingers")
+        pin.wheeled(by: 0.5, precise: true)
+        #expect(
+            kinds == [.wheel(.bottom), .wheel(.top)],
+            "2 pt up in small steps is a slow drag up, so a move down before it is not read")
+    }
+
+    @Test func aMostlySidewaysSwipeIsNoWay() {
+        let (window, _, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        pin.wheeled(by: -3, across: 8, precise: true)
+        pin.wheeled(by: -3, across: 8)
+        #expect(kinds.isEmpty, "a swipe between days, not a scroll of the lines")
+    }
+
+    @Test func aMouseWheelsSmallestStepIsAWay() {
+        let (window, _, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        pin.wheeled(by: 0.1)
+        #expect(kinds == [.wheel(.top)], "a wheel without precise deltas does not jitter")
+    }
+
+    @Test func aTrackpadTouchStartsAFreshWay() {
+        let (window, _, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        pin.wheeled(by: -8, precise: true)
+        pin.wheeled(by: 0, precise: true, began: true)
+        pin.wheeled(by: 1.5, precise: true)
+        #expect(
+            kinds == [.wheel(.bottom), .wheelBegan],
+            "the touch clears the last way, and 1.5 pt after it could still be settling")
+        pin.wheeled(by: 1, precise: true)
+        #expect(kinds == [.wheel(.bottom), .wheelBegan, .wheel(.top)])
+    }
+
+    @Test func aRealWheelEventOverTheLinesReachesThePinAndOneBesideThemDoesNot() throws {
+        let (window, scroll, pin) = Self.pinned(deferred: false)
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        let over = try #require(Self.wheel(by: 3, at: NSPoint(x: 150, y: 66), in: window))
+        let beside = try #require(Self.wheel(by: -3, at: NSPoint(x: 450, y: 66), in: window))
+        #expect(scroll.frame.contains(NSPoint(x: 150, y: 66)))
+        NSApplication.shared.sendEvent(over)
+        #expect(
+            kinds == [.wheel(.top)],
+            """
+            the monitor hears a wheel over the lines: event window \(over.windowNumber), \
+            lines window \(window.windowNumber), at \(over.locationInWindow), \
+            delta \(over.scrollingDeltaY)
+            """)
+        NSApplication.shared.sendEvent(beside)
+        #expect(
+            kinds == [.wheel(.top)],
+            "a wheel beside the lines is not theirs: \(beside.locationInWindow)")
+    }
+
+    static func wheel(by lines: Int32, at point: NSPoint, in window: NSWindow) -> NSEvent? {
+        let event = CGEvent(
+            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0,
+            wheel3: 0)
+        let screen = window.convertPoint(toScreen: point)
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        event?.location = CGPoint(x: screen.x, y: top - screen.y)
+        let number = Int64(window.windowNumber)
+        event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: number)
+        event?.setIntegerValueField(
+            .mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: number)
+        return event.flatMap(NSEvent.init(cgEvent:))
     }
 }
