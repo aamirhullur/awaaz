@@ -49,7 +49,6 @@ struct OverlayScroller: NSViewRepresentable {
                 stop()
                 return
             }
-            PanelProbe.watch(scroll)
             pin()
             guard scroll !== watched else { return }
             stop()
@@ -91,7 +90,6 @@ struct OverlayScroller: NSViewRepresentable {
         private func scrollerMoved() {
             guard let scroll = enclosingScrollView else { return }
             if !scrolling {
-                PanelProbe.note("scroller posts a live scroll")
                 posting = true
                 let center = NotificationCenter.default
                 center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
@@ -124,9 +122,6 @@ struct OverlayScroller: NSViewRepresentable {
                     scroller.controlSize = theirs.controlSize
                     scroller.knobStyle = theirs.knobStyle
                 }
-                PanelProbe.note(
-                    "scroller \(scroll.verticalScroller.map { "\(type(of: $0))" } ?? "none")"
-                        + " replaced in \(type(of: scroll))")
                 scroll.verticalScroller = scroller
             }
             scroller.moved = { [weak self] in self?.scrollerMoved() }
@@ -142,21 +137,19 @@ final class LinesScroller: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { self == LinesScroller.self }
 
     override func setAccessibilityValue(_ value: Any?) {
-        marking("value set \(value.map { "\($0)" } ?? "nil")") {
-            super.setAccessibilityValue(value)
-        }
+        marking { super.setAccessibilityValue(value) }
     }
 
     override func accessibilityPerformIncrement() -> Bool {
-        marking("increment") { super.accessibilityPerformIncrement() }
+        marking { super.accessibilityPerformIncrement() }
     }
 
     override func accessibilityPerformDecrement() -> Bool {
-        marking("decrement") { super.accessibilityPerformDecrement() }
+        marking { super.accessibilityPerformDecrement() }
     }
 
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        marking("action \(hitPart.rawValue)") { super.sendAction(action, to: target) }
+        marking { super.sendAction(action, to: target) }
     }
 
     private var scrollView: NSScrollView? {
@@ -167,14 +160,13 @@ final class LinesScroller: NSScroller {
         return view as? NSScrollView
     }
 
-    private func marking<Result>(_ call: String, _ body: () -> Result) -> Result {
+    private func marking<Result>(_ body: () -> Result) -> Result {
         let clip = scrollView?.contentView
         let before = clip?.bounds.origin
         calls += 1
         let result = body()
         calls -= 1
         let moves = clip?.bounds.origin != before
-        PanelProbe.note("scroller \(call) moves \(moves) outer \(calls == 0)")
         if calls == 0, moves { moved() }
         return result
     }

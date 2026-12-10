@@ -64,12 +64,6 @@ nonisolated struct LinesFollow: Equatable {
     private var bottomed = false
     private var readAt: CGFloat = 0
 
-    var probe: String {
-        "following \(isFollowing) asked \(asked) from \(from.map { "\($0)" } ?? "nil")"
-            + " scrolling \(scrolling) reading \(reading) live \(live) bottomed \(bottomed)"
-            + " assisted \(assisted)"
-    }
-
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
     }
