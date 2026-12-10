@@ -6,7 +6,7 @@ import Testing
 @testable import Awaaz
 
 // ADR 0017 D55
-@Suite struct CalendarNamingTests {
+@MainActor @Suite struct CalendarNamingTests {
     static func line(
         _ id: Int64, _ start: Double, track: MeetingLineRecord.Track = .call
     )

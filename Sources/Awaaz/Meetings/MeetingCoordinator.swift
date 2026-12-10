@@ -695,8 +695,7 @@ final class MeetingCoordinator {
         Task { [weak self] in
             // ADR 0016 D26
             let voiceprints = await Self.liveVoiceprints(in: store)
-            guard let self, live?.id == meeting else { return }
-            live?.voiceprints = voiceprints
+            if let self, live?.id == meeting { live?.voiceprints = voiceprints }
             for await voices in heard {
                 guard let self, live?.id == meeting else { return }
                 live?.voices = voices
