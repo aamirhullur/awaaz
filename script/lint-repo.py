@@ -73,11 +73,12 @@ BODY_HEADINGS = ("## Why", "## Scope", "## Verification")
 
 
 class Repo:
-    def __init__(self, root, paths, texts=None):
+    def __init__(self, root, paths, texts=None, disk=True):
         self.root = root
         self.paths = sorted(paths)
         self._texts = dict(texts or {})
         self._undecodable = set()
+        self._disk = disk
 
     @classmethod
     def from_git(cls, root):
@@ -105,7 +106,7 @@ class Repo:
             ["git", "-C", root, "cat-file", "--batch"], input=b"".join(sha + b"\n" for _, sha in blobs),
             capture_output=True, check=True,
         ).stdout
-        repo = cls(root, [path for path, _ in blobs])
+        repo = cls(root, [path for path, _ in blobs], disk=False)
         index = 0
         for path, _ in blobs:
             header_end = batch.index(b"\n", index)
@@ -120,6 +121,8 @@ class Repo:
         return repo
 
     def text(self, path):
+        if path not in self._texts and not self._disk:
+            return None
         if path not in self._texts:
             try:
                 with open(os.path.join(self.root, path), "rb") as handle:
@@ -927,6 +930,9 @@ def self_test():
             failures.append(f"self-test: {rule}: the good sample failed: {good()}")
         if not bad():
             failures.append(f"self-test: {rule}: the bad sample passed")
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if Repo(here, ["script/lint-repo.py"], {}, disk=False).text("script/lint-repo.py") is not None:
+        failures.append("self-test: commit: a file missing from the commit was read from the working tree")
     checked = {c[0] for c in cases} | {c[0] for c in pr_cases}
     missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
     failures += [f"self-test: {rule}: no samples" for rule in sorted(missing)]
