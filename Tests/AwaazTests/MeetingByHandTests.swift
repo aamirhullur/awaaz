@@ -240,6 +240,18 @@ import Testing
         }
     }
 
+    // ADR 0011 D398
+    @Test func aFailedStartKeepsWhichStartFailed() async throws {
+        try await MeetingCoordinatorTests().withCall(
+            callApps: [], youFails: .microphoneNotAuthorized(.denied)
+        ) { call in
+            #expect(!(await call.meetings.start(.everyApp)))
+            #expect(
+                call.meetings.failed
+                    == MeetingCoordinator.Failed(failure: .microphone, source: .everyApp))
+        }
+    }
+
     // ADR 0017 D52
     @Test func aStartTheMicrophoneWasRefusedNeverAsksAgain() async throws {
         let asks = MicrophoneAsks(allow: true)
