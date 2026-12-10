@@ -36,6 +36,10 @@ struct OverlayScroller: NSViewRepresentable {
         private weak var watched: NSScrollView?
         private var scrolling = false
         private var posting = false
+        private var way: LinesFollow.Toward?
+        private var leaning: LinesFollow.Toward?
+        private var travel: CGFloat = 0
+        static let jitter: CGFloat = 2
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
@@ -64,11 +68,21 @@ struct OverlayScroller: NSViewRepresentable {
                 listen(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
             ]
             wheels = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                if let self, event.windowNumber == self.window?.windowNumber {
-                    self.wheeled(by: event.scrollingDeltaY)
+                if let self, self.covers(event) {
+                    self.wheeled(
+                        by: event.scrollingDeltaY, across: event.scrollingDeltaX,
+                        precise: event.hasPreciseScrollingDeltas,
+                        began: !event.phase.isDisjoint(with: [.began, .mayBegin]))
                 }
                 return event
             }
+        }
+
+        // ADR 0011 D384
+        private func covers(_ event: NSEvent) -> Bool {
+            guard let window, event.windowNumber == window.windowNumber, let scroll = watched
+            else { return false }
+            return scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil))
         }
 
         // ADR 0011 D384
@@ -76,8 +90,26 @@ struct OverlayScroller: NSViewRepresentable {
             by delta: CGFloat, across sideways: CGFloat = 0, precise: Bool = false,
             began: Bool = false
         ) {
-            guard delta != 0 else { return }
-            send(.wheel(delta > 0 ? .top : .bottom))
+            if began {
+                way = nil
+                leaning = nil
+                travel = 0
+                send(.wheelBegan)
+            }
+            guard abs(delta) > abs(sideways) else { return }
+            let step: LinesFollow.Toward = delta > 0 ? .top : .bottom
+            if step != way {
+                if leaning != step {
+                    leaning = step
+                    travel = 0
+                }
+                travel += abs(delta)
+                guard !precise || travel >= Self.jitter else { return }
+                way = step
+            }
+            leaning = nil
+            travel = 0
+            send(.wheel(step))
         }
 
         private func watching<Value>(

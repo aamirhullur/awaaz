@@ -812,7 +812,8 @@ private struct PanelScroll {
             event?.setIntegerValueField(
                 .scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
         }
-        Self.pin(in: view)?.wheeled(by: CGFloat(points))
+        Self.pin(in: view)?.wheeled(
+            by: CGFloat(points), precise: phase != nil, began: phase == .began)
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
     }
 
