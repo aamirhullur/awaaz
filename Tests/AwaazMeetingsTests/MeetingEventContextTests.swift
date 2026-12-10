@@ -157,14 +157,20 @@ import Testing
             "someone with no name is still someone else")
     }
 
-    @Test func anInviteeOfNoKnownKindOrAGroupIsNotTheOtherPerson() {
+    @Test func anInviteeOfNoKnownKindOrAGroupLeavesTheCallUnnamed() {
         let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
         let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
         let unknown = Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example", kind: .unknown)
         let group = Attendee(name: "Design list", email: "design@kestrel.example", kind: .group)
         #expect(Self.invited([you, unknown]) == nil)
         #expect(Self.invited([you, group]) == nil)
-        #expect(Self.invited([you, jonah, unknown, group]) == "Jonah Abernathy")
+        #expect(
+            Self.invited([you, jonah, unknown]) == nil, "an entry of no known kind may be a person")
+        #expect(Self.invited([you, jonah, group]) == nil, "a list may bring several people")
+        let declinedGroup = Attendee(
+            name: "Design list", email: "design@kestrel.example", kind: .group,
+            response: .declined)
+        #expect(Self.invited([you, jonah, declinedGroup]) == "Jonah Abernathy")
     }
 
     @Test func theOwnersOwnAddressUnderAnotherNameIsTheOwnerButANamesakeIsSomeoneElse() {
