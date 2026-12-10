@@ -156,8 +156,9 @@ nonisolated enum E2EMode {
         guard seedsFixture, let root else { return }
         seedsFixture = false
         do {
-            try E2EFixture(now: fixtureNow()).seed(
-                into: store, scratch: root.appending(path: "seed"))
+            let long = CommandLine.arguments.contains(E2EFixture.longAppFlag)
+            try E2EFixture(now: fixtureNow(), mail: long ? E2EFixture.longMail : E2EFixture.mail)
+                .seed(into: store, scratch: root.appending(path: "seed"))
             Logger.app.notice("E2E fixture seeded")
         } catch {
             Logger.app.error("E2E fixture failed: \(error)")
