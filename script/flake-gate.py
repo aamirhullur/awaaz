@@ -54,6 +54,9 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci_only  # noqa: E402
+
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
 LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
 SCRATCH = os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify")
@@ -1227,6 +1230,9 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     if args.self_test:
         return self_test()
+    # ADR 0014 D128
+    if not args.dry_run:
+        ci_only.gate("flake-gate.py")
     if not args.base:
         parser.error("BASE is needed unless --self-test")
     suites, shared, once = changed_suites(args.base)

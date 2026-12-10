@@ -21,9 +21,9 @@ fi
 # ADR 0014 D74
 if [ "${AWAAZ_SKIP_SANITIZERS:-0}" = "1" ]; then
   echo "warning: AWAAZ_SKIP_SANITIZERS=1, shipping without the sanitized checks" >&2
-  "$ROOT_DIR/script/verify.py" tests
+  "$ROOT_DIR/script/verify.py" tests --from-release
 else
-  "$ROOT_DIR/script/verify.py" tests thread address
+  "$ROOT_DIR/script/verify.py" tests thread address --from-release
 fi
 
 AWAAZ_FLAVOR=prod "$ROOT_DIR/script/build.sh"
