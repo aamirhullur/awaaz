@@ -131,8 +131,12 @@ import Testing
             #"\.wait\(|Thread\.sleep|usleep\(|[^.\w]sleep\(|\.sync[ ({]|waitUntilExit|\.lock\(\)"#)
     }
 
+    static func found() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern) { !$0.contains("Task.sleep") }
+    }
+
     @Test func everyBlockingCallIsReviewed() throws {
-        let found = try SourceScan.count(Self.pattern) { !$0.contains("Task.sleep") }
+        let found = try Self.found()
         for (file, count) in found {
             #expect(
                 Self.reviewed[file]?.count == count,
@@ -305,7 +309,7 @@ import Testing
         }
     }
 
-    @Test func everyWaitOnAnotherProcessIsReviewed() throws {
+    static func foundProcessWaits() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {
             let waits = SourceScan.statements(of: try SourceScan.text(of: file)).filter {
@@ -313,8 +317,12 @@ import Testing
             }.map(\.code)
             if !waits.isEmpty { found[file] = waits }
         }
+        return found
+    }
+
+    @Test func everyWaitOnAnotherProcessIsReviewed() throws {
         for difference in SourceScan.differences(
-            found, Self.processWaits,
+            try Self.foundProcessWaits(), Self.processWaits,
             rule:
                 "it waits on another process; say in BlockingCallsTests which Dispatch queue or Blocking.run reaches it (ADR 0012 D65)",
             list: "BlockingCallsTests.processWaits")
@@ -323,8 +331,12 @@ import Testing
         }
     }
 
+    static func foundAccessibilityRequests() throws -> [String: Int] {
+        try SourceScan.count(Self.accessibilityRequest)
+    }
+
     @Test func everyAccessibilityRequestIsReviewed() throws {
-        let found = try SourceScan.count(Self.accessibilityRequest)
+        let found = try Self.foundAccessibilityRequests()
         for (file, count) in found {
             #expect(
                 Self.accessibilityRequests[file]?.count == count,
@@ -375,13 +387,18 @@ import Testing
         #expect(Self.helperCallsOnTheMainActor(in: library, file: "AwaazInsert/Sample.swift") == 1)
     }
 
-    @Test func noMainActorCodeReachesTheAccessibilityHelpers() throws {
+    static func foundHelperCalls() throws -> [String: Int] {
         var found: [String: Int] = [:]
         for file in SourceScan.files() {
             let count = Self.helperCallsOnTheMainActor(
                 in: try SourceScan.text(of: file), file: file)
             if count > 0 { found[file] = count }
         }
+        return found
+    }
+
+    @Test func noMainActorCodeReachesTheAccessibilityHelpers() throws {
+        let found = try Self.foundHelperCalls()
         for (file, count) in found {
             #expect(
                 Self.reviewedHelperCalls[file]?.count == count,

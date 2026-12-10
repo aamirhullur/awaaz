@@ -127,28 +127,44 @@ import Testing
         }
     }
 
+    static func foundAssumeIsolated() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern(#"assumeIsolated"#))
+    }
+
     @Test func everyAssumeIsolatedIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"assumeIsolated"#)), against: Self.assumeIsolated,
+            try Self.foundAssumeIsolated(), against: Self.assumeIsolated,
             what: "assumeIsolated calls")
+    }
+
+    static func foundUncheckedSendable() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern(#"@unchecked Sendable|nonisolated\(unsafe\)"#))
     }
 
     @Test func everyUncheckedSendableIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"@unchecked Sendable|nonisolated\(unsafe\)"#)),
-            against: Self.uncheckedSendable, what: "unchecked Sendable conformances")
+            try Self.foundUncheckedSendable(), against: Self.uncheckedSendable,
+            what: "unchecked Sendable conformances")
+    }
+
+    static func foundDetachedInApp() throws -> [String: Int] {
+        try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz")
     }
 
     @Test func everyDetachedTaskInTheAppIsReviewed() throws {
         check(
-            try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz"),
-            against: Self.detachedInApp, what: "detached tasks and Blocking.run calls")
+            try Self.foundDetachedInApp(), against: Self.detachedInApp,
+            what: "detached tasks and Blocking.run calls")
+    }
+
+    static func foundHitTests() throws -> [String: Int] {
+        try SourceScan.count(
+            Self.pattern(#"\.field\(at:|ringFrame\(at:|clickFocusedField\(at:|element\(at:"#),
+            in: "Awaaz")
     }
 
     @Test func everyHitTestAsksOwnWindowsFirst() throws {
-        let found = try SourceScan.count(
-            Self.pattern(#"\.field\(at:|ringFrame\(at:|clickFocusedField\(at:|element\(at:"#),
-            in: "Awaaz")
+        let found = try Self.foundHitTests()
         check(found, against: Self.hitTests, what: "hit tests at a point")
         for file in found.keys {
             let text = try SourceScan.text(of: Self.askedByCaller[file] ?? file)

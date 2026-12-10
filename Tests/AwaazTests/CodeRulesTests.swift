@@ -94,14 +94,18 @@ import Testing
     }
 
     // ADR 0012 D29
-    @Test func everyLoggerAndSignposterUsesTheSharedSubsystem() throws {
+    static func foundSubsystems() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {
             let subsystems = Self.foreignSubsystems(in: try SourceScan.text(of: file))
             if !subsystems.isEmpty { found[file] = subsystems }
         }
+        return found
+    }
+
+    @Test func everyLoggerAndSignposterUsesTheSharedSubsystem() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewedSubsystems,
+            try Self.foundSubsystems(), Self.reviewedSubsystems,
             rule:
                 "it logs under a subsystem other than the shared one, the bundle id (ADR 0012 D29)",
             list: "CodeRulesTests.reviewedSubsystems")
