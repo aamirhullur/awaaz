@@ -8,6 +8,9 @@ public struct MeetingSpeakerRecord: Sendable, Equatable, Codable, Identifiable {
         case you
         /// Google Meet showed that name speaking.
         case meet
+        // ADR 0017 D55
+        /// The call's calendar event invited one other person.
+        case calendar
         /// A saved voiceprint matched the voice.
         case voiceprint
         /// The person typed it.
