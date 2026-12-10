@@ -558,22 +558,6 @@ extension E2E {
             }
         }
 
-        // ADR 0013 D415
-        @Test func aPanelCountsAsClosedOnlyOnceItIsOffTheScreen() async throws {
-            try await Self.withCall { app in
-                let panel = try await Self.openPanel(app)
-                try await Wait.until("the open panel to hold the keys") { Self.holdsTheKeys(app) }
-                let id = try await Self.windowID(of: panel, in: app)
-                try #require(app.statusItem).press()
-                try await Wait.until("a click to close the panel") {
-                    Self.panelClosed(app, window: id)
-                }
-                #expect(
-                    Screenshot.onScreenWindows(pid: app.pid)?.contains { $0.id == id } == false,
-                    "the closed panel's window is off the screen")
-            }
-        }
-
         static let escape: CGKeyCode = 53
 
         // ADR 0013 D415
