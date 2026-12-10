@@ -23,13 +23,17 @@ import Testing
         live.take(Self.window(at: 1.5, [(LiveVoicesTests.bo, 0..<1)]))
         shown = speakers.label(from: 1, to: 2, shown: shown, by: live)
         #expect(
-            shown == Label(speaker: 2, holds: false),
-            "later windows hear Bo over more of the line, so it follows them")
+            shown == Label(speaker: 1, holds: false),
+            "later windows hear Bo over more of the line, so it follows them, and Ana never kept 1")
         live.take(Self.window(at: 2, [(LiveVoicesTests.cy, 0..<4)]))
         shown = speakers.label(from: 1, to: 2, shown: shown, by: live)
         #expect(
-            shown == Label(speaker: 2, holds: true),
+            shown == Label(speaker: 1, holds: true),
             "a window starting at the line's end has run, so none still to come covers it")
+        live.take(Self.window(at: 4, [(LiveVoicesTests.ana, 0..<4)]))
+        #expect(
+            speakers.label(from: 4, to: 4.5, shown: nil, by: live)?.speaker == 2,
+            "a voice whose line never held took no number, so no Speaker is skipped")
     }
 
     @Test func aHeldLabelNeverChanges() {
@@ -52,6 +56,7 @@ import Testing
         var live = LiveVoices()
         var speakers = LiveSpeakers()
         live.take(Self.window(at: 0, [(LiveVoicesTests.ana, 0..<2), (LiveVoicesTests.bo, 2..<4)]))
+        live.take(Self.window(at: 2, []))
         #expect(
             speakers.label(from: 1, to: 2, shown: nil, by: live)?.speaker == 1,
             "Bo labels a line first, so Bo is Speaker 1 though Ana was heard first")

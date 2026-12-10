@@ -50,6 +50,13 @@ import Testing
                     !silences.contains { $0 > piece.start + 1e-6 && $0 < piece.end },
                     "no silence is offered over a stretch of call audio")
             }
+            let offers = voices.offers
+            for (index, silence) in offers.enumerated() where silence.start == silence.end {
+                #expect(
+                    offers[(index + 1)...].allSatisfy { $0.start >= silence.start - 1e-6 },
+                    "no audio offered after a silence starts before it, where the pass would drop it"
+                )
+            }
             await call.meetings.stop()
             let transcript = try #require(call.transcript)
             let label = Dictionary(

@@ -18,14 +18,15 @@ struct Drive {
 
     mutating func add(_ samples: [Float], at start: Int) throws {
         for slice in feed.slices(of: samples, at: start) {
-            try settle(final: false, silentUntil: start)
+            try settle(final: false, silentUntil: start, silenceGoesOn: samples.isEmpty)
             feed.append(slice)
         }
-        try settle(final: false, silentUntil: start)
+        try settle(final: false, silentUntil: start, silenceGoesOn: samples.isEmpty)
     }
 
-    mutating func settle(final: Bool, silentUntil end: Int = 0) throws {
-        let ready = feed.ready(final: final, silentUntil: end)
+    mutating func settle(final: Bool, silentUntil end: Int = 0, silenceGoesOn: Bool = false) throws
+    {
+        let ready = feed.ready(final: final, silentUntil: end, silenceGoesOn: silenceGoesOn)
         if !ready.run.isEmpty {
             guard runsLeft > 0 else { throw Stop() }
             runsLeft -= 1
@@ -182,6 +183,29 @@ struct Drive {
         #expect(left.count == skipped)
         #expect(left.allSatisfy { whole[$0]?.allSatisfy { $0 == 0 } == true })
         #expect(drive.read == whole.filter { !left.contains($0.key) })
+    }
+
+    // ADR 0016 D25
+    @Test func silenceGivenInHalfSecondPiecesSkipsWhatOneGapSkips() throws {
+        let config = OfflineDiarizerConfig.default
+        let second = WindowFeed.sampleRate
+        let speech = ramp(10 * second)
+        var atOnce = Drive(window: config.samplesPerWindow, step: config.samplesPerStep)
+        try atOnce.add(speech, at: 0)
+        try atOnce.add(speech, at: 100 * second)
+        try atOnce.settle(final: true)
+        var halves = Drive(window: config.samplesPerWindow, step: config.samplesPerStep)
+        try halves.add(speech, at: 0)
+        for half in 21...200 {
+            try halves.add([], at: half * second / 2)
+        }
+        try halves.add(speech, at: 100 * second)
+        try halves.settle(final: true)
+        #expect(atOnce.feed.skipped == 33)
+        #expect(halves.feed.skipped == atOnce.feed.skipped)
+        #expect(halves.run == atOnce.run)
+        #expect(halves.read == atOnce.read)
+        #expect(halves.feed.mostHeld < 2 * config.samplesPerWindow)
     }
 
     @Test(arguments: [(17, 0), (18, 1)])
