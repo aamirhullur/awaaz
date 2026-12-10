@@ -103,6 +103,38 @@ import Testing
         #expect(machine.phase == .finalizing(context, .dictate, committed: committed))
     }
 
+    // ADR 0006 D46
+    @Test(
+        "a press read once the panel gave way replaces the context and mode until the take shapes",
+        arguments: [Stage.armed, .recording, .finalizing])
+    func aLaterPressReadReplacesTheContext(stage: Stage) {
+        var machine = machine(at: stage)
+        let read = TakeContext(
+            appBundleID: "com.example.Editor", appName: "Editor", selection: "old text",
+            startedAt: Date(timeIntervalSince1970: 1_000))
+        let mode = TakeMode.rewrite(selection: "old text")
+        #expect(machine.handle(.contextRead(read, mode)).isEmpty)
+        switch stage {
+        case .armed:
+            #expect(machine.phase == .armed(read, mode))
+        case .recording:
+            #expect(machine.phase == .recording(read, mode, committed: "hello", volatile: "there"))
+        default:
+            #expect(machine.phase == .finalizing(read, mode, committed: "hello"))
+        }
+    }
+
+    // ADR 0006 D46
+    @Test(
+        "a press read that comes once the take is shaping or over changes nothing",
+        arguments: [Stage.idle, .shaping, .inserting, .storing, .failed])
+    func aLatePressReadChangesNothing(stage: Stage) {
+        var machine = machine(at: stage)
+        let before = machine
+        #expect(machine.handle(.contextRead(context, .raw)).isEmpty)
+        #expect(machine == before)
+    }
+
     @Test(
         "a finished transcript shapes in every mode, raw included, with the mode",
         arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
