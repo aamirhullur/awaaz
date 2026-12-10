@@ -95,12 +95,15 @@ import Testing
         var speakers = LiveSpeakers()
         var live = Self.heard(LiveVoicesTests.anaAgain, for: 20)
         _ = speakers.label(from: 0, to: 2, shown: nil, by: live)
-        #expect(!speakers.name(by: live, against: prints, taken: []), "20 s is too little")
+        let named1 = speakers.name(by: live, against: prints, taken: [])
+        #expect(!named1, "20 s is too little")
         #expect(speakers.voiceprint(of: 1) == nil)
         live = Self.heard(LiveVoicesTests.anaAgain, for: 40)
-        #expect(speakers.name(by: live, against: prints, taken: []))
+        let named2 = speakers.name(by: live, against: prints, taken: [])
+        #expect(named2)
         #expect(speakers.voiceprint(of: 1) == 1)
-        #expect(!speakers.name(by: live, against: prints, taken: []), "named once")
+        let named3 = speakers.name(by: live, against: prints, taken: [])
+        #expect(!named3, "named once")
         #expect(speakers.voiceprint(of: 1) == 1, "and keeps the name")
     }
 
@@ -109,7 +112,8 @@ import Testing
         let live = Self.heard(LiveVoicesTests.anaAgain, for: 40)
         var taken = LiveSpeakers()
         _ = taken.label(from: 0, to: 2, shown: nil, by: live)
-        #expect(!taken.name(by: live, against: [LiveVoicesTests.ana], taken: [0]))
+        let named4 = taken.name(by: live, against: [LiveVoicesTests.ana], taken: [0])
+        #expect(!named4)
         let ana = Self.heard(LiveVoicesTests.ana, for: 40)
         var far = LiveSpeakers()
         _ = far.label(from: 0, to: 2, shown: nil, by: ana)
@@ -122,6 +126,7 @@ import Testing
     @Test func aVoiceThatLabelsNoLineIsNeverNamed() {
         let live = Self.heard(LiveVoicesTests.ana, for: 40)
         var speakers = LiveSpeakers()
-        #expect(!speakers.name(by: live, against: [LiveVoicesTests.ana], taken: []))
+        let named5 = speakers.name(by: live, against: [LiveVoicesTests.ana], taken: [])
+        #expect(!named5)
     }
 }
