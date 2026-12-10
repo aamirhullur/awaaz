@@ -1267,6 +1267,10 @@ def check(tree):
             problems.append(f"{registry.path}:{error.line}: registry: cannot read {registry.name}: {error}")
             continue
         except ValueError as error:
+            if str(error).startswith("no `static let"):
+                problems.append(f"{registry.path}:1: registry: {registry.name} is not declared, and script/registries.py "
+                                f"scans for it; declare it or remove its scan there (ADR 0014 D125)")
+                continue
             problems.append(f"{registry.path}:1: registry: cannot read {registry.name} ({error}); write it as a "
                             f"dictionary literal of string keys and (count, why) or .init([texts], why) values")
             continue
@@ -1511,6 +1515,12 @@ def self_test():
     expect("a value of the wrong shape is named, not a crash", [p for p in check(sample_tree(shaped)) if "has a list of texts" in p],
            ["Tests/AwaazTests/IdleFreeTests.swift:6: registry: cannot read IdleFreeTests.sleepsInLoops: \"Awaaz/A.swift\" has "
             "a list of texts, and IdleFreeTests.sleepsInLoops takes a (count, why) pair; write it in that form"])
+    gone = dict(good, **{"Tests/AwaazTests/IdleFreeTests.swift": SUITE_SAMPLE.replace(
+        "    static let repeatingTimers: Reviewed = [:]\n", "")})
+    expect("a registry missing from its suite is named as not declared",
+           [p.split(": ", 2)[2] for p in check(sample_tree(gone)) if "repeatingTimers" in p],
+           ["IdleFreeTests.repeatingTimers is not declared, and script/registries.py scans for it; declare it or "
+            "remove its scan there (ADR 0014 D125)"])
     return failures
 
 
