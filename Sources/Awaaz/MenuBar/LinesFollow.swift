@@ -62,7 +62,7 @@ nonisolated struct LinesFollow: Equatable {
     private var reading = false
     private var live = false
     private var bottomed = false
-    private var readAt: CGFloat = 0
+    private var readAt = Place()
 
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
@@ -83,7 +83,7 @@ nonisolated struct LinesFollow: Equatable {
         if !reading {
             reading = true
             bottomed = place.isAtBottom
-            readAt = place.offset
+            readAt = place
         }
         live = live || marker == .live
         isFollowing = false
@@ -171,12 +171,16 @@ nonisolated struct LinesFollow: Equatable {
     }
 
     private mutating func read(to place: Place) {
-        if place.offset < readAt {
-            bottomed = place.isAtBottom
-        } else if place.offset > readAt, place.isAtBottom {
-            bottomed = true
+        if place.offset != readAt.offset {
+            let away = place.bottom - place.offset
+            let was = readAt.bottom - readAt.offset
+            if away > was {
+                bottomed = place.isAtBottom
+            } else if away < was, place.isAtBottom {
+                bottomed = true
+            }
         }
-        readAt = place.offset
+        readAt = place
     }
 
     private mutating func ended(at place: Place) -> Scroll {
