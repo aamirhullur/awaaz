@@ -12,7 +12,9 @@ or one whose braces the gate cannot balance), every test target but the UI snaps
 times instead. The machine is kept busy with two processes per core for every round, the load
 main passes ten times out of ten, and each round runs at most as many tests at once as
 script/verify.py asks of every bundle (ADR 0013 D395), so a test that assumes how fast the
-machine is fails here, before it lands.
+machine is fails here, before it lands. A suite whose every file can only read source, with no
+clock, wait, task, lock, process or app code in it, runs in the first round only (ADR 0013
+D419), since every round would read the same files.
 
 A round passes only once every suite asked for reported a result (ADR 0014 D95): a test bundle
 exits 0 when its filter matches nothing. A suite skipped by its own condition counts as a result and
@@ -250,6 +252,45 @@ def users(suites, files, changed):
     return found
 
 
+SCAN_IMPORTS = {"Foundation", "Testing"}
+IMPORT = re.compile(
+    r"^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:(?:struct|class|enum|protocol|typealias|func|var|let)[ \t]+)?"
+    r"(\w+)", re.M)
+UNTIMED = re.compile(
+    r"\b(?:async|await|Task|TaskGroup|withTaskGroup|withThrowingTaskGroup|withDiscardingTaskGroup"
+    r"|Thread|DispatchQueue|DispatchGroup|DispatchSemaphore|OperationQueue|RunLoop|Timer|Date"
+    r"|Clock|ContinuousClock|SuspendingClock|DispatchTime|CFAbsoluteTimeGetCurrent|ProcessInfo"
+    r"|Process|ChildProcess|NSApp|NSApplication|MainActor|Mutex|Atomic|NSLock|confirmation"
+    r"|timeLimit|eventually)\b|(?<![\w.])(?:sleep|usleep|nanosleep)\s*\(")
+DECLARED = re.compile(r"\b(?:struct|class|enum|actor|extension)\s+[A-Za-z_]")
+
+
+# ADR 0013 D419
+def source_scan(text):
+    """Whether a test file can only be a source scan, whose result is a function of the files it
+    reads: it imports nothing but Foundation and Testing, so neither the app nor the test rigs,
+    every type it declares or extends is nonisolated, off the main actor the test target defaults
+    to, and its code, strings and comments left out, names no clock, wait, task, thread, lock,
+    process or time limit. Such a file gives the same answer on every round, so one round under
+    load shows all ten would."""
+    code = code_only(text)
+    if set(IMPORT.findall(code)) - SCAN_IMPORTS or UNTIMED.search(code):
+        return False
+    return all("nonisolated" in code[code.rfind("\n", 0, found.start()) + 1:found.start()]
+               for found in DECLARED.finditer(code))
+
+
+# ADR 0013 D419
+def scan_suites(files):
+    """The suites every file that declares or extends them is a source scan, so a suite with a
+    test or a helper anywhere that can depend on timing is not one."""
+    scans, timed = set(), set()
+    for text in files.values():
+        found = suites_of(text) or set()
+        (scans if source_scan(text) else timed).update(found)
+    return scans - timed
+
+
 def changed_suites(base):
     names = subprocess.run(
         ["git", "diff", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "Tests/"],
@@ -268,7 +309,8 @@ def changed_suites(base):
     using = users(suites, files, changed) - suites
     if using and not shared:
         print(f"flake gate: also {', '.join(sorted(using))}, which name a changed suite")
-    return sorted(suites | using), shared
+    asked = suites | using
+    return sorted(asked), shared, sorted(asked & scan_suites(files))
 
 
 # ADR 0013 D393
@@ -355,7 +397,7 @@ def round_verdict(code, output, suites):
 
 
 # ADR 0014 D95
-def gate(changed, listing, rounds, run, crashes=None):
+def gate(changed, listing, rounds, run, crashes=None, once=()):
     """Runs the changed names that `swift test list` shows as a suite, rounds times, each round
     through run(pattern, target) for every test target that holds one, which returns the bundle's
     exit status, negative for a signal, its output and whether it hung, and returns the gate's
@@ -363,7 +405,9 @@ def gate(changed, listing, rounds, run, crashes=None):
     test and `swift test` took as no failure, counts as 0, so D95 says which suite has no result.
     crashes(target, status, since), when given, names the crash report of a bundle a crash signal
     ended. It fails when no name is left, since nothing would run. When every suite asked for
-    skips itself here, it stops after the first round and passes, saying it ran nothing."""
+    skips itself here, it stops after the first round and passes, saying it ran nothing. The
+    suites in once, source scans (ADR 0013 D419), run in the first round only; the rest run every
+    round, and when none is left the gate stops after the first round."""
     suites, dropped = requested(changed, suites_in(listing))
     if dropped:
         print(f"flake gate: not a suite in `swift test list`, left out: {', '.join(dropped)}")
@@ -372,19 +416,26 @@ def gate(changed, listing, rounds, run, crashes=None):
               "shows, so there is nothing to run")
         return 1
     print(f"flake gate: {len(suites)} suites, {rounds} rounds: {', '.join(suites)}")
-    targets = targets_of(listing, suites)
-    pattern = suite_filter(suites)
+    timed = [suite for suite in suites if suite not in once]
+    if len(timed) < len(suites):
+        print(f"    source scans, 1 round (ADR 0013 D419): "
+              f"{', '.join(suite for suite in suites if suite in once)}")
+    every = (targets_of(listing, suites), suite_filter(suites), suites)
+    later = (targets_of(listing, timed), suite_filter(timed), timed)
     nothing = verify_script().NO_TESTS
     started = time.monotonic()
     failed, died, killed = [], [], []
-    for round in range(1, rounds + 1):
+    done = 0
+    for round in range(1, rounds + 1 if timed else 2):
+        targets, pattern, asked = every if round == 1 else later
+        done = round
         began = time.time()
         ran = [(target, 0 if status == nothing else status, each, stuck)
                for target in targets for status, each, stuck in [run(pattern, target)]]
         output = "".join(each for _, _, each, _ in ran)
         hung = any(stuck for _, _, _, stuck in ran)
         code = next((status for _, status, _, _ in ran if status), 0)
-        verdict, why, skipped = round_verdict(code, output, suites)
+        verdict, why, skipped = round_verdict(code, output, asked)
         if verdict == "ran nothing" and round == 1:
             print(f"flake gate: 1 round {time.monotonic() - started:.0f} s")
             print(f"flake gate: ran nothing, every changed suite skips itself here "
@@ -404,7 +455,7 @@ def gate(changed, listing, rounds, run, crashes=None):
                 killed.append(round)
             for line in shown:
                 print(f"    {line[:300]}")
-    print(f"flake gate: {rounds} rounds {time.monotonic() - started:.0f} s")
+    print(f"flake gate: {done} rounds {time.monotonic() - started:.0f} s")
     if failed:
         print(f"flake gate: FAILED in rounds {failed}; a test that fails under load is flaky")
     if died:
@@ -504,6 +555,78 @@ def suites_self_test():
     found = users({"CommandTests"}, files, ["Tests/R/CommandTests.swift"])
     if found != {"MeetingsCommandTests"}:
         problems.append(f"users: a suite that names a changed suite's helper: {sorted(found)}")
+    return problems
+
+
+# ADR 0013 D419
+def scans_self_test(both):
+    """Which suites run once as source scans, and that the gate runs them in the first round only
+    while every other suite asked for runs every round."""
+    problems = []
+    scan = ("import Foundation\nimport Testing\n\n@Suite nonisolated struct ScanTests {\n"
+            "    static let said = \"await Task.sleep(for: .seconds(1)) // Date()\"\n"
+            "    // DispatchQueue.main.async { }\n"
+            "    static var sleep: Regex<AnyRegexOutput> { SourceScan.regex(#\"sleep\\(\"#) }\n"
+            "    @Test func everyFileIsRead() throws {\n"
+            "        for file in SourceScan.files() { _ = try SourceScan.text(of: file) }\n"
+            "    }\n}\n")
+    if not source_scan(scan):
+        problems.append("scans: a file that only reads source, its clock and waits in strings, "
+                        "comments and member names, is not a scan")
+    body = "    @Test func everyFileIsRead() throws {\n"
+    for label, text in [
+        ("an app import", scan.replace("import Testing\n", "import Testing\n@testable import Awaaz\n")),
+        ("the test rigs", scan.replace("import Testing\n", "import Testing\nimport AwaazTestSupport\n")),
+        ("a suite on the main actor", scan.replace("@Suite nonisolated struct", "@Suite struct")),
+        ("a nested type on the main actor",
+         scan.replace(body, "    struct Helper {}\n" + body)),
+        ("an async test", scan.replace("func everyFileIsRead() throws", "func everyFileIsRead() async throws")),
+        ("a task", scan.replace(body, body + "        Task { }\n")),
+        ("a clock read", scan.replace(body, body + "        _ = Date()\n")),
+        ("a sleep call", scan.replace(body, body + "        sleep(1)\n")),
+        ("a child process", scan.replace(body, body + "        _ = Process()\n")),
+        ("a dispatch queue", scan.replace(body, body + "        DispatchQueue.main.sync {}\n")),
+        ("a time limit", scan.replace("@Test func", "@Test(.timeLimit(.minutes(1))) func")),
+        ("a lock", scan.replace(body, body + "        let lock = NSLock()\n")),
+    ]:
+        if source_scan(text):
+            problems.append(f"scans: a file with {label} counts as a scan")
+    files = {"Tests/A/ScanTests.swift": scan,
+             "Tests/A/ScanTests+Wait.swift": "import Testing\n\nextension ScanTests {\n"
+                                             "    @Test func waits() async {}\n}\n",
+             "Tests/A/OtherTests.swift": scan.replace("ScanTests", "OtherTests")}
+    if scan_suites(files) != {"OtherTests"}:
+        problems.append(f"scans: a scan extended elsewhere with a timed test: {sorted(scan_suites(files))}")
+    listing = ("AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n")
+    suites = ["LinesFollowTests", "ModalLoopTests"]
+    for label, once, wanted in [
+        ("a scan runs in the first round, the other suite every round", ["LinesFollowTests"],
+         [suite_filter(suites)] + [suite_filter(["ModalLoopTests"])] * 9),
+        ("only scans stop after the first round", suites, [suite_filter(suites)]),
+        ("no scan runs every suite every round", [], [suite_filter(suites)] * 10),
+    ]:
+        asked = []
+
+        def run(pattern, target=None):
+            asked.append(pattern)
+            return 0, both, False
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            code = gate(suites, listing, 10, run, once=once)
+        if (code, asked) != (0, wanted):
+            problems.append(f"scans: {label}: exit {code}, ran {asked}")
+    failing = both.replace("ModalLoopTests passed", "ModalLoopTests failed")
+
+    def late(pattern, target=None):
+        late.calls += 1
+        return (1, failing, False) if late.calls == 7 else (0, both, False)
+    late.calls = 0
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        code = gate(suites, listing, 10, late, once=["LinesFollowTests"])
+    if code != 1 or "FAILED in rounds [7]" not in log.getvalue():
+        problems.append("scans: a timed suite that fails in round 7 still fails the gate: "
+                        + log.getvalue()[-300:])
     return problems
 
 
@@ -841,6 +964,7 @@ def self_test():
         if shown != wanted:
             problems.append(f"round: {label}: {shown!r}, not {wanted!r}")
     problems += gate_self_test(both, skipping)
+    problems += scans_self_test(both)
     problems += failed_round_self_test()
     problems += whole_logs_self_test()
     problems += suites_self_test()
@@ -963,7 +1087,7 @@ def main():
         return self_test()
     if not args.base:
         parser.error("BASE is needed unless --self-test")
-    suites, shared = changed_suites(args.base)
+    suites, shared, once = changed_suites(args.base)
     if shared:
         print(f"flake gate: shared test files changed ({', '.join(shared)}); every test target, "
               "3 rounds")
@@ -977,6 +1101,8 @@ def main():
     if args.dry_run:
         print(f"flake gate: {len(suites)} names, {args.rounds} rounds: {', '.join(suites)} "
               "(not yet checked against `swift test list`)")
+        if once:
+            print(f"    source scans, 1 round (ADR 0013 D419): {', '.join(once)}")
         return 0
     started = time.monotonic()
     subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
@@ -989,7 +1115,7 @@ def main():
     hogs = loaded()
     rounds = Rounds(bundles, LOGS)
     try:
-        return gate(suites, listing, args.rounds, rounds, rounds.crashes)
+        return gate(suites, listing, args.rounds, rounds, rounds.crashes, once)
     finally:
         for hog in hogs:
             hog.kill()
