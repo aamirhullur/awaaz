@@ -128,7 +128,11 @@ extension E2E.MeetingLive {
             try await app.screenshot(
                 "meeting-meet-names", window: panel, comparesWithReference: false)
 
+            let id = try await Self.windowID(of: panel, in: app)
             try await app.press(.button("End"), in: panel)
+            try await Wait.until("the panel to close as the call ends") {
+                Self.panelClosed(app, window: id)
+            }
             let saved = try await Wait.value("the saved card", timeout: .seconds(20)) {
                 Self.window(app, holding: "meeting.saved")
             }
