@@ -624,9 +624,13 @@ extension OffscreenUI {
                 let bottom = scroll.offset
                 scroll.wheel(by: 0, phase: .began)
                 PanelScroll.turn(host)
-                scroll.wheel(by: 3, phase: .changed)
+                scroll.wheel(by: 10, phase: .changed)
                 PanelScroll.turn(host)
-                #expect(abs(bottom - scroll.offset - 3) < 0.5, "the scroll stopped 3 pt short")
+                scroll.wheel(by: -7, phase: .changed)
+                PanelScroll.turn(host)
+                #expect(
+                    abs(bottom - scroll.offset - 3) < 0.5,
+                    "the scroll back down stopped 3 pt short")
                 let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
                     scroll.wheel(by: 0, phase: .ended)
                 }
