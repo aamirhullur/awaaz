@@ -1,8 +1,5 @@
 import AppKit
-import ApplicationServices
-import AwaazContext
 import AwaazCore
-import AwaazInsert
 import AwaazStore
 import CryptoKit
 import Foundation
@@ -88,16 +85,6 @@ nonisolated enum E2EMode {
         } catch {
             Logger.app.error("E2E press read not written: \(error)")
         }
-    }
-
-    // ADR 0013 D416
-    static func frontAccess(of pid: pid_t) async -> String {
-        let (title, focus) = await AccessibilityRequests.ask(pid) {
-            (SystemAccessibility().windowTitle(pid: pid), AccessibilityFocusReader().snapshot())
-        }
-        let trusted = AXIsProcessTrusted()
-        return
-            "asked app \(pid) by pid for its focused window: \(title == nil ? "none" : "one with a title"); asked system wide for the focused element: \(focus.map { "\($0.pid) \($0.role)" } ?? "none"); Awaaz trusted for Accessibility: \(trusted)"
     }
 
     // ADR 0013 D36
