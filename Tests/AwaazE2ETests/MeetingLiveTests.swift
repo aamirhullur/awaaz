@@ -540,12 +540,16 @@ extension E2E {
                 try await app.screenshot(
                     "meeting-panel-following", window: panel, comparesWithReference: false)
 
-                try await Self.rest(bar, lines)
+                try await Self.pause(app, panel)
                 let newest = Self.rows(panel).last
                 try bar.set("AXValue", 0 as NSNumber)
                 let latest = try await app.element(.id("meeting.latest"), in: panel)
                 try await Wait.until("the first line in view") { Self.position(bar) < 0.01 }
                 let held = Self.shown(lines)
+                try await app.press(.button("Resume"), in: panel)
+                try await Wait.until("the item recording again") {
+                    Self.item(app).contains("recording a call")
+                }
                 try await Task.sleep(for: MeetingFixture.every * 2 + .seconds(1))
                 #expect(Self.shown(lines) == held, "new lines never move what is being read")
                 #expect(Self.position(bar) < 0.01, "the panel stays at the first line")
@@ -565,7 +569,7 @@ extension E2E {
                 try await app.screenshot(
                     "meeting-panel-latest", window: panel, comparesWithReference: false)
 
-                try await Self.rest(bar, lines)
+                try await Self.pause(app, panel)
                 let followed = Self.rows(panel).last
                 try bar.set("AXValue", 0.5 as NSNumber)
                 let again = try await app.element(.id("meeting.latest"), in: panel)
@@ -587,17 +591,10 @@ extension E2E {
         }
 
         // ADR 0011 D384
-        static func rest(_ bar: AXElement, _ lines: AXElement) async throws {
-            var last = (Self.position(bar), Self.shown(lines))
-            var since = ContinuousClock.now
-            try await Wait.until("the lines to rest at the newest line", timeout: .seconds(10)) {
-                let now = (Self.position(bar), Self.shown(lines))
-                if now != last {
-                    last = now
-                    since = ContinuousClock.now
-                }
-                return now.0 > 0.99 && ContinuousClock.now - since >= .milliseconds(300)
-            }
+        static func pause(_ app: AppSession, _ panel: AXElement) async throws {
+            try await app.press(.button("Pause"), in: panel)
+            try await Wait.until("the paused item") { Self.item(app).contains("call paused") }
+            try await Task.sleep(for: MeetingFixture.every + .seconds(1))
         }
 
         static func scrollBar(_ lines: AXElement) -> AXElement? {
