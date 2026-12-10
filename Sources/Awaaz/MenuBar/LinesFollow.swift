@@ -54,6 +54,11 @@ nonisolated struct LinesFollow: Equatable {
         case end
     }
 
+    enum Toward {
+        case top
+        case bottom
+    }
+
     private(set) var isFollowing = true
     var assisted = false
     private var asked = Scroll.stay
@@ -67,6 +72,8 @@ nonisolated struct LinesFollow: Equatable {
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
     }
+
+    mutating func went(_ way: Toward) {}
 
     mutating func marked(_ marker: Marker, at place: Place) -> Scroll {
         asked = .stay
