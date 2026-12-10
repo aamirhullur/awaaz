@@ -53,7 +53,7 @@ import Testing
             .map {
                 CallWatch.MicUser(
                     bundleID: $0.app.bundleID, name: $0.name,
-                    isBrowser: Browsers.contains($0.app.bundleID))
+                    isBrowser: Browsers.contains($0.app.bundleID), isSteady: true)
             }
         }
 
@@ -69,7 +69,8 @@ import Testing
         case chromeHelperOnAMeetCall, accessorySoftphone, softphoneAudioOutsideItsApp
         case recorderToolWithNoOpenApp, backgroundOnlyApp, coreSpeech, avconferencedForFaceTime
         case awaazDev, voiceMemos, granolaTakingNotes, krispBesideASlackCall
-        case recorderWhoseIdHasOtherCapitals
+        case recorderWhoseIdHasOtherCapitals, siri, dictationAndVoiceControl
+        case speechRecognitionServer, screenRecorders, musicApps, mainStage, setappBuilds
 
         var testDescription: String { rawValue }
     }
@@ -142,6 +143,54 @@ import Testing
             mac.onMicrophone(
                 "com.goodsnooze.macwhisper", inside: "MacWhisper", at: "Contents/MacOS/MacWhisper")
             expected = []
+        case .siri:
+            try mac.open("Siri", id: "com.apple.Siri", policy: .accessory)
+            mac.onMicrophone("com.apple.Siri", inside: "Siri", at: "Contents/MacOS/Siri")
+            expected = []
+        case .dictationAndVoiceControl:
+            let id = "com.apple.inputmethod.ironwood"
+            try mac.open("DictationIM", id: id, policy: .accessory)
+            mac.onMicrophone(id, inside: "DictationIM", at: "Contents/MacOS/DictationIM")
+            expected = []
+        case .speechRecognitionServer:
+            let id = "com.apple.speech.SpeechRecognitionServer"
+            try mac.open("SpeechRecognitionServer", id: id, policy: .accessory)
+            mac.onMicrophone(
+                id, inside: "SpeechRecognitionServer",
+                at: "Contents/MacOS/SpeechRecognitionServer")
+            expected = []
+        case .screenRecorders:
+            let recorders = [
+                ("OBS", "com.obsproject.obs-studio"), ("CleanShot X", "pl.maketheweb.cleanshotx"),
+                ("Screen Studio", "com.timpler.screenstudio"),
+            ]
+            for (name, id) in recorders {
+                try mac.open(name, id: id)
+                mac.onMicrophone(id, inside: name, at: "Contents/MacOS/\(name)")
+            }
+            expected = []
+        case .musicApps:
+            for (name, id) in [
+                ("GarageBand", "com.apple.garageband10"), ("Logic Pro", "com.apple.logic10"),
+            ] {
+                try mac.open(name, id: id)
+                mac.onMicrophone(id, inside: name, at: "Contents/MacOS/\(name)")
+            }
+            expected = []
+        case .mainStage:
+            let id = "com.apple.mainstage3"
+            try mac.open("MainStage", id: id)
+            mac.onMicrophone(id, inside: "MainStage", at: "Contents/MacOS/MainStage")
+            expected = []
+        case .setappBuilds:
+            for (name, id) in [
+                ("CleanShot X", "pl.maketheweb.cleanshotx-setapp"),
+                ("Softphone", "com.example.softphone-setapp"),
+            ] {
+                try mac.open(name, id: id)
+                mac.onMicrophone(id, inside: name, at: "Contents/MacOS/\(name)")
+            }
+            expected = ["Record Softphone Call"]
         }
         #expect(mac.offered() == expected)
     }

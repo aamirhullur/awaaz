@@ -11,14 +11,18 @@ public struct CallWatch: Sendable {
         public let isBrowser: Bool
         /// The call service the browser's tab shows, nil when none is known or for an app that is not a browser.
         public let tab: CallApps.Service?
+        /// Whether it has held a microphone for 2 s in a row, as an app must before it is asked about or started.
+        public let isSteady: Bool
 
         public init(
-            bundleID: String, name: String, isBrowser: Bool = false, tab: CallApps.Service? = nil
+            bundleID: String, name: String, isBrowser: Bool = false, tab: CallApps.Service? = nil,
+            isSteady: Bool = false
         ) {
             self.bundleID = bundleID
             self.name = name
             self.isBrowser = isBrowser
             self.tab = tab
+            self.isSteady = isSteady
         }
     }
 
@@ -47,9 +51,6 @@ public struct CallWatch: Sendable {
         // ADR 0017 D34
         /// The call's identity: its app and its service, so a browser tab that moves from one service to another is a new call.
         public var id: String { "\(bundleID)#\(service?.rawValue ?? "")" }
-
-        /// Whether it is a call Awaaz asks about on its own: a call app on the table or a call service in a browser tab; any other app on the microphone is only offered in the Record menu.
-        public var isKnown: Bool { service != nil }
     }
 
     /// What the app does about a call.
@@ -60,7 +61,7 @@ public struct CallWatch: Sendable {
         case start(Call)
         /// Take back the ask showing: a meeting started, its service changed or its rule became Never.
         case withdraw(Call)
-        /// The call left the microphone: start the end grace, then tell `graceEnded(_:)`.
+        /// The call left the microphone: start the end grace, then tell `graceEnded(_:rules:)`.
         case grace(Call)
         /// The call took the microphone back inside its grace: cancel the grace.
         case resume(Call)
@@ -77,8 +78,13 @@ public struct CallWatch: Sendable {
     private var known: [String: Call] = [:]
     private var ending: Set<String> = []
     private var meetingRuns = false
+    private var starting = false
+    private var waiting: [String] = []
+    private var steady: Set<String> = []
+    private var unnamedInBrowser: Set<String> = []
+    private var rules: [String: CallRule] = [:]
 
-    /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case.
+    /// A watch that never takes `ownBundleID`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case, and so are their Setapp builds, whose ids end in -setapp.
     public init(ownBundleID: String, recorders: Set<String> = []) {
         self.ownBundleID = ownBundleID
         self.recorders = Set(recorders.map { $0.lowercased() })
@@ -86,11 +92,18 @@ public struct CallWatch: Sendable {
 
     /// Takes the apps using a microphone now and the person's rules, and returns what to do.
     public mutating func micUsers(_ users: [MicUser], rules: [String: CallRule]) -> [Decision] {
-        calls = users.compactMap(call(of:)).sorted {
+        self.rules = rules
+        let found = users.compactMap { user in call(of: user).map { (call: $0, user: user) } }
+        calls = found.map { $0.call }.sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         let onMicrophone = Dictionary(
-            calls.filter(\.isKnown).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            calls.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // ADR 0017 D34
+        steady = Set(found.filter { $0.user.isSteady }.map { $0.call.id })
+        // ADR 0017 D35
+        unnamedInBrowser.formUnion(
+            found.filter { $0.user.isBrowser && $0.call.service == nil }.map { $0.call.id })
         var decisions: [Decision] = []
         // ADR 0017 D34
         if let asking {
@@ -108,61 +121,123 @@ public struct CallWatch: Sendable {
                 decisions.append(.resume(call))
             }
         }
-        for call in calls where call.isKnown && known[call.id] == nil {
+        // ADR 0017 D34
+        for call in calls where steady.contains(call.id) && known[call.id] == nil {
             known[call.id] = call
-            guard !meetingRuns, asking == nil else { continue }
-            switch rules[call.ruleKey] ?? .ask {
-            case .ask:
-                asking = call
-                decisions.append(.ask(call))
-            case .always:
-                meetingRuns = true
-                decisions.append(.start(call))
-            case .never:
-                break
-            }
+            if !meetingRuns, !waiting.contains(call.id) { waiting.append(call.id) }
         }
-        return decisions
+        return decisions + next()
     }
 
     /// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
-    public mutating func graceEnded(_ call: Call) -> [Decision] {
+    public mutating func graceEnded(_ call: Call, rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         guard ending.remove(call.id) != nil, known.removeValue(forKey: call.id) != nil else {
             return []
         }
+        unnamedInBrowser.remove(call.id)
+        waiting.removeAll { $0 == call.id }
         if asking?.id == call.id { asking = nil }
-        return [.ended(call)]
+        return [.ended(call)] + next()
     }
 
     // ADR 0017 D34
     /// Takes an app quitting: its calls are over at once, with no grace, so a relaunch is a new call.
-    public mutating func quit(_ bundleID: String) -> [Decision] {
+    public mutating func quit(_ bundleID: String, rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         let over = known.values.filter { $0.bundleID == bundleID }.sorted { $0.id < $1.id }
         for call in over {
             known[call.id] = nil
             ending.remove(call.id)
+            unnamedInBrowser.remove(call.id)
+            waiting.removeAll { $0 == call.id }
             if asking?.id == call.id { asking = nil }
         }
         calls.removeAll { $0.bundleID == bundleID }
-        return over.map(Decision.ended)
+        return over.map(Decision.ended) + next()
     }
 
-    /// Takes whether a meeting is starting or recording, and returns the ask it takes back.
-    public mutating func meeting(isRunning: Bool) -> [Decision] {
+    /// Takes whether a meeting is starting or recording, as it stands once a start the watch asked for or the person kept has begun or failed, and returns the ask it takes back while one runs, or else the ask for the next call waiting.
+    public mutating func meeting(isRunning: Bool, rules: [String: CallRule]) -> [Decision] {
+        self.rules = rules
         meetingRuns = isRunning
-        guard isRunning, let asking else { return [] }
+        starting = false
+        guard isRunning else { return next() }
+        // ADR 0017 D34
+        waiting = []
+        guard let asking else { return [] }
         self.asking = nil
         return [.withdraw(asking)]
     }
 
-    /// Takes the person's answer to the ask showing: the card is gone either way.
-    public mutating func answered(_ call: Call) {
-        if asking == call { asking = nil }
+    /// Takes the person's answer to the ask showing, under the rules now: the card is gone either way, and unless the person kept the call, returns the ask for the next call waiting.
+    @discardableResult
+    public mutating func answered(
+        _ call: Call, keeps: Bool = false, rules: [String: CallRule]
+    ) -> [Decision] {
+        guard asking == call else { return [] }
+        asking = nil
+        self.rules = rules
+        // ADR 0017 D40
+        if keeps {
+            starting = true
+            return []
+        }
+        return next()
+    }
+
+    // ADR 0017 D39
+    /// Takes a start the watch asked for that was never made, as the call's rule was no longer Always once it could be: the call goes back to the head of the line, to be asked about while it holds the microphone, or passed over if its rule is now Never.
+    public mutating func notStarted(_ call: Call) {
+        guard known[call.id] != nil, !waiting.contains(call.id) else { return }
+        waiting.insert(call.id, at: 0)
+    }
+
+    // ADR 0017 D35
+    /// Whether Always can hold for the call: not for a call in a browser with no service, whose rule would be the whole browser's.
+    public func takesAlways(_ call: Call) -> Bool { !unnamedInBrowser.contains(call.id) }
+
+    // ADR 0017 D34
+    private mutating func next() -> [Decision] {
+        guard asking == nil, !meetingRuns, !starting else { return [] }
+        var index = waiting.startIndex
+        while index < waiting.endIndex {
+            let id = waiting[index]
+            guard steady.contains(id), let call = calls.first(where: { $0.id == id }) else {
+                index += 1
+                continue
+            }
+            waiting.remove(at: index)
+            switch rule(for: call) {
+            case .ask:
+                asking = call
+                return [.ask(call)]
+            case .always:
+                starting = true
+                return [.start(call)]
+            case .never:
+                continue
+            }
+        }
+        return []
+    }
+
+    // ADR 0017 D35
+    private func rule(for call: Call) -> CallRule {
+        let rule = rules[call.ruleKey] ?? .ask
+        return rule == .always && !takesAlways(call) ? .ask : rule
+    }
+
+    // ADR 0017 D24
+    private func isRecorder(_ bundleID: String) -> Bool {
+        let id = bundleID.lowercased()
+        let setapp = "-setapp"
+        return recorders.contains(id.hasSuffix(setapp) ? String(id.dropLast(setapp.count)) : id)
     }
 
     private func call(of user: MicUser) -> Call? {
         guard user.bundleID != ownBundleID, !user.bundleID.hasPrefix(ownBundleID + "."),
-            !recorders.contains(user.bundleID.lowercased())
+            !isRecorder(user.bundleID)
         else { return nil }
         guard user.isBrowser else {
             return Call(

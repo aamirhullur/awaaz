@@ -24,6 +24,8 @@ final class CallWatcher {
         }
         var workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
         var clock: any Clock<Duration> = ContinuousClock()
+        // ADR 0017 D54
+        var calendar: any MeetingCalendar = NoCalendar()
 
         static var quiet: Parts {
             var parts = Parts()
@@ -41,6 +43,9 @@ final class CallWatcher {
         }
     }
 
+    // ADR 0017 D34
+    static let hold: Duration = .seconds(2)
+
     private struct Tab {
         var generation: Int
         var service: CallApps.Service? = nil
@@ -48,6 +53,8 @@ final class CallWatcher {
 
     private(set) var calls: [CallWatch.Call] = []
     private(set) var asking: CallWatch.Call?
+    // ADR 0017 D54
+    private(set) var askingEvent: String?
     @ObservationIgnored var starts: ((CallWatch.Call) async -> Bool)?
     @ObservationIgnored var rules: () -> [String: CallRule] = { [:] }
     @ObservationIgnored var meetingRuns: () -> Bool = { false }
@@ -68,6 +75,10 @@ final class CallWatcher {
     @ObservationIgnored private var held: (call: CallWatch.Call, kept: Bool)?
     @ObservationIgnored private var quitting: Set<String> = []
     @ObservationIgnored private var starting: CallWatch.Call?
+    @ObservationIgnored private var holding: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var steady: Set<String> = []
+    @ObservationIgnored private var reads: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var schedules: [String: [CalendarEvent]] = [:]
     @ObservationIgnored private let logger = Logger.app
 
     init(ownBundleID: String = AppFlavor.prodBundleID, parts: Parts = Parts()) {
@@ -114,25 +125,46 @@ final class CallWatcher {
         graces = [:]
         for forget in forgets.values { forget.cancel() }
         forgets = [:]
+        for hold in holding.values { hold.cancel() }
+        holding = [:]
+        for read in reads.values { read.cancel() }
+        reads = [:]
+        steady = []
+        schedules = [:]
         tabs = [:]
         seen = nil
     }
 
     var isFollowing: Bool { following != nil }
 
+    // ADR 0011 D387
+    var mayAsk: Bool { !meetingRuns() && starting == nil && held == nil }
+
     func meeting(isRunning: Bool) {
+        // ADR 0017 D54
+        if isRunning { dropReads() }
         guard starting == nil, held == nil else { return }
-        act(on: watch.meeting(isRunning: isRunning))
+        act(on: watch.meeting(isRunning: isRunning, rules: rules()))
     }
 
     func answered(_ call: CallWatch.Call) {
-        watch.answered(call)
-        if asking == call { asking = nil }
+        answer(call, keeps: false)
     }
+
+    // ADR 0017 D34
+    private func answer(_ call: CallWatch.Call, keeps: Bool) {
+        let next = watch.answered(call, keeps: keeps, rules: rules())
+        if asking == call { ask(nil) }
+        act(on: next)
+    }
+
+    // ADR 0017 D35
+    func takesAlways(_ call: CallWatch.Call) -> Bool { watch.takesAlways(call) }
 
     // ADR 0017 D40
     func keep(_ call: CallWatch.Call) {
-        answered(call)
+        answer(call, keeps: true)
+        dropReads()
         guard canStart() else {
             logger.notice("call watch: holds a kept call until the store opens")
             held = (call, true)
@@ -147,7 +179,8 @@ final class CallWatcher {
         held = nil
         guard kept || rules()[call.ruleKey] == .always else {
             logger.notice("call watch: a held start's rule is no longer Always")
-            act(on: watch.meeting(isRunning: meetingRuns()))
+            watch.notStarted(call)
+            act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
             return
         }
         start(call)
@@ -179,26 +212,86 @@ final class CallWatcher {
         for back in apps.subtracting(self.apps) {
             forgets.removeValue(forKey: back)?.cancel()
         }
+        // ADR 0017 D34
+        for gone in self.apps.subtracting(apps) { letGo(gone) }
+        for back in apps.subtracting(self.apps) { startHold(back) }
         self.apps = apps
         evaluate()
         logger.notice(
-            "call watch: \(apps.count, privacy: .public) apps on the microphone, \(self.calls.count, privacy: .public) calls, \(self.calls.filter(\.isKnown).count, privacy: .public) known"
+            "call watch: \(apps.count, privacy: .public) apps on the microphone, \(self.calls.count, privacy: .public) calls, \(self.steady.count, privacy: .public) held 2 s"
         )
     }
 
     // ADR 0017 D34
     func quit(_ bundleID: String) {
         if apps.contains(bundleID) { quitting.insert(bundleID) }
+        letGo(bundleID)
         tabs[bundleID] = nil
         forgets.removeValue(forKey: bundleID)?.cancel()
-        act(on: watch.quit(bundleID))
+        act(on: watch.quit(bundleID, rules: rules()))
         calls = watch.calls
     }
 
     // ADR 0017 D39
     func launched(_ bundleID: String) {
         guard quitting.remove(bundleID) != nil else { return }
+        startHold(bundleID)
         evaluate()
+    }
+
+    // ADR 0017 D34
+    private func startHold(_ bundleID: String) {
+        holding[bundleID]?.cancel()
+        holding[bundleID] = Task { [weak self, clock = parts.clock] in
+            try? await clock.sleep(for: Self.hold)
+            guard !Task.isCancelled, let self else { return }
+            holding[bundleID] = nil
+            guard apps.contains(bundleID), !quitting.contains(bundleID) else { return }
+            steady.insert(bundleID)
+            evaluate()
+        }
+    }
+
+    private func letGo(_ bundleID: String) {
+        holding.removeValue(forKey: bundleID)?.cancel()
+        reads.removeValue(forKey: bundleID)?.cancel()
+        steady.remove(bundleID)
+        schedules[bundleID] = nil
+    }
+
+    // ADR 0017 D54
+    private func readCalendar(for bundleID: String) {
+        reads[bundleID]?.cancel()
+        schedules[bundleID] = nil
+        let calendar = parts.calendar
+        let now = AppClock.now
+        reads[bundleID] = Task { [weak self] in
+            guard await calendar.access() == .granted, !Task.isCancelled else { return }
+            let events = await calendar.events(
+                from: now, to: now.addingTimeInterval(EventMatch.askLead + 60))
+            guard !Task.isCancelled, let self else { return }
+            reads[bundleID] = nil
+            schedules[bundleID] = events
+        }
+    }
+
+    // ADR 0017 D54
+    private func dropReads() {
+        for read in reads.values { read.cancel() }
+        reads = [:]
+    }
+
+    // ADR 0017 D54
+    private func event(for call: CallWatch.Call) -> String? {
+        guard let events = schedules[call.bundleID] else { return nil }
+        return EventMatch.askedEvent(
+            at: AppClock.now, in: call.bundleID, isBrowser: browsers[call.bundleID] ?? false,
+            among: events)?.title
+    }
+
+    private func ask(_ call: CallWatch.Call?) {
+        askingEvent = call.flatMap { event(for: $0) }
+        asking = call
     }
 
     private func evaluate() {
@@ -215,13 +308,23 @@ final class CallWatcher {
             }
         }
         let micUsers = users.map { user in
-            CallWatch.MicUser(
-                bundleID: user.app.bundleID, name: user.name,
-                isBrowser: browsers[user.app.bundleID] ?? false,
-                tab: tabs[user.app.bundleID]?.service)
+            let id = user.app.bundleID
+            return CallWatch.MicUser(
+                bundleID: id, name: user.name, isBrowser: browsers[id] ?? false,
+                tab: tabs[id]?.service,
+                // ADR 0017 D35
+                isSteady: steady.contains(id) && browsers[id] != nil)
         }
         act(on: watch.micUsers(micUsers, rules: rules()))
         calls = watch.calls
+        // ADR 0017 D54
+        guard !meetingRuns(), starting == nil, held == nil else { return }
+        for call in calls
+        where holding[call.bundleID] != nil && reads[call.bundleID] == nil
+            && schedules[call.bundleID] == nil
+        {
+            readCalendar(for: call.bundleID)
+        }
     }
 
     private func probe(_ app: CallApp.OpenApp) {
@@ -262,19 +365,20 @@ final class CallWatcher {
         for decision in decisions {
             switch decision {
             case .ask(let call):
-                asking = call
+                ask(call)
                 logger.notice("call watch: asks about a call")
             case .withdraw(let call):
-                if asking == call { asking = nil }
+                if asking == call { ask(nil) }
             case .ended(let call):
-                if asking == call { asking = nil }
+                if asking == call { ask(nil) }
                 if held?.call == call {
                     held = nil
-                    act(on: watch.meeting(isRunning: meetingRuns()))
+                    act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
                 }
                 graces.removeValue(forKey: call.id)?.cancel()
                 if !apps.contains(call.bundleID) { tabs[call.bundleID] = nil }
             case .start(let call):
+                dropReads()
                 guard canStart() else {
                     logger.notice("call watch: holds a start until the store opens")
                     held = (call, false)
@@ -298,7 +402,7 @@ final class CallWatcher {
             guard let self else { return }
             starting = nil
             if !started { logger.error("call watch: a call its rule records did not start") }
-            act(on: watch.meeting(isRunning: meetingRuns()))
+            act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
         }
     }
 
@@ -321,7 +425,7 @@ final class CallWatcher {
             try? await clock.sleep(for: MeetingCoordinator.endGrace)
             guard !Task.isCancelled, let self else { return }
             graces[call.id] = nil
-            act(on: watch.graceEnded(call))
+            act(on: watch.graceEnded(call, rules: rules()))
         }
     }
 }
