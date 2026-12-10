@@ -458,11 +458,19 @@ nonisolated final class Gate: Sendable {
 
 final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
     private let state = Mutex(
-        (front: FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42), ownAsks: 0))
+        (
+            front: FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42), ownAsks: 0,
+            text: FocusedText()
+        ))
 
     var front: FrontmostApp {
         get { state.withLock { $0.front } }
         set { state.withLock { $0.front = newValue } }
+    }
+
+    var text: FocusedText {
+        get { state.withLock { $0.text } }
+        set { state.withLock { $0.text = newValue } }
     }
 
     var ownAsksOffMain: Int { state.withLock { $0.ownAsks } }
@@ -476,7 +484,7 @@ final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
 
     func focusedText() -> FocusedText {
         noteAsk(of: front.pid)
-        return FocusedText()
+        return text
     }
 
     func windowText(pid: pid_t) -> String {
