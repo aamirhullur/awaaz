@@ -27,6 +27,7 @@ import Testing
         let front: FrontCover
         let accessibility: MovableAccessibility
         let panel: PanelKeys
+        let fronts: AsyncStream<Void>.Continuation
     }
 
     final class OwnWindowCover {
@@ -104,7 +105,10 @@ import Testing
         parts.pointer = { Self.pointer }
         parts.ownWindowCovers = { _ in ownWindow.covers }
         let panel = PanelKeys()
-        parts.ownPanelHoldsKeys = { panel.held }
+        parts.pressGivesWay = { panel.held }
+        let (frontStream, fronts) = AsyncStream<Void>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        parts.frontChanges = { frontStream }
         let profiles = ProfilesModel()
         let clock = TestClock()
         defer { clock.stop() }
@@ -121,7 +125,7 @@ import Testing
                 events: events, outline: outline, pastes: pastes, recognizer: recognizer,
                 store: store,
                 ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
-                panel: panel))
+                panel: panel, fronts: fronts))
     }
 
     private func take(_ rig: Rig, count: Int = 1) async {
@@ -155,6 +159,38 @@ import Testing
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
             #expect(askedBeforeGivingWay == 0, "nothing is read while the panel holds the keys")
+            let stored = try #require(try rig.store.takes(limit: 1).first)
+            #expect(stored.mode == .rewrite(selection: "make it shorter"))
+            #expect(stored.appBundleID == "com.apple.Notes")
+            #expect(stored.windowTitle == "Untitled")
+            #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    // ADR 0006 D46
+    @Test func aPressWhileAwaazIsStillInFrontReadsTheAppThatComesBack() async throws {
+        try await withRig { rig in
+            rig.panel.held = true
+            rig.accessibility.front = Self.awaaz
+            rig.accessibility.text = FocusedText(
+                selection: "make it shorter", value: "make it shorter")
+            rig.coordinator.dictating = { [panel = rig.panel] edge in
+                guard case .began = edge else { return }
+                panel.held = false
+            }
+            let fed = rig.recognizer.fed
+            let asked = rig.landing.asks.all
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(rig.landing.asks.all == asked, "nothing waits on Awaaz's own focus")
+            rig.accessibility.front = FrontmostApp(
+                bundleID: "com.apple.Notes", name: "Notes", pid: 42)
+            rig.focus.now = FocusSnapshot(
+                pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
+            rig.fronts.yield()
+            #expect(await eventually { rig.landing.asks.all > asked })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
             let stored = try #require(try rig.store.takes(limit: 1).first)
             #expect(stored.mode == .rewrite(selection: "make it shorter"))
             #expect(stored.appBundleID == "com.apple.Notes")
