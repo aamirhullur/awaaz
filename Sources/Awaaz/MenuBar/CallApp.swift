@@ -52,6 +52,15 @@ struct CallApp: Equatable, Hashable {
         "com.electron.wispr-flow": "Wispr Flow",
         "com.superduper.superwhisper": "Superwhisper",
         "com.goodsnooze.MacWhisper": "MacWhisper",
+        "com.obsproject.obs-studio": "OBS",
+        "pl.maketheweb.cleanshotx": "CleanShot X",
+        "com.timpler.screenstudio": "Screen Studio",
+        "com.apple.garageband10": "GarageBand",
+        "com.apple.logic10": "Logic Pro",
+        "com.apple.mainstage3": "MainStage",
+        "com.apple.Siri": "Siri",
+        "com.apple.inputmethod.ironwood": "Dictation",
+        "com.apple.speech.SpeechRecognitionServer": "Speech Recognition Server",
     ]
     static let neverCallIDs = Set(neverCalls.keys.map { $0.lowercased() })
 
