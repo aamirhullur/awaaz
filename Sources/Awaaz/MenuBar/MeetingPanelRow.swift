@@ -1,4 +1,5 @@
 import AwaazMeetings
+import AwaazSpeakers
 import SwiftUI
 
 // ADR 0011 D378
