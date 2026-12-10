@@ -13,7 +13,7 @@ import Testing
         ),
         "Awaaz/MenuBar/AwaazStatusItem.swift": .init(
             ["window.makeKeyAndOrderFront(nil)", "window.orderFrontRegardless()"],
-            "the meeting panel and its mark tag are non-activating panels, which take no focus"
+            "the meeting panel takes the keys without activating the app, and its mark tag never takes them; an E2E test that opens the panel waits for it to close before it ends (ADR 0013 D415)"
         ),
         "Awaaz/Take/FocusReturn.swift": .init(
             ["guard activate() else { return false }"],
