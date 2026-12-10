@@ -8,13 +8,15 @@ public final class FakeTrack: TrackCapturing {
         var stops = 0
         var holding = false
         var held: [CheckedContinuation<Void, Never>] = []
+        var failures: Int
     }
 
-    private let state = Mutex(State())
+    private let state: Mutex<State>
     private let failure: CaptureError?
 
-    public init(failing failure: CaptureError? = nil) {
+    public init(failing failure: CaptureError? = nil, times: Int = .max) {
         self.failure = failure
+        state = Mutex(State(failures: times))
     }
 
     public var starts: Int { state.withLock { $0.starts } }
@@ -22,7 +24,15 @@ public final class FakeTrack: TrackCapturing {
     public var isRunning: Bool { state.withLock { $0.continuation != nil } }
 
     public func start() async throws -> AsyncStream<CapturedBuffer> {
-        if let failure { throw failure }
+        if let failure,
+            state.withLock({ state in
+                guard state.failures > 0 else { return false }
+                state.failures -= 1
+                return true
+            })
+        {
+            throw failure
+        }
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
         let started = state.withLock { state -> Bool in
             guard state.continuation == nil else { return false }
