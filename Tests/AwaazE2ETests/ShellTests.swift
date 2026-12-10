@@ -193,6 +193,7 @@ extension E2E {
     }
 
     @Suite @MainActor struct MenuBar {
+        // ADR 0017 D50
         @Test func menuHasEveryItem() async throws {
             try await withApp { app in
                 let titles = app.statusMenuItems.compactMap(\.title).filter { !$0.isEmpty }
@@ -200,6 +201,7 @@ extension E2E {
                 #expect(
                     titles == [
                         "Tap Right Option to dictate", "Pause Listening",
+                        "Record Meeting, All Sound",
                         LastTakeSummary(newest).header, LastTakeSummary(newest).firstLine,
                         "Copy", "Undo Last Take", "Fix a Word...", "Takes...", "Settings...",
                         "Paste Takes", "Quit awaaz",

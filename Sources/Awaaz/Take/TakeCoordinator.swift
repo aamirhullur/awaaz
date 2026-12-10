@@ -247,6 +247,10 @@ final class TakeCoordinator {
     var hasTakeInFlight: Bool {
         !sessions.isEmpty
     }
+    // ADR 0017 D51
+    var takesHeard: Int {
+        sessions.values.count { $0.captureStop == nil }
+    }
     // ADR 0013 D390
     var takePhases: [String] {
         sessions.values.map { Self.name(of: $0.machine.phase) }
