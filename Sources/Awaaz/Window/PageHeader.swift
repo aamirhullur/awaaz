@@ -57,12 +57,22 @@ struct TitleFirst: Layout {
     ) {
         guard subviews.count == 2 else { return }
         let fit = measure(width: bounds.width, subviews)
-        subviews[0].place(
-            at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
-            proposal: fit.across)
+        let frames = Self.frames(in: bounds, title: fit.title, actions: fit.actions)
+        subviews[0].place(at: frames.title.origin, anchor: .topLeading, proposal: fit.across)
         subviews[1].place(
-            at: CGPoint(x: bounds.maxX, y: bounds.maxY), anchor: .bottomTrailing,
-            proposal: ProposedViewSize(fit.actions))
+            at: frames.actions.origin, anchor: .topLeading, proposal: ProposedViewSize(fit.actions))
+    }
+
+    // ADR 0011 D399
+    static func frames(
+        in bounds: CGRect, title: CGSize, actions: CGSize
+    ) -> (title: CGRect, actions: CGRect) {
+        (
+            CGRect(origin: CGPoint(x: bounds.minX, y: bounds.minY), size: title),
+            CGRect(
+                origin: CGPoint(x: bounds.maxX - actions.width, y: bounds.maxY - actions.height),
+                size: actions)
+        )
     }
 
     private func measure(
