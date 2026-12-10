@@ -6,14 +6,6 @@ struct MeetingStartControl: Equatable {
         case record(CallApp)
         case recordByHand(ManualStart)
         case stop
-
-        var source: MeetingCoordinator.Source? {
-            switch self {
-            case .record(let app): .found(app: app.bundleID, name: app.name)
-            case .recordByHand(let start): start.source
-            case .stop: nil
-            }
-        }
     }
 
     struct Start: Equatable {
@@ -66,11 +58,16 @@ struct MeetingStartControl: Equatable {
             line = "Finishing \(recording.callName)"
         }
         guard let shown else { return }
-        if let byHand = self.byHand, byHand.press?.source == shown.source {
+        if self.byHand != nil, Self.isByHand(shown.source) {
             self.byHand?.failure = shown.failure.message
         } else {
             main.failure = shown.failure.message
         }
+    }
+
+    private static func isByHand(_ source: MeetingCoordinator.Source) -> Bool {
+        if case .found = source { return false }
+        return true
     }
 
     private static func start(_ byHand: ManualStart) -> Start {
