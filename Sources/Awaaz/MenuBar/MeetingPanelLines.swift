@@ -53,7 +53,8 @@ struct MeetingPanelLines: View {
         .onScrollGeometryChange(for: LinesFollow.Place.self, of: LinesFollow.Place.init) {
             old, new in
             place = new
-            if follow.assisted != Self.assistive { follow.assisted = Self.assistive }
+            let assistive = Self.assistive
+            if follow.assisted != assistive { follow.assisted = assistive }
             let request = follow.moved(from: old, to: new, by: mover)
             if landing, new.offset != old.offset {
                 landing = false

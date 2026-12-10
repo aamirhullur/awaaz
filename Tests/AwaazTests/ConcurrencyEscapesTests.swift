@@ -25,7 +25,8 @@ import Testing
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
             2,
-            "a key-value observation of a scroll view's scroller style, set on the main thread, "
+            "key-value observations of a scroll view's scroller style and vertical scroller, "
+                + "each set on the main thread, "
                 + "and AppKit's live scroll notifications, which it posts on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),

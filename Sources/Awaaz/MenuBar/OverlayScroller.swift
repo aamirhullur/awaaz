@@ -28,7 +28,7 @@ struct OverlayScroller: NSViewRepresentable {
 
     final class Pin: NSView {
         var marked: (Mark) -> Void = { _ in }
-        private var watch: NSKeyValueObservation?
+        private var watches: [NSKeyValueObservation] = []
         private var observers: [any NSObjectProtocol] = []
         private weak var watched: NSScrollView?
         private var scrolling = false
@@ -53,13 +53,21 @@ struct OverlayScroller: NSViewRepresentable {
             guard scroll !== watched else { return }
             stop()
             watched = scroll
-            watch = scroll.observe(\.scrollerStyle) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.pin() }
-            }
+            watches = [
+                watching(\.scrollerStyle, on: scroll), watching(\.verticalScroller, on: scroll),
+            ]
             observers = [
                 listen(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
                 listen(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
             ]
+        }
+
+        private func watching<Value>(
+            _ path: KeyPath<NSScrollView, Value>, on scroll: NSScrollView
+        ) -> NSKeyValueObservation {
+            scroll.observe(path) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.pin() }
+            }
         }
 
         private func listen(
@@ -76,7 +84,7 @@ struct OverlayScroller: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
             }
             observers = []
-            watch = nil
+            watches = []
             watched = nil
         }
 
@@ -123,6 +131,9 @@ struct OverlayScroller: NSViewRepresentable {
                     scroller.knobStyle = theirs.knobStyle
                 }
                 scroll.verticalScroller = scroller
+            }
+            if scroller.scrollerStyle != .overlay {
+                scroller.scrollerStyle = .overlay
             }
             scroller.moved = { [weak self] in self?.scrollerMoved() }
         }
