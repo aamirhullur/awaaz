@@ -96,6 +96,42 @@ struct SpeakerPassTests {
         #expect(await pass.voicesSoFar() == nil, "a finished pass tells no voices")
     }
 
+    // ADR 0016 D25
+    @Test func theScriptsLinesHoldTwoSpeakersOrMoreBeforeTheCallEnds() async throws {
+        let audio = try Fixture.synth()
+        let turns = try Fixture.synthTurns().sorted { $0.start < $1.start }
+        let pass = SpeakerPass(models: try folder())
+        var speakers = LiveSpeakers()
+        var shown = [LiveSpeakers.Label?](repeating: nil, count: turns.count)
+        var fed = 0.0
+        func look() async throws {
+            let live = try #require(await pass.voicesSoFar())
+            for index in turns.indices {
+                let turn = turns[index]
+                let label = speakers.label(
+                    from: turn.start, to: turn.end, shown: shown[index], by: live)
+                if let held = shown[index], held.holds {
+                    #expect(label == held, "a held label never changes")
+                }
+                shown[index] = label
+            }
+        }
+        for turn in turns {
+            let first = max(Int(turn.start * Double(Self.rate)), Int(fed * Double(Self.rate)))
+            let last = min(Int(turn.end * Double(Self.rate)), audio.count)
+            guard first < last else { continue }
+            try await pass.add(Array(audio[first..<last]), at: Double(first) / Double(Self.rate))
+            fed = Double(last) / Double(Self.rate)
+            try await look()
+        }
+        try await pass.add([], at: fed + 12)
+        try await look()
+        print("speakers: lines held as \(shown.map { $0?.speaker })")
+        #expect(shown.allSatisfy { $0?.holds == true }, "every window over every line has run")
+        #expect(Set(shown.compactMap { $0?.speaker }).count >= 2, "two voices or more show")
+        _ = try await pass.finish()
+    }
+
     private func scriptScore() async throws -> (voices: Int, der: Double) {
         let pass = SpeakerPass(models: try folder())
         try await feed(pass, try Fixture.synth()[...], at: 0)
