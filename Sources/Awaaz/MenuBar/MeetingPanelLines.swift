@@ -180,13 +180,17 @@ struct MeetingPanelLines: View {
     private func marked(_ mark: OverlayScroller.Mark) {
         var here = place
         here.offset = mark.offset
-        let request =
-            switch mark.kind {
-            case .liveStarted: follow.marked(.live, at: here)
-            case .liveEnded: follow.liveEnded(at: here)
-            case .scroller: follow.marked(.scroller, at: here)
-            }
-        scroll(request, at: here)
+        switch mark.kind {
+        case .liveStarted:
+            scroll(follow.marked(.live, at: here), at: here)
+        case .liveEnded:
+            scroll(follow.liveEnded(at: here), at: here)
+        case .wheel(let way):
+            follow.went(way)
+        case .scroller(let way):
+            follow.went(way)
+            scroll(follow.marked(.scroller, at: here), at: here)
+        }
     }
 
     private static let end = "meeting.lines.end"

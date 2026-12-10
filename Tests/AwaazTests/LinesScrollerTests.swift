@@ -29,7 +29,7 @@ import Testing
         let (window, scroll, scroller) = Self.lines()
         defer { window.close() }
         var marks = 0
-        scroller.moved = { marks += 1 }
+        scroller.moved = { _ in marks += 1 }
         let start = scroll.contentView.bounds.origin
         _ = scroller.accessibilityPerformDecrement()
         scroller.setAccessibilityValue(scroller.doubleValue as NSNumber)
@@ -37,22 +37,26 @@ import Testing
         #expect(marks == 0, "only a call that moves the list is the person's")
     }
 
-    @Test func aScrollerSetThatMovesTheListMarksItOnce() {
+    @Test func aScrollerSetThatMovesTheListMarksItOnceWithItsWay() {
         let (window, scroll, scroller) = Self.lines()
         defer { window.close() }
-        var marks = 0
-        scroller.moved = { marks += 1 }
+        var marks: [LinesFollow.Toward] = []
+        scroller.moved = { marks.append($0) }
         let start = scroll.contentView.bounds.origin
         scroller.setAccessibilityValue(0.5 as NSNumber)
         #expect(scroll.contentView.bounds.origin != start, "the set moves the list")
-        #expect(marks == 1, "one set is one mark, though AppKit sends the scroller's action in it")
+        #expect(
+            marks == [.bottom],
+            "one set is one mark, though AppKit sends the scroller's action in it")
+        scroller.setAccessibilityValue(0.2 as NSNumber)
+        #expect(marks == [.bottom, .top], "a set back up the list is marked as a move up")
     }
 
     @Test func theListsOwnScrollMarksNothing() {
         let (window, scroll, scroller) = Self.lines()
         defer { window.close() }
         var marks = 0
-        scroller.moved = { marks += 1 }
+        scroller.moved = { _ in marks += 1 }
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 400))
         scroll.reflectScrolledClipView(scroll.contentView)
         #expect(scroll.contentView.bounds.origin.y == 400, "a catch-up moves the list")
@@ -110,7 +114,20 @@ import Testing
         pin.marked = { kinds.append($0.kind) }
         let scroller = try #require(scroll.verticalScroller as? LinesScroller)
         scroller.setAccessibilityValue(0.5 as NSNumber)
-        #expect(kinds == [.scroller], "one set is one mark, not a live scroll as well")
+        #expect(kinds == [.scroller(.bottom)], "one set is one mark, not a live scroll as well")
+    }
+
+    @Test func aWheelStepIsMarkedWithItsWay() {
+        let (window, _, pin) = Self.pinned()
+        defer { window.close() }
+        var kinds: [OverlayScroller.Mark.Kind] = []
+        pin.marked = { kinds.append($0.kind) }
+        pin.wheeled(by: 3)
+        pin.wheeled(by: 0)
+        pin.wheeled(by: -1.5)
+        #expect(
+            kinds == [.wheel(.top), .wheel(.bottom)],
+            "a positive delta scrolls up, a negative one down, and none says nothing")
     }
 
     @Test func aPinMovedToOtherLinesHearsOnlyThem() throws {
