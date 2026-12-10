@@ -32,6 +32,7 @@ extension TakeCoordinator.Parts {
         if readsFocus {
             focus = AccessibilityFocusReader()
             accessibility = SystemAccessibility()
+            notePressRead = { E2EMode.notePressRead($0, in: root) }
         }
         if carries {
             focus = AccessibilityFocusReader()

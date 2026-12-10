@@ -479,20 +479,26 @@ extension E2E {
                     let store = try Self.store(of: app)
                     let seeded = Set(app.fixture.takes.map(\.id))
                     let pressed = Date.now
+                    let timeline = FocusTimeline(app: app, standIn: standIn)
+                    timeline.note("press")
                     app.keys(.press)
                     try await Wait.until("the panel to give way to the take") {
-                        Self.window(app, holding: "meeting.panel") == nil
+                        timeline.sample()
+                        return Self.window(app, holding: "meeting.panel") == nil
                             && !Self.holdsTheKeys(app)
                     }
+                    timeline.note("release")
                     app.keys(.release)
                     let take = try await Wait.value("the take in the store", timeout: .seconds(10))
                     {
-                        try store.takes(since: pressed).first { !seeded.contains($0.id) }
+                        timeline.sample()
+                        return try store.takes(since: pressed).first { !seeded.contains($0.id) }
                     }
+                    timeline.note("stored")
                     let after = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
                     let field = Self.focusedField(of: standIn) == nil ? "had no" : "had its"
                     let seen =
-                        "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field"
+                        "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field; the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
                     #expect(
                         take.mode == .rewrite(selection: Self.selected),
                         "the take rewrites the words selected in the app in front, not a dictation; \(seen)"
@@ -506,6 +512,38 @@ extension E2E {
                     #expect(app.landings.count == 1, "the take lands; \(seen)")
                 }
             }
+        }
+
+        // ADR 0013 D416
+        @MainActor final class FocusTimeline {
+            let app: AppSession
+            let standIn: pid_t
+            private(set) var lines: [String] = []
+            private var last: String?
+
+            init(app: AppSession, standIn: pid_t) {
+                self.app = app
+                self.standIn = standIn
+            }
+
+            func note(_ line: String) {
+                lines.append("\(Int(ProcessInfo.processInfo.systemUptime * 1000)) ms \(line)")
+            }
+
+            func sample() {
+                let focused = MeetingLive.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
+                let field = MeetingLive.focusedField(of: standIn) == nil ? "no field" : "its field"
+                let now = "focused app \(focused), stand-in \(field)"
+                guard now != last else { return }
+                last = now
+                note(now)
+            }
+        }
+
+        static func pressReads(of app: AppSession) -> String {
+            let text = try? String(
+                contentsOf: E2EMode.pressReadLog(in: app.root), encoding: .utf8)
+            return text.map { $0.split(separator: "\n").joined(separator: "; ") } ?? "nothing"
         }
 
         static func focusedField(of pid: pid_t) -> AXElement? {

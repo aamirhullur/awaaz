@@ -59,6 +59,8 @@ final class TakeCoordinator {
         var ownWindowCovers: @MainActor (CGPoint) -> Bool = { OwnWindows.cover($0) }
         // ADR 0006 D46
         var ownPanelHoldsKeys: @MainActor () -> Bool = { OwnWindows.holdTheKeysWhileInactive() }
+        // ADR 0013 D416
+        var notePressRead: @MainActor (String) -> Void = { _ in }
         var carryEvents: @MainActor () -> any CarryEvents = { GlobalCarryEvents() }
         var carryOutline: @MainActor () -> any CarryOutlining = { CarryOutline() }
         var landingSettle: Duration = .milliseconds(80)
@@ -322,6 +324,7 @@ final class TakeCoordinator {
     @ObservationIgnored private let pointer: @MainActor () -> CGPoint?
     @ObservationIgnored private let ownWindowCovers: @MainActor (CGPoint) -> Bool
     @ObservationIgnored private let ownPanelHoldsKeys: @MainActor () -> Bool
+    @ObservationIgnored private let notePressRead: @MainActor (String) -> Void
     @ObservationIgnored private let landingSettle: Duration
     @ObservationIgnored let boxes: BoxesModel
     @ObservationIgnored private let carrier: Carrier
@@ -365,6 +368,7 @@ final class TakeCoordinator {
         pointer = parts.pointer
         ownWindowCovers = parts.ownWindowCovers
         ownPanelHoldsKeys = parts.ownPanelHoldsKeys
+        notePressRead = parts.notePressRead
         landingSettle = parts.landingSettle
         boxes = BoxesModel(defaults: parts.defaults)
         carrier = Carrier(events: parts.carryEvents(), duration: parts.carryDuration)
@@ -1043,7 +1047,9 @@ final class TakeCoordinator {
         preview.autoHides = true
         // ADR 0006 D46
         let givesWay = ownPanelHoldsKeys()
+        notePressRead("press, the panel holds the keys: \(givesWay)")
         dictating?(.began(pressedAt))
+        notePressRead("press, gave way")
         let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
         let rawHeld = rawShortcutHeld()
         let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
@@ -1102,6 +1108,8 @@ final class TakeCoordinator {
     // ADR 0006 D46
     private func readOnceTheKeysAreBack(take id: UUID, rawShortcutHeld rawHeld: Bool) {
         let front = windowReader.frontmostApp()?.pid
+        notePressRead(
+            "read starts, front app \(front.map(String.init) ?? "none"), awaaz \(getpid())")
         let context = context
         let landing = landing
         let started = ContinuousClock.now
@@ -1116,9 +1124,15 @@ final class TakeCoordinator {
                     _ in true
                 }
             }
+            notePressRead(
+                "keys back: \(back.map { "\($0.pid) \($0.role)" } ?? "no"), after \((ContinuousClock.now - started).milliseconds) ms"
+            )
             let captured = await AccessibilityRequests.ask(back?.pid) {
                 context.snapshot(clipboardSince: nil)
             }
+            notePressRead(
+                "read: app \(captured.appBundleID ?? "none"), window title \(captured.windowTitle == nil ? "none" : "read"), selection \(captured.selection?.count ?? 0) characters, focus \(captured.focus.map { "\($0.pid) \($0.role)" } ?? "none"), take \(sessions[id] == nil ? "gone" : Self.name(of: phase))"
+            )
             guard let session = sessions[id] else { return }
             let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
             sessions[id]?.mode = mode
@@ -1546,6 +1560,7 @@ final class TakeCoordinator {
         guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil
         else { return }
         // ADR 0006 D46
+        if sessions[id]?.pressRead != nil { notePressRead("transcript waits for the read") }
         await sessions[id]?.pressRead?.value
         guard sessions[id] != nil else { return }
         switch result {
