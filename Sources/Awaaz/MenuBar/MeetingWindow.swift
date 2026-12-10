@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import Synchronization
 
 // ADR 0011 D377
 final class MeetingWindow: NSPanel {
@@ -26,7 +27,10 @@ final class MeetingWindow: NSPanel {
     }
 
     private let reach: Reach
-    private(set) var motion = WindowMotion()
+    private(set) var motion = WindowMotion() {
+        didSet { lifting.set(motion.phase == .lifting) }
+    }
+    private nonisolated let lifting = Lifting()
     private var tracking: NSTrackingArea?
 
     init(reach: Reach) {
@@ -67,8 +71,9 @@ final class MeetingWindow: NSPanel {
         motion.phase == .lifting ? [] : super.accessibilityChildren()
     }
 
-    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        motion.phase == .lifting ? nil : super.accessibilityHitTest(point)
+    // ADR 0011 D377
+    nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        lifting.isSet ? nil : super.accessibilityHitTest(point)
     }
 
     // ADR 0011 D385
@@ -144,5 +149,16 @@ final class MeetingWindow: NSPanel {
         closes = {}
         pointer = { _ in }
         orderOut(nil)
+    }
+}
+
+// ADR 0011 D377
+private nonisolated final class Lifting: Sendable {
+    private let value = Atomic<Bool>(false)
+
+    var isSet: Bool { value.load(ordering: .acquiring) }
+
+    func set(_ lifting: Bool) {
+        value.store(lifting, ordering: .releasing)
     }
 }
