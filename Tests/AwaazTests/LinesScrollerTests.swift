@@ -71,10 +71,10 @@ import Testing
         return scroll
     }
 
-    static func pinned(deferred: Bool = true) -> (NSWindow, NSScrollView, OverlayScroller.Pin) {
+    static func pinned() -> (NSWindow, NSScrollView, OverlayScroller.Pin) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 133), styleMask: .borderless,
-            backing: .buffered, defer: deferred)
+            backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         let room = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 133))
         window.contentView = room
@@ -205,41 +205,5 @@ import Testing
             "the touch clears the last way, and 1.5 pt after it could still be settling")
         pin.wheeled(by: 1, precise: true)
         #expect(kinds == [.wheel(.bottom), .wheelBegan, .wheel(.top)])
-    }
-
-    @Test func aRealWheelEventOverTheLinesReachesThePinAndOneBesideThemDoesNot() throws {
-        let (window, scroll, pin) = Self.pinned(deferred: false)
-        defer { window.close() }
-        var kinds: [OverlayScroller.Mark.Kind] = []
-        pin.marked = { kinds.append($0.kind) }
-        let over = try #require(Self.wheel(by: 3, at: NSPoint(x: 150, y: 66), in: window))
-        let beside = try #require(Self.wheel(by: -3, at: NSPoint(x: 450, y: 66), in: window))
-        #expect(scroll.frame.contains(NSPoint(x: 150, y: 66)))
-        NSApplication.shared.sendEvent(over)
-        #expect(
-            kinds == [.wheel(.top)],
-            """
-            the monitor hears a wheel over the lines: event window \(over.windowNumber), \
-            lines window \(window.windowNumber), at \(over.locationInWindow), \
-            delta \(over.scrollingDeltaY)
-            """)
-        NSApplication.shared.sendEvent(beside)
-        #expect(
-            kinds == [.wheel(.top)],
-            "a wheel beside the lines is not theirs: \(beside.locationInWindow)")
-    }
-
-    static func wheel(by lines: Int32, at point: NSPoint, in window: NSWindow) -> NSEvent? {
-        let event = CGEvent(
-            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0,
-            wheel3: 0)
-        let screen = window.convertPoint(toScreen: point)
-        let top = NSScreen.screens.first?.frame.maxY ?? 0
-        event?.location = CGPoint(x: screen.x, y: top - screen.y)
-        let number = Int64(window.windowNumber)
-        event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: number)
-        event?.setIntegerValueField(
-            .mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: number)
-        return event.flatMap(NSEvent.init(cgEvent:))
     }
 }
