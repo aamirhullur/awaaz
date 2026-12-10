@@ -541,10 +541,14 @@ def sleeps_in_loops(text):
                 loops.append((keyword is not None, REPEAT_LOOP.search(joined) is not None, parens))
                 if parens == 0:
                     header = []
+                else:
+                    header.append(char)
             elif char == "}":
                 opened = loops.pop() if loops else None
                 if (opened[2] if opened else 0) == 0:
                     header = []
+                if parens > 0:
+                    header.append(char)
                 after_repeat = opened[1] if opened else False
             elif char == ";" and parens == 0:
                 header = []

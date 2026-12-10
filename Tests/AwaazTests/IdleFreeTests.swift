@@ -149,10 +149,11 @@ import Testing
                         found += Self.condition(keyword, of: text).matches(of: sleep).count
                     }
                     loops.append((keyword != nil, text.contains(repeatLoop), parens))
-                    if parens == 0 { header = [] }
+                    if parens == 0 { header = [] } else { header.append(byte) }
                 case UInt8(ascii: "}"):
                     let open = loops.popLast()
                     if (open?.parens ?? 0) == 0 { header = [] }
+                    if parens > 0 { header.append(byte) }
                     afterRepeat = open?.isRepeat ?? false
                 case UInt8(ascii: ";") where parens == 0:
                     header = []
