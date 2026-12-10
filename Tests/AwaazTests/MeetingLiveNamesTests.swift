@@ -127,7 +127,8 @@ import Testing
         let live = Self.heard([([1, 0, 0], 0), ([0, 1, 0], 100)])
         var excerpt = Self.excerpt([10, 110])
         let cy = Voiceprint(name: "Cy Lindqvist", embedding: [0, 1, 0], speech: 60)
-        #expect(excerpt.label(by: live, voiceprints: [cy]))
+        let labelled = excerpt.label(by: live, voiceprints: [cy])
+        #expect(labelled)
         #expect(excerpt.rows.map(\.name) == [nil, "Cy Lindqvist"])
         #expect(
             excerpt.rows.map {
@@ -142,7 +143,8 @@ import Testing
         let cy = Voiceprint(name: "Cy Lindqvist", embedding: [0, 1, 0], speech: 60)
         _ = excerpt.label(by: live, voiceprints: [cy])
         #expect(excerpt.rows.map(\.name) == ["Cy Lindqvist", "Cy Lindqvist"])
-        #expect(excerpt.invite("Tamsin Hale"))
+        let invited = excerpt.invite("Tamsin Hale")
+        #expect(invited)
         #expect(excerpt.rows.map(\.name) == ["Tamsin Hale", "Tamsin Hale"])
         var row = excerpt.rows[0]
         row.settled = "Odile Brun"
