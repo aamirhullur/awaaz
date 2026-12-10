@@ -70,12 +70,18 @@ extension TakeStore {
             "Meeting \(id.uuidString, privacy: .public) is \(state.rawValue, privacy: .public)")
     }
 
-    /// Records when one meeting stopped recording and the state it moves to, sorting while its voices are sorted or else ready; an unknown id throws `meetingNotFound`.
-    public func endMeeting(id: UUID, at date: Date, state: MeetingRecord.State) throws {
+    /// Records when one meeting stopped recording, the state it moves to, sorting while its voices are sorted or else ready, and why it stopped when it stopped on its own; an unknown id throws `meetingNotFound`.
+    public func endMeeting(
+        id: UUID, at date: Date, state: MeetingRecord.State, ending: MeetingRecord.Ending? = nil
+    ) throws {
         guard Exporter.canRepresentDate(date) else { throw TakeStoreError.invalidMeetingTime }
+        // ADR 0007 D115
         try updateMeeting(
-            id, sql: "UPDATE meetings SET endedAt = ?, state = ? WHERE id = ?",
-            arguments: [date.timeIntervalSinceReferenceDate, state.rawValue, id.uuidString])
+            id, sql: "UPDATE meetings SET endedAt = ?, state = ?, ending = ? WHERE id = ?",
+            arguments: [
+                date.timeIntervalSinceReferenceDate, state.rawValue, ending?.rawValue,
+                id.uuidString,
+            ])
         Log.store.info(
             "Ended meeting \(id.uuidString, privacy: .public), \(state.rawValue, privacy: .public)"
         )

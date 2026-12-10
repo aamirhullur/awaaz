@@ -13,7 +13,8 @@ struct MeetingPanelContent: View {
         var audioSettings: () -> Void = {}
     }
 
-    let appName: String
+    // ADR 0017 D50
+    let appName: String?
     let appIcon: NSImage?
     let minute: Int
     let isPaused: Bool
@@ -74,7 +75,7 @@ struct MeetingPanelContent: View {
             }
             .frame(width: Brand.Meeting.appIconSize, height: Brand.Meeting.appIconSize)
             .accessibilityHidden(true)
-            Text("\(appName) call")
+            Text(appName.map { "\($0) call" } ?? "Meeting")
                 .font(Brand.Meeting.title)
                 .foregroundStyle(Brand.Color.textPrimary)
                 .lineLimit(1)

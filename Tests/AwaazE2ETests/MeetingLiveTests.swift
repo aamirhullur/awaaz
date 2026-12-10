@@ -94,6 +94,50 @@ extension E2E {
             return found
         }
 
+        // ADR 0017 D50
+        @Test func aMeetingStartedByHandFromTheMenuRecordsEverythingAndEnds() async throws {
+            try await withApp(
+                #function,
+                arguments: { root in
+                    [
+                        MeetingFixture.flag, E2EMode.heardFlag, Self.heard, E2EMode.holdToTalkFlag,
+                        E2EMode.exportFlag,
+                        root.appending(path: "export").path(percentEncoded: false),
+                    ]
+                }
+            ) { app in
+                try #require(app.statusItem).press()
+                try await Wait.until("the start by hand beside the found call") {
+                    app.statusMenuItems.contains {
+                        $0.title == MeetingMenu.recordTitle(Self.parley)
+                    }
+                        && app.statusMenuItems.contains {
+                            $0.title == MeetingMenu.recordTitle(.everyApp)
+                        }
+                }
+                try await app.pressStatusMenuItem(MeetingMenu.recordTitle(.everyApp))
+                try await Wait.until("the recording item") {
+                    Self.item(app).contains("recording a call, 0 minutes")
+                }
+                let panel = try await Self.openPanel(app)
+                _ = try await app.element(.containing("Meeting"), in: panel)
+                _ = try await app.element(.containing(MeetingFixture.theirLines[0]), in: panel)
+                try await app.screenshot(
+                    "meeting-panel-by-hand", window: panel, comparesWithReference: false)
+                try await app.press(.button("End"), in: panel)
+                try await Wait.until("the ordinary item") { !Self.item(app).contains("call") }
+                let byHand = try await Self.exported(app).filter { call in
+                    let meeting = call["meeting"] as? [String: Any]
+                    let lines = call["lines"] as? [[String: Any]] ?? []
+                    return meeting?["appBundleID"] == nil && meeting?["appName"] == nil
+                        && lines.contains {
+                            ($0["text"] as? String)?.contains("Offline mode") == true
+                        }
+                }
+                #expect(byHand.count == 1, "one meeting with no app, holding the call's lines")
+            }
+        }
+
         @Test func aCallLivesInTheMenuBarFromStartToEnd() async throws {
             try await Self.withCall { app in
                 #expect(Self.window(app, holding: "meeting.panel") == nil, "nothing pops up")

@@ -14,6 +14,13 @@ public struct MeetingRecord: Sendable, Equatable, Codable, Identifiable {
         case interrupted
     }
 
+    // ADR 0007 D115
+    /// Why recording stopped on its own, when it did.
+    public enum Ending: String, Sendable, Codable {
+        /// No one spoke on either track for 15 minutes.
+        case quiet
+    }
+
     public var id: UUID
     /// When recording started; every time inside the meeting is seconds from here.
     public var startedAt: Date
@@ -26,12 +33,14 @@ public struct MeetingRecord: Sendable, Equatable, Codable, Identifiable {
     public var state: State
     /// The locale its lines were heard in, such as en-US.
     public var locale: String
+    /// Why recording stopped on its own; nil when the person or the call ended it.
+    public var ending: Ending?
 
     /// Creates a record; a new meeting starts out recording.
     public init(
         id: UUID = UUID(), startedAt: Date, endedAt: Date? = nil, title: String? = nil,
         appBundleID: String? = nil, appName: String? = nil, state: State = .recording,
-        locale: String
+        locale: String, ending: Ending? = nil
     ) {
         self.id = id
         self.startedAt = startedAt
@@ -41,5 +50,6 @@ public struct MeetingRecord: Sendable, Equatable, Codable, Identifiable {
         self.appName = appName
         self.state = state
         self.locale = locale
+        self.ending = ending
     }
 }
