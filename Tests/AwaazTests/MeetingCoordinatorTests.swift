@@ -98,6 +98,11 @@ final class Speakers {
     }
 }
 
+// ADR 0017 D50
+final class Tapped {
+    var apps: [String?] = []
+}
+
 final class FakeCall {
     static let app = "com.example.call"
 
@@ -107,6 +112,8 @@ final class FakeCall {
     let youTrack: FakeTrack
     let inputUse: FakeInputUse
     let host: HostNow
+    // ADR 0017 D50
+    let tapped: Tapped
     var them = Voice()
     var you = Voice()
     private(set) var meeting: UUID?
@@ -116,7 +123,7 @@ final class FakeCall {
 
     init(
         rig: HotkeyTakeTests.Rig, meetings: MeetingCoordinator, callTrack: FakeTrack,
-        youTrack: FakeTrack, inputUse: FakeInputUse, host: HostNow
+        youTrack: FakeTrack, inputUse: FakeInputUse, host: HostNow, tapped: Tapped = Tapped()
     ) {
         self.rig = rig
         self.meetings = meetings
@@ -124,10 +131,16 @@ final class FakeCall {
         self.youTrack = youTrack
         self.inputUse = inputUse
         self.host = host
+        self.tapped = tapped
     }
 
     func start(app: String = FakeCall.app) async throws {
-        try #require(await meetings.start(app: app, name: "Call"))
+        try await start(.found(app: app, name: "Call"))
+    }
+
+    // ADR 0017 D50
+    func start(_ source: MeetingCoordinator.Source) async throws {
+        try #require(await meetings.start(source))
         meeting = meetings.recording?.id
         recordedFrom = played
     }
@@ -269,6 +282,9 @@ nonisolated final class HeardOrder: Sendable {
         systemAudio: @escaping @Sendable () async -> Bool? = { true },
         open: @escaping (URL) -> Void = { _ in },
         callApps: Set<String> = [FakeCall.app],
+        youFails: CaptureError? = nil,
+        youFailures: Int = .max,
+        askMicrophone: @escaping () async -> Bool = { false },
         _ body: (FakeCall) async throws -> Void
     ) async throws {
         try await HotkeyTakeTests().withRig(
@@ -276,12 +292,16 @@ nonisolated final class HeardOrder: Sendable {
             accessibility: window ?? FakeAccessibility()
         ) { rig in
             let callTrack = FakeTrack()
-            let youTrack = FakeTrack()
+            let youTrack = FakeTrack(failing: youFails, times: youFailures)
             let inputUse = FakeInputUse(callApps)
             let host = HostNow()
             let speakers = Speakers(route)
+            let tapped = Tapped()
             var parts = MeetingCoordinator.Parts()
-            parts.callTrack = { _ in callTrack }
+            parts.callTrack = { app in
+                tapped.apps.append(app)
+                return callTrack
+            }
             parts.youTrack = { _ in youTrack }
             parts.inputUse = inputUse
             parts.route = { speakers.route }
@@ -292,12 +312,13 @@ nonisolated final class HeardOrder: Sendable {
             parts.calendar = calendar
             parts.systemAudio = systemAudio
             parts.open = open
+            parts.askMicrophone = askMicrophone
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             await meetings.open(rig.store)
             let call = FakeCall(
                 rig: rig, meetings: meetings, callTrack: callTrack, youTrack: youTrack,
-                inputUse: inputUse, host: host)
+                inputUse: inputUse, host: host, tapped: tapped)
             do {
                 try await body(call)
             } catch {

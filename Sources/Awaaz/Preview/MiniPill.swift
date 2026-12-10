@@ -8,7 +8,7 @@ struct MiniPill: View {
         let status = MiniPillStatus(
             isPaused: appState.isPaused, permissionsMissing: appState.permissionsMissing,
             activity: appState.coordinator.activity,
-            recording: appState.meetings.recording?.appName)
+            recording: appState.meetings.recording)
         let hint = status.hint(
             keyName: appState.settings.hotkey.keyName, toggles: appState.settings.tapsToToggle)
         Button {

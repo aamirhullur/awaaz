@@ -17,9 +17,9 @@ public enum EventMatch {
     /// How long after a call is asked about an event may begin and still name the ask.
     public static let askLead: TimeInterval = 120
 
-    /// The event recorded from `start` in the call app `bundleID`, a browser when `isBrowser` says so, starting at most `lead` after it, or nil when none can be or it is not clear which one is.
+    /// The event recorded from `start` in the call app `bundleID`, a browser when `isBrowser` says so, or any app when `bundleID` is nil, starting at most `lead` after it; nil when none can be or it is not clear which one is.
     public static func event(
-        recordingAt start: Date, in bundleID: String, isBrowser: Bool,
+        recordingAt start: Date, in bundleID: String?, isBrowser: Bool,
         among events: [CalendarEvent],
         lead: TimeInterval = EventMatch.lead
     ) -> CalendarEvent? {
@@ -68,17 +68,16 @@ public enum EventMatch {
     }
 
     static func canBe(
-        _ event: CalendarEvent, recordingAt start: Date, in bundleID: String, isBrowser: Bool,
+        _ event: CalendarEvent, recordingAt start: Date, in bundleID: String?, isBrowser: Bool,
         lead: TimeInterval = EventMatch.lead
     ) -> Bool {
         guard isMeeting(event), start < event.end else { return false }
         let services = event.services
-        guard
-            services.isEmpty
-                || services.contains(where: { $0.runs(in: bundleID, isBrowser: isBrowser) })
-        else {
-            return false
+        // ADR 0017 D50
+        let runs = { (service: CallService) in
+            bundleID.map { service.runs(in: $0, isBrowser: isBrowser) } ?? true
         }
+        guard services.isEmpty || services.contains(where: runs) else { return false }
         let offset = event.start.timeIntervalSince(start)
         return -lateJoin <= offset && offset <= lead
     }
