@@ -57,7 +57,7 @@ import Testing
     }
 
     // ADR 0013 D354
-    @Test func noMainActorTestCarriesATimeLimit() throws {
+    static func found() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for target in Self.mainActorTargets {
             for file in SourceScan.testFiles(under: target) {
@@ -65,8 +65,12 @@ import Testing
                 if !limits.isEmpty { found[file] = limits }
             }
         }
+        return found
+    }
+
+    @Test func noMainActorTestCarriesATimeLimit() throws {
         for difference in SourceScan.differences(
-            found, Self.reviewed,
+            try Self.found(), Self.reviewed,
             rule:
                 "drop the limit, which counts the test's wait for the main actor; a hang still fails at eventually's limit or verify.py's bundle limit (ADR 0013 D354)",
             list: "MainActorTimeLimitsTests.reviewed")
