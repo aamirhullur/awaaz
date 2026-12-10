@@ -14,7 +14,7 @@ cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at
 (ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
-                        [--skip TARGET] [--self-test]
+                        [--skip TARGET] [--self-test] [--from-release]
   (all three checks when none is named)
   --background  runs at background priority, one at a time, and waits for nothing; for the
                 post-commit hook.
@@ -24,6 +24,7 @@ Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--
                 only the Mac that recorded them.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
+  --from-release  runs off GitHub CI; only script/release.sh passes it (script/ci_only.py).
   AWAAZ_SCRATCH_PATH  the build folder for tests, .build-verify when unset; in a worktree,
                 set it to .build so swift test, this script and script/e2e.sh share one build.
 """
@@ -46,6 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "script"))
 import bounded  # noqa: E402
+import ci_only  # noqa: E402
 CACHE = Path.home() / "Library/Caches/awaaz-verify"
 CHECKS = {
     # ADR 0014 D83
@@ -968,6 +970,7 @@ def main():
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--from-release", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         problems = self_test()
@@ -975,6 +978,9 @@ def main():
             say(problem)
         say(f"self-test: {'FAILED' if problems else 'passed'}")
         return 1 if problems else 0
+    # ADR 0014 D128
+    if not args.dry_run and not args.from_release:
+        ci_only.gate("verify.py")
     checks = args.checks or list(CHECKS)
     unknown = [check for check in checks if check not in CHECKS]
     if unknown:

@@ -3,6 +3,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# ADR 0014 D128
+python3 -I "$ROOT_DIR/script/ci_only.py" --gate e2e.sh || exit 2
 # ADR 0013 D337
 source "$ROOT_DIR/script/e2e-paths.sh"
 SCRATCH="$(e2e_scratch "$ROOT_DIR")" || exit 2
