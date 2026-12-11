@@ -969,6 +969,102 @@ def check_expect_mutating(repo):
     return problems
 
 
+TEST_ONLY_ALLOWED = {
+    "Sources/Awaaz/App/AppClock.swift: freeze": "test seam: pins the app's clock and calendar for one test's body",
+    "Sources/Awaaz/E2E/E2EFixture.swift: missedTodayID": "fixture data the E2E app loads; tests find the missed take by it",
+    "Sources/Awaaz/E2E/E2EFixture.swift: todayWords": "fixture data the E2E app loads; tests derive the Today page's expected count from it",
+    "Sources/Awaaz/E2E/E2EFixture.swift: learnedToday": "fixture data the E2E app loads; tests derive the expected learned words from it",
+    "Sources/Awaaz/E2E/E2EFixture.swift: weekTakes": "fixture data the E2E app loads; tests derive the expected week from it",
+    "Sources/Awaaz/E2E/PostedHotkey.swift: appReadEveryPress": "test seam: a test waits until the app has read every posted key press",
+    "Sources/Awaaz/FixAWord/FixLearning.swift: weighed": "test seam: a test waits for the fix weighing in flight to finish",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: eventContext": "test seam: tests read the calendar event the live call matched",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: levelsHeld": "test seam: tests check no audio levels stay held after a phrase",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: hasWindowDue": "test seam: tests check a phrase stays queued rather than dropped",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: readsCallWindow": "test seam: tests check the call window is read only when it should be",
+    "Sources/Awaaz/MenuBar/CardHold.swift: isHolding": "test seam: tests wait for a card's hold to start",
+    "Sources/Awaaz/Take/TakeCoordinator.swift: takePhases": "test seam: tests read every take's phase (ADR 0013 D390)",
+    "Sources/Awaaz/Take/TakeCoordinator.swift: carryCheck": "test seam: tests await the carry check in flight",
+    "Sources/Awaaz/Take/TakeCoordinator.swift: boxLearning": "test seam: tests await the learning from a fixed box in flight",
+    "Sources/Awaaz/Take/TakePruner.swift: pruning": "test seam: tests await the prune in flight",
+    "Sources/AwaazHotkey/HotkeyMonitor.swift: untappedEdges": "test seam: key edges without the event tap (ADR 0013 D398)",
+    "Sources/AwaazInsert/FieldWatchEngine.swift: watchCount": "test seam: tests count the field watches held",
+    "Sources/AwaazInsert/FieldWatchEngine.swift: pendingCount": "test seam: tests count the field watches pending",
+    "Sources/AwaazParakeet/FluidAudio/LiveUnifiedEngine.swift: waitingRuns": "test seam: tests wait for encoder runs queued for their turn",
+    "Sources/AwaazParakeet/UnifiedRecognizer.swift: wholeRunsWaiting": "test seam: tests wait for whole-take runs queued (ADR 0002 D191)",
+    "Sources/AwaazSpeakers/SpeakerPass.swift: mostHeldSeconds": "test seam: tests and the real-call bench bound the audio a pass holds",
+    "Sources/AwaazSpeakers/SpeakerPass.swift: holdsModels": "test seam: tests check a pass lets its models go",
+    "Sources/AwaazSpeakers/SpeakerPass.swift: skippedWindows": "test seam: tests count the windows a pass skipped",
+    "Sources/AwaazWriting/PromptBuilder.swift: PromptBuilder": "unwired, owner decision pending: the only reader of the Apps page's edit level, tone, lists and instruction settings",
+    "Sources/Awaaz/History/HistoryDayDirection.swift: sign": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
+    "Sources/Awaaz/History/HistoryModel.swift: dayDirection": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
+    "Sources/AwaazStore/TakeStore+Meetings.swift: updateLine": "unwired, owner decision pending: no screen lets a person fix a meeting line's text",
+}
+DECLARATION = re.compile(
+    r"(?m)^(?P<modifiers>[ \t]*(?:@[\w.]+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|static|final"
+    r"|override|nonisolated|mutating|nonmutating|lazy|weak|unowned|convenience|required|dynamic|indirect|class|isolated)"
+    r"(?:\([^)\n]*\))?\s+)*)(?P<kind>func|var|let|struct|class|enum|actor|protocol|typealias)\s+(?P<name>[A-Za-z_]\w*)")
+TYPE_BODY = re.compile(r"\b(?:struct|class|enum|actor|extension|protocol)\b")
+DECLARED_NAME = re.compile(
+    r"(?<!func )(?<!var )(?<!let )(?<!case )(?<!struct )(?<!class )(?<!enum )(?<!actor )(?<!protocol )(?<!typealias )"
+    r"(?<![\w])([A-Za-z_]\w*)")
+ASSIGNED_NAME = re.compile(r"(?m)(?:^|[{;])[ \t]*(?:self\.)?([A-Za-z_]\w*)[ \t]*=(?!=)")
+
+
+def test_only_declarations(repo):
+    registries = registries_module()
+    found = []
+    for path in repo.paths:
+        if not (path.startswith("Sources/") and path.endswith(".swift")):
+            continue
+        code = registries.code_of(repo.text(path) or "")
+        matches = list(DECLARATION.finditer(code))
+        stacks = registries.brace_stacks(code, [match.start("kind") for match in matches])
+        for match in matches:
+            modifiers = match.group("modifiers")
+            if re.search(r"\b(?:private|fileprivate)\b(?!\s*\()", modifiers) or re.search(r"\boverride\b|@objc\b|@IBAction\b|@main\b", modifiers):
+                continue
+            headers = registries.headers_of(code, stacks[match.start("kind")])
+            if any(not TYPE_BODY.search(header) or re.search(r"\bprotocol\b", header) for header in headers):
+                continue
+            found.append((path, line_of(code, match.start("kind")), match.group("name")))
+    return found
+
+
+# ADR 0014 D130
+def check_test_only(repo, allowed=None):
+    allowed = TEST_ONLY_ALLOWED if allowed is None else allowed
+    registries = registries_module()
+    uses, tested = {}, set()
+    for path in repo.paths:
+        if not path.endswith(".swift"):
+            continue
+        code = registries.code_of(repo.text(path) or "")
+        if path.startswith("Sources/"):
+            for name in DECLARED_NAME.findall(code):
+                uses[name] = uses.get(name, 0) + 1
+            for name in ASSIGNED_NAME.findall(code):
+                uses[name] -= 1
+        elif path.startswith("Tests/"):
+            tested.update(re.findall(r"[A-Za-z_]\w*", code))
+    problems, flagged = [], set()
+    for path, line, name in test_only_declarations(repo):
+        if name not in tested or uses.get(name, 0):
+            continue
+        key = f"{path}: {name}"
+        flagged.add(key)
+        if key not in allowed:
+            problems.append(problem(path, line, "test-only",
+                f"{name} is used only by Tests, never by the app; wire it in, delete it, or list it in "
+                "TEST_ONLY_ALLOWED in script/lint-repo.py with why only tests need it"))
+    here = "script/lint-repo.py"
+    source = repo.text(here) or ""
+    for key in sorted(set(allowed) - flagged):
+        at = source.find(f'"{key}"')
+        problems.append(problem(here, line_of(source, at) if at >= 0 else 1, "test-only",
+            f"TEST_ONLY_ALLOWED lists {key}, which is no longer a declaration only Tests use; remove the entry"))
+    return problems
+
+
 TREE_RULES = {
     "adr": check_adr,
     "ascii": check_ascii,
@@ -982,6 +1078,7 @@ TREE_RULES = {
     "python-isolated": check_python_isolated,
     "registry": check_registries,
     "expect-mutating": check_expect_mutating,
+    "test-only": check_test_only,
 }
 
 
@@ -1059,6 +1156,39 @@ def expect_mutating_count():
     if len(found) != len(EXPECT_BAD):
         return [f"self-test: expect-mutating: {len(EXPECT_BAD)} bad forms among the good gave {len(found)}: {found}"]
     return []
+
+
+TEST_ONLY_SOURCES = {
+    "Sources/AwaazSpeakers/Sorting.swift": "protocol VoiceSorting {\n    func voicesSoFar() async -> Int?\n}\n",
+    "Sources/AwaazSpeakers/Pass.swift": (
+        "public struct Pass: VoiceSorting {\n    public func voicesSoFar() async -> Int? { nil }\n"
+        "    private(set) var direction = 1\n    mutating func turn() { direction = -1 }\n"
+        "    private func hidden() {}\n    override func spoken() {}\n"
+        "    func run() {\n        let local = \"voicesSoFar\"\n    }\n}\n"),
+    "Sources/Awaaz/App.swift": "let pass = Pass()\nfunc start() { print(pass) }\n",
+}
+TEST_ONLY_TESTS = "@Test func reads() async {\n    _ = await pass.voicesSoFar()\n    _ = pass.direction\n    _ = local\n    hidden()\n    spoken()\n}\n"
+
+
+def test_only_samples():
+    tests = {"Tests/AwaazSpeakersTests/PassTests.swift": TEST_ONLY_TESTS}
+    wired = dict(TEST_ONLY_SOURCES, **{"Sources/Awaaz/App.swift": "let pass = Pass()\nfunc start() { print(pass) }\nfunc show() async {\n    _ = await pass.voicesSoFar()\n    _ = pass.direction\n}\n"})
+    allowed = {"Sources/AwaazSpeakers/Pass.swift: voicesSoFar": "a seam", "Sources/AwaazSpeakers/Pass.swift: direction": "a seam"}
+    return [
+        ("only tests call it, and a protocol requirement and a string name it", dict(TEST_ONLY_SOURCES, **tests), {}, ["voicesSoFar", "direction"]),
+        ("the app calls it", dict(wired, **tests), {}, []),
+        ("listed with a reason", dict(TEST_ONLY_SOURCES, **tests), allowed, []),
+        ("listed but the app calls it", dict(wired, **tests), allowed, ["Pass.swift: direction", "Pass.swift: voicesSoFar"]),
+    ]
+
+
+def test_only_self_test():
+    failures = []
+    for label, files, allowed, wanted in test_only_samples():
+        found = check_test_only(sample_repo(files), allowed)
+        if len(found) != len(wanted) or any(name not in line for name, line in zip(wanted, found)):
+            failures.append(f"self-test: test-only: {label}: wanted {wanted}, found {found}")
+    return failures
 
 
 def self_test():
@@ -1162,7 +1292,8 @@ def self_test():
     if Repo(here, ["script/lint-repo.py"], {}, disk=False).text("script/lint-repo.py") is not None:
         failures.append("self-test: commit: a file missing from the commit was read from the working tree")
     failures += expect_mutating_count()
-    checked = {c[0] for c in cases} | {c[0] for c in pr_cases}
+    failures += test_only_self_test()
+    checked = {c[0] for c in cases} | {c[0] for c in pr_cases} | {"test-only"}
     missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
     failures += [f"self-test: {rule}: no samples" for rule in sorted(missing)]
     return failures
