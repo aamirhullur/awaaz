@@ -5,9 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ "$#" -ne 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "usage: script/snapshot-pull.sh <run-id>"
-  echo "Copies the references a Snapshots workflow run recorded into Tests/AwaazUITests/__Snapshots__,"
+  echo "Copies the references a CI record-snapshots run recorded into Tests/AwaazUITests/__Snapshots__,"
   echo "and its review sheets into .build/snapshot-review, one path printed per sheet. The run must"
-  echo "have recorded this checkout's HEAD. Start one with: gh workflow run Snapshots --ref <branch>"
+  echo "have recorded this checkout's HEAD. Start one with: gh workflow run CI --ref <branch> -f record_snapshots=true"
   [ "$#" -eq 1 ] && exit 0
   exit 64
 fi
@@ -20,10 +20,10 @@ OUT="$ROOT/.build/snapshot-review"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-read -r workflow conclusion sha < <(gh run view "$RUN" --json workflowName,conclusion,headSha \
-  --jq '"\(.workflowName) \(.conclusion) \(.headSha)"')
-if [ "$workflow" != "Snapshots" ]; then
-  echo "run $RUN is a $workflow run, not a Snapshots run" >&2
+read -r recorded conclusion sha < <(gh run view "$RUN" --json jobs,conclusion,headSha \
+  --jq '"\([.jobs[] | select(.name == "record-snapshots")] | length) \(.conclusion) \(.headSha)"')
+if [ "$recorded" != "1" ]; then
+  echo "run $RUN recorded no references; start one with: gh workflow run CI --ref <branch> -f record_snapshots=true" >&2
   exit 1
 fi
 if [ "$conclusion" != "success" ]; then

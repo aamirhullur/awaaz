@@ -13,9 +13,9 @@ Builds and tests run on GitHub's macOS runners. `script/ci_only.py` refuses them
 
 ## Snapshot references
 
-AwaazUITests compares screenshots with references recorded on GitHub's `xcode-27` runner, which draws every screen the same on every run. A pull request that changes a view carries its own new references, recorded by the Snapshots workflow and reviewed in the pull request:
+AwaazUITests compares screenshots with references recorded on GitHub's `xcode-27` runner, which draws every screen the same on every run. A pull request that changes a view carries its own new references, recorded by CI's record-snapshots job and reviewed in the pull request:
 
-1. Push the change, then run `gh workflow run Snapshots --ref <branch>`. It records every reference on the runner and writes a review sheet for each one that differs from main.
+1. Push the change, then run `gh workflow run CI --ref <branch> -f record_snapshots=true`. It records every reference on the runner and writes a review sheet for each one that differs from main.
 2. When the run succeeds, run `script/snapshot-pull.sh <run-id>`. It copies the run's references into `Tests/AwaazUITests/__Snapshots__` and its sheets into `.build/snapshot-review`, and prints each sheet's path.
 3. Look at every sheet, then commit the PNGs and push. Name the changed screens in the pull request's Verification.
 

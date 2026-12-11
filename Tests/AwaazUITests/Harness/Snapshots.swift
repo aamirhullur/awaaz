@@ -49,8 +49,9 @@ enum Snapshots {
         return """
             The references are drawn on GitHub's xcode-27 runner. If the change is meant, or the \
             runner's image now draws differently, record them again there: \
-            gh workflow run Snapshots --ref \(branch), then script/snapshot-pull.sh <run-id>, \
-            look at every sheet it prints, and commit Tests/AwaazUITests/__Snapshots__.
+            gh workflow run CI --ref \(branch) -f record_snapshots=true, then \
+            script/snapshot-pull.sh <run-id>, look at every sheet it prints, and commit \
+            Tests/AwaazUITests/__Snapshots__.
             """
     }
 

@@ -7,7 +7,7 @@ cd "$ROOT"
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   echo "usage: script/snapshot-review.sh [<base>] [<head>]"
   echo "Writes before, after and diff sheets for every snapshot that differs to .build/snapshot-review."
-  echo "The Snapshots workflow runs it on GitHub's runner after recording the references there, and uploads the sheets; script/snapshot-pull.sh <run-id> fetches them. Start one with: gh workflow run Snapshots --ref <branch>"
+  echo "CI's record-snapshots job runs it on GitHub's runner after recording the references there, and uploads the sheets; script/snapshot-pull.sh <run-id> fetches them. Start one with: gh workflow run CI --ref <branch> -f record_snapshots=true"
   exit 0
 fi
 BASE="${1:-origin/main}"

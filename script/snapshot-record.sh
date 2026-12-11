@@ -5,8 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   echo "usage: script/snapshot-record.sh"
-  echo "Records every AwaazUITests reference on GitHub's runner, after the Snapshots workflow's build."
-  echo "Start it with: gh workflow run Snapshots --ref <branch>, then script/snapshot-pull.sh <run-id>"
+  echo "Records every AwaazUITests reference on GitHub's runner, after the build in CI's record-snapshots job."
+  echo "Start it with: gh workflow run CI --ref <branch> -f record_snapshots=true, then script/snapshot-pull.sh <run-id>"
   exit 0
 fi
 python3 -I "$ROOT/script/ci_only.py" --gate snapshot-record.sh || exit 2
