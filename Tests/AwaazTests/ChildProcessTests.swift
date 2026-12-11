@@ -1,5 +1,7 @@
 import AwaazTestSupport
+import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 // ADR 0013 D405
@@ -62,19 +64,113 @@ import Testing
 
     static let shell = URL(filePath: "/bin/sh")
 
-    // ADR 0013 D421
-    static func holders(ofPipesIn pid: pid_t) async -> String {
-        let lsof = URL(filePath: "/usr/sbin/lsof")
-        guard let own = try? await ChildProcess.run(lsof, ["-nP", "-p", "\(pid)"]),
-            let every = try? await ChildProcess.run(lsof, ["-nP"])
-        else { return "lsof did not run" }
-        let ends = Set(
-            own.text.split(separator: "\n").filter { $0.contains("PIPE") }.flatMap {
-                $0.matches(of: /0x[0-9a-f]+/).map { String($0.output) }
-            })
-        return every.text.split(separator: "\n").filter { line in
-            line.contains("PIPE") && ends.contains { line.contains($0) }
-        }.joined(separator: "\n")
+    // ADR 0013 D423
+    static func pipeEnds(of pid: pid_t, _ file: Int32) -> (end: UInt64, other: UInt64)? {
+        var info = pipe_fdinfo()
+        let size = Int32(MemoryLayout<pipe_fdinfo>.size)
+        guard proc_pidfdinfo(pid, file, PROC_PIDFDPIPEINFO, &info, size) == size else { return nil }
+        return (info.pipeinfo.pipe_handle, info.pipeinfo.pipe_peerhandle)
+    }
+
+    static func pipeFiles(of pid: pid_t) -> [Int32] {
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return [] }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var files = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / stride + 32)
+        let got = files.withUnsafeMutableBytes {
+            proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count))
+        }
+        guard got > 0 else { return [] }
+        return files.prefix(Int(got) / stride).filter {
+            $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE)
+        }.map(\.proc_fd)
+    }
+
+    static func name(of pid: pid_t) -> String {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return "gone" }
+        let name = withUnsafeBytes(of: info.pbi_comm) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return pid == getpid() ? "\(name), the test process" : "\(name), parent \(info.pbi_ppid)"
+    }
+
+    static func readEnd(of child: ChildProcess) -> UInt64? {
+        guard let pipe = child.process.standardInput as? Pipe else { return nil }
+        return pipeEnds(of: getpid(), pipe.fileHandleForWriting.fileDescriptor)?.other
+    }
+
+    static func holders(of end: UInt64) -> [String] {
+        let count = proc_listallpids(nil, 0)
+        var pids = [pid_t](repeating: 0, count: Int(max(count, 0)) + 256)
+        let got = pids.withUnsafeMutableBytes {
+            proc_listallpids($0.baseAddress, Int32($0.count))
+        }
+        return pids.prefix(Int(max(got, 0))).filter { $0 > 0 }.flatMap { pid in
+            pipeFiles(of: pid).filter { pipeEnds(of: pid, $0)?.end == end }.map {
+                "pid \(pid) (\(name(of: pid))) file \($0)"
+            }
+        }
+    }
+
+    final class Race: Sendable {
+        let wrote = Mutex<[String]>([])
+        let writing = Mutex(3)
+    }
+
+    static let closesItsInput = ["-c", "exec 0<&-; echo closed >&2; exec sleep 60"]
+
+    static func writeToClosedInput() async throws -> (wrote: Bool, holders: [String]) {
+        let child = try ChildProcess(Self.shell, Self.closesItsInput, input: true)
+        let reader = try #require(Self.readEnd(of: child))
+        let closed = await eventually { child.errorsSoFar == "closed\n" }
+        var wrote = false
+        var holders: [String] = []
+        if closed {
+            do {
+                try child.write(Data(#"{"type":"left"}"#.utf8))
+                wrote = true
+                holders = Self.holders(of: reader)
+            } catch {}
+        }
+        _ = await child.stop()
+        try #require(closed, "the child closed its input")
+        return (wrote, holders)
+    }
+
+    // ADR 0013 D423
+    @Test(.timeLimit(.minutes(1)))
+    func noChildStartedBesideAnotherHoldsItsInputOpen() async throws {
+        let race = Race()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<3 {
+                group.addTask {
+                    for _ in 0..<40 {
+                        let tried = try await Self.writeToClosedInput()
+                        if tried.wrote {
+                            race.wrote.withLock {
+                                $0.append(tried.holders.joined(separator: ", "))
+                            }
+                        }
+                    }
+                    race.writing.withLock { $0 -= 1 }
+                }
+            }
+            for _ in 0..<3 {
+                group.addTask {
+                    while race.writing.withLock({ $0 }) > 0 {
+                        _ = try await ChildProcess.run(URL(filePath: "/usr/bin/true"))
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        let found = race.wrote.withLock { $0 }
+        #expect(
+            found.isEmpty,
+            "\(found.count) of 120 writes to a closed input went through; held by: \(found.map { $0.isEmpty ? "a holder gone before it was listed" : $0 })"
+        )
     }
 
     @Test func aFailedChildsStderrIsInItsReport() async throws {
@@ -266,9 +362,9 @@ import Testing
             }
         }
         var pipes = "not listed"
-        // ADR 0013 D421
-        if closed, failure == nil {
-            pipes = await Self.holders(ofPipesIn: getpid())
+        // ADR 0013 D423
+        if closed, failure == nil, let reader = Self.readEnd(of: child) {
+            pipes = Self.holders(of: reader).joined(separator: "\n")
         }
         _ = await child.stop()
         try #require(closed, "the child closed its input")
