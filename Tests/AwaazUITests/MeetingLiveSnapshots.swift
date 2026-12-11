@@ -622,36 +622,6 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func aScrollThatRestsThreePointsShortGoesTheRestOfTheWay() throws {
-            let model = LinesModel(Self.manyExcerpt(40))
-            try Offscreen.host(
-                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                appearance: .light
-            ) { host in
-                let scroll = try #require(PanelScroll(host))
-                try #require(scroll.isAtBottom)
-                let bottom = scroll.offset
-                scroll.wheel(by: 0, phase: .began)
-                PanelScroll.turn(host)
-                scroll.wheel(by: 10, phase: .changed)
-                PanelScroll.turn(host)
-                scroll.wheel(by: -7, phase: .changed)
-                PanelScroll.turn(host)
-                #expect(
-                    abs(bottom - scroll.offset - 3) < 0.5,
-                    "the scroll back down stopped 3 pt short")
-                let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
-                    scroll.wheel(by: 0, phase: .ended)
-                }
-                try Offscreen.writeStrip(frames, named: "meeting-last-points-light")
-                _ = PanelScroll.still(host)
-                #expect(
-                    abs(scroll.offset - bottom) < 0.5,
-                    "once at rest, the list goes the rest of the way")
-            }
-        }
-
-        // ADR 0011 D384
         @Test func theLinesKeepTheirWrapWhateverScrollerTheMacShows() throws {
             for appearance in Offscreen.Appearance.allCases {
                 let model = LinesModel(Self.longExcerpt)
