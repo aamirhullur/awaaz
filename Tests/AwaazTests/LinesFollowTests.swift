@@ -1207,4 +1207,52 @@ import Testing
             follow.liveEnded(at: Self.bottom) == .stay && follow.isFollowing,
             "the touch that ends a flick down to the bottom")
     }
+
+    @Test func aTouchThatLiftsWithoutScrollingFollowsTheLinesThatCameDuringIt() {
+        var follow = LinesFollow()
+        follow.began()
+        _ = follow.marked(.live, at: Self.bottom)
+        _ = follow.marked(.phase, at: Self.bottom)
+        let grown = Self.place(867, content: 1106)
+        #expect(follow.moved(from: Self.bottom, to: grown, by: .person) == .stay)
+        let ended = follow.liveEnded(at: grown)
+        #expect(
+            ended == .bottom && follow.isFollowing && !follow.showsLatest(at: grown),
+            "fingers that began a gesture and lifted without moving the list leave it following")
+        #expect(follow.settled(at: grown) == .bottom)
+    }
+
+    @Test func aTouchThatSettlesUnderTheJitterStillFollows() {
+        var follow = LinesFollow()
+        follow.began()
+        _ = follow.marked(.live, at: Self.bottom)
+        let nudged = Self.place(866, content: 1106)
+        _ = follow.moved(from: Self.bottom, to: nudged, by: .person)
+        #expect(
+            follow.liveEnded(at: nudged) == .bottom && follow.isFollowing,
+            "1 pt up as fingers settle is not a scroll up")
+    }
+
+    @Test func aTouchThatMovesTheListUpPastTheJitterStopsFollowing() {
+        var follow = LinesFollow()
+        follow.began()
+        _ = follow.marked(.live, at: Self.bottom)
+        let up = Self.place(860, content: 1106)
+        _ = follow.moved(from: Self.bottom, to: up, by: .person)
+        #expect(
+            follow.liveEnded(at: up) == .hold && !follow.isFollowing && follow.showsLatest(at: up),
+            "a move up no wheel mark named is still the person's")
+    }
+
+    @Test func aTouchOnAListThatWasNotFollowingLeavesItWhereItIs() {
+        var follow = LinesFollow()
+        let above = Self.place(600)
+        _ = follow.moved(from: Self.bottom, to: above, by: .person)
+        _ = follow.settled(at: above)
+        follow.began()
+        _ = follow.marked(.live, at: above)
+        let grown = Self.place(600, content: 1106)
+        _ = follow.moved(from: above, to: grown, by: .person)
+        #expect(follow.liveEnded(at: grown) == .hold && !follow.isFollowing)
+    }
 }

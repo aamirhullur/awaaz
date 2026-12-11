@@ -437,6 +437,34 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
+        // ADR 0011 D384
+        @Test func aTouchThatLiftsWithoutScrollingKeepsTheNewestLineInView() throws {
+            let model = LinesModel(Self.manyExcerpt(40))
+            try Offscreen.host(
+                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
+                appearance: .light
+            ) { host in
+                let scroll = try #require(PanelScroll(host))
+                try #require(scroll.isAtBottom)
+                scroll.wheel(by: 0, phase: .began)
+                PanelScroll.turn(host)
+                let grown = scroll.document
+                model.excerpt.add(Self.lines(from: 40, count: 3))
+                try #require(PanelScroll.pump(host) { scroll.document != grown })
+                PanelScroll.turn(host)
+                scroll.wheel(by: 0, phase: .ended)
+                _ = PanelScroll.still(host)
+                #expect(
+                    scroll.isAtBottom, "the lines that came while the fingers rested are in view")
+
+                let before = scroll.document
+                model.excerpt.add(Self.lines(from: 43, count: 1))
+                try #require(PanelScroll.pump(host) { scroll.document != before })
+                _ = PanelScroll.still(host)
+                #expect(scroll.isAtBottom, "and the list follows the next line")
+            }
+        }
+
         @Test func aTrackpadScrollUpStaysWhereThePersonLeftIt() throws {
             let model = LinesModel(Self.manyExcerpt(40))
             try Offscreen.host(
