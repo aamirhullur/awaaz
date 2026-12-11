@@ -51,6 +51,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Fingers that touch the trackpad over the live meeting panel and lift without scrolling no longer leave the newest lines hidden below with Latest showing: the panel catches up to the lines that came during the touch and keeps following.
 - Latest on a long call in the live meeting panel now lands on the newest line. On a call of a few thousand lines it could stop tens to over a thousand points short, with Latest still showing, when lines near the bottom were measured taller after the scroll had landed. The panel now moves its own scrolls itself and follows the lines down as they are measured.
 - Telling a call's voices apart no longer uses the Core ML call that crashed twice on the test Macs, which have no Neural Engine: there, one prediction could still be finishing inside Core ML when the next began with a different amount of audio. Each prediction now finishes before the next starts. The crash has not been seen on a person's Mac.
 - The live meeting panel no longer rests a few points short of the newest line while it follows. When lines near the bottom were measured shorter as the panel scrolled to a new line, it could stop 2 or 3 points above the bottom, with the last line cut, until the next line came. It now goes the rest of the way.
