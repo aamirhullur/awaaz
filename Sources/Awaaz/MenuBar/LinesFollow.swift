@@ -59,6 +59,14 @@ nonisolated struct LinesFollow: Equatable {
         case bottom
     }
 
+    enum Mark: Equatable {
+        case liveStarted
+        case liveEnded
+        case wheelBegan
+        case wheel(Toward)
+        case scroller(Toward)
+    }
+
     private(set) var isFollowing = true
     var assisted = false
     private var asked = Scroll.stay
@@ -72,6 +80,34 @@ nonisolated struct LinesFollow: Equatable {
 
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
+    }
+
+    // ADR 0011 D384
+    mutating func heard(_ mark: Mark, at place: Place) -> Scroll {
+        switch mark {
+        case .liveStarted:
+            return marked(.live, at: place)
+        case .liveEnded:
+            return liveEnded(at: place)
+        case .wheelBegan:
+            began()
+            return .stay
+        case .wheel(let way):
+            went(way)
+            return wheeled(way, at: place)
+        case .scroller(let way):
+            went(way)
+            return marked(.scroller, at: place)
+        }
+    }
+
+    private mutating func wheeled(_ way: Toward, at place: Place) -> Scroll {
+        guard way == .top, isFollowing, !reading, place.offset >= Self.least else { return .stay }
+        asked = .stay
+        from = nil
+        scrolling = false
+        isFollowing = false
+        return .hold
     }
 
     mutating func began() {
@@ -125,7 +161,9 @@ nonisolated struct LinesFollow: Equatable {
             read(to: new)
             return .stay
         }
-        if assisted, isFollowing, new.offset < old.offset, new.offset != from, !new.isAtBottom {
+        if assisted, mover != .list, isFollowing, new.offset < old.offset, new.offset != from,
+            !new.isAtBottom
+        {
             asked = .stay
             from = nil
             scrolling = false
