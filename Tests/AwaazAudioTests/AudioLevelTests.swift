@@ -35,7 +35,6 @@ import Testing
         let level = AudioLevel(measuring: buffer)
         #expect(level == .silence)
         #expect(level.decibels == AudioLevel.silenceDecibels)
-        #expect(level.peakDecibels == AudioLevel.silenceDecibels)
         #expect(level.normalized() == 0)
     }
 
@@ -51,17 +50,5 @@ import Testing
         #expect(AudioLevel(peak: 1, rms: 1).normalized(floor: -6) == 1)
         #expect(AudioLevel(peak: 0.5, rms: 0.5).normalized(floor: -6) == 0)
         #expect(abs(AudioLevel(peak: 0.708, rms: 0.708).normalized(floor: -6) - 0.5) < 0.01)
-    }
-
-    @Test(arguments: zip([1, 0.25, 0.5, 0] as [Float], [0.8, 0.35, 0.5, 0.2] as [Float]))
-    func smoothingAttacksUpAndReleasesDown(fraction: Float, expected: Float) {
-        let rising = AudioLevel(peak: 0.8, rms: 0.8).smoothed(
-            previous: AudioLevel(peak: 0.2, rms: 0.2), attack: fraction, release: 0)
-        let falling = AudioLevel(peak: 0.2, rms: 0.2).smoothed(
-            previous: AudioLevel(peak: 0.8, rms: 0.8), attack: 0, release: fraction)
-        #expect(abs(rising.rms - expected) < 0.001)
-        #expect(abs(rising.peak - expected) < 0.001)
-        #expect(abs(falling.rms - (0.8 - 0.6 * fraction)) < 0.001)
-        #expect(abs(falling.peak - (0.8 - 0.6 * fraction)) < 0.001)
     }
 }

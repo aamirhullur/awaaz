@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Awaaz
@@ -42,6 +43,28 @@ import Testing
         }
         for line in lines where line.contains("AnyTransition") || line.contains(".combined(with:") {
             Issue.record("\(file) builds its own transition: \(line)")
+        }
+    }
+}
+
+nonisolated extension Brand.Motion.RowSwap {
+    func outgoingOpacity(elapsed: Double) -> Double {
+        1 - removal.progress(elapsed: elapsed)
+    }
+
+    func incomingOpacity(elapsed: Double) -> Double {
+        insertion.progress(elapsed: elapsed - insertionDelay)
+    }
+}
+
+nonisolated extension Brand.Motion.RowSwap.Curve {
+    func progress(elapsed: Double) -> Double {
+        guard elapsed > 0 else { return 0 }
+        switch self {
+        case .spring(let spring):
+            return spring.value(target: 1.0, time: elapsed)
+        case .eased(let curve, let duration):
+            return elapsed < duration ? curve.value(at: elapsed / duration) : 1
         }
     }
 }
