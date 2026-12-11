@@ -13,9 +13,15 @@ import Testing
         SourceScan.regex(#"\b(class|struct|enum|actor|protocol|typealias)\s+\w*(Manager|Helper)\b"#)
     }
     static var getter: Regex<AnyRegexOutput> { SourceScan.regex(#"\bfunc\s+get[A-Z]\w*"#) }
-    static var awaitedPrediction: Regex<AnyRegexOutput> {
-        SourceScan.regex(#"\bawait\s+[\w.]+\.predictions?\s*\(\s*from:"#)
-    }
+    static var prediction: Regex<AnyRegexOutput> { SourceScan.regex(#"\bprediction\b"#) }
+    static var batch: Regex<AnyRegexOutput> { SourceScan.regex(#"\bpredictions\b"#) }
+    static var asynchronous: Regex<AnyRegexOutput> { SourceScan.regex(#"\b(await|async)\b"#) }
+    static let allowedPredictions: [String: SourceScan.Review] = [
+        "AwaazSpeakers/MLModel+Now.swift": .init(
+            ["try prediction(from: input, options: options)"],
+            "predictionNow itself, the synchronous call every speaker model goes through"
+        )
+    ]
     static var logHandle: Regex<AnyRegexOutput> {
         SourceScan.regex(#"\b(Logger|OSSignposter|OSLog)\s*\(\s*subsystem:\s*(?<subsystem>[^,]+),"#)
     }
@@ -96,15 +102,21 @@ import Testing
         }
     }
 
-    @Test func anAwaitedPredictionIsFound() {
+    // ADR 0016 D27
+    static func coreMLPredictions(in text: String) -> [String] {
+        SourceScan.statements(of: text).filter {
+            $0.code.contains(Self.prediction)
+                || ($0.code.contains(Self.batch) && $0.code.contains(Self.asynchronous))
+        }.map(\.text)
+    }
+
+    @Test func theSynchronousPredictionsAreLeftAlone() {
         let code = """
-            let output = try await model.prediction(from: provider, options: options)
-            _ = try await self.pldaRhoModel.prediction(
-                from: provider, options: options)
             let now = try model.predictionNow(from: provider, options: options)
             let batch = try fbankModel.predictions(from: batch, options: options)
+            let said = "a prediction"  // the prediction
             """
-        #expect(Self.count(Self.awaitedPrediction, in: code) == 2)
+        #expect(Self.coreMLPredictions(in: code).isEmpty)
     }
 
     @Test func everyCoreMLPredictionButTheSynchronousOneIsFound() {
@@ -119,18 +131,21 @@ import Testing
             protocol Encoding { func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider }
             let batches = try await model.predictions(from: batch, options: options)
             """
-        #expect(Self.count(Self.awaitedPrediction, in: code) == 8)
+        #expect(Self.coreMLPredictions(in: code).count == 8)
     }
 
     // ADR 0016 D27
-    @Test func theSpeakerModelsNeverAwaitAPrediction() throws {
+    @Test func theSpeakerModelsPredictOnlyThroughPredictionNow() throws {
+        var found: [String: [String]] = [:]
         for file in SourceScan.files() where file.hasPrefix("AwaazSpeakers/") {
-            let count = Self.count(Self.awaitedPrediction, in: try SourceScan.text(of: file))
-            #expect(
-                count == 0,
-                "\(file) awaits \(count) Core ML predictions; call predictionNow, never the async prediction (ADR 0016 D27)"
-            )
+            let calls = Self.coreMLPredictions(in: try SourceScan.text(of: file))
+            if !calls.isEmpty { found[file] = calls }
         }
+        let messages = SourceScan.differences(
+            found, Self.allowedPredictions,
+            rule: "call predictionNow, never Core ML's async prediction (ADR 0016 D27)",
+            list: "CodeRulesTests.allowedPredictions")
+        #expect(messages.isEmpty, "\(messages.joined(separator: "\n"))")
     }
 
     // ADR 0012 D29
