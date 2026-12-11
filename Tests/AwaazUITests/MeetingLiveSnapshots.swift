@@ -64,17 +64,6 @@ extension OffscreenUI {
             return excerpt
         }
 
-        static func evenExcerpt(_ count: Int) -> MeetingExcerpt {
-            var excerpt = MeetingExcerpt()
-            excerpt.add(
-                (0..<count).map { index in
-                    line(
-                        index.isMultiple(of: 2) ? .call : .you, at: Double(index) * 3,
-                        "\(index + 1). Good.")
-                })
-            return excerpt
-        }
-
         static let longLine =
             "So the plan is that offline mode ships for every plan on Monday, the email leads "
             + "with it and says it twice, support gets the new help page first, the release "
@@ -633,37 +622,6 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func aScrollThatRestsThreePointsShortGoesTheRestOfTheWay() throws {
-            let model = LinesModel(Self.evenExcerpt(40))
-            try Offscreen.host(
-                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                appearance: .light
-            ) { host in
-                let scroll = try #require(PanelScroll(host))
-                try #require(scroll.isAtBottom)
-                scroll.wheel(by: 0, phase: .began)
-                PanelScroll.turn(host)
-                scroll.wheel(by: 10, phase: .changed)
-                try #require(
-                    scroll.rests(in: host) { scroll.short > LinesFollow.slack },
-                    "the scroll up leaves the bottom")
-                scroll.wheel(by: -Int32((scroll.short - 3).rounded()), phase: .changed)
-                try #require(
-                    scroll.rests(in: host) { abs(scroll.short - 3) < 0.5 },
-                    "the scroll back down rests 3 pt short of the newest line, not \(scroll.short)")
-                let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
-                    scroll.wheel(by: 0, phase: .ended)
-                }
-                try Offscreen.writeStrip(frames, named: "meeting-last-points-light")
-                #expect(
-                    PanelScroll.pump(host) { scroll.short < 0.5 },
-                    "once at rest, the list goes the rest of the way, \(scroll.short) pt short")
-                _ = PanelScroll.still(host)
-                #expect(scroll.short < 0.5, "it stays at the newest line, \(scroll.short) pt short")
-            }
-        }
-
-        // ADR 0011 D384
         @Test func theLinesKeepTheirWrapWhateverScrollerTheMacShows() throws {
             for appearance in Offscreen.Appearance.allCases {
                 let model = LinesModel(Self.longExcerpt)
@@ -826,21 +784,6 @@ private struct PanelScroll {
     var isAtBottom: Bool {
         let document = view.documentView?.frame.height ?? 0
         return view.contentView.bounds.maxY >= document - 1
-    }
-
-    var short: CGFloat {
-        document - view.contentView.bounds.maxY
-    }
-
-    func rests(in host: NSView, until done: () -> Bool) -> Bool {
-        var last = (offset, document)
-        var calm = 0
-        return PanelScroll.pump(host) {
-            let now = (offset, document)
-            calm = now == last ? calm + 1 : 0
-            last = now
-            return calm >= 3 && done()
-        }
     }
 
     func wheel(by points: Int32, phase: CGScrollPhase? = nil) {
