@@ -151,9 +151,9 @@ struct AppsPage: View {
         let apps =
             switch profile.bundleIDs.count {
             case 0: "It covers no apps yet."
-            case 1: "Its app goes back to the default level, under Everything else."
+            case 1: "Its app goes back under Everything else."
             default:
-                "Its \(profile.bundleIDs.count) apps go back to the default level, under Everything else."
+                "Its \(profile.bundleIDs.count) apps go back under Everything else."
             }
         return AwaazConfirmation(
             title: "Delete \(name)?", message: "\(apps) This cannot be undone.",

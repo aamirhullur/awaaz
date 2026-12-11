@@ -5,46 +5,11 @@ struct ProfileEditor: View {
     let profile: AppProfile
     let save: (AppProfile) -> Void
     let delete: (() -> Void)?
-    var sample: LevelSample = .fixed
-    @State private var showsChanges = true
 
+    // ADR 0006 D47
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            label("How much awaaz edits in \(profile.destination)")
-            LevelSlider(level: binding(\.rewriteLevel))
-            LevelSampleCard(
-                changes: sample.changes(at: profile.rewriteLevel),
-                destination: profile.destination, showsChanges: $showsChanges
-            )
-            .padding(.top, Brand.Spacing.lg)
-            .padding(.bottom, Brand.Spacing.xl - Brand.Spacing.xs)
-            row("Tone", detail: profile.tone.detail) {
-                // ADR 0011 D200
-                ViewThatFits(in: .horizontal) {
-                    AwaazSegmented(
-                        title: "Tone", options: AppProfile.Tone.allCases,
-                        selection: binding(\.tone), label: \.title)
-                    Picker("Tone", selection: binding(\.tone)) {
-                        ForEach(AppProfile.Tone.allCases, id: \.self) { tone in
-                            Text(tone.title).tag(tone)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                .accessibilityIdentifier("apps.profile.tone")
-            }
-            row(
-                "Lists when you count things out",
-                detail: "Off, and a take stays one paragraph, as a prompt to an agent should."
-            ) {
-                Toggle("Lists when you count things out", isOn: binding(\.allowsLists))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .accessibilityIdentifier("apps.profile.lists")
-            }
-            instructionRow
+            apps
             if delete != nil {
                 row("Name", detail: "How this profile reads in the list and on a take.") {
                     TextField("Name", text: binding(\.name))
@@ -53,8 +18,8 @@ struct ProfileEditor: View {
                         .frame(maxWidth: Brand.Window.tableHistoryLeadingColumnWidth * 3 / 2)
                         .accessibilityIdentifier("apps.profile.name")
                 }
+                .padding(.top, Brand.Spacing.xl)
             }
-            apps
             if let delete {
                 Button("Delete Profile...", systemImage: Brand.Symbol.delete, role: .destructive) {
                     delete()
@@ -64,6 +29,10 @@ struct ProfileEditor: View {
                 .accessibilityIdentifier("apps.profile.delete")
             }
         }
+    }
+
+    static func heading(for profile: AppProfile) -> String {
+        profile.id == AppProfile.default.id ? "Apps" : "Apps in \(profile.name)"
     }
 
     private func label(_ text: String) -> some View {
@@ -110,32 +79,10 @@ struct ProfileEditor: View {
         }
     }
 
-    private var instructionRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Divider()
-            VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
-                titled(
-                    "Extra instruction",
-                    detail: "Anything the writer should know about \(profile.destination).")
-                TextField(
-                    "Extra instruction", text: instruction,
-                    prompt: Text("Code names stay as I spell them."), axis: .vertical
-                )
-                .labelsHidden()
-                .lineLimit(
-                    Brand.Window.instructionMinimumLines...Brand.Window.instructionMaximumLines
-                )
-                .awaazField(multiline: true)
-                .accessibilityIdentifier("apps.profile.instruction")
-            }
-            .padding(.vertical, Brand.Spacing.md)
-        }
-    }
-
     private var apps: some View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
-                label("Apps")
+                label(Self.heading(for: profile))
                 if profile.id != AppProfile.default.id {
                     Text(profile.bundleIDs.count, format: .number)
                         .font(Brand.Font.historyMeta)
@@ -154,7 +101,6 @@ struct ProfileEditor: View {
                 }
             }
         }
-        .padding(.top, Brand.Spacing.xl)
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<AppProfile, Value>) -> Binding<Value> {
@@ -163,16 +109,6 @@ struct ProfileEditor: View {
             set: { value in
                 var changed = profile
                 changed[keyPath: keyPath] = value
-                save(changed)
-            })
-    }
-
-    private var instruction: Binding<String> {
-        Binding(
-            get: { profile.prompt ?? "" },
-            set: { text in
-                var changed = profile
-                changed.prompt = text.isEmpty ? nil : text
                 save(changed)
             })
     }

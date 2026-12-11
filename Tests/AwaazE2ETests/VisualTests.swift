@@ -34,7 +34,7 @@ enum VisualChecks {
         case .apps:
             [
                 .id("page.subtitle"), .id("apps.addApp"), .id("apps.profileList.terminal"),
-                .id("apps.level"),
+                .id("apps.profileApps"),
             ]
         case .privacy:
             [
