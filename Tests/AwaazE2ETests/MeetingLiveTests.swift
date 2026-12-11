@@ -547,6 +547,10 @@ extension E2E {
         // ADR 0013 D416
         @Test func aTakeWithThePanelOpenGivesWayBeforeReadingTheAppInFront() async throws {
             try Skip.unlessThePersonIsAway()
+            var quit: AppSession?
+            var seeded = Set<UUID>()
+            let pressed = Date.now
+            var seen = ""
             try await FrontStandIn.inFront(field: Self.selected) {
                 let standIn = try #require(SystemFocus.frontPID, "the stand-in in front")
                 try await Wait.until("the stand-in's words selected in its field") {
@@ -559,9 +563,11 @@ extension E2E {
                         Self.holdsTheKeys(app)
                     }
                     let focused = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
-                    let store = try Self.store(of: app)
-                    let seeded = Set(app.fixture.takes.map(\.id))
-                    let pressed = Date.now
+                    quit = app
+                    seeded = Set(app.fixture.takes.map(\.id))
+                    let stored = try await Wait.value("the count of stored takes") {
+                        app.storedTakes
+                    }
                     let timeline = FocusTimeline(app: app, standIn: standIn)
                     timeline.note("press")
                     app.keys(.press)
@@ -572,15 +578,22 @@ extension E2E {
                     }
                     timeline.note("release")
                     app.keys(.release)
-                    let take = try await Wait.value("the take in the store", timeout: .seconds(10))
-                    {
-                        timeline.sample()
-                        return try store.takes(since: pressed).first { !seeded.contains($0.id) }
+                    do {
+                        // ADR 0013 D420
+                        try await Wait.until("the take in the store", timeout: .seconds(10)) {
+                            timeline.sample()
+                            return app.storedTakes == stored + 1
+                        }
+                    } catch {
+                        // ADR 0013 D420
+                        throw E2EError(
+                            "\(error); the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
+                        )
                     }
                     timeline.note("stored")
                     let after = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
                     let field = Self.focusedField(of: standIn) == nil ? "had no" : "had its"
-                    let seen =
+                    seen =
                         "while the panel held the keys, Accessibility named \(focused) as the focused app; once it gave way it named \(after), and the stand-in \(field) focused field; the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
                     let notes = Self.pressReadLines(of: app)
                     let gives = notes.firstIndex { $0.hasSuffix("press, gives way: true") }
@@ -594,11 +607,14 @@ extension E2E {
                     #expect(
                         notes.contains { $0.hasSuffix("transcript waits for the read") },
                         "the transcript waits for the read; \(seen)")
-                    #expect(
-                        take.appBundleID == FrontStandIn.bundleID,
-                        "the take names the app in front; \(seen)")
                 }
             }
+            let store = try Self.store(of: try #require(quit))
+            let take = try #require(
+                try store.takes(since: pressed).first { !seeded.contains($0.id) })
+            #expect(
+                take.appBundleID == FrontStandIn.bundleID,
+                "the take names the app in front; \(seen)")
         }
 
         // ADR 0013 D416
@@ -652,8 +668,11 @@ extension E2E {
             return "process \(pid)"
         }
 
+        // ADR 0013 D420
         static func store(of app: AppSession) throws -> TakeStore {
-            try TakeStore(
+            try #require(
+                !app.isRunning, "the test opens the app's store only once the app has quit")
+            return try TakeStore(
                 directory: E2EMode.storeDirectory(in: app.root),
                 custody: try E2EMode.custody(in: app.root), sweepsAudio: false)
         }
