@@ -64,6 +64,17 @@ extension OffscreenUI {
             return excerpt
         }
 
+        static func evenExcerpt(_ count: Int) -> MeetingExcerpt {
+            var excerpt = MeetingExcerpt()
+            excerpt.add(
+                (0..<count).map { index in
+                    line(
+                        index.isMultiple(of: 2) ? .call : .you, at: Double(index) * 3,
+                        "\(index + 1). Good.")
+                })
+            return excerpt
+        }
+
         static let longLine =
             "So the plan is that offline mode ships for every plan on Monday, the email leads "
             + "with it and says it twice, support gets the new help page first, the release "
@@ -623,7 +634,7 @@ extension OffscreenUI {
 
         // ADR 0011 D384
         @Test func aScrollThatRestsThreePointsShortGoesTheRestOfTheWay() throws {
-            let model = LinesModel(Self.manyExcerpt(40))
+            let model = LinesModel(Self.evenExcerpt(40))
             try Offscreen.host(
                 PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
                 appearance: .light
