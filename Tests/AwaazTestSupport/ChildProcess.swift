@@ -34,6 +34,15 @@ public final class ChildProcess: Sendable {
 
     public static let sigkillAfterSigterm = Duration.seconds(5)
 
+    // ADR 0013 D423
+    private static let launching = Mutex(())
+
+    private static func keptFromChildren(_ handle: FileHandle) throws {
+        guard fcntl(handle.fileDescriptor, F_SETFD, FD_CLOEXEC) != -1 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL)
+        }
+    }
+
     private final class Ended: Sendable {
         let finished = Mutex<Finished?>(nil)
     }
@@ -60,39 +69,52 @@ public final class ChildProcess: Sendable {
         process.arguments = arguments
         if let environment { process.environment = environment }
         process.currentDirectoryURL = directory
-        let pipe = takesInput ? Pipe() : nil
-        if let pipe {
-            // ADR 0013 D405
-            guard fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL)
-            }
-            process.standardInput = pipe
-        }
-        input = pipe?.fileHandleForWriting
         let (endings, sink) = AsyncStream.makeStream(of: (exited: Bool, status: Int32).self)
         process.terminationHandler = { process in
             sink.yield((process.terminationReason == .exit, process.terminationStatus))
             sink.finish()
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var opened: [FileHandle] = []
+        for file in Set([outputFile, errorsFile]) {
+            FileManager.default.createFile(atPath: file.path(percentEncoded: false), contents: nil)
+        }
+        let child = process
+        let launched: (input: FileHandle?, opened: [FileHandle])
         do {
-            for file in Set([outputFile, errorsFile]) {
-                FileManager.default.createFile(
-                    atPath: file.path(percentEncoded: false), contents: nil)
+            // ADR 0013 D423
+            launched = try Self.launching.withLock { _ in
+                var opened: [FileHandle] = []
+                do {
+                    let pipe = takesInput ? Pipe() : nil
+                    if let pipe {
+                        try Self.keptFromChildren(pipe.fileHandleForReading)
+                        try Self.keptFromChildren(pipe.fileHandleForWriting)
+                        // ADR 0013 D405
+                        guard
+                            fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1
+                        else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINVAL) }
+                        child.standardInput = pipe
+                    }
+                    let written = try FileHandle(forWritingTo: outputFile)
+                    opened.append(written)
+                    let errors = errorsInOutput ? written : try FileHandle(forWritingTo: errorsFile)
+                    if errors !== written { opened.append(errors) }
+                    for handle in opened { try Self.keptFromChildren(handle) }
+                    child.standardOutput = shown ?? written
+                    child.standardError = errors
+                    try child.run()
+                    return (pipe?.fileHandleForWriting, opened)
+                } catch {
+                    for handle in opened { try? handle.close() }
+                    throw error
+                }
             }
-            let written = try FileHandle(forWritingTo: outputFile)
-            opened.append(written)
-            let errors = errorsInOutput ? written : try FileHandle(forWritingTo: errorsFile)
-            if errors !== written { opened.append(errors) }
-            process.standardOutput = shown ?? written
-            process.standardError = errors
-            try process.run()
         } catch {
-            for handle in opened { try? handle.close() }
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
+        input = launched.input
+        let opened = launched.opened
         let ended = Ended()
         self.ended = ended
         finishedRun = Task { [opened] in
