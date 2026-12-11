@@ -17,18 +17,17 @@ struct ProfileRow: View {
                 .foregroundStyle(Brand.Color.textPrimary)
                 .lineLimit(1)
             Spacer(minLength: Brand.Spacing.xs)
-            Text(profile.rewriteLevel.title)
-                .font(Brand.Font.historyMeta)
-                .foregroundStyle(Brand.Color.textTertiary)
+            if profile.id != AppProfile.default.id {
+                Text(profile.bundleIDs.count, format: .number)
+                    .font(Brand.Font.historyMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(Brand.Color.textTertiary)
+                    .accessibilityLabel(profile.summary)
+            }
         }
-        .help(help)
+        .help("\(profile.summary).")
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("apps.profileList." + profile.id)
-    }
-
-    private var help: String {
-        profile.id == AppProfile.default.id
-            ? "Every app without a profile of its own. \(profile.summary)." : "\(profile.summary)."
     }
 
     private var everyOtherApp: some View {

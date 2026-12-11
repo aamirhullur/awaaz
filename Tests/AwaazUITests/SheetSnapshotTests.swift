@@ -56,7 +56,7 @@ extension OffscreenUI {
             try await UIWorld.run { _ in
                 let sheet = AppChooserSheet(
                     title: "Add an app",
-                    message: "Give it a profile of its own, so dictation reads its way there.",
+                    message: AppsPage.addAppMessage,
                     marked: [E2EFixture.textEdit.bundleID: "In TextEdit"],
                     identifier: "apps.addApp", catalog: UIWorld.catalog, choose: { _, _ in })
                 assertSheet(sheet, named: "addApp", width: Brand.Sheet.wideWidth)
@@ -67,7 +67,7 @@ extension OffscreenUI {
             try await UIWorld.run { _ in
                 let sheet = AppChooserSheet(
                     title: "Add an app to this profile",
-                    message: "Dictation in it then reads the way this profile says.",
+                    message: ProfileAppsTable.addAppMessage,
                     excluded: Set(E2EFixture.textEditProfile.bundleIDs),
                     identifier: "apps.profileApps.addApp", catalog: UIWorld.catalog,
                     choose: { _, _ in })
