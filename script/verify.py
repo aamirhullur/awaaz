@@ -479,10 +479,12 @@ def compiler_errors(text):
     return list(errors.items())
 
 
+# ADR 0013 D425
 def test_issues(text):
     """Every issue a test log records, with its detail lines, by test, in the order each test
     first recorded one: Swift Testing's `recorded an issue` with the lines under it, and
-    XCTest's `file:line: error:`."""
+    XCTest's `file:line: error:`. An indented line with nothing on it is a blank line inside
+    a message of many paragraphs, so it is left out and the issue goes on past it."""
     issues = {}
     current = None
     for line in text.splitlines():
@@ -493,8 +495,9 @@ def test_issues(text):
                     else f"{xctest.group(1)}.{xctest.group(2)}")
             current = issues.setdefault(name, [])
             current.append(line)
-        elif current is not None and line[:1] in ("\u21b3", " ", "\t") and line.strip():
-            current.append(line)
+        elif current is not None and line[:1] in ("\u21b3", " ", "\t"):
+            if line.strip():
+                current.append(line)
         else:
             current = None
     return list(issues.items())
@@ -758,6 +761,18 @@ def self_test():
     expect("address annotation, main actor", [
         "::error title=AddressSanitizer::heap-use-after-free at readAfterFree() Buffer.swift:5, "
         "running aFreedBufferIsReadOnTheMainActor()"], [annotation("address", main_actor, marker)])
+
+    # ADR 0013 D425
+    paragraphs = ("\u2718 Test a() recorded an issue at A.swift:1:1: Issue recorded\n"
+                  "\u21b3 Snapshot \"a\" does not match reference.\n  \n  @\u2212\n  \n"
+                  "  record them again there: gh workflow run CI\n"
+                  "\u2718 Test run with 1 test in 1 suite failed after 0.1 seconds with 1 issue.\n")
+    shown = test_report(paragraphs, None, [Path("a.log")], [SHOWN_IN_ALL])
+    expect("issue of many paragraphs", ["does not match reference.", "record them again there"],
+           shown)
+    if len(shown) != 4 or any("Test run with" in line for line in shown):
+        problems.append("self-test: issue of many paragraphs: the report shows other lines:\n"
+                        + "\n".join(shown))
 
     many = "".join(f"\u2718 Test t{n}() recorded an issue at A.swift:1:1: Expectation failed\n"
                    + "\u21b3 detail\n" * 49 for n in range(12))
