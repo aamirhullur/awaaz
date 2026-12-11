@@ -216,15 +216,6 @@ struct TodaySummary: Equatable {
         style.timeZone = calendar.timeZone
         return date.formatted(style)
     }
-
-    static func dateLine(
-        _ now: Date, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent
-    ) -> String {
-        var style = Date.FormatStyle(locale: locale, calendar: calendar).weekday(.wide).day()
-            .month(.wide)
-        style.timeZone = calendar.timeZone
-        return now.formatted(style)
-    }
 }
 
 struct TodaySpan: Equatable {

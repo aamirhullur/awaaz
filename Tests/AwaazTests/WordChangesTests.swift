@@ -57,7 +57,7 @@ import Testing
         let changes = WordChanges(said: "um so can you uh check", written: "Can you check?")
         #expect(changes.result.allSatisfy { $0.kind != .removed })
         #expect(changes.resultText == "Can you check?")
-        #expect(changes.saidText == "um so Can you uh check")
+        #expect(String(HistoryHeard.heard(changes).characters) == "um so Can you uh check")
     }
 
     @Test func emptyTextOnEitherSideIsAllOneChange() {
@@ -82,7 +82,7 @@ import Testing
         let sample = LevelSample.fixed
         let changes = sample.changes(at: level)
         #expect(changes.resultText == (try #require(sample.written[level])))
-        #expect(changes.saidText.lowercased() == sample.said.lowercased())
+        #expect(String(HistoryHeard.heard(changes).characters).lowercased() == sample.said.lowercased())
     }
 
     @Test func eachLevelChangesMoreThanTheOneBelow() {
