@@ -7,13 +7,16 @@ import Testing
 
 @Suite struct ProfilesModelTests {
     @Test(
-        "the summary names the tone and the edit level",
+        "the summary counts the apps a profile covers",
         arguments: [
-            (AppProfile.terminal, "Plain, light edits"),
-            (.chat, "Casual, standard edits"),
-            (.mail, "Professional, full edits"),
-            (.docs, "Neutral, full edits"),
-            (.default, "Neutral, standard edits"),
+            (AppProfile.terminal, "10 apps"),
+            (E2EFixture.textEditProfile, "1 app"),
+            (
+                AppProfile(
+                    id: "empty", name: "Empty", bundleIDs: [], tone: .neutral, allowsLists: true,
+                    rewriteLevel: .standard), "No apps yet"
+            ),
+            (.default, "Every app without a profile of its own"),
         ])
     func summary(profile: AppProfile, expected: String) {
         #expect(profile.summary == expected)

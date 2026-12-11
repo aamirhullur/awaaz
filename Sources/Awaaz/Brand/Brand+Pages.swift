@@ -18,8 +18,6 @@ extension Brand.Window {
     static let tabGapNarrow: CGFloat = 12
     static let searchFieldWidth: CGFloat = 190
     static let searchFieldNarrowWidth: CGFloat = 150
-    static let instructionMinimumLines: Int = 3
-    static let instructionMaximumLines: Int = 8
     static let cardGap: CGFloat = 14
     static let cardHeadingGap: CGFloat = 6
 }
@@ -32,20 +30,6 @@ extension Brand.Window {
     // ADR 0011 D49
     static let appsDetailMaxWidth: CGFloat = 560
     static let appsColumnGap: CGFloat = 28
-    static let changeTintOpacity: Double = 0.14
-    // ADR 0011 D50
-    static let sampleLineSpacing: CGFloat = 7
-    static let levelTrackHeight: CGFloat = 4
-    static let levelKnobSize: CGFloat = 18
-    static let levelKnobShadowRadius: CGFloat = 1.5
-    static let levelKnobShadowOpacity: Double = 0.25
-    static let levelKnobShadowOffset: CGFloat = 1
-    static let levelKnobEdgeWidth: CGFloat = 0.5
-}
-
-extension Brand.Color {
-    // ADR 0011 D51
-    static let levelKnob: SwiftUI.Color = .white
 }
 
 extension Brand.Symbol {

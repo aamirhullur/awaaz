@@ -420,29 +420,23 @@ extension OffscreenUI {
             }
         }
 
-        @Test(arguments: AppProfile.RewriteLevel.allCases)
-        func aLevelStopSavesTheProfile(level: AppProfile.RewriteLevel) async throws {
+        // ADR 0006 D47
+        @Test(arguments: [E2EFixture.textEditProfile, .terminal, .default])
+        func theEditorHasNoSettingThatChangesNothing(profile: AppProfile) async throws {
             try await UIWorld.run { world in
                 let profiles = world.appState.profiles
-                var profile = E2EFixture.textEditProfile
-                profile.rewriteLevel = level == .full ? .light : .full
-                profiles.save(profile)
-                let editor = ProfileEditor(profile: profile, save: profiles.save, delete: nil)
-                try editor.inspect().find(button: level.title).tap()
-                let saved = try #require(profiles.profiles.first { $0.id == profile.id })
-                #expect(saved.rewriteLevel == level)
-            }
-        }
-
-        @Test func listsTurnsOffForTheProfile() async throws {
-            try await UIWorld.run { world in
-                let profiles = world.appState.profiles
-                let profile = E2EFixture.textEditProfile
-                let editor = ProfileEditor(profile: profile, save: profiles.save, delete: nil)
-                try editor.inspect().find(viewWithAccessibilityIdentifier: "apps.profile.lists")
-                    .toggle().tap()
-                let saved = try #require(profiles.profiles.first { $0.id == profile.id })
-                #expect(!saved.allowsLists)
+                let editor = try ProfileEditor(
+                    profile: profile, save: profiles.save, delete: {}
+                ).inspect()
+                for id in [
+                    "apps.level", "apps.sample", "apps.profile.tone", "apps.profile.lists",
+                    "apps.profile.instruction",
+                ] {
+                    #expect(throws: (any Error).self, "\(id) on \(profile.id)") {
+                        try editor.find(viewWithAccessibilityIdentifier: id)
+                    }
+                }
+                _ = try editor.find(viewWithAccessibilityIdentifier: "apps.profile.name")
             }
         }
 

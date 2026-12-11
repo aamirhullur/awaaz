@@ -15,7 +15,7 @@ struct AppsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(Page.apps.title, subtitle: Text("How dictation reads in each app")) {
+            PageHeader(Page.apps.title, subtitle: Text("Group apps into profiles")) {
                 Button("Add an app", systemImage: Brand.Symbol.add) {
                     addingApp = true
                 }
@@ -38,7 +38,7 @@ struct AppsPage: View {
         .sheet(isPresented: $addingApp) {
             AppChooserSheet(
                 title: "Add an app",
-                message: "Give it a profile of its own, so dictation reads its way there.",
+                message: Self.addAppMessage,
                 marked: profileOwners, identifier: "apps.addApp", choose: addApp)
         }
         .awaazConfirmation(
@@ -144,6 +144,8 @@ struct AppsPage: View {
         deleting = profile
     }
 
+    static let addAppMessage = "Give it a profile of its own."
+
     static func deleteConfirmation(for profile: AppProfile) -> AwaazConfirmation {
         let name =
             profile.name.lowercased().hasSuffix("profile")
@@ -151,9 +153,9 @@ struct AppsPage: View {
         let apps =
             switch profile.bundleIDs.count {
             case 0: "It covers no apps yet."
-            case 1: "Its app goes back to the default level, under Everything else."
+            case 1: "Its app goes back under Everything else."
             default:
-                "Its \(profile.bundleIDs.count) apps go back to the default level, under Everything else."
+                "Its \(profile.bundleIDs.count) apps go back under Everything else."
             }
         return AwaazConfirmation(
             title: "Delete \(name)?", message: "\(apps) This cannot be undone.",
