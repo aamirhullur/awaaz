@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0002 D4
-@Suite nonisolated struct ModelLoadPriorityTests {
+@Suite(.scan) nonisolated struct ModelLoadPriorityTests {
     static var task: Regex<AnyRegexOutput> {
         SourceScan.regex(
             #"(?:^|[^\w.])(?:_Concurrency\s*\.\s*)?Task(\s*\.\s*detached)?\s*(\((?<arguments>[^()]*(\([^()]*\))?[^()]*)\))?\s*\{"#

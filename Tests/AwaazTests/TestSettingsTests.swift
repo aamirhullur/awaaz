@@ -38,7 +38,7 @@ import Testing
         #expect(Self.suites(in: code) == 0, "counted: \(code)")
     }
 
-    @Test func onlyTestDefaultsOpensASettingsSuite() throws {
+    @Test(.scan) func onlyTestDefaultsOpensASettingsSuite() throws {
         for file in SourceScan.testFiles() where file != Self.owner {
             let found = Self.suites(in: try SourceScan.testText(of: file))
             if found > 0 {

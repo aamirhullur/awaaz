@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0012 D66
-@Suite nonisolated struct LogPrivacyTests {
+@Suite(.scan) nonisolated struct LogPrivacyTests {
     static let ids = "take, meeting and recording ids, states and steps"
     static let timings = "timings, counts, levels and the model's settings"
     static let reviewed: [String: SourceScan.Review] = [

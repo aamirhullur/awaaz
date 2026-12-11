@@ -49,7 +49,7 @@ import Testing
         #expect(Self.starts(in: code) == 0, "counted: \(code)")
     }
 
-    @Test func onlyChildProcessStartsAProcess() throws {
+    @Test(.scan) func onlyChildProcessStartsAProcess() throws {
         for file in SourceScan.testFiles() where file != Self.owner {
             let found = Self.starts(in: try SourceScan.testText(of: file))
             if found > 0 {
@@ -61,6 +61,21 @@ import Testing
     }
 
     static let shell = URL(filePath: "/bin/sh")
+
+    // ADR 0013 D421
+    static func holders(ofPipesIn pid: pid_t) async -> String {
+        let lsof = URL(filePath: "/usr/sbin/lsof")
+        guard let own = try? await ChildProcess.run(lsof, ["-nP", "-p", "\(pid)"]),
+            let every = try? await ChildProcess.run(lsof, ["-nP"])
+        else { return "lsof did not run" }
+        let ends = Set(
+            own.text.split(separator: "\n").filter { $0.contains("PIPE") }.flatMap {
+                $0.matches(of: /0x[0-9a-f]+/).map { String($0.output) }
+            })
+        return every.text.split(separator: "\n").filter { line in
+            line.contains("PIPE") && ends.contains { line.contains($0) }
+        }.joined(separator: "\n")
+    }
 
     @Test func aFailedChildsStderrIsInItsReport() async throws {
         let child = try await ChildProcess.run(
@@ -250,9 +265,15 @@ import Testing
                 failure = error as? ChildProcess.WriteFailed
             }
         }
+        var pipes = "not listed"
+        // ADR 0013 D421
+        if closed, failure == nil {
+            pipes = await Self.holders(ofPipesIn: getpid())
+        }
         _ = await child.stop()
         try #require(closed, "the child closed its input")
-        let error = try #require(failure, "a write to a closed input fails")
+        let error = try #require(
+            failure, "a write to a closed input fails; the pipes held then:\n\(pipes)")
         #expect(error.cause != "the child has ended")
         #expect(error.report == "the child is still running, its stderr so far: closed\n")
     }

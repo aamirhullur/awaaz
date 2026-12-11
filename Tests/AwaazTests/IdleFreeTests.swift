@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0012 D62
-@Suite nonisolated struct IdleFreeTests {
+@Suite(.scan) nonisolated struct IdleFreeTests {
     typealias Reviewed = [String: (count: Int, why: String)]
 
     static let repeatingTimers: Reviewed = [
