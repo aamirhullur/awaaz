@@ -1,7 +1,6 @@
 import AppKit
 import AwaazCore
 import AwaazMeetings
-import SnapshotTesting
 import SwiftUI
 import Testing
 
@@ -355,7 +354,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func aLongLineShowsInFull() throws {
+        @Test(.readsText) func aLongLineShowsInFull() throws {
             let image = Offscreen.image(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
@@ -395,11 +394,8 @@ extension OffscreenUI {
                     #expect(
                         Sheet.difference(Sheet.Pixels(before), Sheet.Pixels(after)).changed == 0,
                         "nothing on screen moves as lines arrive below")
-                    assertSnapshot(
-                        of: NSImage(cgImage: after, size: host.bounds.size),
-                        as: .image(
-                            precision: Snapshots.precision,
-                            perceptualPrecision: Snapshots.perceptualPrecision),
+                    Snapshots.assertImage(
+                        NSImage(cgImage: after, size: host.bounds.size),
                         named: "panel-scrolled-up-\(appearance.rawValue)")
 
                     scroll.wheel(by: -40000)

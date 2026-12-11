@@ -31,12 +31,45 @@ enum Snapshots {
     ) {
         for appearance in appearances {
             let image = Offscreen.image(view(), size: size, appearance: appearance)
-            assertSnapshot(
-                of: image,
-                as: .image(precision: precision, perceptualPrecision: perceptualPrecision),
-                named: "\(name)-\(appearance.rawValue)", fileID: fileID, file: filePath,
-                testName: testName, line: line, column: column)
+            assertImage(
+                image, named: "\(name)-\(appearance.rawValue)", fileID: fileID,
+                filePath: filePath, testName: testName, line: line, column: column)
         }
+    }
+
+    // ADR 0013 D426
+    nonisolated static let compared = Runner.isGitHub
+
+    // ADR 0013 D425
+    nonisolated static var recordAgain: String {
+        let environment = ProcessInfo.processInfo.environment
+        let branch =
+            [environment["GITHUB_HEAD_REF"], environment["GITHUB_REF_NAME"]]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? "<branch>"
+        return """
+            The references are drawn on GitHub's xcode-27 runner. If the change is meant, or the \
+            runner's image now draws differently, record them again there: \
+            gh workflow run Snapshots --ref \(branch), then script/snapshot-pull.sh <run-id>, \
+            look at every sheet it prints, and commit Tests/AwaazUITests/__Snapshots__.
+            """
+    }
+
+    static func assertImage(
+        _ image: @autoclosure () -> NSImage, named name: String, fileID: StaticString = #fileID,
+        filePath: StaticString = #filePath, testName: String = #function, line: UInt = #line,
+        column: UInt = #column
+    ) {
+        let drawn = image()
+        guard compared else { return }
+        let failure = verifySnapshot(
+            of: drawn, as: .image(precision: precision, perceptualPrecision: perceptualPrecision),
+            named: name, fileID: fileID, file: filePath, testName: testName, line: line,
+            column: column)
+        guard let failure else { return }
+        Issue.record(
+            Comment(rawValue: failure + "\n\n" + recordAgain),
+            sourceLocation: SourceLocation(
+                fileID: "\(fileID)", filePath: "\(filePath)", line: Int(line), column: Int(column)))
     }
 
     // ADR 0013 D277
