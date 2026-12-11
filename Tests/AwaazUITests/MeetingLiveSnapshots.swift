@@ -630,24 +630,27 @@ extension OffscreenUI {
             ) { host in
                 let scroll = try #require(PanelScroll(host))
                 try #require(scroll.isAtBottom)
-                let bottom = scroll.offset
                 scroll.wheel(by: 0, phase: .began)
                 PanelScroll.turn(host)
                 scroll.wheel(by: 10, phase: .changed)
-                PanelScroll.turn(host)
-                scroll.wheel(by: -7, phase: .changed)
-                PanelScroll.turn(host)
-                #expect(
-                    abs(bottom - scroll.offset - 3) < 0.5,
-                    "the scroll back down stopped 3 pt short")
+                try #require(scroll.quiet(in: host), "the scroll up comes to rest")
+                try #require(scroll.short > LinesFollow.slack, "the scroll up left the bottom")
+                for _ in 0..<5 where scroll.short - 3 > 0.5 {
+                    scroll.wheel(by: -Int32((scroll.short - 3).rounded()), phase: .changed)
+                    try #require(scroll.quiet(in: host), "the scroll down comes to rest")
+                }
+                try #require(
+                    abs(scroll.short - 3) < 0.5,
+                    "the scroll back down rests 3 pt short of the newest line, not \(scroll.short)")
                 let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
                     scroll.wheel(by: 0, phase: .ended)
                 }
                 try Offscreen.writeStrip(frames, named: "meeting-last-points-light")
-                _ = PanelScroll.still(host)
                 #expect(
-                    abs(scroll.offset - bottom) < 0.5,
-                    "once at rest, the list goes the rest of the way")
+                    PanelScroll.pump(host) { scroll.short < 0.5 },
+                    "once at rest, the list goes the rest of the way, \(scroll.short) pt short")
+                _ = PanelScroll.still(host)
+                #expect(scroll.short < 0.5, "it stays at the newest line, \(scroll.short) pt short")
             }
         }
 
@@ -814,6 +817,21 @@ private struct PanelScroll {
     var isAtBottom: Bool {
         let document = view.documentView?.frame.height ?? 0
         return view.contentView.bounds.maxY >= document - 1
+    }
+
+    var short: CGFloat {
+        document - view.contentView.bounds.maxY
+    }
+
+    func quiet(in host: NSView) -> Bool {
+        var last = (offset, document)
+        var calm = 0
+        return Self.pump(host) {
+            let now = (offset, document)
+            calm = now == last ? calm + 1 : 0
+            last = now
+            return calm >= 20
+        }
     }
 
     func wheel(by points: Int32, phase: CGScrollPhase? = nil) {
