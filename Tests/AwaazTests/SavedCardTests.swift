@@ -366,26 +366,33 @@ final class CardRig {
 
 // ADR 0011 D386
 @MainActor @Suite struct SavedCardsTests {
+    // ADR 0013 D422
     @Test func theEndOfACallSettlesTheItemThenHangsTheCardAndAnnouncesIt() async throws {
-        try await MeetingCoordinatorTests().withCall { call in
-            let rig = CardRig()
-            defer { rig.clock.stop() }
-            let cards = SavedCards(meetings: call.meetings, card: rig.card)
-            var announced: [String] = []
-            cards.announce = { announced.append($0) }
-            cards.settleItem = { rig.note("settle") }
-            SavedCardTests.speak(call)
-            try await call.start()
-            call.play(through: 4)
-            try #require(await eventually { call.lines.count == 1 })
-            #expect(rig.windows.isEmpty)
-            await call.meetings.stop()
-            #expect(rig.log == ["settle", "place"], "placed against the plain item")
-            #expect(rig.windows.count == 1 && rig.card.isShown)
-            #expect(rig.highlights == [true])
-            #expect(
-                announced == ["Meeting saved, under a minute. It is first on the Meetings page."])
-            withExtendedLifetime(cards) {}
+        try await AppClock.freeze(at: .now) {
+            try await MeetingCoordinatorTests().withCall { call in
+                let rig = CardRig()
+                defer { rig.clock.stop() }
+                let cards = SavedCards(meetings: call.meetings, card: rig.card)
+                var announced: [String] = []
+                cards.announce = { announced.append($0) }
+                cards.settleItem = { rig.note("settle") }
+                SavedCardTests.speak(call)
+                try await call.start()
+                call.play(through: 4)
+                try #require(await eventually { call.lines.count == 1 })
+                #expect(rig.windows.isEmpty)
+                await call.meetings.stop()
+                #expect(rig.log == ["settle", "place"], "placed against the plain item")
+                #expect(rig.windows.count == 1 && rig.card.isShown)
+                #expect(rig.highlights == [true])
+                let meeting = try #require(call.transcript?.meeting)
+                #expect(meeting.endedAt == meeting.startedAt, "the length comes from the app clock")
+                #expect(
+                    announced == [
+                        "Meeting saved, under a minute. It is first on the Meetings page."
+                    ])
+                withExtendedLifetime(cards) {}
+            }
         }
     }
 
