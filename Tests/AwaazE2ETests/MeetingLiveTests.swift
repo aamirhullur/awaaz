@@ -572,10 +572,20 @@ extension E2E {
                     }
                     timeline.note("release")
                     app.keys(.release)
-                    let take = try await Wait.value("the take in the store", timeout: .seconds(10))
-                    {
-                        timeline.sample()
-                        return try store.takes(since: pressed).first { !seeded.contains($0.id) }
+                    let take: TakeRecord
+                    do {
+                        take = try await Wait.value("the take in the store", timeout: .seconds(10))
+                        {
+                            timeline.sample()
+                            return try store.takes(since: pressed).first {
+                                !seeded.contains($0.id)
+                            }
+                        }
+                    } catch {
+                        // ADR 0013 D420
+                        throw E2EError(
+                            "\(error); the test saw: \(timeline.lines.joined(separator: "; ")); the app wrote: \(Self.pressReads(of: app))"
+                        )
                     }
                     timeline.note("stored")
                     let after = Self.name(of: SystemFocus.frontPID, app: app, standIn: standIn)
