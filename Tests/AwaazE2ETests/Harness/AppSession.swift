@@ -478,6 +478,7 @@ func withApp(
         session.dumpTree("failure")
         session.expectInBackground("during the test")
         await session.terminate()
+        await session.keepEvidence()
         throw error
     }
     session.expectInBackground("during the test")
