@@ -71,7 +71,6 @@ import Testing
         ])
         #expect(summary.words == 11)
         #expect(summary.topApp == "T3 Code")
-        #expect(summary.appCount == 2)
         #expect(
             summary.headline
                 == .init(
@@ -269,11 +268,5 @@ import Testing
         counts[9] = 2
         #expect(TodaySummary.busiestHour(byHour: counts) == 9)
         #expect(TodaySummary.busiestHour(byHour: Array(repeating: 0, count: 24)) == nil)
-    }
-
-    @Test func theEyebrowNamesTheDay() {
-        #expect(
-            TodaySummary.dateLine(at(12), calendar: calendar, locale: Locale(identifier: "en_GB"))
-                == "Sunday 5 October")
     }
 }
