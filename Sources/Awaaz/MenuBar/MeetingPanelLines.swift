@@ -40,7 +40,6 @@ struct MeetingPanelLines: View {
         .onScrollPhaseChange { _, phase, context in
             mover = LinesFollow.Mover(phase)
             let here = LinesFollow.Place(context.geometry)
-            if phase == .idle { lander.rested() }
             switch mover {
             case .person:
                 scroll(follow.marked(.phase, at: here))
@@ -55,7 +54,8 @@ struct MeetingPanelLines: View {
             place = new
             let assistive = Self.assistive
             if follow.assisted != assistive { follow.assisted = assistive }
-            scroll(follow.moved(from: old, to: new, by: mover))
+            let by = mover == .nobody && lander.isFlying ? LinesFollow.Mover.list : mover
+            scroll(follow.moved(from: old, to: new, by: by))
         }
         .onScrollGeometryChange(for: CGFloat.self) {
             min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
@@ -174,19 +174,7 @@ struct MeetingPanelLines: View {
     private func marked(_ mark: OverlayScroller.Mark) {
         var here = place
         here.offset = mark.offset
-        switch mark.kind {
-        case .liveStarted:
-            scroll(follow.marked(.live, at: here))
-        case .liveEnded:
-            scroll(follow.liveEnded(at: here))
-        case .wheelBegan:
-            follow.began()
-        case .wheel(let way):
-            follow.went(way)
-        case .scroller(let way):
-            follow.went(way)
-            scroll(follow.marked(.scroller, at: here))
-        }
+        scroll(follow.heard(mark.kind, at: here))
     }
 
     // ADR 0011 D384

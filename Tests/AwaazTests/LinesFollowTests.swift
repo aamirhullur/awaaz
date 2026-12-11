@@ -938,14 +938,32 @@ import Testing
             up == .hold && !follow.isFollowing, "the catch-up stops where the move left the list")
     }
 
-    @Test func anUnmarkedMoveUpDuringLatestsJumpStopsItWhileAnAssistiveToolIsOn() {
+    @Test func aShiftUpDuringLatestsFlightKeepsItFollowingWhileAnAssistiveToolIsOn() {
         var follow = Self.readingAbove(30_000, content: 104_700)
         follow.assisted = true
         #expect(follow.jump(at: Self.tall(30_000, content: 104_700)) == .end)
         let flying = Self.tall(31_500, content: 104_700)
         _ = follow.moved(from: Self.tall(30_000, content: 104_700), to: flying, by: .list)
-        let up = follow.moved(from: flying, to: Self.tall(31_396, content: 104_700), by: .list)
-        #expect(up == .hold && !follow.isFollowing, "a row scrolled into view stops the jump")
+        let shifted = follow.moved(
+            from: flying, to: Self.tall(31_499, content: 104_700), by: .list)
+        #expect(
+            shifted != .hold && follow.isFollowing,
+            "a 1 pt shift of the scroll view during the pin's flight is the list's own move")
+    }
+
+    @Test func aWheelNotchUpStopsFollowingBeforeTheScrollViewMoves() {
+        var follow = LinesFollow()
+        let notch = follow.heard(.wheel(.top), at: Self.bottom)
+        #expect(notch == .hold && !follow.isFollowing && follow.showsLatest(at: Self.place(800)))
+    }
+
+    @Test func aWheelUpOnLinesShorterThanThePanelLeavesThemFollowing() {
+        var follow = LinesFollow()
+        let short = LinesFollow.Place(offset: 0, content: 90, visible: 133)
+        let wheel = follow.heard(.wheel(.top), at: short)
+        #expect(
+            wheel == .stay && follow.isFollowing,
+            "nothing above to scroll to, so the next line that overflows is still followed")
     }
 
     @Test func withAnAssistiveToolOnAShiftUpFromRowsMeasuredAgainStopsFollowing() {

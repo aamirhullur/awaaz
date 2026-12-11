@@ -33,17 +33,11 @@ struct OverlayScroller: NSViewRepresentable {
             }
         }
 
-        func rested() { pin?.touch(false) }
+        var isFlying: Bool { pin?.isFlying ?? false }
     }
 
     struct Mark {
-        enum Kind: Equatable {
-            case liveStarted
-            case liveEnded
-            case wheelBegan
-            case wheel(LinesFollow.Toward)
-            case scroller(LinesFollow.Toward)
-        }
+        typealias Kind = LinesFollow.Mark
 
         let kind: Kind
         let offset: CGFloat
@@ -87,14 +81,19 @@ struct OverlayScroller: NSViewRepresentable {
             }
         }
         static let jitter: CGFloat = 2
+        var isFlying: Bool { landing.isFlying }
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
             watchScroll()
         }
 
+        // ADR 0011 D384
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if window == nil {
+                hold()
+            }
             watchScroll()
         }
 
@@ -104,7 +103,6 @@ struct OverlayScroller: NSViewRepresentable {
                 return
             }
             pin()
-            watchSizes()
             guard scroll !== watched else { return }
             stop()
             watched = scroll
@@ -124,7 +122,6 @@ struct OverlayScroller: NSViewRepresentable {
             ]
             wheels = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 if let self, self.covers(event) {
-                    self.touched(by: event.phase, momentum: event.momentumPhase)
                     self.wheeled(
                         by: event.scrollingDeltaY, across: event.scrollingDeltaX,
                         precise: event.hasPreciseScrollingDeltas,
@@ -205,26 +202,11 @@ struct OverlayScroller: NSViewRepresentable {
         }
 
         // ADR 0011 D384
-        func touch(_ touching: Bool) {
-            landing.touch(touching)
-            run()
-        }
-
-        // ADR 0011 D384
-        func touched(by phase: NSEvent.Phase, momentum: NSEvent.Phase) {
-            let over: NSEvent.Phase = [.ended, .cancelled]
-            if !momentum.isDisjoint(with: over) {
-                touch(false)
-            } else if momentum.isEmpty, !phase.isDisjoint(with: over) {
-                touch(false)
-            } else {
-                touch(true)
-            }
-        }
-
-        // ADR 0011 D384
         func frame(at now: TimeInterval) {
-            guard let spot = spot() else { return }
+            guard let spot = spot() else {
+                hold()
+                return
+            }
             let flying = landing.isFlying
             place(landing.frame(at: spot.offset, now: now))
             if flying, !landing.isFlying {
@@ -318,7 +300,6 @@ struct OverlayScroller: NSViewRepresentable {
         private func heard(_ kind: Mark.Kind) {
             guard !posting else { return }
             scrolling = kind == .liveStarted
-            touch(scrolling)
             send(kind)
         }
 

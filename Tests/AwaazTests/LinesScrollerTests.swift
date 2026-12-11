@@ -239,6 +239,163 @@ import Testing
         return (window, scroll, pin, lander, clock)
     }
 
+    @MainActor final class Panel {
+        var follow = LinesFollow()
+        let scroll: NSScrollView
+        let lander: OverlayScroller.Lander
+
+        init(_ scroll: NSScrollView, _ lander: OverlayScroller.Lander) {
+            self.scroll = scroll
+            self.lander = lander
+        }
+
+        var place: LinesFollow.Place {
+            LinesFollow.Place(
+                offset: scroll.contentView.bounds.origin.y,
+                content: scroll.documentView?.frame.height ?? 0,
+                visible: scroll.contentView.bounds.height)
+        }
+
+        func heard(_ mark: OverlayScroller.Mark) {
+            var here = place
+            here.offset = mark.offset
+            let request = follow.heard(mark.kind, at: here)
+            lander.apply(request, following: follow.isFollowing)
+        }
+
+        func jump() {
+            let request = follow.jump(at: place)
+            lander.apply(request, following: follow.isFollowing)
+        }
+    }
+
+    static func wired(
+        reduceMotion: Bool = true
+    ) -> (NSWindow, NSScrollView, OverlayScroller.Pin, Panel, Clock) {
+        let (window, scroll, pin, lander, clock) = landing(reduceMotion: reduceMotion)
+        let panel = Panel(scroll, lander)
+        pin.marked = { [panel] in panel.heard($0) }
+        return (window, scroll, pin, panel, clock)
+    }
+
+    static func landed(_ pin: OverlayScroller.Pin, _ panel: Panel, _ clock: Clock) {
+        panel.lander.apply(.bottom, following: true)
+        pin.frame(at: clock.now)
+    }
+
+    @Test func aMouseWheelDownAtTheBottomStillFollowsTheNextLine() {
+        let (window, scroll, pin, panel, clock) = Self.wired()
+        defer { window.close() }
+        Self.landed(pin, panel, clock)
+        pin.wheeled(by: -3)
+        Self.grow(scroll, by: 46)
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "a wheel roll down at the bottom scrolls nothing and leaves the list following")
+        #expect(!panel.follow.showsLatest(at: panel.place))
+    }
+
+    @Test func aSidewaysTiltStillFollowsTheNextLine() {
+        let (window, scroll, pin, panel, clock) = Self.wired()
+        defer { window.close() }
+        Self.landed(pin, panel, clock)
+        pin.wheeled(by: 1, across: 8)
+        Self.grow(scroll, by: 46)
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "a tilt of the wheel to the side is not a scroll of the lines")
+        #expect(!panel.follow.showsLatest(at: panel.place))
+    }
+
+    @Test func aTouchThatLiftsWithoutScrollingLeavesTheLineThatCameDuringItInView() {
+        let (window, scroll, pin, panel, clock) = Self.wired()
+        defer { window.close() }
+        Self.landed(pin, panel, clock)
+        pin.wheeled(by: 0, precise: true, began: true)
+        Self.grow(scroll, by: 46)
+        pin.frame(at: clock.now)
+        pin.wheeled(by: 0, precise: true)
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "fingers resting on the trackpad are not a scroll, so the new line lands")
+        #expect(!panel.follow.showsLatest(at: panel.place))
+    }
+
+    @Test func aLiveScrollKeepsALandedListWhereItIs() {
+        let (window, scroll, pin, panel, clock) = Self.wired()
+        defer { window.close() }
+        Self.landed(pin, panel, clock)
+        let landed = scroll.contentView.bounds.origin.y
+        NotificationCenter.default.post(
+            name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        Self.grow(scroll, by: 46)
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == landed,
+            "while the person's scroll runs, rows that grow move nothing")
+    }
+
+    @Test func aLiveScrollStopsAFlightWhereItIs() {
+        let (window, scroll, pin, panel, clock) = Self.wired(reduceMotion: false)
+        defer { window.close() }
+        panel.jump()
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        let reached = scroll.contentView.bounds.origin.y
+        NotificationCenter.default.post(
+            name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == reached,
+            "a trackpad scroll takes the list from Latest's jump")
+    }
+
+    @Test func aWheelUpStopsAFlightWhereItIs() {
+        let (window, scroll, pin, panel, clock) = Self.wired(reduceMotion: false)
+        defer { window.close() }
+        panel.jump()
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        let reached = scroll.contentView.bounds.origin.y
+        pin.wheeled(by: 3)
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == reached,
+            "a wheel notch up takes the list from Latest's jump")
+        #expect(panel.follow.showsLatest(at: panel.place))
+    }
+
+    @Test func aHoldWhileStillFollowingStopsAFlightWhereItIs() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        lander.apply(.end, following: true)
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        let held = scroll.contentView.bounds.origin.y
+        lander.apply(.hold, following: true)
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == held,
+            "a scroller set that ends at the bottom holds the list and keeps it following")
+    }
+
+    @Test func aFlightEndsWhenItsLinesLeaveTheWindow() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        lander.apply(.end, following: true)
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        #expect(pin.isFlying)
+        scroll.removeFromSuperview()
+        #expect(!pin.isFlying, "no display link is left firing for a closed panel")
+    }
+
     @Test func aLandedListWhoseRowsGrowAfterTheLandingGoesToTheNewBottom() {
         let (window, scroll, pin, lander, clock) = Self.landing()
         defer { window.close() }
@@ -272,23 +429,20 @@ import Testing
             "a VoiceOver or Switch Control move sets no marker, and the follow rule decides on it")
     }
 
-    @Test func aPersonsTouchKeepsALandedListWhereItIs() {
+    @Test func aListAMoveWithNoMarkerBringsBackToTheBottomFollowsTheNextLine() {
         let (window, scroll, pin, lander, clock) = Self.landing()
         defer { window.close() }
         lander.apply(.bottom, following: true)
         pin.frame(at: clock.now)
-        let landed = scroll.contentView.bounds.origin.y
-        pin.touched(by: .began, momentum: [])
+        Self.move(scroll, to: Self.bottom(of: scroll) - 50)
+        Self.grow(scroll, by: 46)
+        pin.frame(at: clock.now)
+        Self.move(scroll, to: Self.bottom(of: scroll))
         Self.grow(scroll, by: 46)
         pin.frame(at: clock.now)
         #expect(
-            scroll.contentView.bounds.origin.y == landed,
-            "while the person's gesture runs, rows that grow move nothing")
-        lander.apply(.bottom, following: true)
-        pin.frame(at: clock.now)
-        #expect(
-            scroll.contentView.bounds.origin.y == landed,
-            "nor does a catch-up asked between a wheel event and the scroll view's phase")
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "the follow rule never stopped following, so the pin never stopped either")
     }
 
     @Test func aHoldLetsALandedListGo() {
@@ -345,21 +499,6 @@ import Testing
         clock.now += 0.4
         pin.frame(at: clock.now)
         #expect(scroll.contentView.bounds.origin.y == held, "the hold ends the flight")
-    }
-
-    @Test func aWheelStopsAFlightWhereItIs() {
-        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
-        defer { window.close() }
-        lander.apply(.end, following: true)
-        clock.now += 0.05
-        pin.frame(at: clock.now)
-        let reached = scroll.contentView.bounds.origin.y
-        pin.touched(by: [], momentum: [])
-        clock.now += 0.4
-        pin.frame(at: clock.now)
-        #expect(
-            scroll.contentView.bounds.origin.y == reached,
-            "a wheel notch takes the list from the panel's own scroll")
     }
 
     @Test func rowsThatGrowDuringAFlightMoveItsTargetNotItsDeadline() {

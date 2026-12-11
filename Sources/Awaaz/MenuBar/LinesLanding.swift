@@ -24,7 +24,6 @@ nonisolated struct LinesLanding: Equatable {
 
     var reduceMotion = false
     private var isArmed = false
-    private var isTouched = false
     private var flight: Flight?
     private var bottom: CGFloat?
 
@@ -44,20 +43,9 @@ nonisolated struct LinesLanding: Equatable {
         flight = nil
     }
 
-    mutating func touch(_ touching: Bool) {
-        isTouched = touching
-        if touching {
-            flight = nil
-        }
-    }
-
     mutating func land(_ kind: Kind, at offset: CGFloat, bottom: CGFloat, now: TimeInterval) {
         isArmed = true
         self.bottom = bottom
-        if kind == .jump {
-            isTouched = false
-        }
-        guard !isTouched else { return }
         go(kind, at: offset, to: bottom, now: now)
     }
 
@@ -71,11 +59,7 @@ nonisolated struct LinesLanding: Equatable {
             self.flight = flight
             return
         }
-        guard offset >= min(old, new) - 1 else {
-            isArmed = false
-            return
-        }
-        guard !isTouched else { return }
+        guard offset >= min(old, new) - 1 else { return }
         go(.catchUp, at: offset, to: new, now: now)
     }
 
