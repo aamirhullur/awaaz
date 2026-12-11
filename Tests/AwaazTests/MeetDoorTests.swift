@@ -33,7 +33,7 @@ import Testing
         return (0..<4).map { UInt8(truncatingIfNeeded: length >> ($0 * 8)) } + bytes
     }
 
-    @Test func theMeetCodeLogsNoValues() throws {
+    @Test(.scan) func theMeetCodeLogsNoValues() throws {
         let meetFiles = [
             "Awaaz/Meetings/MeetCalls.swift", "AwaazMeetings/MeetSignals.swift",
             "AwaazRemote/MeetSignal.swift", "AwaazCommand/MeetHost.swift",
@@ -46,7 +46,7 @@ import Testing
         #expect(meetFiles.allSatisfy(present.contains))
     }
 
-    @Test func noLogOnTheMeetPathNamesWhatItCarries() throws {
+    @Test(.scan) func noLogOnTheMeetPathNamesWhatItCarries() throws {
         let relay = [
             "AwaazRemote/RemoteServer.swift", "AwaazRemote/Wire.swift",
             "AwaazRemote/LineSocket.swift", "AwaazRemote/RemoteClient.swift",

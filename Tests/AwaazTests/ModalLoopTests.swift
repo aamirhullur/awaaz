@@ -89,7 +89,7 @@ import Testing
         return found.filter { $0.value > 0 }
     }
 
-    @Test func everyNestedLoopIsReviewed() throws {
+    @Test(.scan) func everyNestedLoopIsReviewed() throws {
         let found = try Self.found()
         for (file, count) in found where Self.reviewed[file]?.count != count {
             Issue.record(
@@ -101,7 +101,7 @@ import Testing
         }
     }
 
-    @Test func theUITestsSpinOneTestAtATimeAndStartNoModalLoop() throws {
+    @Test(.scan) func theUITestsSpinOneTestAtATimeAndStartNoModalLoop() throws {
         let harness = try SourceScan.testText(of: "AwaazUITests/OffscreenUI.swift")
         #expect(harness.contains(#"@Suite("Offscreen UI", .serialized)"#))
         for file in SourceScan.testFiles(under: "AwaazUITests") {
