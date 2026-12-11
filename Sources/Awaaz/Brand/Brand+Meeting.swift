@@ -57,9 +57,9 @@ extension Brand {
         static let fadeRamp: [(at: CGFloat, ink: Double)] = [
             (0, 0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1, 1),
         ]
-        static let jumpMove: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: 0.3)
+        nonisolated static let jumpSeconds = 0.3
         static let rowRise: CGFloat = 6
-        static let rowSeconds = 0.16
+        nonisolated static let rowSeconds = 0.16
         static let rowMove: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: rowSeconds)
         static let title: SwiftUI.Font = .system(size: 13, weight: .semibold)
         static let state: SwiftUI.Font = .system(size: 13, weight: .medium).monospacedDigit()
@@ -111,6 +111,9 @@ extension Brand {
         static let fadeOutSeconds = 0.11
         static let reducedSeconds = 0.15
         static let settle = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        // ADR 0011 D384
+        nonisolated static let settleCurve = UnitCurve.bezier(
+            startControlPoint: UnitPoint(x: 0.23, y: 1), endControlPoint: UnitPoint(x: 0.32, y: 1))
         // ADR 0011 D385
         static let turn = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
 
