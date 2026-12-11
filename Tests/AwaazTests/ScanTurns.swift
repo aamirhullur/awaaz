@@ -59,9 +59,9 @@ nonisolated struct ScanTurn: SuiteTrait, TestTrait, TestScoping {
 
     func provideScope(
         for test: Test, testCase: Test.Case?,
-        performing function: @Sendable () async throws -> Void
+        performing function: @concurrent @Sendable () async throws -> Void
     ) async throws {
-        try await ScanTurns.shared.run(function)
+        try await ScanTurns.shared.run { try await function() }
     }
 }
 
