@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0013 D356
-@Suite nonisolated struct CodeRulesTests {
+@Suite(.scan) nonisolated struct CodeRulesTests {
     static func isCopied(_ file: String) -> Bool { file.contains("/FluidAudio/") }
     static func isLibrary(_ file: String) -> Bool { !file.hasPrefix("Awaaz/") }
 

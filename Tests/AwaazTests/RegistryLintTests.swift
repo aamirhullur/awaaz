@@ -45,7 +45,10 @@ import Testing
     static func found() async throws -> [String: String] {
         try await withThrowingTaskGroup(of: (String, String).self) { group in
             for (name, scan) in scans {
-                group.addTask { (name, try json(try scan())) }
+                // ADR 0013 D421
+                group.addTask {
+                    try await ScanTurns.shared.run { (name, try json(try scan())) }
+                }
             }
             var found: [String: String] = [:]
             for try await (name, value) in group { found[name] = value }
