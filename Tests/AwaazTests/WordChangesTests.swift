@@ -82,7 +82,8 @@ import Testing
         let sample = LevelSample.fixed
         let changes = sample.changes(at: level)
         #expect(changes.resultText == (try #require(sample.written[level])))
-        #expect(String(HistoryHeard.heard(changes).characters).lowercased() == sample.said.lowercased())
+        #expect(
+            String(HistoryHeard.heard(changes).characters).lowercased() == sample.said.lowercased())
     }
 
     @Test func eachLevelChangesMoreThanTheOneBelow() {
