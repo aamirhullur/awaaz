@@ -11,7 +11,6 @@ struct MeetingPanelLines: View {
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
     @State private var lander = OverlayScroller.Lander()
-    @State private var landing = false
     @State private var place = LinesFollow.Place()
     @State private var above: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,13 +31,16 @@ struct MeetingPanelLines: View {
             .padding(.top, Brand.Meeting.sectionGap)
             .padding(.bottom, Brand.Meeting.rowGap)
             .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
-            .background { OverlayScroller(marked: marked, lander: lander) }
+            .background {
+                OverlayScroller(marked: marked, lander: lander, reduceMotion: reduceMotion)
+            }
         }
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollIndicatorsFlash(onAppear: true)
         .onScrollPhaseChange { _, phase, context in
             mover = LinesFollow.Mover(phase)
             let here = LinesFollow.Place(context.geometry)
+            if phase == .idle { lander.rested() }
             switch mover {
             case .person:
                 scroll(follow.marked(.phase, at: here))
@@ -53,13 +55,7 @@ struct MeetingPanelLines: View {
             place = new
             let assistive = Self.assistive
             if follow.assisted != assistive { follow.assisted = assistive }
-            let request = follow.moved(from: old, to: new, by: mover)
-            if landing, new.offset != old.offset {
-                landing = false
-                scroll(follow.settled(at: new))
-            } else {
-                scroll(request)
-            }
+            scroll(follow.moved(from: old, to: new, by: mover))
         }
         .onScrollGeometryChange(for: CGFloat.self) {
             min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
@@ -200,18 +196,7 @@ struct MeetingPanelLines: View {
 
     // ADR 0011 D384
     private func scroll(_ request: LinesFollow.Scroll) {
-        switch request {
-        case .stay:
-            if !follow.isFollowing { lander.hold() }
-        case .hold:
-            lander.hold()
-        case .bottom:
-            landing = reduceMotion
-            lander.land(over: reduceMotion ? 0 : Brand.Meeting.rowSeconds)
-        case .end:
-            landing = reduceMotion
-            lander.land(over: reduceMotion ? 0 : Brand.Meeting.jumpSeconds)
-        }
+        lander.apply(request, following: follow.isFollowing)
     }
 
     private struct PressStyle: ButtonStyle {

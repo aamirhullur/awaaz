@@ -207,6 +207,10 @@ import Testing
         #expect(kinds == [.wheel(.bottom), .wheelBegan, .wheel(.top)])
     }
 
+    final class Clock {
+        var now: TimeInterval = 1000
+    }
+
     static func bottom(of scroll: NSScrollView) -> CGFloat {
         (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
     }
@@ -216,41 +220,163 @@ import Testing
         rows.setFrameSize(NSSize(width: rows.frame.width, height: rows.frame.height + points))
     }
 
+    static func move(_ scroll: NSScrollView, to offset: CGFloat) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    static func landing(
+        reduceMotion: Bool = true
+    ) -> (
+        NSWindow, NSScrollView, OverlayScroller.Pin, OverlayScroller.Lander, Clock
+    ) {
+        let (window, scroll, pin) = pinned()
+        let clock = Clock()
+        pin.clock = { clock.now }
+        pin.reduceMotion = reduceMotion
+        let lander = OverlayScroller.Lander()
+        lander.attach(pin)
+        return (window, scroll, pin, lander, clock)
+    }
+
     @Test func aLandedListWhoseRowsGrowAfterTheLandingGoesToTheNewBottom() {
-        let (window, scroll, pin) = Self.pinned()
+        let (window, scroll, _, lander, _) = Self.landing()
         defer { window.close() }
-        pin.land(over: 0)
+        lander.apply(.bottom, following: true)
         #expect(
             scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
             "the landing goes to the bottom the scroll view has now")
         Self.grow(scroll, by: 46)
         #expect(
             scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
-            "rows measured 46 pt taller after the landing, with no new report, take the list down with them"
-        )
+            "rows measured taller after the landing, with no new report, take the list down")
         Self.grow(scroll, by: -20)
         #expect(scroll.contentView.bounds.origin.y == Self.bottom(of: scroll))
     }
 
-    @Test func aPersonsWheelLetsALandedListGo() {
-        let (window, scroll, pin) = Self.pinned()
+    @Test func aMoveWithNoMarkerIsNotPulledBackWhenRowsGrow() {
+        let (window, scroll, _, lander, _) = Self.landing()
         defer { window.close() }
-        pin.land(over: 0)
+        lander.apply(.bottom, following: true)
+        let moved = Self.bottom(of: scroll) - 50
+        Self.move(scroll, to: moved)
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y == moved,
+            "a VoiceOver or Switch Control move sets no marker, and the follow rule decides on it")
+    }
+
+    @Test func aPersonsTouchKeepsALandedListWhereItIs() {
+        let (window, scroll, pin, lander, _) = Self.landing()
+        defer { window.close() }
+        lander.apply(.bottom, following: true)
         let landed = scroll.contentView.bounds.origin.y
-        pin.wheeled(by: 3, precise: true, began: true)
+        pin.touched(by: .began, momentum: [])
         Self.grow(scroll, by: 46)
         #expect(
             scroll.contentView.bounds.origin.y == landed,
-            "once the person scrolls, rows that grow move nothing")
+            "while the person's gesture runs, rows that grow move nothing")
+        lander.apply(.bottom, following: true)
+        #expect(
+            scroll.contentView.bounds.origin.y == landed,
+            "nor does a catch-up asked between a wheel event and the scroll view's phase")
     }
 
     @Test func aHoldLetsALandedListGo() {
-        let (window, scroll, pin) = Self.pinned()
+        let (window, scroll, _, lander, _) = Self.landing()
         defer { window.close() }
-        pin.land(over: 0)
+        lander.apply(.bottom, following: true)
         let landed = scroll.contentView.bounds.origin.y
-        pin.hold()
+        lander.apply(.hold, following: false)
         Self.grow(scroll, by: 46)
         #expect(scroll.contentView.bounds.origin.y == landed, "a held list stays where it is")
+    }
+
+    @Test func aReopenedPanelFollowsItsRowsFromTheStart() {
+        let (window, scroll, _, _, _) = Self.landing()
+        defer { window.close() }
+        Self.move(scroll, to: Self.bottom(of: scroll))
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "the panel opens following, before any scroll of its own")
+    }
+
+    @Test func aListScrolledBackToTheBottomFollowsAgain() {
+        let (window, scroll, _, lander, _) = Self.landing()
+        defer { window.close() }
+        lander.apply(.stay, following: false)
+        Self.move(scroll, to: Self.bottom(of: scroll))
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y < Self.bottom(of: scroll),
+            "while the person reads, rows that grow move nothing")
+        Self.move(scroll, to: Self.bottom(of: scroll))
+        lander.apply(.stay, following: true)
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "back at the bottom, flush, so asked for no scroll, it follows again")
+    }
+
+    @Test func aHoldStopsAFlightWhereTheHoldLeftIt() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        lander.apply(.end, following: true)
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        let held = scroll.contentView.bounds.origin.y
+        #expect(held > 0 && held < Self.bottom(of: scroll), "50 ms into a 300 ms jump")
+        lander.apply(.hold, following: false)
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(scroll.contentView.bounds.origin.y == held, "the hold ends the flight")
+    }
+
+    @Test func aWheelStopsAFlightWhereItIs() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        lander.apply(.end, following: true)
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        let reached = scroll.contentView.bounds.origin.y
+        pin.touched(by: [], momentum: [])
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == reached,
+            "a wheel notch takes the list from the panel's own scroll")
+    }
+
+    @Test func rowsThatGrowDuringAFlightMoveItsTargetNotItsDeadline() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        let start = clock.now
+        lander.apply(.end, following: true)
+        clock.now = start + 0.1
+        pin.frame(at: clock.now)
+        Self.grow(scroll, by: 46)
+        clock.now = start + 0.2
+        pin.frame(at: clock.now)
+        #expect(scroll.contentView.bounds.origin.y < Self.bottom(of: scroll))
+        clock.now = start + 0.3
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "the jump ends at the new bottom when it was due, 300 ms after it began")
+    }
+
+    @Test func reduceMotionTurnedOnMidFlightLandsAtOnce() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        lander.apply(.end, following: true)
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        pin.reduceMotion = true
+        #expect(scroll.contentView.bounds.origin.y == Self.bottom(of: scroll))
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "rows that grow then are followed at once too")
     }
 }

@@ -24,9 +24,9 @@ import Testing
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
-            3,
-            "key-value observations of a scroll view's scroller style and vertical scroller, "
-                + "each set on the main thread, "
+            5,
+            "key-value observations of a scroll view's scroller style, vertical scroller, "
+                + "document view and clip view, each set on the main thread, "
                 + "and AppKit's live scroll and frame change notifications, "
                 + "which it posts on the main thread"
         ),
