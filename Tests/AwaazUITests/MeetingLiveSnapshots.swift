@@ -630,17 +630,24 @@ extension OffscreenUI {
             ) { host in
                 let scroll = try #require(PanelScroll(host))
                 try #require(scroll.isAtBottom)
+                scroll.wheel(by: 200)
+                try #require(
+                    PanelScroll.pump(host) { !scroll.isAtBottom }, "the rows above are built")
+                _ = PanelScroll.still(host)
+                model.presses += 1
+                try #require(
+                    PanelScroll.pump(host) { scroll.isAtBottom }, "back at the newest line")
+                _ = PanelScroll.still(host)
+                try #require(scroll.isAtBottom)
                 scroll.wheel(by: 0, phase: .began)
                 PanelScroll.turn(host)
                 scroll.wheel(by: 10, phase: .changed)
-                try #require(scroll.quiet(in: host), "the scroll up comes to rest")
-                try #require(scroll.short > LinesFollow.slack, "the scroll up left the bottom")
-                for _ in 0..<5 where scroll.short - 3 > 0.5 {
-                    scroll.wheel(by: -Int32((scroll.short - 3).rounded()), phase: .changed)
-                    try #require(scroll.quiet(in: host), "the scroll down comes to rest")
-                }
                 try #require(
-                    abs(scroll.short - 3) < 0.5,
+                    PanelScroll.pump(host) { scroll.short > LinesFollow.slack },
+                    "the scroll up leaves the bottom")
+                scroll.wheel(by: -7, phase: .changed)
+                try #require(
+                    PanelScroll.pump(host) { abs(scroll.short - 3) < 0.5 },
                     "the scroll back down rests 3 pt short of the newest line, not \(scroll.short)")
                 let frames = PanelScroll.frames(host, for: .milliseconds(400)) {
                     scroll.wheel(by: 0, phase: .ended)
@@ -821,17 +828,6 @@ private struct PanelScroll {
 
     var short: CGFloat {
         document - view.contentView.bounds.maxY
-    }
-
-    func quiet(in host: NSView) -> Bool {
-        var last = (offset, document)
-        var calm = 0
-        return Self.pump(host) {
-            let now = (offset, document)
-            calm = now == last ? calm + 1 : 0
-            last = now
-            return calm >= 20
-        }
     }
 
     func wheel(by points: Int32, phase: CGScrollPhase? = nil) {
