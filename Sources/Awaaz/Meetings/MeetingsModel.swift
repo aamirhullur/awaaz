@@ -62,10 +62,6 @@ final class MeetingsModel {
         !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    var openRow: MeetingListRow? {
-        rows.first { $0.id == openID }
-    }
-
     // ADR 0011 D365
     var canDeleteOpen: Bool {
         isOpenSettled

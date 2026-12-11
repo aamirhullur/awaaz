@@ -272,16 +272,13 @@ import Testing
             var read = try #require(try store.meeting(id: meeting.id)?.meeting)
             #expect(read.endedAt == end)
             #expect(read.state == .sorting)
-            try store.setMeetingState(id: meeting.id, to: .ready)
+            try store.completeUnsortedMeeting(meeting.id)
             read = try #require(try store.meeting(id: meeting.id)?.meeting)
             #expect(read.state == .ready)
             #expect(read.endedAt == end)
             #expect(try store.meetingRecord(id: meeting.id) == read)
             let missing = UUID()
             #expect(try store.meetingRecord(id: missing) == nil)
-            #expect(throws: TakeStoreError.meetingNotFound(missing)) {
-                try store.setMeetingState(id: missing, to: .ready)
-            }
             #expect(throws: TakeStoreError.meetingNotFound(missing)) {
                 try store.endMeeting(id: missing, at: end, state: .ready)
             }
@@ -297,7 +294,7 @@ import Testing
             try store.createMeeting(stopped)
             let end = Self.day.addingTimeInterval(1800)
             try store.endMeeting(id: quiet.id, at: end, state: .sorting, ending: .quiet)
-            try store.setMeetingState(id: quiet.id, to: .ready)
+            try store.completeUnsortedMeeting(quiet.id)
             try store.endMeeting(id: stopped.id, at: end, state: .ready)
             #expect(try store.meetingRecord(id: quiet.id)?.ending == .quiet)
             #expect(try store.meetingRecord(id: quiet.id)?.state == .ready)

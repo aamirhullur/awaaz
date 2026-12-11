@@ -61,15 +61,6 @@ extension TakeStore {
         guard changed > 0 else { throw TakeStoreError.lineNotFound(id) }
     }
 
-    /// Moves one meeting to `state`; an unknown id throws `meetingNotFound`.
-    public func setMeetingState(id: UUID, to state: MeetingRecord.State) throws {
-        try updateMeeting(
-            id, sql: "UPDATE meetings SET state = ? WHERE id = ?",
-            arguments: [state.rawValue, id.uuidString])
-        Log.store.info(
-            "Meeting \(id.uuidString, privacy: .public) is \(state.rawValue, privacy: .public)")
-    }
-
     /// Records when one meeting stopped recording, the state it moves to, sorting while its voices are sorted or else ready, and why it stopped when it stopped on its own; an unknown id throws `meetingNotFound`.
     public func endMeeting(
         id: UUID, at date: Date, state: MeetingRecord.State, ending: MeetingRecord.Ending? = nil

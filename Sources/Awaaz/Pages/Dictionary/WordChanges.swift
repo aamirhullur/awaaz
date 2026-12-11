@@ -54,10 +54,6 @@ nonisolated struct WordChanges: Equatable {
         Self.joined(result)
     }
 
-    var saidText: String {
-        Self.joined(segments.filter { $0.kind != .added })
-    }
-
     // ADR 0011 D216
     static func tokens(in text: String) -> [Token] {
         var tokens: [Token] = []

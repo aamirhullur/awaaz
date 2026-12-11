@@ -7,16 +7,6 @@ extension Brand.Motion {
             case spring(Spring)
             case eased(UnitCurve, duration: Double)
 
-            public func progress(elapsed: Double) -> Double {
-                guard elapsed > 0 else { return 0 }
-                switch self {
-                case .spring(let spring):
-                    return spring.value(target: 1.0, time: elapsed)
-                case .eased(let curve, let duration):
-                    return elapsed < duration ? curve.value(at: elapsed / duration) : 1
-                }
-            }
-
             var animation: Animation {
                 switch self {
                 case .spring(let spring): .spring(spring)
@@ -33,14 +23,6 @@ extension Brand.Motion {
         public let rise: CGFloat
         // ADR 0011 D96
         public let blur: CGFloat
-
-        public func outgoingOpacity(elapsed: Double) -> Double {
-            1 - removal.progress(elapsed: elapsed)
-        }
-
-        public func incomingOpacity(elapsed: Double) -> Double {
-            insertion.progress(elapsed: elapsed - insertionDelay)
-        }
 
         public var transition: AnyTransition {
             .asymmetric(

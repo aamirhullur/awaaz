@@ -637,3 +637,9 @@ private nonisolated final class MeetingGate: Sendable {
 
     func release() { resume.signal() }
 }
+
+extension MeetingsModel {
+    fileprivate var openRow: MeetingListRow? {
+        rows.first { $0.id == openID }
+    }
+}

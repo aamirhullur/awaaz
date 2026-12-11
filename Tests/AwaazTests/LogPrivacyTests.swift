@@ -203,8 +203,8 @@ import Testing
             ["take.id.uuidString", "id.uuidString", "id.uuidString"], "take ids"),
         "AwaazStore/TakeStore+Meetings.swift": .init(
             [
-                "meeting.id.uuidString", "id.uuidString", "state.rawValue", "id.uuidString",
-                "state.rawValue", "meeting.id.uuidString", "meeting.uuidString", "track.rawValue",
+                "meeting.id.uuidString", "id.uuidString", "state.rawValue",
+                "meeting.id.uuidString", "meeting.uuidString", "track.rawValue",
                 "meeting.uuidString", "id.uuidString",
             ], "meeting and take ids, states and tracks"),
         "AwaazStore/TakeStore+Retention.swift": .init(

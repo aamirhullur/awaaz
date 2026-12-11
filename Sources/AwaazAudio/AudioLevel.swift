@@ -60,9 +60,6 @@ public struct AudioLevel: Sendable, Equatable {
     /// The RMS level in dBFS, never below `silenceDecibels`.
     public var decibels: Float { Self.decibels(rms) }
 
-    /// The peak level in dBFS, never below `silenceDecibels`.
-    public var peakDecibels: Float { Self.decibels(peak) }
-
     /// Converts a linear amplitude to dBFS, clamped at `silenceDecibels`.
     public static func decibels(_ amplitude: Float) -> Float {
         guard amplitude > 0 else { return silenceDecibels }
@@ -73,20 +70,6 @@ public struct AudioLevel: Sendable, Equatable {
     public func normalized(floor: Float = -60) -> Float {
         precondition(floor < 0, "the meter floor is a negative dB value")
         return min(max((decibels - floor) / -floor, 0), 1)
-    }
-
-    /// Moves `previous` toward this level by `attack` of the gap when rising and `release` when falling, both in 0...1.
-    public func smoothed(previous: AudioLevel, attack: Float, release: Float) -> AudioLevel {
-        AudioLevel(
-            peak: Self.approach(previous.peak, toward: peak, attack: attack, release: release),
-            rms: Self.approach(previous.rms, toward: rms, attack: attack, release: release))
-    }
-
-    private static func approach(
-        _ from: Float, toward to: Float, attack: Float, release: Float
-    ) -> Float {
-        let fraction = to > from ? attack : release
-        return from + (to - from) * min(max(fraction, 0), 1)
     }
 
     /// The loudest 100 ms of a take must reach this RMS, in dBFS, for it to hold a voice: below it the take was a tap or room noise.
