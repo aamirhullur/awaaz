@@ -13,11 +13,9 @@ thread rendering, is split across processes, and is left out of the sanitized ru
 cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at once
 (ADR 0013 D395).
 
-Usage: script/verify.py [tests] [thread] [address] [--background] [--jobs N] [--force] [--dry-run]
+Usage: script/verify.py [tests] [thread] [address] [--jobs N] [--force] [--dry-run]
                         [--skip TARGET] [--self-test] [--from-release]
   (all three checks when none is named)
-  --background  runs at background priority, one at a time, and waits for nothing; for the
-                post-commit hook.
   --force       runs every target, cached or not.
   --dry-run     says which targets would run, and runs nothing.
   --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
@@ -964,7 +962,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("checks", nargs="*", default=[])
-    parser.add_argument("--background", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
@@ -987,20 +984,11 @@ def main():
         parser.error(f"the checks are {', '.join(CHECKS)}, not {', '.join(unknown)}")
     CACHE.mkdir(parents=True, exist_ok=True)
     lock = open(CACHE / "lock", "w")
-    if args.background:
-        # ADR 0014 D96
-        subprocess.run(["taskpolicy", "-b", "-p", str(os.getpid())], check=False)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            say("another verify is running; it will cover this code or the next commit will")
-            return 0
-    else:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            say("==> waiting for the verify already running")
-            fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        say("==> waiting for the verify already running")
+        fcntl.flock(lock, fcntl.LOCK_EX)
     # ADR 0014 D97
     developer = Path(run(["xcode-select", "-p"], check=True).stdout.strip())
     version = developer.parent / "version.plist"

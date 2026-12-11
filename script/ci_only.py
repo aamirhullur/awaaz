@@ -302,7 +302,6 @@ def script_cases(folder):
     return [
         ("verify.py tests off CI refuses", verify + ["tests"], base, 2, refused),
         ("verify.py with no checks off CI refuses", verify, base, 2, refused),
-        ("verify.py --background off CI refuses", verify + ["tests", "--background"], base, 2, refused),
         ("verify.py from release.sh passes the gate", verify + ["tests", "--from-release"], base, 1, "xcode-select -p: reached"),
         ("verify.py on CI passes the gate", verify + ["tests"], ci, 1, "xcode-select -p: reached"),
         ("flake-gate.py off CI refuses", flake + ["origin/main"], base, 2, refused),
