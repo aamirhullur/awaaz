@@ -27,7 +27,8 @@ import Testing
             5,
             "key-value observations of a scroll view's scroller style, vertical scroller, "
                 + "document view and clip view, each set on the main thread, "
-                + "and AppKit's live scroll and frame change notifications, "
+                + "and AppKit's live scroll, frame change, bounds change and window occlusion "
+                + "notifications, "
                 + "which it posts on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),

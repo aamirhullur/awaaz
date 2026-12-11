@@ -259,13 +259,21 @@ import Testing
         func heard(_ mark: OverlayScroller.Mark) {
             var here = place
             here.offset = mark.offset
-            let request = follow.heard(mark.kind, at: here)
-            lander.apply(request, following: follow.isFollowing)
+            lander.heard(mark.kind, at: here, in: &follow)
         }
 
         func jump() {
-            let request = follow.jump(at: place)
-            lander.apply(request, following: follow.isFollowing)
+            lander.jump(at: place, in: &follow)
+        }
+
+        func moved(from old: LinesFollow.Place, to new: LinesFollow.Place) {
+            lander.moved(from: old, to: new, by: .nobody, in: &follow)
+        }
+
+        func frame(at now: TimeInterval, of pin: OverlayScroller.Pin) {
+            let old = place
+            pin.frame(at: now)
+            moved(from: old, to: place)
         }
     }
 
@@ -391,9 +399,101 @@ import Testing
         lander.apply(.end, following: true)
         clock.now += 0.05
         pin.frame(at: clock.now)
-        #expect(pin.isFlying)
+        let held = scroll.contentView.bounds.origin.y
         scroll.removeFromSuperview()
-        #expect(!pin.isFlying, "no display link is left firing for a closed panel")
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == held,
+            "the flight ended when the lines left the window, so no display link is left firing")
+    }
+
+    @Test func aFlightLandsAtOnceWhenThePanelIsOrderedOut() throws {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderFront(nil)
+        try #require(window.isVisible, "the panel is on screen while its lines fly")
+        lander.apply(.end, following: true)
+        clock.now += 0.05
+        pin.frame(at: clock.now)
+        #expect(scroll.contentView.bounds.origin.y < Self.bottom(of: scroll))
+        window.orderOut(nil)
+        clock.now += 0.016
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "closed as the app closes the panel, the flight ends at the newest line on its next frame"
+        )
+        let landed = scroll.contentView.bounds.origin.y
+        clock.now += 0.016
+        pin.frame(at: clock.now)
+        #expect(scroll.contentView.bounds.origin.y == landed)
+    }
+
+    @Test func anUnmarkedMoveUpDuringAFlightStopsItWhileAnAssistiveToolIsOn() {
+        let (window, scroll, pin, panel, clock) = Self.wired(reduceMotion: false)
+        defer { window.close() }
+        panel.follow.assisted = true
+        panel.jump()
+        clock.now += 0.05
+        panel.frame(at: clock.now, of: pin)
+        #expect(panel.follow.isFollowing, "the pin's own step is the list's")
+        let old = panel.place
+        Self.move(scroll, to: old.offset - 40)
+        panel.moved(from: old, to: panel.place)
+        let moved = scroll.contentView.bounds.origin.y
+        clock.now += 0.4
+        pin.frame(at: clock.now)
+        #expect(
+            !panel.follow.isFollowing && scroll.contentView.bounds.origin.y == moved,
+            "VO-Up during a flight resizes nothing, so it is someone else's move and the flight stops where it left the list"
+        )
+    }
+
+    @Test func aShiftWithAResizeDuringLatestsFlightStillLandsWhileAnAssistiveToolIsOn() {
+        let (window, scroll, pin, panel, clock) = Self.wired(reduceMotion: false)
+        defer { window.close() }
+        panel.follow.assisted = true
+        let start = clock.now
+        panel.jump()
+        clock.now = start + 0.05
+        panel.frame(at: clock.now, of: pin)
+        let old = panel.place
+        Self.grow(scroll, by: -1)
+        Self.move(scroll, to: old.offset - 1)
+        panel.moved(from: old, to: panel.place)
+        clock.now = start + 0.1
+        panel.frame(at: clock.now, of: pin)
+        clock.now = start + 0.3
+        panel.frame(at: clock.now, of: pin)
+        #expect(
+            panel.follow.isFollowing
+                && scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "a row above measured 1 pt shorter shifts the clip as the document shrinks, which is the list's own move"
+        )
+    }
+
+    @Test func aReportThatComesAfterTheFlightsLastStepCountsItAsTheLists() {
+        let (window, scroll, pin, panel, clock) = Self.wired(reduceMotion: false)
+        defer { window.close() }
+        panel.follow.assisted = true
+        let start = clock.now
+        panel.jump()
+        clock.now = start + 0.29
+        panel.frame(at: clock.now, of: pin)
+        let old = panel.place
+        clock.now = start + 0.3
+        pin.frame(at: clock.now)
+        Self.move(scroll, to: scroll.contentView.bounds.origin.y - 8)
+        Self.grow(scroll, by: -8)
+        var lagging = panel.place
+        lagging.content = old.content
+        panel.moved(from: old, to: lagging)
+        #expect(
+            panel.follow.isFollowing,
+            "SwiftUI reports the flight's last step and a shift together after the flight ended, with its height a step behind, and it is still the list's own move"
+        )
     }
 
     @Test func aLandedListWhoseRowsGrowAfterTheLandingGoesToTheNewBottom() {

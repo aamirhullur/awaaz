@@ -54,8 +54,7 @@ struct MeetingPanelLines: View {
             place = new
             let assistive = Self.assistive
             if follow.assisted != assistive { follow.assisted = assistive }
-            let by = mover == .nobody && lander.isFlying ? LinesFollow.Mover.list : mover
-            scroll(follow.moved(from: old, to: new, by: by))
+            lander.moved(from: old, to: new, by: mover, in: &follow)
         }
         .onScrollGeometryChange(for: CGFloat.self) {
             min(max($0.contentOffset.y, 0), Brand.Meeting.edgeFade)
@@ -167,14 +166,14 @@ struct MeetingPanelLines: View {
     }
 
     private func jumpToLatest() {
-        scroll(follow.jump(at: place))
+        lander.jump(at: place, in: &follow)
     }
 
     // ADR 0011 D384
     private func marked(_ mark: OverlayScroller.Mark) {
         var here = place
         here.offset = mark.offset
-        scroll(follow.heard(mark.kind, at: here))
+        lander.heard(mark.kind, at: here, in: &follow)
     }
 
     // ADR 0011 D384
