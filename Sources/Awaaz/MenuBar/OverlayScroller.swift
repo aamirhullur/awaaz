@@ -106,7 +106,6 @@ struct OverlayScroller: NSViewRepresentable {
                 if reduceMotion { landing.hurry() }
             }
         }
-        static let jitter: CGFloat = 2
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
@@ -186,7 +185,7 @@ struct OverlayScroller: NSViewRepresentable {
                     travel = 0
                 }
                 travel += abs(delta)
-                guard !precise || travel >= Self.jitter else { return }
+                guard !precise || travel >= LinesFollow.jitter else { return }
                 way = step
             }
             leaning = nil

@@ -4,6 +4,7 @@ import SwiftUI
 nonisolated struct LinesFollow: Equatable {
     static let slack: CGFloat = 6
     static let least: CGFloat = 1
+    static let jitter: CGFloat = 2
 
     struct Place: Equatable {
         var offset: CGFloat = 0
@@ -77,6 +78,7 @@ nonisolated struct LinesFollow: Equatable {
     private var toward: Toward?
     private var bottomed = false
     private var wasFollowing = true
+    private var start: CGFloat = 0
 
     func showsLatest(at place: Place) -> Bool {
         !isFollowing && !place.isAtBottom
@@ -139,6 +141,7 @@ nonisolated struct LinesFollow: Equatable {
         if !reading {
             reading = true
             wasFollowing = isFollowing
+            start = place.offset
             bottomed = false
             read(to: place)
         }
@@ -243,7 +246,7 @@ nonisolated struct LinesFollow: Equatable {
         if let toward {
             isFollowing = toward == .bottom && (bottomed || place.isAtBottom)
         } else {
-            isFollowing = wasFollowing && place.isAtBottom
+            isFollowing = wasFollowing && (place.isAtBottom || start - place.offset < Self.jitter)
         }
         toward = nil
         return isFollowing ? catchUp(at: place) : .hold
