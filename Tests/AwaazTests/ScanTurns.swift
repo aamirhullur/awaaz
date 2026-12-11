@@ -10,6 +10,8 @@ nonisolated final class ScanTurns: Sendable {
     }
 
     static let shared = ScanTurns(width: max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
+    // ADR 0013 D421
+    @TaskLocal static var held: Set<ObjectIdentifier> = []
 
     let width: Int
     private let state: Mutex<State>
@@ -20,8 +22,12 @@ nonisolated final class ScanTurns: Sendable {
     }
 
     var running: Int { state.withLock { width - $0.free } }
+    var waiting: Int { state.withLock { $0.waiting.count } }
 
     func run<Result>(_ work: @Sendable () async throws -> Result) async throws -> Result {
+        let this = ObjectIdentifier(self)
+        // ADR 0013 D421
+        if Self.held.contains(this) { return try await work() }
         await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in
             let now = state.withLock { state -> Bool in
                 guard state.free > 0 else {
@@ -34,7 +40,7 @@ nonisolated final class ScanTurns: Sendable {
             if now { turn.resume() }
         }
         defer { handBack() }
-        return try await work()
+        return try await Self.$held.withValue(Self.held.union([this])) { try await work() }
     }
 
     private func handBack() {
