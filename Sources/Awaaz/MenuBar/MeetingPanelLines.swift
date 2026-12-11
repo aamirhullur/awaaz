@@ -30,6 +30,7 @@ struct MeetingPanelLines: View {
                 }
             }
             .padding(.top, Brand.Meeting.sectionGap)
+            .padding(.bottom, Brand.Meeting.rowGap)
             .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
             .background { OverlayScroller(marked: marked, lander: lander) }
         }
