@@ -28,8 +28,12 @@ if [ -z "$finished" ]; then
 fi
 echo "$finished"
 
-other="$(grep -E 'recorded an issue at ' "$LOG" \
-  | grep -v -e 'Record mode is on' -e 'No reference was found on disk' || true)"
+other="$(awk '
+  /recorded an issue at / { if (held != "") print held; held = $0; next }
+  held != "" && /(Record mode is on|No reference was found on disk)/ { held = ""; next }
+  held != "" { print held; held = "" }
+  END { if (held != "") print held }
+' "$LOG" | grep -v -e 'Record mode is on' -e 'No reference was found on disk' || true)"
 changed="$(git status --porcelain --untracked-files=all -- "$SNAPSHOTS")"
 {
   echo "## Snapshot references recorded on the runner"
