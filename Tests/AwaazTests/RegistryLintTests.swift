@@ -37,6 +37,7 @@ import Testing
         "CallAudioTests.mutingTaps": { try CallAudioTests.foundMutingTaps() },
         "LocalOnlyTests.reviewed": { try LocalOnlyTests.found() },
         "CodeRulesTests.reviewedSubsystems": { try CodeRulesTests.foundSubsystems() },
+        "CodeRulesTests.allowedPredictions": { try CodeRulesTests.foundPredictions() },
         "MainActorTimeLimitsTests.reviewed": { try MainActorTimeLimitsTests.found() },
     ]
 

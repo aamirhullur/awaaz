@@ -135,14 +135,18 @@ import Testing
     }
 
     // ADR 0016 D27
-    @Test func theSpeakerModelsPredictOnlyThroughPredictionNow() throws {
+    static func foundPredictions() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() where file.hasPrefix("AwaazSpeakers/") {
             let calls = Self.coreMLPredictions(in: try SourceScan.text(of: file))
             if !calls.isEmpty { found[file] = calls }
         }
+        return found
+    }
+
+    @Test func theSpeakerModelsPredictOnlyThroughPredictionNow() throws {
         let messages = SourceScan.differences(
-            found, Self.allowedPredictions,
+            try Self.foundPredictions(), Self.allowedPredictions,
             rule: "call predictionNow, never Core ML's async prediction (ADR 0016 D27)",
             list: "CodeRulesTests.allowedPredictions")
         #expect(messages.isEmpty, "\(messages.joined(separator: "\n"))")
