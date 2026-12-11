@@ -118,21 +118,5 @@ extension OffscreenUI {
                 #expect(play.keyboardShortcut() == KeyboardShortcut(.space, modifiers: []))
             }
         }
-
-        @Test func arrowKeysStepTheLevel() throws {
-            var level = AppProfile.RewriteLevel.light
-            let slider = LevelSlider(level: Binding(get: { level }, set: { level = $0 }))
-            try slider.inspect().vStack().callOnMoveCommand(.right)
-            #expect(level == .standard)
-            try LevelSlider(level: Binding(get: { level }, set: { level = $0 })).inspect().vStack()
-                .callOnMoveCommand(.right)
-            #expect(level == .full)
-            try LevelSlider(level: Binding(get: { level }, set: { level = $0 })).inspect().vStack()
-                .callOnMoveCommand(.right)
-            #expect(level == .full)
-            try LevelSlider(level: Binding(get: { level }, set: { level = $0 })).inspect().vStack()
-                .callOnMoveCommand(.left)
-            #expect(level == .standard)
-        }
     }
 }

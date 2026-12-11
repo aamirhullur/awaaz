@@ -298,19 +298,7 @@ The Heard column beside Added and Fired, narrower so Written as keeps its room.
 
 Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.appsDetailMaxWidth)
 
-The widest the Apps page's settings column grows, so the slider and the sample stay a readable measure in a wide window.
-
-### D50. Sample lines spaced so tints do not touch
-
-Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.sampleLineSpacing)
-
-Extra space between the sample take's lines, so the tinted words do not touch.
-
-### D51. Slider knob white in both appearances
-
-Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Color.levelKnob)
-
-The level slider's knob, white in both appearances as a system slider's knob is.
+The widest the Apps page's editor grows, so a profile's apps table and its name stay a readable measure in a wide window.
 
 ### D52. Wordmark lines up with sidebar row icons
 
@@ -1181,30 +1169,6 @@ The apps in /Applications, /System/Applications, their Utilities and ~/Applicati
 Where: `Sources/Awaaz/Components/AwaazSheet.swift` (View.awaazConfirmation(item:confirmation:confirm:))
 
 A confirmation about one thing or a count (the profile to delete, the Keep takes question, the selected takes to delete, the learned words to remove) is presented from that optional value, fixed when it is asked, with `sheet(item:)`, which keeps the last value's content while the sheet leaves. Its text does not change on the way out or when the selection behind it changes, so it never reads "Delete 0 takes?", and the takes it names are the ones deleted.
-
-### D197. Sample text is one ignored accessibility element
-
-Where: `Sources/Awaaz/Pages/Apps/LevelSampleCard.swift` (LevelSampleCard.body)
-
-One element with its own label: a selectable text that is also relabelled sends SwiftUI's label lookup round in circles until the stack overflows, so Accessibility reading the sample crashed the app.
-
-### D198. Legends stack in a narrow window
-
-Where: `Sources/Awaaz/Pages/Apps/LevelSampleCard.swift` (LevelSampleCard.body)
-
-Side by side where both fit on one line; one under the other in a narrow window, instead of each squeezed a word or two to a line.
-
-### D199. Level slider writes only real changes
-
-Where: `Sources/Awaaz/Pages/Apps/LevelSlider.swift` (LevelSlider.select)
-
-Saves only a real change, so a drag along one stop does not write the profile again.
-
-### D200. Tone falls back to a popup when narrow
-
-Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.body)
-
-A popup where the four segments do not fit, so a narrow window never pushes the editor past its edge.
 
 ### D201. Profile row control drops under a narrow title
 

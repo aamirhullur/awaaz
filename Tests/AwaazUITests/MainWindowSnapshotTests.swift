@@ -158,15 +158,11 @@ extension OffscreenUI {
             }
         }
 
-        @Test(arguments: AppProfile.RewriteLevel.allCases)
-        func apps(level: AppProfile.RewriteLevel) async throws {
+        @Test func appsAddedProfile() async throws {
             try await UIWorld.run { world in
-                var profile = E2EFixture.textEditProfile
-                profile.rewriteLevel = level
-                world.appState.profiles.save(profile)
                 world.appState.page = .apps
-                Snapshots.assertWindow(world, named: "apps-\(level.rawValue)") {
-                    world.appState.appsProfileID = profile.id
+                Snapshots.assertWindow(world, named: "apps-added-profile") {
+                    world.appState.appsProfileID = E2EFixture.textEditProfile.id
                 }
             }
         }

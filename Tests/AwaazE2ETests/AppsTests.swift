@@ -1,3 +1,4 @@
+import AppKit
 import AwaazCore
 import AwaazStore
 import Foundation
@@ -12,7 +13,9 @@ extension E2E {
             let name = label.value?.split(separator: ",").first.map(String.init) ?? id
             try #require(label.ancestor(role: "AXRow")).setSelected()
             _ = try await app.element(
-                AXQuery(role: "AXHeading", text: .contains("edits in \(name)")))
+                id == "default"
+                    ? AXQuery.role("AXStaticText", "Every app without a profile of its own.")
+                    : AXQuery(role: "AXHeading", text: .contains("Apps in \(name)")))
         }
 
         static func row(_ app: AppSession, _ id: String) -> String {
@@ -30,106 +33,59 @@ extension E2E {
                         "apps.profileList.docs", "apps.profileList.textedit",
                         "apps.profileList.default",
                     ])
-                #expect(Self.row(app, "textedit") == "TextEdit, Light")
-                #expect(Self.row(app, "default") == "Everything else, Standard")
+                #expect(Self.row(app, "textedit") == "TextEdit, 1 app")
+                #expect(Self.row(app, "default") == "Everything else")
             }
         }
 
-        @Test func levelChangesTheSampleAndPersists() async throws {
-            try await withApp { app in
-                try await app.show(.apps)
-                try await Self.select(app, profile: "textedit")
-                let light = try await app.element(.id("apps.sample")).label ?? ""
-                try await app.element(.id("apps.level")).perform("AXIncrement")
-                try await Wait.until("Standard") {
-                    Self.row(app, "textedit") == "TextEdit, Standard"
-                }
-                try await Wait.until("the sample to change") {
-                    (app.mainWindowNow?.first(.id("apps.sample"))?.label ?? light) != light
-                }
-                try await app.element(.id("apps.level")).perform("AXIncrement")
-                try await Wait.until("Full") { Self.row(app, "textedit") == "TextEdit, Full" }
+        static let hidden = [
+            "apps.level", "apps.sample", "apps.sample.toggle", "apps.profile.tone",
+            "apps.profile.lists", "apps.profile.instruction",
+        ]
 
-                try await app.show(.today)
-                try await app.show(.apps)
-                try await Self.select(app, profile: "textedit")
-                try await Wait.until("Full after leaving the page") {
-                    Self.row(app, "textedit") == "TextEdit, Full"
-                }
+        static let hiddenTexts = [
+            "How much awaaz edits", "Lists when you count things out", "Extra instruction",
+        ]
 
-                try await app.relaunch()
-                try await app.show(.apps)
-                try await Wait.until("Full after a relaunch") {
-                    Self.row(app, "textedit") == "TextEdit, Full"
-                }
+        static func expectNothingHidden(_ app: AppSession, on id: String) {
+            for gone in hidden {
+                #expect(app.mainWindowNow?.first(.id(gone)) == nil, "\(gone) shows on \(id)")
             }
-        }
-
-        @Test func showAndHideChanges() async throws {
-            try await withApp { app in
-                try await app.show(.apps)
-                try await Self.select(app, profile: "mail")
-                let toggle = AXQuery.id("apps.sample.toggle")
-                #expect(try await app.text(toggle) == "Hide changes")
+            for text in hiddenTexts {
                 #expect(
-                    try await app.element(.id("apps.sample")).label?.contains("removed:") == true)
-                try await app.press(toggle)
-                _ = try await app.element(toggle.with(text: .exact("Show changes")))
-                try await Wait.until("the plain result") {
-                    app.mainWindowNow?.first(.id("apps.sample"))?.label?.contains("removed:")
-                        == false
-                }
-                try await app.press(toggle)
-                _ = try await app.element(toggle.with(text: .exact("Hide changes")))
+                    app.mainWindowNow?.first(.containing(text)) == nil, "\(text) shows on \(id)")
             }
         }
 
-        @Test func toneSwitches() async throws {
-            try await withApp { app in
+        // ADR 0006 D47
+        @Test(arguments: [AppSession.Appearance.light, .dark])
+        func theEditorShowsNoSettingThatChangesNothing(
+            appearance: AppSession.Appearance
+        ) async throws {
+            try await withApp(appearance: appearance) { app in
                 try await app.show(.apps)
-                try await Self.select(app, profile: "textedit")
-                let tone = try await app.element(.id("apps.profile.tone"))
-                let casual = try #require(tone.first(.button("Casual")))
-                #expect(casual.isSelected == true)
-                try #require(tone.first(.button("Professional"))).press()
-                try await Wait.until("Professional on") {
-                    app.mainWindowNow?.first(.id("apps.profile.tone"))?.first(
-                        .button("Professional"))?.isSelected == true
+                for id in ["terminal", "default", "textedit"] {
+                    try await Self.select(app, profile: id)
+                    Self.expectNothingHidden(app, on: id)
                 }
-                #expect(
-                    app.mainWindowNow?.first(.id("apps.profile.tone"))?.first(.button("Casual"))?
-                        .isSelected != true)
-            }
-        }
+                _ = try await app.element(.id("apps.profile.name"))
+                _ = try await app.element(.id("apps.profile.delete"))
+                _ = try await app.element(.id("apps.profileApps.row.com.apple.TextEdit"))
+                try await app.screenshot(
+                    "apps-added-profile", window: app.mainWindow(), comparesWithReference: false)
 
-        @Test func listsToggle() async throws {
-            try await withApp { app in
-                try await app.show(.apps)
-                try await Self.select(app, profile: "textedit")
-                #expect(try await app.element(.id("apps.profile.lists")).value == "1")
-                try await app.press(.id("apps.profile.lists"))
-                try await Wait.until("lists off") {
-                    app.mainWindowNow?.first(.id("apps.profile.lists"))?.value == "0"
+                let window = try await app.mainWindow()
+                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
+                try await Wait.until("the window at its minimum size") {
+                    guard let frame = app.mainWindowNow?.frame else { return false }
+                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
                 }
-            }
-        }
-
-        @Test func extraInstructionIsKept() async throws {
-            try await withApp { app in
-                try await app.show(.apps)
-                try await Self.select(app, profile: "textedit")
-                let field = try await app.element(.id("apps.profile.instruction"))
-                try app.enter("Keep product names as I spell them.", into: field)
-                try await Wait.until("the instruction saved") {
-                    app.mainWindowNow?.first(.id("apps.profile.instruction"))?.value
-                        == "Keep product names as I spell them."
-                }
-                try await app.show(.privacy)
-                try await app.show(.apps)
-                try await Self.select(app, profile: "textedit")
-                #expect(
-                    try await app.element(.id("apps.profile.instruction")).value
-                        == "Keep product names as I spell them.")
+                try await VisualChecks.check(
+                    .apps, in: app, screen: "minimum-apps-added-profile")
+                Self.expectNothingHidden(app, on: "textedit at the minimum size")
+                try await app.screenshot(
+                    "minimum-apps-added-profile", window: app.mainWindow(),
+                    comparesWithReference: false)
             }
         }
 

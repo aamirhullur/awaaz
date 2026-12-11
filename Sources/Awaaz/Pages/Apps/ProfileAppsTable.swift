@@ -42,7 +42,7 @@ struct ProfileAppsTable: View {
         .sheet(isPresented: $choosing) {
             AppChooserSheet(
                 title: "Add an app to this profile",
-                message: "Dictation in it then reads the way this profile says.",
+                message: Self.addAppMessage,
                 excluded: Set(bundleIDs), identifier: "apps.profileApps.addApp"
             ) { bundleID, _ in
                 guard !bundleIDs.contains(bundleID) else { return }
@@ -51,6 +51,8 @@ struct ProfileAppsTable: View {
             }
         }
     }
+
+    static let addAppMessage = "Choose an app this profile is for."
 
     private var apps: [ProfileApp] {
         bundleIDs.map(ProfileApp.init(bundleID:))

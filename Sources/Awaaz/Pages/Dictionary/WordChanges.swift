@@ -46,14 +46,6 @@ nonisolated struct WordChanges: Equatable {
         segments = Self.runs(of: tokens)
     }
 
-    var result: [Segment] {
-        segments.filter { $0.kind != .removed }
-    }
-
-    var resultText: String {
-        Self.joined(result)
-    }
-
     // ADR 0011 D216
     static func tokens(in text: String) -> [Token] {
         var tokens: [Token] = []
@@ -68,17 +60,6 @@ nonisolated struct WordChanges: Equatable {
             tokens.append(contentsOf: trailing)
         }
         return tokens
-    }
-
-    static func joined(_ segments: [Segment]) -> String {
-        var text = ""
-        for segment in segments {
-            if segment.spaced, !text.isEmpty {
-                text += " "
-            }
-            text += segment.text
-        }
-        return text
     }
 
     private static let closing: Set<Character> = [".", ",", "?", "!", ";", ":"]

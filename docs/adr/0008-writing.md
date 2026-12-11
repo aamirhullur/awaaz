@@ -12,24 +12,6 @@ Where: `Package.swift` (DictionaryReplay target)
 
 script/dictionary-replay.py: every stored take's text through the dictionary and the rules.
 
-### D2. Tone and level details mirror the prompt
-
-Where: `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.Tone.detail and AppProfile.RewriteLevel.detail)
-
-One line on what the tone does, as the writer's prompt words it.
-
-### D3. Level detail lines mirror the writer prompt
-
-Where: `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.RewriteLevel.detail)
-
-One line on how far the writer goes, as the writer's prompt words it.
-
-### D4. Level sample keeps dictionary spelling
-
-Where: `Sources/Awaaz/Pages/Apps/LevelSample.swift` (LevelSample.fixed)
-
-A take to a coding agent, filler and all, and what each level makes of it: light drops the fillers and fixes punctuation, standard also smooths the wording, full rewrites it for clarity. FixBarPlacement is spelled the way the dictionary knows it at every level.
-
 ### D5. One-sided dictionary draft is a word
 
 Where: `Sources/Awaaz/Pages/Dictionary/DictionaryDraft.swift` (DictionaryDraft)
