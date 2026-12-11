@@ -107,6 +107,21 @@ import Testing
         #expect(Self.count(Self.awaitedPrediction, in: code) == 2)
     }
 
+    @Test func everyCoreMLPredictionButTheSynchronousOneIsFound() {
+        let code = """
+            let output = try await model.prediction(from: provider, options: options)
+            _ = try await self.pldaRhoModel
+                .prediction(from: provider, options: options)
+            let maybe = try await model?.prediction(from: provider)
+            let first = try await models[0].prediction(from: provider)
+            async let later = model.prediction(from: provider)
+            let typed = try await segmentation.prediction(input: input)
+            protocol Encoding { func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider }
+            let batches = try await model.predictions(from: batch, options: options)
+            """
+        #expect(Self.count(Self.awaitedPrediction, in: code) == 8)
+    }
+
     // ADR 0016 D27
     @Test func theSpeakerModelsNeverAwaitAPrediction() throws {
         for file in SourceScan.files() where file.hasPrefix("AwaazSpeakers/") {
