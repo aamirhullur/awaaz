@@ -16,7 +16,7 @@ The regular apps open now, the Dock's apps, not agents or helpers.
 
 Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel)
 
-The writing profiles: the built-in five as saved over their defaults, then the person's own, edited on the Apps page and read by the coordinator at every take.
+The profiles: the built-in five as saved over their defaults, then the person's own, edited on the Apps page. Since the writer stage went (#61) no take reads them; D47 says what still does.
 
 ### D3. Adding a listed app returns its profile
 
@@ -284,10 +284,12 @@ Run 48481898621 (2026-12-10) showed the give-way working: Awaaz stopped being ac
 
 ### D47. The Apps page shows no setting that changes nothing
 
-Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.body, ProfileEditor.heading(for:)), `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.summary), `Sources/Awaaz/Pages/Apps/ProfileRow.swift` (ProfileRow.body), `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.deleteConfirmation(for:)), `script/lint-repo.py` (TEST_ONLY_ALLOWED), `Tests/AwaazE2ETests/AppsTests.swift` (Apps.theEditorShowsNoSettingThatChangesNothing(appearance:)), `Tests/AwaazUITests/FeatureTests.swift` (Features.theEditorHasNoSettingThatChangesNothing(profile:))
+Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.body, ProfileEditor.heading(for:)), `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.summary), `Sources/Awaaz/Pages/Apps/ProfileRow.swift` (ProfileRow.body), `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.body, AppsPage.addAppMessage, AppsPage.deleteConfirmation(for:)), `Sources/Awaaz/Pages/Apps/ProfileAppsTable.swift` (ProfileAppsTable.addAppMessage), `script/lint-repo.py` (TEST_ONLY_ALLOWED), `Tests/AwaazE2ETests/AppsTests.swift` (Apps.theEditorShowsNoSettingThatChangesNothing(appearance:)), `Tests/AwaazUITests/FeatureTests.swift` (Features.theEditorHasNoSettingThatChangesNothing(profile:))
 
 A profile's tone, edit level, lists setting and extra instruction were read only by `PromptBuilder` and `WriteRequest` in AwaazWriting, which nothing has called since #61 removed the writer stage on 2026-11-22, so the Apps page offered four controls that changed nothing: the edit level slider with its sample take, Tone, Lists when you count things out, and Extra instruction. The maintainer decided on 2026-12-11 to hide them until a rewriting step exists that uses them, so a person never sees a control that does nothing.
 
 The editor now shows what still has an effect: the profile's apps, under a heading that names the profile ("Apps in Terminal", or "Apps" for Everything else), then the Name row and Delete Profile... for a profile the person added. The apps come first so every profile's editor starts the same way. The profile list shows how many apps each profile covers where it showed the edit level, the help tag and VoiceOver say it in words ("1 app", "No apps yet"), and the delete confirmation no longer says the apps go back to "the default level". The level slider, the sample card and the views and tokens only they used were deleted (ADR 0008 D2 to D4 and ADR 0011 D50, D51 and D197 to D200 with them); git history keeps them for a writer that needs them back.
+
+With those settings hidden, the person's profiles change nothing in a take: `TakeCoordinator` holds `ProfilesModel` and never reads it, and the take's box memory (`BoxesModel`) and the field watch (`FieldWatchEngine`) resolve an app against the built-in `[.terminal]` list, not the saved profiles. The one reader left is Takes, whose menu names a take's profile in Open <name> Profile in Apps and opens it here (`HistoryModel.profile(for:)`), so a profile now only groups apps and names their takes. The page says only that: its subtitle reads Group apps into profiles instead of How dictation reads in each app, and the two app choosers no longer say dictation in the app will read the profile's way (`AppsPage.addAppMessage`, `ProfileAppsTable.addAppMessage`, which the sheet snapshot tests now read instead of a copy of the text). Whether the page should stay at all is the maintainer's call.
 
 The data stays: `AppProfile` keeps `tone`, `rewriteLevel`, `allowsLists` and `prompt`, profiles are stored and copied to a new profile with them as before, and a saved profile keeps its values. `PromptBuilder` and `WriteRequest` stay unwired, listed in the lint's `TEST_ONLY_ALLOWED` as hidden until a writer exists (ADR 0014 D130). A writer that reads them should bring the controls back with it.

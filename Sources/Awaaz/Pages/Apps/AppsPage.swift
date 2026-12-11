@@ -15,7 +15,7 @@ struct AppsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(Page.apps.title, subtitle: Text("How dictation reads in each app")) {
+            PageHeader(Page.apps.title, subtitle: Text("Group apps into profiles")) {
                 Button("Add an app", systemImage: Brand.Symbol.add) {
                     addingApp = true
                 }
@@ -38,7 +38,7 @@ struct AppsPage: View {
         .sheet(isPresented: $addingApp) {
             AppChooserSheet(
                 title: "Add an app",
-                message: "Give it a profile of its own, so dictation reads its way there.",
+                message: Self.addAppMessage,
                 marked: profileOwners, identifier: "apps.addApp", choose: addApp)
         }
         .awaazConfirmation(
@@ -143,6 +143,8 @@ struct AppsPage: View {
         guard ProfilesModel.canDelete(id: profile.id) else { return }
         deleting = profile
     }
+
+    static let addAppMessage = "Give it a profile of its own."
 
     static func deleteConfirmation(for profile: AppProfile) -> AwaazConfirmation {
         let name =
