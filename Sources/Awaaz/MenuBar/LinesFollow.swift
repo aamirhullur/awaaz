@@ -162,7 +162,7 @@ nonisolated struct LinesFollow: Equatable {
                 !scrolling && new.offset != old.offset && !new.isAtBottom && !new.grew(from: old)
             return held ? .hold : .stay
         }
-        if new.grew(from: old) || !new.isAtBottom {
+        if new.grew(from: old) || !new.isAtBottom || (new.offset < old.offset && !new.isFlush) {
             return catchUp(at: new)
         }
         asked = .stay

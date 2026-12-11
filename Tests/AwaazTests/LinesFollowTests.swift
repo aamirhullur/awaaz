@@ -864,6 +864,27 @@ import Testing
         }
     }
 
+    @Test func aFollowingListThatAClampLeavesShortOfTheBottomGoesTheRestOfTheWay() {
+        var follow = LinesFollow()
+        let rested = follow.settled(at: Self.place(863))
+        #expect(rested == .bottom, "at rest 4 pt short, the list asks for the bottom")
+        let shrank = Self.place(863, content: 893)
+        let measured = follow.moved(from: Self.place(863), to: shrank, by: .nobody)
+        #expect(measured == .stay, "rows measured shorter put the bottom above the list")
+        let clamped = Self.place(758, content: 893)
+        let short = follow.moved(from: shrank, to: clamped, by: .nobody)
+        #expect(
+            short == .bottom && follow.isFollowing,
+            "the scroll view clamped the list 2 pt above the new bottom, so it goes on")
+        let arrived = follow.moved(from: clamped, to: Self.place(760, content: 893), by: .list)
+        #expect(arrived == .stay && follow.isFollowing)
+        var still = LinesFollow()
+        let nudged = still.moved(from: Self.bottom, to: Self.place(865), by: .nobody)
+        #expect(
+            nudged == .bottom && still.isFollowing,
+            "a move with no marker that leaves the list 2 pt up is the list's to finish")
+    }
+
     @Test func aLoadedRemeasureCycleWithNobodyScrollingNeverStopsFollowing() {
         var follow = LinesFollow()
         let grew = Self.tall(1_444, content: 1_650)
