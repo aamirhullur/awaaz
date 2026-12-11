@@ -6,21 +6,37 @@ import Testing
 @Suite nonisolated struct ScanTurnsTests {
     static let walkers = [
         "SourceScan.files(", "SourceScan.testFiles(", "SourceScan.count(", "CommentRule.scan(",
-        "FileManager.default.enumerator(",
     ]
+    static var treeEnumerator: Regex<AnyRegexOutput> {
+        SourceScan.regex(#"enumerator\(\s*at:\s*(SourceScan\.)?(sources|tests)\b"#)
+    }
+
+    static func walker(in code: String) -> String? {
+        if let named = walkers.first(where: { code.contains($0) }) { return named }
+        return code.contains(treeEnumerator) ? "FileManager.default.enumerator(at: the tree" : nil
+    }
     static let helpers = ["SourceScan.swift", "CommentRule.swift", "ScanTurnsTests.swift"]
 
     @Test(.scan) func everyTestFileThatReadsTheWholeTreeTakesATurn() throws {
         for file in SourceScan.testFiles(under: "AwaazTests")
         where !Self.helpers.contains(where: { file.hasSuffix("/" + $0) }) {
             let code = SourceScan.code(try SourceScan.testText(of: file))
-            guard let walker = Self.walkers.first(where: { code.contains($0) }) else { continue }
+            guard let walker = Self.walker(in: code) else { continue }
             if !code.contains(".scan)") && !code.contains(".scan,") {
                 Issue.record(
                     "\(file) calls \(walker)...) but no test there is marked .scan, so it can hold a thread of the shared pool for a minute under load while every timed test waits (ADR 0013 D421)"
                 )
             }
         }
+    }
+
+    @Test func aWalkOfTheTreeIsFoundAndAWalkOfATestsOwnFolderIsNot() {
+        #expect(Self.walker(in: "for file in SourceScan.files() {}") == "SourceScan.files(")
+        #expect(
+            Self.walker(in: "FileManager.default.enumerator(\n    at: SourceScan.tests, x: nil)")
+                != nil)
+        #expect(Self.walker(in: "FileManager.default.enumerator(at: sources, x: nil)") != nil)
+        #expect(Self.walker(in: "FileManager.default.enumerator(at: folder, x: nil)") == nil)
     }
 
     nonisolated final class Most: Sendable {
