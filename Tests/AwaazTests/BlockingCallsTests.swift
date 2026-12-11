@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0012 D43
-@Suite nonisolated struct BlockingCallsTests {
+@Suite(.scan) nonisolated struct BlockingCallsTests {
     static let reviewed: [String: (count: Int, why: String)] = [
         "AwaazAudio/DeviceInput.swift": (
             3,

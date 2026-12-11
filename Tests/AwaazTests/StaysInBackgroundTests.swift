@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0013 D35
-@Suite nonisolated struct StaysInBackgroundTests {
+@Suite(.scan) nonisolated struct StaysInBackgroundTests {
     static let reviewed: [String: SourceScan.Review] = [
         "Awaaz/App/Presence.swift": .init(
             [

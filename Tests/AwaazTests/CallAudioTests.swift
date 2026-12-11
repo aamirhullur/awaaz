@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0003 D183
-@Suite nonisolated struct CallAudioTests {
+@Suite(.scan) nonisolated struct CallAudioTests {
     static let callFolders = ["AwaazAudio/", "AwaazMeetings/", "Awaaz/Meetings/"]
 
     static let writers: [String: SourceScan.Review] = [

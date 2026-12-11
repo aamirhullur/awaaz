@@ -25,7 +25,7 @@ import Testing
         )
     }
 
-    static let reviewed: [String: (count: Int, why: String)] = [
+    nonisolated static let reviewed: [String: (count: Int, why: String)] = [
         "Awaaz/Reliability/ModalLoop.swift": (
             3, "the one place a menu, an open panel or a click starts its loop"
         ),
@@ -87,30 +87,6 @@ import Testing
             found[file] = Self.loops(in: try SourceScan.testText(of: file))
         }
         return found.filter { $0.value > 0 }
-    }
-
-    @Test func everyNestedLoopIsReviewed() throws {
-        let found = try Self.found()
-        for (file, count) in found where Self.reviewed[file]?.count != count {
-            Issue.record(
-                "\(file) runs \(count) menu, modal or run loops; start a menu or modal through ModalLoop, and spin a run loop only on a thread of its own or in a child process (ADR 0012 D70)"
-            )
-        }
-        for file in Self.reviewed.keys where found[file] == nil {
-            Issue.record("\(file) no longer runs a loop; remove it from ModalLoopTests.reviewed")
-        }
-    }
-
-    @Test func theUITestsSpinOneTestAtATimeAndStartNoModalLoop() throws {
-        let harness = try SourceScan.testText(of: "AwaazUITests/OffscreenUI.swift")
-        #expect(harness.contains(#"@Suite("Offscreen UI", .serialized)"#))
-        for file in SourceScan.testFiles(under: "AwaazUITests") {
-            let text = try SourceScan.testText(of: file)
-            #expect(!text.contains("ModalLoop"), "\(file) starts a ModalLoop beside render waits")
-            #expect(
-                file == "AwaazUITests/OffscreenUI.swift" || !text.contains("\n@Suite"),
-                "\(file) has a suite outside the serialized Offscreen UI suite")
-        }
     }
 
     // ADR 0012 D71
@@ -216,5 +192,32 @@ import Testing
             Issue.record("no check named \(check)")
         }
         FileHandle.standardError.write(Data((Self.marker + check + "\n").utf8))
+    }
+}
+
+// ADR 0013 D421
+@Suite(.scan) nonisolated struct ModalLoopScanTests {
+    @Test func everyNestedLoopIsReviewed() throws {
+        let found = try ModalLoopTests.found()
+        for (file, count) in found where ModalLoopTests.reviewed[file]?.count != count {
+            Issue.record(
+                "\(file) runs \(count) menu, modal or run loops; start a menu or modal through ModalLoop, and spin a run loop only on a thread of its own or in a child process (ADR 0012 D70)"
+            )
+        }
+        for file in ModalLoopTests.reviewed.keys where found[file] == nil {
+            Issue.record("\(file) no longer runs a loop; remove it from ModalLoopTests.reviewed")
+        }
+    }
+
+    @Test func theUITestsSpinOneTestAtATimeAndStartNoModalLoop() throws {
+        let harness = try SourceScan.testText(of: "AwaazUITests/OffscreenUI.swift")
+        #expect(harness.contains(#"@Suite("Offscreen UI", .serialized)"#))
+        for file in SourceScan.testFiles(under: "AwaazUITests") {
+            let text = try SourceScan.testText(of: file)
+            #expect(!text.contains("ModalLoop"), "\(file) starts a ModalLoop beside render waits")
+            #expect(
+                file == "AwaazUITests/OffscreenUI.swift" || !text.contains("\n@Suite"),
+                "\(file) has a suite outside the serialized Offscreen UI suite")
+        }
     }
 }

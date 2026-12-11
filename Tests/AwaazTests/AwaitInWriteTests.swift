@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0012 D42
-@Suite nonisolated struct AwaitInWriteTests {
+@Suite(.scan) nonisolated struct AwaitInWriteTests {
     // ADR 0013 D222
     static var pattern: Regex<AnyRegexOutput> {
         try! Regex(#"(\?\.|\])[\w.]*\s*(=|\+=|\.append\(|\.insert\()\s*(try\s+)?await\b"#)

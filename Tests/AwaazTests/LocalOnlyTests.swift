@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0012 D68
-@Suite nonisolated struct LocalOnlyTests {
+@Suite(.scan) nonisolated struct LocalOnlyTests {
     static let reviewed: [String: SourceScan.Review] = [
         "AwaazParakeet/Download/ModelDownloader.swift": .init(
             [

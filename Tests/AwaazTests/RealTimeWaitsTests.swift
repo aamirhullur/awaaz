@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0013 D318
-@Suite nonisolated struct RealTimeWaitsTests {
+@Suite(.scan) nonisolated struct RealTimeWaitsTests {
     static let reviewed: [String: SourceScan.Review] = [
         "AwaazTestSupport/TestClock.swift": .init(
             ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(2))"],

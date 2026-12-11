@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0013 D158
-@Suite nonisolated struct KeysToProcessTagTests {
+@Suite(.scan) nonisolated struct KeysToProcessTagTests {
     static func untagged(in text: String) -> [String] {
         let code = SourceScan.code(text)
         let bytes = Array(code.utf8)
