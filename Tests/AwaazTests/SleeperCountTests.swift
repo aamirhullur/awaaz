@@ -1,7 +1,7 @@
 import Testing
 
 // ADR 0013 D407
-@Suite nonisolated struct SleeperCountTests {
+@Suite(.scan) nonisolated struct SleeperCountTests {
     static var counted: Regex<AnyRegexOutput> {
         SourceScan.regex(
             #"\.\s*(?:sleeping|(?:deadlines|pending)\s*\.\s*count)\b(?!\s*(?:==|!=|<=|>=|<|>)\s*\d)"#

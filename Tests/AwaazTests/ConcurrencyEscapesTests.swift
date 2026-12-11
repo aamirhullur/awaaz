@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0012 D44
-@Suite nonisolated struct ConcurrencyEscapesTests {
+@Suite(.scan) nonisolated struct ConcurrencyEscapesTests {
     typealias Reviewed = [String: (count: Int, why: String)]
 
     // ADR 0012 D45

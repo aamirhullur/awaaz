@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0013 D354
-@Suite nonisolated struct MainActorTimeLimitsTests {
+@Suite(.scan) nonisolated struct MainActorTimeLimitsTests {
     static let mainActorTargets = ["AwaazTests", "AwaazUITests", "AwaazE2ETests"]
 
     static let reviewed: [String: SourceScan.Review] = [:]

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0005 D213
-@Suite nonisolated struct AXTimeoutTests {
+@Suite(.scan) nonisolated struct AXTimeoutTests {
     static let bound = 0.5
 
     static var creation: Regex<AnyRegexOutput> {

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@Suite nonisolated struct CommentRuleTests {
+@Suite(.scan) nonisolated struct CommentRuleTests {
     static let pointAt =
         "allowed: "
         + CommentRule.allowed.map { "\($0.kind) in \($0.place)" }.joined(separator: "; ")

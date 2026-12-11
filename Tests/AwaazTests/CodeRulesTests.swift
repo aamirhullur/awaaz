@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 // ADR 0013 D356
-@Suite nonisolated struct CodeRulesTests {
+@Suite(.scan) nonisolated struct CodeRulesTests {
     static func isCopied(_ file: String) -> Bool { file.contains("/FluidAudio/") }
     static func isLibrary(_ file: String) -> Bool { !file.hasPrefix("Awaaz/") }
 
@@ -13,6 +13,9 @@ import Testing
         SourceScan.regex(#"\b(class|struct|enum|actor|protocol|typealias)\s+\w*(Manager|Helper)\b"#)
     }
     static var getter: Regex<AnyRegexOutput> { SourceScan.regex(#"\bfunc\s+get[A-Z]\w*"#) }
+    static var awaitedPrediction: Regex<AnyRegexOutput> {
+        SourceScan.regex(#"\bawait\s+[\w.]+\.predictions?\s*\(\s*from:"#)
+    }
     static var logHandle: Regex<AnyRegexOutput> {
         SourceScan.regex(#"\b(Logger|OSSignposter|OSLog)\s*\(\s*subsystem:\s*(?<subsystem>[^,]+),"#)
     }
@@ -89,6 +92,28 @@ import Testing
             #expect(
                 count == 0,
                 "\(file) names \(count) types Manager or Helper or functions get...; use plain names (ADR 0013 D356)"
+            )
+        }
+    }
+
+    @Test func anAwaitedPredictionIsFound() {
+        let code = """
+            let output = try await model.prediction(from: provider, options: options)
+            _ = try await self.pldaRhoModel.prediction(
+                from: provider, options: options)
+            let now = try model.predictionNow(from: provider, options: options)
+            let batch = try fbankModel.predictions(from: batch, options: options)
+            """
+        #expect(Self.count(Self.awaitedPrediction, in: code) == 2)
+    }
+
+    // ADR 0016 D27
+    @Test func theSpeakerModelsNeverAwaitAPrediction() throws {
+        for file in SourceScan.files() where file.hasPrefix("AwaazSpeakers/") {
+            let count = Self.count(Self.awaitedPrediction, in: try SourceScan.text(of: file))
+            #expect(
+                count == 0,
+                "\(file) awaits \(count) Core ML predictions; call predictionNow, never the async prediction (ADR 0016 D27)"
             )
         }
     }
