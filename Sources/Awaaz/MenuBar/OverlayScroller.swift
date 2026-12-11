@@ -4,6 +4,16 @@ import SwiftUI
 // ADR 0011 D384
 struct OverlayScroller: NSViewRepresentable {
     var marked: (Mark) -> Void = { _ in }
+    let lander: Lander
+
+    // ADR 0011 D384
+    final class Lander {
+        fileprivate weak var pin: Pin?
+
+        func land(over seconds: TimeInterval) { pin?.land(over: seconds) }
+
+        func hold() { pin?.hold() }
+    }
 
     struct Mark {
         enum Kind: Equatable {
@@ -21,11 +31,13 @@ struct OverlayScroller: NSViewRepresentable {
     func makeNSView(context: Context) -> Pin {
         let pin = Pin()
         pin.marked = marked
+        lander.pin = pin
         return pin
     }
 
     func updateNSView(_ view: Pin, context: Context) {
         view.marked = marked
+        lander.pin = view
     }
 
     final class Pin: NSView {
@@ -39,6 +51,9 @@ struct OverlayScroller: NSViewRepresentable {
         private var way: LinesFollow.Toward?
         private var leaning: LinesFollow.Toward?
         private var travel: CGFloat = 0
+        private var landing: TimeInterval?
+        private var target: NSPoint?
+        private var flights = 0
         static let jitter: CGFloat = 2
 
         override func viewDidMoveToSuperview() {
@@ -66,7 +81,8 @@ struct OverlayScroller: NSViewRepresentable {
             observers = [
                 listen(NSScrollView.willStartLiveScrollNotification, on: scroll, as: .liveStarted),
                 listen(NSScrollView.didEndLiveScrollNotification, on: scroll, as: .liveEnded),
-            ]
+                resized(scroll.documentView), resized(scroll.contentView),
+            ].compactMap(\.self)
             wheels = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 if let self, self.covers(event) {
                     self.wheeled(
@@ -129,6 +145,64 @@ struct OverlayScroller: NSViewRepresentable {
             }
         }
 
+        // ADR 0011 D384
+        func land(over seconds: TimeInterval) {
+            landing = seconds
+            go()
+        }
+
+        // ADR 0011 D384
+        func hold() {
+            landing = nil
+            guard target != nil, let clip = watched?.contentView else { return }
+            target = nil
+            flights += 1
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                clip.animator().setBoundsOrigin(clip.bounds.origin)
+            }
+        }
+
+        private func go() {
+            guard let seconds = landing, let scroll = watched else { return }
+            let clip = scroll.contentView
+            var far = clip.bounds
+            far.origin.y = scroll.documentView?.frame.maxY ?? far.maxY
+            let bottom = clip.constrainBoundsRect(far).origin
+            guard bottom != (target ?? clip.bounds.origin) else { return }
+            flights += 1
+            guard seconds > 0 else {
+                target = nil
+                clip.scroll(to: bottom)
+                scroll.reflectScrolledClipView(clip)
+                return
+            }
+            target = bottom
+            let flight = flights
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = seconds
+                context.timingFunction = Brand.Meeting.settle
+                clip.animator().setBoundsOrigin(bottom)
+            } completionHandler: { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.flights == flight else { return }
+                    self.target = nil
+                    if let scroll = self.watched {
+                        scroll.reflectScrolledClipView(scroll.contentView)
+                    }
+                }
+            }
+        }
+
+        private func resized(_ view: NSView?) -> (any NSObjectProtocol)? {
+            guard let view else { return nil }
+            return NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: view, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.go() }
+            }
+        }
+
         private func stop() {
             for observer in observers {
                 NotificationCenter.default.removeObserver(observer)
@@ -140,6 +214,8 @@ struct OverlayScroller: NSViewRepresentable {
             wheels = nil
             watches = []
             watched = nil
+            landing = nil
+            target = nil
         }
 
         private func heard(_ kind: Mark.Kind) {
@@ -163,6 +239,7 @@ struct OverlayScroller: NSViewRepresentable {
 
         private func send(_ kind: Mark.Kind) {
             guard let scroll = enclosingScrollView else { return }
+            if kind != .liveEnded { hold() }
             marked(Mark(kind: kind, offset: scroll.contentView.bounds.origin.y))
         }
 

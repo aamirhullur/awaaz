@@ -24,10 +24,11 @@ import Testing
             1, "AppKit's scroll and bounds notifications, which it posts on the main thread"
         ),
         "Awaaz/MenuBar/OverlayScroller.swift": (
-            2,
+            3,
             "key-value observations of a scroll view's scroller style and vertical scroller, "
                 + "each set on the main thread, "
-                + "and AppKit's live scroll notifications, which it posts on the main thread"
+                + "and AppKit's live scroll and frame change notifications, "
+                + "which it posts on the main thread"
         ),
         "Awaaz/App/Presence.swift": (1, "notification observers on queue .main"),
         "Awaaz/Preview/PreviewPanel.swift": (

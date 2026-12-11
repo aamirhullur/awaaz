@@ -57,7 +57,7 @@ extension Brand {
         static let fadeRamp: [(at: CGFloat, ink: Double)] = [
             (0, 0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1, 1),
         ]
-        static let jumpMove: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: 0.3)
+        static let jumpSeconds = 0.3
         static let rowRise: CGFloat = 6
         static let rowSeconds = 0.16
         static let rowMove: Animation = .timingCurve(0.23, 1, 0.32, 1, duration: rowSeconds)

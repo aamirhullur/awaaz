@@ -206,4 +206,51 @@ import Testing
         pin.wheeled(by: 1, precise: true)
         #expect(kinds == [.wheel(.bottom), .wheelBegan, .wheel(.top)])
     }
+
+    static func bottom(of scroll: NSScrollView) -> CGFloat {
+        (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+    }
+
+    static func grow(_ scroll: NSScrollView, by points: CGFloat) {
+        guard let rows = scroll.documentView else { return }
+        rows.setFrameSize(NSSize(width: rows.frame.width, height: rows.frame.height + points))
+    }
+
+    @Test func aLandedListWhoseRowsGrowAfterTheLandingGoesToTheNewBottom() {
+        let (window, scroll, pin) = Self.pinned()
+        defer { window.close() }
+        pin.land(over: 0)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "the landing goes to the bottom the scroll view has now")
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "rows measured 46 pt taller after the landing, with no new report, take the list down with them"
+        )
+        Self.grow(scroll, by: -20)
+        #expect(scroll.contentView.bounds.origin.y == Self.bottom(of: scroll))
+    }
+
+    @Test func aPersonsWheelLetsALandedListGo() {
+        let (window, scroll, pin) = Self.pinned()
+        defer { window.close() }
+        pin.land(over: 0)
+        let landed = scroll.contentView.bounds.origin.y
+        pin.wheeled(by: 3, precise: true, began: true)
+        Self.grow(scroll, by: 46)
+        #expect(
+            scroll.contentView.bounds.origin.y == landed,
+            "once the person scrolls, rows that grow move nothing")
+    }
+
+    @Test func aHoldLetsALandedListGo() {
+        let (window, scroll, pin) = Self.pinned()
+        defer { window.close() }
+        pin.land(over: 0)
+        let landed = scroll.contentView.bounds.origin.y
+        pin.hold()
+        Self.grow(scroll, by: 46)
+        #expect(scroll.contentView.bounds.origin.y == landed, "a held list stays where it is")
+    }
 }

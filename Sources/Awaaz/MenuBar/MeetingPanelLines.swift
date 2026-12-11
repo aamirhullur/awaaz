@@ -10,7 +10,7 @@ struct MeetingPanelLines: View {
     var names = ShortNames([])
     @State private var follow = LinesFollow()
     @State private var mover = LinesFollow.Mover.nobody
-    @State private var position = ScrollPosition()
+    @State private var lander = OverlayScroller.Lander()
     @State private var landing = false
     @State private var place = LinesFollow.Place()
     @State private var above: CGFloat = 0
@@ -28,14 +28,11 @@ struct MeetingPanelLines: View {
                     )
                     .transition(arrival)
                 }
-                // ADR 0011 D384
-                Color.clear.frame(height: 0).id(Self.end)
             }
             .padding(.top, Brand.Meeting.sectionGap)
             .animation(reduceMotion ? nil : Brand.Meeting.rowMove, value: excerpt.rows.count)
-            .background { OverlayScroller(marked: marked) }
+            .background { OverlayScroller(marked: marked, lander: lander) }
         }
-        .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollIndicatorsFlash(onAppear: true)
         .onScrollPhaseChange { _, phase, context in
@@ -43,9 +40,9 @@ struct MeetingPanelLines: View {
             let here = LinesFollow.Place(context.geometry)
             switch mover {
             case .person:
-                scroll(follow.marked(.phase, at: here), at: here)
+                scroll(follow.marked(.phase, at: here))
             case .nobody where phase == .idle:
-                scroll(follow.settled(at: here), at: here)
+                scroll(follow.settled(at: here))
             default:
                 break
             }
@@ -58,9 +55,9 @@ struct MeetingPanelLines: View {
             let request = follow.moved(from: old, to: new, by: mover)
             if landing, new.offset != old.offset {
                 landing = false
-                scroll(follow.settled(at: new), at: new)
+                scroll(follow.settled(at: new))
             } else {
-                scroll(request, at: new)
+                scroll(request)
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) {
@@ -173,7 +170,7 @@ struct MeetingPanelLines: View {
     }
 
     private func jumpToLatest() {
-        scroll(follow.jump(at: place), at: place)
+        scroll(follow.jump(at: place))
     }
 
     // ADR 0011 D384
@@ -182,45 +179,37 @@ struct MeetingPanelLines: View {
         here.offset = mark.offset
         switch mark.kind {
         case .liveStarted:
-            scroll(follow.marked(.live, at: here), at: here)
+            scroll(follow.marked(.live, at: here))
         case .liveEnded:
-            scroll(follow.liveEnded(at: here), at: here)
+            scroll(follow.liveEnded(at: here))
         case .wheelBegan:
             follow.began()
         case .wheel(let way):
             follow.went(way)
         case .scroller(let way):
             follow.went(way)
-            scroll(follow.marked(.scroller, at: here), at: here)
+            scroll(follow.marked(.scroller, at: here))
         }
     }
-
-    private static let end = "meeting.lines.end"
 
     // ADR 0011 D384
     private static var assistive: Bool {
         NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
     }
 
-    private func scroll(_ request: LinesFollow.Scroll, at here: LinesFollow.Place) {
+    // ADR 0011 D384
+    private func scroll(_ request: LinesFollow.Scroll) {
         switch request {
         case .stay:
-            break
+            if !follow.isFollowing { lander.hold() }
         case .hold:
-            guard !position.isPositionedByUser else { break }
-            withTransaction(Transaction(animation: nil)) {
-                position.scrollTo(y: here.offset)
-            }
+            lander.hold()
         case .bottom:
             landing = reduceMotion
-            withAnimation(reduceMotion ? nil : Brand.Meeting.rowMove) {
-                position.scrollTo(y: here.bottom)
-            }
+            lander.land(over: reduceMotion ? 0 : Brand.Meeting.rowSeconds)
         case .end:
             landing = reduceMotion
-            withAnimation(reduceMotion ? nil : Brand.Meeting.jumpMove) {
-                position.scrollTo(id: Self.end, anchor: .bottom)
-            }
+            lander.land(over: reduceMotion ? 0 : Brand.Meeting.jumpSeconds)
         }
     }
 
