@@ -821,15 +821,248 @@ def check_pull_request(root):
 REGISTRIES = []
 
 
-def check_registries(repo):
+def registries_module():
     if not REGISTRIES:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "registries.py")
         spec = importlib.util.spec_from_file_location("registries", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         REGISTRIES.append(module)
-    registries = REGISTRIES[0]
+    return REGISTRIES[0]
+
+
+def check_registries(repo):
+    registries = registries_module()
     return registries.check(registries.Tree(repo.paths, repo.text))
+
+
+MUTATING_FUNC = re.compile(r"\bmutating\s+func\s+([A-Za-z_]\w*)\s*(?:<[^>(]*>)?\s*\(")
+CONDITION_MACRO = re.compile(r"#(expect|require)\s*\(")
+ARGUMENT_LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:(?!:)")
+EFFECT = re.compile(r"\b(?:try|await|unsafe)\b")
+MEMBER_CALL = re.compile(r"(?P<receiver>[A-Za-z_]\w*(?:\s*[?!]?\s*\.\s*[A-Za-z_]\w*)*?)\s*[?!]?\s*\.\s*(?P<name>[A-Za-z_]\w*)\s*\(", re.S)
+
+
+def literal_view(text):
+    """Swift code with comments blanked and each string, regex or backtick byte as S, so a
+    literal argument still counts as an argument; interpolations and newlines stay."""
+    lexer = registries_module().Lexer(text)
+    lexer.shebang()
+    lexer.swift_code(closing=False)
+    view = bytearray(lexer.blanked)
+    for index, (blanked, kept) in enumerate(zip(lexer.blanked, lexer.uncommented)):
+        if blanked != kept and kept not in (ord("\n"), ord(" ")):
+            view[index] = ord("S")
+    return view.decode("utf-8", "replace")
+
+
+def top_level_parts(inner):
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(inner):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(inner[start:index])
+            start = index + 1
+    parts.append(inner[start:])
+    return [part for part in parts if part.strip()]
+
+
+def matching_open(code, close):
+    depth = 0
+    for index in range(close, -1, -1):
+        if code[index] == ")":
+            depth += 1
+        elif code[index] == "(":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+
+def labels_of(inner):
+    return tuple(found.group(1) if (found := ARGUMENT_LABEL.match(part)) else "_" for part in top_level_parts(inner))
+
+
+def parameters_of(inner):
+    parameters = []
+    for part in top_level_parts(inner):
+        head, _, rest = part.partition(":")
+        if head.split():
+            parameters.append((head.split()[0], "=" in rest))
+    return tuple(parameters)
+
+
+def fits(labels, parameters):
+    taken = 0
+    for label, has_default in parameters:
+        if taken < len(labels) and labels[taken] == label:
+            taken += 1
+        elif not has_default:
+            return False
+    return taken == len(labels)
+
+
+def unwrapped(condition):
+    condition = condition.strip()
+    while True:
+        if condition.startswith("!"):
+            condition = condition[1:].strip()
+        elif condition.startswith("(") and registries_module().closing(condition, 0) == len(condition) - 1 \
+                and len(top_level_parts(condition[1:-1])) == 1:
+            condition = condition[1:-1].strip()
+        else:
+            return condition
+
+
+def mutable_in_scope(code, macro, root):
+    body = code[max([0] + [found.start() for found in re.finditer(r"\bfunc\s", code[:macro])]):macro]
+    name = re.escape(root)
+    return re.search(rf"\bvar\s+{name}\b|\b{name}\s*:\s*inout\b", body) is not None
+
+
+# ADR 0014 D129
+def check_expect_mutating(repo):
+    swift = [path for path in repo.paths if path.endswith(".swift") and path.startswith(("Sources/", "Tests/"))]
+    views = {path: literal_view(repo.text(path) or "") for path in swift}
+    mutating = {}
+    for code in views.values():
+        for found in MUTATING_FUNC.finditer(code):
+            opening = found.end() - 1
+            inner = code[opening + 1:registries_module().closing(code, opening)]
+            mutating.setdefault(found.group(1), set()).add(parameters_of(inner))
+    problems = []
+    for path in swift:
+        if not path.startswith("Tests/"):
+            continue
+        code = views[path]
+        for macro in CONDITION_MACRO.finditer(code):
+            statement = re.split(r"[=;{}(\n]", code[max(0, macro.start() - 200):macro.start()])[-1]
+            effects = set(EFFECT.findall(statement))
+            if effects & {"await", "unsafe"} or (macro.group(1) == "expect" and "try" in effects):
+                continue
+            opening = macro.end() - 1
+            arguments = top_level_parts(code[opening + 1:registries_module().closing(code, opening)])
+            if not arguments or ARGUMENT_LABEL.match(arguments[0]) or EFFECT.search(arguments[0]):
+                continue
+            condition = unwrapped(arguments[0])
+            if not condition.endswith(")"):
+                continue
+            call_open = matching_open(condition, len(condition) - 1)
+            call = MEMBER_CALL.fullmatch(condition[:call_open + 1])
+            if not call or call.group("name") not in mutating:
+                continue
+            labels = labels_of(condition[call_open + 1:-1])
+            if not any(fits(labels, parameters) for parameters in mutating[call.group("name")]):
+                continue
+            receiver = re.sub(r"\s+", "", call.group("receiver"))
+            if not mutable_in_scope(code, macro.start(), re.match(r"\w+", receiver).group(0)):
+                continue
+            signature = call.group("name") + "(" + "".join(label + ":" for label in labels) + ")"
+            first = opening + 1 + len(arguments[0]) - len(arguments[0].lstrip())
+            problems.append(problem(path, line_of(code, first), "expect-mutating",
+                f"{receiver}.{signature} calls a mutating func as the whole condition of #{macro.group(1)}, which "
+                "Swift Testing turns into a closure over an immutable $0, so it does not compile; "
+                "put the call in a let before the macro and check the let"))
+    return problems
+
+
+TEST_ONLY_ALLOWED = {
+    "Sources/Awaaz/App/AppClock.swift: freeze": "test seam: pins the app's clock and calendar for one test's body",
+    "Sources/Awaaz/E2E/E2EFixture.swift: missedTodayID": "fixture data the E2E app loads; tests find the missed take by it",
+    "Sources/Awaaz/E2E/E2EFixture.swift: todayWords": "fixture data the E2E app loads; tests derive the Today page's expected count from it",
+    "Sources/Awaaz/E2E/E2EFixture.swift: learnedToday": "fixture data the E2E app loads; tests derive the expected learned words from it",
+    "Sources/Awaaz/E2E/E2EFixture.swift: weekTakes": "fixture data the E2E app loads; tests derive the expected week from it",
+    "Sources/Awaaz/E2E/PostedHotkey.swift: appReadEveryPress": "test seam: a test waits until the app has read every posted key press",
+    "Sources/Awaaz/FixAWord/FixLearning.swift: weighed": "test seam: a test waits for the fix weighing in flight to finish",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: eventContext": "test seam: tests read the calendar event the live call matched",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: levelsHeld": "test seam: tests check no audio levels stay held after a phrase",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: hasWindowDue": "test seam: tests check a phrase stays queued rather than dropped",
+    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: readsCallWindow": "test seam: tests check the call window is read only when it should be",
+    "Sources/Awaaz/MenuBar/CardHold.swift: isHolding": "test seam: tests wait for a card's hold to start",
+    "Sources/Awaaz/Take/TakeCoordinator.swift: takePhases": "test seam: tests read every take's phase (ADR 0013 D390)",
+    "Sources/Awaaz/Take/TakeCoordinator.swift: carryCheck": "test seam: tests await the carry check in flight",
+    "Sources/Awaaz/Take/TakeCoordinator.swift: boxLearning": "test seam: tests await the learning from a fixed box in flight",
+    "Sources/Awaaz/Take/TakePruner.swift: pruning": "test seam: tests await the prune in flight",
+    "Sources/AwaazHotkey/HotkeyMonitor.swift: untappedEdges": "test seam: key edges without the event tap (ADR 0013 D398)",
+    "Sources/AwaazInsert/FieldWatchEngine.swift: watchCount": "test seam: tests count the field watches held",
+    "Sources/AwaazInsert/FieldWatchEngine.swift: pendingCount": "test seam: tests count the field watches pending",
+    "Sources/AwaazParakeet/FluidAudio/LiveUnifiedEngine.swift: waitingRuns": "test seam: tests wait for encoder runs queued for their turn",
+    "Sources/AwaazParakeet/UnifiedRecognizer.swift: wholeRunsWaiting": "test seam: tests wait for whole-take runs queued (ADR 0002 D191)",
+    "Sources/AwaazSpeakers/SpeakerPass.swift: mostHeldSeconds": "test seam: tests and the real-call bench bound the audio a pass holds",
+    "Sources/AwaazSpeakers/SpeakerPass.swift: holdsModels": "test seam: tests check a pass lets its models go",
+    "Sources/AwaazSpeakers/SpeakerPass.swift: skippedWindows": "test seam: tests count the windows a pass skipped",
+    "Sources/AwaazWriting/PromptBuilder.swift: PromptBuilder": "unwired, owner decision pending: the only reader of the Apps page's edit level, tone, lists and instruction settings",
+    "Sources/Awaaz/History/HistoryDayDirection.swift: sign": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
+    "Sources/Awaaz/History/HistoryModel.swift: dayDirection": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
+    "Sources/AwaazStore/TakeStore+Meetings.swift: updateLine": "unwired, owner decision pending: no screen lets a person fix a meeting line's text",
+}
+DECLARATION = re.compile(
+    r"(?m)^(?P<modifiers>[ \t]*(?:@[\w.]+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|package|open|private|fileprivate|static|final"
+    r"|override|nonisolated|mutating|nonmutating|lazy|weak|unowned|convenience|required|dynamic|indirect|class|isolated)"
+    r"(?:\([^)\n]*\))?\s+)*)(?P<kind>func|var|let|struct|class|enum|actor|protocol|typealias)\s+(?P<name>[A-Za-z_]\w*)")
+TYPE_BODY = re.compile(r"\b(?:struct|class|enum|actor|extension|protocol)\b")
+DECLARED_NAME = re.compile(
+    r"(?<!func )(?<!var )(?<!let )(?<!case )(?<!struct )(?<!class )(?<!enum )(?<!actor )(?<!protocol )(?<!typealias )"
+    r"(?<![\w])([A-Za-z_]\w*)")
+ASSIGNED_NAME = re.compile(r"(?m)(?:^|[{;])[ \t]*(?:self\.)?([A-Za-z_]\w*)[ \t]*=(?!=)")
+
+
+def test_only_declarations(repo):
+    registries = registries_module()
+    found = []
+    for path in repo.paths:
+        if not (path.startswith("Sources/") and path.endswith(".swift")):
+            continue
+        code = registries.code_of(repo.text(path) or "")
+        matches = list(DECLARATION.finditer(code))
+        stacks = registries.brace_stacks(code, [match.start("kind") for match in matches])
+        for match in matches:
+            modifiers = match.group("modifiers")
+            if re.search(r"\b(?:private|fileprivate)\b(?!\s*\()", modifiers) or re.search(r"\boverride\b|@objc\b|@IBAction\b|@main\b", modifiers):
+                continue
+            headers = registries.headers_of(code, stacks[match.start("kind")])
+            if any(not TYPE_BODY.search(header) or re.search(r"\bprotocol\b", header) for header in headers):
+                continue
+            found.append((path, line_of(code, match.start("kind")), match.group("name")))
+    return found
+
+
+# ADR 0014 D130
+def check_test_only(repo, allowed=None):
+    allowed = TEST_ONLY_ALLOWED if allowed is None else allowed
+    registries = registries_module()
+    uses, tested = {}, set()
+    for path in repo.paths:
+        if not path.endswith(".swift"):
+            continue
+        code = registries.code_of(repo.text(path) or "")
+        if path.startswith("Sources/"):
+            for name in DECLARED_NAME.findall(code):
+                uses[name] = uses.get(name, 0) + 1
+            for name in ASSIGNED_NAME.findall(code):
+                uses[name] -= 1
+        elif path.startswith("Tests/"):
+            tested.update(re.findall(r"[A-Za-z_]\w*", code))
+    problems, flagged = [], set()
+    for path, line, name in test_only_declarations(repo):
+        if name not in tested or uses.get(name, 0):
+            continue
+        key = f"{path}: {name}"
+        flagged.add(key)
+        if key not in allowed:
+            problems.append(problem(path, line, "test-only",
+                f"{name} is used only by Tests, never by the app; wire it in, delete it, or list it in "
+                "TEST_ONLY_ALLOWED in script/lint-repo.py with why only tests need it"))
+    here = "script/lint-repo.py"
+    source = repo.text(here) or ""
+    for key in sorted(set(allowed) - flagged):
+        at = source.find(f'"{key}"')
+        problems.append(problem(here, line_of(source, at) if at >= 0 else 1, "test-only",
+            f"TEST_ONLY_ALLOWED lists {key}, which is no longer a declaration only Tests use; remove the entry"))
+    return problems
 
 
 TREE_RULES = {
@@ -844,6 +1077,8 @@ TREE_RULES = {
     "doc-refs": check_doc_refs,
     "python-isolated": check_python_isolated,
     "registry": check_registries,
+    "expect-mutating": check_expect_mutating,
+    "test-only": check_test_only,
 }
 
 
@@ -862,6 +1097,98 @@ def sample_repo(files, binaries=()):
     for path in binaries:
         texts[path] = None
     return Repo("/nonexistent", list(texts), texts)
+
+
+ROSTER = (
+    "struct Roster {\n    mutating func name(by voice: Voice, against prints: [Print], taken: Set<Int>) -> Bool { true }\n"
+    "    mutating func invite(_ name: String?) -> Bool { true }\n"
+    "    mutating func label(by voice: Voice, voiceprints: [Print], quietly: Bool = false) -> Bool { true }\n"
+    "    func take(_ count: Int) -> Row? { nil }\n    func name(of index: Int) -> Bool { true }\n}\n"
+    "struct Shelf {\n    mutating func take(_ count: Int) -> Row? { nil }\n}\n")
+EXPECT_BAD = [
+    "#expect(!roster.name(by: voice, against: prints, taken: []), \"20 s is too little\")",
+    "#expect(roster.name(by: voice, against: prints, taken: []))",
+    "#expect(!roster.name(by: voice, against: prints, taken: []), \"named once\")",
+    "#expect(!held.name(by: voice, against: [Fixture.ada], taken: [0]))",
+    "#expect(\n            !roster.name(by: voice, against: [Fixture.nearAda], taken: []),\n            \"0.35 away is a question, not a name\")",
+    "#expect(roster.name(by: voice, against: [Fixture.ada], taken: []))",
+    "#expect(roster.label(by: voice, voiceprints: [bo]))",
+    "#expect(roster.invite(\"Ada Quill\"))",
+    "_ = try #require(roster.invite(\"Ada Quill\"))",
+    "#expect((!roster.label(by: voice, voiceprints: [], quietly: true)))",
+]
+EXPECT_GOOD = [
+    "let named = roster.name(by: voice, against: prints, taken: [])\n        #expect(!named, \"20 s is too little\")",
+    "#expect(roster.name(by: voice, against: prints, taken: []) == true && roster.isEmpty)",
+    "#expect(shelf.take(4) != nil)",
+    "#expect(fixed.take(4) == nil)",
+    "#expect(fixed.invite(\"Ada Quill\"))",
+    "try #expect(roster.invite(try spelled()))",
+    "#expect(await roster.invite(\"Ada Quill\"))",
+    "#expect(roster.name(by: voice) { $0 })",
+    "#expect(roster.call(\"Ada Quill\"))",
+    "#expect(throws: Roster.Failure.self) { try roster.invite(nil) }",
+    "// #expect(roster.invite(\"Ada Quill\"))",
+    "let note = \"#expect(roster.invite(nil))\"",
+    "try #expect(roster.invite(nil))",
+    "await #expect(roster.invite(nil))",
+    "#expect(roster.name(of: 1))",
+    "#expect(check(roster.invite(\"Ada Quill\")))",
+]
+
+
+def expect_mutating_test(body):
+    test = (
+        "@Suite struct RosterTests {\n    let fixed = Roster()\n    @Test func names() throws {\n"
+        "        var roster = Roster()\n        var held = Roster()\n        let shelf = Shelf()\n"
+        f"        {body}\n    }}\n}}\n")
+    return {"Sources/AwaazSpeakers/Roster.swift": ROSTER, "Tests/AwaazSpeakersTests/RosterTests.swift": test}
+
+
+def expect_mutating_cases():
+    good = expect_mutating_test("\n        ".join(EXPECT_GOOD))
+    return [("expect-mutating", good, expect_mutating_test(bad)) for bad in EXPECT_BAD]
+
+
+def expect_mutating_count():
+    lines = "\n        ".join(EXPECT_BAD + EXPECT_GOOD)
+    found = check_expect_mutating(sample_repo(expect_mutating_test(lines)))
+    if len(found) != len(EXPECT_BAD):
+        return [f"self-test: expect-mutating: {len(EXPECT_BAD)} bad forms among the good gave {len(found)}: {found}"]
+    return []
+
+
+TEST_ONLY_SOURCES = {
+    "Sources/AwaazSpeakers/Sorting.swift": "protocol VoiceSorting {\n    func voicesSoFar() async -> Int?\n}\n",
+    "Sources/AwaazSpeakers/Pass.swift": (
+        "public struct Pass: VoiceSorting {\n    public func voicesSoFar() async -> Int? { nil }\n"
+        "    private(set) var direction = 1\n    mutating func turn() { direction = -1 }\n"
+        "    private func hidden() {}\n    override func spoken() {}\n"
+        "    func run() {\n        let local = \"voicesSoFar\"\n    }\n}\n"),
+    "Sources/Awaaz/App.swift": "let pass = Pass()\nfunc start() { print(pass) }\n",
+}
+TEST_ONLY_TESTS = "@Test func reads() async {\n    _ = await pass.voicesSoFar()\n    _ = pass.direction\n    _ = local\n    hidden()\n    spoken()\n}\n"
+
+
+def test_only_samples():
+    tests = {"Tests/AwaazSpeakersTests/PassTests.swift": TEST_ONLY_TESTS}
+    wired = dict(TEST_ONLY_SOURCES, **{"Sources/Awaaz/App.swift": "let pass = Pass()\nfunc start() { print(pass) }\nfunc show() async {\n    _ = await pass.voicesSoFar()\n    _ = pass.direction\n}\n"})
+    allowed = {"Sources/AwaazSpeakers/Pass.swift: voicesSoFar": "a seam", "Sources/AwaazSpeakers/Pass.swift: direction": "a seam"}
+    return [
+        ("only tests call it, and a protocol requirement and a string name it", dict(TEST_ONLY_SOURCES, **tests), {}, ["voicesSoFar", "direction"]),
+        ("the app calls it", dict(wired, **tests), {}, []),
+        ("listed with a reason", dict(TEST_ONLY_SOURCES, **tests), allowed, []),
+        ("listed but the app calls it", dict(wired, **tests), allowed, ["Pass.swift: direction", "Pass.swift: voicesSoFar"]),
+    ]
+
+
+def test_only_self_test():
+    failures = []
+    for label, files, allowed, wanted in test_only_samples():
+        found = check_test_only(sample_repo(files), allowed)
+        if len(found) != len(wanted) or any(name not in line for name, line in zip(wanted, found)):
+            failures.append(f"self-test: test-only: {label}: wanted {wanted}, found {found}")
+    return failures
 
 
 def self_test():
@@ -934,6 +1261,7 @@ def self_test():
         ("registry", {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held},
          {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
     ]
+    cases += expect_mutating_cases()
     failures = []
     for rule, good, bad in cases:
         for label, files, wanted in (("good", good, False), ("bad", bad, True)):
@@ -963,7 +1291,9 @@ def self_test():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if Repo(here, ["script/lint-repo.py"], {}, disk=False).text("script/lint-repo.py") is not None:
         failures.append("self-test: commit: a file missing from the commit was read from the working tree")
-    checked = {c[0] for c in cases} | {c[0] for c in pr_cases}
+    failures += expect_mutating_count()
+    failures += test_only_self_test()
+    checked = {c[0] for c in cases} | {c[0] for c in pr_cases} | {"test-only"}
     missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
     failures += [f"self-test: {rule}: no samples" for rule in sorted(missing)]
     return failures
