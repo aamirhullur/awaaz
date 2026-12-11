@@ -761,6 +761,16 @@ def network_reaches(text):
     return [s.text for s in statements(text) if NETWORK.search(s.text)]
 
 
+PREDICTION = simple(r"\bprediction\b")
+BATCH = simple(r"\bpredictions\b")
+ASYNCHRONOUS = simple(r"\b(await|async)\b")
+
+
+def core_ml_predictions(text):
+    return [s.text for s in statements(text)
+            if PREDICTION.search(s.code) or (BATCH.search(s.code) and ASYNCHRONOUS.search(s.code))]
+
+
 LOG_HANDLE = simple(r"\b(Logger|OSSignposter|OSLog)\s*\(\s*subsystem:\s*(?<subsystem>[^,]+),")
 SUBSYSTEM_DEFINITION = simple(r"static\s+let\s+subsystem\s*=\s*(?<value>[^\n]+)")
 
@@ -1145,6 +1155,9 @@ REGISTRIES = [
              sources_each(network_reaches), "Awaaz is local-only and only the model download leaves the Mac (ADR 0012 D68)"),
     Registry("CodeRulesTests", "reviewedSubsystems", "texts", "a log under a subsystem other than the shared one",
              code_registries, "log under the bundle id (ADR 0012 D29)"),
+    Registry("CodeRulesTests", "allowedPredictions", "texts", "a Core ML prediction other than predictionNow",
+             sources_each(core_ml_predictions, "AwaazSpeakers"),
+             "call predictionNow, never Core ML's async prediction (ADR 0016 D27)"),
     Registry("MainActorTimeLimitsTests", "reviewed", "texts", "a time limit on a main-actor test",
              time_limits, "drop the limit (ADR 0013 D354)"),
 ]
@@ -1453,6 +1466,18 @@ def self_test():
          "let connection = NWConnection(host: host, port: 443, using: .tls)",
          "let listener = try NWListener(using: .tcp)", 'let url = URL(string: "https://example.com/a")!',
          "let other = Foundation.URLSession.shared"])
+    expect("every Core ML prediction but the synchronous one is found", len(core_ml_predictions(
+        "let output = try await model.prediction(from: provider, options: options)\n"
+        "_ = try await self.pldaRhoModel\n    .prediction(from: provider, options: options)\n"
+        "let maybe = try await model?.prediction(from: provider)\n"
+        "let first = try await models[0].prediction(from: provider)\n"
+        "async let later = model.prediction(from: provider)\n"
+        "let typed = try await segmentation.prediction(input: input)\n"
+        "protocol Encoding { func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider }\n"
+        "let batches = try await model.predictions(from: batch, options: options)\n"
+        "let now = try model.predictionNow(from: provider, options: options)\n"
+        "let batch = try fbankModel.predictions(from: batch, options: options)\n"
+        "let said = \"a prediction\"  // the prediction\n")), 8)
     expect("a foreign subsystem is found", len(foreign_subsystems(
         "static let subsystem = Bundle.main.bundleIdentifier ?? \"com.razah.awaaz\"\n"
         "static let audio = Logger(subsystem: subsystem, category: \"audio\")\n"
@@ -1547,7 +1572,8 @@ def self_test():
             "remove its scan there (ADR 0014 D125)"])
     helper = dict(good, **{"Tests/AwaazTests/CodeRulesTests.swift": (
         "static let shared = #\"Bundle.main.bundleIdentifier ?? \"x\"\"#\n"
-        "static let reviewedSubsystems: [String: SourceScan.Review] = [:]\n")})
+        "static let reviewedSubsystems: [String: SourceScan.Review] = [:]\n"
+        "static let allowedPredictions: [String: SourceScan.Review] = [:]\n")})
     expect("a missing helper constant is named, not its registry",
            [p.split(": ", 2)[2] for p in check(sample_tree(helper)) if "CodeRulesTests" in p],
            ["cannot read CodeRulesTests.reviewedSubsystems: its scan reads CodeRulesTests.sharedSubsystem, which "
