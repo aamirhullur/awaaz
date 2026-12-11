@@ -666,9 +666,18 @@ extension OffscreenUI {
                     #expect(
                         scroll.view.contentView.frame.width == width,
                         "no legacy scroller takes width from the lines")
+                    let change = Sheet.difference(Sheet.Pixels(overlay), Sheet.Pixels(legacy))
+                    let scale = CGFloat(overlay.width) / host.bounds.width
+                    let frame = scroll.view.convert(scroll.view.bounds, to: host)
+                    let strip =
+                        (frame.maxX
+                            - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
+                        * scale
+                    // ADR 0013 D429
                     #expect(
-                        Sheet.difference(Sheet.Pixels(overlay), Sheet.Pixels(legacy)).changed == 0,
-                        "nothing on screen changes")
+                        change.box.map { $0.minX >= strip } ?? true,
+                        "only the scroller's own strip may change, not the lines: \(change.changed) px in \(String(describing: change.box))"
+                    )
                 }
             }
         }
