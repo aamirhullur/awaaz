@@ -51,43 +51,44 @@ nonisolated struct LinesLanding: Equatable {
         }
     }
 
-    mutating func land(
-        _ kind: Kind, at offset: CGFloat, bottom: CGFloat, now: TimeInterval
-    ) -> CGFloat? {
+    mutating func land(_ kind: Kind, at offset: CGFloat, bottom: CGFloat, now: TimeInterval) {
         isArmed = true
         self.bottom = bottom
         if kind == .jump {
             isTouched = false
         }
-        guard !isTouched else { return nil }
-        return go(kind, at: offset, to: bottom, now: now)
+        guard !isTouched else { return }
+        go(kind, at: offset, to: bottom, now: now)
     }
 
-    mutating func resized(at offset: CGFloat, bottom new: CGFloat, now: TimeInterval) -> CGFloat? {
+    mutating func resized(at offset: CGFloat, bottom new: CGFloat, now: TimeInterval) {
         let old = bottom ?? new
         bottom = new
-        guard isArmed else { return nil }
+        guard isArmed else { return }
         if var flight {
             guard abs(offset - flight.at) < 1 || offset >= new - 1 else {
                 follow(false, bottom: new)
-                return nil
+                return
             }
             flight.at = offset
             flight.target = new
             self.flight = flight
-            return nil
+            return
         }
         guard offset >= min(old, new) - 1 else {
             isArmed = false
-            return nil
+            return
         }
-        guard !isTouched else { return nil }
-        return go(.catchUp, at: offset, to: new, now: now)
+        guard !isTouched else { return }
+        go(.catchUp, at: offset, to: new, now: now)
     }
 
-    mutating func hurry() -> CGFloat? {
-        defer { flight = nil }
-        return flight?.target
+    mutating func hurry() {
+        guard var flight else { return }
+        flight = Flight(
+            target: flight.target, at: flight.at, start: flight.start, ends: flight.start,
+            last: flight.last)
+        self.flight = flight
     }
 
     mutating func frame(at offset: CGFloat, now: TimeInterval) -> CGFloat? {
@@ -99,10 +100,14 @@ nonisolated struct LinesLanding: Equatable {
             }
             flight.at = offset
         }
+        guard now < flight.ends else {
+            self.flight = nil
+            return flight.target
+        }
         let span = flight.ends - flight.start
         let before = Brand.Meeting.settleCurve.value(at: (flight.last - flight.start) / span)
         let after = Brand.Meeting.settleCurve.value(at: (now - flight.start) / span)
-        guard now < flight.ends, before < 1 else {
+        guard before < 1 else {
             self.flight = nil
             return flight.target
         }
@@ -115,16 +120,14 @@ nonisolated struct LinesLanding: Equatable {
 
     private mutating func go(
         _ kind: Kind, at offset: CGFloat, to target: CGFloat, now: TimeInterval
-    ) -> CGFloat? {
+    ) {
         if var flight {
             flight.target = target
             self.flight = flight
-            return nil
+            return
         }
-        guard abs(target - offset) >= 0.5 else { return nil }
-        guard !reduceMotion else { return target }
-        flight = Flight(
-            target: target, at: offset, start: now, ends: now + kind.seconds, last: now)
-        return nil
+        guard abs(target - offset) >= 0.5 else { return }
+        let seconds = reduceMotion ? 0 : kind.seconds
+        flight = Flight(target: target, at: offset, start: now, ends: now + seconds, last: now)
     }
 }

@@ -83,7 +83,7 @@ struct OverlayScroller: NSViewRepresentable {
         var reduceMotion = false {
             didSet {
                 landing.reduceMotion = reduceMotion
-                if reduceMotion { place(landing.hurry()) }
+                if reduceMotion { landing.hurry() }
             }
         }
         static let jitter: CGFloat = 2
@@ -194,7 +194,8 @@ struct OverlayScroller: NSViewRepresentable {
         // ADR 0011 D384
         func land(_ kind: LinesLanding.Kind) {
             guard let spot = spot() else { return }
-            place(landing.land(kind, at: spot.offset, bottom: spot.bottom, now: clock()))
+            landing.land(kind, at: spot.offset, bottom: spot.bottom, now: clock())
+            run()
         }
 
         // ADR 0011 D384
@@ -233,7 +234,8 @@ struct OverlayScroller: NSViewRepresentable {
 
         private func resized() {
             guard let spot = spot() else { return }
-            place(landing.resized(at: spot.offset, bottom: spot.bottom, now: clock()))
+            landing.resized(at: spot.offset, bottom: spot.bottom, now: clock())
+            run()
         }
 
         private func spot() -> (offset: CGFloat, bottom: CGFloat)? {
@@ -255,7 +257,11 @@ struct OverlayScroller: NSViewRepresentable {
 
         private func run() {
             if landing.isFlying, link == nil {
-                let link = displayLink(target: self, selector: #selector(step(_:)))
+                guard let screen = window?.screen ?? NSScreen.main else {
+                    Task { @MainActor [weak self] in self?.frame(at: .infinity) }
+                    return
+                }
+                let link = screen.displayLink(target: self, selector: #selector(step(_:)))
                 link.add(to: .main, forMode: .common)
                 self.link = link
             } else if !landing.isFlying, let link {
