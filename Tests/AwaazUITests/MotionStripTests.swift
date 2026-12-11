@@ -40,7 +40,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D390
-        @Test func thePillWidensBeforeItGrowsTaller() async throws {
+        @Test(.drawsInTime) func thePillWidensBeforeItGrowsTaller() async throws {
             try await UIWorld.run { _ in
                 let model = PreviewModel()
                 model.wordClock = { .distantPast }
