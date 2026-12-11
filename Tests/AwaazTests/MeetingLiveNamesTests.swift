@@ -130,6 +130,7 @@ import Testing
         }
     }
 
+    // ADR 0013 D424
     @Test func anInviteeAloneNamesTheSavedLinesWithNoSortAndNoMarks() async throws {
         let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne())
         let starved = DispatchSemaphore(value: 0)
@@ -149,8 +150,8 @@ import Testing
             call.play(through: 26)
             try #require(await eventually { callRows(call).count == 3 })
             #expect(shown(call) == Array(repeating: "Tamsin Hale", count: 3))
-            #expect(!call.meetings.hasRunningSpeakerWorker)
             starved.signal()
+            #expect(await eventually { !call.meetings.hasRunningSpeakerWorker })
             await call.meetings.stop()
             let transcript = try #require(call.transcript)
             #expect(transcript.speakers.map(\.name) == ["Tamsin Hale"])
