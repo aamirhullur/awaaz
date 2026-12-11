@@ -71,7 +71,6 @@ import Testing
         ])
         #expect(summary.words == 11)
         #expect(summary.topApp == "T3 Code")
-        #expect(summary.appCount == 2)
         #expect(
             summary.headline
                 == .init(

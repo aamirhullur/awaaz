@@ -43,7 +43,6 @@ struct TodaySummary: Equatable {
     let topApp: String?
     // ADR 0011 D304
     let topAppShare: Double
-    let appCount: Int
     let notLanded: Int
     let learned: [LearnedWord]
     let teachingTakes: Set<HistoryRow.ID>
@@ -83,7 +82,6 @@ struct TodaySummary: Equatable {
         }
         topApp = top?.key
         topAppShare = words > 0 ? Double(top?.value.words ?? 0) / Double(words) : 0
-        appCount = wordsByApp.count
 
         let ids = Set(today.map(\.id))
         teachingTakes = Set(
