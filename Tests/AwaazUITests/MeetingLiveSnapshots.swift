@@ -724,7 +724,11 @@ extension OffscreenUI {
                     for: .milliseconds(400))
                 try Offscreen.writeStrip(
                     frames, named: "meeting-latest-appears-\(appearance.rawValue)")
-                #expect(frames.count > 2)
+                // ADR 0013 D428
+                let covered = try #require(frames.last).elapsed
+                #expect(
+                    frames.count >= 2 && covered >= .milliseconds(400),
+                    "the strip ends at \(covered)")
             }
         }
 
