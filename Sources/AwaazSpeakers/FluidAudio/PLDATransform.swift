@@ -156,7 +156,8 @@ public struct PLDATransform {
         let options = MLPredictionOptions()
         inputArray.prefetchToNeuralEngine()
 
-        let output = try await pldaRhoModel.prediction(from: provider, options: options)
+        // Awaaz: never Core ML's async prediction. ADR 0016 D27
+        let output = try pldaRhoModel.predictionNow(from: provider, options: options)
 
         guard let rhoArray = output.featureValue(for: "rho")?.multiArrayValue else {
             throw OfflineDiarizationError.processingFailed(
@@ -205,6 +206,7 @@ public struct PLDATransform {
         )
         let options = MLPredictionOptions()
         warmupArray.prefetchToNeuralEngine()
-        _ = try await pldaRhoModel.prediction(from: provider, options: options)
+        // Awaaz: never Core ML's async prediction. ADR 0016 D27
+        _ = try pldaRhoModel.predictionNow(from: provider, options: options)
     }
 }
