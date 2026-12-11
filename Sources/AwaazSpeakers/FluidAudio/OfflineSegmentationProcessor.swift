@@ -126,7 +126,8 @@ struct OfflineSegmentationProcessor {
             if #available(macOS 14.0, iOS 17.0, *) {
                 warmupArray.prefetchToNeuralEngine()
             }
-            _ = try await segmentationModel.prediction(from: warmupProvider, options: warmupOptions)
+            // Awaaz: never Core ML's async prediction. ADR 0016 D27
+            _ = try segmentationModel.predictionNow(from: warmupProvider, options: warmupOptions)
         }
 
         func populateWindow(
@@ -261,7 +262,8 @@ struct OfflineSegmentationProcessor {
             let predictionState = signposter.beginInterval("Segmentation Model Prediction")
             try Task.checkCancellation()
             let predictionStart = clock.now
-            let output = try await segmentationModel.prediction(from: provider, options: options)
+            // Awaaz: never Core ML's async prediction. ADR 0016 D27
+            let output = try segmentationModel.predictionNow(from: provider, options: options)
             predictionDuration += predictionStart.duration(to: clock.now)
             signposter.endInterval("Segmentation Model Prediction", predictionState)
 
