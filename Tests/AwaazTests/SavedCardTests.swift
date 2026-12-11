@@ -379,7 +379,7 @@ final class CardRig {
             call.play(through: 4)
             try #require(await eventually { call.lines.count == 1 })
             #expect(rig.windows.isEmpty)
-            await call.meetings.stop()
+            await AppClock.freeze(at: .now + 61) { await call.meetings.stop() }
             #expect(rig.log == ["settle", "place"], "placed against the plain item")
             #expect(rig.windows.count == 1 && rig.card.isShown)
             #expect(rig.highlights == [true])
