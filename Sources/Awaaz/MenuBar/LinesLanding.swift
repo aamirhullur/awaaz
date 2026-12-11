@@ -66,10 +66,6 @@ nonisolated struct LinesLanding: Equatable {
         bottom = new
         guard isArmed else { return }
         if var flight {
-            guard abs(offset - flight.at) < 1 || offset >= new - 1 else {
-                follow(false, bottom: new)
-                return
-            }
             flight.at = offset
             flight.target = new
             self.flight = flight
@@ -93,13 +89,7 @@ nonisolated struct LinesLanding: Equatable {
 
     mutating func frame(at offset: CGFloat, now: TimeInterval) -> CGFloat? {
         guard var flight else { return nil }
-        if abs(offset - flight.at) >= 1 {
-            guard let bottom, offset >= bottom - 1 else {
-                follow(false, bottom: offset)
-                return nil
-            }
-            flight.at = offset
-        }
+        flight.at = offset
         guard now < flight.ends else {
             self.flight = nil
             return flight.target

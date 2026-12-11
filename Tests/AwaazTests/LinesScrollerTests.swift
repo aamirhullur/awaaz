@@ -380,6 +380,25 @@ import Testing
             "the jump ends at the new bottom when it was due, 300 ms after it began")
     }
 
+    @Test func aFlightTheScrollViewShiftsAsRowsAboveAreMeasuredStillLands() {
+        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
+        defer { window.close() }
+        let start = clock.now
+        lander.apply(.end, following: true)
+        clock.now = start + 0.05
+        pin.frame(at: clock.now)
+        Self.move(scroll, to: scroll.contentView.bounds.origin.y - 5)
+        Self.grow(scroll, by: 8)
+        clock.now = start + 0.1
+        pin.frame(at: clock.now)
+        clock.now = start + 0.3
+        pin.frame(at: clock.now)
+        #expect(
+            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
+            "the scroll view shifting the clip 5 pt to keep its rows still as rows above are measured is not a person"
+        )
+    }
+
     @Test func reduceMotionTurnedOnMidFlightLandsAtOnce() {
         let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
         defer { window.close() }
