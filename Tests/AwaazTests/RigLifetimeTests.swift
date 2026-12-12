@@ -10,13 +10,41 @@ import Testing
             SourceScan.name("TakeCoordinator|MeetingCoordinator") + #"\s*(?:\.\s*init\s*)?\("#)
     }
 
-    static var waited: Regex<AnyRegexOutput> {
-        SourceScan.regex(SourceScan.name("Leftovers") + #"\s*\("#)
+    static var bound: Regex<AnyRegexOutput> {
+        SourceScan.regex(#"\b(?:let|var)\s+(\w+)\s*(?::[^=\n]*)?=\s*$"#)
+    }
+
+    static var registered: Regex<AnyRegexOutput> {
+        SourceScan.regex(SourceScan.name("Leftovers") + #"\s*\(([^)]*)\)"#)
+    }
+
+    static func restOfBlock(_ code: Substring) -> Substring {
+        var depth = 0
+        for index in code.indices {
+            if code[index] == "{" { depth += 1 }
+            if code[index] == "}" {
+                depth -= 1
+                if depth < 0 { return code[..<index] }
+            }
+        }
+        return code
+    }
+
+    static func isWaited(_ construction: Regex<AnyRegexOutput>.Match, in code: String) -> Bool {
+        let before = code[..<construction.range.lowerBound]
+        let line = before[
+            (before.lastIndex(of: "\n").map(before.index(after:)) ?? before.startIndex)...]
+        guard let name = line.firstMatch(of: bound)?.output[1].substring else { return false }
+        let named = SourceScan.regex(#"(?:^|[^\w.])"# + String(name) + #"\b"#)
+        let rest = restOfBlock(code[construction.range.upperBound...])
+        return rest.matches(of: registered).contains {
+            $0.output[1].substring?.contains(named) ?? false
+        }
     }
 
     static func unwaited(in text: String) -> Int {
         let code = SourceScan.code(text)
-        return max(0, code.matches(of: made).count - code.matches(of: waited).count)
+        return code.matches(of: made).filter { !isWaited($0, in: code) }.count
     }
 
     @Test(arguments: [
@@ -25,6 +53,10 @@ import Testing
         "let coordinator = TakeCoordinator (preview: preview)",
         "let meetings = MeetingCoordinator(takes: rig.coordinator, settings: settings)",
         "let relaunched = MeetingCoordinator.init(takes: coordinator, settings: settings)",
+        "use(TakeCoordinator(preview: preview))",
+        "let meetings = MeetingCoordinator(takes: c, settings: s)\nleftovers = Leftovers(call.meetings)",
+        "let meetings = MeetingCoordinator(takes: c, settings: s)\nrig.wait(for: Leftovers(relaunched))",
+        "func a() {\n    let meetings = MeetingCoordinator(takes: c, settings: s)\n}\nfunc b() {\n    rig.wait(for: Leftovers(meetings))\n}",
     ])
     func aCoordinatorWithNoLeftoversIsFound(code: String) {
         #expect(Self.unwaited(in: code) == 1, "missed: \(code)")
@@ -40,6 +72,7 @@ import Testing
         "var parts = MeetingCoordinator.Parts()",
         "let meetings = MeetingCoordinator(takes: coordinator, settings: settings)\nrig.wait(for: Leftovers(meetings))",
         "#expect(MeetingCoordinatorTests.heard(samples) == text)",
+        "do {\n    let meetings = MeetingCoordinator(takes: c, settings: s) { _ in }\n    rig.wait(for: Leftovers(meetings, reopened))\n}",
     ])
     func aCoordinatorWithLeftoversOrNoneIsNotFound(code: String) {
         #expect(Self.unwaited(in: code) == 0, "counted: \(code)")
@@ -50,7 +83,7 @@ import Testing
             let found = Self.unwaited(in: try SourceScan.testText(of: file))
             if found > 0 {
                 Issue.record(
-                    "\(file) makes \(found) TakeCoordinator or MeetingCoordinator with no Leftovers; wrap the rig in a do block, make Leftovers(coordinator, store) in it, and after it wait until leftovers.gone, or in a take rig pass Leftovers(meetings) to rig.wait(for:), so no task of the coordinator closes its store as the test process exits (ADR 0013 D430, D432)"
+                    "\(file) makes \(found) TakeCoordinator or MeetingCoordinator that no Leftovers in the same block names; bind it with let, wrap the rig in a do block, make Leftovers(coordinator, store) in it, and after it wait until leftovers.gone, or in a take rig pass Leftovers(meetings) to rig.wait(for:), so no task of the coordinator closes its store as the test process exits (ADR 0013 D430, D432)"
                 )
             }
         }
