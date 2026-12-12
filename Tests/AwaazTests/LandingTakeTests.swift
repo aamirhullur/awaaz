@@ -50,10 +50,10 @@ import Testing
 
     static let pointer = CGPoint(x: 120, y: 340)
 
-    static let app = FrontApp(pid: 42, bundleID: "com.t3tools.t3code", name: "T3 Code")
+    static let app = FrontApp(pid: 42, bundleID: "com.example.ternpad", name: "Tern Pad")
     static let arc = FrontApp(pid: 42, bundleID: "company.thebrowser.Browser", name: "Arc")
     static let composer = BoxPrint(
-        role: "AXTextArea", placeholder: "Ask anything. @ files, $ skills, / commands")
+        role: "AXTextArea", placeholder: "Write a message. @ people, # topics, / actions")
     static let field = LandingField(pid: 42, print: composer)
 
     private func withRig(
@@ -66,65 +66,72 @@ import Testing
             path: "awaaz-landing-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let defaults = TestDefaults()
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let pastes = PasteLog()
-        let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
-        let focus = MovableFocus()
-        let landing = FakeLanding()
-        defer { landing.releaseChecks() }
-        landing.onFocus = { [focus] field in
-            focus.now = FocusSnapshot(
-                pid: field.pid, role: field.print.role, isEditable: true,
-                isSecure: field.isSecure, caret: 0)
+        let leftovers: Leftovers
+        do {
+            let defaults = TestDefaults()
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let pastes = PasteLog()
+            let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
+            let focus = MovableFocus()
+            let landing = FakeLanding()
+            defer { landing.releaseChecks() }
+            landing.onFocus = { [focus] field in
+                focus.now = FocusSnapshot(
+                    pid: field.pid, role: field.print.role, isEditable: true,
+                    isSecure: field.isSecure, caret: 0)
+            }
+            let events = FakeCarryEvents()
+            var parts = TakeCoordinator.Parts()
+            parts.capture = FakeCapture()
+            parts.recognizer = recognizer
+            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.focus = focus
+            let accessibility = MovableAccessibility()
+            parts.accessibility = accessibility
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
+            parts.rawShortcutHeld = { false }
+            parts.defaults = defaults
+            parts.landing = landing
+            let frontCover = FrontCover(front)
+            parts.frontApp = { frontCover.app }
+            parts.carryEvents = { events }
+            let outline = FakeOutline()
+            parts.carryOutline = { outline }
+            parts.landingSettle = landingSettle
+            // ADR 0013 D410
+            parts.carryDuration = .seconds(3600)
+            let ownWindow = OwnWindowCover()
+            parts.pointer = { Self.pointer }
+            parts.ownWindowCovers = { _ in ownWindow.covers }
+            let panel = PanelKeys()
+            parts.pressGivesWay = { panel.held }
+            let (frontStream, fronts) = AsyncStream<Void>.makeStream(
+                bufferingPolicy: .bufferingNewest(1))
+            parts.frontChanges = { frontStream }
+            let clock = TestClock()
+            defer { clock.stop() }
+            // ADR 0013 D410
+            let preview = PreviewModel(clock: clock)
+            preview.announce = { _ in }
+            let coordinator = TakeCoordinator(
+                preview: preview, history: HistoryModel(),
+                vocabulary: VocabularyModel(), settings: settings, parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            try await body(
+                Rig(
+                    coordinator: coordinator, preview: preview, focus: focus, landing: landing,
+                    events: events, outline: outline, pastes: pastes, recognizer: recognizer,
+                    store: store,
+                    ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
+                    panel: panel, fronts: fronts))
         }
-        let events = FakeCarryEvents()
-        var parts = TakeCoordinator.Parts()
-        parts.capture = FakeCapture()
-        parts.recognizer = recognizer
-        parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.focus = focus
-        let accessibility = MovableAccessibility()
-        parts.accessibility = accessibility
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
-        }
-        parts.rawShortcutHeld = { false }
-        parts.defaults = defaults
-        parts.landing = landing
-        let frontCover = FrontCover(front)
-        parts.frontApp = { frontCover.app }
-        parts.carryEvents = { events }
-        let outline = FakeOutline()
-        parts.carryOutline = { outline }
-        parts.landingSettle = landingSettle
-        // ADR 0013 D410
-        parts.carryDuration = .seconds(3600)
-        let ownWindow = OwnWindowCover()
-        parts.pointer = { Self.pointer }
-        parts.ownWindowCovers = { _ in ownWindow.covers }
-        let panel = PanelKeys()
-        parts.pressGivesWay = { panel.held }
-        let (frontStream, fronts) = AsyncStream<Void>.makeStream(
-            bufferingPolicy: .bufferingNewest(1))
-        parts.frontChanges = { frontStream }
-        let clock = TestClock()
-        defer { clock.stop() }
-        // ADR 0013 D410
-        let preview = PreviewModel(clock: clock)
-        preview.announce = { _ in }
-        let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(),
-            vocabulary: VocabularyModel(), settings: settings, parts: parts)
-        coordinator.store = store
-        try await body(
-            Rig(
-                coordinator: coordinator, preview: preview, focus: focus, landing: landing,
-                events: events, outline: outline, pastes: pastes, recognizer: recognizer,
-                store: store,
-                ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
-                panel: panel, fronts: fronts))
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     private func take(_ rig: Rig, count: Int = 1) async {
@@ -133,6 +140,16 @@ import Testing
         #expect(await eventually { rig.recognizer.fed >= fed + 10 })
         rig.coordinator.hotkeyEvent(.up)
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
+    }
+
+    // ADR 0013 D430
+    @Test func aTakesCoordinatorAndStoreAreGoneWhenItsTestEnds() async throws {
+        var leftovers: Leftovers?
+        try await withRig { rig in
+            leftovers = Leftovers(rig.coordinator, rig.store)
+            await take(rig)
+        }
+        #expect(leftovers?.gone == true, "outlived the test: \(String(describing: leftovers))")
     }
 
     // ADR 0006 D46
@@ -433,12 +450,12 @@ import Testing
         try await withRig { rig in
             for _ in 0..<BoxMemory.trustedAfter {
                 rig.coordinator.boxes.record(
-                    Self.composer, app: Self.app.bundleID!, name: "T3 Code")
+                    Self.composer, app: Self.app.bundleID!, name: "Tern Pad")
             }
             rig.landing.remembered = Self.field
             await take(rig)
             #expect(rig.pastes.strokes == 1)
-            #expect(rig.preview.phase == .landed(.remembered(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.remembered(app: "Tern Pad")))
         }
     }
 
@@ -448,7 +465,7 @@ import Testing
         try await withRig(settings: settings) { rig in
             for _ in 0..<(BoxMemory.trustedAfter - 1) {
                 rig.coordinator.boxes.record(
-                    Self.composer, app: Self.app.bundleID!, name: "T3 Code")
+                    Self.composer, app: Self.app.bundleID!, name: "Tern Pad")
             }
             rig.landing.remembered = Self.field
             await take(rig)
@@ -513,12 +530,12 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes == 1 })
-            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.dropped(app: "Tern Pad")))
             #expect(!rig.events.isListening)
             #expect(!rig.outline.isShowing)
             let stored = try #require(try rig.store.takes(limit: 1).first)
             #expect(stored.receipt != nil, "a dropped take is no longer a miss")
-            #expect(stored.landing == .dropped(app: "T3 Code"))
+            #expect(stored.landing == .dropped(app: "Tern Pad"))
         }
     }
 
@@ -555,7 +572,7 @@ import Testing
             rig.landing.focusArrivesOnCheck = 2
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes == 1 })
-            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.dropped(app: "Tern Pad")))
         }
     }
 
@@ -602,7 +619,7 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes == 1 })
-            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.dropped(app: "Tern Pad")))
         }
     }
 
@@ -862,7 +879,7 @@ import Testing
         let key = BoxesModel.key(bundleID: "company.thebrowser.Browser", site: "app.slack.com")
         #expect(BoxesModel.bundleID(ofKey: key) == "company.thebrowser.Browser")
         #expect(Browsers.contains("company.thebrowser.Browser"))
-        #expect(!Browsers.contains("com.t3tools.t3code"))
+        #expect(!Browsers.contains("com.example.ternpad"))
     }
 
     // ADR 0005 D13
