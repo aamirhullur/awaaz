@@ -89,9 +89,9 @@ import Testing
         try await MeetingCoordinatorTests().withCall(voices: { voices }) { call in
             var saved: [SavedMeeting] = []
             var phaseWhenSaved: [MeetingCoordinator.Phase] = []
-            call.meetings.saved = { [meetings = call.meetings] in
+            call.meetings.saved = { [weak meetings = call.meetings] in
                 saved.append($0)
-                phaseWhenSaved.append(meetings.phase)
+                if let meetings { phaseWhenSaved.append(meetings.phase) }
             }
             Self.speak(call)
             try await call.start()

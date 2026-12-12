@@ -86,43 +86,49 @@ import Testing
     @Test func aLockedTakeOnTheE2EPartsLandsInTheLogAndIsStored() async throws {
         let root = try Self.folder()
         defer { try? FileManager.default.removeItem(at: root) }
-        let store = try TakeStore(
-            directory: E2EMode.storeDirectory(in: root), custody: InMemoryKeyCustody())
-        let key = PostedHotkey(hotkey: HotkeyTakeTests.hotkey)
-        let clock = TestClock()
-        defer { clock.stop() }
-        var parts = TakeCoordinator.Parts()
-        parts.e2e(root: root, heard: "hello there")
-        parts.hotkey = { _, _ in key }
-        parts.clock = clock
-        let preview = PreviewModel()
-        let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(),
-            vocabulary: VocabularyModel(),
-            settings: Settings(
-                hotkey: HotkeyTakeTests.hotkey, locale: Locale(identifier: "en_US"),
-                saveAudio: false),
-            parts: parts)
-        coordinator.store = store
-        coordinator.startHotkey()
-        defer { coordinator.stopHotkey() }
-        let start = 100.0
-        key.post(
-            PostedKeys([
-                .init(key: .press, time: start), .init(key: .release, time: start + 0.05),
-                .init(key: .press, time: start + 0.1), .init(key: .release, time: start + 0.15),
-            ]))
-        #expect(await eventually { preview.isShown && preview.showsLockBadge })
-        key.post(
-            PostedKeys([
-                .init(key: .press, time: start + 5), .init(key: .release, time: start + 5.05),
-            ]))
-        #expect(await eventually { (try? store.takes(limit: 10).count) == 1 })
-        let landed = LandingLog.lines(in: E2EMode.landingLog(in: root))
-        #expect(landed.count == 1)
-        #expect(landed.first?.localizedCaseInsensitiveContains("hello there") == true)
-        #expect(try store.takes(limit: 1).first?.appName == E2EOutside.app.name)
-        #expect(await eventually { !coordinator.hasTakeInFlight && !key.watchesKeys })
+        let leftovers: Leftovers
+        do {
+            let store = try TakeStore(
+                directory: E2EMode.storeDirectory(in: root), custody: InMemoryKeyCustody())
+            let key = PostedHotkey(hotkey: HotkeyTakeTests.hotkey)
+            let clock = TestClock()
+            defer { clock.stop() }
+            var parts = TakeCoordinator.Parts()
+            parts.e2e(root: root, heard: "hello there")
+            parts.hotkey = { _, _ in key }
+            parts.clock = clock
+            let preview = PreviewModel()
+            let coordinator = TakeCoordinator(
+                preview: preview, history: HistoryModel(),
+                vocabulary: VocabularyModel(),
+                settings: Settings(
+                    hotkey: HotkeyTakeTests.hotkey, locale: Locale(identifier: "en_US"),
+                    saveAudio: false),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            coordinator.startHotkey()
+            defer { coordinator.stopHotkey() }
+            let start = 100.0
+            key.post(
+                PostedKeys([
+                    .init(key: .press, time: start), .init(key: .release, time: start + 0.05),
+                    .init(key: .press, time: start + 0.1), .init(key: .release, time: start + 0.15),
+                ]))
+            #expect(await eventually { preview.isShown && preview.showsLockBadge })
+            key.post(
+                PostedKeys([
+                    .init(key: .press, time: start + 5), .init(key: .release, time: start + 5.05),
+                ]))
+            #expect(await eventually { (try? store.takes(limit: 10).count) == 1 })
+            let landed = LandingLog.lines(in: E2EMode.landingLog(in: root))
+            #expect(landed.count == 1)
+            #expect(landed.first?.localizedCaseInsensitiveContains("hello there") == true)
+            #expect(try store.takes(limit: 1).first?.appName == E2EOutside.app.name)
+            #expect(await eventually { !coordinator.hasTakeInFlight && !key.watchesKeys })
+        }
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     static func folder() throws -> URL {
