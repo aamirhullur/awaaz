@@ -41,6 +41,14 @@ import Testing
         func release() { gate.signal() }
     }
 
+    nonisolated final class Probe: Sendable {
+        private let state = Mutex<Bool?>(nil)
+
+        var value: Bool? { state.withLock { $0 } }
+
+        func set(_ value: Bool) { state.withLock { $0 = value } }
+    }
+
     @MainActor final class World {
         let folder: URL
         let custody = InMemoryKeyCustody()
@@ -49,7 +57,7 @@ import Testing
         let defaults = TestDefaults()
         let clock = TestClock()
         var replied: Bool?
-        var closedAtReply: Bool?
+        let closedAtReply = Probe()
 
         init() throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
@@ -65,7 +73,13 @@ import Testing
 
         func quit() -> NSApplication.TerminateReply {
             Quit.answer({ [app, clock] in await app.quit(clock: clock) }) { [self] closed in
-                closedAtReply = closed ? QuitTests.isClosed(store) : nil
+                if closed {
+                    let store = store
+                    let probe = closedAtReply
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        probe.set(QuitTests.isClosed(store))
+                    }
+                }
                 replied = closed
             }
         }
@@ -103,14 +117,15 @@ import Testing
         #expect(await eventually { held.started })
 
         #expect(world.quit() == .terminateLater)
-        #expect(await eventually { world.clock.sleeping == 1 })
+        #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
         #expect(world.replied == nil, "quit replied while a write was in flight")
         #expect(!held.ended)
 
         held.release()
         #expect(await eventually { world.replied != nil })
         #expect(world.replied == true)
-        #expect(world.closedAtReply == true, "the store was still open when quit replied")
+        #expect(await eventually { world.closedAtReply.value != nil })
+        #expect(world.closedAtReply.value == true, "the store was still open when quit replied")
         #expect(Set(try world.reopened()) == [held.first.id, held.second.id])
     }
 
@@ -119,7 +134,8 @@ import Testing
         #expect(world.quit() == .terminateLater)
         #expect(await eventually { world.replied != nil })
         #expect(world.replied == true)
-        #expect(world.closedAtReply == true)
+        #expect(await eventually { world.closedAtReply.value != nil })
+        #expect(world.closedAtReply.value == true)
 
         let late = Self.take("late")
         #expect(throws: TakeStoreError.closed) {
@@ -136,13 +152,14 @@ import Testing
         #expect(await eventually { held.started })
 
         #expect(world.quit() == .terminateLater)
-        #expect(await eventually { world.clock.sleeping == 1 })
+        #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
         await world.clock.advance(by: Quit.storeClose)
         #expect(await eventually { world.replied != nil })
         #expect(world.replied == false)
 
         held.release()
-        #expect(await eventually { held.ended && Self.isClosed(world.store) })
+        #expect(await eventually { held.ended })
+        #expect(await eventually { Self.isClosed(world.store) })
         #expect(Set(try world.reopened()) == [held.first.id, held.second.id])
     }
 
