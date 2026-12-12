@@ -27,7 +27,7 @@ BUILD = re.compile(r"\bswift\s+(build|run)\b|\bswift-(build|test|run)\b|\bswiftc
 TEST = re.compile(r"\bswift\s+test\b")
 SCRIPT = re.compile(r"(^|[\s/'\"])(script/)?(verify\.py|flake-gate\.py|e2e\.sh|build\.sh|check\.sh|"
                     r"run\.sh|fetch-models\.sh|profile-probe\.sh|motion-strip\.sh|"
-                    r"snapshot-review\.sh|probe-system-audio\.sh|dictionary-replay\.py)\b")
+                    r"snapshot-review\.sh|snapshot-record\.sh|probe-system-audio\.sh|dictionary-replay\.py)\b")
 SAFE_FLAGS = re.compile(r"--self-test\b|--dry-run\b")
 READERS = {"grep", "egrep", "fgrep", "rg", "ag", "git", "gh", "sed", "awk", "cat", "head", "tail",
            "less", "more", "echo", "printf", "find", "ls", "wc", "jq", "diff", "file", "stat",
@@ -251,6 +251,7 @@ def command_cases(repo, other, unit, e2e, ui):
         ("script/build.sh", repo, True),
         ("script/check.sh --tests", repo, True),
         ("script/motion-strip.sh", repo, True),
+        ("SNAPSHOT_TESTING_RECORD=all script/snapshot-record.sh", repo, True),
         ("xcodebuild -scheme Awaaz", repo, True),
         ("tmux new -d -s t 'cd " + repo + " && swift test'", other, True),
         ("bash -c 'swift build'", repo, True),
@@ -266,6 +267,7 @@ def command_cases(repo, other, unit, e2e, ui):
         ("git -C " + repo + " status && swift build", other, False),
         ("swift build", other, False),
         ("script/release.sh", repo, False),
+        ("script/snapshot-pull.sh 123", repo, False),
         ("AWAAZ_SKIP_SANITIZERS=1 script/release.sh", repo, False),
         ("python3 -I script/flake-gate.py origin/main --dry-run", repo, False),
         ("python3 -I script/verify.py tests --dry-run", repo, False),
@@ -307,6 +309,8 @@ def script_cases(folder):
         ("flake-gate.py off CI refuses", flake + ["origin/main"], base, 2, refused),
         ("flake-gate.py on CI passes the gate", flake, ci, 2, "BASE is needed"),
         ("e2e.sh off CI refuses", e2e + ["--i-am-away"], base, 2, refused),
+        ("snapshot-record.sh off CI refuses", ["bash", os.path.join(script, "snapshot-record.sh")],
+         base, 2, refused),
         ("e2e.sh on CI passes the gate", e2e, ci, 2, "Run it only while you are away"),
     ]
 

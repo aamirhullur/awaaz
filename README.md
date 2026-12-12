@@ -54,7 +54,7 @@ The build makes `dist/Awaaz.app`, about 23 MB. `mv` will not replace an Awaaz al
 
 This app leaves out its English speech model. The first time it opens, it downloads the model once, 553 MB, from this repo's GitHub releases and checks it against the SHA-256 the app pins; until the model has loaded, English takes use the speech recognizer built into macOS. It also leaves out the speaker models, so a call recorded on the Meetings page keeps everyone on the other side as one voice, Them, instead of sorting them into Speaker 1, Speaker 2 and so on.
 
-`script/release.sh` is the maintainer's install, not this one. It runs the tests, including screenshots that match only on the Mac that recorded them, and both sanitizers; it bundles the English model, which needs a merged encoder that `script/unified-shared.sh` installs; and once you type yes at its prompt, it quits Awaaz and replaces `/Applications/Awaaz.app`.
+`script/release.sh` is the maintainer's install, not this one. It runs the tests and both sanitizers; it bundles the English model, which needs a merged encoder that `script/unified-shared.sh` installs; and once you type yes at its prompt, it quits Awaaz and replaces `/Applications/Awaaz.app`.
 
 ## Quick start
 

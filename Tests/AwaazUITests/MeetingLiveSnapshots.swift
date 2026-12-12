@@ -1,7 +1,6 @@
 import AppKit
 import AwaazCore
 import AwaazMeetings
-import SnapshotTesting
 import SwiftUI
 import Testing
 
@@ -355,7 +354,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func aLongLineShowsInFull() throws {
+        @Test(.readsText) func aLongLineShowsInFull() throws {
             let image = Offscreen.image(
                 MeetingPanelContent(
                     appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
@@ -395,11 +394,8 @@ extension OffscreenUI {
                     #expect(
                         Sheet.difference(Sheet.Pixels(before), Sheet.Pixels(after)).changed == 0,
                         "nothing on screen moves as lines arrive below")
-                    assertSnapshot(
-                        of: NSImage(cgImage: after, size: host.bounds.size),
-                        as: .image(
-                            precision: Snapshots.precision,
-                            perceptualPrecision: Snapshots.perceptualPrecision),
+                    Snapshots.assertImage(
+                        NSImage(cgImage: after, size: host.bounds.size),
                         named: "panel-scrolled-up-\(appearance.rawValue)")
 
                     scroll.wheel(by: -40000)
@@ -670,9 +666,18 @@ extension OffscreenUI {
                     #expect(
                         scroll.view.contentView.frame.width == width,
                         "no legacy scroller takes width from the lines")
+                    let change = Sheet.difference(Sheet.Pixels(overlay), Sheet.Pixels(legacy))
+                    let scale = CGFloat(overlay.width) / host.bounds.width
+                    let frame = scroll.view.convert(scroll.view.bounds, to: host)
+                    let strip =
+                        (frame.maxX
+                            - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
+                        * scale
+                    // ADR 0013 D429
                     #expect(
-                        Sheet.difference(Sheet.Pixels(overlay), Sheet.Pixels(legacy)).changed == 0,
-                        "nothing on screen changes")
+                        change.box.map { $0.minX >= strip } ?? true,
+                        "only the scroller's own strip may change, not the lines: \(change.changed) px in \(String(describing: change.box))"
+                    )
                 }
             }
         }
@@ -719,7 +724,11 @@ extension OffscreenUI {
                     for: .milliseconds(400))
                 try Offscreen.writeStrip(
                     frames, named: "meeting-latest-appears-\(appearance.rawValue)")
-                #expect(frames.count > 2)
+                // ADR 0013 D428
+                let covered = try #require(frames.last).elapsed
+                #expect(
+                    frames.count >= 2 && covered >= .milliseconds(400),
+                    "the strip ends at \(covered)")
             }
         }
 
@@ -906,11 +915,15 @@ private struct PanelScroll {
         let clock = ContinuousClock()
         let start = clock.now
         change()
-        while clock.now - start < span {
+        // ADR 0013 D428
+        var elapsed = Duration.zero
+        while elapsed < span {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             host.layoutSubtreeIfNeeded()
-            if let next = image(of: host) {
-                frames.append(Offscreen.Frame(elapsed: clock.now - start, image: next))
+            let next = image(of: host)
+            elapsed = clock.now - start
+            if let next {
+                frames.append(Offscreen.Frame(elapsed: elapsed, image: next))
             }
         }
         return frames

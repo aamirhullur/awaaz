@@ -94,10 +94,13 @@ enum Offscreen {
             let clock = ContinuousClock()
             let start = clock.now
             change(host)
-            while clock.now - start < span {
+            // ADR 0013 D428
+            var elapsed = Duration.zero
+            while elapsed < span {
                 pump(interval / .seconds(1))
                 host.layoutSubtreeIfNeeded()
-                frames.append(frame(of: host, at: clock.now - start))
+                elapsed = clock.now - start
+                frames.append(frame(of: host, at: elapsed))
             }
             return frames.compactMap(\.self)
         }

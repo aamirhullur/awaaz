@@ -7,7 +7,7 @@ cd "$ROOT"
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
   echo "usage: script/snapshot-review.sh [<base>] [<head>]"
   echo "Writes before, after and diff sheets for every snapshot that differs to .build/snapshot-review."
-  echo "The maintainer re-records the references first, at a terminal on the Mac that keeps them, never an agent (ADR 0014 D123): SNAPSHOT_TESTING_RECORD=all swift test --filter AwaazUITests"
+  echo "CI's record-snapshots job runs it on GitHub's runner after recording the references there, and uploads the sheets; script/snapshot-pull.sh <run-id> fetches them. Start one with: gh workflow run CI --ref <branch> -f record_snapshots=true"
   exit 0
 fi
 BASE="${1:-origin/main}"

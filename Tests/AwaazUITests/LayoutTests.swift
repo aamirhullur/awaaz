@@ -32,14 +32,14 @@ extension OffscreenUI {
             }
         }
 
-        @Test func aCutLabelIsSeen() throws {
+        @Test(.readsText) func aCutLabelIsSeen() throws {
             let label = Text("Remove every learned word from the dictionary now").lineLimit(1)
                 .frame(width: 160).padding()
             let image = Offscreen.image(label, size: .width(200), appearance: .light)
             #expect(try TextCheck.truncatedLines(in: image) == ["Remove every learned w..."])
         }
 
-        @Test(arguments: Page.allCases)
+        @Test(.readsText, arguments: Page.allCases)
         func noLabelIsCutShortOnAPage(page: Page) async throws {
             try await UIWorld.run { world in
                 world.appState.page = page
@@ -55,7 +55,7 @@ extension OffscreenUI {
             }
         }
 
-        @Test(arguments: DictionaryRows.Tab.allCases)
+        @Test(.readsText, arguments: DictionaryRows.Tab.allCases)
         func noLabelIsCutShortOnADictionaryTab(tab: DictionaryRows.Tab) async throws {
             try await UIWorld.run { world in
                 world.appState.page = .dictionary
@@ -66,7 +66,7 @@ extension OffscreenUI {
             }
         }
 
-        @Test(arguments: SettingsTab.allCases)
+        @Test(.readsText, arguments: SettingsTab.allCases)
         func noLabelIsCutShortInSettings(tab: SettingsTab) async throws {
             try await UIWorld.run { world in
                 world.defaults.set(tab.rawValue, forKey: SettingsKey.settingsTab)
@@ -77,7 +77,7 @@ extension OffscreenUI {
             }
         }
 
-        @Test func noLabelIsCutShortInASheet() async throws {
+        @Test(.readsText) func noLabelIsCutShortInASheet() async throws {
             try await UIWorld.run { world in
                 var draft = DictionaryDraft(kind: .replacement)
                 draft.heard = E2EFixture.typed.spoken

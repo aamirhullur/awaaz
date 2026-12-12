@@ -964,6 +964,7 @@ import Testing
         spec.loader.exec_module(verify)
         folder, logs, ran, said = Path(sys.argv[2]), json.loads(sys.argv[3]), [], []
         verify.say = said.append
+        verify.READS_TEXT = sys.argv[4] == "reads"
         verify.CACHE = folder / "cache"
         verify.CHECKS = {"tests": {"scratch": str(folder / "scratch"), "flags": []}}
         verify.bounded.run = lambda command, limit, **kwargs: subprocess.CompletedProcess(command, 0, "", "")
@@ -1004,7 +1005,7 @@ import Testing
         let ran = try await Self.python([
             "-c", Self.verifyDriver, Self.scripts + "/verify.py",
             folder.path(percentEncoded: false),
-            String(decoding: try JSONEncoder().encode(logs), as: UTF8.self),
+            String(decoding: try JSONEncoder().encode(logs), as: UTF8.self), "reads",
         ])
         try #require(ran.status == 0, "\(ran.output)")
         let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
@@ -1017,5 +1018,31 @@ import Testing
             verified.said.contains {
                 $0.hasPrefix("    FAIL AwaazUITests: the text reader's warm-up read nothing")
             }, "\(verified.said)")
+    }
+
+    // ADR 0013 D427
+    @Test(.timeLimit(.minutes(1)))
+    func onTheRunnerTheUIShardsStartWithNoWarmUp() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-verify-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let logs = [
+            "warm-up": Self.compileFailed.log,
+            "passed": "\u{2714} Test run with 1 test in 1 suite passed after 0.100 seconds.\n",
+        ]
+        let ran = try await Self.python([
+            "-c", Self.verifyDriver, Self.scripts + "/verify.py",
+            folder.path(percentEncoded: false),
+            String(decoding: try JSONEncoder().encode(logs), as: UTF8.self), "runner",
+        ])
+        try #require(ran.status == 0, "\(ran.output)")
+        let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
+        let verified = try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+        #expect(verified.ok, "\(verified.said)")
+        #expect(verified.ran == ["AwaazTests", "AwaazUITests"], "\(verified.ran)")
+        #expect(
+            verified.said.contains { $0.hasPrefix("    no text reader warm-up") },
+            "\(verified.said)")
     }
 }

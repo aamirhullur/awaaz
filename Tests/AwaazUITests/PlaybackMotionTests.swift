@@ -132,7 +132,11 @@ extension OffscreenUI {
                     every: .milliseconds(50), for: .milliseconds(600))
                 try Offscreen.writeStrip(frames, named: "takes-playhead-paused")
 
-                #expect(frames.count >= 5, "captured \(frames.count) frames")
+                // ADR 0013 D428
+                let covered = try #require(frames.last).elapsed
+                #expect(
+                    frames.count >= 2 && covered >= .milliseconds(600),
+                    "the strip ends at \(covered)")
                 #expect(
                     player.timeReads == readsAtStart,
                     "read the player \(player.timeReads - readsAtStart) times while paused")
@@ -174,7 +178,11 @@ extension OffscreenUI {
                     appearance: .dark, change: { player.cutOff() },
                     every: .milliseconds(50), for: .milliseconds(400))
 
-                #expect(frames.count >= 5, "captured \(frames.count) frames")
+                // ADR 0013 D428
+                let covered = try #require(frames.last).elapsed
+                #expect(
+                    frames.count >= 2 && covered >= .milliseconds(400),
+                    "the strip ends at \(covered)")
                 #expect(!playback.isPlaying, "still playing after the player stopped")
                 #expect(playback.takeID == take)
                 let ticks = try Self.schedules(Self.detail(world, playback: playback)).map {
