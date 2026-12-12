@@ -3,8 +3,8 @@ import Testing
 @testable import Awaaz
 
 @Suite struct SidebarTests {
-    @Test func theSidebarListsTheFivePagesThenPrivacyAndSettings() {
-        #expect(Page.top.map(\.title) == ["Today", "Takes", "Meetings", "Dictionary", "Apps"])
+    @Test func theSidebarListsTheFourPagesThenPrivacyAndSettings() {
+        #expect(Page.top.map(\.title) == ["Today", "Takes", "Meetings", "Dictionary"])
         #expect(Page.bottom.map(\.title) == ["Privacy", "Settings"])
     }
 
