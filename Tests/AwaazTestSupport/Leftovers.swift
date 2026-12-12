@@ -16,3 +16,18 @@ public struct Leftovers: CustomStringConvertible {
         objects.filter { $0.alive() }.map(\.name).joined(separator: ", ")
     }
 }
+
+// ADR 0013 D432
+public final class Waits: CustomStringConvertible {
+    public var leftovers: [Leftovers] = []
+
+    public init() {}
+
+    public var gone: Bool {
+        leftovers.allSatisfy(\.gone)
+    }
+
+    public var description: String {
+        leftovers.map(\.description).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
