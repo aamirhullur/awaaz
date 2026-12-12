@@ -7,7 +7,7 @@ import Testing
 @Suite struct DictionaryMatcherTests {
     // ADR 0008 D96
     private let matcher = DictionaryMatcher(words: [
-        "T3 Code", "Aedne", "cmux", "Claude", "ChatGPT", "CLAUDE.md", "Tailscale", "worktree",
+        "K7 Code", "Aedne", "cmux", "Claude", "ChatGPT", "CLAUDE.md", "Tailscale", "worktree",
         "Hertz", "Xcode", "Unified", "Costco", "Gabcorp", "Codex", "Parakeet", "Claude Code",
         "Raycast", "Cursor", "Chrome", "Qwen",
     ])
@@ -15,7 +15,7 @@ import Testing
     @Test(
         "runs spelled like a dictionary word, or a near miss that sounds the same, become it",
         arguments: [
-            ("So T3 code has its own MCP", "So T3 Code has its own MCP"),
+            ("So K7 code has its own MCP", "So K7 Code has its own MCP"),
             ("log into Edne and check", "log into Aedne and check"),
             ("open it in see mux", "open it in cmux"),
             ("open it in c mux", "open it in cmux"),
@@ -27,10 +27,10 @@ import Testing
             ("Work tree first", "Worktree first"),
             ("was using raycast today", "was using Raycast today"),
             ("was using raycst", "was using Raycast"),
-            ("do the D3 code MCP", "do the T3 Code MCP"),
+            ("do the G7 code MCP", "do the K7 Code MCP"),
             ("a gab corp test", "a Gabcorp test"),
             ("a para keet model", "a Parakeet model"),
-            ("Open the Claude MD file in T3 code", "Open the CLAUDE.md file in T3 Code"),
+            ("Open the Claude MD file in K7 code", "Open the CLAUDE.md file in K7 Code"),
             ("then claude code, then claude", "then Claude Code, then claude"),
             ("log into Edne's portal", "log into Aedne's portal"),
         ])
@@ -85,7 +85,7 @@ import Testing
             "see, mux", "T3. Code", "see\nmux",
             "open it in ex code",
             "CLAUDE.md and claude.md", "hertz.local", "see/mux",
-            "T3 Code, Aedne, cmux and CLAUDE.md", "",
+            "K7 Code, Aedne, cmux and CLAUDE.md", "",
         ])
     func leavesAlone(text: String) {
         #expect(matcher.correct(text) == text)
@@ -417,7 +417,7 @@ import Testing
     func keepsEverythingElse() {
         #expect(
             matcher.correct("  Open the Claude MD file in T3   code!\n(Edne?)  ")
-                == "  Open the CLAUDE.md file in T3 Code!\n(Aedne?)  ")
+                == "  Open the CLAUDE.md file in K7 Code!\n(Aedne?)  ")
         #expect(
             matcher.correct("\"see mux\" -- then, Edne; done.") == "\"cmux\" -- then, Aedne; done.")
     }
@@ -444,7 +444,7 @@ import Testing
 
     @Test("an empty dictionary changes nothing")
     func emptyDictionary() {
-        #expect(DictionaryMatcher(words: []).correct("see mux in T3 code") == "see mux in T3 code")
+        #expect(DictionaryMatcher(words: []).correct("see mux in K7 code") == "see mux in K7 code")
         #expect(DictionaryMatcher(words: ["", " - "]).correct("see mux") == "see mux")
     }
 

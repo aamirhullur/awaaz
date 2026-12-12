@@ -50,10 +50,10 @@ import Testing
 
     static let pointer = CGPoint(x: 120, y: 340)
 
-    static let app = FrontApp(pid: 42, bundleID: "com.t3tools.t3code", name: "T3 Code")
+    static let app = FrontApp(pid: 42, bundleID: "com.example.ternpad", name: "Tern Pad")
     static let arc = FrontApp(pid: 42, bundleID: "company.thebrowser.Browser", name: "Arc")
     static let composer = BoxPrint(
-        role: "AXTextArea", placeholder: "Ask anything. @ files, $ skills, / commands")
+        role: "AXTextArea", placeholder: "Write a message. @ people, # topics, / actions")
     static let field = LandingField(pid: 42, print: composer)
 
     private func withRig(
@@ -433,12 +433,12 @@ import Testing
         try await withRig { rig in
             for _ in 0..<BoxMemory.trustedAfter {
                 rig.coordinator.boxes.record(
-                    Self.composer, app: Self.app.bundleID!, name: "T3 Code")
+                    Self.composer, app: Self.app.bundleID!, name: "Tern Pad")
             }
             rig.landing.remembered = Self.field
             await take(rig)
             #expect(rig.pastes.strokes == 1)
-            #expect(rig.preview.phase == .landed(.remembered(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.remembered(app: "Tern Pad")))
         }
     }
 
@@ -448,7 +448,7 @@ import Testing
         try await withRig(settings: settings) { rig in
             for _ in 0..<(BoxMemory.trustedAfter - 1) {
                 rig.coordinator.boxes.record(
-                    Self.composer, app: Self.app.bundleID!, name: "T3 Code")
+                    Self.composer, app: Self.app.bundleID!, name: "Tern Pad")
             }
             rig.landing.remembered = Self.field
             await take(rig)
@@ -513,12 +513,12 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes == 1 })
-            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.dropped(app: "Tern Pad")))
             #expect(!rig.events.isListening)
             #expect(!rig.outline.isShowing)
             let stored = try #require(try rig.store.takes(limit: 1).first)
             #expect(stored.receipt != nil, "a dropped take is no longer a miss")
-            #expect(stored.landing == .dropped(app: "T3 Code"))
+            #expect(stored.landing == .dropped(app: "Tern Pad"))
         }
     }
 
@@ -555,7 +555,7 @@ import Testing
             rig.landing.focusArrivesOnCheck = 2
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes == 1 })
-            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.dropped(app: "Tern Pad")))
         }
     }
 
@@ -602,7 +602,7 @@ import Testing
             rig.focus.now = FakeFocus.field
             rig.events.click()
             #expect(await eventually { rig.pastes.strokes == 1 })
-            #expect(rig.preview.phase == .landed(.dropped(app: "T3 Code")))
+            #expect(rig.preview.phase == .landed(.dropped(app: "Tern Pad")))
         }
     }
 
@@ -862,7 +862,7 @@ import Testing
         let key = BoxesModel.key(bundleID: "company.thebrowser.Browser", site: "app.slack.com")
         #expect(BoxesModel.bundleID(ofKey: key) == "company.thebrowser.Browser")
         #expect(Browsers.contains("company.thebrowser.Browser"))
-        #expect(!Browsers.contains("com.t3tools.t3code"))
+        #expect(!Browsers.contains("com.example.ternpad"))
     }
 
     // ADR 0005 D13

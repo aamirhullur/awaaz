@@ -24,7 +24,7 @@ import Testing
     }
 
     func row(
-        _ text: String, at date: Date, seconds: Int = 10, app: String? = "T3 Code",
+        _ text: String, at date: Date, seconds: Int = 10, app: String? = "Tern Pad",
         landed: Bool = true
     ) -> HistoryRow {
         HistoryRow(
@@ -70,16 +70,17 @@ import Testing
             row("one two three", at: at(20)),
         ])
         #expect(summary.words == 11)
-        #expect(summary.topApp == "T3 Code")
+        #expect(summary.topApp == "Tern Pad")
         #expect(
             summary.headline
                 == .init(
-                    lead: "Today you said ", spoken: "11 words", tail: ", most of them to T3 Code"))
+                    lead: "Today you said ", spoken: "11 words", tail: ", most of them to Tern Pad")
+        )
     }
 
     @Test func oneAppHadAllOfThem() {
         let summary = summary([row("one two", at: at(22)), row("three", at: at(21))])
-        #expect(summary.headline.tail == ", all of them to T3 Code")
+        #expect(summary.headline.tail == ", all of them to Tern Pad")
     }
 
     @Test func aTopAppWithHalfOrLessHadTheMost() {
@@ -95,7 +96,7 @@ import Testing
         let summary = summary([row("Hello", at: at(22))])
         #expect(
             summary.headline
-                == .init(lead: "Today you said ", spoken: "1 word", tail: ", to T3 Code"))
+                == .init(lead: "Today you said ", spoken: "1 word", tail: ", to Tern Pad"))
     }
 
     @Test func noKnownAppLeavesTheAppOut() {
@@ -141,7 +142,7 @@ import Testing
         #expect(summary.wordsPerMinute == 150)
         #expect(summary.notLanded == 4)
         #expect(summary.headline.spoken == "1,500 words")
-        #expect(summary.headline.tail == ", the most to T3 Code")
+        #expect(summary.headline.tail == ", the most to Tern Pad")
         #expect(summary.figures.first == .init(value: "300", label: "takes"))
         #expect(summary.figures[2] == .init(value: "4", label: "did not land"))
     }
@@ -169,7 +170,7 @@ import Testing
         let records = [
             ReplacementRecord(
                 replacement: Replacement(spoken: "flicker", written: "Flickr"), origin: .learned,
-                createdAt: at(9), appName: "T3 Code"),
+                createdAt: at(9), appName: "Tern Pad"),
             ReplacementRecord(
                 replacement: Replacement(spoken: "see mux", written: "cmux"), origin: .learned,
                 createdAt: at(14), appName: nil),
@@ -182,7 +183,7 @@ import Testing
         ]
         let learned = summary([], records: records).learned
         #expect(learned.map(\.heard) == ["see mux", "flicker"])
-        #expect(learned.map(\.origin) == ["From your fix", "From your fix in T3 Code"])
+        #expect(learned.map(\.origin) == ["From your fix", "From your fix in Tern Pad"])
     }
 
     @Test func aTakeWhoseFixLearnedOrAddedAWordTaughtOne() {

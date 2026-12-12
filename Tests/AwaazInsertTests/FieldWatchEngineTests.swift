@@ -77,7 +77,7 @@ import Testing
     func codeAndTerminalClasses(classes: [String]) {
         let watch = WatchHarness()
         watch.field.update { $0.classNames = classes }
-        watch.paste("git status", bundleID: "com.t3tools.t3code")
+        watch.paste("git status", bundleID: "com.example.ternpad")
         #expect(watch.engine.pendingCount == 0)
         #expect(watch.engine.watchCount == 0)
     }
