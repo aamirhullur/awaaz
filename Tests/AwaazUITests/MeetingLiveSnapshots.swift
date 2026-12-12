@@ -915,11 +915,15 @@ private struct PanelScroll {
         let clock = ContinuousClock()
         let start = clock.now
         change()
-        while clock.now - start < span {
+        // ADR 0013 D428
+        var elapsed = Duration.zero
+        while elapsed < span {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             host.layoutSubtreeIfNeeded()
-            if let next = image(of: host) {
-                frames.append(Offscreen.Frame(elapsed: clock.now - start, image: next))
+            let next = image(of: host)
+            elapsed = clock.now - start
+            if let next {
+                frames.append(Offscreen.Frame(elapsed: elapsed, image: next))
             }
         }
         return frames
