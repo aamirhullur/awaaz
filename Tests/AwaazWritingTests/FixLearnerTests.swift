@@ -536,7 +536,7 @@ private struct FakeSpellChecker: SpellChecking {
         let spelling = FakeSpellChecker(misspelled: ["atena": ["athena", "arena"]])
         #expect(
             decide(
-                "log into Etme and check the claim", "log into atena and check the claim",
+                "log into Etena and check the claim", "log into atena and check the claim",
                 spelling: spelling) == [.reject(.typo)])
     }
 
