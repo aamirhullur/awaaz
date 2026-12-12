@@ -317,6 +317,8 @@ nonisolated final class HeardOrder: Sendable {
             parts.askMicrophone = askMicrophone
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
+            // ADR 0013 D432
+            rig.wait(for: Leftovers(meetings))
             await meetings.open(rig.store)
             let call = FakeCall(
                 rig: rig, meetings: meetings, callTrack: callTrack, youTrack: youTrack,
@@ -347,6 +349,24 @@ nonisolated final class HeardOrder: Sendable {
             #expect(await eventually { inputUse.watchers == 0 })
             #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
         }
+    }
+
+    // ADR 0013 D432
+    @Test func aMeetingsCoordinatorIsGoneWhenItsTestEnds() async throws {
+        var leftovers: Leftovers?
+        try await withCall { call in
+            leftovers = Leftovers(call.meetings)
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3.5)
+            call.you.pause(6)
+            try await call.start()
+            call.play(through: 6)
+            #expect(await eventually { call.lines.count == 1 })
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.state == .ready)
+        }
+        #expect(leftovers?.gone == true, "outlived the test: \(String(describing: leftovers))")
     }
 
     @Test func aWholeCallBecomesOrderedLinesInTheStore() async throws {
@@ -715,6 +735,7 @@ nonisolated final class HeardOrder: Sendable {
                 text: "still here", words: [])
             let relaunched = MeetingCoordinator(
                 takes: call.rig.coordinator, settings: call.rig.coordinator.settings)
+            call.rig.wait(for: Leftovers(relaunched))
             #expect(relaunched.store == nil)
             await relaunched.open(call.rig.store)
             let stored = try call.rig.store.meeting(id: left.id)

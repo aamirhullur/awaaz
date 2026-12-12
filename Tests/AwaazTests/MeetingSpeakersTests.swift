@@ -138,6 +138,7 @@ import Testing
             call.meetings.endAtQuit()
             let relaunched = MeetingCoordinator(
                 takes: call.rig.coordinator, settings: call.rig.coordinator.settings)
+            call.rig.wait(for: Leftovers(relaunched))
             await relaunched.open(call.rig.store)
             #expect(voices.finishes == 1, "a ready meeting is never sorted again")
             #expect(call.transcript?.meeting.state == .ready)
