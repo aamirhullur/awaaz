@@ -232,7 +232,9 @@ extension E2E {
                 try await app.show(.dictionary)
                 _ = try await E2E.Dictionary.row(app, "replacement:oat milk")
                 #expect(
-                    E2E.Dictionary.rows(app).contains { $0.hasPrefix("oat milk, written as Avenly") }
+                    E2E.Dictionary.rows(app).contains {
+                        $0.hasPrefix("oat milk, written as Avenly")
+                    }
                 )
                 #expect(
                     try await app.text(.id("page.subtitle"))
