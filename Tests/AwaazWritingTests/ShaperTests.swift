@@ -9,7 +9,7 @@ import Testing
             Replacement(spoken: "see vix", written: "cvix"),
             Replacement(spoken: "ah waz", written: "Awaaz"),
             Replacement(spoken: "tide field", written: "Tidefield"),
-            Replacement(spoken: "hertz", written: "hertz"),
+            Replacement(spoken: "kelvin", written: "kelvin"),
             Replacement(spoken: "zovek", written: "Zovek"),
             Replacement(spoken: "new york", written: "New York"),
             Replacement(spoken: "new york times", written: "NYT"),
@@ -36,21 +36,21 @@ import Testing
         arguments: [
             (
                 "ping zovek about the see vix pane and the ah waz build, also check tide field on "
-                    + "hertz before the demo, it's at eleven thirty",
+                    + "kelvin before the demo, it's at eleven thirty",
                 "ping Zovek about the cvix pane and the Awaaz build, also check Tidefield on "
-                    + "hertz before the demo, it's at 11:30"
+                    + "kelvin before the demo, it's at 11:30"
             ),
-            ("Hertz is up", "Hertz is up"),
-            ("HERTZ IS UP", "HERTZ IS UP"),
+            ("Kelvin is up", "Kelvin is up"),
+            ("KELVIN IS UP", "KELVIN IS UP"),
             ("See vix is open", "Cvix is open"),
             ("SEE VIX is open", "CVIX is open"),
             ("TIDE FIELD is down", "Tidefield is down"),
             ("ZOVEK called", "Zovek called"),
-            ("hertzes and thertz and hertz2 stay", "hertzes and thertz and hertz2 stay"),
+            ("kelvins and tkelvin and kelvin2 stay", "kelvins and tkelvin and kelvin2 stay"),
             ("open see  vix now", "open cvix now"),
             ("see, vix", "see, vix"),
-            ("check hertz, then (see vix).", "check hertz, then (cvix)."),
-            ("hertz?", "hertz?"),
+            ("check kelvin, then (see vix).", "check kelvin, then (cvix)."),
+            ("kelvin?", "kelvin?"),
             ("read the new york times today", "read the NYT today"),
             ("fly to new york", "fly to New York"),
             ("tide field up", "Tidefield up"),
@@ -61,19 +61,19 @@ import Testing
             ("i dont know", "i don't know"),
             ("don't touch it", "don't touch it"),
             ("'t' and t", "'X' and X"),
-            ("um so hertz", "so hertz"),
-            ("so um hertz", "so hertz"),
+            ("um so kelvin", "so kelvin"),
+            ("so um kelvin", "so kelvin"),
             ("so um.", "so."),
             ("um", ""),
             ("Um, so", ", so"),
             ("Eleven thirty sharp", "11:30 sharp"),
             ("send an e-mail and an e - mail", "send an email and an email"),
-            ("  hertz\n", "  hertz\n"),
+            ("  kelvin\n", "  kelvin\n"),
             ("use MV's layout notes", "use Emvee's layout notes"),
             ("use mv's notes and MV", "use Emvee's notes and Emvee"),
             ("ATON'S build and Aton's", "AEVON'S build and Aevon's"),
             ("um's and zovek'll stay", "um's and zovek'll stay"),
-            ("hertz's", "hertz's"),
+            ("kelvin's", "kelvin's"),
             ("", ""),
             ("nothing to do here", "nothing to do here"),
         ])
@@ -84,7 +84,7 @@ import Testing
     @Test("a shaper without rules returns the transcript untouched")
     func noRules() {
         let shaper = Shaper(replacements: [], snippets: [])
-        #expect(shaper.expand("um, hertz?") == "um, hertz?")
+        #expect(shaper.expand("um, kelvin?") == "um, kelvin?")
     }
 
     @Test("a replacement beats a snippet with the same trigger")
@@ -114,7 +114,7 @@ import Testing
 
     @Test("triggers match in the middle of longer punctuation runs")
     func punctuationRuns() {
-        #expect(shaper.expand("\"hertz\" -- see vix!!") == "\"hertz\" -- cvix!!")
+        #expect(shaper.expand("\"kelvin\" -- see vix!!") == "\"kelvin\" -- cvix!!")
     }
 
     @Test(
@@ -140,14 +140,14 @@ import Testing
 
     @Test("a replacement cannot undo a scratched sentence")
     func scratchedTextIsGone() {
-        #expect(shaper.shape("hertz is down, scratch that. Zovek", mode: .dictate) == "Zovek")
+        #expect(shaper.shape("kelvin is down, scratch that. Zovek", mode: .dictate) == "Zovek")
     }
 
     @Test(
         "a meeting line keeps spoken commands as the words that were said",
         arguments: [
             "Keep this. Scratch that. Done.",
-            "hertz is down, scratch that. Zovek",
+            "kelvin is down, scratch that. Zovek",
             "First point. New paragraph. Second point.",
             "Item one new line Item two",
         ])
@@ -174,22 +174,22 @@ import Testing
     @Test("a meeting line turns a name heard as letters into the dictionary word")
     func meetingLineLetters() {
         let line = shaper.shapedLine(
-            "MDA said the build is green", dictionary: DictionaryMatcher(words: ["Emdia"]))
-        #expect(line.text == "Emdia said the build is green")
-        #expect(line.spans.map(\.origin).contains(.matcher(term: "Emdia")))
+            "RVA said the build is green", dictionary: DictionaryMatcher(words: ["Arvia"]))
+        #expect(line.text == "Arvia said the build is green")
+        #expect(line.spans.map(\.origin).contains(.matcher(term: "Arvia")))
     }
 
     @Test(
         "letters a snippet's trigger uses go to the snippet, not to a name they spell",
         arguments: [
-            ("open MDA now", "open Monthly Data Audit now"),
-            ("open M D A now", "open M D A now"),
-            ("open M.D.A. now", "open M.D.A. now"),
+            ("open RVA now", "open Regional Vendor Audit now"),
+            ("open R V A now", "open R V A now"),
+            ("open R.V.A. now", "open R.V.A. now"),
         ])
     func snippetHoldsItsLetters(text: String, expected: String) {
-        let snippet = Snippet(trigger: "MDA", text: "Monthly Data Audit")
+        let snippet = Snippet(trigger: "RVA", text: "Regional Vendor Audit")
         let matcher = DictionaryMatcher(
-            words: ["Emdia"], replacements: [], holding: [snippet.trigger])
+            words: ["Arvia"], replacements: [], holding: [snippet.trigger])
         let shaper = Shaper(replacements: [], snippets: [snippet])
         #expect(matcher.correct(text) == text)
         #expect(
@@ -200,13 +200,13 @@ import Testing
     @Test(
         "letters a replacement listens for go to the replacement, not to a name they spell",
         arguments: [
-            ("the MDA for iron", "the MINIMUM DAILY AMOUNT for iron"),
-            ("the M D A for iron", "the M D A for iron"),
-            ("the M.D.A. for iron", "the M.D.A. for iron"),
+            ("the RVA for iron", "the RECOMMENDED VITAMIN AMOUNT for iron"),
+            ("the R V A for iron", "the R V A for iron"),
+            ("the R.V.A. for iron", "the R.V.A. for iron"),
         ])
     func replacementHoldsItsLetters(text: String, expected: String) {
-        let replacement = Replacement(spoken: "MDA", written: "minimum daily amount")
-        let matcher = DictionaryMatcher(words: ["Emdia"], replacements: [replacement])
+        let replacement = Replacement(spoken: "RVA", written: "recommended vitamin amount")
+        let matcher = DictionaryMatcher(words: ["Arvia"], replacements: [replacement])
         let shaper = Shaper(replacements: [replacement], snippets: [])
         #expect(matcher.correct(text) == text)
         #expect(

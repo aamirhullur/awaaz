@@ -66,7 +66,7 @@ import Testing
     @Test func mostOfTheWordsWentToTheTopApp() {
         let summary = summary([
             row("one two three four five six", at: at(22)),
-            row("one two", at: at(21), app: "cmux"),
+            row("one two", at: at(21), app: "Cvix"),
             row("one two three", at: at(20)),
         ])
         #expect(summary.words == 11)
@@ -120,7 +120,7 @@ import Testing
             records: [
                 ReplacementRecord(
                     replacement: Replacement(spoken: "see vix", written: "cvix"), origin: .learned,
-                    createdAt: at(14), appName: "cmux")
+                    createdAt: at(14), appName: "Cvix")
             ])
         #expect(summary.wordsPerMinute == 6)
         #expect(summary.notLanded == 1)

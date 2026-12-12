@@ -236,7 +236,7 @@ import Testing
     }
 
     private static let learned = DictionaryRow(
-        heard: "Edne", written: "Aedne",
+        heard: "Etme", written: "Aetme",
         history: DictionaryRow.History(
             origin: .learned, createdAt: now, appName: "Slack", firedCount: 6))
     private static let typed = DictionaryRow(
@@ -249,17 +249,17 @@ import Testing
             from: Vocabulary(
                 words: ["GRDB"],
                 replacements: [
-                    Replacement(spoken: "Edne", written: "Aedne"),
+                    Replacement(spoken: "Etme", written: "Aetme"),
                     Replacement(spoken: "a carrot", written: "Acare"),
                     Replacement(spoken: "tech tips", written: "tech debt"),
                 ],
-                learned: ["Edne"]),
+                learned: ["Etme"]),
             records: [
-                Self.record("Edne", "Aedne", .learned, at: Self.now, app: "Slack", fired: 6),
+                Self.record("Etme", "Aetme", .learned, at: Self.now, app: "Slack", fired: 6),
                 Self.record("a carrot", "Acare", .typed, at: nil, fired: 31),
                 Self.record("tech tips", "tech debt", .typed, at: Self.now, fired: 2),
             ])
-        #expect(rows.map(\.heard) == ["a carrot", "Edne", "GRDB", "tech tips"])
+        #expect(rows.map(\.heard) == ["a carrot", "Etme", "GRDB", "tech tips"])
         #expect(rows.map(\.isLearned) == [false, true, false, false])
         #expect(
             rows.map(DictionaryRows.fired)
@@ -275,7 +275,7 @@ import Testing
         let lastYear = Self.now.addingTimeInterval(-365 * 86_400)
         func row(_ origin: ReplacementOrigin, _ at: Date?, app: String? = nil) -> DictionaryRow {
             DictionaryRow(
-                heard: "Edne", written: "Aedne",
+                heard: "Etme", written: "Aetme",
                 history: DictionaryRow.History(
                     origin: origin, createdAt: at, appName: app, firedCount: 0))
         }
@@ -323,7 +323,7 @@ import Testing
 
     @Test func firedCountsOneTakeInTheSingular() {
         let once = DictionaryRow(
-            heard: "Edne", written: "Aedne",
+            heard: "Etme", written: "Aetme",
             history: DictionaryRow.History(
                 origin: .learned, createdAt: nil, appName: nil, firedCount: 1))
         #expect(DictionaryRows.fired(once) == "Changed 1 take")
@@ -347,7 +347,7 @@ import Testing
         let snippets = DictionaryRows.snippets(from: vocabulary)
         let neverLearn = [
             NeverLearnPair(heard: "four", written: "for", reason: .undoneTwice),
-            NeverLearnPair(heard: "Edne", written: "Edna", reason: .removed),
+            NeverLearnPair(heard: "Etme", written: "Etma", reason: .removed),
         ]
         func counts(_ query: String) -> [Int] {
             DictionaryRows.Tab.allCases.map {
@@ -357,7 +357,7 @@ import Testing
             }
         }
         #expect(counts("") == [3, 1, 2, 2])
-        #expect(counts("edne") == [1, 1, 0, 1])
+        #expect(counts("etme") == [1, 1, 0, 1])
         #expect(counts("name") == [0, 0, 2, 0])
     }
 
@@ -365,7 +365,7 @@ import Testing
         let rows = [Self.learned, Self.typed]
         #expect(
             try DictionaryRows.replacementEdits(from: Self.learned, to: nil, among: rows)
-                == [.removeLearned(spoken: "Edne")])
+                == [.removeLearned(spoken: "Etme")])
         #expect(
             try DictionaryRows.replacementEdits(from: Self.typed, to: nil, among: rows)
                 == [.removeReplacement(spoken: "tech tips")])
@@ -376,20 +376,20 @@ import Testing
         // ADR 0009 D119
         #expect(
             try DictionaryRows.replacementEdits(
-                from: Self.learned, to: DictionaryRow(heard: "Edne", written: "Aedne Inc"),
-                among: rows) == [.setReplacement(spoken: "Edne", written: "Aedne Inc")])
+                from: Self.learned, to: DictionaryRow(heard: "Etme", written: "Aetme Inc"),
+                among: rows) == [.setReplacement(spoken: "Etme", written: "Aetme Inc")])
         #expect(
             try DictionaryRows.replacementEdits(
-                from: Self.learned, to: DictionaryRow(heard: "Edna", written: "Aedne"),
+                from: Self.learned, to: DictionaryRow(heard: "Etma", written: "Aetme"),
                 among: rows)
                 == [
-                    .removeReplacement(spoken: "Edne"),
-                    .setReplacement(spoken: "Edna", written: "Aedne"),
+                    .removeReplacement(spoken: "Etme"),
+                    .setReplacement(spoken: "Etma", written: "Aetme"),
                 ])
         // ADR 0009 D120
         #expect(
             try DictionaryRows.replacementEdits(
-                from: Self.learned, to: DictionaryRow(heard: "Edne", written: " Aedne "),
+                from: Self.learned, to: DictionaryRow(heard: "Etme", written: " Aetme "),
                 among: rows) == [])
     }
 
@@ -399,7 +399,7 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
+        try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
         try store.learnReplacement(Replacement(spoken: "post grass", written: "Postgres"))
         try store.learnReplacement(Replacement(spoken: "cube cuddle", written: "kubectl"))
         try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
@@ -412,8 +412,8 @@ import Testing
             try #require(rows().first { $0.heard == heard })
         }
 
-        model.apply(try DictionaryRows.replacementEdits(from: row("edne"), to: nil, among: rows()))
-        #expect(model.vocabulary.neverLearn.map(\.heard) == ["edne"])
+        model.apply(try DictionaryRows.replacementEdits(from: row("etme"), to: nil, among: rows()))
+        #expect(model.vocabulary.neverLearn.map(\.heard) == ["etme"])
         #expect(model.health.removed == 1)
         #expect(
             DictionaryRows.why(
@@ -432,7 +432,7 @@ import Testing
         // ADR 0009 D121
         model.removeAllLearned()
         #expect(rows().map(\.heard) == ["post grass", "sequel"])
-        #expect(model.vocabulary.neverLearn.map(\.heard) == ["edne"])
+        #expect(model.vocabulary.neverLearn.map(\.heard) == ["etme"])
 
         model.removeNeverLearn(try #require(model.vocabulary.neverLearn.first))
         #expect(model.vocabulary.neverLearn.isEmpty)
@@ -443,12 +443,12 @@ import Testing
         let pairs = DictionaryRows.neverLearn(
             from: Vocabulary(
                 neverLearn: [
-                    NeverLearnPair(heard: "Edne", written: "Aedne", reason: .removed),
+                    NeverLearnPair(heard: "Etme", written: "Aetme", reason: .removed),
                     NeverLearnPair(
                         heard: "Dhruv", written: "Druv", reason: .undoneTwice,
                         at: Self.now.addingTimeInterval(-2 * 86_400)),
                 ]))
-        #expect(pairs.map(\.heard) == ["dhruv", "edne"])
+        #expect(pairs.map(\.heard) == ["dhruv", "etme"])
         #expect(
             pairs.map {
                 DictionaryRows.why($0, now: Self.now, calendar: Self.calendar, locale: Self.locale)

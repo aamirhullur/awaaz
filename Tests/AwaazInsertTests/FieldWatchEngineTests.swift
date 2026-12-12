@@ -135,18 +135,18 @@ import Testing
 @Suite struct FieldWatchEngineEditTests {
     @Test func aChatFieldThatClearsOnEnterKeepsTheFixedText() throws {
         let watch = WatchHarness()
-        watch.paste("ask Atlas about the Edne plan")
-        let edne = watch.range(of: "Edne")
-        watch.userReplaces(edne, with: "A")
-        watch.userTypes("edne", at: edne.lowerBound + 1)
+        watch.paste("ask Atlas about the Etme plan")
+        let etme = watch.range(of: "Etme")
+        watch.userReplaces(etme, with: "A")
+        watch.userTypes("etme", at: etme.lowerBound + 1)
         watch.wait(0.5)
         watch.clock.press()
         watch.field.delete(0..<watch.field.text.utf16.count)
         watch.notify()
         let result = try #require(watch.results.first)
         #expect(result.ending == .fieldEmptied)
-        #expect(result.pasted == "ask Atlas about the Edne plan")
-        #expect(result.final == "ask Atlas about the Aedne plan")
+        #expect(result.pasted == "ask Atlas about the Etme plan")
+        #expect(result.final == "ask Atlas about the Aetme plan")
         #expect(result.range == nil)
         #expect(result.isAllUser)
         #expect(result.isEdited)
@@ -172,13 +172,13 @@ import Testing
 
     @Test func keysTheWatchNeverSawMakeAnEmptiedFieldsTextStale() {
         let watch = WatchHarness(notifies: false)
-        watch.paste("ask about Edne")
+        watch.paste("ask about Etme")
         watch.wait(0.5)
-        let edne = watch.range(of: "Edne")
+        let etme = watch.range(of: "Etme")
         for _ in 0..<3 {
             watch.clock.press()
         }
-        watch.field.replace(edne, with: "Aedne")
+        watch.field.replace(etme, with: "Aetme")
         watch.clock.press()
         watch.field.delete(0..<watch.field.text.utf16.count)
         watch.wait(0.25)
@@ -227,7 +227,7 @@ import Testing
     @Test func aKeyHeldThroughThePasteIsThePersonsWheneverItRepeats() throws {
         let watch = WatchHarness()
         watch.clock.press()
-        watch.paste("ask about Edneee")
+        watch.paste("ask about Etmeee")
         for _ in 0..<2 {
             watch.clock.advance(by: 0.03)
             watch.clock.press()
@@ -237,7 +237,7 @@ import Testing
         }
         watch.takeStartsElsewhere()
         let result = try #require(watch.results.first)
-        #expect(result.final == "ask about Edne")
+        #expect(result.final == "ask about Etme")
         #expect(result.isAllUser)
     }
 
@@ -266,14 +266,14 @@ import Testing
 
     @Test func theLastWordDeletedAndTypedAgainIsInside() throws {
         let watch = WatchHarness()
-        watch.paste("talk to Edne")
+        watch.paste("talk to Etme")
         for offset in (8..<12).reversed() {
             watch.userDeletes(offset..<(offset + 1))
         }
-        watch.userTypes("Aedne", at: 8)
+        watch.userTypes("Aetme", at: 8)
         watch.takeStartsElsewhere()
         let result = try #require(watch.results.first)
-        #expect(result.final == "talk to Aedne")
+        #expect(result.final == "talk to Aetme")
         #expect(result.isAllUser)
     }
 
@@ -305,16 +305,16 @@ import Testing
 
     @Test func anUndoInTheTargetAppEndsTheWatch() {
         let watch = WatchHarness(text: "Note: ")
-        watch.paste("Edne")
-        watch.userDeletes(watch.range(of: "Edne"))
+        watch.paste("Etme")
+        watch.userDeletes(watch.range(of: "Etme"))
         #expect(watch.engine.watchCount == 0)
         #expect(watch.results.isEmpty)
     }
 
     @Test func anUndoThatPutsBackAReplacedSelectionEndsTheWatch() {
         let watch = WatchHarness(text: "Note: old")
-        let receipt = watch.receipt("Edne", at: 6)
-        watch.field.replace(6..<9, with: "Edne")
+        let receipt = watch.receipt("Etme", at: 6)
+        watch.field.replace(6..<9, with: "Etme")
         watch.engine.begin(receipt, take: watch.take, at: watch.clock.now)
         watch.notify()
         #expect(watch.engine.watchCount == 1)
@@ -325,7 +325,7 @@ import Testing
 
     @Test func anUndoThatEmptiesTheFieldReportsTheTextUnchanged() throws {
         let watch = WatchHarness()
-        watch.paste("Edne")
+        watch.paste("Etme")
         watch.userDeletes(0..<4)
         let result = try #require(watch.results.first)
         #expect(result.ending == .fieldEmptied)
@@ -368,7 +368,7 @@ import Testing
     func threeTakesInOneFieldReportTogetherWhenSent(notifies: Bool) throws {
         let watch = WatchHarness(notifies: notifies)
         let takes = [watch.take, UUID(), UUID()]
-        watch.paste("ask Atlas about the Edne plan.", take: takes[0])
+        watch.paste("ask Atlas about the Etme plan.", take: takes[0])
         watch.wait(5)
         watch.engine.takeWillStart()
         watch.paste(" Then book the room.", take: takes[1])
@@ -377,9 +377,9 @@ import Testing
         watch.paste(" And send the notes.", take: takes[2])
         watch.wait(2)
         #expect(watch.engine.watchCount == 3)
-        let edne = watch.range(of: "Edne")
-        watch.userReplaces(edne, with: "A")
-        watch.userTypes("edne", at: edne.lowerBound + 1)
+        let etme = watch.range(of: "Etme")
+        watch.userReplaces(etme, with: "A")
+        watch.userTypes("etme", at: etme.lowerBound + 1)
         watch.wait(3)
         #expect(watch.results.isEmpty)
         watch.send()
@@ -387,7 +387,7 @@ import Testing
         #expect(watch.results.map(\.take) == takes)
         #expect(
             watch.results.map(\.final) == [
-                "ask Atlas about the Aedne plan.", " Then book the room.", " And send the notes.",
+                "ask Atlas about the Aetme plan.", " Then book the room.", " And send the notes.",
             ])
         #expect(watch.results.map(\.isEdited) == [true, false, false])
         #expect(watch.results.allSatisfy { $0.ending == .fieldEmptied && $0.isAllUser })
@@ -412,16 +412,16 @@ import Testing
 
     @Test func aPasteAgainstARegionWhoseLastWordWasRetypedIsOutsideIt() throws {
         let watch = WatchHarness()
-        watch.paste("talk to Edne")
+        watch.paste("talk to Etme")
         for offset in (8..<12).reversed() {
             watch.userDeletes(offset..<(offset + 1))
         }
-        watch.userTypes("Aedne", at: 8)
+        watch.userTypes("Aetme", at: 8)
         watch.wait(3)
         watch.engine.takeWillStart()
         watch.paste(" today", take: UUID())
         watch.send()
-        #expect(watch.results.map(\.final) == ["talk to Aedne", " today"])
+        #expect(watch.results.map(\.final) == ["talk to Aetme", " today"])
     }
 
     @Test func theSameWordsPastedAgainAreReadBackWhereTheyLanded() throws {
@@ -485,24 +485,24 @@ import Testing
 @Suite struct FieldWatchEngineDoneTests {
     @Test func switchingAppsSuspendsAndComingBackResumes() throws {
         let watch = WatchHarness()
-        watch.paste("see you at Edne")
+        watch.paste("see you at Etme")
         watch.engine.handle(.appDeactivated(42))
         watch.system.frontmost = 99
         watch.wait(20)
         #expect(watch.engine.watchCount == 1)
         watch.system.frontmost = 42
         watch.engine.handle(.appActivated(42))
-        watch.userReplaces(watch.range(of: "Edne"), with: "Aedne")
+        watch.userReplaces(watch.range(of: "Etme"), with: "Aetme")
         watch.wait(15.25)
         let result = try #require(watch.results.first)
         #expect(result.ending == .timedOut)
-        #expect(result.final == "see you at Aedne")
+        #expect(result.final == "see you at Aetme")
         #expect(result.isAllUser)
     }
 
     @Test func comingBackToAnotherElementStaysSuspended() {
         let watch = WatchHarness()
-        watch.paste("see you at Edne")
+        watch.paste("see you at Etme")
         watch.system.frontmost = 99
         watch.wait(0.25)
         watch.field.update { $0.isFocused = false }
@@ -515,23 +515,23 @@ import Testing
 
     @Test func aChangeMadeWhileAwayIsOtherSoftware() throws {
         let watch = WatchHarness()
-        watch.paste("see you at Edne")
+        watch.paste("see you at Etme")
         watch.system.frontmost = 99
         watch.wait(0.25)
-        watch.field.replace(watch.range(of: "Edne"), with: "Aedne")
+        watch.field.replace(watch.range(of: "Etme"), with: "Aetme")
         watch.wait(5)
         watch.system.frontmost = 42
         watch.clock.click()
         watch.engine.handle(.appActivated(42))
         watch.takeStartsElsewhere()
         let result = try #require(watch.results.first)
-        #expect(result.final == "see you at Aedne")
+        #expect(result.final == "see you at Aetme")
         #expect(!result.isAllUser)
     }
 
     @Test func aSuspendedWatchEndsAtTheLimitWithItsLastText() throws {
         let watch = WatchHarness()
-        watch.paste("see you at Edne")
+        watch.paste("see you at Etme")
         watch.system.frontmost = 99
         watch.wait(299.75)
         #expect(watch.engine.watchCount == 1)

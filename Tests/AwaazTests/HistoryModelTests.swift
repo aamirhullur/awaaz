@@ -247,12 +247,12 @@ import Testing
     @Test func undoingADeleteRestoresWhatTheTakesFixesDid() throws {
         try withHistory { history, store in
             let take = TakeRecord(
-                startedAt: .now, durationMs: 3000, rawText: "log into edne",
-                finalText: "log into Edne", mode: .dictate, appBundleID: nil, appName: nil)
+                startedAt: .now, durationMs: 3000, rawText: "log into etme",
+                finalText: "log into Etme", mode: .dictate, appBundleID: nil, appName: nil)
             try store.save(take, audioData: nil)
             let outcome = FixOutcome(
-                takeID: take.id, kind: .learned, pasted: "Edne", typed: "Aedne", spoken: "edne",
-                written: "Aedne", range: 9..<13, noticed: true,
+                takeID: take.id, kind: .learned, pasted: "Etme", typed: "Aetme", spoken: "etme",
+                written: "Aetme", range: 9..<13, noticed: true,
                 at: Date(timeIntervalSinceReferenceDate: 800_000_000))
             try store.recordFixOutcome(outcome)
             history.reload()
@@ -267,11 +267,11 @@ import Testing
     @Test func deletingATakeDropsItsPendingFixesUntilAnUndo() throws {
         try withHistory { history, store in
             let take = TakeRecord(
-                startedAt: .now, durationMs: 3000, rawText: "log into edne",
-                finalText: "log into Edne", mode: .dictate, appBundleID: nil, appName: nil)
+                startedAt: .now, durationMs: 3000, rawText: "log into etme",
+                finalText: "log into Etme", mode: .dictate, appBundleID: nil, appName: nil)
             try store.save(take, audioData: nil)
             let fix = PendingFix(
-                heard: "edne", written: "Aedne", takeID: take.id,
+                heard: "etme", written: "Aetme", takeID: take.id,
                 at: Date(timeIntervalSinceReferenceDate: 800_000_000))
             try store.recordPendingFix(fix)
             history.reload()
@@ -288,8 +288,8 @@ import Testing
     @Test func undoingADeleteLeavesOutOnlyPendingFixesALaterRuleSpent() throws {
         try withHistory { history, store in
             let take = TakeRecord(
-                startedAt: .now, durationMs: 3000, rawText: "log into edne with post grass",
-                finalText: "log into edne with post grass", mode: .dictate, appBundleID: nil,
+                startedAt: .now, durationMs: 3000, rawText: "log into etme with post grass",
+                finalText: "log into etme with post grass", mode: .dictate, appBundleID: nil,
                 appName: nil)
             try store.save(take, audioData: nil)
             let before = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -298,7 +298,7 @@ import Testing
             let respelled = PendingFix(
                 heard: "avas", written: "Avaz", takeID: take.id, at: before.addingTimeInterval(1))
             let spent = PendingFix(
-                heard: "edne", written: "Aedne", takeID: take.id, at: before.addingTimeInterval(2))
+                heard: "etme", written: "Aetme", takeID: take.id, at: before.addingTimeInterval(2))
             let refused = PendingFix(
                 heard: "post grass", written: "Postgres", takeID: take.id,
                 at: before.addingTimeInterval(3))
@@ -307,7 +307,7 @@ import Testing
             for fix in [respelled, spent, refused, open] { try store.recordPendingFix(fix) }
             history.reload()
             let removed = history.delete(ids: [take.id])
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
             try store.addNeverLearn(NeverLearnPair(heard: "post grass", written: "Postgres"))
             history.restore(removed)
             #expect(history.error == nil)
@@ -319,7 +319,7 @@ import Testing
         try withHistory { history, store in
             try save(2, endingAt: .now, in: store)
             try store.recordPendingFix(
-                PendingFix(heard: "edne", written: "Aedne", takeID: UUID()))
+                PendingFix(heard: "etme", written: "Aetme", takeID: UUID()))
             history.reload()
             history.deleteAll()
             #expect(history.error == nil)
@@ -334,7 +334,7 @@ import Testing
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
             try store.save(take, audio: nil)
-            let retained = PendingFix(heard: "edne", written: "Aedne", takeID: take.id)
+            let retained = PendingFix(heard: "etme", written: "Aetme", takeID: take.id)
             try store.recordPendingFix(retained)
             #expect(try store.deleteTakes(startedBefore: take.startedAt.addingTimeInterval(1)) == 1)
             #expect(try store.pendingFixes() == [retained])
@@ -472,7 +472,7 @@ import Testing
                 .path(percentEncoded: false)
             let meeting = try saveMeeting(in: store)
             try store.recordPendingFix(
-                PendingFix(heard: "edne", written: "Aedne", takeID: UUID(), at: .now))
+                PendingFix(heard: "etme", written: "Aetme", takeID: UUID(), at: .now))
             try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
             try #require(chmod(folder, 0o500) == 0)
             defer { chmod(folder, 0o700) }

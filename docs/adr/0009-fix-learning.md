@@ -568,7 +568,7 @@ The conflicts, the blast radius and the evidence, for a candidate that passed ev
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.isTypo(_:heard:knowing:))
 
-Whether the written side looks like a typo the person made while fixing. The spell checker flags a word, then suggests the heard word, or a common word one letter away, for a word without a capital (a lowercase name such as "awaaz" draws far suggestions, "awaits", which are no sign of a typo); a capitalised word it does not know is most often a name, which is what a fix teaches, so it is a typo only when a suggestion is a dictionary word or the same word with two neighbouring letters swapped, as "Aeden" is for "Aedne".
+Whether the written side looks like a typo the person made while fixing. The spell checker flags a word, then suggests the heard word, or a common word one letter away, for a word without a capital (a lowercase name such as "awaaz" draws far suggestions, "awaits", which are no sign of a typo); a capitalised word it does not know is most often a name, which is what a fix teaches, so it is a typo only when a suggestion is a dictionary word or the same word with two neighbouring letters swapped, as "Aetem" is for "Aetme".
 
 ### D95. Sound alike rule
 
@@ -604,7 +604,7 @@ Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.normalized(_:))
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.stripped(_:))
 
-`text` without a possessive "'s" on its last word, so "Edne's" teaches "Edne". A plural "s" stays: only an apostrophe tells it from a word that ends in "s", as "Postgres" does, and a plural only changes how the rule is keyed, not whether it is right.
+`text` without a possessive "'s" on its last word, so "Etme's" teaches "Etme". A plural "s" stays: only an apostrophe tells it from a word that ends in "s", as "Postgres" does, and a plural only changes how the rule is keyed, not whether it is right.
 
 ### D101. Removing a fix-added word goes to Never learn
 

@@ -33,7 +33,7 @@ nonisolated struct E2EFixture: Sendable {
     static let learnedWordHeard = "swift you eye"
     static let typed = Replacement(spoken: "awaz", written: "awaaz")
     static let snippets = [
-        Snippet(trigger: "my address", text: "1 Infinite Loop, Cupertino"),
+        Snippet(trigger: "my address", text: "12 Lantern Row, Brookfield"),
         Snippet(trigger: "sign off", text: "Best, Sam"),
     ]
     static let neverLearn = NeverLearnPair(heard: "their", written: "there")

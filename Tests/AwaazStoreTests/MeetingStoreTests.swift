@@ -13,7 +13,7 @@ import Testing
     ) -> MeetingRecord {
         MeetingRecord(
             startedAt: startedAt, title: title, appBundleID: "company.thebrowser.Browser",
-            appName: "Emdia", state: state, locale: "en-US")
+            appName: "Arvia", state: state, locale: "en-US")
     }
 
     private func withStore(_ body: (TakeStore) throws -> Void) throws {

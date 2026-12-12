@@ -150,7 +150,7 @@ struct TodayPage: View {
     let now = Date.now
     let samples: [(minutesAgo: Int, seconds: Int, app: String, landed: Bool, text: String)] = [
         (8, 14, "T3 Code", true, "Can you check why the pill jumps when I drag it near the Dock?"),
-        (19, 11, "cmux", true, "Run the eval again on the last fifty takes and compare."),
+        (19, 11, "Cvix", true, "Run the eval again on the last fifty takes and compare."),
         (48, 6, "T3 Code", false, "Also make sure the export deletes the decrypted audio."),
         (95, 48, "T3 Code", true, "So here is the thing, I do like what they have."),
         (400, 9, "Arc", true, "Do we have any open items left?"),

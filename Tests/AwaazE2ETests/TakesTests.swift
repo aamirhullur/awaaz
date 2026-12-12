@@ -200,7 +200,7 @@ extension E2E {
         // ADR 0009 D102
         @Test(.tags(.keysToProcess)) func alwaysWriteAsFixesTheTakeAndSavesTheRule() async throws {
             let before = "Buy oat milk, coffee beans and a new notebook."
-            let after = "Buy Oatly, coffee beans and a new notebook."
+            let after = "Buy Avenly, coffee beans and a new notebook."
             try await withApp { app in
                 try await app.show(.takes)
                 try await Self.select(app, holding: before)
@@ -219,7 +219,7 @@ extension E2E {
                 ) { app.app.first(.id("takes.fix.writeAs")) != nil }
                 let field = try await app.element(.id("takes.fix.writeAs"), in: app.app)
                 #expect(field.value == "oat milk")
-                try app.enter("Oatly", into: field)
+                try app.enter("Avenly", into: field)
                 let always = try await Wait.value("Always to turn on") {
                     app.app.first(.id("takes.fix.always")).flatMap {
                         $0.isEnabled == true ? $0 : nil
@@ -232,7 +232,7 @@ extension E2E {
                 try await app.show(.dictionary)
                 _ = try await E2E.Dictionary.row(app, "replacement:oat milk")
                 #expect(
-                    E2E.Dictionary.rows(app).contains { $0.hasPrefix("oat milk, written as Oatly") }
+                    E2E.Dictionary.rows(app).contains { $0.hasPrefix("oat milk, written as Avenly") }
                 )
                 #expect(
                     try await app.text(.id("page.subtitle"))

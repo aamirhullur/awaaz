@@ -6,7 +6,7 @@ import Testing
 
 @Suite struct PromptBuilderTests {
     private let builder = PromptBuilder()
-    private let vocabulary = ["cvix", "Awaaz", "Tidefield", "hertz", "Zovek"]
+    private let vocabulary = ["cvix", "Awaaz", "Tidefield", "kelvin", "Zovek"]
 
     private let base = PromptBuilder.bakeoffSystemPrompt
 
@@ -48,7 +48,7 @@ import Testing
                 + "Keep edits light: remove fillers and fix punctuation, but leave sentence "
                 + "structure alone.")
         #expect(
-            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, hertz, Zovek\n\n"
+            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, kelvin, Zovek\n\n"
                 + "Context:\nApp: Terminal\n\n"
                 + "Dictation:\nping Zovek about the cvix pane")
     }
@@ -109,7 +109,7 @@ import Testing
                 + "Where the wording leaves room, keep it casual and conversational, as in a "
                 + "chat message.")
         #expect(
-            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, hertz, Zovek\n\n"
+            prompt.user == "Vocabulary: cvix, Awaaz, Tidefield, kelvin, Zovek\n\n"
                 + "Context:\nApp: Slack\nWindow: #launch\n\n"
                 + "Selection:\nI think we could maybe try to ship on Thursday?\n\n"
                 + "Instruction:\nmake this shorter and more confident")
