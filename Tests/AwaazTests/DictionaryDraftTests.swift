@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct DictionaryDraftTests {
     private let rows = [
-        DictionaryRow(heard: "a mirror", written: "Amire"),
+        DictionaryRow(heard: "a carrot", written: "Acare"),
         DictionaryRow(heard: "awaaz", written: "awaaz"),
     ]
 
@@ -42,12 +42,12 @@ import Testing
 
     @Test func aHeardSideAnotherRowHasIsRefusedWithItsLine() {
         var draft = DictionaryDraft(kind: .replacement)
-        draft.heard = "a mirror"
-        draft.written = "Amir"
-        #expect(draft.edits(among: rows) == .failure(.taken("a mirror")))
+        draft.heard = "a carrot"
+        draft.written = "Acarey"
+        #expect(draft.edits(among: rows) == .failure(.taken("a carrot")))
         #expect(
-            DictionaryDraft.Problem.taken("a mirror").message
-                == "\"a mirror\" is already in the dictionary.")
+            DictionaryDraft.Problem.taken("a carrot").message
+                == "\"a carrot\" is already in the dictionary.")
     }
 
     @Test func editingAWordStartsWithAnySpellingAndUnchangedCannotSave() {
@@ -59,12 +59,12 @@ import Testing
     }
 
     @Test func editingAReplacementInPlaceKeepsItsHeardSide() {
-        let row = DictionaryRow(heard: "a mirror", written: "Amire")
+        let row = DictionaryRow(heard: "a carrot", written: "Acare")
         var draft = DictionaryDraft(kind: .replacement, editing: row)
-        draft.written = "Amire H"
+        draft.written = "Acare H"
         #expect(
             draft.edits(among: rows)
-                == .success([.setReplacement(spoken: "a mirror", written: "Amire H")]))
+                == .success([.setReplacement(spoken: "a carrot", written: "Acare H")]))
     }
 
     @Test func aSnippetNeedsBothSides() {

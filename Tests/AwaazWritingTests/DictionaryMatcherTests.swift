@@ -7,30 +7,30 @@ import Testing
 @Suite struct DictionaryMatcherTests {
     // ADR 0008 D96
     private let matcher = DictionaryMatcher(words: [
-        "T3 Code", "Aedne", "cmux", "Claude", "ChatGPT", "CLAUDE.md", "Tailscale", "worktree",
-        "Hertz", "Xcode", "Unified", "Costco", "Gabcorp", "Codex", "Parakeet", "Claude Code",
-        "Raycast", "Cursor", "Chrome", "Qwen",
+        "Q7 Desk", "Aedne", "cvix", "Claude", "ChatQRX", "FLAYT.md", "Tidefield", "worktree",
+        "Hertz", "Xcode", "Unified", "Costco", "Gabcorp", "Codex", "Parazeet", "Claude Code",
+        "Beamdock", "Cursor", "Chrome", "Qwen",
     ])
 
     @Test(
         "runs spelled like a dictionary word, or a near miss that sounds the same, become it",
         arguments: [
-            ("So T3 code has its own MCP", "So T3 Code has its own MCP"),
+            ("So Q7 desk has its own MCP", "So Q7 Desk has its own MCP"),
             ("log into Edne and check", "log into Aedne and check"),
-            ("open it in see mux", "open it in cmux"),
-            ("open it in c mux", "open it in cmux"),
-            ("See mux is open", "Cmux is open"),
-            ("ask Chat GPT", "ask ChatGPT"),
-            ("ask chat-gpt", "ask ChatGPT"),
-            ("check tail scale", "check Tailscale"),
+            ("open it in see vix", "open it in cvix"),
+            ("open it in c vix", "open it in cvix"),
+            ("See vix is open", "Cvix is open"),
+            ("ask Chat QRX", "ask ChatQRX"),
+            ("ask chat-qrx", "ask ChatQRX"),
+            ("check tide field", "check Tidefield"),
             ("make a work tree", "make a worktree"),
             ("Work tree first", "Worktree first"),
-            ("was using raycast today", "was using Raycast today"),
-            ("was using raycst", "was using Raycast"),
-            ("do the D3 code MCP", "do the T3 Code MCP"),
+            ("was using beamdock today", "was using Beamdock today"),
+            ("was using beamdck", "was using Beamdock"),
+            ("do the K7 desk MCP", "do the Q7 Desk MCP"),
             ("a gab corp test", "a Gabcorp test"),
-            ("a para keet model", "a Parakeet model"),
-            ("Open the Claude MD file in T3 code", "Open the CLAUDE.md file in T3 Code"),
+            ("a para zeet model", "a Parazeet model"),
+            ("Open the Flayt MD file in Q7 desk", "Open the FLAYT.md file in Q7 Desk"),
             ("then claude code, then claude", "then Claude Code, then claude"),
             ("log into Edne's portal", "log into Aedne's portal"),
         ])
@@ -41,35 +41,35 @@ import Testing
     @Test(
         "a name passed in as an extra word catches the engine's near spellings of it",
         arguments: [
-            ("Nattan said hi", "Natan said hi"),
-            ("Natton said hi", "Natan said hi"),
-            ("natan said hi", "Natan said hi"),
-            ("Natan said hi", "Natan said hi"),
+            ("Fettan said hi", "Fetan said hi"),
+            ("Fetton said hi", "Fetan said hi"),
+            ("fetan said hi", "Fetan said hi"),
+            ("Fetan said hi", "Fetan said hi"),
         ])
     func extraNames(text: String, expected: String) {
-        #expect(DictionaryMatcher(words: ["Natan"]).correct(text) == expected)
+        #expect(DictionaryMatcher(words: ["Fetan"]).correct(text) == expected)
     }
 
     // ADR 0008 D97
     @Test(
         "a digit is read as the word it says, so a run spelled with one becomes the word",
         arguments: [
-            ("we moved off of 5tran and", "we moved off of fivetran and"),
-            ("This is what our 5tran looks like", "This is what our fivetran looks like"),
-            ("data we get from 5 tran", "data we get from fivetran"),
-            ("5tran is slow", "Fivetran is slow"),
-            ("research into 5TRAN limits", "research into fivetran limits"),
-            ("it pasted five tran", "it pasted fivetran"),
+            ("we moved off of 5trox and", "we moved off of fivetrox and"),
+            ("This is what our 5trox looks like", "This is what our fivetrox looks like"),
+            ("data we get from 5 trox", "data we get from fivetrox"),
+            ("5trox is slow", "Fivetrox is slow"),
+            ("research into 5TROX limits", "research into fivetrox limits"),
+            ("it pasted five trox", "it pasted fivetrox"),
         ])
     func readsDigitsAsWords(text: String, expected: String) {
-        #expect(DictionaryMatcher(words: ["fivetran"]).correct(text) == expected)
+        #expect(DictionaryMatcher(words: ["fivetrox"]).correct(text) == expected)
     }
 
     @Test(
         "a run with a digit that does not say the dictionary word stays",
-        arguments: ["we moved off of 6tran", "it is 5 now", "a 5 run", "5", "5tran5"])
+        arguments: ["we moved off of 6trox", "it is 5 now", "a 5 run", "5", "5trox5"])
     func leavesOtherDigitsAlone(text: String) {
-        #expect(DictionaryMatcher(words: ["fivetran", "Aedne"]).correct(text) == text)
+        #expect(DictionaryMatcher(words: ["fivetrox", "Aedne"]).correct(text) == text)
     }
 
     @Test(
@@ -82,10 +82,10 @@ import Testing
             "ping hertz", "ask Claud", "chroma near zero",
             "Qwen3 4B is the slowest",
             "claude's reply", "Aednes and Hertzes",
-            "see, mux", "T3. Code", "see\nmux",
+            "see, vix", "Q7. Desk", "see\nvix",
             "open it in ex code",
-            "CLAUDE.md and claude.md", "hertz.local", "see/mux",
-            "T3 Code, Aedne, cmux and CLAUDE.md", "",
+            "FLAYT.md and flayt.md", "hertz.local", "see/vix",
+            "Q7 Desk, Aedne, cvix and FLAYT.md", "",
         ])
     func leavesAlone(text: String) {
         #expect(matcher.correct(text) == text)
@@ -95,17 +95,17 @@ import Testing
     @Test(
         "a replacement's written side is a dictionary word",
         arguments: [
-            ("check aivan first", "check ayvon first"),
-            ("make a work tree", "make a worktree"),
-            ("ask opus 5-5", "ask opus-5-5"),
+            ("check aivel first", "check oyvel first"),
+            ("make a loom deck", "make a loomdeck"),
+            ("ask velto 4-2", "ask velto-4-2"),
             ("It is 8 now", "It is 8 now"),
         ])
     func replacementsWriteDictionaryWords(text: String, expected: String) {
         let replacements = [
-            Replacement(spoken: "Evon", written: "ayvon"),
-            Replacement(spoken: "aton", written: "ayvon"),
-            Replacement(spoken: "work tree", written: "worktree"),
-            Replacement(spoken: "Opus55", written: "opus-5-5"),
+            Replacement(spoken: "Ivel", written: "oyvel"),
+            Replacement(spoken: "ozel", written: "oyvel"),
+            Replacement(spoken: "loom deck", written: "loomdeck"),
+            Replacement(spoken: "Velto42", written: "velto-4-2"),
         ]
         let matcher = DictionaryMatcher(words: [], replacements: replacements)
         #expect(matcher.correct(text) == expected)
@@ -118,7 +118,7 @@ import Testing
             ("What's the status of Avas?", "What's the status of awaaz?"),
             ("another trial of Avaz", "another trial of awaaz"),
             ("the word avas", "the word awaaz"),
-            ("the word Abbas", "the word Abbas"),
+            ("the word Abyss", "the word Abyss"),
             ("it was a vase", "it was a vase"),
             ("Avas is ready. Avas works", "Awaaz is ready. Awaaz works"),
             ("an email from Aidne", "an email from Aidne"),
@@ -131,19 +131,19 @@ import Testing
     @Test(
         "a file name misheard in one part becomes the dictionary's file name",
         arguments: [
-            ("update the cloud.md file", "update the claude.md file"),
-            ("open clot.md", "open claude.md"),
-            ("and clod.md too", "and claude.md too"),
-            ("Cloud.md first", "Claude.md first"),
-            ("is cloud.md's rule", "is claude.md's rule"),
-            ("building.md", "building.md"), ("agents.md", "agents.md"),
-            ("longjobs.md", "longjobs.md"), ("cloud/md", "cloud/md"), ("cloud.mdx", "cloud.mdx"),
-            ("cloud.com", "cloud.com"), ("crowd.md", "crowd.md"),
-            ("see Claude.md", "see Claude.md"),
-            ("see/mux", "see/mux"), ("see.mux", "see.mux"),
+            ("update the float.md file", "update the flayt.md file"),
+            ("open flit.md", "open flayt.md"),
+            ("and flat.md too", "and flayt.md too"),
+            ("Float.md first", "Flayt.md first"),
+            ("is float.md's rule", "is flayt.md's rule"),
+            ("harbor.md", "harbor.md"), ("agents.md", "agents.md"),
+            ("teacups.md", "teacups.md"), ("float/md", "float/md"), ("float.mdx", "float.mdx"),
+            ("float.com", "float.com"), ("fright.md", "fright.md"),
+            ("see Flayt.md", "see Flayt.md"),
+            ("see/vix", "see/vix"), ("see.vix", "see.vix"),
         ])
     func gluedNames(text: String, expected: String) {
-        #expect(DictionaryMatcher(words: ["claude.md", "cmux"]).correct(text) == expected)
+        #expect(DictionaryMatcher(words: ["flayt.md", "cvix"]).correct(text) == expected)
     }
 
     // ADR 0008 D128
@@ -327,25 +327,25 @@ import Testing
     @Test(
         "a file name needs one part spelled the same, and the rest to sound the same from the same letter, with as many beats",
         arguments: [
-            "cloud.nodes",
-            "kloud.md",
-            "collude.md",
-            "www.cloud.md",
+            "float.nodes",
+            "phlat.md",
+            "fillet.md",
+            "www.float.md",
         ])
     func gluedNeedsEvidence(text: String) {
-        #expect(DictionaryMatcher(words: ["claude.md", "claude.notes"]).correct(text) == text)
+        #expect(DictionaryMatcher(words: ["flayt.md", "flayt.notes"]).correct(text) == text)
     }
 
     @Test("two glued dictionary words that sound alike never swap")
     func gluedDictionaryWordsStay() {
-        let matcher = DictionaryMatcher(words: ["claude.md", "cloud.md"])
-        #expect(matcher.correct("cloud.md and claude.md") == "cloud.md and claude.md")
+        let matcher = DictionaryMatcher(words: ["flayt.md", "float.md"])
+        #expect(matcher.correct("float.md and flayt.md") == "float.md and flayt.md")
     }
 
     @Test("a misheard file name takes the dictionary's case")
     func gluedNameCase() {
-        #expect(matcher.correct("edit cloud.md now") == "edit CLAUDE.md now")
-        #expect(matcher.correct("Cloud.md first") == "CLAUDE.md first")
+        #expect(matcher.correct("edit float.md now") == "edit FLAYT.md now")
+        #expect(matcher.correct("Float.md first") == "FLAYT.md first")
     }
 
     struct HeardName: Sendable, CustomTestStringConvertible {
@@ -416,10 +416,10 @@ import Testing
     @Test("punctuation, spacing and the neighbouring words are kept byte for byte")
     func keepsEverythingElse() {
         #expect(
-            matcher.correct("  Open the Claude MD file in T3   code!\n(Edne?)  ")
-                == "  Open the CLAUDE.md file in T3 Code!\n(Aedne?)  ")
+            matcher.correct("  Open the Flayt MD file in Q7   desk!\n(Edne?)  ")
+                == "  Open the FLAYT.md file in Q7 Desk!\n(Aedne?)  ")
         #expect(
-            matcher.correct("\"see mux\" -- then, Edne; done.") == "\"cmux\" -- then, Aedne; done.")
+            matcher.correct("\"see vix\" -- then, Edne; done.") == "\"cvix\" -- then, Aedne; done.")
     }
 
     @Test("a near miss next to a common word replaces only the near miss")
@@ -431,8 +431,8 @@ import Testing
 
     @Test("an all-lowercase dictionary word follows the run's capitals")
     func lowercaseFollowsCapitals() {
-        #expect(matcher.correct("SEE MUX now") == "CMUX now")
-        #expect(matcher.correct("Tail scale") == "Tailscale")
+        #expect(matcher.correct("SEE VIX now") == "CVIX now")
+        #expect(matcher.correct("Tide field") == "Tidefield")
     }
 
     @Test("a common dictionary word is never made by joining common words")
@@ -444,8 +444,8 @@ import Testing
 
     @Test("an empty dictionary changes nothing")
     func emptyDictionary() {
-        #expect(DictionaryMatcher(words: []).correct("see mux in T3 code") == "see mux in T3 code")
-        #expect(DictionaryMatcher(words: ["", " - "]).correct("see mux") == "see mux")
+        #expect(DictionaryMatcher(words: []).correct("see vix in Q7 desk") == "see vix in Q7 desk")
+        #expect(DictionaryMatcher(words: ["", " - "]).correct("see vix") == "see vix")
     }
 
     @Test("the matcher runs on English takes only")
@@ -459,7 +459,7 @@ import Testing
     @Test(
         "words that sound alike share a key",
         arguments: [
-            ("Edne", "Aedne"), ("Claud", "Claude"), ("seemux", "SEE MUX"), ("phone", "fone"),
+            ("Edne", "Aedne"), ("Claud", "Claude"), ("seevix", "SEE VIX"), ("phone", "fone"),
             ("knight", "night"), ("science", "sience"),
         ])
     func phoneticKeysMatch(lhs: String, rhs: String) {
@@ -469,7 +469,7 @@ import Testing
     @Test(
         "words that sound different do not",
         arguments: [
-            ("Hertz", "heroes"), ("Parakeet", "parade"), ("cmux", "seemux"), ("bat", "pat"),
+            ("Hertz", "heroes"), ("Parazeet", "parade"), ("cvix", "seevix"), ("bat", "pat"),
         ])
     func phoneticKeysDiffer(lhs: String, rhs: String) {
         #expect(PhoneticKey.of(lhs) != PhoneticKey.of(rhs))

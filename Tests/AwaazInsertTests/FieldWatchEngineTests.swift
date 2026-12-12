@@ -135,7 +135,7 @@ import Testing
 @Suite struct FieldWatchEngineEditTests {
     @Test func aChatFieldThatClearsOnEnterKeepsTheFixedText() throws {
         let watch = WatchHarness()
-        watch.paste("ask Rita about the Edne plan")
+        watch.paste("ask Atlas about the Edne plan")
         let edne = watch.range(of: "Edne")
         watch.userReplaces(edne, with: "A")
         watch.userTypes("edne", at: edne.lowerBound + 1)
@@ -145,8 +145,8 @@ import Testing
         watch.notify()
         let result = try #require(watch.results.first)
         #expect(result.ending == .fieldEmptied)
-        #expect(result.pasted == "ask Rita about the Edne plan")
-        #expect(result.final == "ask Rita about the Aedne plan")
+        #expect(result.pasted == "ask Atlas about the Edne plan")
+        #expect(result.final == "ask Atlas about the Aedne plan")
         #expect(result.range == nil)
         #expect(result.isAllUser)
         #expect(result.isEdited)
@@ -368,7 +368,7 @@ import Testing
     func threeTakesInOneFieldReportTogetherWhenSent(notifies: Bool) throws {
         let watch = WatchHarness(notifies: notifies)
         let takes = [watch.take, UUID(), UUID()]
-        watch.paste("ask Rita about the Edne plan.", take: takes[0])
+        watch.paste("ask Atlas about the Edne plan.", take: takes[0])
         watch.wait(5)
         watch.engine.takeWillStart()
         watch.paste(" Then book the room.", take: takes[1])
@@ -387,7 +387,7 @@ import Testing
         #expect(watch.results.map(\.take) == takes)
         #expect(
             watch.results.map(\.final) == [
-                "ask Rita about the Aedne plan.", " Then book the room.", " And send the notes.",
+                "ask Atlas about the Aedne plan.", " Then book the room.", " And send the notes.",
             ])
         #expect(watch.results.map(\.isEdited) == [true, false, false])
         #expect(watch.results.allSatisfy { $0.ending == .fieldEmptied && $0.isAllUser })

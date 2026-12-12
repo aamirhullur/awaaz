@@ -63,7 +63,7 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     // ADR 0009 D163
-    @Test func realFixesOfAwaazFromTheFirstTry() {
+    @Test func fixesLikeTheFirstTryOfAwaaz() {
         #expect(
             decide(
                 "So you're saying now this should work with Avas",
@@ -77,14 +77,14 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.learn(heard: "avas", written: "awaaz", kind: .oneFix)])
         #expect(
             decide(
-                "the only reason is the codec computer use",
-                "the only reason is the codex computer use",
-                spelling: FakeSpellChecker(known: ["codec"]))
-                == [.pending(heard: "codec", written: "codex", reason: .needsSecondFix)])
+                "we only kept it for the gimbal sync step",
+                "we only kept it for the gimbax sync step",
+                spelling: FakeSpellChecker(known: ["gimbal"]))
+                == [.pending(heard: "gimbal", written: "gimbax", reason: .needsSecondFix)])
         #expect(
             decide(
-                "I am trying to reword the word Abbas but I don't think anything is happening",
-                "I am trying to reword the word awaaz but I don't think anything is happening")
+                "so the app name came out as Abyss again in my last note",
+                "so the app name came out as awaaz again in my last note")
                 == [.reject(.addWrittenAsWord("awaaz", because: .commonHeard))])
     }
 
@@ -125,10 +125,10 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     @Test func recasingWhatARuleWroteIsNeither() {
-        let rule = Replacement(spoken: "see mux", written: "cmux")
+        let rule = Replacement(spoken: "see vix", written: "cvix")
         #expect(
             decide(
-                "open see mux and the other pane", "open CMUX and the other pane",
+                "open see vix and the other pane", "open CVIX and the other pane",
                 knowing: FixKnowledge(typed: [rule])) == [.reject(.ruleCaseOnly)])
     }
 
@@ -154,27 +154,27 @@ private struct FakeSpellChecker: SpellChecking {
     @Test func aWordThatSoundsDifferentIsNotAdded() {
         #expect(
             decide(
-                "tell a mirror the build is ready now", "tell Grafana the build is ready now")
+                "tell a carrot the build is ready now", "tell Grafana the build is ready now")
                 == [.reject(.soundsDifferent)])
         let never = FixKnowledge(
-            neverLearn: [NeverLearnPair(heard: "a mirror", written: "Amire", reason: .undoneTwice)])
+            neverLearn: [NeverLearnPair(heard: "a carrot", written: "Acare", reason: .undoneTwice)])
         #expect(
             decide(
-                "tell a mirror the build is ready now", "tell Amire the build is ready now",
+                "tell a carrot the build is ready now", "tell Acare the build is ready now",
                 knowing: never) == [.reject(.neverLearn)])
     }
 
     @Test func aPairOnNeverLearnIsNotLearnedAsAPhrase() {
         let other = UUID()
         let never = FixKnowledge(
-            neverLearn: [NeverLearnPair(heard: "a mirror", written: "Amire", reason: .undoneTwice)],
+            neverLearn: [NeverLearnPair(heard: "a carrot", written: "Acare", reason: .undoneTwice)],
             pending: [
-                Self.pending("tell a mirror", "tell Amire", take: other),
-                Self.pending("tell a mirror", "tell Amire", daysAgo: 2),
+                Self.pending("tell a carrot", "tell Acare", take: other),
+                Self.pending("tell a carrot", "tell Acare", daysAgo: 2),
             ])
         #expect(
             decide(
-                "tell a mirror the build is ready now", "tell Amire the build is ready now",
+                "tell a carrot the build is ready now", "tell Acare the build is ready now",
                 knowing: never) == [.reject(.neverLearn)])
     }
 
@@ -182,8 +182,8 @@ private struct FakeSpellChecker: SpellChecking {
         "a common heard word never becomes a rule",
         arguments: [
             ("this is thick enough for now", "this is theek enough for now", "theek"),
-            ("ping Rita about the release plan", "ping Ritha about the release plan", "Ritha"),
-            ("tell a mirror the build is ready now", "tell Amire the build is ready now", "Amire"),
+            ("ping Atlas about the release plan", "ping Athlas about the release plan", "Athlas"),
+            ("tell a carrot the build is ready now", "tell Acare the build is ready now", "Acare"),
             (
                 "the post grass server is down again today",
                 "the Postgres server is down again today", "Postgres"
@@ -452,9 +452,9 @@ private struct FakeSpellChecker: SpellChecking {
                 == [.learn(heard: "to read", written: "to reed", kind: .repeatedFix)])
     }
 
-    @Test func ritaAndRithaSoundAlikeByTheirSpelling() {
-        #expect(PhoneticKey.of("rita") != PhoneticKey.of("ritha"))
-        #expect(FixLearner.soundAlike("Rita", "Ritha") == true)
+    @Test func atlasAndAthlasSoundAlikeByTheirSpelling() {
+        #expect(PhoneticKey.of("atlas") != PhoneticKey.of("athlas"))
+        #expect(FixLearner.soundAlike("Atlas", "Athlas") == true)
         #expect(FixLearner.soundAlike("Edne", "Aedne") == true)
         #expect(FixLearner.soundAlike("post grass", "Postgres") == true)
         #expect(FixLearner.soundAlike("Zorbo", "Pleffin") == false)
@@ -811,7 +811,7 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             FixDecision.learn(heard: "a", written: "b", kind: .oneFix).code == "learn.one-fix")
         #expect(
-            FixDecision.reject(.addWrittenAsWord("Amire", because: .commonHeard)).code
+            FixDecision.reject(.addWrittenAsWord("Acare", because: .commonHeard)).code
                 == "reject.add-written-as-word.common-heard")
         #expect(
             FixDecision.misfire(.matcher(term: "Aedne"), typed: "Edne").code == "misfire.matcher")

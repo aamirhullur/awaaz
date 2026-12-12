@@ -111,7 +111,7 @@ import Testing
     }
 
     @Test func twoWordsWereLearnedToday() {
-        #expect(fixture.learnedToday.map(\.replacement.written) == ["Tailscale", "Flickr Pro"])
+        #expect(fixture.learnedToday.map(\.replacement.written) == ["Tidefield", "Flickr Pro"])
         #expect(fixture.learned.count == 3)
     }
 

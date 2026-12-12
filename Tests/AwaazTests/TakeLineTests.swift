@@ -87,24 +87,24 @@ import Testing
 
     // ADR 0009 D160
     @Test func aWordAddedForADigitSaysSoWithUndo() {
-        let text = "So I changed 5 tran to 5 tran"
+        let text = "So I changed 5 trox to 5 trox"
         let word = outcome(
-            .addedDigitWord, pasted: "5 tran", typed: "5TRAN", spoken: "5 tran",
-            written: "5TRAN", range: 13..<19)
+            .addedDigitWord, pasted: "5 trox", typed: "5TROX", spoken: "5 trox",
+            written: "5TROX", range: 13..<19)
         #expect(
-            lines(text, outcomes: [word], words: ["5TRAN"]) == [
+            lines(text, outcomes: [word], words: ["5TROX"]) == [
                 TakeLine(
                     id: 0,
                     text:
-                        "You changed this to 5TRAN after it was pasted. 5TRAN is in your Dictionary as a word.",
-                    actionTitle: "Undo", action: .undoAddedWord("5TRAN", heard: "5 tran"),
+                        "You changed this to 5TROX after it was pasted. 5TROX is in your Dictionary as a word.",
+                    actionTitle: "Undo", action: .undoAddedWord("5TROX", heard: "5 trox"),
                     underlines: [NSRange(location: 13, length: 6)])
             ])
         var noticed = word
         noticed.noticed = true
         #expect(
-            lines(text, outcomes: [noticed], words: ["5TRAN"]).map(\.text) == [
-                "5TRAN is in your Dictionary as a word."
+            lines(text, outcomes: [noticed], words: ["5TROX"]).map(\.text) == [
+                "5TROX is in your Dictionary as a word."
             ])
         #expect(lines(text, outcomes: [word]).isEmpty)
     }
@@ -125,20 +125,20 @@ import Testing
 
     @Test func aPhraseOfEverydayWordsIsPlural() {
         let word = outcome(
-            .addedWord, pasted: "a mirror", typed: "Amire", spoken: "a mirror", written: "Amire")
-        let line = lines("ask a mirror", outcomes: [word], words: ["Amire"]).first
-        #expect(line?.text.contains("a mirror are everyday words, so") == true)
+            .addedWord, pasted: "a carrot", typed: "Acare", spoken: "a carrot", written: "Acare")
+        let line = lines("ask a carrot", outcomes: [word], words: ["Acare"]).first
+        #expect(line?.text.contains("a carrot are everyday words, so") == true)
         #expect(line?.underlines == [NSRange(location: 4, length: 8)])
     }
 
     @Test func eachRuleOrWordThatChangedTheTakeHasALineWithRemove() {
-        let text = "The Aedne eruption is all over the news, see cmux and Postgres."
+        let text = "The Aedne eruption is all over the news, see cvix and Postgres."
         let changes = [
             DictionaryChange(
                 heard: "Edne", written: "Aedne", range: 4..<9,
                 origin: .replacement(Replacement(spoken: "edne", written: "Aedne"))),
             DictionaryChange(
-                heard: "see mux", written: "cmux", range: 45..<49, origin: .matcher(term: "cmux")),
+                heard: "see vix", written: "cvix", range: 45..<49, origin: .matcher(term: "cvix")),
             DictionaryChange(
                 heard: "post grass", written: "Postgres", range: 54..<62,
                 origin: .matcher(term: "Postgres")),
@@ -147,16 +147,16 @@ import Testing
             replacement: Replacement(spoken: "post grass", written: "Postgres"), origin: .typed,
             createdAt: Self.october2)
         let found = lines(
-            text, changes: changes, records: [Self.edneRule, postgres], words: ["cmux"])
+            text, changes: changes, records: [Self.edneRule, postgres], words: ["cvix"])
         #expect(
             found.map(\.text) == [
                 "Changed by your dictionary: Edne to Aedne, learned in Slack, 2 Oct",
-                "Changed by your dictionary: see mux to cmux, a word in your Dictionary",
+                "Changed by your dictionary: see vix to cvix, a word in your Dictionary",
                 "Changed by your dictionary: post grass to Postgres, added by you, 2 Oct",
             ])
         #expect(
             found.map(\.action) == [
-                .removeLearned(spoken: "edne"), .removeWord("cmux"),
+                .removeLearned(spoken: "edne"), .removeWord("cvix"),
                 .removeTyped(spoken: "post grass"),
             ])
         #expect(found.allSatisfy { $0.actionTitle == "Remove" })

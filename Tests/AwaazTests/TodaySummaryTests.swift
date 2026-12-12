@@ -119,7 +119,7 @@ import Testing
             [row("one two three", at: at(22), seconds: 30), missed],
             records: [
                 ReplacementRecord(
-                    replacement: Replacement(spoken: "see mux", written: "cmux"), origin: .learned,
+                    replacement: Replacement(spoken: "see vix", written: "cvix"), origin: .learned,
                     createdAt: at(14), appName: "cmux")
             ])
         #expect(summary.wordsPerMinute == 6)
@@ -171,7 +171,7 @@ import Testing
                 replacement: Replacement(spoken: "flicker", written: "Flickr"), origin: .learned,
                 createdAt: at(9), appName: "T3 Code"),
             ReplacementRecord(
-                replacement: Replacement(spoken: "see mux", written: "cmux"), origin: .learned,
+                replacement: Replacement(spoken: "see vix", written: "cvix"), origin: .learned,
                 createdAt: at(14), appName: nil),
             ReplacementRecord(
                 replacement: Replacement(spoken: "old", written: "Old"), origin: .learned,
@@ -181,7 +181,7 @@ import Testing
                 createdAt: at(15)),
         ]
         let learned = summary([], records: records).learned
-        #expect(learned.map(\.heard) == ["see mux", "flicker"])
+        #expect(learned.map(\.heard) == ["see vix", "flicker"])
         #expect(learned.map(\.origin) == ["From your fix", "From your fix in T3 Code"])
     }
 

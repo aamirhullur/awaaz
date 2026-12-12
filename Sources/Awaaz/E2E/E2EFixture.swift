@@ -112,7 +112,7 @@ nonisolated struct E2EFixture: Sendable {
                 replacement: Replacement(spoken: "get hub", written: "GitHub"), app: Self.notes,
                 at: at(-3, 10, 20)),
             Learned(
-                replacement: Replacement(spoken: "tail scale", written: "Tailscale"),
+                replacement: Replacement(spoken: "tide field", written: "Tidefield"),
                 app: mail, at: at(0, 11, 0)),
             Learned(
                 replacement: Replacement(spoken: "flicker pro", written: "Flickr Pro"),

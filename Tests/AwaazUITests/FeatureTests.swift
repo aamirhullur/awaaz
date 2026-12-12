@@ -183,7 +183,7 @@ extension OffscreenUI {
         @Test func theStripCountsWhatTheLearnedTabLists() async throws {
             try await UIWorld.run { world in
                 let vocabulary = world.appState.vocabulary
-                let row = try #require(world.replacements.first { $0.heard == "tail scale" })
+                let row = try #require(world.replacements.first { $0.heard == "tide field" })
                 vocabulary.apply(try DictionaryRows.replacementEdits(from: row, to: nil, among: []))
                 vocabulary.reload()
                 #expect(vocabulary.health.learned == 3)
@@ -206,7 +206,7 @@ extension OffscreenUI {
         }
 
         @Test(arguments: [
-            (DictionaryRows.Tab.all, "dictionary.replacements", "scale", 1),
+            (DictionaryRows.Tab.all, "dictionary.replacements", "field", 1),
             (.learned, "dictionary.replacements", "hub", 1),
             (.snippets, "dictionary.snippets", "sam", 1),
             (.neverLearn, "dictionary.neverLearn", "there", 1),
@@ -243,7 +243,7 @@ extension OffscreenUI {
                 .replacements,
                 [
                     "replacement:awaz", "replacement:flicker pro", "replacement:get hub",
-                    "replacement:tail scale",
+                    "replacement:tide field",
                 ]
             ),
         ])

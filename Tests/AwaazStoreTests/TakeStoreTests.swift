@@ -400,8 +400,8 @@ import Testing
         try withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             var passed = Self.record()
-            passed.rawText = "um so the tailscale thing"
-            passed.liveText = "Um, so the tail scale thing."
+            passed.rawText = "um so the tidefield thing"
+            passed.liveText = "Um, so the tide field thing."
             let live = Self.record(startedAt: Date(timeIntervalSinceReferenceDate: 780_000_100))
             try store.save(passed, audio: nil)
             try store.save(live, audio: nil)

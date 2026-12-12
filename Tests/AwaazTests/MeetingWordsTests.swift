@@ -82,7 +82,7 @@ nonisolated final class CallWindow: AccessibilityReading {
     nonisolated static let said: [Int: String] = [
         30: "so vilsar shared the deck", 40: "and binkut will ship it",
         50: "the cloud costs went up", 60: "so Karim shared the deck",
-        70: "deploy it to versel today",
+        70: "deploy it to zersel today",
     ]
 
     static let claudeChat = "I asked Claude to look at it, then Claude fixed it"
@@ -574,7 +574,7 @@ nonisolated final class CallWindow: AccessibilityReading {
         try await MeetingCoordinatorTests().withCall(recognizer: Self.recognizer()) { call in
             let learning = call.rig.coordinator.learning
             try call.rig.store.learnReplacement(
-                Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
+                Replacement(spoken: "zersell", written: "Zercel"), appName: "Slack")
             call.rig.vocabulary.store = call.rig.store
             learning.store = call.rig.store
             try #require(
@@ -592,7 +592,7 @@ nonisolated final class CallWindow: AccessibilityReading {
             await call.meetings.stop()
             #expect(
                 call.lines.map(\.text) == [
-                    "deploy it to Vercel today", "deploy it to versel today",
+                    "deploy it to Zercel today", "deploy it to zersel today",
                 ])
         }
     }

@@ -35,7 +35,7 @@ extension OffscreenUI {
 
         @Test func editWord() async throws {
             try await UIWorld.run { world in
-                let row = try #require(world.replacements.first { $0.heard == "tail scale" })
+                let row = try #require(world.replacements.first { $0.heard == "tide field" })
                 let sheet = DictionaryWordSheet(
                     request: .init(kind: .replacement, row: row), rows: world.replacements,
                     save: { _ in })

@@ -39,8 +39,8 @@ import Testing
     @Test func theLiveTextIsKeptWhenTheWholeTakePassHeardOtherwise() {
         #expect(
             TakeCoordinator.liveText(
-                "Check out Avvon files cloud.md. ", raw: "Check out evan files cloud.md.")
-                == "Check out Avvon files cloud.md.")
+                "Check out Avvon files float.md. ", raw: "Check out evan files float.md.")
+                == "Check out Avvon files float.md.")
         #expect(TakeCoordinator.liveText("Merge it. ", raw: "Merge it.") == nil)
         #expect(TakeCoordinator.liveText("  ", raw: "Merge it.") == nil)
     }
