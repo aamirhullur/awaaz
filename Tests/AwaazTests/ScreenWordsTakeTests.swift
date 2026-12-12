@@ -17,41 +17,50 @@ import Testing
             path: "awaaz-screen-words-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let pastes = PasteLog()
-        let recognizer = FakeRecognizer(takes: [heard])
-        var parts = TakeCoordinator.Parts()
-        parts.quietLanding()
-        parts.capture = FakeCapture()
-        parts.recognizer = recognizer
-        parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.focus = FakeFocus()
-        parts.accessibility = FakeAccessibility(screen: screen)
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        let leftovers: Leftovers
+        let record: TakeRecord?
+        do {
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let pastes = PasteLog()
+            let recognizer = FakeRecognizer(takes: [heard])
+            var parts = TakeCoordinator.Parts()
+            parts.quietLanding()
+            parts.capture = FakeCapture()
+            parts.recognizer = recognizer
+            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.focus = FakeFocus()
+            parts.accessibility = FakeAccessibility(screen: screen)
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
+            parts.rawShortcutHeld = { false }
+            let coordinator = TakeCoordinator(
+                preview: PreviewModel(), history: HistoryModel(),
+                vocabulary: VocabularyModel(),
+                settings: Settings(
+                    mutesOtherAudio: false, locale: Locale(identifier: "en_US"), saveAudio: false,
+                    learnFromFixes: false, usesScreenWords: usesScreenWords),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            // ADR 0013 D404
+            let (stored, storing) = AsyncStream.makeStream(of: UUID.self)
+            coordinator.stored = { storing.yield($0) }
+            var storedTakes = stored.makeAsyncIterator()
+            coordinator.hotkeyEvent(.down)
+            await recognizer.waitUntilFed(10)
+            coordinator.hotkeyEvent(.up)
+            let first = await storedTakes.next(isolation: #isolation)
+            let id = try #require(first)
+            #expect(!coordinator.hasTakeInFlight)
+            #expect(try store.takes(limit: 10).map(\.id) == [id])
+            record = try store.take(id: id)
         }
-        parts.rawShortcutHeld = { false }
-        let coordinator = TakeCoordinator(
-            preview: PreviewModel(), history: HistoryModel(),
-            vocabulary: VocabularyModel(),
-            settings: Settings(
-                mutesOtherAudio: false, locale: Locale(identifier: "en_US"), saveAudio: false,
-                learnFromFixes: false, usesScreenWords: usesScreenWords),
-            parts: parts)
-        coordinator.store = store
-        // ADR 0013 D404
-        let (stored, storing) = AsyncStream.makeStream(of: UUID.self)
-        coordinator.stored = { storing.yield($0) }
-        var storedTakes = stored.makeAsyncIterator()
-        coordinator.hotkeyEvent(.down)
-        await recognizer.waitUntilFed(10)
-        coordinator.hotkeyEvent(.up)
-        let first = await storedTakes.next(isolation: #isolation)
-        let id = try #require(first)
-        #expect(!coordinator.hasTakeInFlight)
-        #expect(try store.takes(limit: 10).map(\.id) == [id])
-        return try store.take(id: id)
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
+        return record
     }
 
     @Test func aNameOnScreenFixesTheWordHeardForIt() async throws {

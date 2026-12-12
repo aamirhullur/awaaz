@@ -28,36 +28,44 @@ import Testing
             path: "awaaz-other-audio-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let pastes = PasteLog()
-        let capture = FakeCapture()
-        let fakeOtherAudio = FakeOtherAudio(audible: audible)
-        var parts = TakeCoordinator.Parts()
-        parts.quietLanding()
-        parts.capture = capture
-        parts.recognizer = recognizer
-        parts.otherAudio = fakeOtherAudio
-        parts.focus = FakeFocus()
-        parts.accessibility = FakeAccessibility()
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        let leftovers: Leftovers
+        do {
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let pastes = PasteLog()
+            let capture = FakeCapture()
+            let fakeOtherAudio = FakeOtherAudio(audible: audible)
+            var parts = TakeCoordinator.Parts()
+            parts.quietLanding()
+            parts.capture = capture
+            parts.recognizer = recognizer
+            parts.otherAudio = fakeOtherAudio
+            parts.focus = FakeFocus()
+            parts.accessibility = FakeAccessibility()
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
+            parts.rawShortcutHeld = { false }
+            let coordinator = TakeCoordinator(
+                preview: PreviewModel(), history: HistoryModel(),
+                vocabulary: VocabularyModel(),
+                settings: Settings(
+                    mutesOtherAudio: mutes, neverMute: neverMute,
+                    locale: Locale(identifier: "en_US"),
+                    saveAudio: false, learnFromFixes: false),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            try await body(
+                Rig(
+                    coordinator: coordinator, capture: capture, recognizer: recognizer,
+                    otherAudio: fakeOtherAudio, store: store))
+            // ADR 0013 D234
+            #expect(await eventually { !coordinator.hasTakeInFlight })
         }
-        parts.rawShortcutHeld = { false }
-        let coordinator = TakeCoordinator(
-            preview: PreviewModel(), history: HistoryModel(),
-            vocabulary: VocabularyModel(),
-            settings: Settings(
-                mutesOtherAudio: mutes, neverMute: neverMute, locale: Locale(identifier: "en_US"),
-                saveAudio: false, learnFromFixes: false),
-            parts: parts)
-        coordinator.store = store
-        try await body(
-            Rig(
-                coordinator: coordinator, capture: capture, recognizer: recognizer,
-                otherAudio: fakeOtherAudio, store: store))
-        // ADR 0013 D234
-        #expect(await eventually { !coordinator.hasTakeInFlight })
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     private func press(_ rig: Rig) async {

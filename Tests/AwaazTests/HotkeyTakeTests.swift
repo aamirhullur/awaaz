@@ -62,54 +62,62 @@ import Testing
             path: "awaaz-hotkey-take-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let custody = InMemoryKeyCustody()
-        let store = try TakeStore(directory: directory, custody: custody)
-        let key = PostedHotkey(hotkey: Self.hotkey)
-        let pastes = PasteLog()
-        defer { clock.stop() }
-        var parts = TakeCoordinator.Parts()
-        parts.quietLanding()
-        parts.capture = FakeCapture()
-        parts.recognizer = recognizer
-        parts.pieces = pieces ?? recognizer
-        parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.focus = FakeFocus()
-        parts.accessibility = accessibility
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            if let keyboard {
-                Paster(
-                    events: keyboard, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0
-                )
-            } else {
-                Paster(
-                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        let leftovers: Leftovers
+        do {
+            let custody = InMemoryKeyCustody()
+            let store = try TakeStore(directory: directory, custody: custody)
+            let key = PostedHotkey(hotkey: Self.hotkey)
+            let pastes = PasteLog()
+            defer { clock.stop() }
+            var parts = TakeCoordinator.Parts()
+            parts.quietLanding()
+            parts.capture = FakeCapture()
+            parts.recognizer = recognizer
+            parts.pieces = pieces ?? recognizer
+            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.focus = FakeFocus()
+            parts.accessibility = accessibility
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                if let keyboard {
+                    Paster(
+                        events: keyboard, pasteboard: pastes, restoreDelay: .milliseconds(1),
+                        writes: $0
+                    )
+                } else {
+                    Paster(
+                        events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1),
+                        writes: $0)
+                }
             }
+            parts.rawShortcutHeld = { false }
+            parts.hotkey = { _, _ in key }
+            parts.clock = clock
+            let preview = PreviewModel()
+            let announcements = Announcements()
+            preview.announce = { announcements.said.append($0) }
+            let vocabulary = VocabularyModel()
+            let coordinator = TakeCoordinator(
+                preview: preview, history: HistoryModel(),
+                vocabulary: vocabulary,
+                settings: Settings(
+                    hotkey: Self.hotkey, locale: Locale(identifier: "en_US"), saveAudio: false,
+                    learnFromFixes: false),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            coordinator.startHotkey()
+            defer { coordinator.stopHotkey() }
+            try #require(key.isActive)
+            let rig = Rig(
+                coordinator: coordinator, preview: preview, announcements: announcements, key: key,
+                recognizer: recognizer, vocabulary: vocabulary, store: store, custody: custody,
+                clock: clock, pastes: pastes)
+            try await body(rig)
+            #expect(await eventually { rig.isAtRest })
         }
-        parts.rawShortcutHeld = { false }
-        parts.hotkey = { _, _ in key }
-        parts.clock = clock
-        let preview = PreviewModel()
-        let announcements = Announcements()
-        preview.announce = { announcements.said.append($0) }
-        let vocabulary = VocabularyModel()
-        let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(),
-            vocabulary: vocabulary,
-            settings: Settings(
-                hotkey: Self.hotkey, locale: Locale(identifier: "en_US"), saveAudio: false,
-                learnFromFixes: false),
-            parts: parts)
-        coordinator.store = store
-        coordinator.startHotkey()
-        defer { coordinator.stopHotkey() }
-        try #require(key.isActive)
-        let rig = Rig(
-            coordinator: coordinator, preview: preview, announcements: announcements, key: key,
-            recognizer: recognizer, vocabulary: vocabulary, store: store, custody: custody,
-            clock: clock, pastes: pastes)
-        try await body(rig)
-        #expect(await eventually { rig.isAtRest })
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     // ADR 0004 D61
