@@ -92,10 +92,8 @@ import Testing
         do {
             _ = try store.takes(limit: 1)
             return false
-        } catch let error as DatabaseError {
-            return error.resultCode == .SQLITE_MISUSE
         } catch {
-            return false
+            return error as? TakeStoreError == .closed
         }
     }
 
@@ -124,7 +122,9 @@ import Testing
         #expect(world.closedAtReply == true)
 
         let late = Self.take("late")
-        #expect(throws: DatabaseError.self) { try world.store.save(late, audioData: Data([1, 2])) }
+        #expect(throws: TakeStoreError.closed) {
+            try world.store.save(late, audioData: Data([1, 2]))
+        }
         let audio = world.store.directory.appending(path: TakeStore.audioPath(for: late.id))
         #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
         #expect(try world.reopened().isEmpty)

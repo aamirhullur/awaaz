@@ -16,6 +16,47 @@ import Testing
             appName: "Notes", windowTitle: "Untitled", receipt: receipt)
     }
 
+    // ADR 0012 D73
+    @Test func everyAccessAfterCloseThrowsClosedInsteadOfReachingTheDatabase() throws {
+        try withTemporaryDirectory { directory in
+            let custody = InMemoryKeyCustody()
+            let store = try TakeStore(directory: directory, custody: custody)
+            let kept = Self.record()
+            try store.save(kept, audioData: Data([1, 2, 3]))
+            try store.close()
+            try store.close()
+            let late = Self.record()
+            #expect(throws: TakeStoreError.closed) { try store.takes(limit: 1) }
+            #expect(throws: TakeStoreError.closed) { try store.take(id: kept.id) }
+            #expect(throws: TakeStoreError.closed) { try store.hasHistory() }
+            #expect(throws: TakeStoreError.closed) { try store.save(late, audioData: Data([4])) }
+            #expect(throws: TakeStoreError.closed) {
+                try store.deleteTakes(startedBefore: .distantFuture)
+            }
+            #expect(throws: TakeStoreError.closed) { try store.sweepUnclaimedAudio() }
+            #expect(throws: TakeStoreError.closed) { try store.queue.read { _ in } }
+            #expect(throws: TakeStoreError.closed) { try store.queue.write { _ in } }
+            #expect(throws: TakeStoreError.closed) {
+                try store.queue.inTransaction(.immediate) { _ in .commit }
+            }
+            let audio = directory.appending(path: TakeStore.audioPath(for: late.id))
+            #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
+            let reopened = try TakeStore(directory: directory, custody: custody)
+            #expect(try reopened.takes(limit: 10).map(\.id) == [kept.id])
+        }
+    }
+
+    // ADR 0012 D73
+    @Test func anAsyncWriteAfterCloseThrowsClosed() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-store-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        try store.close()
+        await #expect(throws: TakeStoreError.closed) { try await store.queue.write { _ in } }
+    }
+
     @Test func migratesAnEmptyDirectory() throws {
         try withTemporaryDirectory { directory in
             let root = directory.appending(path: "nested/store")
