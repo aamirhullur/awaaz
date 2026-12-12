@@ -1,6 +1,7 @@
 import AppKit
 import AwaazCore
 import AwaazStore
+import Synchronization
 import os
 
 // ADR 0012 D73
@@ -17,30 +18,39 @@ enum Quit {
         return .terminateLater
     }
 
+    private nonisolated final class First: Sendable {
+        private let waiting: Mutex<CheckedContinuation<Bool, Never>?>
+
+        init(_ continuation: CheckedContinuation<Bool, Never>) {
+            waiting = Mutex(continuation)
+        }
+
+        func resume(_ value: Bool) {
+            let continuation = waiting.withLock { waiting in
+                defer { waiting = nil }
+                return waiting
+            }
+            continuation?.resume(returning: value)
+        }
+    }
+
     static func close(
         _ opening: @escaping @MainActor () async -> TakeStore?, clock: any Clock<Duration>
     ) async -> Bool {
-        let (closed, done) = AsyncStream<Bool>.makeStream()
-        Task { @MainActor in
-            guard let store = await opening() else {
-                done.yield(true)
-                return done.finish()
-            }
-            done.yield(await Quit.closing(store))
-            done.finish()
-        }
-        return await withTaskGroup(of: Bool.self) { group in
-            group.addTask { @MainActor in
-                for await value in closed { return value }
-                return false
-            }
-            group.addTask { @MainActor in
+        await withCheckedContinuation { continuation in
+            let first = First(continuation)
+            let bound = Task { @MainActor in
                 try? await clock.sleep(for: Quit.storeClose)
-                return false
+                first.resume(false)
             }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
+            Task { @MainActor in
+                if let store = await opening() {
+                    first.resume(await Quit.closing(store))
+                } else {
+                    first.resume(true)
+                }
+                bound.cancel()
+            }
         }
     }
 
