@@ -43,9 +43,7 @@ let package = Package(
         .executableTarget(name: "AwaazRelaunch", swiftSettings: library),
         .target(name: "AwaazCore", swiftSettings: library),
         .target(name: "AwaazAudio", dependencies: ["AwaazCore"], swiftSettings: library),
-        .target(
-            name: "AwaazSpeech", dependencies: ["AwaazAudio"], exclude: ["README.md"],
-            swiftSettings: library),
+        .target(name: "AwaazSpeech", dependencies: ["AwaazAudio"], swiftSettings: library),
         .target(
             name: "AwaazHotkey",
             dependencies: [
