@@ -308,6 +308,8 @@ nonisolated final class HeardOrder: Sendable {
             parts.clock = rig.clock
             parts.hostTime = { _ in host.hostTime() }
             parts.voices = voices
+            // ADR 0013 D430
+            parts.speakerQoS = .userInitiated
             parts.process = { _ in window.map { _ in CallWindow.pid } }
             parts.calendar = calendar
             parts.systemAudio = systemAudio
