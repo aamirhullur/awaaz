@@ -6,7 +6,7 @@ import Testing
 
 @Suite struct BoxPrintTests {
     private let composer = BoxPrint(
-        role: "AXTextArea", placeholder: "Ask anything. @ files, $ skills, / commands",
+        role: "AXTextArea", placeholder: "Write a message. @ people, # topics, / actions",
         domClasses: ["tiptap", "ProseMirror", "composer-tiptap"])
 
     @Test func theSameBoxMatches() {
@@ -85,19 +85,19 @@ import Testing
 }
 
 @Suite struct BoxMemoryTests {
-    private let app = "com.t3tools.t3code"
-    private let composer = BoxPrint(role: "AXTextArea", placeholder: "Ask anything")
+    private let app = "com.example.ternpad"
+    private let composer = BoxPrint(role: "AXTextArea", placeholder: "Write a message")
     private let search = BoxPrint(role: "AXTextField", placeholder: "Search")
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test func aBoxIsTrustedAfterThreePastes() {
         var memory = BoxMemory()
-        memory.record(composer, app: app, name: "T3 Code", at: now)
-        memory.record(composer, app: app, name: "T3 Code", at: now)
+        memory.record(composer, app: app, name: "Tern Pad", at: now)
+        memory.record(composer, app: app, name: "Tern Pad", at: now)
         #expect(memory.trusted(for: app).isEmpty)
-        memory.record(composer, app: app, name: "T3 Code", at: now)
+        memory.record(composer, app: app, name: "Tern Pad", at: now)
         #expect(memory.trusted(for: app) == [composer])
-        #expect(memory.trustedApps.map(\.name) == ["T3 Code"])
+        #expect(memory.trustedApps.map(\.name) == ["Tern Pad"])
     }
 
     @Test func theMostUsedBoxComesFirst() {
@@ -120,7 +120,7 @@ import Testing
     @Test func aBoxThatChangedItsPlaceholderCountsAsTheSameBox() {
         let classes = ["tiptap", "ProseMirror", "composer-tiptap"]
         var memory = BoxMemory()
-        for placeholder in ["Ask anything", "draft the reply", "run the tests again"] {
+        for placeholder in ["Write a message", "draft the reply", "run the tests again"] {
             memory.record(
                 BoxPrint(role: "AXTextArea", placeholder: placeholder, domClasses: classes),
                 app: app, name: nil, at: now)
@@ -136,7 +136,7 @@ import Testing
 
     @Test func forgetClearsTheApp() {
         var memory = BoxMemory()
-        for _ in 0..<3 { memory.record(composer, app: app, name: "T3 Code", at: now) }
+        for _ in 0..<3 { memory.record(composer, app: app, name: "Tern Pad", at: now) }
         memory.forget(app)
         #expect(memory.trusted(for: app).isEmpty)
         #expect(memory.trustedApps.isEmpty)
@@ -145,7 +145,7 @@ import Testing
     @Test func anEarlierBuildsMemoryIsReadFromDefaults() throws {
         let defaults = TestDefaults()
         var memory = BoxMemory()
-        for _ in 0..<3 { memory.record(composer, app: app, name: "T3 Code", at: now) }
+        for _ in 0..<3 { memory.record(composer, app: app, name: "Tern Pad", at: now) }
         #expect(BoxMemory.legacy(in: defaults) == nil)
         defaults.set(try JSONEncoder().encode(memory), forKey: BoxMemory.legacyDefaultsKey)
         #expect(BoxMemory.legacy(in: defaults) == memory)

@@ -301,13 +301,13 @@ import Testing
             words: [
                 WordRecord(
                     word: "5TROX", origin: .learned, heard: "5 trox", createdAt: Self.now,
-                    appName: "T3 Code"),
+                    appName: "Tern Pad"),
                 WordRecord(word: "abaz"),
                 WordRecord(word: "aevon", origin: .typed, createdAt: Self.now),
             ])
         #expect(rows.map(\.heard) == ["5TROX", "abaz", "aevon"])
         let fromFix = try #require(Self.source(rows[0]))
-        #expect(fromFix.hasPrefix("Learned in T3 Code, today "))
+        #expect(fromFix.hasPrefix("Learned in Tern Pad, today "))
         #expect(Self.source(rows[1]) == nil)
         #expect(Self.source(rows[2])?.hasPrefix("Added by you, today ") == true)
         #expect(rows.filter(DictionaryRows.Tab.learned.includes).map(\.heard) == ["5TROX"])

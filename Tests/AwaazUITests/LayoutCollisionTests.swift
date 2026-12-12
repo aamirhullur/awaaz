@@ -33,7 +33,7 @@ extension OffscreenUI {
             card("writing") { $0.phase = .writing },
             card("inserted") { $0.phase = .inserted },
             card("pointed") { $0.phase = .landed(.pointed) },
-            card("remembered") { $0.phase = .landed(.remembered(app: "T3 Code")) },
+            card("remembered") { $0.phase = .landed(.remembered(app: "Tern Pad")) },
             card("dropped") { $0.phase = .landed(.dropped(app: "Messages")) },
             card("carrying", shows: carry) { $0.phase = .carrying },
             card("carryMissed", shows: carry) { $0.phase = .carryMissed },
