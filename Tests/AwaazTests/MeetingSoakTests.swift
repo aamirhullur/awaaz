@@ -500,6 +500,8 @@ struct MeetingSoakTests {
             parts.speakerQoS = .userInitiated
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
+            // ADR 0013 D432
+            rig.wait(for: Leftovers(meetings))
             await meetings.open(rig.store)
             let soak = Soak(
                 rig: rig, meetings: meetings, hearing: hearing, callTrack: callTrack,
@@ -895,6 +897,7 @@ struct MeetingSoakTests {
                 ])
             let relaunched = MeetingCoordinator(
                 takes: soak.rig.coordinator, settings: soak.rig.coordinator.settings)
+            soak.rig.wait(for: Leftovers(relaunched))
             await relaunched.open(soak.rig.store)
             #expect(soak.state == .interrupted, "a relaunch leaves a quit meeting as quit left it")
         }
@@ -916,6 +919,7 @@ struct MeetingSoakTests {
                 directory: soak.rig.store.directory, custody: soak.rig.custody)
             let relaunched = MeetingCoordinator(
                 takes: soak.rig.coordinator, settings: soak.rig.coordinator.settings)
+            soak.rig.wait(for: Leftovers(relaunched, reopened))
             await relaunched.open(reopened)
             let found = try reopened.meeting(id: meeting)
             #expect(found?.meeting.state == .interrupted)

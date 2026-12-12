@@ -31,6 +31,12 @@ import Testing
         let custody: InMemoryKeyCustody
         let clock: TestClock
         let pastes: PasteLog
+        let waits: Waits
+
+        // ADR 0013 D432
+        func wait(for leftovers: Leftovers) {
+            waits.leftovers.append(leftovers)
+        }
 
         var showsLockBadge: Bool {
             preview.isShown && preview.showsLockBadge
@@ -63,6 +69,7 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let leftovers: Leftovers
+        let waits = Waits()
         do {
             let custody = InMemoryKeyCustody()
             let store = try TakeStore(directory: directory, custody: custody)
@@ -112,12 +119,14 @@ import Testing
             let rig = Rig(
                 coordinator: coordinator, preview: preview, announcements: announcements, key: key,
                 recognizer: recognizer, vocabulary: vocabulary, store: store, custody: custody,
-                clock: clock, pastes: pastes)
+                clock: clock, pastes: pastes, waits: waits)
             try await body(rig)
             #expect(await eventually { rig.isAtRest })
         }
         // ADR 0013 D430
-        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
+        #expect(
+            await eventually { leftovers.gone && waits.gone },
+            "outlived the test: \(leftovers) \(waits)")
     }
 
     // ADR 0004 D61
