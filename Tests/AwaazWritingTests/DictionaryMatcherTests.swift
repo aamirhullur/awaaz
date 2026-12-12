@@ -82,7 +82,7 @@ import Testing
             "ping hertz", "ask Claud", "chroma near zero",
             "Qwen3 4B is the slowest",
             "claude's reply", "Aednes and Hertzes",
-            "see, mux", "T3. Code", "see\nmux",
+            "see, mux", "K7. Code", "see\nmux",
             "open it in ex code",
             "CLAUDE.md and claude.md", "hertz.local", "see/mux",
             "K7 Code, Aedne, cmux and CLAUDE.md", "",
@@ -416,7 +416,7 @@ import Testing
     @Test("punctuation, spacing and the neighbouring words are kept byte for byte")
     func keepsEverythingElse() {
         #expect(
-            matcher.correct("  Open the Claude MD file in T3   code!\n(Edne?)  ")
+            matcher.correct("  Open the Claude MD file in K7   code!\n(Edne?)  ")
                 == "  Open the CLAUDE.md file in K7 Code!\n(Aedne?)  ")
         #expect(
             matcher.correct("\"see mux\" -- then, Edne; done.") == "\"cmux\" -- then, Aedne; done.")
