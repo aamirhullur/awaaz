@@ -115,7 +115,6 @@ import Testing
             ["tool", "reason"], "the relaunch tool and why it refused"),
         "Awaaz/E2E/E2EMode.swift": .init(
             ["root.path(percentEncoded: false)"], "the throwaway E2E folder, in E2E builds only"),
-        "Awaaz/Pages/Apps/ProfilesModel.swift": .init(["id"], "an app's bundle id"),
         "AwaazAudio/SourceSwitch.swift": .init(
             [
                 "self.name", "self.name", "ContinuousClock.now - began", "self.name",

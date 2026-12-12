@@ -31,7 +31,6 @@ extension OffscreenUI {
                 PrivacyPage.deleteAllConfirmation,
                 DictionaryPage.removeAllLearnedConfirmation(learnedCount: 2),
                 HistoryView.deleteConfirmation(count: 2),
-                AppsPage.deleteConfirmation(for: E2EFixture.textEditProfile),
                 KeepTakesQuestion(retention: .sevenDays, count: 2).confirmation,
             ]
             for confirmation in confirmations {

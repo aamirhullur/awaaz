@@ -19,7 +19,7 @@ import Testing
         #expect(Page.today.badge(missedToday: missed) == expected)
     }
 
-    @Test(arguments: [Page.takes, .meetings, .dictionary, .apps, .privacy, .settings])
+    @Test(arguments: [Page.takes, .meetings, .dictionary, .privacy, .settings])
     func noOtherRowHasABadge(page: Page) {
         #expect(page.badge(missedToday: 2) == nil)
     }

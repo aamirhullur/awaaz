@@ -104,7 +104,7 @@ import Testing
             try store.createMeeting(meeting)
             try store.endMeeting(
                 id: meeting.id, at: meeting.startedAt.addingTimeInterval(600), state: .ready)
-            let history = HistoryModel(profiles: ProfilesModel())
+            let history = HistoryModel()
             history.store = store
             pruner.pruned = { history.reload() }
             try #require(history.hasStoredHistory)
@@ -125,7 +125,7 @@ import Testing
                 PendingFix(
                     heard: "edne", written: "Aedne", takeID: UUID(),
                     at: Self.now.addingTimeInterval(-31 * 86_400)))
-            let history = HistoryModel(profiles: ProfilesModel())
+            let history = HistoryModel()
             history.store = store
             pruner.pruned = { history.reload() }
             try #require(history.hasStoredHistory)

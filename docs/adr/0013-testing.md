@@ -124,7 +124,7 @@ Transform, not set: a plain anchor preference would drop the marks of the views 
 
 Where: `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture)
 
-The data an E2E run starts with, laid out around one moment so the app that seeds it and the test that checks it compute the same thing: takes today and on two earlier days in four apps, one of today's that did not land and one with audio, learned and typed replacements, words, snippets, a never learn pair and an added app profile. Today's takes sit at fixed clock times, so screenshots of the same day look the same whatever time the run starts.
+The data an E2E run starts with, laid out around one moment so the app that seeds it and the test that checks it compute the same thing: takes today and on two earlier days in four apps, one of today's that did not land and one with audio, learned and typed replacements, words, snippets and a never learn pair. Today's takes sit at fixed clock times, so screenshots of the same day look the same whatever time the run starts.
 
 ### D28. Fixture words: first typed, last from a fix
 
@@ -366,18 +366,6 @@ Where: `Sources/Awaaz/Onboarding/OnboardingWindow.swift` (OnboardingWindow.show)
 
 An E2E run never activates or puts a window over the person's apps.
 
-### D68. App chooser source is a test seam
-
-Where: `Sources/Awaaz/Pages/Apps/AppChooserSheet.swift` (AppChooserSheet.catalog)
-
-The apps to offer, read from this Mac unless the offscreen UI tests hand in their own.
-
-### D69. AppsPage deleting argument for UI tests
-
-Where: `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.init)
-
-The page on the profile `selection` names; `deleting`, for the offscreen UI tests, starts it asking whether to delete that profile.
-
 ### D70. Word sheet draft argument for UI tests
 
 Where: `Sources/Awaaz/Pages/Dictionary/DictionaryWordSheet.swift` (DictionaryWordSheet.init)
@@ -611,12 +599,6 @@ A path names a suite in the temporary folder: a plain name left an empty plist i
 Where: `Tests/AwaazCoreTests/TakeMachineTests.swift` (machine)
 
 A machine driven to `stage` along a dictate or rewrite take; a raw take follows the same path only as far as shaping, and is driven by hand after that.
-
-### D109. Never press Choose Other in the app chooser
-
-Where: `Tests/AwaazE2ETests/AppsTests.swift` (AppsTests.choose(_:_:search:bundleID:))
-
-Picks `bundleID` in the app chooser `prefix` (`apps.addApp` or `apps.profileApps.addApp`): the name into its search field, a press on the app's row, then Add. Choose Other..., which opens the system's file panel, is never pressed.
 
 ### D110. Dictionary All tab fixture count
 
@@ -1610,11 +1592,11 @@ Where: `Tests/AwaazUITests/Harness/Snapshots.swift` (Snapshots)
 
 Compares offscreen renders with the PNGs under `__Snapshots__`, one per test, name and appearance, at 1x. A missing reference is written and the test fails once, so a new screen is looked at before it is kept. To rewrite every reference after a deliberate change, record them on the runner with CI's record-snapshots job and review the sheets it writes (D425), which also show a change under the tolerance. A pixel may drift a little (antialiasing, a font revision); a moved or recoloured element fails. Every comparison goes through `Snapshots.assertImage`, which compares only on the runner (D426) and adds to each failure how to record again.
 
-### D277. prepare runs before each render
+### D277. The window snapshot is every size in every appearance
 
 Where: `Tests/AwaazUITests/Harness/Snapshots.swift` (assertWindow)
 
-The main window around the page `appState.page` names, at both sizes in both appearances; `prepare` runs before each render, for state a page takes once on its way in, such as the profile the Apps page opens on.
+The main window around the page `appState.page` names, at both sizes in both appearances. Until ADR 0006 D48 removed the Apps page it also took a `prepare` closure, run before each render for the profile that page opened on; no other page needs one.
 
 ### D278. Truncation read with Vision, not accessibility
 
@@ -1639,12 +1621,6 @@ One test's app, offscreen: a store in a temporary folder sealed with a key held 
 Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.now)
 
 The moment every test runs at: Tuesday 6 October 2026, 6:30 PM on this Mac's clock, so the fixture's takes sit at the same clock times in any time zone.
-
-### D282. App catalog uses system apps
-
-Where: `Tests/AwaazUITests/Harness/UIWorld.swift` (UIWorld.catalog)
-
-The apps the Add an app chooser offers, system apps whose icons every Mac has.
 
 ### D283. Keyboard tests post no key events
 
@@ -2044,9 +2020,9 @@ The whole suite runs on every pull request and every push to main that changes t
 
 Where: `.github/e2e-expected-skips.tsv`, `.github/workflows/e2e.yml` (E2E step), `script/e2e-verdict.py` (main), `script/e2e.sh` (--expected-skips)
 
-The harness turns "the effect did not show in time" into a skip, so passing every skip would let a PR that breaks Return, Escape or Undo at a call site that passes today go green. The runner instead passes `--expected-skips` with a checked-in list: one line per test, its id without the file and line, a tab, and the reason group it is expected to skip with. The verdict fails with exit 4 when a test skips that is not on the list, or skips for another reason than the one listed, when a listed test ran, and when a listed test is in no test of the run, so the list stays exactly the tests that cannot run there. `--expected-skips` checks a whole run, so it refuses `--filter`. Seven are on it: Leaks (D345) and six that skip on every runner run because the app is driven in the background and never takes the focus, so Undo and Delete find no key window and arrow keys posted to the app's process alone are dropped (D302). Those six run only on a local run. A failure still exits 1, and an unfinished stream still 4. `--expected-skips` and `--allow-skips` do not go together. A list line with no tab, an empty or space-padded test or reason, or a test listed twice is a usage error (exit 2) naming the line, checked before anything is built; Windows line ends read the same as Unix ones.
+The harness turns "the effect did not show in time" into a skip, so passing every skip would let a PR that breaks Return, Escape or Undo at a call site that passes today go green. The runner instead passes `--expected-skips` with a checked-in list: one line per test, its id without the file and line, a tab, and the reason group it is expected to skip with. The verdict fails with exit 4 when a test skips that is not on the list, or skips for another reason than the one listed, when a listed test ran, and when a listed test is in no test of the run, so the list stays exactly the tests that cannot run there. `--expected-skips` checks a whole run, so it refuses `--filter`. Six are on it: Leaks (D345) and five that skip on every runner run because the app is driven in the background and never takes the focus, so Undo and Delete find no key window and arrow keys posted to the app's process alone are dropped (D302). Those five run only on a local run. A failure still exits 1, and an unfinished stream still 4. `--expected-skips` and `--allow-skips` do not go together. A list line with no tab, an empty or space-padded test or reason, or a test listed twice is a usage error (exit 2) naming the line, checked before anything is built; Windows line ends read the same as Unix ones.
 
-Since ADR 0014 D123 a local run is one the maintainer starts at a terminal, so the seven listed tests run only then, and a pull request's E2E proof leaves them out.
+Since ADR 0014 D123 a local run is one the maintainer starts at a terminal, so the six listed tests run only then, and a pull request's E2E proof leaves them out.
 
 ### D348. E2E artifacts upload as one archive
 

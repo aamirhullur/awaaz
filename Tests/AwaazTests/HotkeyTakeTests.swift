@@ -89,14 +89,13 @@ import Testing
         parts.rawShortcutHeld = { false }
         parts.hotkey = { _, _ in key }
         parts.clock = clock
-        let profiles = ProfilesModel()
         let preview = PreviewModel()
         let announcements = Announcements()
         preview.announce = { announcements.said.append($0) }
         let vocabulary = VocabularyModel()
         let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(profiles: profiles),
-            vocabulary: vocabulary, profiles: profiles,
+            preview: preview, history: HistoryModel(),
+            vocabulary: vocabulary,
             settings: Settings(
                 hotkey: Self.hotkey, locale: Locale(identifier: "en_US"), saveAudio: false,
                 learnFromFixes: false),

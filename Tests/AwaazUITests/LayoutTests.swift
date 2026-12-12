@@ -47,7 +47,6 @@ extension OffscreenUI {
                 world.appState.history.pasteAgainAction = { _ in .refused }
                 await world.appState.history.pasteAgain(E2EFixture.missedTodayID)
                 for size in Snapshots.WindowSize.allCases {
-                    world.appState.appsProfileID = E2EFixture.textEditProfile.id
                     try expectNothingCutShort(
                         world.environment(MainWindow()), size: .fixed(size.size),
                         "\(page.rawValue) at \(size.rawValue)")
@@ -90,16 +89,6 @@ extension OffscreenUI {
                                 request: .init(kind: .replacement, row: nil),
                                 rows: world.replacements, draft: draft, save: { _ in })),
                         Brand.Sheet.width
-                    ),
-                    (
-                        "add an app",
-                        AnyView(
-                            AppChooserSheet(
-                                title: "Add an app", message: "Give it a profile of its own.",
-                                marked: [E2EFixture.textEdit.bundleID: "In TextEdit"],
-                                identifier: "apps.addApp", catalog: UIWorld.catalog,
-                                choose: { _, _ in })),
-                        Brand.Sheet.wideWidth
                     ),
                     (
                         "remove all learned",

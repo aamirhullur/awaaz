@@ -148,7 +148,7 @@ The widest the menu's Last take line may draw at the menu font: the mockup's 250
 
 Where: `Sources/Awaaz/Brand/Brand+App.swift` (Brand.Window.mainDefaultSize)
 
-The one window's size at first launch, the mock's: wide enough for the Apps page's list beside its editor at the page margins.
+The one window's size at first launch, the mock's.
 
 ### D25. Permission rows 48 pt, not 56
 
@@ -282,24 +282,6 @@ Where: `Sources/Awaaz/Brand/Brand+Onboarding.swift` (Brand.Window.onboardingIcon
 
 The transparent margin around the plate in that image, so gaps measure from the plate.
 
-### D47. Profile row control wraps below 180 pt
-
-Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.profileRowTitleMinWidth)
-
-The narrowest a profile row's title and detail get beside their control before the control moves under them.
-
-### D48. Heard column narrower so Written as fits
-
-Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.tableHistoryLeadingColumnWidth)
-
-The Heard column beside Added and Fired, narrower so Written as keeps its room.
-
-### D49. Apps settings column has a readable maximum
-
-Where: `Sources/Awaaz/Brand/Brand+Pages.swift` (Brand.Window.appsDetailMaxWidth)
-
-The widest the Apps page's editor grows, so a profile's apps table and its name stay a readable measure in a wide window.
-
 ### D52. Wordmark lines up with sidebar row icons
 
 Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.Sidebar.wordmarkPadding)
@@ -323,12 +305,6 @@ The pill's scale while pressed; none under Reduce Motion.
 Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.listMargin)
 
 What a plain List keeps clear at its sides on its own, taken off its rows' inset.
-
-### D56. Profile list inset aligns rows with header
-
-Where: `Sources/Awaaz/Brand/Brand+Shell.swift` (Brand.profileListInset)
-
-How far the Apps page's profile list insets its rows, so the list moves left by as much and its rows line up with the header.
 
 ### D57. Hour labels kept inside the trace
 
@@ -1158,23 +1134,11 @@ Where: `Sources/Awaaz/Onboarding/OnboardingView.swift` (OnboardingView.footer)
 
 No Escape shortcut: Escape cancels a take, which the try-it step invites.
 
-### D195. Installed app scan runs off the main actor
-
-Where: `Sources/Awaaz/Pages/Apps/AppCatalog.swift` (AppCatalog.installedApps)
-
-The apps in /Applications, /System/Applications, their Utilities and ~/Applications. Reads the disk, so it runs off the main actor.
-
 ### D196. A confirmation keeps its question while leaving
 
 Where: `Sources/Awaaz/Components/AwaazSheet.swift` (View.awaazConfirmation(item:confirmation:confirm:))
 
 A confirmation about one thing or a count (the profile to delete, the Keep takes question, the selected takes to delete, the learned words to remove) is presented from that optional value, fixed when it is asked, with `sheet(item:)`, which keeps the last value's content while the sheet leaves. Its text does not change on the way out or when the selection behind it changes, so it never reads "Delete 0 takes?", and the takes it names are the ones deleted.
-
-### D201. Profile row control drops under a narrow title
-
-Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.row)
-
-Side by side while the title keeps a readable width; the control goes under it otherwise, instead of squeezing the title a few letters to a line.
 
 ### D202. Dictionary header is its own view
 
@@ -1858,7 +1822,7 @@ The icon's geometry: the plate is 824 of 1024 wide, the mark 58 percent of the p
 
 Where: `Sources/Awaaz/Window/AppIconLookup.swift` (AppIconLookup)
 
-The icon Finder shows for an installed app, looked up by bundle id once per id: the take detail redraws on every playback tick, and the Apps page draws the same apps in its list and its table.
+The icon Finder shows for an installed app, looked up by bundle id once per id: the take detail redraws on every playback tick.
 
 ### D317. List selection highlight off, one probe per list
 
@@ -1882,7 +1846,7 @@ The one window: the sidebar on the window's paper and the page in front a step l
 
 Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow.body)
 
-A page wider than the window, the Apps page in a narrow one, is clipped rather than pushing the sidebar out of the window.
+A page wider than the window is clipped rather than pushing the sidebar out of the window.
 
 ### D321. Toolbar kept empty on every page
 
@@ -2364,11 +2328,11 @@ The opacity and the text block take their animation from the same transaction va
 
 Where: `Sources/Awaaz/Meetings/MeetingStartControl.swift` (MeetingStartControl), `Sources/Awaaz/Meetings/MeetingStartButton.swift` (MeetingStartButton), `Sources/Awaaz/Meetings/MeetingsListView.swift` (MeetingsListView.withStart(subtitle:)), `Sources/Awaaz/Window/PageHeader.swift` (PageHeader, TitleFirst), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.Failed), `Sources/Awaaz/Meetings/MeetingsEmptyView.swift` (MeetingsEmptyView.body), `Sources/Awaaz/Brand/Brand.swift` (Brand.Symbol.record, Brand.Symbol.stopRecording), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.frontParts, MeetingFixture.Refused), `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture.longAppFlag, E2EFixture.longMail), `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.seedIfFresh(_:)), `Tests/AwaazTests/MeetingStartControlTests.swift` (MeetingStartControlTests), `Tests/AwaazTests/PageHeaderTests.swift` (PageHeaderTests), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aMeetingStartsAndStopsFromTheMeetingsPage, MeetingLive.theNarrowestPageKeepsALongAppNameAndAFailedStartInside, MeetingLive.theNarrowestPageKeepsTheTitleWholeBesideAWideAppName, MeetingLive.aFailedStartSaysWhyUnderTheStartThatFailed), `Tests/AwaazE2ETests/ShellTests.swift` (Window.theSmallestWindowShowsAHeadlineThatWrapsTwice), `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks.primaryControls(of:))
 
-The Meetings page listed past meetings and offered no way to record one, so a person who opened it on a call had to find the menu bar item. Its header now holds the start in PageHeader's actions slot, where the Apps page keeps Add an app and where Granola, Otter and Notion's meeting notes keep theirs, top right of the list. While nothing records it offers what the menu offers (ADR 0017 D50), through the same AppState.record calls and under the menu's titles: the call Awaaz found is the main button, the one in the app last in front when there are several, else the first, and beside it is the start by hand, Record Meeting in <App> or Record Meeting, All Sound, unless it would record the found call's app. With no call found the start by hand is the main button. The found call is the main one because the call watch saw it on the microphone, which says more than which app was in front; the start by hand stays beside it because detection can miss a call or be wrong about one. Under the buttons a line says what the main one records, such as Records Ember and your microphone, or Records all sound on this Mac and your microphone, and every start's help tag and VoiceOver hint say what that start records, with the app's full name, so the person knows what a press records before they press. Pressed, the main button reads Starting... and cannot be pressed, then Stop Recording with the line Recording Ember call and the minutes so far; Stop Recording ends the meeting as the menu's Stop does, and while the meeting finishes it reads Finishing... and cannot be pressed. The live panel is not opened: a found call does not open it either, it would take the keys from the app the call is in, and the menu bar item turns into the recording capsule that opens it. The empty page's words point at the button as well as the menu bar.
+The Meetings page listed past meetings and offered no way to record one, so a person who opened it on a call had to find the menu bar item. Its header now holds the start in PageHeader's actions slot, where Granola, Otter and Notion's meeting notes keep theirs, top right of the list. While nothing records it offers what the menu offers (ADR 0017 D50), through the same AppState.record calls and under the menu's titles: the call Awaaz found is the main button, the one in the app last in front when there are several, else the first, and beside it is the start by hand, Record Meeting in <App> or Record Meeting, All Sound, unless it would record the found call's app. With no call found the start by hand is the main button. The found call is the main one because the call watch saw it on the microphone, which says more than which app was in front; the start by hand stays beside it because detection can miss a call or be wrong about one. Under the buttons a line says what the main one records, such as Records Ember and your microphone, or Records all sound on this Mac and your microphone, and every start's help tag and VoiceOver hint say what that start records, with the app's full name, so the person knows what a press records before they press. Pressed, the main button reads Starting... and cannot be pressed, then Stop Recording with the line Recording Ember call and the minutes so far; Stop Recording ends the meeting as the menu's Stop does, and while the meeting finishes it reads Finishing... and cannot be pressed. The live panel is not opened: a found call does not open it either, it would take the keys from the app the call is in, and the menu bar item turns into the recording capsule that opens it. The empty page's words point at the button as well as the menu bar.
 
 A start that failed says why under its own button in the danger color, and the line under the buttons stays, so the person still reads what a press records next to why the last one did not start; a microphone refusal adds Turn On Microphone Access... under the reason (ADR 0017 D52). The reason first sat under the line, which says what the found call records, so a failed start by hand beside a found call read as the found call failing (review, 2026-12-09); the coordinator now keeps which start failed with its reason, and the page matches it by kind of start: a found call's reason sits under the found call and a start by hand's under the start by hand. It does not match the exact start, because the start by hand follows the app in front: Turn On Microphone Access... brings System Settings to the front, the start by hand becomes Record Meeting, All Sound, and an exact match moved its reason under the found call (review, 2026-12-09). When no button of that kind is shown, such as a found call that has gone, the reason goes under the main button. Before this record the reason replaced the line.
 
-The header is a PageHeader as on the Apps page, laid out by TitleFirst, as every page header is: the title keeps the width it takes on one line, the actions get what is left, and the title is measured at the width it is placed at, so a title or subtitle that wraps makes the header taller. TitleFirst first measured the title on one line and then placed it narrower, so a title that wrapped grew up past the header's top: at 760 pt Today's headline, built to wrap, lost its first line under the top of the page (review, 2026-12-09). Two starts side by side take about 330 to 390 pt with real call app names, Record Meeting, All Sound beside Record Microsoft Teams Call for one, and the narrowest window (760 pt, D24) leaves about 350 pt beside the title. So the header is offered both ways through ViewThatFits: side by side when that fits whole, else the start by hand above the main button, every row right-aligned. The title keeps its own width and the actions get what is left (TitleFirst, for every page header); when that is less than they need, the button titles are cut at the end and the line in the middle, so it still ends with and your microphone, while each start's help tag, VoiceOver label and hint keep the whole name. A cut by character count, at 24, was tried first and dropped: 24 wide letters or CJK characters still need about 430 to 480 pt, so a name under the count pushed the title down to a sliver, since the actions never shrank (review, 2026-12-09).
+The header is a PageHeader, laid out by TitleFirst, as every page header is: the title keeps the width it takes on one line, the actions get what is left, and the title is measured at the width it is placed at, so a title or subtitle that wraps makes the header taller. TitleFirst first measured the title on one line and then placed it narrower, so a title that wrapped grew up past the header's top: at 760 pt Today's headline, built to wrap, lost its first line under the top of the page (review, 2026-12-09). Two starts side by side take about 330 to 390 pt with real call app names, Record Meeting, All Sound beside Record Microsoft Teams Call for one, and the narrowest window (760 pt, D24) leaves about 350 pt beside the title. So the header is offered both ways through ViewThatFits: side by side when that fits whole, else the start by hand above the main button, every row right-aligned. The title keeps its own width and the actions get what is left (TitleFirst, for every page header); when that is less than they need, the button titles are cut at the end and the line in the middle, so it still ends with and your microphone, while each start's help tag, VoiceOver label and hint keep the whole name. A cut by character count, at 24, was tried first and dropped: 24 wide letters or CJK characters still need about 430 to 480 pt, so a name under the count pushed the title down to a sliver, since the actions never shrank (review, 2026-12-09).
 
 Three other places were weighed. A row pinned above the list scrolls with it in some layouts and reads as one more meeting; an icon in the window's toolbar has no room to say what it records; a split button with the start by hand in its menu keeps one width but costs a second click and looks unlike the page's other buttons. MeetingStartControlTests checks what the control shows and does in each phase, the start by hand beside a found call and when it is left out, the line kept under a failure, each reason under the start of its kind, and the whole name in every title, line, hint and accessibility label. Four E2E tests use the page. One presses the start, sees Stop Recording and the line change, stops from the page and finds the call in the export. One opens the page at its narrowest with a made-up 33-character app in front and a refused microphone, presses the found call, and checks that the starts, the line, the reason and the settings button sit inside the window without overlapping each other or the title. One opens it at its narrowest with no call found and a made-up 24-letter wide name in front, and checks the title keeps the width and height it has at 980 pt. One presses the start by hand beside a found call with the microphone refused and checks the reason sits under the start by hand, not under the found call. The first three leave screenshots that are not compared with references. PageHeaderTests checks that a title and a subtitle that wrap make the header tall enough to hold them; it is the guard, since it fails on the old one-line measure (run 48437603816). An E2E test opens Today at 760 pt with a made-up top app long enough to wrap the headline twice and leaves a screenshot of it; it does not guard the cut, because Accessibility reported the cut headline inside the window and the test passed on the old code (run 48437599456). The page's layout checks at every size now include the start and its line, and the Apps and Privacy subtitles. The meetings and meetings-empty window snapshots in AwaazUITests change with the header and need re-recording on the maintainer's Mac.
 

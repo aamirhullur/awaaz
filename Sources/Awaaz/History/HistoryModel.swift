@@ -60,14 +60,12 @@ final class HistoryModel {
     @ObservationIgnored var pasteAgainAction: ((HistoryRow.ID) async -> PasteAgainOutcome)?
     @ObservationIgnored private(set) var pasteAgainTask: Task<Void, Never>?
     @ObservationIgnored private var noteReset: Task<Void, Never>?
-    private let profiles: ProfilesModel
     private let center: NotificationCenter
     @ObservationIgnored private var dayObserver: (any NSObjectProtocol)?
 
     private let calendar = AppClock.calendar
 
-    init(profiles: ProfilesModel, center: NotificationCenter = .default) {
-        self.profiles = profiles
+    init(center: NotificationCenter = .default) {
         self.center = center
         dayObserver = center.addObserver(
             forName: .NSCalendarDayChanged, object: nil, queue: .main
@@ -141,10 +139,6 @@ final class HistoryModel {
         } catch {
             fail("History could not be read", error)
         }
-    }
-
-    func profile(for row: HistoryRow) -> AppProfile {
-        row.profile(in: profiles.resolver)
     }
 
     var hasTakes: Bool {
