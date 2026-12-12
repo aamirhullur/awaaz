@@ -54,6 +54,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Quitting, logging out or restarting while Awaaz is saving a take, a meeting or a learned fix no longer risks a crash on the way out: Awaaz finishes the save in progress, closes your history, and only then quits, in at most 3 seconds more.
 - An app you told Awaaz to forget in a text box it had learned no longer comes back after a relaunch. On a Mac upgraded from a build that kept those boxes in preferences, Awaaz could copy the old list into its store again at launch, bringing back an app you had forgotten; it now takes that list in once.
 - Fingers that touch the trackpad over the live meeting panel and lift without scrolling no longer leave the newest lines hidden below with Latest showing: the panel catches up to the lines that came during the touch and keeps following.
 - Latest on a long call in the live meeting panel now lands on the newest line. On a call of a few thousand lines it could stop tens to over a thousand points short, with Latest still showing, when lines near the bottom were measured taller after the scroll had landed. The panel now moves its own scrolls itself and follows the lines down as they are measured.

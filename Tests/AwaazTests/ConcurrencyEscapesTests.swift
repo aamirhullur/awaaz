@@ -7,7 +7,7 @@ import Testing
 
     // ADR 0012 D45
     static let assumeIsolated: Reviewed = [
-        "Awaaz/App/AppState.swift": (2, "notification observers on queue .main"),
+        "Awaaz/App/AppState.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/CarryOutline.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
         ),
@@ -95,6 +95,10 @@ import Testing
         ),
         "Awaaz/Tools/ScreenCheck.swift": (
             1, "the --screen-check read of the app in front, on a Dispatch thread"
+        ),
+        "Awaaz/App/Quit.swift": (
+            1,
+            "closing the store at quit, which waits for the access in flight, on a Dispatch thread"
         ),
     ]
 

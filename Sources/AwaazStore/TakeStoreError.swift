@@ -20,4 +20,6 @@ public enum TakeStoreError: Error, Sendable, Equatable {
     case unreadableDatabase(path: String)
     /// A stored row could not be turned back into its record.
     case corruptRow(id: String, reason: String)
+    /// The store was closed, so nothing reads or writes it any more.
+    case closed
 }

@@ -14,7 +14,7 @@ Whether takes paste, from the next take: Awaaz Dev's lab turns it off to run bes
 
 ### D2. Field watches stop at quit
 
-Where: `Sources/Awaaz/App/AppState.swift` (AppState.stopWatchingFieldsAtQuit)
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.quit)
 
 Ends every watch on a pasted field and stops the watcher's thread as the app quits, then lets Don't keep delete the last take.
 

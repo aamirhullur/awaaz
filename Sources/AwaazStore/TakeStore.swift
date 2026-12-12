@@ -12,7 +12,7 @@ public final class TakeStore: Sendable {
 
     /// The store's root directory.
     public let directory: URL
-    let queue: DatabaseQueue
+    let queue: StoreQueue
     let sweepsAudio: Bool
     private let fileKey: SymmetricKey
 
@@ -29,8 +29,10 @@ public final class TakeStore: Sendable {
         }
         let path = directory.appending(path: Self.databaseName).path(percentEncoded: false)
         do {
-            queue = try DatabaseQueue(path: path, configuration: Self.configuration(key: key))
-            try Migrations.migrator.migrate(queue)
+            let database = try DatabaseQueue(
+                path: path, configuration: Self.configuration(key: key))
+            try Migrations.migrator.migrate(database)
+            queue = StoreQueue(database)
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
@@ -38,6 +40,13 @@ public final class TakeStore: Sendable {
         FolderLock.apply(to: directory)
         try removeUnclaimedAudio()
         Log.store.info("Opened the store at \(path)")
+    }
+
+    // ADR 0012 D73
+    /// Closes the database once the access in flight ends; every later access throws `TakeStoreError.closed` before it reaches the database.
+    public func close() throws {
+        try queue.close()
+        Log.store.info("Closed the store")
     }
 
     /// Seals `audio` into takes/ and inserts the row in one transaction: a failed insert or file write leaves neither behind.
