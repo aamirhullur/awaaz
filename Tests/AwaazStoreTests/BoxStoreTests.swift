@@ -26,4 +26,35 @@ import Testing
             #expect(try store.boxMemory() == memory)
         }
     }
+
+    // ADR 0007 D116
+    @Test func boxesFromPreferencesComeInOnce() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            var legacy = BoxMemory()
+            legacy.record(
+                Self.composer, app: "com.example.quill", name: "Quill",
+                at: Date(timeIntervalSince1970: 1_000))
+            try store.importLegacyBoxes(legacy)
+            #expect(try store.boxMemory() == legacy)
+
+            try store.forgetBoxes("com.example.quill")
+            try store.importLegacyBoxes(legacy)
+            #expect(try store.boxMemory() == BoxMemory())
+        }
+    }
+
+    // ADR 0007 D116
+    @Test func aStoreThatFoundNoBoxesInPreferencesTakesNoneLater() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            try store.importLegacyBoxes(nil)
+            var legacy = BoxMemory()
+            legacy.record(
+                Self.composer, app: "com.example.quill", name: "Quill",
+                at: Date(timeIntervalSince1970: 1_000))
+            try store.importLegacyBoxes(legacy)
+            #expect(try store.boxMemory() == BoxMemory())
+        }
+    }
 }
