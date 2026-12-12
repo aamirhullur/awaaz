@@ -5,7 +5,7 @@ import Testing
 @testable import AwaazStore
 
 @Suite struct BoxStoreTests {
-    static let composer = BoxPrint(role: "AXTextArea", placeholder: "Ask anything")
+    static let composer = BoxPrint(role: "AXTextArea", placeholder: "Write a message")
 
     @Test func savesReadsAndForgetsBoxes() throws {
         try withTemporaryDirectory { directory in
@@ -14,9 +14,9 @@ import Testing
 
             var memory = BoxMemory()
             let at = Date(timeIntervalSince1970: 1_000)
-            memory.record(Self.composer, app: "com.t3tools.t3code", name: "T3 Code", at: at)
+            memory.record(Self.composer, app: "com.example.ternpad", name: "Tern Pad", at: at)
             memory.record(Self.composer, app: "arc#slack.com", name: "slack.com", at: at)
-            try store.saveBoxes("com.t3tools.t3code", from: memory)
+            try store.saveBoxes("com.example.ternpad", from: memory)
             try store.saveBoxes("arc#slack.com", from: memory)
             #expect(try store.boxMemory() == memory)
 

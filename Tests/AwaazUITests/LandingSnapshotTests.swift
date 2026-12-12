@@ -13,7 +13,7 @@ extension OffscreenUI {
 
         @Test(arguments: [
             ("pointed", PreviewPhase.landed(.pointed)),
-            ("remembered", .landed(.remembered(app: "T3 Code"))),
+            ("remembered", .landed(.remembered(app: "Tern Pad"))),
             ("dropped", .landed(.dropped(app: "Messages"))),
             ("carrying", .carrying),
             ("carryMissed", .carryMissed),
@@ -47,7 +47,7 @@ extension OffscreenUI {
         }
 
         @Test(arguments: [
-            ("pointed", Landing.pointed), ("remembered", .remembered(app: "T3 Code")),
+            ("pointed", Landing.pointed), ("remembered", .remembered(app: "Tern Pad")),
             ("dropped", .dropped(app: "Messages")),
         ])
         func takesLine(name: String, landing: Landing) async throws {
@@ -55,8 +55,8 @@ extension OffscreenUI {
                 let record = TakeRecord(
                     startedAt: Date(timeIntervalSinceReferenceDate: 783_000_000), durationMs: 4200,
                     rawText: Self.text,
-                    finalText: Self.text, mode: .dictate, appBundleID: "com.t3tools.t3code",
-                    appName: "T3 Code", receipt: Receipt(appName: "T3 Code", text: Self.text),
+                    finalText: Self.text, mode: .dictate, appBundleID: "com.example.ternpad",
+                    appName: "Tern Pad", receipt: Receipt(appName: "Tern Pad", text: Self.text),
                     landing: landing)
                 let detail = HistoryDetailView(
                     row: HistoryRow(record), model: world.appState.history,

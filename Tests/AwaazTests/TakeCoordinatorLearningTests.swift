@@ -47,50 +47,57 @@ import Testing
             path: "awaaz-learning-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let defaults = TestDefaults()
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        try setUp(store)
-        let recognizer = FakeRecognizer(takes: takes, fallback: fallback)
-        let pastes = PasteLog()
-        let field = FakeFieldEditor()
-        let focus = FakeFocus()
-        let made = MadeWatchers()
-        let clock = TestClock()
-        defer { clock.stop() }
-        var parts = TakeCoordinator.Parts()
-        parts.clock = clock
-        parts.quietLanding()
-        // ADR 0013 D233
-        parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.capture = FakeCapture()
-        parts.recognizer = recognizer
-        parts.focus = focus
-        parts.accessibility = FakeAccessibility()
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        let leftovers: Leftovers
+        do {
+            let defaults = TestDefaults()
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            try setUp(store)
+            let recognizer = FakeRecognizer(takes: takes, fallback: fallback)
+            let pastes = PasteLog()
+            let field = FakeFieldEditor()
+            let focus = FakeFocus()
+            let made = MadeWatchers()
+            let clock = TestClock()
+            defer { clock.stop() }
+            var parts = TakeCoordinator.Parts()
+            parts.clock = clock
+            parts.quietLanding()
+            // ADR 0013 D233
+            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.capture = FakeCapture()
+            parts.recognizer = recognizer
+            parts.focus = focus
+            parts.accessibility = FakeAccessibility()
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
+            parts.undoer = { Undoer(field: field, events: pastes, writes: $0, clock: clock) }
+            parts.fieldEditor = field
+            parts.watcher = { _, onResult in made.make(onResult) }
+            parts.spellChecker = KnowingSpellChecker()
+            parts.defaults = defaults
+            parts.rawShortcutHeld = { false }
+            let preview = PreviewModel(clock: clock)
+            let vocabulary = VocabularyModel()
+            vocabulary.store = store
+            let coordinator = TakeCoordinator(
+                preview: preview, history: HistoryModel(), vocabulary: vocabulary,
+                settings: Settings(
+                    locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: learn),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            try await body(
+                Rig(
+                    coordinator: coordinator, preview: preview, store: store,
+                    vocabulary: vocabulary, recognizer: recognizer, pastes: pastes, field: field,
+                    focus: focus, clock: clock, watchers: { made.all }))
+            #expect(recognizer.violations.isEmpty)
         }
-        parts.undoer = { Undoer(field: field, events: pastes, writes: $0, clock: clock) }
-        parts.fieldEditor = field
-        parts.watcher = { _, onResult in made.make(onResult) }
-        parts.spellChecker = KnowingSpellChecker()
-        parts.defaults = defaults
-        parts.rawShortcutHeld = { false }
-        let preview = PreviewModel(clock: clock)
-        let vocabulary = VocabularyModel()
-        vocabulary.store = store
-        let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(), vocabulary: vocabulary,
-            settings: Settings(
-                locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: learn),
-            parts: parts)
-        coordinator.store = store
-        try await body(
-            Rig(
-                coordinator: coordinator, preview: preview, store: store,
-                vocabulary: vocabulary, recognizer: recognizer, pastes: pastes, field: field,
-                focus: focus, clock: clock, watchers: { made.all }))
-        #expect(recognizer.violations.isEmpty)
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     final class MadeWatchers {
