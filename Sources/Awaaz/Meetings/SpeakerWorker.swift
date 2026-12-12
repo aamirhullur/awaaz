@@ -84,7 +84,7 @@ final class SpeakerWorker {
     var isRunning: Bool { task != nil }
     var canFinish: Bool { isRunning && !discard.isSet }
 
-    // ADR 0013 D430
+    // ADR 0013 D431
     init(
         voices: @escaping @Sendable () -> sending (any VoiceSorting)?,
         qos: DispatchQoS.QoSClass = .utility

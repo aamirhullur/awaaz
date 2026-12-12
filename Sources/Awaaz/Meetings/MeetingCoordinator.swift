@@ -111,7 +111,7 @@ final class MeetingCoordinator {
         var voices: @Sendable () -> sending (any VoiceSorting)? = {
             SpeakerModels.bundled().map { SpeakerPass(models: $0) }
         }
-        // ADR 0013 D430
+        // ADR 0013 D431
         var speakerQoS: DispatchQoS.QoSClass = .utility
         // ADR 0017 D25
         var process: (String) -> pid_t? = {

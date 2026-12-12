@@ -7,7 +7,7 @@ import Testing
 @testable import Awaaz
 
 // ADR 0016 D21
-// ADR 0013 D430
+// ADR 0013 D431
 @MainActor @Suite struct SpeakerWorkerTests {
     private func pieces(_ count: Int, seconds: Double, from start: Double = 0) -> [PieceQueue.Piece]
     {

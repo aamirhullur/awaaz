@@ -88,7 +88,7 @@ Where: `Tests/AwaazSpeakersTests/Fixture.swift` (models), `SpeakerPassTests.swif
 
 Where: `Sources/Awaaz/Meetings/SpeakerWorker.swift` (SpeakerWorker), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.hearPhrases(_:))
 
-The hearing loop offers the audio of each stretch of a call phrase as it turns final, in order, including stretches that made no line (ADR 0002 D185). The You track is never offered. An independent utility-priority task owns the pass and loads the bundled models off the main actor at the first window (D9). Stretches wait in a backlog bounded in seconds, not stretches, besides the one the worker is feeding and the pass's rolling tail (D3); a full backlog drops its oldest stretches and the pass goes on (D21). A timed-out pass that still has not returned occupies the worker slot, so subsequent meetings record and stay unsorted without accumulating model work. Tests run the worker at user-initiated QoS instead (ADR 0013 D430).
+The hearing loop offers the audio of each stretch of a call phrase as it turns final, in order, including stretches that made no line (ADR 0002 D185). The You track is never offered. An independent utility-priority task owns the pass and loads the bundled models off the main actor at the first window (D9). Stretches wait in a backlog bounded in seconds, not stretches, besides the one the worker is feeding and the pass's rolling tail (D3); a full backlog drops its oldest stretches and the pass goes on (D21). A timed-out pass that still has not returned occupies the worker slot, so subsequent meetings record and stay unsorted without accumulating model work. Tests run the worker at user-initiated QoS instead (ADR 0013 D431).
 
 ### D15. A call line takes the voice that covers most of its span
 
