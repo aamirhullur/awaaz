@@ -829,3 +829,9 @@ It finds only the way in, with no reachability: code that only a test-only decla
 Where: `script/verify.py` (SYSTEM_VERSION, main)
 
 A target's pass was kept under its inputs and the Xcode in use (D97), not the system it ran on, and CI restores that cache on every run (D3). A new macOS on the runner can change what a test sees, the UI snapshots above all, which the runner now compares (ADR 0013 D425): with the old key, a pull request that touched no UI code reused the last pass and never drew the screens on the new image. The key now holds the text of `/System/Library/CoreServices/SystemVersion.plist`, read from the file as D97 reads the Xcode's, so every target runs again once on a new system.
+
+### D132. The lint stops an exclude entry in Package.swift that names no file
+
+Where: `script/lint-repo.py` (check_package_excludes, self_test), `Package.swift` (AwaazSpeech)
+
+Package.swift excluded `README.md` from the AwaazSpeech target after #75 deleted `Sources/AwaazSpeech/README.md`, so every build printed `warning: 'awaaz': Invalid Exclude ... AwaazSpeech/README.md: File not found`. A warning on every build is one more line to read past, and it hides a new one. The entry is gone, and the lint's `package-exclude` rule now reads each target in Package.swift, takes its folder (its `path:`, else `Sources/<name>` or `Tests/<name>` for a test target), and fails when an `exclude:` entry is neither a tracked file there nor a folder holding one. It runs with the rest of the lint, on every change and before each push, so a file deleted without its exclude fails the lint in seconds instead of warning on every build. `--self-test` checks samples that pass (a file, a folder holding files, a test target's file, a file in a `path:` folder, beside a nested `dependencies` list) and two that fail (a missing file, and a test target's entry looked for under Sources).

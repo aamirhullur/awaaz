@@ -1064,6 +1064,53 @@ def check_test_only(repo, allowed=None):
             f"TEST_ONLY_ALLOWED lists {key}, which is no longer a declaration only Tests use; remove the entry"))
     return problems
 
+TARGET_CALL = re.compile(r"\.(?:target|executableTarget|testTarget|plugin|macro)\(")
+
+
+def call_end(text, opening):
+    depth, index, quoted = 0, opening, False
+    while index < len(text):
+        char = text[index]
+        if quoted:
+            if char == "\\":
+                index += 1
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return len(text)
+
+
+# ADR 0014 D132
+def check_package_excludes(repo):
+    text = repo.text("Package.swift") or ""
+    problems = []
+    for call in TARGET_CALL.finditer(text):
+        body = text[call.end() - 1:call_end(text, call.end() - 1) + 1]
+        name = re.search(r'\bname:\s*"([^"]+)"', body)
+        excluded = re.search(r"\bexclude:\s*\[([^\]]*)\]", body)
+        if not name or not excluded:
+            continue
+        path = re.search(r'\bpath:\s*"([^"]+)"', body)
+        root = path.group(1) if path else ("Tests/" if call.group(0) == ".testTarget(" else "Sources/") + name.group(1)
+        for entry in re.finditer(r'"([^"]*)"', excluded.group(1)):
+            wanted = f"{root.rstrip('/')}/{entry.group(1).strip('/')}"
+            if wanted in repo.paths or any(other.startswith(wanted + "/") for other in repo.paths):
+                continue
+            at = call.end() - 1 + excluded.start(1) + entry.start()
+            problems.append(problem("Package.swift", line_of(text, at), "package-exclude",
+                f"{name.group(1)} excludes {entry.group(1)}, but {wanted} is not in the repo; "
+                "SwiftPM warns about it on every build, so remove the entry"))
+    return problems
+
+
 
 TREE_RULES = {
     "adr": check_adr,
@@ -1079,6 +1126,7 @@ TREE_RULES = {
     "registry": check_registries,
     "expect-mutating": check_expect_mutating,
     "test-only": check_test_only,
+    "package-exclude": check_package_excludes,
 }
 
 
@@ -1258,6 +1306,8 @@ def self_test():
         ("changelog-list", {"CHANGELOG.md": "- One.\n\n```\ncode\n```\n\n- Two.\n"}, {"CHANGELOG.md": "1. One.\n\n\n2. Two.\n"}),
         ("registry", {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated},
          {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated * 2}),
+        ("package-exclude", {"Package.swift": "let p = Package(targets: [\n    .target(name: \"AwaazCore\", exclude: [\"Rules.swift\"]),\n    .testTarget(\n        name: \"AwaazTests\", dependencies: [.product(name: \"X\", package: \"X\")],\n        exclude: [\"FooTests.swift\"]),\n    .target(name: \"Tools\", path: \"script\", exclude: [\"run.sh\"]),\n    .testTarget(name: \"AwaazUITests\", exclude: [\"__Snapshots__\"]),\n])\n", "Tests/AwaazUITests/__Snapshots__/A/a.txt": "a\n"}, {"Package.swift": "let p = Package(targets: [\n    .target(name: \"AwaazCore\", exclude: [\"Rules.swift\", \"README.md\"]),\n])\n"}),
+        ("package-exclude", {}, {"Package.swift": "let p = Package(targets: [\n    .testTarget(name: \"AwaazCore\", exclude: [\"Rules.swift\"]),\n])\n"}),
         ("registry", {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held},
          {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
     ]
