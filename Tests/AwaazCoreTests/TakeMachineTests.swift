@@ -15,7 +15,7 @@ import Testing
         case failed
     }
 
-    private let vocabulary = ["cmux", "Awaaz"]
+    private let vocabulary = ["cvix", "Awaaz"]
     private let context = TakeContext(
         appBundleID: "com.apple.Notes",
         appName: "Notes",
@@ -320,10 +320,10 @@ import Testing
         let events: [TakeEvent] = [
             .hotkeyDown(context, .dictate),
             .transcript(committed: "", volatile: "ping"),
-            .transcript(committed: "ping karan", volatile: ""),
+            .transcript(committed: "ping zovek", volatile: ""),
             .hotkeyUp,
-            .transcriptFinished("ping karan"),
-            .shaped("Ping Karan."),
+            .transcriptFinished("ping zovek"),
+            .shaped("Ping Zovek."),
             .inserted(receipt),
             .stored,
         ]
@@ -332,9 +332,9 @@ import Testing
             effects == [
                 .showPreview, .startCapture, .startRecognition(vocabulary: vocabulary),
                 .stopCapture, .finishRecognition,
-                .shape("ping karan", .dictate),
-                .insert("Ping Karan.", context),
-                .store(text: "Ping Karan.", raw: "ping karan", context, receipt),
+                .shape("ping zovek", .dictate),
+                .insert("Ping Zovek.", context),
+                .store(text: "Ping Zovek.", raw: "ping zovek", context, receipt),
                 .hidePreview,
             ])
         #expect(machine.phase == .idle)

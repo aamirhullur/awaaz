@@ -13,7 +13,7 @@ import Testing
     ) -> MeetingRecord {
         MeetingRecord(
             startedAt: startedAt, title: title, appBundleID: "company.thebrowser.Browser",
-            appName: "Emdia", state: state, locale: "en-US")
+            appName: "Arvia", state: state, locale: "en-US")
     }
 
     private func withStore(_ body: (TakeStore) throws -> Void) throws {
@@ -230,12 +230,12 @@ import Testing
             let meeting = Self.meeting()
             try store.createMeeting(meeting)
             let id = try store.appendLine(
-                to: meeting.id, track: .call, start: 0, end: 2, heard: "talk to nathan",
-                text: "Talk to Nathan.")
-            try store.updateLine(id: id, text: "Talk to Natan.")
+                to: meeting.id, track: .call, start: 0, end: 2, heard: "talk to fethan",
+                text: "Talk to Fethan.")
+            try store.updateLine(id: id, text: "Talk to Fetan.")
             let line = try #require(try store.meeting(id: meeting.id)?.lines.first)
-            #expect(line.text == "Talk to Natan.")
-            #expect(line.heard == "talk to nathan")
+            #expect(line.text == "Talk to Fetan.")
+            #expect(line.heard == "talk to fethan")
             #expect(line.edited)
             #expect(throws: TakeStoreError.lineNotFound(id + 1)) {
                 try store.updateLine(id: id + 1, text: "x")
@@ -477,19 +477,19 @@ import Testing
             try store.addMeetingNames(
                 [
                     MeetingName(name: "Priya", source: .invite),
-                    MeetingName(name: "Natan", source: .meet),
+                    MeetingName(name: "Fetan", source: .meet),
                 ],
                 to: meeting.id)
             try store.addMeetingNames([MeetingName(name: "Priya", source: .meet)], to: meeting.id)
             try store.addMeetingNames([MeetingName(name: "Sam", source: .meet)], to: other.id)
             #expect(
                 try store.meetingNames(of: meeting.id) == [
-                    MeetingName(name: "Natan", source: .meet),
+                    MeetingName(name: "Fetan", source: .meet),
                     MeetingName(name: "Priya", source: .invite),
                 ])
             let marks = [
                 SpeakingMark(name: "Priya", start: 12, end: 20),
-                SpeakingMark(name: "Natan", start: 3, end: 9.5),
+                SpeakingMark(name: "Fetan", start: 3, end: 9.5),
             ]
             try store.addSpeakingMarks(marks, to: meeting.id)
             #expect(try store.speakingMarks(of: meeting.id) == marks.reversed())
@@ -616,7 +616,7 @@ import Testing
                     speakerID: index.isMultiple(of: 2) ? first.id : second.id,
                     start: Double(index), end: Double(index) + 1, heard: "x", text: "X")
             }
-            try store.renameSpeaker(id: first.id, to: "Natan")
+            try store.renameSpeaker(id: first.id, to: "Fetan")
 
             let read = try #require(try store.meeting(id: meeting.id))
             let speakers = Dictionary(uniqueKeysWithValues: read.speakers.map { ($0.id, $0) })
@@ -624,7 +624,7 @@ import Testing
                 read.lines.map { $0.speakerID.flatMap { speakers[$0]?.label } } == [1, 2, 1, 2])
             #expect(
                 read.lines.map { $0.speakerID.flatMap { speakers[$0]?.name } } == [
-                    "Natan", nil, "Natan", nil,
+                    "Fetan", nil, "Fetan", nil,
                 ])
             #expect(read.speakers[0].nameSource == .person)
 
@@ -642,7 +642,7 @@ import Testing
     @Test func namingUnsortedLinesGivesThemOneNewSpeakerAfterTheOthers() throws {
         try withStore { store in
             let first = MeetingSpeakerRecord(label: 1)
-            let second = MeetingSpeakerRecord(label: 2, name: "Natan", nameSource: .meet)
+            let second = MeetingSpeakerRecord(label: 2, name: "Fetan", nameSource: .meet)
             let meeting = Self.meeting(state: .ready)
             try store.createMeeting(meeting, speakers: [first, second])
             let tracks: [(MeetingLineRecord.Track, UUID?)] = [

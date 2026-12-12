@@ -66,7 +66,7 @@ import Testing
     @Test func mostOfTheWordsWentToTheTopApp() {
         let summary = summary([
             row("one two three four five six", at: at(22)),
-            row("one two", at: at(21), app: "cmux"),
+            row("one two", at: at(21), app: "Cvix"),
             row("one two three", at: at(20)),
         ])
         #expect(summary.words == 11)
@@ -120,8 +120,8 @@ import Testing
             [row("one two three", at: at(22), seconds: 30), missed],
             records: [
                 ReplacementRecord(
-                    replacement: Replacement(spoken: "see mux", written: "cmux"), origin: .learned,
-                    createdAt: at(14), appName: "cmux")
+                    replacement: Replacement(spoken: "see vix", written: "cvix"), origin: .learned,
+                    createdAt: at(14), appName: "Cvix")
             ])
         #expect(summary.wordsPerMinute == 6)
         #expect(summary.notLanded == 1)
@@ -172,7 +172,7 @@ import Testing
                 replacement: Replacement(spoken: "flicker", written: "Flickr"), origin: .learned,
                 createdAt: at(9), appName: "Tern Pad"),
             ReplacementRecord(
-                replacement: Replacement(spoken: "see mux", written: "cmux"), origin: .learned,
+                replacement: Replacement(spoken: "see vix", written: "cvix"), origin: .learned,
                 createdAt: at(14), appName: nil),
             ReplacementRecord(
                 replacement: Replacement(spoken: "old", written: "Old"), origin: .learned,
@@ -182,7 +182,7 @@ import Testing
                 createdAt: at(15)),
         ]
         let learned = summary([], records: records).learned
-        #expect(learned.map(\.heard) == ["see mux", "flicker"])
+        #expect(learned.map(\.heard) == ["see vix", "flicker"])
         #expect(learned.map(\.origin) == ["From your fix", "From your fix in Tern Pad"])
     }
 

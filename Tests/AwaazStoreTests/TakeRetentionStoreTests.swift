@@ -91,7 +91,7 @@ import Testing
             try store.addWord("Parakeet")
             try store.recordPendingFix(
                 PendingFix(
-                    heard: "tail scale", written: "Tailscale", takeID: old.id,
+                    heard: "tide field", written: "Tidefield", takeID: old.id,
                     appBundleID: nil, appName: nil, at: old.startedAt))
             for (id, at) in [
                 (old.id, old.startedAt), (recent.id, recent.startedAt), (UUID(), old.startedAt),

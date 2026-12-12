@@ -12,8 +12,8 @@ import Testing
     private static let october2 =
         Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 2, hour: 12))
         ?? .now
-    private static let edneRule = ReplacementRecord(
-        replacement: Replacement(spoken: "edne", written: "Aedne"), origin: .learned,
+    private static let etmeRule = ReplacementRecord(
+        replacement: Replacement(spoken: "etme", written: "Aetme"), origin: .learned,
         createdAt: october2, appName: "Slack")
 
     private func lines(
@@ -35,25 +35,25 @@ import Testing
     }
 
     @Test func aWordLearnedWithNoNoticeSaysSoWithUndo() {
-        let text = "I will send the Edne renewal draft by Friday."
+        let text = "I will send the Etme renewal draft by Friday."
         let learned = outcome(
-            .learned, pasted: "Edne", typed: "Aedne", spoken: "edne", written: "Aedne",
+            .learned, pasted: "Etme", typed: "Aetme", spoken: "etme", written: "Aetme",
             range: 16..<20)
         #expect(
-            lines(text, outcomes: [learned], records: [Self.edneRule]) == [
+            lines(text, outcomes: [learned], records: [Self.etmeRule]) == [
                 TakeLine(
                     id: 0,
                     text:
-                        "You changed this to Aedne after it was pasted. It is in your Dictionary now.",
-                    actionTitle: "Undo", action: .undoLearned(spoken: "edne"),
+                        "You changed this to Aetme after it was pasted. It is in your Dictionary now.",
+                    actionTitle: "Undo", action: .undoLearned(spoken: "etme"),
                     underlines: [NSRange(location: 16, length: 4)])
             ])
         var noticed = learned
         noticed.noticed = true
-        #expect(lines(text, outcomes: [noticed], records: [Self.edneRule]).isEmpty)
+        #expect(lines(text, outcomes: [noticed], records: [Self.etmeRule]).isEmpty)
         #expect(lines(text, outcomes: [learned]).isEmpty)
-        var respelled = Self.edneRule
-        respelled.replacement.written = "Aidne"
+        var respelled = Self.etmeRule
+        respelled.replacement.written = "Aitme"
         #expect(lines(text, outcomes: [learned], records: [respelled]).isEmpty)
     }
 
@@ -87,24 +87,24 @@ import Testing
 
     // ADR 0009 D160
     @Test func aWordAddedForADigitSaysSoWithUndo() {
-        let text = "So I changed 5 tran to 5 tran"
+        let text = "So I changed 5 trox to 5 trox"
         let word = outcome(
-            .addedDigitWord, pasted: "5 tran", typed: "5TRAN", spoken: "5 tran",
-            written: "5TRAN", range: 13..<19)
+            .addedDigitWord, pasted: "5 trox", typed: "5TROX", spoken: "5 trox",
+            written: "5TROX", range: 13..<19)
         #expect(
-            lines(text, outcomes: [word], words: ["5TRAN"]) == [
+            lines(text, outcomes: [word], words: ["5TROX"]) == [
                 TakeLine(
                     id: 0,
                     text:
-                        "You changed this to 5TRAN after it was pasted. 5TRAN is in your Dictionary as a word.",
-                    actionTitle: "Undo", action: .undoAddedWord("5TRAN", heard: "5 tran"),
+                        "You changed this to 5TROX after it was pasted. 5TROX is in your Dictionary as a word.",
+                    actionTitle: "Undo", action: .undoAddedWord("5TROX", heard: "5 trox"),
                     underlines: [NSRange(location: 13, length: 6)])
             ])
         var noticed = word
         noticed.noticed = true
         #expect(
-            lines(text, outcomes: [noticed], words: ["5TRAN"]).map(\.text) == [
-                "5TRAN is in your Dictionary as a word."
+            lines(text, outcomes: [noticed], words: ["5TROX"]).map(\.text) == [
+                "5TROX is in your Dictionary as a word."
             ])
         #expect(lines(text, outcomes: [word]).isEmpty)
     }
@@ -125,20 +125,20 @@ import Testing
 
     @Test func aPhraseOfEverydayWordsIsPlural() {
         let word = outcome(
-            .addedWord, pasted: "a mirror", typed: "Amire", spoken: "a mirror", written: "Amire")
-        let line = lines("ask a mirror", outcomes: [word], words: ["Amire"]).first
-        #expect(line?.text.contains("a mirror are everyday words, so") == true)
+            .addedWord, pasted: "a carrot", typed: "Acare", spoken: "a carrot", written: "Acare")
+        let line = lines("ask a carrot", outcomes: [word], words: ["Acare"]).first
+        #expect(line?.text.contains("a carrot are everyday words, so") == true)
         #expect(line?.underlines == [NSRange(location: 4, length: 8)])
     }
 
     @Test func eachRuleOrWordThatChangedTheTakeHasALineWithRemove() {
-        let text = "The Aedne eruption is all over the news, see cmux and Postgres."
+        let text = "The Aetme eruption is all over the news, see cvix and Postgres."
         let changes = [
             DictionaryChange(
-                heard: "Edne", written: "Aedne", range: 4..<9,
-                origin: .replacement(Replacement(spoken: "edne", written: "Aedne"))),
+                heard: "Etme", written: "Aetme", range: 4..<9,
+                origin: .replacement(Replacement(spoken: "etme", written: "Aetme"))),
             DictionaryChange(
-                heard: "see mux", written: "cmux", range: 45..<49, origin: .matcher(term: "cmux")),
+                heard: "see vix", written: "cvix", range: 45..<49, origin: .matcher(term: "cvix")),
             DictionaryChange(
                 heard: "post grass", written: "Postgres", range: 54..<62,
                 origin: .matcher(term: "Postgres")),
@@ -147,16 +147,16 @@ import Testing
             replacement: Replacement(spoken: "post grass", written: "Postgres"), origin: .typed,
             createdAt: Self.october2)
         let found = lines(
-            text, changes: changes, records: [Self.edneRule, postgres], words: ["cmux"])
+            text, changes: changes, records: [Self.etmeRule, postgres], words: ["cvix"])
         #expect(
             found.map(\.text) == [
-                "Changed by your dictionary: Edne to Aedne, learned in Slack, 2 Oct",
-                "Changed by your dictionary: see mux to cmux, a word in your Dictionary",
+                "Changed by your dictionary: Etme to Aetme, learned in Slack, 2 Oct",
+                "Changed by your dictionary: see vix to cvix, a word in your Dictionary",
                 "Changed by your dictionary: post grass to Postgres, added by you, 2 Oct",
             ])
         #expect(
             found.map(\.action) == [
-                .removeLearned(spoken: "edne"), .removeWord("cmux"),
+                .removeLearned(spoken: "etme"), .removeWord("cvix"),
                 .removeTyped(spoken: "post grass"),
             ])
         #expect(found.allSatisfy { $0.actionTitle == "Remove" })
@@ -169,30 +169,30 @@ import Testing
 
     @Test func aRuleGoneSinceSaysSoWithNothingToRemove() {
         let change = DictionaryChange(
-            heard: "Edne", written: "Aedne", range: 4..<9,
-            origin: .replacement(Replacement(spoken: "edne", written: "Aedne")))
-        let gone = lines("The Aedne eruption", changes: [change])
+            heard: "Etme", written: "Aetme", range: 4..<9,
+            origin: .replacement(Replacement(spoken: "etme", written: "Aetme")))
+        let gone = lines("The Aetme eruption", changes: [change])
         #expect(
             gone.map(\.text) == [
-                "Changed by your dictionary: Edne to Aedne, no longer in your Dictionary"
+                "Changed by your dictionary: Etme to Aetme, no longer in your Dictionary"
             ])
         #expect(gone.first?.action == nil)
-        var respelled = Self.edneRule
-        respelled.replacement.written = "Aidne"
+        var respelled = Self.etmeRule
+        respelled.replacement.written = "Aitme"
         #expect(
-            lines("The Aedne eruption", changes: [change], records: [respelled]).first?.action
+            lines("The Aetme eruption", changes: [change], records: [respelled]).first?.action
                 == nil)
     }
 
     @Test func theSameChangeTwiceIsOneLineWithBothUnderlined() {
-        let rule = Replacement(spoken: "edne", written: "Aedne")
+        let rule = Replacement(spoken: "etme", written: "Aetme")
         let changes = [
             DictionaryChange(
-                heard: "Edne", written: "Aedne", range: 0..<5, origin: .replacement(rule)),
+                heard: "Etme", written: "Aetme", range: 0..<5, origin: .replacement(rule)),
             DictionaryChange(
-                heard: "Edne", written: "Aedne", range: 10..<15, origin: .replacement(rule)),
+                heard: "Etme", written: "Aetme", range: 10..<15, origin: .replacement(rule)),
         ]
-        let found = lines("Aedne and Aedne", changes: changes, records: [Self.edneRule])
+        let found = lines("Aetme and Aetme", changes: changes, records: [Self.etmeRule])
         #expect(found.count == 1)
         #expect(
             found.first?.underlines == [
@@ -201,34 +201,34 @@ import Testing
     }
 
     @Test func aRuleRemovedForBeingChangedBackSaysSoWithAddItBack() {
-        let text = "The Aedne eruption is all over the news."
+        let text = "The Aetme eruption is all over the news."
         let removed = outcome(
-            .ruleRemoved, pasted: "Aedne", typed: "Edne", spoken: "edne", written: "Aedne",
+            .ruleRemoved, pasted: "Aetme", typed: "Etme", spoken: "etme", written: "Aetme",
             range: 4..<9, reverts: 2)
         let change = DictionaryChange(
-            heard: "Edne", written: "Aedne", range: 4..<9,
-            origin: .replacement(Replacement(spoken: "edne", written: "Aedne")))
+            heard: "Etme", written: "Aetme", range: 4..<9,
+            origin: .replacement(Replacement(spoken: "etme", written: "Aetme")))
         #expect(
             lines(text, changes: [change], outcomes: [removed]) == [
                 TakeLine(
                     id: 0,
                     text:
-                        "You changed Aedne back in two takes, so edne to Aedne is out of your Dictionary.",
+                        "You changed Aetme back in two takes, so etme to Aetme is out of your Dictionary.",
                     actionTitle: "Add it back",
-                    action: .setReplacement(Replacement(spoken: "edne", written: "Aedne")),
+                    action: .setReplacement(Replacement(spoken: "etme", written: "Aetme")),
                     underlines: [NSRange(location: 4, length: 5)])
             ])
         let added = ReplacementRecord(
-            replacement: Replacement(spoken: "edne", written: "Aedne"), origin: .typed)
+            replacement: Replacement(spoken: "etme", written: "Aetme"), origin: .typed)
         #expect(lines(text, changes: [change], outcomes: [removed], records: [added]).isEmpty)
     }
 
     @Test func wordsMovedSinceAreFoundOnceOrNotAtAll() {
-        #expect(TakeLine.place("Edne", at: 0..<4, in: "Edne") == NSRange(location: 0, length: 4))
+        #expect(TakeLine.place("Etme", at: 0..<4, in: "Etme") == NSRange(location: 0, length: 4))
         #expect(
-            TakeLine.place("Edne", at: 0..<4, in: "So, Edne") == NSRange(location: 4, length: 4))
-        #expect(TakeLine.place("Edne", at: nil, in: "Edne and Edne") == nil)
-        #expect(TakeLine.place("Edne", at: 0..<4, in: "Aedne") == nil)
-        #expect(TakeLine.place("Edne", at: 40..<44, in: "Edne") == NSRange(location: 0, length: 4))
+            TakeLine.place("Etme", at: 0..<4, in: "So, Etme") == NSRange(location: 4, length: 4))
+        #expect(TakeLine.place("Etme", at: nil, in: "Etme and Etme") == nil)
+        #expect(TakeLine.place("Etme", at: 0..<4, in: "Aetme") == nil)
+        #expect(TakeLine.place("Etme", at: 40..<44, in: "Etme") == NSRange(location: 0, length: 4))
     }
 }

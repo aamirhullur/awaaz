@@ -6,13 +6,13 @@ import Testing
 
 @Suite struct ShapedTextTests {
     private let matcher = DictionaryMatcher(
-        words: ["Aedne", "cmux", "K7 Code", "Claude Code", "CLAUDE.md", "Emdia"],
+        words: ["Aetme", "cvix", "Q7 Desk", "Claude Code", "FLAYT.md", "Arvia"],
         replacements: [Replacement(spoken: "post grass", written: "Postgres")])
     private static let replacements = [
         Replacement(spoken: "post grass", written: "Postgres"),
         Replacement(spoken: "um", written: ""),
-        Replacement(spoken: "aedne", written: "Aedne Health"),
-        Replacement(spoken: "karan", written: "Karan"),
+        Replacement(spoken: "aetme", written: "Aetme Health"),
+        Replacement(spoken: "zovek", written: "Zovek"),
         Replacement(spoken: "dont", written: "don't"),
     ]
     private let shaper = Shaper(
@@ -20,15 +20,15 @@ import Testing
         snippets: [Snippet(trigger: "my email", text: "name@example.com")])
 
     private static let transcripts = [
-        "log into Edne and check",
+        "log into Etme and check",
         "um so post grass is up, um",
         "send it to my email please",
         "first line new line second line new paragraph third",
         "Hello there. this is wrong scratch that Right.",
         "scratch that",
-        "ping karan, i dont know what see mux is",
-        "So K7 code and claude code, then the Claude MD file",
-        "ask M.D.A. about it, then MDA's notes um",
+        "ping zovek, i dont know what see vix is",
+        "So Q7 desk and claude code, then the Flayt MD file",
+        "ask R.V.A. about it, then RVA's notes um",
         "caf\u{E9} \u{1F600} um emoji \u{1F1EE}\u{1F1F3} flags new line done",
         "",
         "   ",
@@ -70,12 +70,12 @@ import Testing
 
     @Test func aMatcherWordIsOneSpanOverTheHeardWords() throws {
         let shaped = shaper.shapedWithProvenance(
-            "log into Edne and check", mode: .raw, dictionary: matcher)
-        #expect(shaped.text == "log into Aedne and check")
+            "log into Etme and check", mode: .raw, dictionary: matcher)
+        #expect(shaped.text == "log into Aetme and check")
         let span = try #require(shaped.spans.first { $0.origin != .heard })
-        #expect(span.origin == .matcher(term: "Aedne"))
-        #expect(shaped.text(in: span.range) == "Aedne")
-        #expect(shaped.heardText(in: span.heardRange) == "Edne")
+        #expect(span.origin == .matcher(term: "Aetme"))
+        #expect(shaped.text(in: span.range) == "Aetme")
+        #expect(shaped.heardText(in: span.heardRange) == "Etme")
         #expect(shaped.heardRange(of: 0..<3) == 0..<3)
         #expect(shaped.heardRange(of: 15..<18) == 14..<17)
         #expect(shaped.heardRange(of: 9..<14) == nil)
@@ -83,13 +83,13 @@ import Testing
 
     @Test func aReplacementOverAMatcherWordStillPointsAtTheHeardWords() throws {
         let shaped = shaper.shapedWithProvenance(
-            "call Edne today", mode: .dictate, dictionary: matcher)
-        #expect(shaped.text == "call Aedne Health today")
+            "call Etme today", mode: .dictate, dictionary: matcher)
+        #expect(shaped.text == "call Aetme Health today")
         let span = try #require(shaped.spans.first { $0.origin != .heard })
         #expect(
-            span.origin == .replacement(Replacement(spoken: "aedne", written: "Aedne Health")))
-        #expect(shaped.text(in: span.range) == "Aedne Health")
-        #expect(shaped.heardText(in: span.heardRange) == "Edne")
+            span.origin == .replacement(Replacement(spoken: "aetme", written: "Aetme Health")))
+        #expect(shaped.text(in: span.range) == "Aetme Health")
+        #expect(shaped.heardText(in: span.heardRange) == "Etme")
     }
 
     @Test func replacementsAndSnippetsAreTheirOwnSpans() {
@@ -139,19 +139,19 @@ import Testing
     }
 
     @Test func offsetsCountUTF16() {
-        let transcript = "\u{1F600} Edne"
+        let transcript = "\u{1F600} Etme"
         let shaped = shaper.shapedWithProvenance(transcript, mode: .raw, dictionary: matcher)
-        #expect(shaped.text == "\u{1F600} Aedne")
+        #expect(shaped.text == "\u{1F600} Aetme")
         #expect(shaped.spans.last?.range == 3..<8)
         #expect(shaped.spans.last?.heardRange == 3..<7)
     }
 
     @Test func theDictionaryChangesAreTheRuleAndMatcherSpans() {
         let shaped = shaper.shapedWithProvenance(
-            "um the post grass box in Edne, ask karan, see mux, to my email", mode: .dictate,
+            "um the post grass box in Etme, ask zovek, see vix, to my email", mode: .dictate,
             dictionary: matcher)
         #expect(
-            shaped.text == "the Postgres box in Aedne Health, ask Karan, cmux, to name@example.com"
+            shaped.text == "the Postgres box in Aetme Health, ask Zovek, cvix, to name@example.com"
         )
         #expect(
             shaped.dictionaryChanges == [
@@ -159,23 +159,23 @@ import Testing
                     heard: "post grass", written: "Postgres", range: 4..<12,
                     origin: .replacement(Replacement(spoken: "post grass", written: "Postgres"))),
                 DictionaryChange(
-                    heard: "Edne", written: "Aedne Health", range: 20..<32,
+                    heard: "Etme", written: "Aetme Health", range: 20..<32,
                     origin: .replacement(
-                        Replacement(spoken: "aedne", written: "Aedne Health"))),
+                        Replacement(spoken: "aetme", written: "Aetme Health"))),
                 DictionaryChange(
-                    heard: "karan", written: "Karan", range: 38..<43,
-                    origin: .replacement(Replacement(spoken: "karan", written: "Karan"))),
+                    heard: "zovek", written: "Zovek", range: 38..<43,
+                    origin: .replacement(Replacement(spoken: "zovek", written: "Zovek"))),
                 DictionaryChange(
-                    heard: "see mux", written: "cmux", range: 45..<49,
-                    origin: .matcher(term: "cmux")),
+                    heard: "see vix", written: "cvix", range: 45..<49,
+                    origin: .matcher(term: "cvix")),
             ])
-        let same = shaper.shapedWithProvenance("ask Karan", mode: .dictate, dictionary: nil)
+        let same = shaper.shapedWithProvenance("ask Zovek", mode: .dictate, dictionary: nil)
         #expect(same.dictionaryChanges.isEmpty)
     }
 
     @Test func codableRoundTrip() throws {
         let shaped = shaper.shapedWithProvenance(
-            "the post grass box in Edne new line my email", mode: .dictate, dictionary: matcher)
+            "the post grass box in Etme new line my email", mode: .dictate, dictionary: matcher)
         let data = try JSONEncoder().encode(shaped)
         #expect(try JSONDecoder().decode(ShapedText.self, from: data) == shaped)
     }

@@ -87,8 +87,8 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 let vocabulary = world.appState.vocabulary
                 var draft = DictionaryDraft(kind: .replacement)
-                draft.heard = "cloud code"
-                draft.written = "Claude Code"
+                draft.heard = "brook code"
+                draft.written = "Brooke Code"
                 let sheet = DictionaryWordSheet(
                     request: .init(kind: .replacement, row: nil), rows: world.replacements,
                     draft: draft, save: vocabulary.apply)
@@ -98,8 +98,8 @@ extension OffscreenUI {
                 try add.tap()
                 #expect(
                     vocabulary.vocabulary.typedReplacements.contains(
-                        Replacement(spoken: "cloud code", written: "Claude Code")))
-                #expect(world.replacements.contains { $0.heard == "cloud code" })
+                        Replacement(spoken: "brook code", written: "Brooke Code")))
+                #expect(world.replacements.contains { $0.heard == "brook code" })
             }
         }
 
@@ -183,7 +183,7 @@ extension OffscreenUI {
         @Test func theStripCountsWhatTheLearnedTabLists() async throws {
             try await UIWorld.run { world in
                 let vocabulary = world.appState.vocabulary
-                let row = try #require(world.replacements.first { $0.heard == "tail scale" })
+                let row = try #require(world.replacements.first { $0.heard == "tide field" })
                 vocabulary.apply(try DictionaryRows.replacementEdits(from: row, to: nil, among: []))
                 vocabulary.reload()
                 #expect(vocabulary.health.learned == 3)
@@ -206,7 +206,7 @@ extension OffscreenUI {
         }
 
         @Test(arguments: [
-            (DictionaryRows.Tab.all, "dictionary.replacements", "scale", 1),
+            (DictionaryRows.Tab.all, "dictionary.replacements", "field", 1),
             (.learned, "dictionary.replacements", "hub", 1),
             (.snippets, "dictionary.snippets", "sam", 1),
             (.neverLearn, "dictionary.neverLearn", "there", 1),
@@ -243,7 +243,7 @@ extension OffscreenUI {
                 .replacements,
                 [
                     "replacement:awaz", "replacement:flicker pro", "replacement:get hub",
-                    "replacement:tail scale",
+                    "replacement:tide field",
                 ]
             ),
         ])

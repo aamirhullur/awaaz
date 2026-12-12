@@ -62,8 +62,8 @@ import Testing
 
     @Test func learningAddsALearnedRuleWithWhereItCameFrom() throws {
         try withStore { store in
-            let rule = Replacement(spoken: "edne", written: "Aedne")
-            try store.recordPendingFix(PendingFix(heard: "Edne", written: "Aedne", takeID: UUID()))
+            let rule = Replacement(spoken: "etme", written: "Aetme")
+            try store.recordPendingFix(PendingFix(heard: "Etme", written: "Aetme", takeID: UUID()))
             try store.recordPendingFix(PendingFix(heard: "other", written: "Other", takeID: UUID()))
             #expect(
                 try store.learnReplacement(
@@ -76,7 +76,7 @@ import Testing
                         appBundleID: "com.tinyspeck.slackmacgap", appName: "Slack",
                         takeID: Self.take)
                 ])
-            #expect(try store.vocabulary().learned == ["edne"])
+            #expect(try store.vocabulary().learned == ["etme"])
             #expect(try store.vocabulary().learnedReplacements == [rule])
             #expect(try store.vocabulary().typedReplacements.isEmpty)
             #expect(try store.pendingFixes().map(\.heard) == ["other"])
@@ -91,7 +91,7 @@ import Testing
                 let store = try TakeStore(directory: directory, custody: custody)
                 #expect(
                     try store.learnWord(
-                        "5TRAN", heard: "5 tran", appBundleID: "com.example.chat",
+                        "5TROX", heard: "5 trox", appBundleID: "com.example.chat",
                         appName: "Chat", takeID: Self.take, at: Self.day))
                 try store.addWord("aevon", at: Self.day)
                 #expect(try !store.learnWord("aevon", heard: "avvon", at: Self.day))
@@ -100,11 +100,11 @@ import Testing
             #expect(
                 try reopened.wordRecords() == [
                     WordRecord(
-                        word: "5TRAN", origin: .learned, heard: "5 tran", createdAt: Self.day,
+                        word: "5TROX", origin: .learned, heard: "5 trox", createdAt: Self.day,
                         appBundleID: "com.example.chat", appName: "Chat", takeID: Self.take),
                     WordRecord(word: "aevon", origin: .typed, createdAt: Self.day),
                 ])
-            #expect(try reopened.vocabulary().words == ["5TRAN", "aevon"])
+            #expect(try reopened.vocabulary().words == ["5TROX", "aevon"])
         }
     }
 
@@ -129,15 +129,15 @@ import Testing
 
     @Test func removingALearnedWordNeverLearnsItsPair() throws {
         try withStore { store in
-            try store.learnWord("5TRAN", heard: "5 tran", at: Self.day)
+            try store.learnWord("5TROX", heard: "5 trox", at: Self.day)
             try store.addWord("aevon")
-            try store.removeLearnedWord("5TRAN", at: Self.day)
+            try store.removeLearnedWord("5TROX", at: Self.day)
             try store.removeLearnedWord("aevon", at: Self.day)
             #expect(try store.wordRecords().isEmpty)
             #expect(
                 try store.neverLearnPairs() == [
                     NeverLearnPair(
-                        heard: "5 tran", written: "5TRAN", reason: .removed, at: Self.day)
+                        heard: "5 trox", written: "5TROX", reason: .removed, at: Self.day)
                 ])
             #expect(try store.learnHealth().removed == 1)
         }
@@ -145,9 +145,9 @@ import Testing
 
     @Test func removingEveryLearnedRuleTakesTheLearnedWordsToo() throws {
         try withStore { store in
-            try store.learnWord("5TRAN", heard: "5 tran", at: Self.day)
+            try store.learnWord("5TROX", heard: "5 trox", at: Self.day)
             try store.addWord("aevon")
-            try store.learnReplacement(Replacement(spoken: "versal", written: "vercel"))
+            try store.learnReplacement(Replacement(spoken: "zersal", written: "zercel"))
             #expect(try store.removeLearnedReplacements() == 2)
             #expect(try store.vocabulary().words == ["aevon"])
             #expect(try store.neverLearnPairs().isEmpty)
@@ -156,10 +156,10 @@ import Testing
 
     @Test func learningNeverOverwritesATypedRuleInAnyCase() throws {
         try withStore { store in
-            let typed = Replacement(spoken: "Edne", written: "Mount Edne")
+            let typed = Replacement(spoken: "Etme", written: "Mount Etme")
             try store.setReplacement(typed)
             #expect(
-                try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+                try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
                     == .keptTyped(typed))
             #expect(try store.vocabulary().replacements == [typed])
         }
@@ -167,21 +167,21 @@ import Testing
 
     @Test func learningOverALearnedRuleKeepsItForUndo() throws {
         try withStore { store in
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
             #expect(
-                try store.learnReplacement(Replacement(spoken: "edne", written: "AEDNE"))
-                    == .replaced(previous: Replacement(spoken: "edne", written: "Aedne")))
-            #expect(try store.replacementRecords().map(\.previousWritten) == ["Aedne"])
+                try store.learnReplacement(Replacement(spoken: "etme", written: "AETME"))
+                    == .replaced(previous: Replacement(spoken: "etme", written: "Aetme")))
+            #expect(try store.replacementRecords().map(\.previousWritten) == ["Aetme"])
             #expect(
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
                     == .undone(
-                        Replacement(spoken: "edne", written: "AEDNE"),
-                        restored: Replacement(spoken: "edne", written: "Aedne"), neverLearn: false))
+                        Replacement(spoken: "etme", written: "AETME"),
+                        restored: Replacement(spoken: "etme", written: "Aetme"), neverLearn: false))
             #expect(
                 try store.vocabulary().replacements == [
-                    Replacement(spoken: "edne", written: "Aedne")
+                    Replacement(spoken: "etme", written: "Aetme")
                 ])
-            #expect(try store.vocabulary().learned == ["edne"])
+            #expect(try store.vocabulary().learned == ["etme"])
             #expect(try store.replacementRecords().map(\.previousWritten) == [nil])
         }
     }
@@ -190,15 +190,15 @@ import Testing
         try withStore { store in
             let other = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "Aedne"), appBundleID: "com.apple.mail",
+                Replacement(spoken: "etme", written: "Aetme"), appBundleID: "com.apple.mail",
                 appName: "Mail", takeID: Self.take, at: Self.day)
-            try store.recordRevert(spoken: "edne")
+            try store.recordRevert(spoken: "etme")
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "AEDNE"), appBundleID: "com.tinyspeck.slack",
+                Replacement(spoken: "etme", written: "AETME"), appBundleID: "com.tinyspeck.slack",
                 appName: "Slack", takeID: other, at: Self.day.addingTimeInterval(3600))
-            try store.undoLearned(spoken: "edne")
+            try store.undoLearned(spoken: "etme")
             let record = try #require(try store.replacementRecords().first)
-            #expect(record.replacement == Replacement(spoken: "edne", written: "Aedne"))
+            #expect(record.replacement == Replacement(spoken: "etme", written: "Aetme"))
             #expect(record.createdAt == Self.day)
             #expect(record.appBundleID == "com.apple.mail")
             #expect(record.appName == "Mail")
@@ -210,23 +210,23 @@ import Testing
 
     @Test func undoRemovesALearnedRuleAndTheSecondUndoNeverLearnsIt() throws {
         try withStore { store in
-            let rule = Replacement(spoken: "edne", written: "Aedne")
+            let rule = Replacement(spoken: "etme", written: "Aetme")
             try store.learnReplacement(rule)
             #expect(
-                try store.undoLearned(spoken: "edne", at: Self.day)
+                try store.undoLearned(spoken: "etme", at: Self.day)
                     == .undone(rule, restored: nil, neverLearn: false))
             #expect(try store.vocabulary().replacements.isEmpty)
             #expect(try store.neverLearnPairs().isEmpty)
             try store.learnReplacement(rule)
             #expect(
-                try store.undoLearned(spoken: "edne", at: Self.day)
+                try store.undoLearned(spoken: "etme", at: Self.day)
                     == .undone(rule, restored: nil, neverLearn: true))
             #expect(
                 try store.neverLearnPairs() == [
                     NeverLearnPair(
-                        heard: "edne", written: "aedne", reason: .undoneTwice, at: Self.day)
+                        heard: "etme", written: "aetme", reason: .undoneTwice, at: Self.day)
                 ])
-            #expect(try store.undoLearned(spoken: "edne") == .notLearned)
+            #expect(try store.undoLearned(spoken: "etme") == .notLearned)
         }
     }
 
@@ -262,15 +262,15 @@ import Testing
 
     @Test func removeCanAddThePairToNeverLearn() throws {
         try withStore { store in
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
-            try store.removeReplacement(spoken: "edne", neverLearn: true, at: Self.day)
+            try store.removeReplacement(spoken: "etme", neverLearn: true, at: Self.day)
             try store.removeReplacement(spoken: "sequel", neverLearn: false)
             try store.removeReplacement(spoken: "never there", neverLearn: true)
             #expect(try store.vocabulary().replacements.isEmpty)
             #expect(
                 try store.neverLearnPairs() == [
-                    NeverLearnPair(heard: "edne", written: "Aedne", reason: .removed, at: Self.day)
+                    NeverLearnPair(heard: "etme", written: "Aetme", reason: .removed, at: Self.day)
                 ])
             #expect(try store.vocabulary().neverLearn == store.neverLearnPairs())
         }
@@ -280,17 +280,17 @@ import Testing
     @Test func editingALearnedRuleMakesItTypedAndKeepsItsHistory() throws {
         try withStore { store in
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "Aedne"), appBundleID: "com.tinyspeck.slack",
+                Replacement(spoken: "etme", written: "Aetme"), appBundleID: "com.tinyspeck.slack",
                 appName: "Slack", takeID: Self.take, at: Self.day)
-            try store.recordFirings(spoken: ["edne"], at: Self.day)
-            try store.recordRevert(spoken: "edne")
+            try store.recordFirings(spoken: ["etme"], at: Self.day)
+            try store.recordRevert(spoken: "etme")
             let edited = Self.day.addingTimeInterval(60)
-            try store.setReplacement(Replacement(spoken: "edne", written: "Aedne Inc"), at: edited)
+            try store.setReplacement(Replacement(spoken: "etme", written: "Aetme Inc"), at: edited)
             let records = try store.replacementRecords()
             #expect(
                 records == [
                     ReplacementRecord(
-                        replacement: Replacement(spoken: "edne", written: "Aedne Inc"),
+                        replacement: Replacement(spoken: "etme", written: "Aetme Inc"),
                         origin: .typed, createdAt: edited, firedCount: 1, lastFiredAt: Self.day,
                         timesReverted: 1)
                 ])
@@ -300,10 +300,10 @@ import Testing
 
     @Test func removingEveryLearnedRuleIsACleanSlate() throws {
         try withStore { store in
-            let rule = Replacement(spoken: "edne", written: "Aedne")
+            let rule = Replacement(spoken: "etme", written: "Aetme")
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
             try store.learnReplacement(rule)
-            try store.undoLearned(spoken: "edne")
+            try store.undoLearned(spoken: "etme")
             try store.learnReplacement(rule)
             try store.learnReplacement(Replacement(spoken: "post grass", written: "Postgres"))
             try store.addNeverLearn(NeverLearnPair(heard: "cash", written: "cache"))
@@ -313,22 +313,22 @@ import Testing
             #expect(try store.neverLearnPairs().map(\.heard) == ["cash"])
             try store.learnReplacement(rule)
             #expect(
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
                     == .undone(rule, restored: nil, neverLearn: false))
         }
     }
 
     @Test func theCleanSlateForgetsUndosOfASpellingThatWasReplaced() throws {
         try withStore { store in
-            let first = Replacement(spoken: "edne", written: "Aedne")
-            let second = Replacement(spoken: "edne", written: "Edne")
+            let first = Replacement(spoken: "etme", written: "Aetme")
+            let second = Replacement(spoken: "etme", written: "Etme")
             try store.learnReplacement(first)
             try store.learnReplacement(second)
-            try store.undoLearned(spoken: "edne")
+            try store.undoLearned(spoken: "etme")
             #expect(try store.removeLearnedReplacements() == 1)
             try store.learnReplacement(second)
             #expect(
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
                     == .undone(second, restored: nil, neverLearn: false))
             #expect(try store.neverLearnPairs().isEmpty)
         }
@@ -340,18 +340,18 @@ import Testing
             let later = Self.day.addingTimeInterval(60)
             try store.learnReplacement(
                 Replacement(spoken: "post grass", written: "Postgres"), at: Self.day)
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"), at: later)
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"), at: later)
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"), at: later)
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"), at: later)
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
-            try store.recordFirings(spoken: ["edne", "sequel", "edne"], at: later)
-            try store.recordRevert(spoken: "edne", at: later)
+            try store.recordFirings(spoken: ["etme", "sequel", "etme"], at: later)
+            try store.recordRevert(spoken: "etme", at: later)
             try store.recordRevert(spoken: "sequel", at: later)
             try store.undoLearned(spoken: "post grass", at: later)
             try store.recordPutBack(at: later)
             try store.removeReplacement(spoken: "sequel", neverLearn: true, at: later)
             try store.learnReplacement(Replacement(spoken: "cube cuddle", written: "kubectl"))
             try store.removeReplacement(spoken: "cube cuddle", neverLearn: false)
-            try store.removeReplacement(spoken: "edne", neverLearn: true, at: later)
+            try store.removeReplacement(spoken: "etme", neverLearn: true, at: later)
             #expect(
                 try store.learnHealth()
                     == LearnHealth(
@@ -364,37 +364,37 @@ import Testing
         try withStore { store in
             try store.merge(
                 Vocabulary(
-                    replacements: [Replacement(spoken: "edne", written: "Aedne")],
-                    learned: ["edne"]))
-            #expect(try store.vocabulary().learned == ["edne"])
+                    replacements: [Replacement(spoken: "etme", written: "Aetme")],
+                    learned: ["etme"]))
+            #expect(try store.vocabulary().learned == ["etme"])
             #expect(try store.learnHealth() == LearnHealth())
         }
     }
 
     @Test func aTypedRuleClearsItsPairFromNeverLearnAndReplacesALearnedOne() throws {
         try withStore { store in
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
-            try store.addNeverLearn(NeverLearnPair(heard: "Edne", written: "AEDNE"))
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
+            try store.addNeverLearn(NeverLearnPair(heard: "Etme", written: "AETME"))
             try store.addNeverLearn(NeverLearnPair(heard: "post grass", written: "Postgres"))
-            try store.setReplacement(Replacement(spoken: "Edne", written: "Aedne"))
+            try store.setReplacement(Replacement(spoken: "Etme", written: "Aetme"))
             #expect(try store.neverLearnPairs().map(\.heard) == ["post grass"])
             #expect(
                 try store.replacementRecords().map { [$0.replacement.spoken, $0.origin.rawValue] }
-                    == [["Edne", "typed"]])
+                    == [["Etme", "typed"]])
         }
     }
 
     @Test func neverLearnAddsUpdatesAndRemoves() throws {
         try withStore { store in
-            try store.addNeverLearn(NeverLearnPair(heard: "Edne", written: "Aedne"))
+            try store.addNeverLearn(NeverLearnPair(heard: "Etme", written: "Aetme"))
             try store.addNeverLearn(
-                NeverLearnPair(heard: "edne", written: "aedne", reason: .undoneTwice, at: Self.day))
+                NeverLearnPair(heard: "etme", written: "aetme", reason: .undoneTwice, at: Self.day))
             #expect(
                 try store.neverLearnPairs() == [
                     NeverLearnPair(
-                        heard: "edne", written: "aedne", reason: .undoneTwice, at: Self.day)
+                        heard: "etme", written: "aetme", reason: .undoneTwice, at: Self.day)
                 ])
-            try store.removeNeverLearn(heard: "EDNE", written: "Aedne")
+            try store.removeNeverLearn(heard: "ETME", written: "Aetme")
             try store.removeNeverLearn(heard: "never", written: "there")
             #expect(try store.neverLearnPairs().isEmpty)
         }
@@ -403,16 +403,16 @@ import Testing
     // ADR 0009 D108
     @Test func aPairLetBackInStartsFromNoUndos() throws {
         try withStore { store in
-            let rule = Replacement(spoken: "edne", written: "Aedne")
+            let rule = Replacement(spoken: "etme", written: "Aetme")
             for _ in 0..<2 {
                 try store.learnReplacement(rule)
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
             }
             #expect(try store.neverLearnPairs().count == 1)
-            try store.removeNeverLearn(heard: "edne", written: "Aedne")
+            try store.removeNeverLearn(heard: "etme", written: "Aetme")
             try store.learnReplacement(rule)
             #expect(
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
                     == .undone(rule, restored: nil, neverLearn: false))
             #expect(try store.neverLearnPairs().isEmpty)
         }
@@ -420,17 +420,17 @@ import Testing
 
     @Test func aTypedRuleForgetsThePairsUndos() throws {
         try withStore { store in
-            let rule = Replacement(spoken: "edne", written: "Aedne")
+            let rule = Replacement(spoken: "etme", written: "Aetme")
             for _ in 0..<2 {
                 try store.learnReplacement(rule)
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
             }
             try store.setReplacement(rule)
-            try store.removeReplacement(spoken: "edne")
+            try store.removeReplacement(spoken: "etme")
             #expect(try store.neverLearnPairs().isEmpty)
             try store.learnReplacement(rule)
             #expect(
-                try store.undoLearned(spoken: "edne")
+                try store.undoLearned(spoken: "etme")
                     == .undone(rule, restored: nil, neverLearn: false))
             #expect(try store.neverLearnPairs().isEmpty)
         }
@@ -438,9 +438,9 @@ import Testing
 
     @Test func clearingPendingFixesLeavesNone() throws {
         try withStore { store in
-            for heard in ["edne", "post grass"] {
+            for heard in ["etme", "post grass"] {
                 try store.recordPendingFix(
-                    PendingFix(heard: heard, written: "Aedne", takeID: UUID(), at: Self.day))
+                    PendingFix(heard: heard, written: "Aetme", takeID: UUID(), at: Self.day))
             }
             try store.clearPendingFixes()
             #expect(try store.pendingFixes().isEmpty)
@@ -451,13 +451,13 @@ import Testing
     @Test func deletingATakeDropsItsPendingFixes() throws {
         try withStore { store in
             let take = TakeRecord(
-                startedAt: Self.day, durationMs: 1, rawText: "log into edne",
-                finalText: "Log into Edne.", mode: .dictate)
+                startedAt: Self.day, durationMs: 1, rawText: "log into etme",
+                finalText: "Log into Etme.", mode: .dictate)
             try store.save(take, audioData: nil)
             let other = PendingFix(
                 heard: "post grass", written: "Postgres", takeID: UUID(), at: Self.day)
             try store.recordPendingFix(
-                PendingFix(heard: "edne", written: "Aedne", takeID: take.id, at: Self.day))
+                PendingFix(heard: "etme", written: "Aetme", takeID: take.id, at: Self.day))
             try store.recordPendingFix(other)
             try store.delete(id: take.id)
             #expect(try store.pendingFixes() == [other])
@@ -466,7 +466,7 @@ import Testing
 
     @Test func pendingFixesOfTakesListOnlyThoseTakes() throws {
         try withStore { store in
-            let one = PendingFix(heard: "edne", written: "Aedne", takeID: UUID(), at: Self.day)
+            let one = PendingFix(heard: "etme", written: "Aetme", takeID: UUID(), at: Self.day)
             let two = PendingFix(heard: "jira", written: "Jira", takeID: UUID(), at: Self.day)
             let other = PendingFix(
                 heard: "post grass", written: "Postgres", takeID: UUID(), at: Self.day)
@@ -479,17 +479,17 @@ import Testing
     @Test func pendingFixesRecordListAndExpire() throws {
         try withStore { store in
             let old = PendingFix(
-                heard: "Edne", written: "Aedne", takeID: UUID(), appBundleID: "com.apple.Notes",
+                heard: "Etme", written: "Aetme", takeID: UUID(), appBundleID: "com.apple.Notes",
                 appName: "Notes", at: Self.day)
             let recent = PendingFix(
-                heard: "edne", written: "Aedne", takeID: UUID(),
+                heard: "etme", written: "Aetme", takeID: UUID(),
                 at: Self.day.addingTimeInterval(86_400))
             let other = PendingFix(
                 heard: "post grass", written: "Postgres", takeID: UUID(),
                 at: Self.day.addingTimeInterval(3600))
             for fix in [recent, old, other] { try store.recordPendingFix(fix) }
             #expect(try store.pendingFixes() == [old, other, recent])
-            #expect(try store.pendingFixes(heard: "EDNE") == [old, recent])
+            #expect(try store.pendingFixes(heard: "ETME") == [old, recent])
             #expect(try store.expirePendingFixes(before: Self.day.addingTimeInterval(60)) == 1)
             #expect(try store.pendingFixes() == [other, recent])
             try store.clearPendingFixes(heard: "Post  Grass")
@@ -499,11 +499,11 @@ import Testing
 
     @Test func firingsAndRevertsAreCounted() throws {
         try withStore { store in
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
             let fired = Self.day.addingTimeInterval(10)
-            try store.recordFirings(spoken: ["edne", "never there"], at: Self.day)
-            try store.recordFirings(spoken: ["edne"], at: fired)
-            #expect(try store.recordRevert(spoken: "edne") == 1)
+            try store.recordFirings(spoken: ["etme", "never there"], at: Self.day)
+            try store.recordFirings(spoken: ["etme"], at: fired)
+            #expect(try store.recordRevert(spoken: "etme") == 1)
             #expect(try store.recordRevert(spoken: "never there") == 0)
             let record = try #require(try store.replacementRecords().first)
             #expect(record.firedCount == 2)
@@ -515,9 +515,9 @@ import Testing
 
     @Test func aLearnedRuleFeedsTheMatcherUntilItIsChangedBack() throws {
         try withStore { store in
-            try store.learnReplacement(Replacement(spoken: "versal", written: "vercel"))
+            try store.learnReplacement(Replacement(spoken: "zersal", written: "zercel"))
             #expect(try store.replacementRecords().first?.feedsMatcher == true)
-            _ = try store.recordRevert(spoken: "versal")
+            _ = try store.recordRevert(spoken: "zersal")
             #expect(try store.replacementRecords().first?.feedsMatcher == false)
         }
     }
@@ -531,14 +531,14 @@ import Testing
             try store.save(take, audio: nil)
             let other = UUID()
             let learned = FixOutcome(
-                takeID: take.id, kind: .learned, pasted: "Edne", typed: "Aedne", spoken: "edne",
-                written: "Aedne", range: 9..<13, at: Self.day)
+                takeID: take.id, kind: .learned, pasted: "Etme", typed: "Aetme", spoken: "etme",
+                written: "Aetme", range: 9..<13, at: Self.day)
             let word = FixOutcome(
                 takeID: take.id, kind: .addedWord, pasted: "Mark", typed: "Marc", spoken: "Mark",
                 written: "Marc", range: 7..<11, at: Self.day.addingTimeInterval(1))
             let removed = FixOutcome(
-                takeID: other, kind: .ruleRemoved, pasted: "Aedne", typed: "Edne",
-                spoken: "edne", written: "Aedne", reverts: 2, at: Self.day)
+                takeID: other, kind: .ruleRemoved, pasted: "Aetme", typed: "Etme",
+                spoken: "etme", written: "Aetme", reverts: 2, at: Self.day)
             for outcome in [learned, word, removed] {
                 try store.recordFixOutcome(outcome)
             }
@@ -586,18 +586,18 @@ import Testing
     @Test func mergeAddsAndCarriesNeverLearnAsDeletions() throws {
         try withStore { store in
             try store.setReplacement(Replacement(spoken: "sequel", written: "SQL"))
-            try store.learnReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.learnReplacement(Replacement(spoken: "etme", written: "Aetme"))
             try store.learnReplacement(Replacement(spoken: "cube cuddle", written: "kubectl"))
             let file = Vocabulary(
                 words: ["Awaaz"],
                 replacements: [
                     Replacement(spoken: "post grass", written: "Postgres"),
                     Replacement(spoken: "Sequel", written: "Postgres SQL"),
-                    Replacement(spoken: "see mux", written: "cmux"),
+                    Replacement(spoken: "see vix", written: "cvix"),
                 ],
                 snippets: [Snippet(trigger: "my email", text: "a@example.com")],
                 learned: ["post grass", "Sequel"],
-                neverLearn: [NeverLearnPair(heard: "Edne", written: "Aedne", at: Self.day)])
+                neverLearn: [NeverLearnPair(heard: "Etme", written: "Aetme", at: Self.day)])
             let merge = try store.merge(file)
             #expect(
                 merge
@@ -609,7 +609,7 @@ import Testing
                 vocabulary.replacements == [
                     Replacement(spoken: "cube cuddle", written: "kubectl"),
                     Replacement(spoken: "post grass", written: "Postgres"),
-                    Replacement(spoken: "see mux", written: "cmux"),
+                    Replacement(spoken: "see vix", written: "cvix"),
                     Replacement(spoken: "sequel", written: "SQL"),
                 ])
             #expect(vocabulary.learned == ["cube cuddle", "post grass"])
@@ -632,8 +632,8 @@ import Testing
 
     @Test func aVocabularyRoundTripsThroughJSON() throws {
         let vocabulary = Vocabulary(
-            words: ["Awaaz"], replacements: [Replacement(spoken: "edne", written: "Aedne")],
-            learned: ["edne"],
+            words: ["Awaaz"], replacements: [Replacement(spoken: "etme", written: "Aetme")],
+            learned: ["etme"],
             neverLearn: [
                 NeverLearnPair(heard: "cash", written: "cache", reason: .undoneTwice, at: Self.day)
             ])

@@ -82,7 +82,7 @@ Whether it has shown, and was put back in the queue when a take started over it.
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.Queued.parts)
 
-The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid ("5TRAN", 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
+The notices it makes, in order: the rule in question, then the words added beside it, so neither hides the other. A word added beside a rule in question once went unsaid (a digit word, 2026-11-16). One notice when it has only one of them, or learned a rule, which its added notice says.
 
 ### D14. Dictionary words never hide a rule in question
 
@@ -178,7 +178,7 @@ Said in the pill with Undo, as a learned rule is: a word added unseen ("abaz", 2
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.act)
 
-The take's line keeps every added word, so one the notice never showed ("5TRAN", 2026-11-16) can still be found and undone.
+The take's line keeps every added word, so one the notice never showed (a digit word, 2026-11-16) can still be found and undone.
 
 ### D30. Decision logs name words only in Dev
 
@@ -526,7 +526,7 @@ A case-only change is a rule only for a written form that is not ordinary Englis
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:in:knowing:))
 
-Adding the written word is the answer once. When it already is a dictionary word, the matcher has had its chance and never rewrites common words ("Evan" for "ayvon"), so the fix counts toward a rule as other common heard words do. The word must sound like what was heard, at most one sound apart ("Abbas" for awaaz), and not be a typo: a dictionary word is kept wherever the engine writes it, so a stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
+Adding the written word is the answer once. When it already is a dictionary word, the matcher has had its chance and never rewrites common words ("Evan" for "ayvon"), so the fix counts toward a rule as other common heard words do. The word must sound like what was heard, at most one sound apart ("Abyss" for awaaz), and not be a typo: a dictionary word is kept wherever the engine writes it, so a stray one ("abaz", 2026-11-04) kept every "Abaz" heard for awaaz.
 
 ### D88. Resplits and common words need repeated fixes
 
@@ -544,7 +544,7 @@ Fixes made again and again may be one sound apart: "march" for "merge".
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:in:knowing:))
 
-A heard word that is real English, if not a common one, may have been meant: "codec" is the word for an audio format as often as a mishearing of "Codex". Only a heard word the spell checker does not know ("Avas", "Versell") learns at once.
+A heard word that is real English, if not a common one, may have been meant: "gimbal" is the word for a camera mount as often as a mishearing of a tool called "gimbax". Only a heard word the spell checker does not know ("Avas", "Zersell") learns at once.
 
 ### D91. Common heard words learn only with a neighbour
 
@@ -568,7 +568,7 @@ The conflicts, the blast radius and the evidence, for a candidate that passed ev
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.isTypo(_:heard:knowing:))
 
-Whether the written side looks like a typo the person made while fixing. The spell checker flags a word, then suggests the heard word, or a common word one letter away, for a word without a capital (a lowercase name such as "awaaz" draws far suggestions, "awaits", which are no sign of a typo); a capitalised word it does not know is most often a name, which is what a fix teaches, so it is a typo only when a suggestion is a dictionary word or the same word with two neighbouring letters swapped, as "Aeden" is for "Aedne".
+Whether the written side looks like a typo the person made while fixing. The spell checker flags a word, then suggests the heard word, or a common word one letter away, for a word without a capital (a lowercase name such as "awaaz" draws far suggestions, "awaits", which are no sign of a typo); a capitalised word it does not know is most often a name, which is what a fix teaches, so it is a typo only when a suggestion is a dictionary word or the same word with two neighbouring letters swapped, as "Aetem" is for "Aetme".
 
 ### D95. Sound alike rule
 
@@ -604,7 +604,7 @@ Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.normalized(_:))
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.stripped(_:))
 
-`text` without a possessive "'s" on its last word, so "Edne's" teaches "Edne". A plural "s" stays: only an apostrophe tells it from a word that ends in "s", as "Postgres" does, and a plural only changes how the rule is keyed, not whether it is right.
+`text` without a possessive "'s" on its last word, so "Etme's" teaches "Etme". A plural "s" stays: only an apostrophe tells it from a word that ends in "s", as "Postgres" does, and a plural only changes how the rule is keyed, not whether it is right.
 
 ### D101. Removing a fix-added word goes to Never learn
 
@@ -706,7 +706,7 @@ A word and a replacement may share a heard side; editing either keeps it.
 
 Where: `Tests/AwaazTests/DictionaryRowsTests.swift` (DictionaryRowsTests.aWordAFixAddedSaysSoAndListsAsLearned)
 
-A word a fix added looked exactly like one the person typed, so "abaz" and "5TRAN" sat in the dictionary unseen (2026-11-16).
+A word a fix added looked exactly like one the person typed, so "abaz" and a digit word sat in the dictionary unseen (2026-11-16).
 
 ### D118. Removing a learned word blocks relearning
 
@@ -814,7 +814,7 @@ A message that changes a learned rule back and adds a word still asks about the 
 
 Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aWordAddedBesideAMisfireStillAsksAboutTheRule)
 
-Then the word it added, which the question once hid ("5TRAN", 2026-11-16).
+Then the word it added, which the question once hid (a digit word, 2026-11-16).
 
 ### D136. Digit fix traced to its take
 
@@ -964,7 +964,7 @@ The lines under a take's text: what its fixes did and what the dictionary change
 
 Where: `Tests/AwaazTests/TakeLineTests.swift` (TakeLineTests.aWordAddedForADigitSaysSoWithUndo)
 
-A word added for a digit kept no line, so when its notice never showed it was added without a trace ("5TRAN", 2026-11-16).
+A word added for a digit kept no line, so when its notice never showed it was added without a trace (a digit word, 2026-11-16).
 
 ### D161. Learned count matches the Learned tab
 
@@ -980,9 +980,9 @@ The words it knows; none by default, so a heard word counts as a mishearing.
 
 ### D163. Awaaz heard with a v
 
-Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.realFixesOfAwaazFromTheFirstTry)
+Where: `Tests/AwaazWritingTests/FixLearnerTests.swift` (FixLearnerTests.fixesLikeTheFirstTryOfAwaaz)
 
-Real fixes, 2026-10-04: the engine hears "awaaz" with a "v".
+Real fixes, 2026-10-04: the engine hears "awaaz" with a "v". The test's other two fixes use made-up words of the same shape.
 
 ### D164. Run together words learn nothing from one fix
 
@@ -1066,7 +1066,7 @@ if undone, removed and reverted climb toward learned, it is guessing.
 
 Where: `Sources/AwaazStore/ReplacementRecord.swift` (ReplacementRecord.feedsMatcher)
 
-and for a learned one until the person has changed its output back. A learned word reaching near misses at once is the point of learning it: Parakeet wrote Vercel as "vercell", "versell" and "versal" in three takes (2026-10-04), and a rule per spelling fixed none of the next. Common words like "Edna" stay out of its reach anyway.
+and for a learned one until the person has changed its output back. A learned word reaching near misses at once is the point of learning it: in three takes (2026-10-04) Parakeet wrote a dictionary word three ways, each a sound or two off, and a rule per spelling fixed none of the next. The tests use a made-up word of that kind, Zercel, heard as "zersell", "zersel" and "zersal". Common words like "Edna" stay out of its reach anyway.
 
 ### D178. Learned rule reverts feed the health line
 
@@ -1186,7 +1186,7 @@ two fixes and one take left as heard is not enough.
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.closeSpelling)
 
-One in three lets name variants through, Rita and Ritha, and little else.
+One in three lets name variants through, as the made-up "Athlas" for "Atlas", and little else.
 
 ### D198. Single word pastes never teach
 
@@ -1198,7 +1198,7 @@ A single-word paste changes all of itself, so it never teaches: too little conte
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.mostWords)
 
-a mishearing spans a word or a short phrase ("a mirror" for "Amire"), never a clause.
+a mishearing spans a word or a short phrase ("a carrot" for "Acare"), never a clause.
 
 ### D200. Learner errs toward learning nothing, stays pure
 

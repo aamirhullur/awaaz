@@ -60,22 +60,22 @@ extension OffscreenUI {
             notice(
                 "added, first ever", shows: ["topLine", "keys", "keys.cap", "button", "lines"],
                 .added(
-                    [.init(old: "a edne", new: "Aedne")], ownsKeys: true, firstEver: true)),
+                    [.init(old: "a etme", new: "Aetme")], ownsKeys: true, firstEver: true)),
             notice(
                 "added, three", shows: ["topLine", "button"],
                 .added(
                     [
-                        .init(old: "a edne", new: "Aedne"),
+                        .init(old: "a etme", new: "Aetme"),
                         .init(old: "post gres", new: "Postgres"),
                         .init(old: "g r d b", new: "GRDB"),
                     ], ownsKeys: false, firstEver: false)),
-            notice("removed, put back", shows: ["button"], .removed(puttingBack: "a edne")),
+            notice("removed, put back", shows: ["button"], .removed(puttingBack: "a etme")),
             notice("removed", .removed),
             notice("rule back", .ruleBack(heard: "post gres", written: "Postgres")),
             notice("undone twice", .undoneTwice),
             notice(
                 "misfire", shows: ["topLine", "button"],
-                .misfire(written: "Aedne", rule: "a edne to Aedne")),
+                .misfire(written: "Aetme", rule: "a etme to Aetme")),
         ]
 
         @Test func noDrawnElementTouchesAnotherOrTheCardsEdge() async throws {

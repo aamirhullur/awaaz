@@ -355,12 +355,12 @@ import Testing
         try withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             var changed = Self.record()
-            changed.rawText = "log into edne and post grass"
-            changed.finalText = "log into Aedne and Postgres"
+            changed.rawText = "log into etme and post grass"
+            changed.finalText = "log into Aetme and Postgres"
             changed.dictionaryChanges = [
                 DictionaryChange(
-                    heard: "edne", written: "Aedne", range: 9..<14,
-                    origin: .replacement(Replacement(spoken: "edne", written: "Aedne"))),
+                    heard: "etme", written: "Aetme", range: 9..<14,
+                    origin: .replacement(Replacement(spoken: "etme", written: "Aetme"))),
                 DictionaryChange(
                     heard: "post grass", written: "Postgres", range: 19..<27,
                     origin: .matcher(term: "Postgres")),
@@ -401,8 +401,8 @@ import Testing
         try withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             var passed = Self.record()
-            passed.rawText = "um so the tailscale thing"
-            passed.liveText = "Um, so the tail scale thing."
+            passed.rawText = "um so the tidefield thing"
+            passed.liveText = "Um, so the tide field thing."
             let live = Self.record(startedAt: Date(timeIntervalSinceReferenceDate: 780_000_100))
             try store.save(passed, audio: nil)
             try store.save(live, audio: nil)

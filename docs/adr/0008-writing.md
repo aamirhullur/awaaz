@@ -148,7 +148,7 @@ The dictionary words as written, which the text keeps wherever it already has th
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (gluedTerms)
 
-The dictionary's words glued together by punctuation, as "claude.md" is.
+The dictionary's words glued together by punctuation, as "flayt.md" is.
 
 ### D28. Screen words match only via screenMatches
 
@@ -166,7 +166,7 @@ An ordinary English word's near misses are mostly ordinary English too, as "chro
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
 
-Words glued together by punctuation without a space, as in "claude.md", "executor.sh" or "a/b", are one word to the reader: no run starts or ends inside one.
+Words glued together by punctuation without a space, as in "flayt.md", "executor.sh" or "a/b", are one word to the reader: no run starts or ends inside one.
 
 ### D31. Never change part of a written dictionary word
 
@@ -178,7 +178,7 @@ A run may hold a dictionary word as written only whole, as "Claude" in "Claude c
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:))
 
-A glued word the dictionary has as written stays, even where another glued dictionary word sounds like it: "cloud.md" and "claude.md" never swap.
+A glued word the dictionary has as written stays, even where another glued dictionary word sounds like it: "float.md" and "flayt.md" never swap.
 
 ### D33. Line break counts as a sentence start
 
@@ -196,13 +196,13 @@ Whether the heard part of a glued word may stand for the dictionary's: letters o
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (writtenRuns)
 
-The runs of words that already are a dictionary word as written, which stay as they are. They are kept by their first word, so a run is checked only against the few that could overlap it: checking every one took 92 ms of CPU time for a 9,600-word take of "Emdia" with Emdia in the dictionary, and 35 ms by first word (optimized build, median of three runs, 2026-12-05).
+The runs of words that already are a dictionary word as written, which stay as they are. They are kept by their first word, so a run is checked only against the few that could overlap it: checking every one took 92 ms of CPU time for a 9,600-word take of one dictionary word repeated, with that word in the dictionary, and 35 ms by first word (optimized build, median of three runs, 2026-12-05).
 
 ### D36. Digits read as words match exactly only
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
 
-A digit is also read as the word it says, so "5tran" and "5 tran" are spelled like fivetran: an exact spelling only, never a near miss.
+A digit is also read as the word it says, so "5trox" and "5 trox" are spelled like fivetrox: an exact spelling only, never a near miss.
 
 ### D37. Single dictionary words never make common words
 
@@ -226,13 +226,13 @@ A screen word only rejoins here; a single word is `screenMatches`'s.
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:))
 
-The sound ignores digits, so a near miss must keep them: "Qwen3" is not "Qwen".
+The sound ignores digits, so a near miss must keep them: "Qorra3" is not "Qorra".
 
 ### D41. Rules for screen-word replacement
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
 
-The words on screen that may replace a single heard word, a few letters apart at most, when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or both with a vowel, when the screen shows the heard word less than half as often. A common one needs the same sound, and becomes only a dictionary word or a capitalised name with its first letter: "cloud" becomes "Claude", "worked" never becomes "workday". Recasing is for names: "grok" becomes "Grok", "done" never "Done". A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name a cloud. Each match ranks behind any dictionary match over the same words.
+The words on screen that may replace a single heard word, a few letters apart at most, when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or both with a vowel, when the screen shows the heard word less than half as often. A common one needs the same sound, and becomes only a dictionary word or a capitalised name with its first letter: "cloud" becomes "Claude", "tender" never becomes "tendor". Recasing is for names: "dresk" becomes "Dresk", "done" never "Done". A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name a cloud. Each match ranks behind any dictionary match over the same words.
 
 ### D42. Contractions never become screen words
 
@@ -280,7 +280,7 @@ A sound with its w, h and y sounds left out, which an accent adds or drops: "cla
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.chosen(_:words:))
 
-The matches to apply: closest first, then longest, then leftmost, never two over the same word. A run is dropped when a shorter run inside it matches the same dictionary word, so "a Edne" keeps its "a" and becomes "a Aedne", not "Aedne". The matches are indexed by dictionary word and first word, and the words already taken are marked, so choosing costs the same for each match however long the take. Checking each match against every other took 315 ms of CPU time for a 9,600-word take of "Edne" with Aedne in the dictionary, and 54 ms indexed (optimized build, median of three runs, 2026-12-05).
+The matches to apply: closest first, then longest, then leftmost, never two over the same word. A run is dropped when a shorter run inside it matches the same dictionary word, so "a Etme" keeps its "a" and becomes "a Aetme", not "Aetme". The matches are indexed by dictionary word and first word, and the words already taken are marked, so choosing costs the same for each match however long the take. Checking each match against every other took 315 ms of CPU time for a 9,600-word take of one near miss repeated, with the word it misses in the dictionary, and 54 ms indexed (optimized build, median of three runs, 2026-12-05).
 
 ### D50. Join separators
 
@@ -292,7 +292,7 @@ Whether the separator between two words lets them be read as one run: spaces, or
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (glues)
 
-Whether the separator between two words makes them one word to the reader, as the "." in "claude.md" does: punctuation other than a hyphen, with no space.
+Whether the separator between two words makes them one word to the reader, as the "." in "flayt.md" does: punctuation other than a hyphen, with no space.
 
 ### D52. Word worked out once
 
@@ -310,7 +310,7 @@ Lowercase, letters and digits only, without a possessive "'s".
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (spoken)
 
-`letters` with each run of digits written as the number it says: "fivetran" for "5tran".
+`letters` with each run of digits written as the number it says: "fivetrox" for "5trox".
 
 ### D55. Common words ending in apostrophe s are not possessive
 
@@ -322,7 +322,7 @@ Ends in "'s", which the engine writes on the word it belongs to, and is no commo
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (forms)
 
-Lowercase, letters and digits only: the written form first, then how it sounds when its first letter is said by name, "seemux" for "cmux".
+Lowercase, letters and digits only: the written form first, then how it sounds when its first letter is said by name, "seevix" for "cvix".
 
 ### D57. Lowercase terms adapt case
 
@@ -334,13 +334,13 @@ An all-lowercase word, which follows the capital of a run at the start of a sent
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (glued)
 
-For a word glued together by punctuation without spaces, as "claude.md" is: its parts, lowercase letters and digits, and what is between them. Nil for any other word.
+For a word glued together by punctuation without spaces, as "flayt.md" is: its parts, lowercase letters and digits, and what is between them. Nil for any other word.
 
 ### D59. Lowercase terms capitalise only at sentence start
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Term.text(replacing:startsSentence:))
 
-The text for `source`, following its capitalization when the term adapts case: all caps stays all caps and a capital first letter capitalizes the term. The word as it replaces `source`. An all-lowercase word, as "awaaz" or "cmux", follows a run in capitals, and takes a capital first letter only at the start of a sentence: the engine capitalises a word it took for a name ("Avas"), which the person writes in lowercase.
+The text for `source`, following its capitalization when the term adapts case: all caps stays all caps and a capital first letter capitalizes the term. The word as it replaces `source`. An all-lowercase word, as "awaaz" or "cvix", follows a run in capitals, and takes a capital first letter only at the start of a sentence: the engine capitalises a word it took for a name ("Avas"), which the person writes in lowercase.
 
 ### D60. Digit-led run follows the sentence case
 
@@ -352,7 +352,7 @@ A run that opens with a digit has no capital to follow, so the sentence decides.
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.Term.sounded(_:))
 
-The forms of a word whose first two letters cannot start an English syllable, as "cm" in "cmux" cannot: said with the first letter by name. Empty for any other word, and for one with no vowel after its first letter, an acronym like "MCP".
+The forms of a word whose first two letters cannot start an English syllable, as "cv" in "cvix" cannot: said with the first letter by name. Empty for any other word, and for one with no vowel after its first letter, an acronym like "MCP".
 
 ### D62. Letter names as recognizer writes
 
@@ -364,13 +364,13 @@ How each consonant is said on its own, as a recognizer writes it.
 
 Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey)
 
-How a word sounds, coarsely, after Lawrence Philips' Metaphone: consonants folded to the sound they make ("ph" and "f" alike, "c" as "k" or "s"), vowels dropped except a first one, which is always "A", silent letters ("kn", "wr", "gh" before a consonant) left out. Two words with the same key sound alike in English: "Edne" and "Aedne" are both ATN, "Claud" and "Claude" both KLT. Letters only; digits and everything else are ignored.
+How a word sounds, coarsely, after Lawrence Philips' Metaphone: consonants folded to the sound they make ("ph" and "f" alike, "c" as "k" or "s"), vowels dropped except a first one, which is always "A", silent letters ("kn", "wr", "gh" before a consonant) left out. Two words with the same key sound alike in English: "Etme" and "Aetme" are both ATM, "Claud" and "Claude" both KLT. Letters only; digits and everything else are ignored.
 
 ### D64. Fold only w into v for accents
 
 Where: `Sources/AwaazWriting/PhoneticKey.swift` (PhoneticKey.accentFolded(_:))
 
-`key` with the sounds an Indian English voice merges folded together, so a mishearing across them still sounds alike: "w" as "v" (Parakeet wrote "Avas" and "Avaz" for "awaaz", 2026-10-04). Only what real takes showed: folding "th" into "t" as well made the matcher write "ayvon" over a heard "Aidne", meant as Aedne.
+`key` with the sounds an Indian English voice merges folded together, so a mishearing across them still sounds alike: "w" as "v" (Parakeet wrote "Avas" and "Avaz" for "awaaz", 2026-10-04). Only what real takes showed: folding "th" into "t" as well made the matcher write "ayvon" over a heard "Aitme", meant as Aetme.
 
 ### D65. Doubled letters sound once except cc
 
@@ -478,7 +478,7 @@ Applies every replacement and snippet once, left to right.
 
 Where: `Sources/AwaazWriting/Shaper.swift` (Shaper.match(at:in:using:))
 
-The highest priority rule whose trigger starts at `start`, with the index of its last token and whether that token is the trigger's last word with "'s" on it. The engine writes "ML's" as one word, so a replacement for "ML" has to see through the possessive.
+The highest priority rule whose trigger starts at `start`, with the index of its last token and whether that token is the trigger's last word with "'s" on it. The engine writes "MV's" as one word, so a replacement for "MV" has to see through the possessive.
 
 ### D83. A removed word cannot own the possessive
 
@@ -558,23 +558,23 @@ Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLea
 
 The provenance path pastes byte for byte what the dictionary and the shaper always did.
 
-### D96. Matcher fixture from real misheard takes
+### D96. Matcher fixture of made-up names
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.matcher)
 
-Words from real takes the live engine got wrong, plus a few that look like common words.
+Made-up names with misheard forms of the kinds the live engine writes, such as a split word, a first letter said by name or a near spelling, beside well-known names and everyday words that look like common words and must stay as heard.
 
 ### D97. Digits read as the word they say
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests digit test)
 
-Parakeet wrote Fivetran as "5tran", "5 tran" and "5TRAN" in one day (2026-11-16), after a fix had added fivetran to the dictionary, and only "five tran" came out right.
+In one day (2026-11-16) Parakeet wrote a dictionary word with a number in its sound three ways, a digit glued on, a digit and a space, and all capitals, after a fix had added the word to the dictionary, and only the number spelled out came out right. The test uses a made-up word of that shape, fivetrox: "5trox", "5 trox" and "5TROX".
 
 ### D98. Replacement written side is matched
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests written side test)
 
-The Dictionary page keeps words as replacements: what they write is matched too, here from a real dictionary on 2026-10-04.
+The Dictionary page keeps words as replacements: what they write is matched too, here with made-up replacements and misheard forms.
 
 ### D99. Accent merged sounds reach uncommon word
 
@@ -586,7 +586,7 @@ Parakeet's spellings of "awaaz" in real takes, 2026-10-04: a "v" for the "w".
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests glued names test)
 
-Parakeet's spellings of "claude.md" in real takes, 2026-11-18: the name misheard, the ".md" kept.
+In real takes (2026-11-18) Parakeet wrote a dictionary file name with its name part as a common word that sounds the same, and the ".md" kept. The test uses a made-up name of that shape, flayt.md: "float.md", "flit.md" and "flat.md".
 
 ### D105. Replay decodes only what it reads
 
@@ -634,7 +634,7 @@ the Dictionary page keeps a word to know as a replacement, its two sides matchin
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher)
 
-Parakeet Unified hears English with no bias, so a dictionary word comes out as the sounds it is made of: "T3 code" for "T3 Code", "Edne" for "Aedne", "see mux" for "cmux". The matcher looks at every run of one to three words joined by spaces or hyphens and writes the dictionary word over it when the run spells the word apart from case, spaces and hyphens, or misses it by a letter or two while sounding the same. Everything outside a replaced run is kept byte for byte, punctuation and spacing included. A wrong change is worse than a missed one. A near miss never replaces a run made only of common English words or one with a number in it, never adds or drops a digit, never reaches a dictionary word that is itself a common word, and needs four letters on both sides. Capitals the engine wrote for a name it heard as letters, as "MDA" for Emdia, are also read as those letters' names (D125), in runs of up to five words. A single common word is never recased, and text that already is a dictionary word stays. A run's last word is matched without a possessive "'s", which the dictionary word then keeps: "Edne's" becomes "Aedne's". A contraction ("don't", "what's") never becomes a word on screen. A word glued together by punctuation, as "claude.md" is, is matched only whole and only against a dictionary word glued by the same punctuation. It becomes that word when at least one part is spelled the same and every other part sounds the same, with as many beats and the same first letter: "cloud.md", "clot.md" and "clod.md" become "claude.md", and "crowd.md", "see/mux" and "building.md" stay. The punctuation and the part spelled the same are the evidence a common word alone ("cloud") is not. Words found on screen when the take started (`ScreenWords`) count for that take only, and only as single words, apart from rejoining a split one ("open usage" for "openusage"). They, and the dictionary words on screen, may replace a single heard word that sounds the same, even a common one ("cloud" for "Claude" while the chat shows Claude), unless the screen shows the heard word about as often, which then was likely meant: at least half as often as the word that would replace it. Less is most likely the same mishearing pasted before, in the thread the take answers. Measured on 2,314 real takes against a real window (2026-11-03): looser rules turned "worked" into "workday" and "dots" into "TODOs", so a common word becomes only a dictionary word or a capitalised name with its first letter, and where a screen word and the dictionary both match, the dictionary wins.
+Parakeet Unified hears English with no bias, so a dictionary word comes out as the sounds it is made of, as the tests' made-up names show: "Q7 desk" for "Q7 Desk", "Etme" for "Aetme", "see vix" for "cvix". The matcher looks at every run of one to three words joined by spaces or hyphens and writes the dictionary word over it when the run spells the word apart from case, spaces and hyphens, or misses it by a letter or two while sounding the same. Everything outside a replaced run is kept byte for byte, punctuation and spacing included. A wrong change is worse than a missed one. A near miss never replaces a run made only of common English words or one with a number in it, never adds or drops a digit, never reaches a dictionary word that is itself a common word, and needs four letters on both sides. Capitals the engine wrote for a name it heard as letters, as "RVA" for Arvia, are also read as those letters' names (D125), in runs of up to five words. A single common word is never recased, and text that already is a dictionary word stays. A run's last word is matched without a possessive "'s", which the dictionary word then keeps: "Etme's" becomes "Aetme's". A contraction ("don't", "what's") never becomes a word on screen. A word glued together by punctuation, as "flayt.md" is, is matched only whole and only against a dictionary word glued by the same punctuation. It becomes that word when at least one part is spelled the same and every other part sounds the same, with as many beats and the same first letter: "float.md", "flit.md" and "flat.md" become "flayt.md", and "fright.md", "see/vix" and "harbor.md" stay. The punctuation and the part spelled the same are the evidence a common word alone ("float") is not. Words found on screen when the take started (`ScreenWords`) count for that take only, and only as single words, apart from rejoining a split one ("drift lane" for "driftlane"). They, and the dictionary words on screen, may replace a single heard word that sounds the same, even a common one ("rover" for "Rovar" while the chat shows Rovar), unless the screen shows the heard word about as often, which then was likely meant: at least half as often as the word that would replace it. Less is most likely the same mishearing pasted before, in the thread the take answers. Measured on 2,314 real takes against a real window (2026-11-03): looser rules turned common words into screen words that sound the same but are no name, one in lowercase and one with capitals inside (in made-up words, "tender" into "tendor" and "basil" into "BaZil"), so a common word becomes only a dictionary word or a capitalised name with its first letter, and where a screen word and the dictionary both match, the dictionary wins.
 
 ### D113. Prompt is the bake-off prompt per profile
 
@@ -652,7 +652,7 @@ a long chat holds thousands, and the matcher's reach grows with every one.
 
 Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords)
 
-for that take only. The right spelling of a misheard name is usually already on screen ("Claude" in the chat the take answers), and the engine has no dictionary of its own (vocabulary boosting was dropped on 2026-10-22: it swapped far more words wrongly than it fixed). Nothing here is stored; it lives as long as the take. A word counts when it is not common English ("Grok", "mobbin"), or when the screen writes a common word as a name more often than as an ordinary word: "Claude" capitalised inside a sentence more often than "claude" in lowercase. Only a capital right after a lowercase word says so ("I asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals, says nothing, so labels and titles ("Settings", "New Thread", "Claude Code") never make one count, and a label read beside another ("3 unread Done") rarely does twice. A word in capitals is a heading or an acronym, never kept.
+for that take only. The right spelling of a misheard name is usually already on screen ("Claude" in the chat the take answers), and the engine has no dictionary of its own (vocabulary boosting was dropped on 2026-10-22: it swapped far more words wrongly than it fixed). Nothing here is stored; it lives as long as the take. A word counts when it is not common English ("Dresk", "mobbin"), or when the screen writes a common word as a name more often than as an ordinary word: "Claude" capitalised inside a sentence more often than "claude" in lowercase. Only a capital right after a lowercase word says so ("I asked Claude"), and twice: one at the start of a line or a sentence, or in a run of capitals, says nothing, so labels and titles ("Settings", "New Thread", "Claude Code") never make one count, and a label read beside another ("3 unread Done") rarely does twice. A word in capitals is a heading or an acronym, never kept.
 
 ### D116. Dictionary matcher runs before shaping
 
@@ -712,25 +712,25 @@ A meeting line is a record of what people said on a call, and most of it comes f
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.lettersSaid(_:source:range:startsSentence:))
 
-The engine writes a name it does not know as the letters it sounds like: "MDA" for Emdia, said "em-dee-uh", in a meeting test on 2026-12-04 with Emdia in the dictionary. A run of two to five capitals, as one word ("MDA"), one letter a word ("M D A", "M-D-A") or dotted ("M.D.A."), is also read as its letters' names (D126), "emdia", and that reading becomes a dictionary word only when it spells it exactly. Capitals mixed with longer words ("MD A") are words side by side, not one name, and letters match only as a whole run (D130). A run whose letters are a common word stays, which keeps the acronyms people say most (API, AWS, CEO, PR, URL, SQL, ML), since wordfreq holds them, as does one on the list of well-known acronyms (D129) or one the person's own dictionary, replacements or snippets use (D132). Only an uncommon single dictionary word is reached (D29), and only as it is written: the engine writes a common word it knows, and a recognizer spelling (D61) is the engine's sound for a word, not letters' names. With Mdia in the dictionary, whose recognizer spelling is "emdia", "MDA" became Mdia in review on 2026-12-05; it stays. A near miss of the reading is never enough. The only real evidence is an exact reading, and in review on 2026-12-05 near misses turned acronyms on no list into names: "Our AML checks passed." became "Our Emel checks passed.", RTI and RTE became Arti, EDI Edie, EHR Achar and DBA Tibia. No list is complete, and each gap would err toward a wrong rewrite. Measured on 2026-12-04 and 2026-12-05 by replaying the person's takes. 4,651 real dictate takes with the person's dictionary plus Emdia, with or without 441 uncommon names from /usr/share/dict/propernames, came out exactly as before the letters rule. So did 248 capital runs from those takes and common acronyms, each said three ways (744 sentences), against that dictionary or those names. Against all 217,705 uncommon words of /usr/share/dict/words, 24 of the 744 changed on the first version, the eight acronyms of D129; none did once they were listed, nor with exact readings only (2026-12-05). Those word lists are light on given names, so an exact collision can still slip through until its acronym is listed.
+The engine writes a name it does not know as the letters it sounds like: it wrote three capitals for a dictionary name in a meeting test on 2026-12-04, and the tests use the made-up "RVA" for Arvia, said "ar-vee-uh", in that shape. A run of two to five capitals, as one word ("RVA"), one letter a word ("R V A", "R-V-A") or dotted ("R.V.A."), is also read as its letters' names (D126), "arvia", and that reading becomes a dictionary word only when it spells it exactly. Capitals mixed with longer words ("RV A") are words side by side, not one name, and letters match only as a whole run (D130). A run whose letters are a common word stays, which keeps the acronyms people say most (API, AWS, CEO, PR, URL, SQL, ML), since wordfreq holds them, as does one on the list of well-known acronyms (D129) or one the person's own dictionary, replacements or snippets use (D132). Only an uncommon single dictionary word is reached (D29), and only as it is written: the engine writes a common word it knows, and a recognizer spelling (D61) is the engine's sound for a word, not letters' names. With a name like Rvia in the dictionary, whose recognizer spelling is "arvia", "RVA" became Rvia in that shape in review on 2026-12-05; it stays. A near miss of the reading is never enough. The only real evidence is an exact reading, and in review on 2026-12-05 near misses turned acronyms on no list into names: "Our AML checks passed." became "Our Emel checks passed.", RTI and RTE became Arti, EDI Edie, EHR Achar and DBA Tibia. No list is complete, and each gap would err toward a wrong rewrite. Measured on 2026-12-04 and 2026-12-05 by replaying the person's takes. 4,651 real dictate takes with the person's dictionary plus that name, with or without 441 uncommon names from /usr/share/dict/propernames, came out exactly as before the letters rule. So did 248 capital runs from those takes and common acronyms, each said three ways (744 sentences), against that dictionary or those names. Against all 217,705 uncommon words of /usr/share/dict/words, 24 of the 744 changed on the first version, the eight acronyms of D129; none did once they were listed, nor with exact readings only (2026-12-05). Those word lists are light on given names, so an exact collision can still slip through until its acronym is listed.
 
 ### D126. Letter names as names spell them
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (letterSpellings)
 
-How each letter's name is spelled inside a name, one way each: "em", "di" and "a" make "emdia" for "MDA". A name writes the vowel short ("di", as in Emdia, not "dee"), so a reading letter by letter spells the name, where the recognizer's own spellings (D62) do not ("emdeeay").
+How each letter's name is spelled inside a name, one way each: "ar", "vi" and "a" make "arvia" for "RVA". A name writes the vowel short ("vi", as in Arvia, not "vee"), so a reading letter by letter spells the name, where the recognizer's own spellings (D62) do not ("arveeay").
 
 ### D127. A dotted run's last dot
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.dotEndsSentence(_:next:))
 
-The dot after the last of a run of dotted letters belongs to the letters, so it goes with them ("I met M.D.A. yesterday" becomes "I met Emdia yesterday"), unless it also ends the sentence: at the end of the text, or before a line break or a capital, past any closing quotes and brackets ("(I met M.D.A.) Then lunch" keeps it). Without looking past them, `She said, "I met M.D.A."` lost its full stop in review on 2026-12-04. An ellipsis keeps every dot: taking one turned "I met M.D.A... and then" into "I met Emdia.. and then" in review on 2026-12-05.
+The dot after the last of a run of dotted letters belongs to the letters, so it goes with them ("I met R.V.A. yesterday" becomes "I met Arvia yesterday"), unless it also ends the sentence: at the end of the text, or before a line break or a capital, past any closing quotes and brackets ("(I met R.V.A.) Then lunch" keeps it). Without looking past them, `She said, "I met R.V.A."` lost its full stop in that shape in review on 2026-12-04. An ellipsis keeps every dot: taking one turned "I met R.V.A... and then" into "I met Arvia.. and then" in that shape in review on 2026-12-05.
 
 ### D128. Matcher fixture for letters said by name
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.lettersSaidByName)
 
-"MDA" for Emdia is the engine's spelling from a meeting test on 2026-12-04, with Emdia in the person's dictionary. Giemdia and Elenemdia stand for the other shapes: four letters one to a word, and five letters in one word.
+Arvia, heard as "RVA", is a made-up name in the shape of the engine's spelling from a meeting test on 2026-12-04, three capitals for a name in the person's dictionary. Giarvia and Elenarvia stand for the other shapes: four letters one to a word, and five letters in one word.
 
 ### D129. Well-known acronyms stay
 
@@ -742,16 +742,16 @@ A run of capitals whose letters are a well-known acronym stays, even where its l
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.standsAlone(_:_:words:tokens:))
 
-Capitals are read as letters said by name (D125) only as the whole run. A single capital beside them, joined by a space or hyphen, makes them part of longer letters, and a digit joined to them without a space makes them an identifier: in review on 2026-12-04, "X Y Z M D A" became "X Y Z Emdia" and "Set the value to MDA-2." became "Emdia-2". The pronoun I is a single capital too, so "the MDA I met" stays: the rule cannot tell it from a letter, and a missed name is better than a wrong one (D112). A capital word with a digit in it ("MDA2") is never letters at all. A lowercase word joined by a hyphen marks an acronym too ("MDA-based", "MDA-compliant", "non-MDA"): a name rarely takes a word that way, and a wrong rewrite of words like "API-based" is worse than a missed "Emdia-based".
+Capitals are read as letters said by name (D125) only as the whole run. A single capital beside them, joined by a space or hyphen, makes them part of longer letters, and a digit joined to them without a space makes them an identifier: in review on 2026-12-04, "X Y Z R V A" became "X Y Z Arvia" and "Set the value to RVA-2." became "Arvia-2" in that shape. The pronoun I is a single capital too, so "the MDA I met" stays: the rule cannot tell it from a letter, and a missed name is better than a wrong one (D112). A capital word with a digit in it ("MDA2") is never letters at all. A lowercase word joined by a hyphen marks an acronym too ("MDA-based", "MDA-compliant", "non-MDA"): a name rarely takes a word that way, and a wrong rewrite of words like "API-based" is worse than a missed "Arvia-based".
 
 ### D131. Initials before a name stay
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.beforeName(_:next:))
 
-Capitals followed by a space and a capitalized word are a person's initials before their surname, dotted or not, with or without the last dot: with Jaarar in the dictionary, "J.R.R. Tavelmoor wrote it." became "Jaarar. Tavelmoor wrote it." in review on 2026-12-04, and "J R R Tavelmoor" and "JRR Tavelmoor" read the same. They stay. A dot after letters written without dots ends the sentence, so "Thanks, MDA. See you" still becomes "Thanks, Emdia. See you". A sentence that ends on dotted letters before the next one starts reads the same ("I met M.D.A. Then lunch") and stays too, since a missed name is better than a wrong one (D112); a line break or a closing bracket or quote between them shows the sentence ended (D127).
+Capitals followed by a space and a capitalized word are a person's initials before their surname, dotted or not, with or without the last dot: with Jaarar in the dictionary, "J.R.R. Tavelmoor wrote it." became "Jaarar. Tavelmoor wrote it." in review on 2026-12-04, and "J R R Tavelmoor" and "JRR Tavelmoor" read the same. They stay. A dot after letters written without dots ends the sentence, so "Thanks, RVA. See you" still becomes "Thanks, Arvia. See you". A sentence that ends on dotted letters before the next one starts reads the same ("I met R.V.A. Then lunch") and stays too, since a missed name is better than a wrong one (D112); a line break or a closing bracket or quote between them shows the sentence ended (D127).
 
 ### D132. Letters the person's own words use stay
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:replacements:holding:screen:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.dictionary(for:screen:expandsSnippets:), TakeCoordinator.lineDictionary(locale:screen:reusing:))
 
-Capitals stay as heard, even where their letters said by name spell a dictionary word (D125), when the person's own words use those letters: a dictionary entry, any replacement's spoken side, or the trigger of a snippet the take expands, as the whole entry or any one word in it, with or without a plural "s". An acronym in the person's dictionary then matches as itself (D112), even beside a name its letters spell: with MDA and Emdia in the dictionary, "M D A" becomes MDA and "M.D.A." stays, and with "MDAs" or "MDA guidelines" in it, "M D A" stays. The matcher runs before replacements and snippets (D116, D124), so in review with Emdia in the dictionary a replacement from MDA to "minimum daily amount" lost "the MDA for iron" to Emdia (2026-12-05), and so did a snippet triggered by MDA (2026-12-07). Every replacement holds its letters, not only those that feed near misses: a learned rule joins the matcher only once its reach has loaded (ADR 0009 D38) and never after a revert (ADR 0009 D177), while the shaper applies them all. Holding only ever keeps letters as heard. A meeting line drops snippets (D124), so only replacements hold its letters.
+Capitals stay as heard, even where their letters said by name spell a dictionary word (D125), when the person's own words use those letters: a dictionary entry, any replacement's spoken side, or the trigger of a snippet the take expands, as the whole entry or any one word in it, with or without a plural "s". An acronym in the person's dictionary then matches as itself (D112), even beside a name its letters spell: with RVA and Arvia in the dictionary, "R V A" becomes RVA and "R.V.A." stays, and with "RVAs" or "RVA guidelines" in it, "R V A" stays. The matcher runs before replacements and snippets (D116, D124), so in review with a name in the dictionary a replacement from its letters to what they stand for lost the letters to the name (2026-12-05), and so did a snippet triggered by them (2026-12-07); the tests show it with RVA, "recommended vitamin amount" and Arvia. Every replacement holds its letters, not only those that feed near misses: a learned rule joins the matcher only once its reach has loaded (ADR 0009 D38) and never after a revert (ADR 0009 D177), while the shaper applies them all. Holding only ever keeps letters as heard. A meeting line drops snippets (D124), so only replacements hold its letters.

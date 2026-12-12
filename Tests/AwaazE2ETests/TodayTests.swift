@@ -89,7 +89,7 @@ extension E2E {
                 #expect(
                     words == [
                         "Heard flicker pro, now written Flickr Pro",
-                        "Heard tail scale, now written Tailscale",
+                        "Heard tide field, now written Tidefield",
                     ])
                 #expect(app.elements(.containing("From your fix in Notes")).count == 1)
             }

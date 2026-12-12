@@ -56,7 +56,7 @@ import Testing
     func aPruneDropsThePendingFixesTooOldToCount(retention: TakeRetention) async throws {
         try await withPruner { pruner, store, _ in
             let old = PendingFix(
-                heard: "edne", written: "Aedne", takeID: UUID(),
+                heard: "etme", written: "Aetme", takeID: UUID(),
                 at: Self.now.addingTimeInterval(-31 * 86_400))
             let recent = PendingFix(
                 heard: "post grass", written: "Postgres", takeID: UUID(),
@@ -123,7 +123,7 @@ import Testing
             try store.deleteAllTakes()
             try store.recordPendingFix(
                 PendingFix(
-                    heard: "edne", written: "Aedne", takeID: UUID(),
+                    heard: "etme", written: "Aetme", takeID: UUID(),
                     at: Self.now.addingTimeInterval(-31 * 86_400)))
             let history = HistoryModel()
             history.store = store

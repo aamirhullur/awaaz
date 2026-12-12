@@ -104,10 +104,10 @@ import Testing
             try store.save(record, audio: nil)
             try store.addWord("Awaaz")
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "Aedne"), appName: "Slack",
+                Replacement(spoken: "etme", written: "Aetme"), appName: "Slack",
                 takeID: record.id, at: day)
             let pending = PendingFix(
-                heard: "supa base", written: "Supabase", takeID: record.id, at: day)
+                heard: "kona base", written: "Konabase", takeID: record.id, at: day)
             let retained = PendingFix(
                 heard: "other", written: "Other", takeID: old.id, at: old.startedAt)
             try store.recordPendingFix(pending)

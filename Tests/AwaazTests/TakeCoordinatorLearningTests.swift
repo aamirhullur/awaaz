@@ -13,8 +13,8 @@ import Testing
 
 // ADR 0009 D124
 @Suite(.serialized) struct TakeCoordinatorLearningTests {
-    static let edne = "log into Edne and check the claim"
-    static let aedne = "log into Aedne and check the claim"
+    static let etme = "log into Etme and check the claim"
+    static let aetme = "log into Aetme and check the claim"
 
     struct Rig {
         let coordinator: TakeCoordinator
@@ -40,7 +40,7 @@ import Testing
     }
 
     func withRig(
-        takes: [String] = [edne], learn: Bool = true, fallback: Bool = false,
+        takes: [String] = [etme], learn: Bool = true, fallback: Bool = false,
         setUp: (TakeStore) throws -> Void = { _ in }, _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -150,23 +150,23 @@ import Testing
     @Test func aFixedWordIsLearnedAndAnnounced() async throws {
         try await withRig { rig in
             try await speak(rig)
-            #expect(rig.pastes.texts.last == Self.edne + " ")
+            #expect(rig.pastes.texts.last == Self.etme + " ")
             #expect(rig.watcher?.watched.count == 1)
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             #expect(await eventually { rig.notice != nil })
             let record = try #require(rig.records.first)
-            #expect(record.replacement == Replacement(spoken: "edne", written: "Aedne"))
+            #expect(record.replacement == Replacement(spoken: "etme", written: "Aetme"))
             #expect(record.origin == .learned)
             #expect(record.appName == "Notes")
-            #expect(rig.vocabulary.vocabulary.learned == ["edne"])
+            #expect(rig.vocabulary.vocabulary.learned == ["etme"])
             let notice = try #require(rig.notice)
-            #expect(notice.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+            #expect(notice.changes == [PreviewNotice.Change(old: "Etme", new: "Aetme")])
             #expect(notice.caption == "Added to your dictionary")
             #expect(notice.showsKeys)
             #expect(notice.showsFirstTimeLines)
             #expect(
                 notice.announcement
-                    == "Aedne added to your dictionary. Undo with Control Option Z.")
+                    == "Aetme added to your dictionary. Undo with Control Option Z.")
         }
     }
 
@@ -191,23 +191,23 @@ import Testing
     @Test func correctingARuleIsAMisfire() async throws {
         try await withRig(setUp: { store in
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
+                Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
         }) { rig in
             try await speak(rig)
-            #expect(rig.pastes.texts.last == Self.aedne + " ")
-            rig.watcher?.deliver(try fixed(rig, to: Self.edne))
+            #expect(rig.pastes.texts.last == Self.aetme + " ")
+            rig.watcher?.deliver(try fixed(rig, to: Self.etme))
             #expect(await eventually { rig.notice != nil })
             #expect(rig.records.first?.timesReverted == 1)
             let notice = try #require(rig.notice)
-            #expect(notice.question == "Your dictionary wrote Aedne. Remove that rule?")
-            #expect(notice.caption.hasPrefix("edne to Aedne, learned in Slack, "))
+            #expect(notice.question == "Your dictionary wrote Aetme. Remove that rule?")
+            #expect(notice.caption.hasPrefix("etme to Aetme, learned in Slack, "))
             #expect(notice.action == "Remove")
             #expect(!notice.showsKeys)
             #expect(await !rig.coordinator.learning.undoKeyPressed())
             rig.preview.noticeActionFrame = CGRect(x: 0, y: 0, width: 10, height: 10)
             #expect(rig.preview.tapNotice(at: CGPoint(x: 5, y: 5)))
             #expect(rig.records.isEmpty)
-            #expect(try rig.store.neverLearnPairs().map(\.heard) == ["edne"])
+            #expect(try rig.store.neverLearnPairs().map(\.heard) == ["etme"])
             #expect(rig.notice?.caption == "Removed from your dictionary")
         }
     }
@@ -379,19 +379,19 @@ import Testing
     // ADR 0009 D134
     @Test func aWordAddedBesideAMisfireStillAsksAboutTheRule() async throws {
         try await withRig(
-            takes: ["log into edne and check the post grass server"],
+            takes: ["log into etme and check the post grass server"],
             setUp: { store in
                 try store.learnReplacement(
-                    Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
+                    Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
             }
         ) { rig in
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "log into Aedne and check the post grass server ")
+            #expect(rig.pastes.texts.last == "log into Aetme and check the post grass server ")
             rig.watcher?.deliver(
-                try fixed(rig, to: "log into edne and check the Postgres server"))
+                try fixed(rig, to: "log into etme and check the Postgres server"))
             #expect(await eventually { rig.notice != nil })
             #expect(rig.records.first?.timesReverted == 1)
-            #expect(rig.notice?.question == "Your dictionary wrote Aedne. Remove that rule?")
+            #expect(rig.notice?.question == "Your dictionary wrote Aetme. Remove that rule?")
             #expect(rig.notice?.action == "Remove")
             #expect(rig.vocabulary.vocabulary.words == ["Postgres"])
             // ADR 0009 D135
@@ -408,20 +408,20 @@ import Testing
 
     // ADR 0009 D136
     @Test func aWordAddedForADigitIsTracedToItsFix() async throws {
-        try await withRig(takes: ["we moved off of 5 tran last quarter for the sync"]) { rig in
+        try await withRig(takes: ["we moved off of 5 trox last quarter for the sync"]) { rig in
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(
-                try fixed(rig, to: "we moved off of 5TRAN last quarter for the sync"))
+                try fixed(rig, to: "we moved off of 5TROX last quarter for the sync"))
             #expect(await eventually { (try? rig.store.fixOutcomes(takes: [take]))?.count == 1 })
             let outcome = try #require(try rig.store.fixOutcomes(takes: [take]).first)
             #expect(outcome.kind == .addedDigitWord)
-            #expect(outcome.spoken == "5 tran")
-            #expect(outcome.written == "5TRAN")
+            #expect(outcome.spoken == "5 trox")
+            #expect(outcome.written == "5TROX")
             let record = try #require(try rig.store.wordRecords().first)
-            #expect(record.word == "5TRAN")
+            #expect(record.word == "5TROX")
             #expect(record.origin == .learned)
-            #expect(record.heard == "5 tran")
+            #expect(record.heard == "5 trox")
             #expect(record.takeID == take)
         }
     }
@@ -453,7 +453,7 @@ import Testing
     @Test func aTakeTheFallbackHeardIsNotWatched() async throws {
         try await withRig(fallback: true) { rig in
             try await speak(rig)
-            #expect(rig.pastes.texts.last == Self.edne + " ")
+            #expect(rig.pastes.texts.last == Self.etme + " ")
             #expect(rig.watchers().isEmpty)
         }
     }
@@ -462,7 +462,7 @@ import Testing
     @Test func theNoticeWaitsThroughTheNextTakeAndShowsAfter() async throws {
         try await withRig { rig in
             try await speak(rig)
-            let result = try fixed(rig, to: Self.aedne)
+            let result = try fixed(rig, to: Self.aetme)
             let fed = rig.recognizer.fed
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == fed + 10 })
@@ -474,7 +474,7 @@ import Testing
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 2 })
             #expect(await rig.clock.run { rig.notice != nil })
-            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Etme", new: "Aetme")])
             // ADR 0009 D139
             #expect(rig.notice?.showsKeys == false)
         }
@@ -484,7 +484,7 @@ import Testing
         try await withRig { rig in
             try await speak(rig)
             rig.preview.phase = .finalizing
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             await rig.coordinator.learning.weighed()
             await rig.clock.advance(by: .milliseconds(300))
             #expect(rig.records.count == 1)
@@ -500,7 +500,7 @@ import Testing
             let fed = rig.recognizer.fed
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == fed + 10 })
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             await rig.coordinator.learning.weighed()
             await rig.clock.advance(by: .milliseconds(300))
             #expect(rig.records.count == 1)
@@ -516,7 +516,7 @@ import Testing
             let fed = rig.recognizer.fed
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed == fed + 10 })
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             await rig.coordinator.learning.weighed()
             #expect(rig.records.count == 1)
             #expect(rig.notice == nil)
@@ -527,7 +527,7 @@ import Testing
             #expect(rig.coordinator.takePhases.contains("finalizing"))
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 2 })
             #expect(await eventually { rig.notice != nil })
-            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Etme", new: "Aetme")])
         }
     }
 
@@ -539,10 +539,10 @@ import Testing
             panel.fixedFrame = CGRect(
                 origin: CGPoint(x: -30_000, y: -30_000), size: panel.frame.size)
             try await speak(rig)
-            rig.preview.setTranscript(committed: Self.edne, volatile: "")
+            rig.preview.setTranscript(committed: Self.etme, volatile: "")
             rig.preview.phase = .finalizing
             #expect(await eventually { rig.preview.isPresented })
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             await rig.coordinator.learning.weighed()
             #expect(rig.records.count == 1)
             #expect(rig.notice == nil)
@@ -565,7 +565,7 @@ import Testing
         try await withRig { rig in
             try await speak(rig)
             rig.preview.phase = .finalizing
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             await rig.coordinator.learning.weighed()
             #expect(rig.records.count == 1)
             #expect(rig.notice == nil)
@@ -580,7 +580,7 @@ import Testing
     @Test func aTakeStartedOverTheNoticeShowsItAgainAfter() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             #expect(await eventually { rig.notice != nil })
             let fed = rig.recognizer.fed
             rig.coordinator.hotkeyEvent(.down)
@@ -592,22 +592,22 @@ import Testing
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 2 })
             #expect(await rig.clock.run { rig.notice != nil })
-            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Etme", new: "Aetme")])
             #expect(rig.notice?.showsFirstTimeLines == true)
             #expect(rig.notice?.showsKeys == false)
-            #expect(rig.records.map(\.replacement.written) == ["Aedne"])
+            #expect(rig.records.map(\.replacement.written) == ["Aetme"])
         }
     }
 
     // ADR 0009 D141
     @Test func twoWordsFromOneMessageMakeOneNotice() async throws {
         let cubectl = "the cubectl config is wrong again today"
-        try await withRig(takes: [Self.edne, cubectl]) { rig in
+        try await withRig(takes: [Self.etme, cubectl]) { rig in
             try await speak(rig)
             try await speak(rig)
             #expect(rig.watcher?.watched.count == 2)
             let message = UUID()
-            let first = try fixed(rig, to: Self.aedne, watched: 0, message: message)
+            let first = try fixed(rig, to: Self.aetme, watched: 0, message: message)
             let second = try fixed(
                 rig, to: "the kubectl config is wrong again today", watched: 1, message: message)
             rig.watcher?.deliver(first)
@@ -617,7 +617,7 @@ import Testing
             let notice = try #require(rig.notice)
             #expect(
                 notice.changes == [
-                    PreviewNotice.Change(old: "Edne", new: "Aedne"),
+                    PreviewNotice.Change(old: "Etme", new: "Aetme"),
                     PreviewNotice.Change(old: "cubectl", new: "kubectl"),
                 ])
             #expect(notice.caption == "2 words added to your dictionary")
@@ -633,9 +633,9 @@ import Testing
 
     // ADR 0009 D142
     @Test func theNoticeIsFreshFromTheSend() async throws {
-        try await withRig(takes: [Self.edne, "the cubectl config is wrong again today"]) { rig in
+        try await withRig(takes: [Self.etme, "the cubectl config is wrong again today"]) { rig in
             try await speak(rig)
-            var result = try fixed(rig, to: Self.aedne, ago: 30)
+            var result = try fixed(rig, to: Self.aetme, ago: 30)
             result.lastEditAfter = 2
             result.endedAfter = 29
             rig.watcher?.deliver(result)
@@ -654,20 +654,20 @@ import Testing
     @Test func theUndoKeyIsTheNoticesWhileItsPasteIsTheNewest() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             await rig.coordinator.undoLastTake()
             #expect(rig.records.isEmpty)
             #expect(rig.coordinator.canUndo)
             let removed = try #require(rig.notice)
             #expect(removed.caption == "Removed from your dictionary")
-            #expect(removed.action == "Put back \"Edne\"")
+            #expect(removed.action == "Put back \"Etme\"")
             let pasted = rig.pastes.texts.count
             await rig.coordinator.undoLastTake()
             #expect(rig.field.value == "log into  and check the claim")
             #expect(rig.pastes.texts.count == pasted + 1)
-            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.pastes.texts.last == "Etme")
             #expect(rig.preview.phase == .undone)
             #expect(rig.coordinator.canUndo)
         }
@@ -676,15 +676,15 @@ import Testing
     @Test func aPutBackNeverAsksTheAppOnTheMainThread() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             rig.field.asks.clear()
             rig.focus.asks.clear()
             await rig.coordinator.undoLastTake()
-            #expect(rig.notice?.action == "Put back \"Edne\"")
+            #expect(rig.notice?.action == "Put back \"Etme\"")
             await rig.coordinator.undoLastTake()
-            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.pastes.texts.last == "Etme")
             #expect(rig.preview.phase == .undone)
             #expect(rig.field.asks.all > 0)
             #expect(rig.field.asks.onMain == 0)
@@ -700,17 +700,17 @@ import Testing
     {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             await rig.coordinator.undoLastTake()
-            #expect(rig.notice?.action == "Put back \"Edne\"")
+            #expect(rig.notice?.action == "Put back \"Etme\"")
             rig.field.movesFocusAfterDeletion = true
             let strokes = rig.pastes.strokes
             await rig.coordinator.undoLastTake()
             #expect(rig.field.value == "log into  and check the claim")
             #expect(rig.pastes.strokes == strokes)
-            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.pastes.texts.last == "Etme")
             #expect(rig.preview.phase == .clipboardFallback)
         }
     }
@@ -718,11 +718,11 @@ import Testing
     @Test func aPutBackChecksTheFieldLastBeforePasting() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             await rig.coordinator.undoLastTake()
-            #expect(rig.notice?.action == "Put back \"Edne\"")
+            #expect(rig.notice?.action == "Put back \"Etme\"")
             let strokes = rig.pastes.strokes
             rig.focus.gate.close()
             let putBack = Task { await rig.coordinator.undoLastTake() }
@@ -739,8 +739,8 @@ import Testing
     @Test func aSecondUndoWhileTheNoticeAsksAboutItsWordLeavesTheTakeAlone() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             rig.field.gate.close()
             let undo = Task { await rig.coordinator.undoLastTake() }
@@ -750,8 +750,8 @@ import Testing
             await undo.value
             await again.value
             #expect(rig.records.isEmpty)
-            #expect(rig.notice?.action == "Put back \"Edne\"")
-            #expect(rig.field.value == Self.aedne)
+            #expect(rig.notice?.action == "Put back \"Etme\"")
+            #expect(rig.field.value == Self.aetme)
             #expect(rig.coordinator.canUndo)
         }
     }
@@ -760,11 +760,11 @@ import Testing
     @Test func aSecondUndoWhileTheWordGoesBackLeavesTheTakeAlone() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             await rig.coordinator.undoLastTake()
-            #expect(rig.notice?.action == "Put back \"Edne\"")
+            #expect(rig.notice?.action == "Put back \"Etme\"")
             rig.field.gate.close()
             let putBack = Task { await rig.coordinator.undoLastTake() }
             #expect(await eventually { rig.field.gate.isHolding })
@@ -772,7 +772,7 @@ import Testing
             rig.field.gate.release()
             await putBack.value
             await again.value
-            #expect(rig.pastes.texts.last == "Edne")
+            #expect(rig.pastes.texts.last == "Etme")
             #expect(rig.preview.phase == .undone)
             #expect(rig.coordinator.canUndo)
         }
@@ -782,7 +782,7 @@ import Testing
     @Test func aStaleUndoLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.edne + " "
+            rig.field.value = Self.etme + " "
             rig.field.showsSelection = false
             let undo = Task { await rig.coordinator.undoLastTake() }
             #expect(await eventually { rig.field.isWatched })
@@ -798,8 +798,8 @@ import Testing
     @Test func aStalePutBackLeavesANewerTakesPillAlone() async throws {
         try await withRig { rig in
             try await speak(rig)
-            rig.field.value = Self.aedne
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne, ending: .timedOut))
+            rig.field.value = Self.aetme
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme, ending: .timedOut))
             #expect(await eventually { rig.notice?.showsKeys == true })
             await rig.coordinator.undoLastTake()
             #expect(rig.notice?.caption == "Removed from your dictionary")
@@ -829,7 +829,7 @@ import Testing
     @Test func theUndoKeyStaysUndoLastTakeWhenANewerPasteExists() async throws {
         try await withRig { rig in
             try await speak(rig)
-            let first = try fixed(rig, to: Self.aedne)
+            let first = try fixed(rig, to: Self.aetme)
             try await speak(rig)
             rig.watcher?.deliver(first)
             #expect(await eventually { rig.notice != nil })
@@ -844,24 +844,24 @@ import Testing
     @Test func undoPutsBackTheLearnedRuleItReplaced() async throws {
         try await withRig { rig in
             try await speak(rig)
-            try rig.store.learnReplacement(Replacement(spoken: "edne", written: "Aidne"))
+            try rig.store.learnReplacement(Replacement(spoken: "etme", written: "Aitme"))
             try rig.store.recordPendingFix(
-                PendingFix(heard: "edne", written: "Aedne", takeID: UUID()))
+                PendingFix(heard: "etme", written: "Aetme", takeID: UUID()))
             rig.vocabulary.reload()
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             #expect(await eventually { rig.notice != nil })
-            #expect(rig.records.map(\.replacement.written) == ["Aedne"])
+            #expect(rig.records.map(\.replacement.written) == ["Aetme"])
             await rig.coordinator.undoLastTake()
-            #expect(rig.records.map(\.replacement.written) == ["Aidne"])
-            #expect(rig.notice?.caption == "Removed. Edne is written as Aidne again.")
+            #expect(rig.records.map(\.replacement.written) == ["Aitme"])
+            #expect(rig.notice?.caption == "Removed. Etme is written as Aitme again.")
         }
     }
 
     // ADR 0009 D146
     @Test func theOneTimeLinesShowOnce() async throws {
-        try await withRig(takes: [Self.edne, "the cubectl config is wrong again today"]) { rig in
+        try await withRig(takes: [Self.etme, "the cubectl config is wrong again today"]) { rig in
             try await speak(rig)
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             #expect(await eventually { rig.notice?.showsFirstTimeLines == true })
             rig.preview.phase = .idle
             try await speak(rig)
@@ -875,14 +875,14 @@ import Testing
     @Test func aLearnedRuleIsAnnouncedAfterNoticesGoQuiet() async throws {
         let words = [
             ("this is thick enough for now", "this is theek enough for now", "theek"),
-            ("ping Rita about the release plan", "ping Ritha about the release plan", "Ritha"),
-            ("tell a mirror the build is ready now", "tell Amire the build is ready now", "Amire"),
+            ("ping Atlas about the release plan", "ping Athlas about the release plan", "Athlas"),
+            ("tell a carrot the build is ready now", "tell Acare the build is ready now", "Acare"),
             (
                 "the post grass server is down again today",
                 "the Postgres server is down again today", "Postgres"
             ),
         ]
-        try await withRig(takes: words.map(\.0) + [Self.edne]) { rig in
+        try await withRig(takes: words.map(\.0) + [Self.etme]) { rig in
             for (index, (_, fixedText, word)) in words.enumerated() {
                 try await speak(rig)
                 rig.watcher?.deliver(try fixed(rig, to: fixedText))
@@ -896,19 +896,19 @@ import Testing
                 }
             }
             try await speak(rig)
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             #expect(await eventually { rig.records.count == 1 })
             #expect(await eventually { rig.notice != nil })
-            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Edne", new: "Aedne")])
+            #expect(rig.notice?.changes == [PreviewNotice.Change(old: "Etme", new: "Aetme")])
         }
     }
 
     // ADR 0009 D148
     @Test func whatAFixLearnedIsKeptOnItsTake() async throws {
-        try await withRig(takes: [Self.edne, "the cubectl config is wrong again today"]) { rig in
+        try await withRig(takes: [Self.etme, "the cubectl config is wrong again today"]) { rig in
             try await speak(rig)
             let first = try #require(rig.watcher?.watched.last?.take)
-            rig.watcher?.deliver(try fixed(rig, to: Self.aedne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
             #expect(await eventually { rig.notice != nil })
             #expect(
                 await eventually {
@@ -916,10 +916,10 @@ import Testing
                 })
             let learned = try #require(try rig.store.fixOutcomes(takes: [first]).first)
             #expect(learned.kind == .learned)
-            #expect(learned.pasted == "Edne")
-            #expect(learned.typed == "Aedne")
-            #expect(learned.spoken == "edne")
-            #expect(learned.written == "Aedne")
+            #expect(learned.pasted == "Etme")
+            #expect(learned.typed == "Aetme")
+            #expect(learned.spoken == "etme")
+            #expect(learned.written == "Aetme")
             #expect(learned.range == 9..<13)
             rig.preview.phase = .idle
             try await speak(rig)
@@ -933,8 +933,8 @@ import Testing
             #expect(quiet.map(\.kind) == [.learned])
             #expect(quiet.map(\.noticed) == [false])
             rig.coordinator.learning.undoLearned(spoken: "cubectl")
-            #expect(rig.records.map(\.replacement.spoken) == ["edne"])
-            #expect(rig.vocabulary.vocabulary.learned == ["edne"])
+            #expect(rig.records.map(\.replacement.spoken) == ["etme"])
+            #expect(rig.vocabulary.vocabulary.learned == ["etme"])
         }
     }
 
@@ -971,53 +971,53 @@ import Testing
     @Test func aRuleRemovedForRevertsIsKeptOnTheTake() async throws {
         try await withRig(setUp: { store in
             try store.learnReplacement(
-                Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
-            try store.recordRevert(spoken: "edne")
+                Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
+            try store.recordRevert(spoken: "etme")
         }) { rig in
             try await speak(rig)
             let take = try #require(rig.watcher?.watched.last?.take)
-            rig.watcher?.deliver(try fixed(rig, to: Self.edne))
+            rig.watcher?.deliver(try fixed(rig, to: Self.etme))
             #expect(await eventually { rig.records.isEmpty })
             #expect(await eventually { (try? rig.store.fixOutcomes(takes: [take]))?.count == 1 })
             let removed = try #require(try rig.store.fixOutcomes(takes: [take]).first)
             #expect(removed.kind == .ruleRemoved)
-            #expect(removed.spoken == "edne")
-            #expect(removed.written == "Aedne")
+            #expect(removed.spoken == "etme")
+            #expect(removed.written == "Aetme")
             #expect(removed.reverts == 2)
-            #expect(removed.pasted == "Aedne")
+            #expect(removed.pasted == "Aetme")
         }
     }
 
     // ADR 0009 D151
     @Test func aRuleChangedBackTwiceInOneEditCountsOneRevert() async throws {
-        let heard = "log into Edne and then ask Edne about the claim"
+        let heard = "log into Etme and then ask Etme about the claim"
         try await withRig(
             takes: [heard],
             setUp: { store in
                 try store.learnReplacement(
-                    Replacement(spoken: "edne", written: "Aedne"), appName: "Slack")
+                    Replacement(spoken: "etme", written: "Aetme"), appName: "Slack")
             }
         ) { rig in
             try await speak(rig)
             #expect(
-                rig.pastes.texts.last == "log into Aedne and then ask Aedne about the claim ")
+                rig.pastes.texts.last == "log into Aetme and then ask Aetme about the claim ")
             let take = try #require(rig.watcher?.watched.last?.take)
             rig.watcher?.deliver(try fixed(rig, to: heard))
             #expect(await eventually { rig.notice != nil })
-            #expect(rig.records.map(\.replacement.spoken) == ["edne"])
+            #expect(rig.records.map(\.replacement.spoken) == ["etme"])
             #expect(rig.records.first?.timesReverted == 1)
             #expect(try rig.store.fixOutcomes(takes: [take]).isEmpty)
-            #expect(rig.notice?.question == "Your dictionary wrote Aedne. Remove that rule?")
+            #expect(rig.notice?.question == "Your dictionary wrote Aetme. Remove that rule?")
         }
     }
 
     // ADR 0009 D152
     @Test func aLearnedRuleTheMatcherWroteForCountsAFiring() async throws {
         try await withRig(
-            takes: ["deploy it to versell today"],
+            takes: ["deploy it to zersell today"],
             setUp: { store in
                 try store.learnReplacement(
-                    Replacement(spoken: "versell", written: "Vercel"), appName: "Slack")
+                    Replacement(spoken: "zersell", written: "Zercel"), appName: "Slack")
             }
         ) { rig in
             // ADR 0009 D153
@@ -1027,7 +1027,7 @@ import Testing
                         .isEmpty
                 })
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(rig.pastes.texts.last == "deploy it to Zercel today ")
             #expect(await eventually { rig.records.first?.firedCount == 1 })
         }
     }
@@ -1035,9 +1035,9 @@ import Testing
     // ADR 0008 D94
     @Test func aTypedRuleTheMatcherWroteForCountsAFiring() async throws {
         try await withRig(
-            takes: ["deploy it to versell today"],
+            takes: ["deploy it to zersell today"],
             setUp: { store in
-                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+                try store.setReplacement(Replacement(spoken: "zersell", written: "Zercel"))
             }
         ) { rig in
             #expect(
@@ -1046,15 +1046,15 @@ import Testing
                         .isEmpty
                 })
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "deploy it to Vercel today ")
+            #expect(rig.pastes.texts.last == "deploy it to Zercel today ")
             #expect(await eventually { rig.records.first?.firedCount == 1 })
         }
     }
 
     // ADR 0009 D154
     @Test(arguments: [
-        ("deploy it to versell's site", "deploy it to Vercel's site "),
-        ("deploy it to versel today", "deploy it to Vercel today "),
+        ("deploy it to zersell's site", "deploy it to Zercel's site "),
+        ("deploy it to zersel today", "deploy it to Zercel today "),
     ])
     func aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring(
         heard: String, pasted: String
@@ -1062,7 +1062,7 @@ import Testing
         try await withRig(
             takes: [heard],
             setUp: { store in
-                try store.setReplacement(Replacement(spoken: "versell", written: "Vercel"))
+                try store.setReplacement(Replacement(spoken: "zersell", written: "Zercel"))
             }
         ) { rig in
             #expect(
@@ -1113,59 +1113,60 @@ import Testing
     // ADR 0009 D158
     @Test func aStoredTakeKeepsWhatTheDictionaryChanged() async throws {
         try await withRig(setUp: { store in
-            try store.setReplacement(Replacement(spoken: "edne", written: "Aedne"))
+            try store.setReplacement(Replacement(spoken: "etme", written: "Aetme"))
         }) { rig in
             try await speak(rig)
             let take = try #require(try rig.store.takes(limit: 1).first)
-            #expect(take.finalText == Self.aedne)
+            #expect(take.finalText == Self.aetme)
             #expect(take.dictionaryChanges.count == 1)
             let change = try #require(take.dictionaryChanges.first)
-            #expect(change.heard == "Edne")
-            #expect(change.written == "Aedne")
+            #expect(change.heard == "Etme")
+            #expect(change.written == "Aetme")
             #expect(change.range == 9..<14)
         }
     }
 
     @Test func aLearnedRuleOutOfReachStillHoldsItsLetters() async throws {
         try await withRig(
-            takes: ["the MDA for iron"],
+            takes: ["the RVA for iron"],
             setUp: { store in
-                try store.addWord("Emdia")
+                try store.addWord("Arvia")
                 try store.learnReplacement(
-                    Replacement(spoken: "mda", written: "minimum daily amount"), appName: "Notes")
-                try store.recordRevert(spoken: "mda")
+                    Replacement(spoken: "rva", written: "recommended vitamin amount"),
+                    appName: "Notes")
+                try store.recordRevert(spoken: "rva")
             }
         ) { rig in
             #expect(
                 await eventually {
-                    rig.vocabulary.vocabulary.learnedReplacements.map(\.spoken) == ["mda"]
+                    rig.vocabulary.vocabulary.learnedReplacements.map(\.spoken) == ["rva"]
                 })
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "the MINIMUM DAILY AMOUNT for iron ")
+            #expect(rig.pastes.texts.last == "the RECOMMENDED VITAMIN AMOUNT for iron ")
         }
     }
 
     @Test func aSnippetTriggerHoldsItsLetters() async throws {
         try await withRig(
-            takes: ["open MDA now"],
+            takes: ["open RVA now"],
             setUp: { store in
-                try store.addWord("Emdia")
-                try store.setSnippet(Snippet(trigger: "MDA", text: "Monthly Data Audit"))
+                try store.addWord("Arvia")
+                try store.setSnippet(Snippet(trigger: "RVA", text: "Regional Vendor Audit"))
             }
         ) { rig in
             #expect(await eventually { rig.vocabulary.vocabulary.snippets.count == 1 })
             try await speak(rig)
-            #expect(rig.pastes.texts.last == "open Monthly Data Audit now ")
+            #expect(rig.pastes.texts.last == "open Regional Vendor Audit now ")
         }
     }
 
     // ADR 0008 D95
     @Test func provenanceLeavesThePastedTextAlone() async throws {
-        let heard = "so the tail scale thing new line Done um ok"
+        let heard = "so the tide field thing new line Done um ok"
         try await withRig(
             takes: [heard],
             setUp: { store in
-                try store.addWord("Tailscale")
+                try store.addWord("Tidefield")
                 try store.setReplacement(Replacement(spoken: "thing", written: "THING"))
                 try store.setReplacement(Replacement(spoken: "um", written: ""))
                 try store.setSnippet(Snippet(trigger: "ok", text: "okay then"))
@@ -1177,7 +1178,7 @@ import Testing
             let expected = Shaper(replacements: words.replacements, snippets: words.snippets)
                 .shape(matcher.correct(heard), mode: .dictate)
             #expect(rig.pastes.texts.last == expected + " ")
-            #expect(expected.contains("Tailscale"))
+            #expect(expected.contains("Tidefield"))
             #expect(expected.contains("THING"))
             #expect(
                 await eventually {

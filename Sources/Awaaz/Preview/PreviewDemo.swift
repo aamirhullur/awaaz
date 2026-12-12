@@ -77,13 +77,13 @@ enum PreviewDemo: String, CaseIterable {
         case .learned:
             model.phase = .notice(
                 .added(
-                    [PreviewNotice.Change(old: "Edne", new: "Aedne")], ownsKeys: true,
+                    [PreviewNotice.Change(old: "Etme", new: "Aetme")], ownsKeys: true,
                     firstEver: true))
         case .unlearned:
-            model.phase = .notice(.removed(puttingBack: "Edne"))
+            model.phase = .notice(.removed(puttingBack: "Etme"))
         case .misfire:
             model.phase = .notice(
-                .misfire(written: "Aedne", rule: "Edne to Aedne, learned in Slack, 2 Oct"))
+                .misfire(written: "Aetme", rule: "Etme to Aetme, learned in Slack, 2 Oct"))
         }
     }
 }

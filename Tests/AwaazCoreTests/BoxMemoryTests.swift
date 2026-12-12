@@ -16,8 +16,8 @@ import Testing
     @Test func aComposerShowingASuggestedPromptIsStillTheComposer() {
         // ADR 0013 D106
         var suggesting = composer
-        suggesting.placeholder = "draft the reply to Ciara"
-        suggesting.label = "Message Gmail Access Availability"
+        suggesting.placeholder = "draft the reply to Maela"
+        suggesting.label = "Message Larkspur Room Availability"
         #expect(composer.matches(suggesting))
     }
 
@@ -30,13 +30,13 @@ import Testing
     @Test func aRenamedBoxAloneIsFound() {
         let search = BoxPrint(role: "AXComboBox", placeholder: "Search", domClasses: ["h-8.5"])
         var renamed = composer
-        renamed.placeholder = "draft the reply to Ciara"
+        renamed.placeholder = "draft the reply to Maela"
         #expect(composer.closest(in: [search, renamed]) == 1)
     }
 
     @Test func twoBoxesAlikeAtTheBestRankAreNoAnswer() {
         var renamed = composer
-        renamed.placeholder = "draft the reply to Ciara"
+        renamed.placeholder = "draft the reply to Maela"
         #expect(composer.closest(in: [composer, renamed, composer]) == nil)
     }
 

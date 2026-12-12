@@ -18,8 +18,8 @@ extension OffscreenUI {
         @Test func addWordFilled() async throws {
             try await UIWorld.run { world in
                 var draft = DictionaryDraft(kind: .replacement)
-                draft.heard = "cloud code"
-                draft.written = "Claude Code"
+                draft.heard = "brook code"
+                draft.written = "Brooke Code"
                 assertSheet(wordSheet(world, draft: draft), named: "addWord-filled")
             }
         }
@@ -35,7 +35,7 @@ extension OffscreenUI {
 
         @Test func editWord() async throws {
             try await UIWorld.run { world in
-                let row = try #require(world.replacements.first { $0.heard == "tail scale" })
+                let row = try #require(world.replacements.first { $0.heard == "tide field" })
                 let sheet = DictionaryWordSheet(
                     request: .init(kind: .replacement, row: row), rows: world.replacements,
                     save: { _ in })

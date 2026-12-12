@@ -25,7 +25,7 @@ import Testing
         rule("get hub", "GitHub", .learned, minutes: 3),
         DictionaryRow(heard: "Parakeet", written: "Parakeet"),
         DictionaryRow(heard: "SwiftUI", written: "SwiftUI"),
-        rule("tail scale", "Tailscale", .learned, minutes: 2, fired: 7),
+        rule("tide field", "Tidefield", .learned, minutes: 2, fired: 7),
     ]
     private let snippets = [
         DictionaryRow(heard: "my email", written: "sam@example.com"),
@@ -56,13 +56,13 @@ import Testing
 
     @Test func learnedListsOnlyWhatWasLearnedAndCountsTheFilterThere() {
         let listing = listing(tab: .learned)
-        #expect(listing.replacements.map(\.heard) == ["get hub", "tail scale"])
+        #expect(listing.replacements.map(\.heard) == ["get hub", "tide field"])
         #expect(listing.filterCounts == [.all: 2, .words: 0, .replacements: 2, .unused: 1])
     }
 
     @Test(arguments: [
         (DictionaryFilter.words, ["Parakeet", "SwiftUI"]),
-        (.replacements, ["awaz", "get hub", "tail scale"]),
+        (.replacements, ["awaz", "get hub", "tide field"]),
         (.unused, ["get hub"]),
     ])
     func theFilterNarrowsTheReplacementsAndTheirTabs(
@@ -84,8 +84,8 @@ import Testing
     }
 
     @Test func theSearchNarrowsEveryListAndEveryCount() {
-        let listing = listing(query: " SCALE ")
-        #expect(listing.replacements.map(\.heard) == ["tail scale"])
+        let listing = listing(query: " FIELD ")
+        #expect(listing.replacements.map(\.heard) == ["tide field"])
         #expect(listing.snippets.isEmpty)
         #expect(listing.counts == [.all: 1, .learned: 1, .snippets: 0, .neverLearn: 0])
         #expect(listing.filterCounts == [.all: 1, .words: 0, .replacements: 1, .unused: 0])
@@ -96,18 +96,18 @@ import Testing
     @Test func theSortOrdersTheReplacementsAndTheNeverLearnPairs() {
         #expect(
             listing(sort: .newest).replacements.map(\.heard)
-                == ["get hub", "tail scale", "awaz", "Parakeet", "SwiftUI"])
+                == ["get hub", "tide field", "awaz", "Parakeet", "SwiftUI"])
         #expect(
             listing(sort: .mostUsed).replacements.map(\.heard)
-                == ["tail scale", "awaz", "get hub", "Parakeet", "SwiftUI"])
+                == ["tide field", "awaz", "get hub", "Parakeet", "SwiftUI"])
         #expect(listing(sort: .newest).neverLearn.map(\.heard) == ["two", "their"])
         #expect(listing(sort: .mostUsed).neverLearn == neverLearn)
         #expect(listing(sort: .newest).snippets == snippets)
     }
 
     @Test func theSortTheFilterAndTheSearchWorkTogether() {
-        let listing = listing(filter: .replacements, sort: .mostUsed, query: "a")
-        #expect(listing.replacements.map(\.heard) == ["tail scale", "awaz"])
+        let listing = listing(filter: .replacements, sort: .mostUsed, query: "i")
+        #expect(listing.replacements.map(\.heard) == ["tide field", "get hub"])
     }
 
     @Test func aTabWithoutReplacementsKeepsAllsRows() {

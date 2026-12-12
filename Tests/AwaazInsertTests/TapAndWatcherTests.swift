@@ -11,7 +11,7 @@ import Testing
 @Suite struct TapAndWatcherTests {
     let field = FakeField(text: "Hi. ")
     let clock = FakeInputClock(now: ProcessInfo.processInfo.systemUptime)
-    let pasted = "Hello :smile: to Edne"
+    let pasted = "Hello :smile: to Etme"
 
     func watcher(_ delivered: DeliveredResults) -> FieldWatcher {
         let field = field
@@ -94,7 +94,7 @@ import Testing
         field.replace(smile, with: "\u{FFFC}")
         try await polledAgain()
         let result = try await sent(delivered)
-        #expect(result.final == "Hello \u{FFFC} to Edne")
+        #expect(result.final == "Hello \u{FFFC} to Etme")
         #expect(!result.isAllUser)
     }
 
@@ -116,7 +116,7 @@ import Testing
         field.delete((end - 1)..<end)
         try await polledAgain()
         let result = try await sent(delivered)
-        #expect(result.final == "Hello :smile: to Edn")
+        #expect(result.final == "Hello :smile: to Etm")
         #expect(result.isAllUser)
     }
 
@@ -138,7 +138,7 @@ import Testing
         field.replace(smile, with: "\u{FFFC}")
         try await polledAgain()
         let result = try await sent(delivered)
-        #expect(result.final == "Hello \u{FFFC} to Edne")
+        #expect(result.final == "Hello \u{FFFC} to Etme")
         #expect(!result.isAllUser)
     }
 
@@ -157,7 +157,7 @@ import Testing
         field.replace(smile, with: "\u{FFFC}")
         try await polledAgain()
         let result = try await sent(delivered)
-        #expect(result.final == "Hello \u{FFFC} to Edne")
+        #expect(result.final == "Hello \u{FFFC} to Etme")
         #expect(!result.isAllUser)
     }
 
