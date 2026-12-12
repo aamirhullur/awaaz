@@ -142,7 +142,7 @@ The store, once open: the remembered boxes are read from it, and an earlier buil
 
 Where: `Sources/Awaaz/Take/BoxesModel.swift` (BoxesModel.attach)
 
-Moves boxes from an earlier build's preferences into the store, then reads the store, keeping anything learned before it opened.
+Moves boxes from an earlier build's preferences into the store once (D116), then reads the store, keeping anything learned before it opened.
 
 ### D24. Deleted take kept in memory for Undo
 
@@ -693,3 +693,9 @@ Migration v14 gives each meeting speaker the voice the speaker pass heard, its 2
 Where: `Sources/AwaazStore/MeetingRecord.swift` (MeetingRecord.Ending, MeetingRecord.ending), `Sources/AwaazStore/MeetingRow.swift` (MeetingRow), `Sources/AwaazStore/Migrations.swift` (Migrations.migrator), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.endMeeting(id:at:state:ending:)), `Tests/AwaazStoreTests/MeetingStoreTests.swift` (MeetingStoreTests.aMeetingKeepsWhyItEndedOnItsOwn(), MeetingStoreTests.anEndingThisBuildDoesNotKnowReadsAsNoReason())
 
 A meeting that ends without the person asking (ADR 0017 D53) says why when it is read back, so the reason is stored with the meeting rather than kept only in memory, where a relaunch would lose it. Migration v15 adds a nullable `ending` text column to `meetings`; the one value is `quiet`, and a meeting the person or the call ended stores none, so every earlier meeting reads as before. `endMeeting` writes it with the end time and the state in one statement, and the later move from sorting to ready leaves it alone, so it holds whether or not the voices were sorted. An unknown value, such as one a later build wrote before the person went back to this one, reads as no reason: the reason is only shown, so it must not stop the meeting, the list, Export All or the read before a delete from reading the row, which a corrupt row would. The export carries it on the meeting only when there is one, so earlier exports and an export of meetings that all ended by hand are unchanged.
+
+### D116. Boxes from preferences come into the store once
+
+Where: `Sources/AwaazStore/Migrations.swift` (Migrations.migrator), `Sources/AwaazStore/TakeStore+Boxes.swift` (TakeStore.importLegacyBoxes(_:)), `Sources/Awaaz/Take/BoxesModel.swift` (BoxesModel.attach), `Tests/AwaazStoreTests/BoxStoreTests.swift` (BoxStoreTests.boxesFromPreferencesComeInOnce(), BoxStoreTests.aStoreThatFoundNoBoxesInPreferencesTakesNoneLater()), `Tests/AwaazTests/LandingTakeTests.swift` (BoxStorageTests.boxesMoveOutOfPreferencesIntoTheStoreOnce())
+
+The store, not preferences, records that the boxes an earlier build kept in preferences have been taken in, so it takes them in once. Attaching the store used to copy whatever the preferences key held every time and then remove the key, which made the removal the only thing that kept the copy from running again. A removal is not always read back at once: a sweep of about 3,700 attaches under load (Sweep 48804051714) read the removed key back 6 times, and each time a box the person had forgotten came back on the next attach. Migration v16 adds an `imports` table with one row per finished one-time import, and `importLegacyBoxes` checks for the `landing_boxes` row, copies the boxes and writes the row in one transaction, so a crash between the copy and the row leaves neither. A store that found no boxes in preferences also writes the row, so a key that reads back later brings nothing in. The model still removes the key after each attach, only to tidy preferences; nothing reads it as a sign of whether the import ran. A store upgraded to v16 runs the import once more on its first attach, when the key was cleared long ago and reads as nothing.

@@ -918,7 +918,10 @@ import Testing
 // ADR 0005 D198
 @MainActor
 @Suite struct BoxStorageTests {
-    @Test func boxesMoveOutOfPreferencesIntoTheStore() throws {
+    static let note = BoxPrint(role: "AXTextArea", placeholder: "Write a note")
+
+    // ADR 0007 D116
+    @Test func boxesMoveOutOfPreferencesIntoTheStoreOnce() throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-box-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -926,22 +929,22 @@ import Testing
         let defaults = TestDefaults()
 
         var legacy = BoxMemory()
-        legacy.record(
-            LandingTakeTests.composer, app: "com.t3tools.t3code", name: "T3 Code", at: .now)
-        defaults.set(try JSONEncoder().encode(legacy), forKey: BoxMemory.legacyDefaultsKey)
+        legacy.record(Self.note, app: "com.example.quill", name: "Quill", at: .now)
+        let kept = try JSONEncoder().encode(legacy)
+        defaults.set(kept, forKey: BoxMemory.legacyDefaultsKey)
 
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         let model = BoxesModel(defaults: defaults)
-        model.record(LandingTakeTests.composer, app: "com.tinyspeck.slackmacgap", name: "Slack")
+        model.record(Self.note, app: "com.example.parley", name: "Parley")
         model.store = store
-        #expect(defaults.data(forKey: BoxMemory.legacyDefaultsKey) == nil)
-        #expect(model.memory.names["com.t3tools.t3code"] == "T3 Code")
-        #expect(model.memory.names["com.tinyspeck.slackmacgap"] == "Slack")
+        #expect(model.memory.names["com.example.quill"] == "Quill")
+        #expect(model.memory.names["com.example.parley"] == "Parley")
 
-        model.forget("com.t3tools.t3code")
+        model.forget("com.example.quill")
+        defaults.set(kept, forKey: BoxMemory.legacyDefaultsKey)
         let reopened = BoxesModel(defaults: defaults)
         reopened.store = store
-        #expect(reopened.memory.boxes["com.t3tools.t3code"] == nil)
-        #expect(reopened.memory.boxes["com.tinyspeck.slackmacgap"]?.count == 1)
+        #expect(reopened.memory.boxes["com.example.quill"] == nil)
+        #expect(reopened.memory.boxes["com.example.parley"]?.count == 1)
     }
 }
