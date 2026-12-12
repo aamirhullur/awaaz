@@ -18,8 +18,7 @@ Usage: script/verify.py [tests] [thread] [address] [--jobs N] [--force] [--dry-r
   (all three checks when none is named)
   --force       runs every target, cached or not.
   --dry-run     says which targets would run, and runs nothing.
-  --skip T      leaves the test target T out; CI skips AwaazUITests, whose references match
-                only the Mac that recorded them.
+  --skip T      leaves the test target T out.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
   --from-release  runs off GitHub CI; only script/release.sh passes it (script/ci_only.py).
@@ -47,6 +46,7 @@ sys.path.insert(0, str(ROOT / "script"))
 import bounded  # noqa: E402
 import ci_only  # noqa: E402
 CACHE = Path.home() / "Library/Caches/awaaz-verify"
+SYSTEM_VERSION = Path("/System/Library/CoreServices/SystemVersion.plist")
 CHECKS = {
     # ADR 0014 D83
     "tests": {"scratch": os.environ.get("AWAAZ_SCRATCH_PATH", ".build-verify"), "flags": []},
@@ -74,6 +74,8 @@ WARM_TEST = "warmsTheTextReader"
 WARM_KEY = "AWAAZ_WARM_TEXT_READER"
 WARMED = "TextCheckWarmUp: the text reader read a line"
 COMPILE_FAILED = "create_precompiled_compute_operation"
+# ADR 0013 D427
+READS_TEXT = os.environ.get("GITHUB_ACTIONS") != "true"
 # ADR 0014 D112
 SHOWN_PER_FAILURE = 40
 SHOWN_IN_ALL = 400
@@ -477,10 +479,12 @@ def compiler_errors(text):
     return list(errors.items())
 
 
+# ADR 0013 D425
 def test_issues(text):
     """Every issue a test log records, with its detail lines, by test, in the order each test
     first recorded one: Swift Testing's `recorded an issue` with the lines under it, and
-    XCTest's `file:line: error:`."""
+    XCTest's `file:line: error:`. An indented line with nothing on it is a blank line inside
+    a message of many paragraphs, so it is left out and the issue goes on past it."""
     issues = {}
     current = None
     for line in text.splitlines():
@@ -491,8 +495,9 @@ def test_issues(text):
                     else f"{xctest.group(1)}.{xctest.group(2)}")
             current = issues.setdefault(name, [])
             current.append(line)
-        elif current is not None and line[:1] in ("\u21b3", " ", "\t") and line.strip():
-            current.append(line)
+        elif current is not None and line[:1] in ("\u21b3", " ", "\t"):
+            if line.strip():
+                current.append(line)
         else:
             current = None
     return list(issues.items())
@@ -757,6 +762,18 @@ def self_test():
         "::error title=AddressSanitizer::heap-use-after-free at readAfterFree() Buffer.swift:5, "
         "running aFreedBufferIsReadOnTheMainActor()"], [annotation("address", main_actor, marker)])
 
+    # ADR 0013 D425
+    paragraphs = ("\u2718 Test a() recorded an issue at A.swift:1:1: Issue recorded\n"
+                  "\u21b3 Snapshot \"a\" does not match reference.\n  \n  @\u2212\n  \n"
+                  "  record them again there: gh workflow run CI\n"
+                  "\u2718 Test run with 1 test in 1 suite failed after 0.1 seconds with 1 issue.\n")
+    shown = test_report(paragraphs, None, [Path("a.log")], [SHOWN_IN_ALL])
+    expect("issue of many paragraphs", ["does not match reference.", "record them again there"],
+           shown)
+    if len(shown) != 4 or any("Test run with" in line for line in shown):
+        problems.append("self-test: issue of many paragraphs: the report shows other lines:\n"
+                        + "\n".join(shown))
+
     many = "".join(f"\u2718 Test t{n}() recorded an issue at A.swift:1:1: Expectation failed\n"
                    + "\u21b3 detail\n" * 49 for n in range(12))
     shown = test_report(many, None, [Path("a.log")], [SHOWN_IN_ALL])
@@ -885,8 +902,11 @@ def verify(check, args, root_tree, targets, toolchain):
     say(f"    built in {time.monotonic() - started:.0f} s")
     bundles = Bundles(config["scratch"], config["flags"])
     unwarmed = None
-    if "AwaazUITests" in pending:
+    if "AwaazUITests" in pending and READS_TEXT:
         unwarmed = warm_text_reader(bundles, logs, TIME_LIMITS[check])
+    elif "AwaazUITests" in pending:
+        say("    no text reader warm-up: GitHub's runner cannot read text, so the UI tests that"
+            " read it are skipped here and run in script/release.sh")
     jobs = []
     for name in pending:
         if name == "AwaazUITests" and unwarmed:
@@ -993,6 +1013,8 @@ def main():
     developer = Path(run(["xcode-select", "-p"], check=True).stdout.strip())
     version = developer.parent / "version.plist"
     toolchain = str(developer) + (version.read_text() if version.exists() else "")
+    # ADR 0014 D131
+    toolchain += SYSTEM_VERSION.read_text() if SYSTEM_VERSION.exists() else ""
     root_tree = tree()
     targets = graph(root_tree)
     unknown = [name for name in args.skip if name not in targets]

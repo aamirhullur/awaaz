@@ -1,6 +1,17 @@
 import AppKit
 import CoreML
+import Testing
 import Vision
+
+extension Trait where Self == ConditionTrait {
+    // ADR 0013 D427
+    nonisolated static var readsText: Self {
+        .enabled(
+            if: !Runner.isGitHub,
+            "GitHub's runner cannot compile Vision's accurate text reader; script/release.sh reads text on the Mac"
+        )
+    }
+}
 
 // ADR 0013 D278
 enum TextCheck {

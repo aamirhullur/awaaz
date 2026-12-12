@@ -18,6 +18,8 @@ if [ "$answer" != "yes" ]; then
   exit 1
 fi
 
+# ADR 0013 D426
+echo "==> AwaazUITests draws every screen here and checks its text, but compares the drawings only on GitHub's runner, which records the references"
 # ADR 0014 D74
 if [ "${AWAAZ_SKIP_SANITIZERS:-0}" = "1" ]; then
   echo "warning: AWAAZ_SKIP_SANITIZERS=1, shipping without the sanitized checks" >&2
