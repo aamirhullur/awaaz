@@ -3,7 +3,6 @@ import AwaazCore
 import AwaazTestSupport
 import Foundation
 import GRDB
-import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -11,42 +10,53 @@ import Testing
 
 // ADR 0012 D73
 @MainActor @Suite struct QuitTests {
+    nonisolated struct Unreleased: Error {}
+
     nonisolated final class HeldWrite: Sendable {
         let first = QuitTests.take("first")
         let second = QuitTests.take("second")
-        private let state = Mutex((started: false, ended: false))
         private let gate = DispatchSemaphore(value: 0)
-
-        var started: Bool { state.withLock { $0.started } }
-        var ended: Bool { state.withLock { $0.ended } }
+        private let starts: AsyncStream<Void>
+        private let ends: AsyncStream<String?>
 
         init(in store: TakeStore) {
-            DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let (starts, starting) = AsyncStream<Void>.makeStream()
+            let (ends, ending) = AsyncStream<String?>.makeStream()
+            self.starts = starts
+            self.ends = ends
+            DispatchQueue.global(qos: .userInitiated).async { [gate, first, second] in
+                var failure: String?
                 do {
                     try store.queue.write { db in
                         try TakeRow(first, createdAt: .now).insert(db)
-                        state.withLock { $0.started = true }
-                        if !gate.waitForRealWork() {
-                            Issue.record("a held write was never released")
-                        }
+                        starting.finish()
+                        guard gate.waitForRealWork() else { throw Unreleased() }
                         try TakeRow(second, createdAt: .now).insert(db)
                     }
                 } catch {
-                    Issue.record("the held write failed: \(error)")
+                    failure = "the held write failed: \(error)"
                 }
-                state.withLock { $0.ended = true }
+                starting.finish()
+                ending.yield(failure)
+                ending.finish()
             }
         }
 
+        func started() async {
+            for await _ in starts {}
+        }
+
         func release() { gate.signal() }
+
+        func failure() async -> String? {
+            for await failure in ends { return failure }
+            return "the held write never reported"
+        }
     }
 
-    nonisolated final class Probe: Sendable {
-        private let state = Mutex<Bool?>(nil)
-
-        var value: Bool? { state.withLock { $0 } }
-
-        func set(_ value: Bool) { state.withLock { $0 = value } }
+    nonisolated struct Answer: Sendable, Equatable {
+        let closed: Bool
+        let storeClosed: Bool?
     }
 
     @MainActor final class World {
@@ -57,7 +67,8 @@ import Testing
         let defaults = TestDefaults()
         let clock = TestClock()
         var replied: Bool?
-        let closedAtReply = Probe()
+        private let answers: AsyncStream<Answer>
+        private let answering: AsyncStream<Answer>.Continuation
 
         init() throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
@@ -69,19 +80,29 @@ import Testing
             app = AppState(
                 offscreen: store, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"))
+            let made = AsyncStream<Answer>.makeStream()
+            answers = made.stream
+            answering = made.continuation
         }
 
         func quit() -> NSApplication.TerminateReply {
             Quit.answer({ [app, clock] in await app.quit(clock: clock) }) { [self] closed in
-                if closed {
-                    let store = store
-                    let probe = closedAtReply
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        probe.set(QuitTests.isClosed(store))
-                    }
-                }
                 replied = closed
+                guard closed else {
+                    answering.yield(Answer(closed: false, storeClosed: nil))
+                    return
+                }
+                let store = store
+                let answering = answering
+                DispatchQueue.global(qos: .userInitiated).async {
+                    answering.yield(Answer(closed: true, storeClosed: QuitTests.isClosed(store)))
+                }
             }
+        }
+
+        func answer() async -> Answer? {
+            for await answer in answers { return answer }
+            return nil
         }
 
         func reopened() throws -> [UUID] {
@@ -114,18 +135,18 @@ import Testing
     @Test func aWriteInFlightAtQuitLandsWholeAndTheStoreClosesBeforeTheReply() async throws {
         let world = try World()
         let held = HeldWrite(in: world.store)
-        #expect(await eventually { held.started })
+        await held.started()
 
         #expect(world.quit() == .terminateLater)
         #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
         #expect(world.replied == nil, "quit replied while a write was in flight")
-        #expect(!held.ended)
 
         held.release()
+        #expect(await held.failure() == nil)
         #expect(await eventually { world.replied != nil })
-        #expect(world.replied == true)
-        #expect(await eventually { world.closedAtReply.value != nil })
-        #expect(world.closedAtReply.value == true, "the store was still open when quit replied")
+        let answer = await world.answer()
+        #expect(
+            answer == Answer(closed: true, storeClosed: true), "the store was open at the reply")
         #expect(Set(try world.reopened()) == [held.first.id, held.second.id])
     }
 
@@ -133,9 +154,8 @@ import Testing
         let world = try World()
         #expect(world.quit() == .terminateLater)
         #expect(await eventually { world.replied != nil })
-        #expect(world.replied == true)
-        #expect(await eventually { world.closedAtReply.value != nil })
-        #expect(world.closedAtReply.value == true)
+        let answer = await world.answer()
+        #expect(answer == Answer(closed: true, storeClosed: true))
 
         let late = Self.take("late")
         #expect(throws: TakeStoreError.closed) {
@@ -149,16 +169,17 @@ import Testing
     @Test func aWriteThatOutlastsTheBoundRepliesNotClosed() async throws {
         let world = try World()
         let held = HeldWrite(in: world.store)
-        #expect(await eventually { held.started })
+        await held.started()
 
         #expect(world.quit() == .terminateLater)
         #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
         await world.clock.advance(by: Quit.storeClose)
         #expect(await eventually { world.replied != nil })
-        #expect(world.replied == false)
+        let answer = await world.answer()
+        #expect(answer == Answer(closed: false, storeClosed: nil))
 
         held.release()
-        #expect(await eventually { held.ended })
+        #expect(await held.failure() == nil)
         #expect(await eventually { Self.isClosed(world.store) })
         #expect(Set(try world.reopened()) == [held.first.id, held.second.id])
     }
