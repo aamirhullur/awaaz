@@ -50,9 +50,7 @@ struct SettingsMeetingsSection: View {
     }
 
     static func appName(_ bundleID: String) -> String? {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map {
-            ProfileApp.displayName(of: $0)
-        }
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map(AppName.of)
     }
 
     private func addMenu(_ rules: [String: CallRule]) -> some View {

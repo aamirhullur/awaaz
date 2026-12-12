@@ -77,12 +77,10 @@ import Testing
         parts.defaults = defaults
         parts.rawShortcutHeld = { false }
         let preview = PreviewModel(clock: clock)
-        let profiles = ProfilesModel()
         let vocabulary = VocabularyModel()
         vocabulary.store = store
         let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(profiles: profiles), vocabulary: vocabulary,
-            profiles: profiles,
+            preview: preview, history: HistoryModel(), vocabulary: vocabulary,
             settings: Settings(
                 locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: learn),
             parts: parts)

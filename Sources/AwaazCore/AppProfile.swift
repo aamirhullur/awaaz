@@ -1,7 +1,7 @@
 /// How dictation should read in one app: tone, list policy, rewrite depth and extra prompt text.
-public struct AppProfile: Sendable, Equatable, Codable, Identifiable {
+public struct AppProfile: Sendable, Equatable {
     /// The voice the writer leans toward where the speaker's wording leaves room.
-    public enum Tone: String, Sendable, Equatable, Codable, CaseIterable {
+    public enum Tone: Sendable, Equatable {
         case plain
         case casual
         case neutral
@@ -9,7 +9,7 @@ public struct AppProfile: Sendable, Equatable, Codable, Identifiable {
     }
 
     /// How far the writer may go beyond removing fillers and fixing punctuation.
-    public enum RewriteLevel: String, Sendable, Equatable, Codable, CaseIterable {
+    public enum RewriteLevel: Sendable, Equatable {
         case light
         case standard
         case full
@@ -17,7 +17,7 @@ public struct AppProfile: Sendable, Equatable, Codable, Identifiable {
 
     /// A stable identifier, such as "terminal".
     public var id: String
-    /// The name shown in Settings.
+    /// The profile's name.
     public var name: String
     /// Bundle identifiers, exact or ending in `.*` to match a prefix such as `com.tinyspeck.*`.
     public var bundleIDs: [String]
@@ -77,68 +77,6 @@ extension AppProfile {
         rewriteLevel: .light
     )
 
-    /// Chat apps: casual tone, never lists.
-    public static let chat = AppProfile(
-        id: "chat",
-        name: "Chat",
-        bundleIDs: [
-            // ADR 0006 D24
-            "com.tinyspeck.slackmacgap",
-            "com.tinyspeck.*",
-            "com.apple.MobileSMS",  // ADR 0006 D25
-            "com.hnc.Discord",  // ADR 0006 D17
-            "net.whatsapp.WhatsApp",  // ADR 0006 D17
-            // ADR 0006 D26
-            "ru.keepcoder.Telegram",
-            // ADR 0006 D27
-            "org.telegram.desktop",
-            // ADR 0006 D28
-            "com.tdesktop.Telegram",
-        ],
-        tone: .casual,
-        allowsLists: false,
-        rewriteLevel: .standard
-    )
-
-    /// Mail clients: professional tone, lists allowed.
-    public static let mail = AppProfile(
-        id: "mail",
-        name: "Mail",
-        bundleIDs: [
-            "com.apple.mail",  // ADR 0006 D17
-            // ADR 0006 D29
-            "com.readdle.SparkDesktop",
-            "com.readdle.*",
-            // ADR 0006 D30
-            "com.superhuman.electron",
-            // ADR 0006 D31
-            "com.mimestream.Mimestream",
-        ],
-        tone: .professional,
-        allowsLists: true,
-        rewriteLevel: .full
-    )
-
-    /// Notes and documents: neutral tone, lists allowed.
-    public static let docs = AppProfile(
-        id: "docs",
-        name: "Docs",
-        bundleIDs: [
-            "com.apple.Notes",  // ADR 0006 D17
-            "com.apple.iWork.Pages",  // ADR 0006 D17
-            // ADR 0006 D32
-            "md.obsidian",
-            // ADR 0006 D33
-            "com.lukilabs.lukiapp",
-            "notion.id",  // ADR 0006 D17
-            // ADR 0006 D34
-            "net.shinyfrog.bear",
-        ],
-        tone: .neutral,
-        allowsLists: true,
-        rewriteLevel: .full
-    )
-
     /// Every other app: neutral tone, lists allowed on explicit enumeration.
     public static let `default` = AppProfile(
         id: "default",
@@ -148,7 +86,4 @@ extension AppProfile {
         allowsLists: true,
         rewriteLevel: .standard
     )
-
-    /// The built-in profiles, the default last.
-    public static let defaults: [AppProfile] = [.terminal, .chat, .mail, .docs, .default]
 }

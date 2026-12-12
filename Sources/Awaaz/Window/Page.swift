@@ -6,7 +6,6 @@ enum Page: String, CaseIterable, Identifiable {
     case takes
     case meetings
     case dictionary
-    case apps
     case privacy
     case settings
 
@@ -18,7 +17,6 @@ enum Page: String, CaseIterable, Identifiable {
         case .takes: "Takes"
         case .meetings: "Meetings"
         case .dictionary: "Dictionary"
-        case .apps: "Apps"
         case .privacy: "Privacy"
         case .settings: "Settings"
         }
@@ -30,13 +28,13 @@ enum Page: String, CaseIterable, Identifiable {
         case .takes: Brand.Symbol.history
         case .meetings: Brand.Symbol.meetings
         case .dictionary: Brand.Symbol.settingsVocabulary
-        case .apps: Brand.Symbol.apps
         case .privacy: Brand.Symbol.privacy
         case .settings: Brand.Symbol.settingsGeneral
         }
     }
 
-    static let top: [Page] = [.today, .takes, .meetings, .dictionary, .apps]
+    // ADR 0006 D48
+    static let top: [Page] = [.today, .takes, .meetings, .dictionary]
 
     static let bottom: [Page] = [.privacy, .settings]
 

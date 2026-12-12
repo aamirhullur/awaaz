@@ -54,12 +54,6 @@ Where: `Sources/Awaaz/App/AppState.swift` (AppState.pillInScreenshots)
 
 Whether screenshots and recordings can see the pill, from the menu, to capture a bug: on until turned off, across launches. Awaaz Dev's pill is always capturable.
 
-### D9. Apps page profile request is one shot
-
-Where: `Sources/Awaaz/App/AppState.swift` (AppState.appsProfileID)
-
-The profile the Apps page opens on next, set by a take's profile chip; the page clears it once it has shown it.
-
 ### D10. Permissions missing includes Globe key
 
 Where: `Sources/Awaaz/App/AppState.swift` (AppState.permissionsMissing)

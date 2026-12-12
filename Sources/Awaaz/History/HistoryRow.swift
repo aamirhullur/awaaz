@@ -101,9 +101,5 @@ struct HistoryRow: Identifiable, Equatable {
         duration < Self.shortTake
     }
 
-    func profile(in resolver: AppProfileResolver) -> AppProfile {
-        resolver.profile(for: appBundleID)
-    }
-
     static let shortTake: Duration = .seconds(5)
 }

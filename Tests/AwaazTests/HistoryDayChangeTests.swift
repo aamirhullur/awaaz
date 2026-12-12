@@ -20,7 +20,7 @@ import Testing
     }
 
     @Test func theArrowsRecordWhichWayTheDayMoved() {
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         history.showDay(offsetBy: -1)
         #expect(history.dayDirection == .previous)
         history.showDay(offsetBy: -3)
@@ -30,7 +30,7 @@ import Testing
     }
 
     @Test func stayingOnTheDayKeepsTheLastDirection() {
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         history.showDay(offsetBy: -2)
         let later = calendar.date(byAdding: .hour, value: 5, to: history.shownDay)!
         history.show(day: later, scroll: true)
@@ -38,7 +38,7 @@ import Testing
     }
 
     @Test func nextAtTodayStaysOnTodayAndMovesNothing() {
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         let today = history.shownDay
         history.showDay(offsetBy: -1)
         history.showDay(offsetBy: 5)

@@ -95,11 +95,10 @@ import Testing
         parts.e2e(root: root, heard: "hello there")
         parts.hotkey = { _, _ in key }
         parts.clock = clock
-        let profiles = ProfilesModel()
         let preview = PreviewModel()
         let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(profiles: profiles),
-            vocabulary: VocabularyModel(), profiles: profiles,
+            preview: preview, history: HistoryModel(),
+            vocabulary: VocabularyModel(),
             settings: Settings(
                 hotkey: HotkeyTakeTests.hotkey, locale: Locale(identifier: "en_US"),
                 saveAudio: false),

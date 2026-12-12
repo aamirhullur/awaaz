@@ -2,33 +2,9 @@
 
 Status: accepted.
 
-Context: What Awaaz knows about the app in front, its window, selection and field text, and the built-in app profiles. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0006 Dn`, where the comment was.
+Context: What Awaaz knows about the app in front, its window, selection and field text, and the built-in terminal profile. Each decision below was a comment beside the code it governs. The code keeps a pointer, `ADR 0006 Dn`, where the comment was.
 
 ## Decisions
-
-### D1. Running apps means Dock apps only
-
-Where: `Sources/Awaaz/Pages/Apps/AppCatalog.swift` (AppCatalog.runningApps)
-
-The regular apps open now, the Dock's apps, not agents or helpers.
-
-### D2. Profiles model is read at every take
-
-Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel)
-
-The profiles: the built-in five as saved over their defaults, then the person's own, edited on the Apps page. Since the writer stage went (#61) no take reads them; D47 says what still does.
-
-### D3. Adding a listed app returns its profile
-
-Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel.add(app:name:))
-
-Gives an app a profile of its own and returns its id. An app a profile already lists by its exact id gets that profile's id back instead, since that profile already decides how it reads. Nil when the store is not open.
-
-### D4. New app profile copies its current profile
-
-Where: `Sources/Awaaz/Pages/Apps/ProfilesModel.swift` (ProfilesModel.newProfile(app:name:from:existing:))
-
-A profile for one app, named after it and reading the way `base`, the profile the app falls under today, reads, so adding it changes nothing until it is edited. Its id is the name in lowercase with hyphens, made unique among `existing`.
 
 ### D5. Screen words empty until screen read done
 
@@ -138,72 +114,6 @@ Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
 
 WezTerm, verified from WezTerm's published Info.plist, 2026-10-04
 
-### D24. Bundle id com.tinyspeck.slackmacgap verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Slack, verified from Slack's Manage desktop app configurations help article, 2026-09-24; the prefix catches its other builds.
-
-### D25. Bundle id com.apple.MobileSMS verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Messages, verified locally, 2026-09-22
-
-### D26. Bundle id ru.keepcoder.Telegram verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Telegram for macOS, verified from Telegram 12.10's published Info.plist, 2026-09-24
-
-### D27. Bundle id org.telegram.desktop verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Telegram Desktop from the Mac App Store (Telegram Lite), verified from its Mac App Store listing, 2026-09-24
-
-### D28. Bundle id com.tdesktop.Telegram verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Telegram Desktop downloaded from telegram.org, verified from tdesktop's Telegram/CMakeLists.txt, 2026-09-24
-
-### D29. Bundle id com.readdle.SparkDesktop verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Spark, verified from Spark 3.31.1's published Info.plist, 2026-09-24; the prefix catches the Mac App Store build (com.readdle.SparkDesktop.appstore) and Spark Classic (com.readdle.smartemail-Mac), verified from their listings, 2026-09-24.
-
-### D30. Bundle id com.superhuman.electron verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Superhuman, verified from Superhuman 1041.0.61's published Info.plist, 2026-09-24
-
-### D31. Bundle id com.mimestream.Mimestream verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Mimestream, verified from Mimestream 1.10.8's published Info.plist, 2026-09-24
-
-### D32. Bundle id md.obsidian verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Obsidian, verified from Obsidian 1.13.7's published Info.plist, 2026-09-24
-
-### D33. Bundle id com.lukilabs.lukiapp verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Craft, verified from Craft 3.6.8's published Info.plist, 2026-09-24
-
-### D34. Bundle id net.shinyfrog.bear verified
-
-Where: `Sources/AwaazCore/AppProfile.swift` (AppProfile bundle id list)
-
-Bear, verified from its Mac App Store listing, 2026-09-24
-
 ### D35. Class list overlap threshold
 
 Where: `Sources/AwaazCore/BoxPrint.swift` (classOverlap)
@@ -215,18 +125,6 @@ How much of two class lists must be shared, of all the classes in either.
 Where: `Sources/AwaazCore/BoxPrint.swift` (alike)
 
 Two names are alike when they share their first word and the words they share from the start are at least half of the longer one.
-
-### D37. Built-in profile edit is not deletable
-
-Where: `Tests/AwaazTests/ProfilesModelTests.swift` (ProfilesModelTests)
-
-An edit saved over the built-in Terminal: a delete that went through would drop it and Terminal would read as its default again.
-
-### D38. Prefix-only match allows own profile
-
-Where: `Tests/AwaazTests/ProfilesModelTests.swift` (ProfilesModelTests)
-
-Slack Beta falls under Chat by its prefix only, so it may get a profile of its own.
 
 ### D39. Screen words fix sound-alikes
 
@@ -282,14 +180,14 @@ On that path the panel is ordered out before anything is read, and the take star
 
 Run 48481898621 (2026-12-10) showed the give-way working: Awaaz stopped being active 5 ms after the press, and the stand-in was in front 194 ms after it. Yet the read from inside Awaaz found nothing for the next 2 s: no focused element of the stand-in, then no window title and no focus, while the test process, sampling the same moments, saw the stand-in focused with its field 255 ms after it came to front. The two reads differ in who asks, not in what: the window title is read from the stand-in's own application element by pid (`SystemAccessibility.windowTitle(pid:)`), the same element and attribute the test reads, and it failed in Awaaz only. The E2E bundle has no Accessibility grant (ADR 0013 D194: a new bundle id, signed ad hoc on the runner, and a grant needs a person in System Settings), and Accessibility answers a process that is not trusted about its own elements only. The test process runs under the runner's granted shell, so it can read the stand-in. So on the runner no code in Awaaz can read the stand-in's field, by the system-wide element or by pid, and the E2E checks of mode, window title and landing cannot pass there; run 48467903504's finding above, that the stand-in had no focused element or window while the panel was open, was read by the same untrusted app and says nothing about the panel. Only the test process's reads stand: while the panel held the keys the focused application was Awaaz. The read path was left as it is, since nothing in these runs shows it wrong for a trusted app: the system-wide focused application it asks is the one the test saw become the stand-in, and the wait checks once at the start, on each focus change and once more at its cap. Run 48484568821 (2026-12-10) confirmed it: the E2E app, asked after the wait, wrote that it was not trusted for Accessibility and got no focused window from the stand-in by pid. The runner is not given the grant, since that would mean writing the system's privacy database. So the E2E test (ADR 0013 D416) checks only what an app without the grant can show: the press gives way and the panel is ordered out, Awaaz then names the stand-in as the app in front, the transcript waits for the read, and the take is stored with the stand-in's bundle ID. The read with the grant, a rewrite of the selected words with the window title and a landing in the field, is covered by `PressGivesWayTests` and `LandingTakeTests.aPressWhileAwaazsPanelHoldsTheKeysReadsTheFieldOnceTheyAreBack` with fakes, and by a live check on the owner's Mac after install: with a call running, select words in another app's text field, open the meeting panel from the menu bar item, press the dictation key, speak and release; the take rewrites those words in that app.
 
-### D47. The Apps page shows no setting that changes nothing
+### D48. The Apps page was removed, and the profiles it saved stay unread
 
-Where: `Sources/Awaaz/Pages/Apps/ProfileEditor.swift` (ProfileEditor.body, ProfileEditor.heading(for:)), `Sources/Awaaz/Pages/Apps/AppProfile+Summary.swift` (AppProfile.summary), `Sources/Awaaz/Pages/Apps/ProfileRow.swift` (ProfileRow.body), `Sources/Awaaz/Pages/Apps/AppsPage.swift` (AppsPage.body, AppsPage.addAppMessage, AppsPage.deleteConfirmation(for:)), `Sources/Awaaz/Pages/Apps/ProfileAppsTable.swift` (ProfileAppsTable.addAppMessage), `script/lint-repo.py` (TEST_ONLY_ALLOWED), `Tests/AwaazE2ETests/AppsTests.swift` (Apps.theEditorShowsNoSettingThatChangesNothing(appearance:)), `Tests/AwaazUITests/FeatureTests.swift` (Features.theEditorHasNoSettingThatChangesNothing(profile:))
+Where: `Sources/Awaaz/Window/Page.swift` (Page.top), `Sources/AwaazStore/Migrations.swift` (v1, app_profiles), `script/lint-repo.py` (TEST_ONLY_ALLOWED)
 
-A profile's tone, edit level, lists setting and extra instruction were read only by `PromptBuilder` and `WriteRequest` in AwaazWriting, which nothing has called since #61 removed the writer stage on 2026-11-22, so the Apps page offered four controls that changed nothing: the edit level slider with its sample take, Tone, Lists when you count things out, and Extra instruction. The maintainer decided on 2026-12-11 to hide them until a rewriting step exists that uses them, so a person never sees a control that does nothing.
+The Apps page let a person group apps into profiles, and no take read them. The writer stage, the one reader of a profile's tone, edit level, lists setting and extra instruction, went in #61 (2026-11-22), and on 2026-12-11 the page hid those four controls since they changed nothing. What was left changed nothing either: `TakeCoordinator` held `ProfilesModel` and never read it, the box memory (`BoxesModel`) and the field watch (`FieldWatchEngine`) tell a terminal by the built-in `AppProfile.terminal` alone, and the page's one other link, Open <name> Profile in Apps in a take's menu in Takes, only led back to the page. A page that does nothing makes a person think it controls something, so the maintainer decided on 2026-12-11 to remove it. If per-app style is wanted later, it is built end to end then: a step that reads a profile, with the controls that set it.
 
-The editor now shows what still has an effect: the profile's apps, under a heading that names the profile ("Apps in Terminal", or "Apps" for Everything else), then the Name row and Delete Profile... for a profile the person added. The apps come first so every profile's editor starts the same way. The profile list shows how many apps each profile covers where it showed the edit level, the help tag and VoiceOver say it in words ("1 app", "No apps yet"), and the delete confirmation no longer says the apps go back to "the default level". The level slider, the sample card and the views and tokens only they used were deleted (ADR 0008 D2 to D4 and ADR 0011 D50, D51 and D197 to D200 with them); git history keeps them for a writer that needs them back.
+Removed with the page: its sidebar row (`Page.apps`), its app chooser and delete sheets, `ProfilesModel`, the Takes menu item and `AppState.appsProfileID`, the unused `ProfilesModel` in `TakeCoordinator`, the store's profile reads and writes, the E2E fixture's saved profile, and the built-in Chat, Mail and Docs profiles and `AppProfile.defaults`, which only the page used. The records of the removed code went with it: D1 to D4, D24 to D34 (the Chat, Mail and Docs bundle ids), D37, D38 and D47, which this record replaces, ADR 0010 D9, ADR 0011 D47 to D49, D56, D195 and D201, and ADR 0013 D68, D69, D109 and D282. The app picker that Settings uses for Never mute and call rules stays, as `AppPicker` and `AppName`.
 
-With those settings hidden, the person's profiles change nothing in a take: `TakeCoordinator` holds `ProfilesModel` and never reads it, and the take's box memory (`BoxesModel`) and the field watch (`FieldWatchEngine`) resolve an app against the built-in `[.terminal]` list, not the saved profiles. The one reader left is Takes, whose menu names a take's profile in Open <name> Profile in Apps and opens it here (`HistoryModel.profile(for:)`), so a profile now only groups apps and names their takes. The page says only that: its subtitle reads Group apps into profiles instead of How dictation reads in each app, and the two app choosers no longer say dictation in the app will read the profile's way (`AppsPage.addAppMessage`, `ProfileAppsTable.addAppMessage`, which the sheet snapshot tests now read instead of a copy of the text). Whether the page should stay at all is the maintainer's call.
+What stays: `AppProfile` with `.terminal` and `.default`, and `AppProfileResolver`, which the box memory and the field watch use to tell a terminal. A profile keeps `tone`, `rewriteLevel`, `allowsLists` and `prompt`, which only `PromptBuilder` reads; it stays unwired by the same decision, listed in the lint's `TEST_ONLY_ALLOWED` (ADR 0014 D130).
 
-The data stays: `AppProfile` keeps `tone`, `rewriteLevel`, `allowsLists` and `prompt`, profiles are stored and copied to a new profile with them as before, and a saved profile keeps its values. `PromptBuilder` and `WriteRequest` stay unwired, listed in the lint's `TEST_ONLY_ALLOWED` as hidden until a writer exists (ADR 0014 D130). A writer that reads them should bring the controls back with it.
+The profiles a person saved are not deleted. They are rows of the `app_profiles` table (an id and the profile as JSON) in the encrypted store, `awaaz.sqlite` in the app's data folder under Application Support. The app no longer reads or writes the table, and no migration drops it or its rows: that would delete the person's data for nothing, and a later step that wants profiles can read them back. Export All never wrote profiles, so it is unchanged. A window last left on Apps opens on Today, since `Page.load` falls back to Today for a page it does not know (`PageTests`).

@@ -83,7 +83,6 @@ extension Brand {
     // ADR 0011 D34
     enum Sheet {
         static let width: CGFloat = 420
-        static let wideWidth: CGFloat = 480
         static let padding: CGFloat = 22
         static let gap: CGFloat = 18
         static let title: SwiftUI.Font = .system(size: 17, weight: .semibold)
@@ -92,9 +91,6 @@ extension Brand {
         static let buttonGap: CGFloat = 8
         static let preview: SwiftUI.Font = .system(size: 15, weight: .regular)
         static let previewHeight: CGFloat = 52
-        static let listHeight: CGFloat = 300
-        static let appRowHeight: CGFloat = 32
-        static let appIconSize: CGFloat = 20
     }
 
     enum SettingsPane {

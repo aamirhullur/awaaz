@@ -17,28 +17,6 @@ import Testing
                 mode: .dictate, appBundleID: bundleID, appName: appName))
     }
 
-    @Test func theProfileResolvesThroughTheEditedProfiles() {
-        var mail = AppProfile.mail
-        mail.tone = .casual
-        let edited = ProfilesModel.merged(saved: [mail])
-        #expect(Self.row().profile(in: ProfilesModel.resolver(for: edited)) == mail)
-        #expect(Self.row().profile(in: ProfilesModel.resolver(for: AppProfile.defaults)) == .mail)
-    }
-
-    @Test func anUnlistedAppFallsBackToTheEditedDefault() {
-        var fallback = AppProfile.default
-        fallback.tone = .plain
-        let row = Self.row(bundleID: "com.example.unlisted")
-        #expect(row.profile(in: ProfilesModel.resolver(for: [.mail, fallback])) == fallback)
-        #expect(row.profile(in: ProfilesModel.resolver(for: [.mail])) == .default)
-    }
-
-    @Test func historyNamesTheProfileTheProfilesModelHolds() {
-        let history = HistoryModel(profiles: ProfilesModel())
-        #expect(history.profile(for: Self.row()) == .mail)
-        #expect(history.profile(for: Self.row(bundleID: nil)) == .default)
-    }
-
     static func heard(
         on microphone: String, _ transport: String, bridgedMs: Int? = nil
     ) -> HistoryRow {

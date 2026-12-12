@@ -10,7 +10,7 @@ extension E2E {
         @Test func sidebarShowsEveryPageAndSelectsItsRow() async throws {
             try await withApp { app in
                 for page in [
-                    Page.takes, .meetings, .dictionary, .apps, .privacy, .settings, .today,
+                    Page.takes, .meetings, .dictionary, .privacy, .settings, .today,
                 ] {
                     try await app.show(page)
                     for other in Page.allCases {
@@ -43,10 +43,11 @@ extension E2E {
 
         @Test func theWindowReopensOnTheLastPage() async throws {
             try await withApp { app in
-                try await app.show(.apps)
+                try await app.show(.dictionary)
                 try await app.relaunch()
-                _ = try await app.element(AppSession.marker(of: .apps), timeout: .seconds(20))
-                #expect(try await app.sidebarRow(.apps).isSelected == true)
+                _ = try await app.element(
+                    AppSession.marker(of: .dictionary), timeout: .seconds(20))
+                #expect(try await app.sidebarRow(.dictionary).isSelected == true)
             }
         }
     }

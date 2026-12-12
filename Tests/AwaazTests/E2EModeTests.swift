@@ -135,7 +135,6 @@ import Testing
         #expect(vocabulary.typedReplacements == [E2EFixture.typed])
         #expect(vocabulary.snippets.count == 2)
         #expect(vocabulary.neverLearn.count == 1)
-        #expect(try store.profiles().contains { $0.id == E2EFixture.textEditProfile.id })
         #expect(try store.audio(for: E2EFixture.audioTakeID).count > 0)
     }
 

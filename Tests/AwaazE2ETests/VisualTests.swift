@@ -31,11 +31,6 @@ enum VisualChecks {
                 .id("dictionary.tab.learned"), .id("dictionary.tab.snippets"),
                 .id("dictionary.tab.neverLearn"),
             ]
-        case .apps:
-            [
-                .id("page.subtitle"), .id("apps.addApp"), .id("apps.profileList.terminal"),
-                .id("apps.profileApps"),
-            ]
         case .privacy:
             [
                 .role("AXHeading", "Nothing you say leaves this Mac"), .id("page.subtitle"),
@@ -49,7 +44,6 @@ enum VisualChecks {
     static let sidebarLabels: [(id: String, text: String)] = [
         ("sidebar.today", "Today, 1 take did not land"), ("sidebar.takes", "Takes"),
         ("sidebar.meetings", "Meetings"), ("sidebar.dictionary", "Dictionary"),
-        ("sidebar.apps", "Apps"),
         ("sidebar.privacy", "Privacy"), ("sidebar.settings", "Settings"),
     ]
 

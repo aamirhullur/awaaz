@@ -17,8 +17,7 @@ extension Trait where Self == ConditionTrait {
 enum TextCheck {
     // ADR 0011 D349
     static let designedEllipses = [
-        "Export All", "Delete All", "Add an app", "Choose Other", "Remove All Learned Words",
-        "Remove All", "Delete Profile",
+        "Export All", "Delete All", "Choose Other", "Remove All Learned Words", "Remove All",
     ]
 
     static func lines(in image: NSImage) throws -> [String] {

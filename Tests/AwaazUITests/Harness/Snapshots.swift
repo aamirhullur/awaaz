@@ -75,14 +75,13 @@ enum Snapshots {
 
     // ADR 0013 D277
     static func assertWindow(
-        _ world: UIWorld, named name: String, prepare: () -> Void = {},
+        _ world: UIWorld, named name: String,
         fileID: StaticString = #fileID,
         filePath: StaticString = #filePath, testName: String = #function, line: UInt = #line,
         column: UInt = #column
     ) {
         for size in WindowSize.allCases {
             for appearance in Offscreen.Appearance.allCases {
-                prepare()
                 assertScreens(
                     world.environment(MainWindow()),
                     size: .fixed(size.size), named: "\(name)-\(size.rawValue)",

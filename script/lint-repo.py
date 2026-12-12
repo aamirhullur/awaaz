@@ -994,7 +994,7 @@ TEST_ONLY_ALLOWED = {
     "Sources/AwaazSpeakers/SpeakerPass.swift: mostHeldSeconds": "test seam: tests and the real-call bench bound the audio a pass holds",
     "Sources/AwaazSpeakers/SpeakerPass.swift: holdsModels": "test seam: tests check a pass lets its models go",
     "Sources/AwaazSpeakers/SpeakerPass.swift: skippedWindows": "test seam: tests count the windows a pass skipped",
-    "Sources/AwaazWriting/PromptBuilder.swift: PromptBuilder": "unwired by decision, hidden until a writer exists (2026-12-11, ADR 0006 D47): the only reader of a profile's edit level, tone, lists and instruction, which the Apps page no longer shows",
+    "Sources/AwaazWriting/PromptBuilder.swift: PromptBuilder": "unwired by decision until a writer exists (2026-12-11, ADR 0006 D48): the only reader of a profile's edit level, tone, lists and instruction, which no screen sets since the Apps page was removed",
     "Sources/Awaaz/History/HistoryDayDirection.swift: sign": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
     "Sources/Awaaz/History/HistoryModel.swift: dayDirection": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
     "Sources/AwaazStore/TakeStore+Meetings.swift: updateLine": "unwired, owner decision pending: no screen lets a person fix a meeting line's text",
