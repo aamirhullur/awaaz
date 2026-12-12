@@ -533,10 +533,10 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     @Test func aLowercaseWordTheCheckerCorrectsToACommonWordIsATypo() {
-        let spelling = FakeSpellChecker(misspelled: ["atema": ["athena", "arena"]])
+        let spelling = FakeSpellChecker(misspelled: ["atena": ["athena", "arena"]])
         #expect(
             decide(
-                "log into Etme and check the claim", "log into atema and check the claim",
+                "log into Etme and check the claim", "log into atena and check the claim",
                 spelling: spelling) == [.reject(.typo)])
     }
 
