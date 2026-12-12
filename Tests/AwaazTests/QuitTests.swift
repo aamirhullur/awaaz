@@ -3,6 +3,7 @@ import AwaazCore
 import AwaazTestSupport
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -11,11 +12,13 @@ import Testing
 // ADR 0012 D73
 @MainActor @Suite struct QuitTests {
     nonisolated struct Unreleased: Error {}
+    nonisolated struct Abandoned: Error {}
 
     nonisolated final class HeldWrite: Sendable {
         let first = QuitTests.take("first")
         let second = QuitTests.take("second")
         private let gate = DispatchSemaphore(value: 0)
+        private let commits = Mutex(true)
         private let starts: AsyncStream<Void>
         private let ends: AsyncStream<String?>
 
@@ -24,13 +27,14 @@ import Testing
             let (ends, ending) = AsyncStream<String?>.makeStream()
             self.starts = starts
             self.ends = ends
-            DispatchQueue.global(qos: .userInitiated).async { [gate, first, second] in
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
                 var failure: String?
                 do {
                     try store.queue.write { db in
                         try TakeRow(first, createdAt: .now).insert(db)
                         starting.finish()
                         guard gate.waitForRealWork() else { throw Unreleased() }
+                        guard commits.withLock({ $0 }) else { throw Abandoned() }
                         try TakeRow(second, createdAt: .now).insert(db)
                     }
                 } catch {
@@ -47,6 +51,11 @@ import Testing
         }
 
         func release() { gate.signal() }
+
+        func abandon() {
+            commits.withLock { $0 = false }
+            gate.signal()
+        }
 
         func failure() async -> String? {
             for await failure in ends { return failure }
@@ -142,7 +151,8 @@ import Testing
         #expect(world.replied == nil, "quit replied while a write was in flight")
 
         held.release()
-        #expect(await held.failure() == nil)
+        let failure = await held.failure()
+        #expect(failure == nil)
         #expect(await eventually { world.replied != nil })
         let answer = await world.answer()
         #expect(
@@ -166,7 +176,7 @@ import Testing
         #expect(try world.reopened().isEmpty)
     }
 
-    @Test func aWriteThatOutlastsTheBoundRepliesNotClosed() async throws {
+    @Test func aWriteThatOutlastsTheBoundRepliesNotClosedAndLeavesNoRows() async throws {
         let world = try World()
         let held = HeldWrite(in: world.store)
         await held.started()
@@ -176,12 +186,13 @@ import Testing
         await world.clock.advance(by: Quit.storeClose)
         #expect(await eventually { world.replied != nil })
         let answer = await world.answer()
-        #expect(answer == Answer(closed: false, storeClosed: nil))
+        held.abandon()
+        let failure = await held.failure()
+        try #require(answer == Answer(closed: false, storeClosed: nil))
 
-        held.release()
-        #expect(await held.failure() == nil)
+        #expect(failure != nil, "the held write committed after quit gave up on it")
         #expect(await eventually { Self.isClosed(world.store) })
-        #expect(Set(try world.reopened()) == [held.first.id, held.second.id])
+        #expect(try world.reopened().isEmpty, "a write cut off at quit left rows behind")
     }
 
     @Test func withNoQuitTheAppTerminatesNow() {
