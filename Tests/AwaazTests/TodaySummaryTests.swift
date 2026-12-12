@@ -74,7 +74,8 @@ import Testing
         #expect(
             summary.headline
                 == .init(
-                    lead: "Today you said ", spoken: "11 words", tail: ", most of them to T3 Code"))
+                    lead: "Today you said ", spoken: "11 words", tail: ", most of them to Tern Pad")
+        )
     }
 
     @Test func oneAppHadAllOfThem() {

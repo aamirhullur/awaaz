@@ -5,7 +5,7 @@ import Testing
 @testable import AwaazStore
 
 @Suite struct BoxStoreTests {
-    static let composer = BoxPrint(role: "AXTextArea", placeholder: "Ask anything")
+    static let composer = BoxPrint(role: "AXTextArea", placeholder: "Write a message")
 
     @Test func savesReadsAndForgetsBoxes() throws {
         try withTemporaryDirectory { directory in

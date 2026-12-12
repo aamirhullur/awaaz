@@ -86,7 +86,7 @@ import Testing
 
 @Suite struct BoxMemoryTests {
     private let app = "com.example.ternpad"
-    private let composer = BoxPrint(role: "AXTextArea", placeholder: "Ask anything")
+    private let composer = BoxPrint(role: "AXTextArea", placeholder: "Write a message")
     private let search = BoxPrint(role: "AXTextField", placeholder: "Search")
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -120,7 +120,7 @@ import Testing
     @Test func aBoxThatChangedItsPlaceholderCountsAsTheSameBox() {
         let classes = ["tiptap", "ProseMirror", "composer-tiptap"]
         var memory = BoxMemory()
-        for placeholder in ["Ask anything", "draft the reply", "run the tests again"] {
+        for placeholder in ["Write a message", "draft the reply", "run the tests again"] {
             memory.record(
                 BoxPrint(role: "AXTextArea", placeholder: placeholder, domClasses: classes),
                 app: app, name: nil, at: now)

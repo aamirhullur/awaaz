@@ -7,7 +7,7 @@ import Testing
 @Suite struct DictionaryMatcherTests {
     // ADR 0008 D96
     private let matcher = DictionaryMatcher(words: [
-        "K7 Code", "Aetme", "cvix", "Claude", "ChatGPT", "CLAUDE.md", "Tidefield", "worktree",
+        "Q7 Desk", "Aetme", "cvix", "Claude", "ChatQRX", "FLAYT.md", "Tidefield", "worktree",
         "Kelvin", "Xcode", "Unified", "Meadow", "Zabcorp", "Codex", "Parazeet", "Claude Code",
         "Beamdock", "Cursor", "Chrome", "Qorra",
     ])
@@ -15,7 +15,7 @@ import Testing
     @Test(
         "runs spelled like a dictionary word, or a near miss that sounds the same, become it",
         arguments: [
-            ("So K7 code has its own MCP", "So K7 Code has its own MCP"),
+            ("So Q7 desk has its own MCP", "So Q7 Desk has its own MCP"),
             ("log into Etme and check", "log into Aetme and check"),
             ("open it in see vix", "open it in cvix"),
             ("open it in c vix", "open it in cvix"),
@@ -27,10 +27,10 @@ import Testing
             ("Work tree first", "Worktree first"),
             ("was using beamdock today", "was using Beamdock today"),
             ("was using beamdck", "was using Beamdock"),
-            ("do the G7 code MCP", "do the K7 Code MCP"),
+            ("do the K7 desk MCP", "do the Q7 Desk MCP"),
             ("a zab corp test", "a Zabcorp test"),
             ("a para zeet model", "a Parazeet model"),
-            ("Open the Claude MD file in K7 code", "Open the CLAUDE.md file in K7 Code"),
+            ("Open the Flayt MD file in Q7 desk", "Open the FLAYT.md file in Q7 Desk"),
             ("then claude code, then claude", "then Claude Code, then claude"),
             ("log into Etme's portal", "log into Aetme's portal"),
         ])
@@ -82,10 +82,10 @@ import Testing
             "ping kelvin", "ask Claud", "chroma near zero",
             "Qorra3 4B is the slowest",
             "claude's reply", "Aetmes and Kelvins",
-            "see, vix", "K7. Code", "see\nvix",
+            "see, vix", "Q7. Desk", "see\nvix",
             "open it in ex code",
             "FLAYT.md and flayt.md", "kelvin.local", "see/vix",
-            "K7 Code, Aetme, cvix and CLAUDE.md", "",
+            "Q7 Desk, Aetme, cvix and FLAYT.md", "",
         ])
     func leavesAlone(text: String) {
         #expect(matcher.correct(text) == text)
@@ -416,8 +416,8 @@ import Testing
     @Test("punctuation, spacing and the neighbouring words are kept byte for byte")
     func keepsEverythingElse() {
         #expect(
-            matcher.correct("  Open the Claude MD file in K7   code!\n(Etme?)  ")
-                == "  Open the CLAUDE.md file in K7 Code!\n(Aetme?)  ")
+            matcher.correct("  Open the Flayt MD file in Q7   desk!\n(Etme?)  ")
+                == "  Open the FLAYT.md file in Q7 Desk!\n(Aetme?)  ")
         #expect(
             matcher.correct("\"see vix\" -- then, Etme; done.") == "\"cvix\" -- then, Aetme; done.")
     }
@@ -444,7 +444,7 @@ import Testing
 
     @Test("an empty dictionary changes nothing")
     func emptyDictionary() {
-        #expect(DictionaryMatcher(words: []).correct("see vix in K7 code") == "see vix in K7 code")
+        #expect(DictionaryMatcher(words: []).correct("see vix in Q7 desk") == "see vix in Q7 desk")
         #expect(DictionaryMatcher(words: ["", " - "]).correct("see vix") == "see vix")
     }
 
