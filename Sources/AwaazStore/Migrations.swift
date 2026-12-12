@@ -232,6 +232,12 @@ enum Migrations {
                 table.add(column: "ending", .text)
             }
         }
+        // ADR 0007 D116
+        migrator.registerMigration("v16") { db in
+            try db.create(table: "imports") { table in
+                table.primaryKey("name", .text)
+            }
+        }
         return migrator
     }
 }

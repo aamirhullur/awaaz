@@ -46,9 +46,7 @@ final class BoxesModel {
     private func attach() {
         guard let store else { return }
         do {
-            if let legacy = BoxMemory.legacy(in: defaults) {
-                for key in legacy.boxes.keys { try store.saveBoxes(key, from: legacy) }
-            }
+            try store.importLegacyBoxes(BoxMemory.legacy(in: defaults))
             defaults.removeObject(forKey: BoxMemory.legacyDefaultsKey)
             for key in memory.boxes.keys { try store.saveBoxes(key, from: memory) }
             memory = try store.boxMemory()
