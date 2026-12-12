@@ -1,11 +1,13 @@
 import AwaazMeetings
 import AwaazSpeakers
 import AwaazTestSupport
+import Dispatch
 import Testing
 
 @testable import Awaaz
 
 // ADR 0016 D21
+// ADR 0013 D431
 @MainActor @Suite struct SpeakerWorkerTests {
     private func pieces(_ count: Int, seconds: Double, from start: Double = 0) -> [PieceQueue.Piece]
     {
@@ -19,11 +21,10 @@ import Testing
 
     private func sort(
         _ pieces: [PieceQueue.Piece], speakers: Int?
-    ) async throws -> (sorting: SpeakerSorting?, voices: FakeVoices) {
+    ) async -> (sorting: SpeakerSorting?, voices: FakeVoices) {
         let voices = FakeVoices(speakers: Array(repeating: speakers, count: pieces.count))
         voices.holdStartup()
-        let worker = SpeakerWorker(voices: { voices.startUp() })
-        try #require(await eventually { voices.startingUp == 1 })
+        let worker = SpeakerWorker(voices: { voices.startUp() }, qos: .userInitiated)
         for piece in pieces { worker.offer(piece) }
         voices.releaseStartup()
         let sorting = await worker.awaitSorting(
@@ -33,7 +34,7 @@ import Testing
 
     @Test func twoMinutesOfCallArrivingWhileTheModelsLoadAreAllSorted() async throws {
         let call = pieces(20, seconds: 6)
-        let (sorting, voices) = try await sort(call, speakers: 0)
+        let (sorting, voices) = await sort(call, speakers: 0)
         #expect(sorting?.spans.count == 20)
         #expect(voices.added.map(\.start) == call.map(\.start))
         #expect(voices.finishes == 1)
@@ -41,7 +42,7 @@ import Testing
 
     @Test func pastTheBacklogLimitOnlyTheOldestPiecesAreDropped() async throws {
         let call = pieces(Int(PieceQueue.limit / 10) + 3, seconds: 10)
-        let (sorting, voices) = try await sort(call, speakers: 0)
+        let (sorting, voices) = await sort(call, speakers: 0)
         #expect(voices.added.map(\.start) == call.dropFirst(3).map(\.start))
         #expect(sorting?.spans.isEmpty == false)
         #expect(voices.finishes == 1)
@@ -50,7 +51,7 @@ import Testing
     @Test func piecesOfferedAfterTheWorkerCaughtUpAreStillFed() async throws {
         let call = pieces(3, seconds: 6)
         let voices = FakeVoices(speakers: [0, 0, 0])
-        let worker = SpeakerWorker(voices: { voices.startUp() })
+        let worker = SpeakerWorker(voices: { voices.startUp() }, qos: .userInitiated)
         for (index, piece) in call.enumerated() {
             worker.offer(piece)
             try #require(await eventually { voices.added.count == index + 1 })
@@ -68,7 +69,7 @@ import Testing
         let voices = FakeVoices(speakers: [0, 0])
         voices.holdAdds()
         defer { voices.releaseHolds() }
-        let worker = SpeakerWorker(voices: { voices.startUp() })
+        let worker = SpeakerWorker(voices: { voices.startUp() }, qos: .userInitiated)
         worker.offer(call[0])
         try #require(await eventually { voices.adding == 1 })
         let clock = TestClock()

@@ -77,13 +77,18 @@ final class SpeakerWorker {
     private let results: AsyncStream<SpeakerSorting>
     private let output: AsyncStream<SpeakerSorting>.Continuation
     private var task: Task<Void, Never>?
+    private let qos: DispatchQoS.QoSClass
     private let discard = Discard()
     private var dropped: (start: Double, end: Double, seconds: Double)?
 
     var isRunning: Bool { task != nil }
     var canFinish: Bool { isRunning && !discard.isSet }
 
-    init(voices: @escaping @Sendable () -> sending (any VoiceSorting)?) {
+    // ADR 0013 D431
+    init(
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)?,
+        qos: DispatchQoS.QoSClass = .utility
+    ) {
         let backlog = Backlog()
         let pieces = AsyncStream { await backlog.next() }
         let (results, output) = AsyncStream.makeStream(
@@ -94,9 +99,11 @@ final class SpeakerWorker {
         self.heard = heard
         self.results = results
         self.output = output
-        task = Task(priority: .utility) { [weak self, discard] in
+        self.qos = qos
+        task = Task(priority: TaskPriority(rawValue: UInt8(qos.rawValue.rawValue))) {
+            [weak self, discard] in
             let sorting = await Self.sort(
-                pieces, voices: voices, discard: discard, hearing: hearing)
+                pieces, voices: voices, qos: qos, discard: discard, hearing: hearing)
             hearing.finish()
             if let sorting { output.yield(sorting) }
             backlog.discard()
@@ -162,19 +169,19 @@ final class SpeakerWorker {
         backlog.discard()
         output.finish()
         if let task {
-            DispatchQueue.global(qos: .utility).async { task.cancel() }
+            DispatchQueue.global(qos: qos).async { task.cancel() }
         }
     }
 
     @concurrent
     private nonisolated static func sort(
         _ pieces: AsyncStream<PieceQueue.Piece>,
-        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, discard: Discard,
-        hearing: AsyncStream<LiveVoices>.Continuation
+        voices: @escaping @Sendable () -> sending (any VoiceSorting)?, qos: DispatchQoS.QoSClass,
+        discard: Discard, hearing: AsyncStream<LiveVoices>.Continuation
     ) async -> SpeakerSorting? {
         // ADR 0012 D65
         guard !discard.isSet, !Task.isCancelled,
-            let voices = await Blocking.run(qos: .utility, voices)
+            let voices = await Blocking.run(qos: qos, voices)
         else { return nil }
         do {
             var told = 0
