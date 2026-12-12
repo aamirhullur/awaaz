@@ -106,7 +106,7 @@ final class AppState {
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
     @ObservationIgnored private var demo: PreviewDemo?
     @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private var quitObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var opening: Task<TakeStore?, Never>?
     @ObservationIgnored private var launchObserver: NotificationCenter.ObservationToken?
     @ObservationIgnored private var activeObserver: NotificationCenter.ObservationToken?
 
@@ -207,8 +207,7 @@ final class AppState {
         apply(settings)
         watchMenuOpenings()
         watchCalendarAccess()
-        stopWatchingFieldsAtQuit()
-        drainMeetingAtQuit()
+        AppDelegate.quit = { [weak self] in await self?.quit() ?? true }
         if runLaunchDemo() || runReplay() { return }
         openStore()
         watchCalls()
@@ -495,22 +494,19 @@ final class AppState {
         history.deleteAll()
     }
 
-    // ADR 0017 D14
-    private func drainMeetingAtQuit() {
-        AppDelegate.beforeQuit = { [weak self] in self?.meetings.drainAtQuit() }
-    }
-
-    // ADR 0005 D2
-    private func stopWatchingFieldsAtQuit() {
-        quitObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.coordinator.learning.stop()
-                self?.meetings.endAtQuit()
-                self?.pruner.pruneAtQuit()
-            }
-        }
+    // ADR 0012 D73
+    func quit(clock: any Clock<Duration> = ContinuousClock()) async -> Bool {
+        // ADR 0005 D2
+        coordinator.learning.stop()
+        // ADR 0017 D14
+        await meetings.drainAtQuit()?.value
+        // ADR 0007 D108
+        await ExportPanel.archive?.value
+        meetings.endAtQuit()
+        pruner.pruneAtQuit()
+        let opening = opening
+        return await Quit.close(
+            { [weak self] in await opening?.value ?? self?.history.store }, clock: clock)
     }
 
     private func wirePruner() {
@@ -556,7 +552,7 @@ final class AppState {
 
     // ADR 0007 D4
     private func openStore() {
-        Task {
+        opening = Task {
             do {
                 let opened = try await StoreOpener.open()
                 E2EMode.seedIfFresh(opened.store)
@@ -572,9 +568,11 @@ final class AppState {
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
+                return opened.store
             } catch {
                 storeError = "History is unavailable: \(error)"
                 Logger.app.error("store failed to open: \(error)")
+                return nil
             }
         }
     }

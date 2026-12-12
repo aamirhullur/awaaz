@@ -40,6 +40,13 @@ public final class TakeStore: Sendable {
         Log.store.info("Opened the store at \(path)")
     }
 
+    // ADR 0012 D73
+    /// Closes the database once the access in flight ends; every later access throws `SQLITE_MISUSE` and touches nothing.
+    public func close() throws {
+        try queue.close()
+        Log.store.info("Closed the store")
+    }
+
     /// Seals `audio` into takes/ and inserts the row in one transaction: a failed insert or file write leaves neither behind.
     public func save(_ take: TakeRecord, audio: URL?) throws {
         try save(take, audioData: try audio.map { try Data(contentsOf: $0) })
