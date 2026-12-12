@@ -21,7 +21,7 @@ import Testing
         var ended: Bool { state.withLock { $0.ended } }
 
         init(in store: TakeStore) {
-            DispatchQueue.global().async { [self] in
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
                 do {
                     try store.queue.write { db in
                         try TakeRow(first, createdAt: .now).insert(db)

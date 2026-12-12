@@ -17,11 +17,11 @@ enum Quit {
         return .terminateLater
     }
 
-    nonisolated static func close(
+    static func close(
         _ opening: @escaping @MainActor () async -> TakeStore?, clock: any Clock<Duration>
     ) async -> Bool {
         let (closed, done) = AsyncStream<Bool>.makeStream()
-        Task {
+        Task { @MainActor in
             guard let store = await opening() else {
                 done.yield(true)
                 return done.finish()
@@ -30,11 +30,11 @@ enum Quit {
             done.finish()
         }
         return await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
+            group.addTask { @MainActor in
                 for await value in closed { return value }
                 return false
             }
-            group.addTask {
+            group.addTask { @MainActor in
                 try? await clock.sleep(for: Quit.storeClose)
                 return false
             }
