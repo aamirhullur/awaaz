@@ -32,43 +32,51 @@ import Testing
             path: "awaaz-deadline-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let pastes = PasteLog()
-        var parts = TakeCoordinator.Parts()
-        parts.quietLanding()
-        // ADR 0013 D233
-        parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.capture = capture
-        // ADR 0013 D238
-        parts.recognizer =
-            routed ? RoutedRecognizer(apple: recognizer, unified: nil) : recognizer
-        parts.focus = FakeFocus()
-        parts.accessibility = FakeAccessibility()
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        let leftovers: Leftovers
+        do {
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let pastes = PasteLog()
+            var parts = TakeCoordinator.Parts()
+            parts.quietLanding()
+            // ADR 0013 D233
+            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.capture = capture
+            // ADR 0013 D238
+            parts.recognizer =
+                routed ? RoutedRecognizer(apple: recognizer, unified: nil) : recognizer
+            parts.focus = FakeFocus()
+            parts.accessibility = FakeAccessibility()
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
+            parts.rawShortcutHeld = { false }
+            parts.liveBudgets = liveBudgets
+            parts.releaseDeadline = releaseDeadline
+            let clock = TestClock()
+            parts.clock = clock
+            let preview = PreviewModel(clock: clock)
+            let coordinator = TakeCoordinator(
+                preview: preview, history: HistoryModel(),
+                vocabulary: VocabularyModel(),
+                settings: Settings(
+                    locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            defer {
+                recognizer.endSlowFinishes()
+                clock.stop()
+            }
+            try await body(
+                Rig(
+                    coordinator: coordinator, preview: preview, recognizer: recognizer,
+                    store: store,
+                    clock: clock))
         }
-        parts.rawShortcutHeld = { false }
-        parts.liveBudgets = liveBudgets
-        parts.releaseDeadline = releaseDeadline
-        let clock = TestClock()
-        parts.clock = clock
-        let preview = PreviewModel(clock: clock)
-        let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(),
-            vocabulary: VocabularyModel(),
-            settings: Settings(
-                locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
-            parts: parts)
-        coordinator.store = store
-        defer {
-            recognizer.endSlowFinishes()
-            clock.stop()
-        }
-        try await body(
-            Rig(
-                coordinator: coordinator, preview: preview, recognizer: recognizer, store: store,
-                clock: clock))
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     private func speak(_ rig: Rig) async throws {

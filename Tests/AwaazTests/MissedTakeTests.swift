@@ -159,42 +159,49 @@ import Testing
             path: "awaaz-paste-again-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let pastes = PasteLog()
-        let focusReturn = FakeFocusReturn(returns: returnsFocus)
-        var parts = TakeCoordinator.Parts()
-        parts.quietLanding()
-        parts.frontApp = { front }
-        // ADR 0013 D233
-        parts.otherAudio = FakeOtherAudio(audible: false)
-        parts.capture = FakeCapture()
-        let recognizer = FakeRecognizer(live: "hello world")
-        parts.recognizer = recognizer
-        parts.focus = focus
-        parts.accessibility = FakeAccessibility()
-        parts.pasteboard = QuietPasteboard()
-        parts.paster = {
-            Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+        let leftovers: Leftovers
+        do {
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let pastes = PasteLog()
+            let focusReturn = FakeFocusReturn(returns: returnsFocus)
+            var parts = TakeCoordinator.Parts()
+            parts.quietLanding()
+            parts.frontApp = { front }
+            // ADR 0013 D233
+            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.capture = FakeCapture()
+            let recognizer = FakeRecognizer(live: "hello world")
+            parts.recognizer = recognizer
+            parts.focus = focus
+            parts.accessibility = FakeAccessibility()
+            parts.pasteboard = QuietPasteboard()
+            parts.paster = {
+                Paster(
+                    events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
+            }
+            parts.focusReturn = focusReturn
+            parts.rawShortcutHeld = { false }
+            let clock = TestClock()
+            defer { clock.stop() }
+            // ADR 0013 D410
+            let preview = PreviewModel(clock: clock)
+            preview.announce = { _ in }
+            let history = HistoryModel()
+            history.store = store
+            let coordinator = TakeCoordinator(
+                preview: preview, history: history, vocabulary: VocabularyModel(),
+                settings: Settings(
+                    locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
+                parts: parts)
+            coordinator.store = store
+            leftovers = Leftovers(coordinator, store)
+            try await body(
+                Rig(
+                    coordinator: coordinator, history: history, preview: preview, store: store,
+                    pastes: pastes, focusReturn: focusReturn, recognizer: recognizer))
         }
-        parts.focusReturn = focusReturn
-        parts.rawShortcutHeld = { false }
-        let clock = TestClock()
-        defer { clock.stop() }
-        // ADR 0013 D410
-        let preview = PreviewModel(clock: clock)
-        preview.announce = { _ in }
-        let history = HistoryModel()
-        history.store = store
-        let coordinator = TakeCoordinator(
-            preview: preview, history: history, vocabulary: VocabularyModel(),
-            settings: Settings(
-                locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
-            parts: parts)
-        coordinator.store = store
-        try await body(
-            Rig(
-                coordinator: coordinator, history: history, preview: preview, store: store,
-                pastes: pastes, focusReturn: focusReturn, recognizer: recognizer))
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     @Test func pasteAgainPastesIntoTheReturnedFocusAndStoresTheReceipt() async throws {
@@ -263,7 +270,9 @@ import Testing
         try await withRig { rig in
             let take = Self.record()
             try rig.store.save(take, audioData: nil)
-            rig.focusReturn.meanwhile = { rig.coordinator.hotkeyEvent(.down) }
+            rig.focusReturn.meanwhile = { [weak coordinator = rig.coordinator] in
+                coordinator?.hotkeyEvent(.down)
+            }
             let outcome = await rig.coordinator.pasteAgain(take: take.id)
             #expect(outcome == .copied(focusReturned: true))
             #expect(rig.pastes.texts == ["Hello, world."])
