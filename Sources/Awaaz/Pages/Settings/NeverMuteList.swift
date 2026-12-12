@@ -49,8 +49,8 @@ struct NeverMuteList: View {
             if !candidates.isEmpty {
                 Section("Playing now") {
                     ForEach(candidates, id: \.bundleID) { app in
-                        Button(ProfileApp.displayName(of: app.url)) {
-                            add(app.bundleID, name: ProfileApp.displayName(of: app.url))
+                        Button(AppName.of(app.url)) {
+                            add(app.bundleID, name: AppName.of(app.url))
                         }
                     }
                 }

@@ -54,10 +54,9 @@ import Testing
         let clock = TestClock()
         parts.clock = clock
         let preview = PreviewModel(clock: clock)
-        let profiles = ProfilesModel()
         let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(profiles: profiles),
-            vocabulary: VocabularyModel(), profiles: profiles,
+            preview: preview, history: HistoryModel(),
+            vocabulary: VocabularyModel(),
             settings: Settings(
                 locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
             parts: parts)

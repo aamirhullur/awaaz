@@ -30,6 +30,7 @@ enum Migrations {
                 table.primaryKey("trigger", .text)
                 table.column("text", .text).notNull()
             }
+            // ADR 0006 D48
             try db.create(table: "app_profiles") { table in
                 table.primaryKey("id", .text)
                 table.column("json", .jsonText).notNull()

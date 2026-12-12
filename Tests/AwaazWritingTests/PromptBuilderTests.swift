@@ -10,6 +10,14 @@ import Testing
 
     private let base = PromptBuilder.bakeoffSystemPrompt
 
+    private static func profile(
+        _ tone: AppProfile.Tone, lists: Bool, level: AppProfile.RewriteLevel
+    ) -> AppProfile {
+        AppProfile(
+            id: "test", name: "Test", bundleIDs: [], tone: tone, allowsLists: lists,
+            rewriteLevel: level)
+    }
+
     private let baseNoLists =
         "You clean up dictated speech. Rules: keep the speaker's meaning, wording, tone and "
         + "formality; do not paraphrase or summarize. Remove filler words (um, uh, you know, "
@@ -49,7 +57,7 @@ import Testing
     func docsDictation() {
         let request = WriteRequest(
             shaped: "first review the copy, second send the timeline",
-            profile: .docs,
+            profile: Self.profile(.neutral, lists: true, level: .full),
             context: TakeContext(
                 appBundleID: "com.apple.Notes",
                 appName: "Notes",
@@ -86,7 +94,7 @@ import Testing
         let request = WriteRequest(
             shaped: "make this shorter and more confident",
             mode: .rewrite(selection: "I think we could maybe try to ship on Thursday?"),
-            profile: .chat,
+            profile: Self.profile(.casual, lists: false, level: .standard),
             context: TakeContext(
                 appBundleID: "com.tinyspeck.slackmacgap",
                 appName: "Slack",
@@ -125,7 +133,7 @@ import Testing
 
     @Test("a profile's own prompt text is appended and blank fields are skipped")
     func customPromptAndBlanks() {
-        var profile = AppProfile.mail
+        var profile = Self.profile(.professional, lists: true, level: .full)
         profile.prompt = "  Sign emails with just the first name.  "
         let request = WriteRequest(
             shaped: "thanks",

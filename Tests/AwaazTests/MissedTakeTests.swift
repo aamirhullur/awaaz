@@ -67,7 +67,7 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         history.store = store
         try await body(history, store)
     }
@@ -183,12 +183,10 @@ import Testing
         // ADR 0013 D410
         let preview = PreviewModel(clock: clock)
         preview.announce = { _ in }
-        let profiles = ProfilesModel()
-        let history = HistoryModel(profiles: profiles)
+        let history = HistoryModel()
         history.store = store
         let coordinator = TakeCoordinator(
             preview: preview, history: history, vocabulary: VocabularyModel(),
-            profiles: profiles,
             settings: Settings(
                 locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
             parts: parts)

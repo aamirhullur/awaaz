@@ -12,7 +12,7 @@ enum AppPicker {
         // ADR 0012 D69
         ModalLoop.choose(panel) { url in
             guard let url, let bundleID = Bundle(url: url)?.bundleIdentifier else { return }
-            picked(bundleID, ProfileApp.displayName(of: url))
+            picked(bundleID, AppName.of(url))
         }
     }
 }

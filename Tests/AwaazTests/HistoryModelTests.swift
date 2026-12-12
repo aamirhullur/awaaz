@@ -13,7 +13,7 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         history.store = store
         try body(history, store)
     }
@@ -41,7 +41,7 @@ import Testing
         try save(1, endingAt: lateNight.addingTimeInterval(-60), in: store)
         let center = NotificationCenter()
         let history = await AppClock.freeze(at: lateNight, calendar: calendar) {
-            let history = HistoryModel(profiles: ProfilesModel(), center: center)
+            let history = HistoryModel(center: center)
             history.store = store
             return history
         }
@@ -67,7 +67,7 @@ import Testing
         try save(HistoryModel.limit + 50, endingAt: lateNight.addingTimeInterval(-60), in: store)
         let center = NotificationCenter()
         let history = await AppClock.freeze(at: lateNight, calendar: calendar) {
-            let history = HistoryModel(profiles: ProfilesModel(), center: center)
+            let history = HistoryModel(center: center)
             history.store = store
             return history
         }
@@ -101,7 +101,7 @@ import Testing
         let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
         try save(3, endingAt: lateNight.addingTimeInterval(-60), in: store)
         let history = await AppClock.freeze(at: lateNight, calendar: calendar) {
-            let history = HistoryModel(profiles: ProfilesModel(), center: NotificationCenter())
+            let history = HistoryModel(center: NotificationCenter())
             history.store = store
             return history
         }
@@ -489,7 +489,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-history-export-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         history.store = try TakeStore(
             directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
 
@@ -506,7 +506,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TakeStore(
             directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
-        let history = HistoryModel(profiles: ProfilesModel())
+        let history = HistoryModel()
         history.store = store
         let folder = directory.appending(path: "export")
 

@@ -317,7 +317,6 @@ final class AppSession {
         case .takes: .id("takes.list")
         case .meetings: .idPrefix("meetings.")
         case .dictionary: .id("dictionary.addWord")
-        case .apps: .id("apps.addApp")
         case .privacy: .id("privacy.exportAll")
         case .settings: .idPrefix("settings.tab.")
         }

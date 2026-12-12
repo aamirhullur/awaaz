@@ -158,24 +158,6 @@ extension OffscreenUI {
             }
         }
 
-        @Test func appsAddedProfile() async throws {
-            try await UIWorld.run { world in
-                world.appState.page = .apps
-                Snapshots.assertWindow(world, named: "apps-added-profile") {
-                    world.appState.appsProfileID = E2EFixture.textEditProfile.id
-                }
-            }
-        }
-
-        @Test func appsDefault() async throws {
-            try await UIWorld.run { world in
-                world.appState.page = .apps
-                Snapshots.assertWindow(world, named: "apps-default") {
-                    world.appState.appsProfileID = AppProfile.default.id
-                }
-            }
-        }
-
         @Test func privacy() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .privacy

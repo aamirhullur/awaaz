@@ -271,7 +271,6 @@ final class TakeCoordinator {
     @ObservationIgnored private let preview: PreviewModel
     @ObservationIgnored private let history: HistoryModel
     @ObservationIgnored private let vocabulary: VocabularyModel
-    @ObservationIgnored private let profiles: ProfilesModel
     // ADR 0001 D27
     @ObservationIgnored private var sessions: [UUID: Session] = [:] {
         didSet { holdRecognizer() }
@@ -341,12 +340,11 @@ final class TakeCoordinator {
 
     init(
         preview: PreviewModel, history: HistoryModel, vocabulary: VocabularyModel,
-        profiles: ProfilesModel, settings: Settings, parts: Parts = Parts()
+        settings: Settings, parts: Parts = Parts()
     ) {
         self.preview = preview
         self.history = history
         self.vocabulary = vocabulary
-        self.profiles = profiles
         self.settings = settings
         capture = parts.capture
         otherAudio = parts.otherAudio

@@ -63,8 +63,6 @@ extension Brand.Window {
     // ADR 0011 D55
     static let listMargin: CGFloat = 8
     static let pageMargin: CGFloat = 40
-    // ADR 0011 D56
-    static let profileListInset: CGFloat = 10
 }
 
 extension Brand.Symbol {

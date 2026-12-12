@@ -37,9 +37,6 @@ nonisolated struct E2EFixture: Sendable {
         Snippet(trigger: "sign off", text: "Best, Sam"),
     ]
     static let neverLearn = NeverLearnPair(heard: "their", written: "there")
-    static let textEditProfile = AppProfile(
-        id: "textedit", name: "TextEdit", bundleIDs: [textEdit.bundleID], tone: .casual,
-        allowsLists: true, rewriteLevel: .light)
 
     struct Learned: Sendable, Equatable {
         let replacement: Replacement
@@ -269,7 +266,6 @@ nonisolated struct E2EFixture: Sendable {
             try store.setSnippet(snippet)
         }
         try store.addNeverLearn(Self.neverLearn)
-        try store.saveProfile(Self.textEditProfile)
         for meeting in meetings {
             try store.restore(meeting)
         }

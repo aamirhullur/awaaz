@@ -52,29 +52,6 @@ extension OffscreenUI {
             }
         }
 
-        @Test func addApp() async throws {
-            try await UIWorld.run { _ in
-                let sheet = AppChooserSheet(
-                    title: "Add an app",
-                    message: AppsPage.addAppMessage,
-                    marked: [E2EFixture.textEdit.bundleID: "In TextEdit"],
-                    identifier: "apps.addApp", catalog: UIWorld.catalog, choose: { _, _ in })
-                assertSheet(sheet, named: "addApp", width: Brand.Sheet.wideWidth)
-            }
-        }
-
-        @Test func addAppToProfile() async throws {
-            try await UIWorld.run { _ in
-                let sheet = AppChooserSheet(
-                    title: "Add an app to this profile",
-                    message: ProfileAppsTable.addAppMessage,
-                    excluded: Set(E2EFixture.textEditProfile.bundleIDs),
-                    identifier: "apps.profileApps.addApp", catalog: UIWorld.catalog,
-                    choose: { _, _ in })
-                assertSheet(sheet, named: "addAppToProfile", width: Brand.Sheet.wideWidth)
-            }
-        }
-
         @Test func removeAllLearnedConfirm() async throws {
             try await UIWorld.run { world in
                 let learned = world.replacements.filter(\.isLearned).count
@@ -99,15 +76,6 @@ extension OffscreenUI {
                 let sheet = AwaazConfirmSheet(
                     confirmation: HistoryView.deleteConfirmation(count: 3), confirm: {})
                 assertSheet(sheet, named: "deleteTakes")
-            }
-        }
-
-        @Test func deleteProfileConfirm() async throws {
-            try await UIWorld.run { _ in
-                let sheet = AwaazConfirmSheet(
-                    confirmation: AppsPage.deleteConfirmation(for: E2EFixture.textEditProfile),
-                    confirm: {})
-                assertSheet(sheet, named: "deleteProfile")
             }
         }
 

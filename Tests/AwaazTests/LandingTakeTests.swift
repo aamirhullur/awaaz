@@ -109,15 +109,14 @@ import Testing
         let (frontStream, fronts) = AsyncStream<Void>.makeStream(
             bufferingPolicy: .bufferingNewest(1))
         parts.frontChanges = { frontStream }
-        let profiles = ProfilesModel()
         let clock = TestClock()
         defer { clock.stop() }
         // ADR 0013 D410
         let preview = PreviewModel(clock: clock)
         preview.announce = { _ in }
         let coordinator = TakeCoordinator(
-            preview: preview, history: HistoryModel(profiles: profiles),
-            vocabulary: VocabularyModel(), profiles: profiles, settings: settings, parts: parts)
+            preview: preview, history: HistoryModel(),
+            vocabulary: VocabularyModel(), settings: settings, parts: parts)
         coordinator.store = store
         try await body(
             Rig(

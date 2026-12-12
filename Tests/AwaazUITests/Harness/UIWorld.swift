@@ -129,19 +129,6 @@ final class UIWorld {
             transport: .bluetooth),
     ]
 
-    // ADR 0013 D282
-    static let catalog = AppCatalog.Source.fixed(
-        running: [
-            AppCatalog.Entry(bundleID: "com.apple.Safari", name: "Safari", url: nil),
-            AppCatalog.Entry(bundleID: "com.apple.TextEdit", name: "TextEdit", url: nil),
-        ],
-        installed: [
-            AppCatalog.Entry(bundleID: "com.apple.iCal", name: "Calendar", url: nil),
-            AppCatalog.Entry(bundleID: "com.apple.mail", name: "Mail", url: nil),
-            AppCatalog.Entry(bundleID: "com.apple.Notes", name: "Notes", url: nil),
-            AppCatalog.Entry(bundleID: "com.apple.Terminal", name: "Terminal", url: nil),
-        ])
-
     var replacements: [DictionaryRow] {
         DictionaryRows.replacements(
             from: appState.vocabulary.vocabulary, records: appState.vocabulary.records)

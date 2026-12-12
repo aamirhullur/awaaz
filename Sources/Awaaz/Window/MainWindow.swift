@@ -40,7 +40,6 @@ struct MainWindow: View {
         case .takes: HistoryView(model: appState.history)
         case .meetings: MeetingsPage(model: appState.transcripts)
         case .dictionary: DictionaryPage()
-        case .apps: AppsPage()
         case .privacy: PrivacyPage()
         case .settings: SettingsPage()
         }

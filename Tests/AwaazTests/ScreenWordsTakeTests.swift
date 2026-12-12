@@ -32,10 +32,9 @@ import Testing
             Paster(events: pastes, pasteboard: pastes, restoreDelay: .milliseconds(1), writes: $0)
         }
         parts.rawShortcutHeld = { false }
-        let profiles = ProfilesModel()
         let coordinator = TakeCoordinator(
-            preview: PreviewModel(), history: HistoryModel(profiles: profiles),
-            vocabulary: VocabularyModel(), profiles: profiles,
+            preview: PreviewModel(), history: HistoryModel(),
+            vocabulary: VocabularyModel(),
             settings: Settings(
                 mutesOtherAudio: false, locale: Locale(identifier: "en_US"), saveAudio: false,
                 learnFromFixes: false, usesScreenWords: usesScreenWords),

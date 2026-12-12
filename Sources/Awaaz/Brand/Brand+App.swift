@@ -135,7 +135,6 @@ extension Brand.Symbol {
     static let previousDay = "chevron.left"
     static let nextDay = "chevron.right"
     static let undoLastTake = "arrow.uturn.backward"
-    static let apps = "square.grid.2x2"
     static let privacy = "checkmark.shield"
     static let fix = "pencil"
     static let takeHeadset = "headphones"
@@ -152,7 +151,6 @@ extension Brand.Font {
     static let fixBar: SwiftUI.Font = .system(size: 12, weight: .medium)
     static let fixBarSymbol: SwiftUI.Font = .system(size: 13, weight: .regular)
     static let monoMeta: SwiftUI.Font = .system(size: 11, weight: .regular, design: .monospaced)
-    static let learnedChip: SwiftUI.Font = .system(size: 10, weight: .medium)
     static let healthCount: SwiftUI.Font = .system(size: 12, weight: .semibold)
 
     enum Size {

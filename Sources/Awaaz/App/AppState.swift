@@ -66,8 +66,6 @@ final class AppState {
             page.save(to: defaults)
         }
     }
-    // ADR 0010 D9
-    var appsProfileID: String?
     // ADR 0010 D10
     private(set) var permissionsMissing = false
     private(set) var storeError: String?
@@ -94,7 +92,6 @@ final class AppState {
         AudioDevices().changes()
     }
     @ObservationIgnored private var shownStoreDirectory: URL?
-    let profiles = ProfilesModel()
     let history: HistoryModel
     let transcripts = MeetingsModel()
     let vocabulary = VocabularyModel()
@@ -152,7 +149,7 @@ final class AppState {
         isOffscreen = false
         presence = .shared
         page = Page.load(from: .standard)
-        history = HistoryModel(profiles: profiles)
+        history = HistoryModel()
         previewPanel = PreviewPanel(model: preview, capturable: Self.previewDemoAtLaunch)
         // ADR 0002 D3
         unified = EnglishModels.recognizer
@@ -198,8 +195,8 @@ final class AppState {
         // ADR 0017 D54
         callParts.calendar = meetingParts.calendar
         coordinator = TakeCoordinator(
-            preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
-            settings: settings, parts: parts)
+            preview: preview, history: history, vocabulary: vocabulary, settings: settings,
+            parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
         // ADR 0017 D50
@@ -263,14 +260,14 @@ final class AppState {
         isOffscreen = true
         presence = Presence(defaults: defaults, appliesPolicy: false)
         page = Page.load(from: defaults)
-        history = HistoryModel(profiles: profiles)
+        history = HistoryModel()
         previewPanel = nil
         self.englishDownload = EnglishDownload(showing: englishDownload)
         var parts = TakeCoordinator.Parts()
         parts.defaults = defaults
         coordinator = TakeCoordinator(
-            preview: preview, history: history, vocabulary: vocabulary, profiles: profiles,
-            settings: settings, parts: parts)
+            preview: preview, history: history, vocabulary: vocabulary, settings: settings,
+            parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
         frontApp = FrontCallApp(parts: frontParts)
@@ -283,7 +280,6 @@ final class AppState {
         apply(settings)
         coordinator.store = store
         vocabulary.store = store
-        profiles.store = store
         history.store = store
         transcripts.store = store
         pruner.store = store
@@ -568,7 +564,6 @@ final class AppState {
                 custody = opened.custody
                 coordinator.store = opened.store
                 vocabulary.store = opened.store
-                profiles.store = opened.store
                 history.store = opened.store
                 await meetings.open(opened.store)
                 callWatcher.startsAllowed()

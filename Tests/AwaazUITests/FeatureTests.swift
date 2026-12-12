@@ -72,15 +72,6 @@ extension OffscreenUI {
             }
         }
 
-        @Test func aTakesProfileOpensInApps() async throws {
-            try await UIWorld.run { world in
-                let row = try #require(world.take(4))
-                world.appState.openProfile(of: row)
-                #expect(world.appState.page == .apps)
-                #expect(world.appState.appsProfileID == E2EFixture.textEditProfile.id)
-            }
-        }
-
         @Test func addAWordStaysOffUntilSomethingIsTyped() async throws {
             try await UIWorld.run { world in
                 let sheet = DictionaryWordSheet(
@@ -355,7 +346,7 @@ extension OffscreenUI {
                 _ = try takes.find(viewWithAccessibilityIdentifier: "takes.search")
                 for page in [
                     AnyView(HistoryView(model: world.appState.history)), AnyView(TodayPage()),
-                    AnyView(AppsPage()), AnyView(PrivacyPage()),
+                    AnyView(PrivacyPage()),
                 ] {
                     #expect(try !world.environment(page).inspect().hasSearchable())
                 }
@@ -417,88 +408,6 @@ extension OffscreenUI {
                 #expect(
                     try takes.find(AwaazConfirmSheet.self).actualView().confirmation.title
                         == "Delete 3 takes?")
-            }
-        }
-
-        // ADR 0006 D47
-        @Test(arguments: [E2EFixture.textEditProfile, .terminal, .default])
-        func theEditorHasNoSettingThatChangesNothing(profile: AppProfile) async throws {
-            try await UIWorld.run { world in
-                let profiles = world.appState.profiles
-                let editor = try ProfileEditor(
-                    profile: profile, save: profiles.save, delete: {}
-                ).inspect()
-                for id in [
-                    "apps.level", "apps.sample", "apps.profile.tone", "apps.profile.lists",
-                    "apps.profile.instruction",
-                ] {
-                    #expect(throws: (any Error).self, "\(id) on \(profile.id)") {
-                        try editor.find(viewWithAccessibilityIdentifier: id)
-                    }
-                }
-                _ = try editor.find(viewWithAccessibilityIdentifier: "apps.profile.name")
-            }
-        }
-
-        @Test func deleteProfileAsksFirst() async throws {
-            try await UIWorld.run { world in
-                let profiles = world.appState.profiles
-                let added = E2EFixture.textEditProfile
-                let page = try world.environment(AppsPage(selection: added.id)).inspect()
-                #expect(throws: (any Error).self) {
-                    try page.find(viewWithAccessibilityIdentifier: "apps.profile.delete.sheet")
-                }
-                try page.find(viewWithAccessibilityIdentifier: "apps.profile.delete").button()
-                    .tap()
-                try page.find(viewWithAccessibilityIdentifier: "apps.profileList")
-                    .callOnDeleteCommand()
-                #expect(profiles.profiles.contains { $0.id == added.id })
-            }
-        }
-
-        @Test func cancellingDeleteProfileKeepsIt() async throws {
-            try await UIWorld.run { world in
-                let profiles = world.appState.profiles
-                let added = E2EFixture.textEditProfile
-                let page = try world.environment(AppsPage(selection: added.id, deleting: added))
-                    .inspect()
-                let sheet = try page.find(AwaazConfirmSheet.self).actualView()
-                #expect(sheet.confirmation.title == "Delete the TextEdit profile?")
-                try page.find(viewWithAccessibilityIdentifier: "apps.profile.delete.sheet.cancel")
-                    .button().tap()
-                #expect(profiles.profiles.contains { $0.id == added.id })
-                #expect(try world.store.profiles().contains { $0.id == added.id })
-            }
-        }
-
-        @Test func confirmingDeleteProfileRemovesIt() async throws {
-            try await UIWorld.run { world in
-                let profiles = world.appState.profiles
-                let added = E2EFixture.textEditProfile
-                let page = try world.environment(AppsPage(selection: added.id, deleting: added))
-                    .inspect()
-                try page.find(viewWithAccessibilityIdentifier: "apps.profile.delete.sheet.confirm")
-                    .button().tap()
-                #expect(!profiles.profiles.contains { $0.id == added.id })
-                #expect(try !world.store.profiles().contains { $0.id == added.id })
-            }
-        }
-
-        @Test func deleteProfileIsOnlyOnAnAddedProfile() async throws {
-            try await UIWorld.run { world in
-                let profiles = world.appState.profiles
-                let added = E2EFixture.textEditProfile
-                let editor = ProfileEditor(
-                    profile: added, save: profiles.save,
-                    delete: { profiles.delete(id: added.id) })
-                try editor.inspect().find(viewWithAccessibilityIdentifier: "apps.profile.delete")
-                    .button().tap()
-                #expect(!profiles.profiles.contains { $0.id == added.id })
-                let builtIn = ProfileEditor(profile: .default, save: profiles.save, delete: nil)
-                #expect(throws: (any Error).self) {
-                    try builtIn.inspect().find(
-                        viewWithAccessibilityIdentifier: "apps.profile.delete")
-                }
             }
         }
 

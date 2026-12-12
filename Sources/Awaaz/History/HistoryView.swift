@@ -173,9 +173,6 @@ struct HistoryView: View {
                 .disabled(model.pastingAgain != nil)
         }
         Button("Export...") { export(row) }
-        Button("Open \(model.profile(for: row).name) Profile in Apps") {
-            appState.openProfile(of: row)
-        }
         Divider()
         Button("Delete", role: .destructive) { delete([row.id]) }
     }
@@ -298,12 +295,5 @@ struct HistoryView: View {
     // ADR 0011 D166
     private final class Scrolling {
         var days = DayTracker()
-    }
-}
-
-extension AppState {
-    func openProfile(of row: HistoryRow) {
-        appsProfileID = history.profile(for: row).id
-        page = .apps
     }
 }
