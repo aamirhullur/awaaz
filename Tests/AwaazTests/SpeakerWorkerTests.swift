@@ -1,6 +1,7 @@
 import AwaazMeetings
 import AwaazSpeakers
 import AwaazTestSupport
+import Dispatch
 import Testing
 
 @testable import Awaaz
