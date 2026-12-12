@@ -63,7 +63,7 @@ private struct FakeSpellChecker: SpellChecking {
     }
 
     // ADR 0009 D163
-    @Test func realFixesOfAwaazFromTheFirstTry() {
+    @Test func fixesLikeTheFirstTryOfAwaaz() {
         #expect(
             decide(
                 "So you're saying now this should work with Avas",
@@ -84,7 +84,7 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "so the app name came out as Abyss again in my last note",
-                "I am trying to reword the word awaaz but I don't think anything is happening")
+                "so the app name came out as awaaz again in my last note")
                 == [.reject(.addWrittenAsWord("awaaz", because: .commonHeard))])
     }
 
@@ -500,7 +500,7 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "please book the Etme room for today",
-                "please book the \u{090F}\u{091F}\u{0928}\u{093E} room for today")
+                "please book the \u{090F}\u{091F}\u{092E}\u{093E} room for today")
                 == [.reject(.otherScript)])
         #expect(
             decide("haan this is thick for me now", "haan this is theek for me now")

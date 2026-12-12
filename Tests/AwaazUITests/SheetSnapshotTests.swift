@@ -18,7 +18,7 @@ extension OffscreenUI {
         @Test func addWordFilled() async throws {
             try await UIWorld.run { world in
                 var draft = DictionaryDraft(kind: .replacement)
-                draft.heard = "cloud code"
+                draft.heard = "brook code"
                 draft.written = "Brooke Code"
                 assertSheet(wordSheet(world, draft: draft), named: "addWord-filled")
             }

@@ -87,7 +87,7 @@ extension OffscreenUI {
             try await UIWorld.run { world in
                 let vocabulary = world.appState.vocabulary
                 var draft = DictionaryDraft(kind: .replacement)
-                draft.heard = "cloud code"
+                draft.heard = "brook code"
                 draft.written = "Brooke Code"
                 let sheet = DictionaryWordSheet(
                     request: .init(kind: .replacement, row: nil), rows: world.replacements,
@@ -99,7 +99,7 @@ extension OffscreenUI {
                 #expect(
                     vocabulary.vocabulary.typedReplacements.contains(
                         Replacement(spoken: "brook code", written: "Brooke Code")))
-                #expect(world.replacements.contains { $0.heard == "cloud code" })
+                #expect(world.replacements.contains { $0.heard == "brook code" })
             }
         }
 
@@ -206,7 +206,7 @@ extension OffscreenUI {
         }
 
         @Test(arguments: [
-            (DictionaryRows.Tab.all, "dictionary.replacements", "scale", 1),
+            (DictionaryRows.Tab.all, "dictionary.replacements", "field", 1),
             (.learned, "dictionary.replacements", "hub", 1),
             (.snippets, "dictionary.snippets", "sam", 1),
             (.neverLearn, "dictionary.neverLearn", "there", 1),

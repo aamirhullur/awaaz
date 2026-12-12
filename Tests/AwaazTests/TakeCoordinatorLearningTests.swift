@@ -1132,7 +1132,8 @@ import Testing
             setUp: { store in
                 try store.addWord("Arvia")
                 try store.learnReplacement(
-                    Replacement(spoken: "rva", written: "recommended vitamin amount"), appName: "Notes")
+                    Replacement(spoken: "rva", written: "recommended vitamin amount"),
+                    appName: "Notes")
                 try store.recordRevert(spoken: "rva")
             }
         ) { rig in

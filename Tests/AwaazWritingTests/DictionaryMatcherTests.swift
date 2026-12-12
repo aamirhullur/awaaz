@@ -77,7 +77,7 @@ import Testing
         arguments: [
             "It is 8 am", "Okay, I opened the 8 am.", "Eight am", "I opened the 8AM tab.",
             "Is it in the cloud?", "I had a cold code review", "the codecs and the code",
-            "Here comes the heroes", "my labor costs", "a gap corp test", "it's a parade",
+            "Here comes kevin", "my labor costs", "a tab corp test", "it's a parade",
             "the unified plan", "go to meadow", "Unified is the engine", "the listening cursor",
             "ping kelvin", "ask Claud", "chroma near zero",
             "Qorra3 4B is the slowest",
@@ -96,7 +96,7 @@ import Testing
         "a replacement's written side is a dictionary word",
         arguments: [
             ("check aivel first", "check oyvel first"),
-            ("make a work tree", "make a worktree"),
+            ("make a loom deck", "make a loomdeck"),
             ("ask velto 4-2", "ask velto-4-2"),
             ("It is 8 now", "It is 8 now"),
         ])
@@ -136,7 +136,7 @@ import Testing
             ("and flat.md too", "and flayt.md too"),
             ("Float.md first", "Flayt.md first"),
             ("is float.md's rule", "is flayt.md's rule"),
-            ("building.md", "building.md"), ("agents.md", "agents.md"),
+            ("harbor.md", "harbor.md"), ("agents.md", "agents.md"),
             ("teacups.md", "teacups.md"), ("float/md", "float/md"), ("float.mdx", "float.mdx"),
             ("float.com", "float.com"), ("fright.md", "fright.md"),
             ("see Flayt.md", "see Flayt.md"),
@@ -160,7 +160,7 @@ import Testing
             ("ask R V A first", "ask Arvia first"),
             ("ask R-V-A first", "ask Arvia first"),
             ("send it to G R V A", "send it to Giarvia"),
-            ("\1RVA", "Elenarvia"),
+            ("LNRVA", "Elenarvia"),
         ])
     func lettersSaidByName(text: String, expected: String) {
         let matcher = DictionaryMatcher(words: ["Arvia", "Giarvia", "Elenarvia", "Aetme", "qorvix"])
@@ -327,9 +327,9 @@ import Testing
     @Test(
         "a file name needs one part spelled the same, and the rest to sound the same from the same letter, with as many beats",
         arguments: [
-            "cloud.nodes",
-            "kloud.md",
-            "collude.md",
+            "float.nodes",
+            "phlat.md",
+            "fillet.md",
             "www.float.md",
         ])
     func gluedNeedsEvidence(text: String) {

@@ -558,11 +558,11 @@ Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLea
 
 The provenance path pastes byte for byte what the dictionary and the shaper always did.
 
-### D96. Matcher fixture from real misheard takes
+### D96. Matcher fixture of made-up names
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests.matcher)
 
-Words from real takes the live engine got wrong, plus a few that look like common words.
+Made-up names with misheard forms of the kinds the live engine writes, such as a split word, a first letter said by name or a near spelling, beside well-known names and everyday words that look like common words and must stay as heard.
 
 ### D97. Digits read as the word they say
 
@@ -574,7 +574,7 @@ In one day (2026-11-16) Parakeet wrote a dictionary word with a number in its so
 
 Where: `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests written side test)
 
-The Dictionary page keeps words as replacements: what they write is matched too, here from a real dictionary on 2026-10-04.
+The Dictionary page keeps words as replacements: what they write is matched too, here with made-up replacements and misheard forms.
 
 ### D99. Accent merged sounds reach uncommon word
 

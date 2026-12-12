@@ -116,7 +116,7 @@ import Testing
         field.delete((end - 1)..<end)
         try await polledAgain()
         let result = try await sent(delivered)
-        #expect(result.final == "Hello :smile: to Edn")
+        #expect(result.final == "Hello :smile: to Etm")
         #expect(result.isAllUser)
     }
 

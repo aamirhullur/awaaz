@@ -13,7 +13,7 @@ import Testing
             Replacement(spoken: "zovek", written: "Zovek"),
             Replacement(spoken: "new york", written: "New York"),
             Replacement(spoken: "new york times", written: "NYT"),
-            Replacement(spoken: "scale", written: "Scale"),
+            Replacement(spoken: "field", written: "Field"),
             Replacement(spoken: "dont", written: "don't"),
             Replacement(spoken: "t", written: "X"),
             Replacement(spoken: "um", written: ""),
