@@ -1,0 +1,53 @@
+name: Runner retry
+
+# ADR 0014 D133
+on:
+  workflow_run:
+    workflows: [CI, E2E, Models]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  pull-requests: read
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Rerun jobs no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PR" ]; then
+            head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          else
+            head=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
+          fi
+          if [ "$head" != "$SHA" ]; then
+            echo "a newer commit exists; not rerunning"; exit 0
+          fi
+          gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="timed_out") | "\(.id)|\(.runner_name // "")|\(.steps | length)"' > bad.txt
+          if [ ! -s bad.txt ]; then
+            echo "no failed jobs"; exit 0
+          fi
+          unacquired=0
+          while IFS="|" read -r id runner steps; do
+            if [ -n "$runner" ] || [ "$steps" != 0 ] \
+              || ! gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' | grep -q 'not acquired by Runner of type hosted'; then
+              echo "job $id ran or failed for another reason; not rerunning"; exit 0
+            fi
+            unacquired=$((unacquired + 1))
+          done < bad.txt
+          echo "rerunning $unacquired job(s) no hosted runner took"
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
