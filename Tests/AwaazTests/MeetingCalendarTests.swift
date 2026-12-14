@@ -3,6 +3,7 @@ import AwaazTestSupport
 import Foundation
 import GRDB
 import Testing
+import os
 
 @testable import Awaaz
 @testable import AwaazStore
@@ -274,6 +275,15 @@ import Testing
                 "End waits for the calendar until 3 s after its press")
             #expect(calendar.waiting == 1)
             #expect(meetings.phase != .idle, "End waits for the calendar up to its bound")
+            let holding = OSAllocatedUnfairLock(initialState: false)
+            let queue = call.rig.store.queue
+            Task.detached {
+                try? await queue.write { _ in
+                    holding.withLock { $0 = true }
+                    _ = DispatchSemaphore(value: 0).waitForRealWork()
+                }
+            }
+            try #require(await eventually { holding.withLock { $0 } })
             await clock.advance(by: .milliseconds(100))
             await ending.value
             #expect(
@@ -300,6 +310,15 @@ import Testing
             let bound = clock.now.advanced(by: .seconds(3))
             let ending = Task { await meetings.stop() }
             await clock.untilSleeping(until: bound)
+            let holding = OSAllocatedUnfairLock(initialState: false)
+            let queue = call.rig.store.queue
+            Task.detached {
+                try? await queue.write { _ in
+                    holding.withLock { $0 = true }
+                    _ = DispatchSemaphore(value: 0).waitForRealWork()
+                }
+            }
+            try #require(await eventually { holding.withLock { $0 } })
             ending.cancel()
             await ending.value
             #expect(meetings.phase == .idle, "a cancelled End stops waiting at once")
