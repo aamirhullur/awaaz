@@ -496,8 +496,6 @@ struct MeetingSoakTests {
             parts.clock = rig.clock
             parts.hostTime = { _ in host.hostTime() }
             parts.systemAudio = { true }
-            // ADR 0013 D431
-            parts.speakerQoS = .userInitiated
             let meetings = MeetingCoordinator(
                 takes: rig.coordinator, settings: rig.coordinator.settings, parts: parts)
             // ADR 0013 D432

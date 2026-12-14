@@ -54,6 +54,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- Live speaker labels no longer arrive late when the Mac is busy, most of all on the first call after installing or updating Awaaz, when it loads the speaker models for the first time. Telling voices apart now runs at the same priority as the transcript's own models instead of last, so Speaker 1, Speaker 2 show as soon as voices are heard.
 - A meeting still recording now shows on the Meetings page with the same Speaker 1, Speaker 2 and names the call panel shows, instead of Them for every line of the other side. The speakers are saved as the panel assigns them, so a meeting cut short by Quit or a crash keeps them.
 - Awaaz no longer crashes while the meeting panel is open, which stopped a meeting's recording and left the meeting interrupted. Awaaz looked up the text field you were typing in from a background thread, and while the panel held the keys macOS answered that lookup with Awaaz's own panel, on that thread. Awaaz now looks the focused app up only on the main thread, and never reads its own windows from any other thread.
 - Quitting, logging out or restarting while Awaaz is saving a take, a meeting or a learned fix no longer risks a crash on the way out: Awaaz finishes the save in progress, closes your history, and only then quits, in at most 3 seconds more.

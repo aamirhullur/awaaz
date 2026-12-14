@@ -111,8 +111,6 @@ final class MeetingCoordinator {
         var voices: @Sendable () -> sending (any VoiceSorting)? = {
             SpeakerModels.bundled().map { SpeakerPass(models: $0) }
         }
-        // ADR 0013 D431
-        var speakerQoS: DispatchQoS.QoSClass = .utility
         // ADR 0017 D25
         var process: (String) -> pid_t? = {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?
@@ -298,7 +296,6 @@ final class MeetingCoordinator {
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hostTime: @Sendable (ContinuousClock.Instant) -> UInt64
     @ObservationIgnored private let voices: @Sendable () -> sending (any VoiceSorting)?
-    @ObservationIgnored private let speakerQoS: DispatchQoS.QoSClass
     @ObservationIgnored private let process: (String) -> pid_t?
     @ObservationIgnored private let isBrowser: (String, pid_t?) async -> Bool
     @ObservationIgnored private let calendar: any MeetingCalendar
@@ -319,7 +316,6 @@ final class MeetingCoordinator {
         clock = parts.clock
         hostTime = parts.hostTime
         voices = parts.voices
-        speakerQoS = parts.speakerQoS
         process = parts.process
         isBrowser = parts.isBrowser
         calendar = parts.calendar
@@ -446,7 +442,7 @@ final class MeetingCoordinator {
         live.sinceCallSpeech = clock.stopwatch()
         live.sinceSpeech = clock.stopwatch()
         if !hasRunningSpeakerWorker {
-            let worker = SpeakerWorker(voices: voices, qos: speakerQoS)
+            let worker = SpeakerWorker(voices: voices)
             speakerWorker = worker
             live.speaker = worker
             live.voicing = hearVoices(worker.heard, of: meeting.id, in: store)

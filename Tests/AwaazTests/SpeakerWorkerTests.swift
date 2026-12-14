@@ -2,6 +2,8 @@ import AwaazMeetings
 import AwaazSpeakers
 import AwaazTestSupport
 import Dispatch
+import Foundation
+import Synchronization
 import Testing
 
 @testable import Awaaz
@@ -9,6 +11,30 @@ import Testing
 // ADR 0016 D21
 // ADR 0013 D431
 @MainActor @Suite struct SpeakerWorkerTests {
+    private nonisolated final class BusyCores: Sendable {
+        let count = ProcessInfo.processInfo.activeProcessorCount
+        private let running = Atomic<Int>(0)
+        private let done = Atomic<Bool>(false)
+
+        var spinning: Int { running.load(ordering: .sequentiallyConsistent) }
+
+        init(at qos: DispatchQoS.QoSClass) {
+            for _ in 0..<count {
+                DispatchQueue.global(qos: qos).async { [self] in
+                    running.wrappingAdd(1, ordering: .sequentiallyConsistent)
+                    while !done.load(ordering: .relaxed) {}
+                    running.wrappingSubtract(1, ordering: .sequentiallyConsistent)
+                }
+            }
+        }
+
+        func stop() { done.store(true, ordering: .sequentiallyConsistent) }
+    }
+
+    private final class Heard {
+        var first = false
+    }
+
     private func pieces(_ count: Int, seconds: Double, from start: Double = 0) -> [PieceQueue.Piece]
     {
         (0..<count).map { index in
@@ -24,7 +50,7 @@ import Testing
     ) async -> (sorting: SpeakerSorting?, voices: FakeVoices) {
         let voices = FakeVoices(speakers: Array(repeating: speakers, count: pieces.count))
         voices.holdStartup()
-        let worker = SpeakerWorker(voices: { voices.startUp() }, qos: .userInitiated)
+        let worker = SpeakerWorker(voices: { voices.startUp() })
         for piece in pieces { worker.offer(piece) }
         voices.releaseStartup()
         let sorting = await worker.awaitSorting(
@@ -51,7 +77,7 @@ import Testing
     @Test func piecesOfferedAfterTheWorkerCaughtUpAreStillFed() async throws {
         let call = pieces(3, seconds: 6)
         let voices = FakeVoices(speakers: [0, 0, 0])
-        let worker = SpeakerWorker(voices: { voices.startUp() }, qos: .userInitiated)
+        let worker = SpeakerWorker(voices: { voices.startUp() })
         for (index, piece) in call.enumerated() {
             worker.offer(piece)
             try #require(await eventually { voices.added.count == index + 1 })
@@ -69,7 +95,7 @@ import Testing
         let voices = FakeVoices(speakers: [0, 0])
         voices.holdAdds()
         defer { voices.releaseHolds() }
-        let worker = SpeakerWorker(voices: { voices.startUp() }, qos: .userInitiated)
+        let worker = SpeakerWorker(voices: { voices.startUp() })
         worker.offer(call[0])
         try #require(await eventually { voices.adding == 1 })
         let clock = TestClock()
@@ -82,5 +108,25 @@ import Testing
         voices.releaseAdds()
         #expect(await sorting.value?.spans.count == 1)
         #expect(voices.added.map(\.start) == [call[0].start])
+    }
+
+    // ADR 0016 D30
+    @Test func theFirstVoicesArriveWhileEveryCoreIsBusyAtDefaultQoS() async throws {
+        let busy = BusyCores(at: .default)
+        defer { busy.stop() }
+        try #require(await eventually { busy.spinning == busy.count })
+        let voices = FakeVoices(speakers: [0], tellsVoices: true)
+        let worker = SpeakerWorker(voices: { voices.startUp() })
+        let heard = Heard()
+        let listening = Task {
+            for await _ in worker.heard {
+                heard.first = true
+                return
+            }
+        }
+        defer { listening.cancel() }
+        worker.offer(pieces(1, seconds: 10)[0])
+        #expect(await eventually { heard.first })
+        worker.cancel()
     }
 }
