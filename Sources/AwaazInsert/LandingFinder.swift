@@ -105,8 +105,8 @@ public struct AccessibilityLandingFinder: LandingFinding {
 
     public func clickFocusedField(at point: CGPoint) -> Bool {
         guard let element = Self.element(at: point), let owner = Self.owner(of: element),
-            let focused = AccessibilityFocusReader.element(
-                Self.application(owner), kAXFocusedUIElementAttribute),
+            let app = AccessibilityStart.app(owner),
+            let focused = AccessibilityFocusReader.element(app, kAXFocusedUIElementAttribute),
             let field = Self.field(focused, pid: owner), !field.isSecure,
             Self.click(at: point, hit: element, isOn: focused, frame: field.frame)
         else { return false }
@@ -144,20 +144,15 @@ public struct AccessibilityLandingFinder: LandingFinding {
 
     /// Each change of the focused element in the app pid from now until the stream is dropped; it ends at once when the app cannot be watched.
     public func focusChanges(in pid: pid_t) -> AsyncStream<Void> {
-        ElementChanges.stream(
-            of: Self.application(pid), posting: [kAXFocusedUIElementChangedNotification])
+        guard let app = AccessibilityStart.app(pid) else { return AsyncStream { $0.finish() } }
+        return ElementChanges.stream(
+            of: app, posting: [kAXFocusedUIElementChangedNotification])
     }
 
     // ADR 0005 D236
     /// The visible element at point, in Accessibility coordinates, whichever app owns it.
     public static func element(at point: CGPoint) -> AXUIElement? {
-        var hit: AXUIElement?
-        guard
-            AXUIElementCopyElementAtPosition(
-                AccessibilityFocusReader.systemWide(), Float(point.x), Float(point.y), &hit)
-                == .success
-        else { return nil }
-        return hit
+        AccessibilityStart.element(at: point)
     }
 
     // ADR 0005 D235
@@ -215,7 +210,7 @@ public struct AccessibilityLandingFinder: LandingFinding {
 
     // ADR 0005 D126
     static func frontWindow(of pid: pid_t) -> AXUIElement? {
-        let app = application(pid)
+        guard let app = AccessibilityStart.app(pid) else { return nil }
         if let window = AccessibilityFocusReader.element(app, kAXFocusedWindowAttribute) {
             return window
         }
@@ -227,12 +222,6 @@ public struct AccessibilityLandingFinder: LandingFinding {
         return windows?.first {
             AccessibilityFocusReader.string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole
         } ?? windows?.first
-    }
-
-    static func application(_ pid: pid_t) -> AXUIElement {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, AccessibilityFocusReader.messagingTimeout)
-        return app
     }
 
     static func field(_ element: AXUIElement, pid: pid_t) -> LandingField? {

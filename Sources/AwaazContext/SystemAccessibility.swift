@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AwaazCore
 
 // ADR 0006 D44
 /// `AccessibilityReading` over NSWorkspace and AXUIElement, every query with a 0.2 s messaging timeout.
@@ -15,19 +16,18 @@ public struct SystemAccessibility: AccessibilityReading {
     }
 
     public func windowTitle(pid: pid_t) -> String? {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
-        guard let window = Self.element(app, kAXFocusedWindowAttribute) else { return nil }
+        guard let app = AccessibilityStart.app(pid),
+            let window = Self.element(app, kAXFocusedWindowAttribute)
+        else { return nil }
         AXUIElementSetMessagingTimeout(window, Self.messagingTimeout)
         return Self.string(window, kAXTitleAttribute)
     }
 
     public func focusedText() -> FocusedText {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, Self.messagingTimeout)
-        guard let element = Self.element(system, kAXFocusedUIElementAttribute) else {
-            return FocusedText()
-        }
+        // ADR 0005 D255
+        guard let app = AccessibilityStart.focusedApp(),
+            let element = Self.element(app, kAXFocusedUIElementAttribute)
+        else { return FocusedText() }
         AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
         // ADR 0006 D12
         guard Self.string(element, kAXSubroleAttribute) != kAXSecureTextFieldSubrole else {
@@ -50,10 +50,9 @@ public struct SystemAccessibility: AccessibilityReading {
     // ADR 0006 D43
     /// The text of the front window of `pid`, walked depth first in reading order.
     public func windowText(pid: pid_t) -> String {
-        guard pid != getpid() else { return "" }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
-        guard let window = Self.element(app, kAXFocusedWindowAttribute) else { return "" }
+        guard let app = AccessibilityStart.app(pid),
+            let window = Self.element(app, kAXFocusedWindowAttribute)
+        else { return "" }
         let deadline = Date.now.addingTimeInterval(Self.walkBudget)
         var stack: [(element: AXUIElement, depth: Int, parent: Int)] = [(window, 0, -1)]
         var visited = 0

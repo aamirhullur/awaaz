@@ -101,7 +101,9 @@ import Testing
     @Test func everyAccessibilityElementGetsAShortTimeoutBeforeItsFirstQuery() throws {
         var read = 0
         for file in SourceScan.files()
-        where file.hasPrefix("AwaazInsert/") || file.hasPrefix("AwaazContext/") {
+        where file.hasPrefix("AwaazInsert/") || file.hasPrefix("AwaazContext/")
+            || file.hasPrefix("AwaazCore/")
+        {
             let text = try SourceScan.text(of: file)
             read += text.matches(of: Self.creation).count
             for statement in Self.untimed(in: text) + Self.bounds(in: text) {

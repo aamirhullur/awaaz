@@ -1967,7 +1967,7 @@ final class TakeCoordinator {
         boxLearning = Task {
             guard let memory = await memoryKey(for: front) else { return }
             // ADR 0005 D34
-            guard let print = await Blocking.run({ landing.focusedPrint() })
+            guard let print = await AccessibilityRequests.ask(front.pid, { landing.focusedPrint() })
             else { return }
             boxes.record(print, app: memory.key, name: memory.name)
         }

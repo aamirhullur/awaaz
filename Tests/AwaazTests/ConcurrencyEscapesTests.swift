@@ -73,7 +73,7 @@ import Testing
         ),
         "Awaaz/Pages/Settings/NeverMuteList.swift": (1, "asks Core Audio which apps play"),
         "Awaaz/Take/TakeCoordinator.swift": (
-            8,
+            7,
             "capture.keepReady and capture.start, which hop to the capture's device queue; and "
                 + "Accessibility in the app in front, which is never awaaz (FrontApp.now), or at "
                 + "a point after ownWindowCovers, on a Dispatch thread"
@@ -182,7 +182,7 @@ import Testing
     // ADR 0005 D184
     @Test func theSystemHitTestIsMadeOnce() throws {
         let found = try SourceScan.count(Self.pattern(#"AXUIElementCopyElementAtPosition"#))
-        #expect(found == ["AwaazInsert/LandingFinder.swift": 1])
+        #expect(found == ["AwaazCore/AccessibilityStart.swift": 1])
     }
 
     // ADR 0011 D333

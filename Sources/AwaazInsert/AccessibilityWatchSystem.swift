@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import AwaazCore
 import CoreGraphics
@@ -27,17 +28,16 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
 
     init() {}
 
+    // ADR 0005 D255
     func focusedField() -> (any WatchableField)? {
-        AccessibilityFocusReader.focusedUIElementOfAnyApp().flatMap(AccessibilityWatchedField.init)
+        frontmostPID().flatMap(AccessibilityStart.app)
+            .flatMap(AccessibilityFocusReader.focusedUIElement(in:))
+            .flatMap(AccessibilityWatchedField.init)
     }
 
+    // ADR 0005 D255
     func frontmostPID() -> pid_t? {
-        guard
-            let app = AccessibilityFocusReader.element(
-                AccessibilityFocusReader.systemWide(), kAXFocusedApplicationAttribute)
-        else { return nil }
-        var pid: pid_t = 0
-        return AXUIElementGetPid(app, &pid) == .success ? pid : nil
+        NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
     func observe(_ field: any WatchableField) -> Bool {
@@ -55,14 +55,13 @@ final class AccessibilityWatchSystem: FieldWatchSystem {
             return added
         }
         var created: AXObserver?
-        guard AXObserverCreate(pid, accessibilityWatchCallback, &created) == .success,
+        guard let app = AccessibilityStart.app(pid),
+            AXObserverCreate(pid, accessibilityWatchCallback, &created) == .success,
             let observer = created
         else {
             Log.watch.notice("no observer for pid \(pid), polling instead")
             return false
         }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, AccessibilityFocusReader.messagingTimeout)
         _ = add(Self.appNotifications, to: app, observer: observer)
         let added = add(Self.elementNotifications, to: field.element, observer: observer)
         CFRunLoopAddSource(runLoop, AXObserverGetRunLoopSource(observer), .commonModes)

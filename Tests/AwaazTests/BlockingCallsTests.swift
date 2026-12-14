@@ -28,6 +28,12 @@ import Testing
 
     // ADR 0012 D72
     static let accessibilityRequests: [String: (count: Int, why: String)] = [
+        "AwaazCore/AccessibilityStart.swift": (
+            2,
+            "the focused application on the main thread only, looked up there for each request "
+                + "AccessibilityRequests runs off it; the ring and drop hit tests in a detached "
+                + "task after OwnWindows (ADR 0005 D255)"
+        ),
         "AwaazContext/SystemAccessibility.swift": (
             2,
             "the window's text for screen words, off the main thread (screenWords); the take's "
@@ -49,9 +55,7 @@ import Testing
                 + "run loop source sits on the main run loop, and its callback asks nothing"
         ),
         "AwaazInsert/LandingFinder.swift": (
-            3,
-            "landing lookups and the focus request through AccessibilityRequests, the ring and "
-                + "drop hit tests in a detached task after OwnWindows"
+            2, "landing lookups and the focus request through AccessibilityRequests"
         ),
     ]
 
@@ -155,10 +159,16 @@ import Testing
                 "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
             ],
             "reads a window's text; the take's screen and window words run it through Blocking.run"),
+        "AwaazCore/AccessibilityStart.swift": .init(
+            [
+                "AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &value) == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID()",
+                "AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)",
+            ],
+            "the focused application, on the main thread only, and the ring and drop hit tests, which the carry outline and the take run through Blocking.run (ADR 0005 D255)"
+        ),
         "AwaazInsert/LandingFinder.swift": .init(
             [
-                "AXUIElementCopyElementAtPosition(AccessibilityFocusReader.systemWide(), Float(point.x), Float(point.y), &hit)",
-                "AXUIElementCopyParameterizedAttributeValue(webArea, as CFString, predicate as CFDictionary, &result) == .success, let found = result as? [AXUIElement]",
+                "AXUIElementCopyParameterizedAttributeValue(webArea, as CFString, predicate as CFDictionary, &result) == .success, let found = result as? [AXUIElement]"
             ],
             "finds and clicks the landing field; the take and the carry outline run it through Blocking.run"
         ),

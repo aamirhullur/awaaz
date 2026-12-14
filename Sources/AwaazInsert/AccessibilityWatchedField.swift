@@ -1,4 +1,5 @@
 import ApplicationServices
+import AwaazCore
 import Darwin
 
 // ADR 0005 D50
@@ -85,9 +86,8 @@ final class AccessibilityWatchedField: WatchableField {
     }
 
     func isFocused() -> Bool {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, AccessibilityFocusReader.messagingTimeout)
-        guard let focused = AccessibilityFocusReader.element(app, kAXFocusedUIElementAttribute)
+        guard let app = AccessibilityStart.app(pid),
+            let focused = AccessibilityFocusReader.element(app, kAXFocusedUIElementAttribute)
         else { return false }
         return CFEqual(focused, element)
     }
