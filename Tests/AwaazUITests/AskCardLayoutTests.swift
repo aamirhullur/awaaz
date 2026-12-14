@@ -146,8 +146,9 @@ extension OffscreenUI {
                         #expect(
                             problems.isEmpty,
                             "\(name), \(appearance.rawValue):\n\(problems.joined(separator: "\n"))")
-                        let card = try #require(layout.elements.first { $0.name == "title" })
-                        #expect(card.height < 40, "\(name): the title takes at most two lines")
+                        let title = try #require(layout.elements.first { $0.name == "title" })
+                        #expect(
+                            title.frame.height < 40, "\(name): the title takes at most two lines")
                     }
                 }
             }
