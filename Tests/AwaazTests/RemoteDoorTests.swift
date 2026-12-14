@@ -99,4 +99,33 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: socket))
         #expect(throws: RemoteError.notRunning) { try RemoteClient(path: socket) }
     }
+
+    @Test func anAppWithItsOwnDoorIsGoneOnceItIs() async throws {
+        let folder = URL(filePath: NSTemporaryDirectory()).appending(
+            path: "rd-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let leftovers: Leftovers
+        do {
+            let app = AppState(
+                offscreen: nil, settings: Settings(otherAppsMay: [.readTakes]),
+                defaults: TestDefaults(), storeDirectory: folder, remoteFolder: folder)
+            let door = try #require(app.remoteDoor)
+            leftovers = Leftovers(app, door)
+            await door.settled?.value
+            let client = try RemoteClient(path: door.path)
+            defer { client.close() }
+            client.send(.status)
+            var events = client.events.makeAsyncIterator()
+            let event = try await events.next(isolation: #isolation)
+            guard case .status = event else {
+                Issue.record("expected a status, got \(String(describing: event))")
+                return
+            }
+            app.settings.otherAppsMay = []
+            await door.settled?.value
+        }
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
+    }
 }
