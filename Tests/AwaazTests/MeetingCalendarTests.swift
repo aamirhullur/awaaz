@@ -3,6 +3,7 @@ import AwaazTestSupport
 import Foundation
 import GRDB
 import Testing
+import os
 
 @testable import Awaaz
 @testable import AwaazStore
@@ -276,8 +277,19 @@ import Testing
                 "End waits for the calendar until 3 s after its press")
             #expect(calendar.waiting == 1)
             #expect(meetings.phase != .idle, "End waits for the calendar up to its bound")
+            let gate = DispatchSemaphore(value: 0)
+            let holding = OSAllocatedUnfairLock(initialState: false)
+            let queue = call.rig.store.queue
+            Task.detached {
+                try? await queue.write { _ in
+                    holding.withLock { $0 = true }
+                    gate.wait()
+                }
+            }
+            try #require(await eventually { holding.withLock { $0 } })
             await clock.advance(by: .milliseconds(100))
             let ended = await eventually { meetings.phase == .idle }
+            gate.signal()
             calendar.release()
             await ending.value
             #expect(ended, "End stops waiting for the calendar 3 s after its press")
@@ -300,8 +312,19 @@ import Testing
             let bound = clock.now.advanced(by: .seconds(3))
             let ending = Task { await meetings.stop() }
             try #require(await eventually { clock.deadlines.contains(bound) })
+            let gate = DispatchSemaphore(value: 0)
+            let holding = OSAllocatedUnfairLock(initialState: false)
+            let queue = call.rig.store.queue
+            Task.detached {
+                try? await queue.write { _ in
+                    holding.withLock { $0 = true }
+                    gate.wait()
+                }
+            }
+            try #require(await eventually { holding.withLock { $0 } })
             ending.cancel()
             let ended = await eventually { meetings.phase == .idle }
+            gate.signal()
             if !ended {
                 calendar.release()
                 await clock.advance(by: .seconds(3))
