@@ -69,6 +69,55 @@ import Testing
         }
     }
 
+    private func page(_ call: FakeCall) -> [String] {
+        guard let transcript = call.transcript else { return [] }
+        return MeetingConversation(transcript).turns.flatMap { turn in
+            turn.lines.filter { $0.track == .call }.map { _ in turn.speaker }
+        }
+    }
+
+    private func panelHolds(_ call: FakeCall, _ speakers: [String]) async -> Bool {
+        await eventually {
+            shown(call) == speakers && callRows(call).allSatisfy { $0.voice?.holds == true }
+        }
+    }
+
+    // ADR 0016 D28
+    @Test func theMeetingPageReadsTheSpeakersThePanelShowsWhileTheCallRecords() async throws {
+        let voices = FakeVoices(speakers: [1, 0, 1], tellsVoices: true)
+        try await MeetingCoordinatorTests().withCall(
+            voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() }
+        ) { call in
+            threeCallLines(call, quietAfter: 15)
+            try await call.start()
+            call.play(through: 26)
+            try #require(await panelHolds(call, ["Speaker 1", "Speaker 2", "Speaker 1"]))
+            #expect(
+                await eventually { page(call) == ["Speaker 1", "Speaker 2", "Speaker 1"] },
+                "the meeting page reads each call line's speaker as the panel shows it")
+            #expect(call.transcript?.meeting.state == .recording)
+            await call.meetings.stop()
+        }
+    }
+
+    // ADR 0016 D28
+    @Test func aMeetingEndedAtQuitKeepsTheSpeakersThePanelShowed() async throws {
+        let voices = FakeVoices(speakers: [1, 0, 1], tellsVoices: true)
+        try await MeetingCoordinatorTests().withCall(
+            voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() }
+        ) { call in
+            threeCallLines(call, quietAfter: 15)
+            try await call.start()
+            call.play(through: 26)
+            try #require(await panelHolds(call, ["Speaker 1", "Speaker 2", "Speaker 1"]))
+            call.meetings.endAtQuit()
+            #expect(call.transcript?.meeting.state == .interrupted)
+            #expect(
+                page(call) == ["Speaker 1", "Speaker 2", "Speaker 1"],
+                "a meeting the app stopped mid-call keeps the speakers its panel showed")
+        }
+    }
+
     @Test func aLineNoVoiceHasLabelledYetReadsThem() async throws {
         let voices = FakeVoices(speakers: [nil, nil, nil], tellsVoices: true)
         try await MeetingCoordinatorTests().withCall(
@@ -85,6 +134,39 @@ import Testing
             #expect(shown(call) == ["Them", "Them", "Them"])
             await call.meetings.stop()
         }
+    }
+
+    // ADR 0016 D28
+    @Test func theStoredSpeakersAreTheOnesEachLineShows() {
+        var excerpt = MeetingExcerpt()
+        let lines = (0..<4).map { index in
+            HeardLine(
+                track: .call, start: Double(index), end: Double(index) + 1, words: [],
+                text: "line", level: 0.2, phrase: nil)
+        }
+        excerpt.add(lines, stored: [10, 11, 12, 13])
+        var shown = excerpt.shown
+        #expect(shown.lines.isEmpty, "a line no voice has labelled stays Them")
+        var rows = excerpt.rows
+        rows[0].voice = LiveSpeakers.Label(speaker: 2, holds: true)
+        rows[1].voice = LiveSpeakers.Label(speaker: 1, holds: false)
+        rows[2].voice = LiveSpeakers.Label(speaker: 2, holds: true)
+        rows[2].voiceprint = "Odile Brun"
+        rows[3].voice = LiveSpeakers.Label(speaker: 2, holds: true)
+        shown = ShownSpeakers()
+        for row in rows { shown.add(row.stored, number: row.voice?.speaker, name: row.naming) }
+        var ids: [ShownSpeakers.Speaker: UUID] = [:]
+        let kept = shown.kept(&ids)
+        let byID = Dictionary(uniqueKeysWithValues: kept.speakers.map { ($0.id, $0) })
+        let read = [10, 11, 12, 13].map { line in
+            kept.lines[Int64(line)].flatMap { byID[$0] }.map {
+                MeetingConversation.name($0)
+            }
+        }
+        #expect(read == ["Speaker 2", "Speaker 1", "Odile Brun", "Speaker 2"])
+        #expect(kept.speakers.map(\.label) == [1, 2, 3])
+        #expect(kept.speakers.last?.nameSource == .voiceprint)
+        #expect(shown.kept(&ids) == kept, "a speaker keeps its id from one write to the next")
     }
 
     @Test func aMeetNameReadsBeforeALiveSpeaker() {

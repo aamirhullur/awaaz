@@ -383,6 +383,23 @@ extension TakeStore {
         )
     }
 
+    // ADR 0016 D28
+    /// Replaces a recording meeting's speakers with the ones its live panel shows and points each line in `lines` at its speaker, in one transaction; every other line is left with no speaker. A meeting no longer recording throws `meetingNotRecording` and keeps what it has, so a late write never replaces the speakers sorted at its end.
+    public func keepLiveSpeakers(
+        of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
+    ) throws {
+        try Self.validateSpeakerAssignments(speakers: speakers, lines: lines)
+        try queue.write { db in
+            let state = try String.fetchOne(
+                db, sql: "SELECT state FROM meetings WHERE id = ?", arguments: [meeting.uuidString])
+            guard let state else { throw TakeStoreError.meetingNotFound(meeting) }
+            guard state == MeetingRecord.State.recording.rawValue else {
+                throw TakeStoreError.meetingNotRecording(meeting)
+            }
+            try Self.writeSpeakers(of: meeting, speakers: speakers, lines: lines, db)
+        }
+    }
+
     // ADR 0016 D16
     /// Writes a sorting meeting's speaker assignments and moves it to ready in one transaction.
     public func completeSpeakerSorting(

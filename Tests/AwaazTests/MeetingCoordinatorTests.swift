@@ -344,7 +344,7 @@ nonisolated final class HeardOrder: Sendable {
             if meetings.recording != nil { await meetings.stop() }
             #expect(meetings.phase == .idle)
             #expect(rig.recognizer.violations.isEmpty)
-            #expect(!callTrack.isRunning && !youTrack.isRunning)
+            #expect(await eventually { !callTrack.isRunning && !youTrack.isRunning })
             #expect(rig.coordinator.dictating == nil)
             #expect(await eventually { inputUse.watchers == 0 })
             #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })

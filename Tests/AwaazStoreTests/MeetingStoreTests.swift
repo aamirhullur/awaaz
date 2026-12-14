@@ -604,6 +604,36 @@ import Testing
         }
     }
 
+    // ADR 0016 D28
+    @Test func liveSpeakersAreKeptOnlyWhileTheMeetingRecords() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .recording)
+            try store.createMeeting(meeting)
+            let first = try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "x", text: "X")
+            let second = try store.appendLine(
+                to: meeting.id, track: .call, start: 1, end: 2, heard: "y", text: "Y")
+            let one = MeetingSpeakerRecord(label: 1)
+            try store.keepLiveSpeakers(
+                of: meeting.id, speakers: [one], lines: [first: one.id])
+            let two = MeetingSpeakerRecord(label: 2)
+            try store.keepLiveSpeakers(
+                of: meeting.id, speakers: [one, two], lines: [first: one.id, second: two.id])
+            let kept = try #require(try store.meeting(id: meeting.id))
+            #expect(kept.lines.map(\.speakerID) == [one.id, two.id])
+            #expect(kept.speakers.map(\.label) == [1, 2])
+            try store.endMeeting(id: meeting.id, at: Date(), state: .sorting)
+            #expect(throws: TakeStoreError.meetingNotRecording(meeting.id)) {
+                try store.keepLiveSpeakers(of: meeting.id, speakers: [], lines: [:])
+            }
+            #expect(try store.meeting(id: meeting.id)?.lines.map(\.speakerID) == [one.id, two.id])
+            let unknown = UUID()
+            #expect(throws: TakeStoreError.meetingNotFound(unknown)) {
+                try store.keepLiveSpeakers(of: unknown, speakers: [], lines: [:])
+            }
+        }
+    }
+
     @Test func renamingASpeakerRenamesEveryLineOfThatVoice() throws {
         try withStore { store in
             let first = MeetingSpeakerRecord(label: 1)

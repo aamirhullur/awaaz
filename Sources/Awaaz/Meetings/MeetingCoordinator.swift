@@ -183,6 +183,12 @@ final class MeetingCoordinator {
         // ADR 0016 D26
         var voiceprints: [Voiceprint] = []
         var voicing: Task<Void, Never>?
+        // ADR 0016 D28
+        var shown = ShownSpeakers()
+        var shownIDs: [ShownSpeakers.Speaker: UUID] = [:]
+        var kept: ShownSpeakers.Kept?
+        var keeping: AsyncStream<ShownSpeakers.Kept>.Continuation?
+        var keeper: Task<Void, Never>?
         var offeredThrough = 0.0
         var callSettled = -Double.infinity
         var tracksOpen = 2
@@ -264,7 +270,11 @@ final class MeetingCoordinator {
     private(set) var isPaused = false
     private(set) var minute = 0
     private(set) var markedMinute: Int?
-    private(set) var excerpt = MeetingExcerpt()
+    private(set) var excerpt = MeetingExcerpt() {
+        didSet { keepShownSpeakers() }
+    }
+    // ADR 0016 D28
+    private(set) var speakersKept = 0
     // ADR 0017 D46
     private(set) var callHearing = CallHearing.waiting
     var callUnheard: Bool { callHearing == .unheard }
@@ -441,6 +451,11 @@ final class MeetingCoordinator {
             live.speaker = worker
             live.voicing = hearVoices(worker.heard, of: meeting.id, in: store)
         }
+        // ADR 0016 D28
+        let (kept, keeping) = AsyncStream<ShownSpeakers.Kept>.makeStream(
+            bufferingPolicy: .bufferingNewest(1))
+        live.keeping = keeping
+        live.keeper = keepSpeakers(kept, of: meeting.id, in: store)
         live.hearing = Task { [weak self] in await self?.hearPhrases(wakes) }
         live.minutes = countMinutes()
         let recording = Recording(
@@ -607,6 +622,9 @@ final class MeetingCoordinator {
             await task.value
         }
         if let naming = live?.naming { await wait(on: naming, until: namingEnds) }
+        // ADR 0016 D28
+        live?.keeping?.finish()
+        await live?.keeper?.value
         guard live?.id == recording.id else { return }
         let callIsBrowser = live?.callIsBrowser == true
         // ADR 0017 D55
@@ -722,6 +740,36 @@ final class MeetingCoordinator {
         }
     }
 
+    // ADR 0016 D28
+    private func keepShownSpeakers() {
+        guard let live, let keeping = live.keeping else { return }
+        let shown = excerpt.shown
+        guard shown != live.shown else { return }
+        var ids = live.shownIDs
+        let kept = shown.kept(&ids)
+        self.live?.shown = shown
+        self.live?.shownIDs = ids
+        self.live?.kept = kept
+        keeping.yield(kept)
+    }
+
+    // ADR 0016 D28
+    private func keepSpeakers(
+        _ kept: AsyncStream<ShownSpeakers.Kept>, of meeting: UUID, in store: TakeStore
+    ) -> Task<Void, Never> {
+        Task { [weak self] in
+            for await speakers in kept {
+                do {
+                    try await Self.keepLive(speakers, of: meeting, in: store)
+                    self?.speakersKept += 1
+                } catch {
+                    Logger.app.error(
+                        "meeting \(meeting, privacy: .public) live speakers not stored: \(error)")
+                }
+            }
+        }
+    }
+
     // ADR 0016 D25
     private func labelLiveLines() {
         guard let live, let voices = live.voices else { return }
@@ -797,8 +845,9 @@ final class MeetingCoordinator {
         }
         let tasks = [
             live.watch, live.hearing, live.grantCheck, live.grace, live.quiet, live.minutes,
-            live.tag, live.windowRead?.task, live.naming, live.voicing,
+            live.tag, live.windowRead?.task, live.naming, live.voicing, live.keeper,
         ]
+        live.keeping?.finish()
         for task in live.cutting + tasks.compactMap({ $0 }) {
             task.cancel()
         }
@@ -815,6 +864,17 @@ final class MeetingCoordinator {
             await you.stop()
         }
         guard let store else { return }
+        // ADR 0016 D28
+        if let kept = live.kept {
+            do {
+                try store.keepLiveSpeakers(
+                    of: recording.id, speakers: kept.speakers, lines: kept.lines)
+            } catch {
+                logger.error(
+                    "meeting \(recording.id, privacy: .public) live speakers not stored at quit: \(error)"
+                )
+            }
+        }
         do {
             try Self.append(held, to: recording.id, in: store)
             try store.endMeeting(id: recording.id, at: AppClock.now, state: .interrupted)
@@ -1277,10 +1337,10 @@ final class MeetingCoordinator {
     private func store(_ lines: [HeardLine], in meeting: UUID) async {
         guard let store, !lines.isEmpty else { return }
         do {
-            try await Self.appendOff(lines, to: meeting, in: store)
+            let stored = try await Self.appendOff(lines, to: meeting, in: store)
             linesStored += lines.count
             if live?.id == meeting {
-                excerpt.add(lines)
+                excerpt.add(lines, stored: stored)
                 nameLiveLines()
                 labelLiveLines()
             }
@@ -1407,24 +1467,38 @@ extension MeetingCoordinator {
     @concurrent
     private nonisolated static func appendOff(
         _ lines: [HeardLine], to meeting: UUID, in store: TakeStore
-    ) async throws {
+    ) async throws -> [Int64] {
         try append(lines, to: meeting, in: store)
     }
 
+    // ADR 0016 D28
+    @concurrent
+    private nonisolated static func keepLive(
+        _ kept: ShownSpeakers.Kept, of meeting: UUID, in store: TakeStore
+    ) async throws {
+        try store.keepLiveSpeakers(of: meeting, speakers: kept.speakers, lines: kept.lines)
+    }
+
+    @discardableResult
     private nonisolated static func append(
         _ lines: [HeardLine], to meeting: UUID, in store: TakeStore
-    ) throws {
+    ) throws -> [Int64] {
+        var stored: [Int64] = []
         for line in lines {
             let track: MeetingLineRecord.Track =
                 switch line.track {
                 case .you: .you
                 case .call: .call
                 }
-            try store.appendLine(
-                to: meeting, track: track, start: line.start, end: line.end, heard: line.heard,
-                text: line.text,
-                words: line.words.map { MeetingWord(text: $0.text, start: $0.start, end: $0.end) })
+            stored.append(
+                try store.appendLine(
+                    to: meeting, track: track, start: line.start, end: line.end,
+                    heard: line.heard, text: line.text,
+                    words: line.words.map {
+                        MeetingWord(text: $0.text, start: $0.start, end: $0.end)
+                    }))
         }
+        return stored
     }
 
     @concurrent

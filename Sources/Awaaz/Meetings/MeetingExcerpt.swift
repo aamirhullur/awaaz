@@ -29,15 +29,19 @@ struct MeetingExcerpt: Equatable {
         var invited: String?
         // ADR 0016 D26
         var voiceprint: String?
+        // ADR 0016 D28
+        var stored: [Int64] = []
 
         var speaker: String? { provisional ?? settled }
 
         // ADR 0017 D55
-        var name: String? {
+        var name: String? { naming?.name }
+
+        var naming: (name: String, source: MeetingSpeakerRecord.NameSource)? {
             let names: [MeetingSpeakerRecord.NameSource: String?] = [
                 .meet: speaker, .calendar: invited, .voiceprint: voiceprint,
             ]
-            return SpeakerNameOrder.first(names.compactMapValues(\.self))?.name
+            return SpeakerNameOrder.first(names.compactMapValues(\.self))
         }
     }
 
@@ -49,8 +53,9 @@ struct MeetingExcerpt: Equatable {
     private var marks: [Double] = []
     private var made = 0
 
-    mutating func add(_ lines: [HeardLine]) {
-        for line in lines {
+    mutating func add(_ lines: [HeardLine], stored ids: [Int64] = []) {
+        for (offset, line) in lines.enumerated() {
+            let stored = ids.indices.contains(offset) ? [ids[offset]] : []
             if let phrase = line.phrase,
                 let index = rows.lastIndex(where: {
                     $0.phrase == phrase && $0.content.track == line.track
@@ -58,6 +63,7 @@ struct MeetingExcerpt: Equatable {
                 case .line(let track, let text) = rows[index].content
             {
                 rows[index].content = .line(track, text + " " + line.text)
+                rows[index].stored += stored
                 if line.end > rows[index].end, let voice = rows[index].voice {
                     // ADR 0016 D25
                     rows[index].voice = LiveSpeakers.Label(speaker: voice.speaker, holds: false)
@@ -67,8 +73,17 @@ struct MeetingExcerpt: Equatable {
             }
             insert(
                 start: line.start, end: line.end, content: .line(line.track, line.text),
-                phrase: line.phrase)
+                phrase: line.phrase, stored: stored)
         }
+    }
+
+    // ADR 0016 D28
+    var shown: ShownSpeakers {
+        var shown = ShownSpeakers()
+        for row in rows where row.content.track == .call {
+            shown.add(row.stored, number: row.voice?.speaker, name: row.naming)
+        }
+        return shown
     }
 
     // ADR 0017 D45
@@ -164,7 +179,8 @@ struct MeetingExcerpt: Equatable {
     }
 
     private mutating func insert(
-        start: Double, end: Double, content: Row.Content, phrase: Int? = nil
+        start: Double, end: Double, content: Row.Content, phrase: Int? = nil,
+        stored: [Int64] = []
     ) {
         let index = rows.lastIndex { $0.start <= start }.map { $0 + 1 } ?? 0
         if content == .dictation {
@@ -173,7 +189,8 @@ struct MeetingExcerpt: Equatable {
             guard before != .dictation, after != .dictation else { return }
         }
         made += 1
-        var row = Row(id: made, start: start, end: end, content: content, phrase: phrase)
+        var row = Row(
+            id: made, start: start, end: end, content: content, phrase: phrase, stored: stored)
         if content.track == .call { row.invited = calendar }
         rows.insert(row, at: index)
     }

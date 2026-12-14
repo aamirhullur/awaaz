@@ -10,6 +10,8 @@ final class MeetingsModel {
     nonisolated struct Progress: Equatable, Sendable {
         let phase: MeetingCoordinator.Phase
         let lines: Int
+        // ADR 0016 D28
+        let speakers: Int
     }
 
     static let limit = 200
@@ -230,7 +232,9 @@ final class MeetingsModel {
     // ADR 0011 D367
     func follow(_ meetings: MeetingCoordinator) async {
         let changes = Observations {
-            Progress(phase: meetings.phase, lines: meetings.linesStored)
+            Progress(
+                phase: meetings.phase, lines: meetings.linesStored,
+                speakers: meetings.speakersKept)
         }
         var last: Progress?
         for await progress in changes where progress != last {
