@@ -864,20 +864,38 @@ extension OffscreenUI {
             }
         }
 
-        // ADR 0011 D387
+        // ADR 0017 D56
         @Test func theAskCardsButtonsGiveEachAnswer() throws {
             let ask = AskCard.Ask(
                 bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley")
-            var kept: [Bool] = []
+            var kept = 0
             var notNow = 0
-            let card = AskCard(ask: ask, keep: { kept.append($0) }, notNow: { notNow += 1 })
+            let card = AskCard(
+                ask: ask, icon: nil, keep: { kept += 1 }, notNow: { notNow += 1 })
             try card.inspect().find(button: "Keep").tap()
-            try card.inspect().find(button: "Not now").tap()
-            #expect(kept == [false] && notNow == 1)
+            try card.inspect()
+                .find(ViewType.Button.self) {
+                    try $0.accessibilityIdentifier() == "meeting.ask.notNow"
+                }
+                .tap()
+            #expect(kept == 1 && notNow == 1)
             #expect(try card.inspect().find(text: "Keep this Parley call as text?").string() != "")
             #expect(
-                try card.inspect().find(ViewType.Toggle.self).labelView().text().string()
-                    == "Always for Parley")
+                try card.inspect().find(
+                    text: "Text only, no audio. Next Parley call keeps on its own."
+                )
+                .string() != "")
+            #expect(throws: (any Error).self) { try card.inspect().find(ViewType.Toggle.self) }
+        }
+
+        // ADR 0017 D56
+        @Test func theKeepingNoticesStopButtonStops() throws {
+            var stops = 0
+            let notice = KeepingNotice(
+                title: "Keeping Parley call as text", icon: nil, stop: { stops += 1 })
+            try notice.inspect().find(button: "Stop").tap()
+            #expect(stops == 1)
+            #expect(try notice.inspect().find(text: "Text only, no audio.").string() != "")
         }
 
         // ADR 0011 D375

@@ -69,6 +69,12 @@ public enum CallApps {
         calls[bundleID]
     }
 
+    // ADR 0017 D56
+    /// The call apps whose own calls carry `service`, sorted, none for a service with no app.
+    public static func apps(of service: Service) -> [String] {
+        calls.filter { $0.value == service }.map(\.key).sorted()
+    }
+
     // ADR 0017 D33
     /// The service a browser tab on `host` carries, nil for any other site.
     public static func service(atHost host: String) -> Service? {

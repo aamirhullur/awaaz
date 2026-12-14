@@ -46,6 +46,12 @@ final class CallWatcher {
     // ADR 0017 D34
     static let hold: Duration = .seconds(2)
 
+    // ADR 0017 D56
+    struct Kept: Equatable {
+        let call: CallWatch.Call
+        let event: String?
+    }
+
     private struct Tab {
         var generation: Int
         var service: CallApps.Service? = nil
@@ -59,6 +65,8 @@ final class CallWatcher {
     @ObservationIgnored var rules: () -> [String: CallRule] = { [:] }
     @ObservationIgnored var meetingRuns: () -> Bool = { false }
     @ObservationIgnored var canStart: () -> Bool = { true }
+    // ADR 0017 D56
+    @ObservationIgnored var kept: (Kept) -> Void = { _ in }
 
     @ObservationIgnored private let parts: Parts
     @ObservationIgnored private var watch: CallWatch
@@ -170,7 +178,7 @@ final class CallWatcher {
             held = (call, true)
             return
         }
-        start(call)
+        start(call, byRule: false)
     }
 
     // ADR 0017 D39
@@ -183,7 +191,7 @@ final class CallWatcher {
             act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
             return
         }
-        start(call)
+        start(call, byRule: !kept)
     }
 
     // ADR 0017 D39
@@ -384,7 +392,7 @@ final class CallWatcher {
                     held = (call, false)
                     continue
                 }
-                start(call)
+                start(call, byRule: true)
             case .grace(let call):
                 startGrace(of: call)
             case .resume(let call):
@@ -393,9 +401,11 @@ final class CallWatcher {
         }
     }
 
-    private func start(_ call: CallWatch.Call) {
+    private func start(_ call: CallWatch.Call, byRule: Bool) {
         logger.notice("call watch: starts a call its rule records")
         starting = call
+        // ADR 0017 D56
+        let event = byRule ? event(for: call) : nil
         let starts = starts
         Task { [weak self] in
             let started = await starts?(call) == true
@@ -403,6 +413,7 @@ final class CallWatcher {
             starting = nil
             if !started { logger.error("call watch: a call its rule records did not start") }
             act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
+            if started, byRule { kept(Kept(call: call, event: event)) }
         }
     }
 

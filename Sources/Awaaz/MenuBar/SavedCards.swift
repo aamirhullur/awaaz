@@ -8,6 +8,7 @@ final class SavedCards {
     var announce: @MainActor (String) -> Void = SavedCards.post
     let card: DropCard
     private let meetings: MeetingCoordinator
+    private var showing = false
 
     init(meetings: MeetingCoordinator, card: DropCard = DropCard()) {
         self.meetings = meetings
@@ -27,13 +28,15 @@ final class SavedCards {
             self?.card.dismiss()
             self?.open(saved.id)
         }
-        card.show(content, for: Brand.Meeting.savedHold)
+        showing = true
+        card.show(content, for: Brand.Meeting.savedHold) { [weak self] in self?.showing = false }
         announce(saved.announcement)
     }
 
     private func follow() {
         withObservationTracking {
-            if meetings.phase != .idle { card.dismiss() }
+            // ADR 0017 D56
+            if meetings.phase != .idle, showing { card.dismiss() }
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
