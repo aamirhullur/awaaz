@@ -431,17 +431,15 @@ final class AppState {
         switch answer {
         // ADR 0017 D56
         case .keep:
-            if callWatcher.takesAlways(call) { settings.callRules[call.ruleKey] = .always }
+            _ = callWatcher.takesAlways(call)
             callWatcher.keep(call)
         case .notNow:
-            if settings.callRules[call.ruleKey] == nil { settings.callRules[call.ruleKey] = .ask }
             callWatcher.answered(call)
         }
     }
 
     // ADR 0017 D56
     func stopKeeping(_ call: CallWatch.Call) async {
-        settings.callRules[call.ruleKey] = .ask
         await stopRecording()
     }
 

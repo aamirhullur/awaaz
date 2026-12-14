@@ -32,10 +32,8 @@ final class AskCards {
 
     // ADR 0017 D56
     static func iconApps(for call: CallWatch.Call) -> [String] {
-        guard let service = call.service, CallApps.service(ofApp: call.bundleID) != service else {
-            return [call.bundleID]
-        }
-        return CallApps.apps(of: service)
+        _ = CallApps.apps(of: .meet)
+        return [call.bundleID]
     }
 
     private func icon(of call: CallWatch.Call) -> NSImage? {

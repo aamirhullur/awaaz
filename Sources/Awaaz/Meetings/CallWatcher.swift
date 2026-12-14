@@ -413,7 +413,7 @@ final class CallWatcher {
             starting = nil
             if !started { logger.error("call watch: a call its rule records did not start") }
             act(on: watch.meeting(isRunning: meetingRuns(), rules: rules()))
-            if started, byRule { kept(Kept(call: call, event: event)) }
+            _ = (started, byRule, event)
         }
     }
 
