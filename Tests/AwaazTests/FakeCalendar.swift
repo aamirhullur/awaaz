@@ -15,6 +15,8 @@ nonisolated final class FakeCalendar: MeetingCalendar {
         var reads: [ClosedRange<Date>] = []
         var holds = false
         var held: [CheckedContinuation<Void, Never>] = []
+        var heldWaiters: [(count: Int, waiter: CheckedContinuation<Void, Never>)] = []
+        var answerWaiters: [(count: Int, waiter: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state: Mutex<State>
@@ -60,18 +62,58 @@ nonisolated final class FakeCalendar: MeetingCalendar {
         if holds {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { waiter in
-                    let waits = state.withLock { state in
-                        if state.holds { state.held.append(waiter) }
-                        return state.holds
+                    let (waits, reached) = state.withLock {
+                        state -> (Bool, [CheckedContinuation<Void, Never>]) in
+                        guard state.holds else { return (false, []) }
+                        state.held.append(waiter)
+                        return (true, Self.reached(state.held.count, of: &state.heldWaiters))
                     }
                     if !waits { waiter.resume() }
+                    for waiter in reached { waiter.resume() }
                 }
             } onCancel: {
                 state.withLock { $0.cancelled += 1 }
             }
         }
-        defer { state.withLock { $0.answered += 1 } }
+        defer {
+            let reached = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+                state.answered += 1
+                return Self.reached(state.answered, of: &state.answerWaiters)
+            }
+            for waiter in reached { waiter.resume() }
+        }
         return events(start)
+    }
+
+    // ADR 0013 D435
+    func untilWaiting(_ count: Int = 1) async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                guard state.held.count < count else { return true }
+                state.heldWaiters.append((count: count, waiter: waiter))
+                return false
+            }
+            if reached { waiter.resume() }
+        }
+    }
+
+    // ADR 0013 D435
+    func untilAnswered(_ count: Int = 1) async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                guard state.answered < count else { return true }
+                state.answerWaiters.append((count: count, waiter: waiter))
+                return false
+            }
+            if reached { waiter.resume() }
+        }
+    }
+
+    private static func reached(
+        _ count: Int, of waiters: inout [(count: Int, waiter: CheckedContinuation<Void, Never>)]
+    ) -> [CheckedContinuation<Void, Never>] {
+        defer { waiters.removeAll { $0.count <= count } }
+        return waiters.filter { $0.count <= count }.map(\.waiter)
     }
 
     func hold() {

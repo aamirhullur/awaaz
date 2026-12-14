@@ -52,6 +52,7 @@ public nonisolated final class TestClock: Clock, Sendable {
         var advancing = 0
         var lateWakes: [CheckedContinuation<Void, Never>] = []
         var stopped = false
+        var sleepWaiters: [(deadline: Instant, waiter: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state = Mutex(State())
@@ -108,6 +109,20 @@ public nonisolated final class TestClock: Clock, Sendable {
         return String(cString: demangled)
     }
 
+    // ADR 0013 D435
+    public func untilSleeping(until deadline: Instant) async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let asleep = state.withLock { state -> Bool in
+                guard !state.sleepers.contains(where: { $0.deadline == deadline }) else {
+                    return true
+                }
+                state.sleepWaiters.append((deadline: deadline, waiter: waiter))
+                return false
+            }
+            if asleep { waiter.resume() }
+        }
+    }
+
     public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {
         try Task.checkCancellation()
         let setBy = Thread.callStackReturnAddresses
@@ -153,14 +168,17 @@ public nonisolated final class TestClock: Clock, Sendable {
     ) {
         // ADR 0013 D218
         beforeRegistering()
-        let ended = state.withLock { state -> Result<Void, any Error>? in
-            if Task.isCancelled || state.stopped { return .failure(CancellationError()) }
-            guard state.now < deadline else { return .success(()) }
+        let (ended, asleep) = state.withLock {
+            state -> (Result<Void, any Error>?, [CheckedContinuation<Void, Never>]) in
+            if Task.isCancelled || state.stopped { return (.failure(CancellationError()), []) }
+            guard state.now < deadline else { return (.success(()), []) }
             state.sleepers.append(
                 Sleeper(id: id, deadline: deadline, continuation: continuation, setBy: setBy))
-            return nil
+            defer { state.sleepWaiters.removeAll { $0.deadline == deadline } }
+            return (nil, state.sleepWaiters.filter { $0.deadline == deadline }.map(\.waiter))
         }
         if let ended { continuation.resume(with: ended) }
+        for waiter in asleep { waiter.resume() }
     }
 
     private func cancel(id: Int) {
