@@ -181,10 +181,10 @@ extension OffscreenUI {
         @Test func optionA() {
             Snapshots.assertScreens(
                 Self.framed(PillAsk(call: "Slack huddle", icon: Self.parleyIcon)),
-                size: .width(width + 24), named: "a-ask")
+                size: .width(Self.width + 24), named: "a-ask")
             Snapshots.assertScreens(
                 Self.framed(PillNotice(call: "Slack huddle", icon: Self.parleyIcon)),
-                size: .width(width + 24), named: "a-notice")
+                size: .width(Self.width + 24), named: "a-notice")
         }
 
         @Test func optionB() {
@@ -199,7 +199,7 @@ extension OffscreenUI {
                             .fixedSize()
                         Close()
                     }),
-                size: .width(width + 24), named: "b-ask")
+                size: .width(Self.width + 24), named: "b-ask")
             Snapshots.assertScreens(
                 Self.framed(
                     Card(
@@ -210,7 +210,7 @@ extension OffscreenUI {
                             .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
                             .fixedSize()
                     }),
-                size: .width(width + 24), named: "b-notice")
+                size: .width(Self.width + 24), named: "b-notice")
         }
 
         @Test func optionC() {
@@ -219,7 +219,7 @@ extension OffscreenUI {
                     TwoAnswers(
                         title: "Keep this Slack huddle as text?", rule: "Slack",
                         icon: Self.parleyIcon)),
-                size: .width(width + 24), named: "c-ask")
+                size: .width(Self.width + 24), named: "c-ask")
         }
     }
 }

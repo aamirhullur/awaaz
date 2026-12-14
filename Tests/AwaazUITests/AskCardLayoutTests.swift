@@ -98,6 +98,61 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0017 D56
+        static let worst: [(name: String, ask: AskCard.Ask)] = [
+            ("one letter", AskCard.Ask(bundleID: "com.example.q", call: "Q call", ruleName: "Q")),
+            (
+                "accented",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                    event: "Revue de conception avec \u{C9}lo\u{EF}se \u{D0}\u{1EB7}ng")
+            ),
+            (
+                "emoji",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                    event: "\u{1F680} Launch sync \u{1F389}")
+            ),
+            (
+                "unbroken",
+                AskCard.Ask(
+                    bundleID: "com.example.ember", call: "Google Meet call",
+                    ruleName: "Google Meet",
+                    event: "https://meet.google.com/abc-defg-hij?authuser=2")
+            ),
+            (
+                "long plain",
+                AskCard.Ask(
+                    bundleID: "com.example.ember",
+                    call: "Riverbend Conference Bridge Enterprise Edition call",
+                    ruleName: "Riverbend Conference Bridge Enterprise Edition", takesAlways: false)
+            ),
+        ]
+
+        // ADR 0017 D56
+        @Test func theWorstNamesKeepKeepAndTheCloseButtonWholeAndInside() throws {
+            for (name, ask) in Self.worst {
+                for appearance in Offscreen.Appearance.allCases {
+                    for drawn in [
+                        AnyView(AskCard(ask: ask, icon: nil)),
+                        AnyView(
+                            KeepingNotice(
+                                title: KeepingNotice.title(call: ask.call, event: ask.event),
+                                icon: nil)),
+                    ] {
+                        let layout = try #require(
+                            Self.layout(drawn, appearance: appearance), "\(name) names no card")
+                        let problems = Self.rules.problems(in: layout)
+                        #expect(
+                            problems.isEmpty,
+                            "\(name), \(appearance.rawValue):\n\(problems.joined(separator: "\n"))")
+                        let card = try #require(layout.elements.first { $0.name == "title" })
+                        #expect(card.height < 40, "\(name): the title takes at most two lines")
+                    }
+                }
+            }
+        }
+
         // ADR 0013 D285
         @Test func aLabelDrawnTooNarrowForItsTextIsCutShort() throws {
             let (ask, _) = try Self.ask(.parley)

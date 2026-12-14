@@ -439,6 +439,25 @@ import Testing
     }
 
     // ADR 0017 D56
+    @Test func aSecondCallWhileTheNoticeShowsLeavesItAndAsksNothing() async {
+        let rig = Rig(rules: ["us.zoom.xos": .always])
+        rig.watcher.meetingRuns = { !rig.started.isEmpty }
+        let card = CardRig()
+        defer { card.clock.stop() }
+        let asked = Asked(rig.watcher, card: card.card)
+        rig.microphone.post(["us.zoom.xos"])
+        #expect(await rig.holdsTheMicrophone())
+        #expect(await eventually { card.card.isShown })
+        rig.microphone.post(["us.zoom.xos", CallWatcherTests.parley])
+        #expect(await eventually { rig.watcher.calls.count == 2 })
+        #expect(await rig.holdsTheMicrophone())
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.watcher.asking == nil && rig.started == [Self.zoom])
+        #expect(card.card.isShown && card.windows.count == 1, "the notice stays as it was")
+        #expect(asked.announced.count == 1 && asked.answers.isEmpty)
+    }
+
+    // ADR 0017 D56
     @Test func aCallKeptByItsRuleIsToldWithTheEventThatNamesIt() async throws {
         let event = Self.review(at: "https://example.zoom.us/j/81234567890")
         let calendar = FakeCalendar(access: .granted, events: { _ in [event] })
