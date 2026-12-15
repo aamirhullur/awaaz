@@ -44,44 +44,52 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D390
-        @Test(.drawsInTime) func thePillWidensBeforeItGrowsTaller() async throws {
+        // ADR 0013 D443
+        @Test func thePillWidensBeforeItGrowsTaller() async throws {
             try await UIWorld.run { _ in
-                let model = PreviewModel()
-                model.wordClock = { .distantPast }
-                model.autoHides = false
-                model.phase = .listening
-                model.isPresented = true
-                let size = CGSize(
-                    width: Brand.Panel.cardWidth + 2 * PreviewPanel.inset,
-                    height: PreviewPanel.maxCardHeight + 2 * PreviewPanel.inset)
-                let frames = Offscreen.frames(
-                    of: PreviewRoot(model: model), size: .fixed(size), appearance: .light,
-                    change: {
-                        model.setTranscript(committed: "Look at the done button", volatile: "")
-                    }, every: .milliseconds(8), for: .milliseconds(450))
-                try Offscreen.writeStrip(frames, named: "pill-grows-into-card")
-
-                let boxes = frames.map { Self.surface(in: $0.image) }
-                let pill = try #require(boxes.first)
-                let card = try #require(boxes.last)
-                try #require(card.width > pill.width && card.height > pill.height)
-                let growing = zip(frames, boxes).dropFirst().dropLast().compactMap {
-                    (frame, box) -> (ms: Int, width: CGFloat, height: CGFloat)? in
-                    let width = (box.width - pill.width) / (card.width - pill.width)
-                    let height = (box.height - pill.height) / (card.height - pill.height)
-                    guard height > 0.1, height < 0.9 else { return nil }
-                    return (Int(frame.elapsed / .milliseconds(1)), width, height)
-                }
-                try #require(
-                    growing.count >= 3,
-                    "only \(growing.count) frames landed while the card grew; the renderer stalled")
+                let card = try Self.grown(at: Self.grownAt)
+                let pill = Self.surface(in: card.before)
+                let full = Self.surface(in: card.after)
+                try #require(full.width > pill.width && full.height > pill.height)
+                var frames = [Offscreen.Frame(elapsed: .zero, image: card.before)]
                 var widthAhead = 0
-                for (ms, width, height) in growing {
+                for ms in Self.moments {
+                    let image = try Self.grown(at: ms).after
+                    frames.append(Offscreen.Frame(elapsed: .milliseconds(ms), image: image))
+                    let box = Self.surface(in: image)
+                    let width = (box.width - pill.width) / (full.width - pill.width)
+                    let height = (box.height - pill.height) / (full.height - pill.height)
                     #expect(width >= height - 0.03, "at \(ms) ms width \(width), height \(height)")
                     if width > height + 0.04 { widthAhead += 1 }
                 }
-                #expect(widthAhead > 0, "no frame caught the width ahead of the height")
+                frames.append(
+                    Offscreen.Frame(elapsed: .milliseconds(Self.grownAt), image: card.after))
+                try Offscreen.writeStrip(frames, named: "pill-grows-into-card")
+                #expect(widthAhead > 0, "no moment caught the width ahead of the height")
             }
+        }
+
+        // ADR 0013 D443
+        private static let moments = [28, 84, 140, 196, 252]
+        private static let grownAt = 3000
+
+        private static func grown(at ms: Int) throws -> (before: CGImage, after: CGImage) {
+            let model = PreviewModel()
+            model.wordClock = { .distantPast }
+            model.autoHides = false
+            model.phase = .listening
+            model.isPresented = true
+            let size = CGSize(
+                width: Brand.Panel.cardWidth + 2 * PreviewPanel.inset,
+                height: PreviewPanel.maxCardHeight + 2 * PreviewPanel.inset)
+            let drawn = Offscreen.settled(
+                of: PinnedGrowth(model: model, at: Double(ms) / 1000), size: .fixed(size),
+                appearance: .light,
+                change: {
+                    model.setTranscript(committed: "Look at the done button", volatile: "")
+                }, mark: { surface(in: $0) },
+                ready: { pill, now in model.textHeight > 0 && now != pill })
+            return try #require(drawn, "the card never held still \(ms) ms into its growth")
         }
 
         private static func surface(in image: CGImage) -> CGRect {
@@ -98,5 +106,39 @@ extension OffscreenUI {
             guard maxX >= 0 else { return .zero }
             return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
         }
+    }
+}
+
+// ADR 0013 D443
+private struct PinnedGrowth: View {
+    let model: PreviewModel
+    let at: TimeInterval
+
+    var body: some View {
+        let grow = Animation(PinnedTime(base: Brand.Motion.panelGrow, at: at))
+        let growth = Brand.Motion.Growth.panel(opening: model.isCard, reduceMotion: false)
+        PreviewView(model: model)
+            .padding(PreviewPanel.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(grow, value: model.isCard)
+            .transaction(value: model.isCard) {
+                $0.panelGrowth = Brand.Motion.Growth(
+                    width: Animation(PinnedTime(base: growth.width, at: at)),
+                    height: Animation(PinnedTime(base: growth.height, at: at)),
+                    words: Animation(PinnedTime(base: growth.words, at: at)))
+            }
+            .animation(grow, value: model.textHeight)
+    }
+}
+
+// ADR 0013 D443
+nonisolated private struct PinnedTime: CustomAnimation {
+    let base: Animation
+    let at: TimeInterval
+
+    func animate<V: VectorArithmetic>(
+        value: V, time _: TimeInterval, context: inout AnimationContext<V>
+    ) -> V? {
+        base.animate(value: value, time: at, context: &context)
     }
 }
