@@ -1101,6 +1101,9 @@ def call_writes(tree, constants):
     return per_file(files, tree.source, lambda t: call_statements(WRITER, t))
 
 
+EXIT = simple(name("_?exit|abort") + r"\s*\(")
+
+
 IDLE = "Awaaz is idle-free (ADR 0012 D62): make it event driven"
 REGISTRIES = [
     Registry("IdleFreeTests", "repeatingTimers", "counts", "repeating timers",
@@ -1160,6 +1163,9 @@ REGISTRIES = [
              "call predictionNow, never Core ML's async prediction (ADR 0016 D27)"),
     Registry("MainActorTimeLimitsTests", "reviewed", "texts", "a time limit on a main-actor test",
              time_limits, "drop the limit (ADR 0013 D354)"),
+    Registry("ProcessEndTests", "reviewed", "counts", "calls that end the process",
+             lambda tree, _: count(tree, EXIT),
+             "end it through Quit, which closes the store first (ADR 0012 D74)"),
 ]
 
 REVIEW_VALUE = r"(?:SourceScan\s*\.\s*Review|\(\s*count\s*:\s*Int\s*,\s*why\s*:\s*String\s*\))"

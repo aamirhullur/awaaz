@@ -39,6 +39,7 @@ import Testing
         "CodeRulesTests.reviewedSubsystems": { try CodeRulesTests.foundSubsystems() },
         "CodeRulesTests.allowedPredictions": { try CodeRulesTests.foundPredictions() },
         "MainActorTimeLimitsTests.reviewed": { try MainActorTimeLimitsTests.found() },
+        "ProcessEndTests.reviewed": { try ProcessEndTests.found() },
     ]
 
     // ADR 0014 D126

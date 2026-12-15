@@ -632,11 +632,10 @@ final class AppState {
                 Self.argument(after: "--locale").map(Locale.init(identifier:)) ?? settings.locale
                 ?? .current
             let latency = Self.argument(after: "--latency").flatMap(UnifiedLatency.init)
-            Task {
-                exit(
-                    await Replay.transcribeUnifiedList(
-                        list: URL(filePath: list), locale: locale,
-                        realtime: CommandLine.arguments.contains("--realtime"), latency: latency))
+            Quit.run { _ in
+                await Replay.transcribeUnifiedList(
+                    list: URL(filePath: list), locale: locale,
+                    realtime: CommandLine.arguments.contains("--realtime"), latency: latency)
             }
             return true
         }
@@ -658,17 +657,15 @@ final class AppState {
                 } ?? []
             let latency = Self.argument(after: "--latency").flatMap(UnifiedLatency.init)
             let updatesFile = Self.argument(after: "--updates").map { URL(filePath: $0) }
-            Task {
+            Quit.run { _ in
                 if engineName == "unified" {
-                    exit(
-                        await Replay.transcribeUnified(
-                            file: file, locale: locale,
-                            realtime: CommandLine.arguments.contains("--realtime"),
-                            latency: latency, updatesFile: updatesFile))
+                    return await Replay.transcribeUnified(
+                        file: file, locale: locale,
+                        realtime: CommandLine.arguments.contains("--realtime"),
+                        latency: latency, updatesFile: updatesFile)
                 }
-                exit(
-                    await Replay.transcribe(
-                        file: file, locale: locale, engine: engine, vocabulary: vocabulary))
+                return await Replay.transcribe(
+                    file: file, locale: locale, engine: engine, vocabulary: vocabulary)
             }
             return true
         }
@@ -676,53 +673,55 @@ final class AppState {
             let settings = settings
             let url = Self.argument(after: "--listen-save").map { URL(filePath: $0) }
             let takes = Self.argument(after: "--listen-takes").flatMap { Int($0) } ?? 1
-            Task {
-                exit(
-                    await ListenCheck.run(
-                        seconds: seconds, takes: takes, settings: settings, saveTo: url))
+            Quit.run { _ in
+                await ListenCheck.run(
+                    seconds: seconds, takes: takes, settings: settings, saveTo: url)
             }
             return true
         }
         if CommandLine.arguments.contains("--prewarm") {
             let latency = UnifiedLatency.standard
-            Task(priority: .userInitiated) { exit(await Prewarm.run(latency: latency)) }
+            Quit.run { _ in await Prewarm.run(latency: latency) }
             return true
         }
         if let path = Self.argument(after: "--export-takes") {
-            Task { exit(await Replay.exportTakes(to: URL(filePath: path))) }
+            Quit.run { store in await Replay.exportTakes(to: URL(filePath: path), from: store) }
             return true
         }
         if let path = Self.argument(after: "--export-vocabulary") {
-            Task { exit(await VocabularySync.export(to: URL(filePath: path))) }
+            Quit.run { store in await VocabularySync.export(to: URL(filePath: path), from: store) }
             return true
         }
         if let path = Self.argument(after: "--remove-words") {
-            Task { exit(await VocabularySync.removingWords(listedIn: URL(filePath: path))) }
+            Quit.run { store in
+                await VocabularySync.removingWords(listedIn: URL(filePath: path), from: store)
+            }
             return true
         }
         if let path = Self.argument(after: "--import-vocabulary") {
-            Task { exit(await VocabularySync.importing(from: URL(filePath: path))) }
+            Quit.run { store in
+                await VocabularySync.importing(from: URL(filePath: path), into: store)
+            }
             return true
         }
         let screenFile = Self.argument(after: "--screen-text").map { URL(filePath: $0) }
         if let seconds = Self.argument(after: "--read-screen").flatMap(Double.init) {
             let heard = Self.argument(after: "--heard")
-            Task {
-                exit(
-                    await ScreenCheck.run(
-                        after: seconds, heard: heard, screenFile: screenFile,
-                        saveTo: Self.argument(after: "--screen-out").map { URL(filePath: $0) }))
+            let saveTo = Self.argument(after: "--screen-out").map { URL(filePath: $0) }
+            Quit.run { store in
+                await ScreenCheck.run(
+                    after: seconds, heard: heard, screenFile: screenFile, saveTo: saveTo,
+                    store: store)
             }
             return true
         }
         guard let path = Self.argument(after: "--replay") else { return false }
         let settings = settings
         let target = Self.replayTarget(bundleID: Self.argument(after: "--replay-app"))
-        Task {
-            let code = await Replay.run(
+        Quit.run { store in
+            await Replay.run(
                 file: URL(filePath: path), settings: settings, target: target,
-                screenFile: screenFile)
-            exit(code)
+                screenFile: screenFile, store: store)
         }
         return true
     }

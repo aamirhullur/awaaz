@@ -72,7 +72,7 @@ import Testing
         let folder: URL
         let custody = InMemoryKeyCustody()
         let store: TakeStore
-        let app: AppState
+        let app: AppState?
         let defaults = TestDefaults()
         let clock = TestClock()
         let leftovers: Leftovers
@@ -80,7 +80,7 @@ import Testing
         private let answers: AsyncStream<Answer>
         private let answering: AsyncStream<Answer>.Continuation
 
-        init() throws {
+        init(app makesApp: Bool = true) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
                 path: "quit-\(UUID().uuidString.prefix(8))")
             try FileManager.default.createDirectory(
@@ -89,21 +89,27 @@ import Testing
             let store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: custody)
             self.store = store
-            let app = AppState(
-                offscreen: store, defaults: defaults,
-                storeDirectory: folder.appending(path: "store"))
-            self.app = app
-            leftovers = Leftovers(app, app.coordinator, store)
+            // ADR 0012 D74
+            if makesApp {
+                let app = AppState(
+                    offscreen: store, defaults: defaults,
+                    storeDirectory: folder.appending(path: "store"))
+                self.app = app
+                leftovers = Leftovers(app, app.coordinator, store)
+            } else {
+                app = nil
+                leftovers = Leftovers(store)
+            }
             let made = AsyncStream<Answer>.makeStream()
             answers = made.stream
             answering = made.continuation
         }
 
         // ADR 0013 D434
-        static func run(_ body: (World) async throws -> Void) async throws {
+        static func run(app: Bool = true, _ body: (World) async throws -> Void) async throws {
             let leftovers: Leftovers
             do {
-                let world = try World()
+                let world = try World(app: app)
                 defer { world.clock.stop() }
                 leftovers = world.leftovers
                 try await body(world)
@@ -112,7 +118,12 @@ import Testing
         }
 
         func quit() -> NSApplication.TerminateReply {
-            Quit.answer({ [app, clock] in await app.quit(clock: clock) }) { [self] closed in
+            quit { [app, clock] in await app?.quit(clock: clock) ?? true }
+        }
+
+        func quit(_ closing: @escaping @MainActor () async -> Bool) -> NSApplication.TerminateReply
+        {
+            Quit.answer(closing) { [self] closed in
                 replied = closed
                 guard closed else {
                     answering.yield(Answer(closed: false, storeClosed: nil))
@@ -129,6 +140,10 @@ import Testing
         func answer() async -> Answer? {
             for await answer in answers { return answer }
             return nil
+        }
+
+        var headlessStore: HeadlessStore {
+            HeadlessStore { [store] in StoreOpener.Opened(store: store, custody: .ephemeral) }
         }
 
         func reopened() throws -> [UUID] {
@@ -215,6 +230,63 @@ import Testing
             #expect(failure != nil, "the held write committed after quit gave up on it")
             #expect(await eventually { Self.isClosed(world.store) })
             #expect(try world.reopened().isEmpty, "a write cut off at quit left rows behind")
+        }
+    }
+
+    // ADR 0012 D74
+    @Test func aHeadlessJobEndsOnlyAfterItsStoreIsClosed() async throws {
+        try await World.run(app: false) { world in
+            let job = Self.take("job")
+            let headless = Quit.headless(
+                { store in
+                    do {
+                        try await store.open().store.save(job, audioData: Data([1, 2]))
+                        return 0
+                    } catch {
+                        return 1
+                    }
+                }, store: world.headlessStore, clock: world.clock)
+
+            let ending = await headless.ending.value
+            #expect(ending == Quit.Ending(code: 0, closed: true))
+            #expect(Self.isClosed(world.store), "the job ended with its store open")
+            let reopened = try world.reopened()
+            #expect(reopened == [job.id])
+        }
+    }
+
+    @Test func aHeadlessJobThatOpensNoStoreEndsWithItsOwnCode() async {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let headless = Quit.headless({ _ in 3 }, clock: clock)
+        #expect(await headless.ending.value == Quit.Ending(code: 3, closed: true))
+    }
+
+    @Test func aQuitDuringAHeadlessJobWaitsForItsWriteAndClosesItsStore() async throws {
+        try await World.run(app: false) { world in
+            let held = HeldWrite(in: world.store)
+            await held.started()
+            let store = world.headlessStore
+            let headless = Quit.headless(
+                { store in
+                    _ = try? await store.open()
+                    return await held.failure() == nil ? 0 : 1
+                }, store: store, clock: world.clock)
+            _ = try await store.open()
+
+            #expect(world.quit(headless.quit) == .terminateLater)
+            #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
+            #expect(world.replied == nil, "quit replied while the job's write was in flight")
+
+            held.release()
+            #expect(await eventually { world.replied != nil })
+            let answer = await world.answer()
+            #expect(
+                answer == Answer(closed: true, storeClosed: true),
+                "the job's store was open at the reply")
+            let reopened = try world.reopened()
+            #expect(Set(reopened) == [held.first.id, held.second.id])
+            #expect(await headless.ending.value == Quit.Ending(code: 0, closed: true))
         }
     }
 

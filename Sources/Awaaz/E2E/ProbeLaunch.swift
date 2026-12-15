@@ -29,7 +29,7 @@ nonisolated enum ProbeLaunch {
             } catch {
                 Logger.app.error("probe report not written: \(error)")
             }
-            exit(0)
+            Quit.end(0)
         }
         dispatchMain()
     }

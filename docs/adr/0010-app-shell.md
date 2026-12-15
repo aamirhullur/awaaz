@@ -142,7 +142,7 @@ The entry point. A headless launch (replay, transcribe, export) never reaches Sw
 
 Where: `Sources/Awaaz/App/AwaazApp.swift` (AwaazApp.runHeadless)
 
-Runs the job AppState starts in its init on AppKit's run loop, with no scene, window or menu bar item; the job exits the process when it is done.
+Runs the job AppState starts in its init on AppKit's run loop, with no scene, window or menu bar item; the job ends the process through `Quit` when it is done, after its store is closed (ADR 0012 D74).
 
 ### D25. The menu bar item is an NSStatusItem under AppKit's own name
 

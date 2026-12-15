@@ -134,7 +134,7 @@ nonisolated enum E2EMode {
     @MainActor static func prepareLaunch() {
         if isE2EBundle, root == nil {
             Logger.app.fault("the E2E bundle needs --e2e <absolute folder>, quitting")
-            exit(64)
+            Quit.end(64)
         }
         guard let root else { return }
         let store = storeDirectory(in: root)

@@ -66,9 +66,64 @@ enum Quit {
         }
     }
 
+    static func reply(to sender: NSApplication) -> NSApplication.TerminateReply {
+        answer(AppDelegate.quit) { closed in
+            guard closed else { exitNow() }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
     static func exitNow() -> Never {
         Logger.app.fault("store still busy after quit, exiting without exit handlers")
+        cutOff(0)
+    }
+
+    // ADR 0012 D74
+    nonisolated struct Ending: Sendable, Equatable {
+        let code: Int32
+        let closed: Bool
+    }
+
+    struct Headless {
+        let quit: @MainActor () async -> Bool
+        let ending: Task<Ending, Never>
+    }
+
+    static func headless(
+        _ job: @escaping @MainActor (HeadlessStore) async -> Int32,
+        store: HeadlessStore = HeadlessStore(), clock: any Clock<Duration> = ContinuousClock()
+    ) -> Headless {
+        let close: @MainActor () async -> Bool = {
+            await Quit.close({ await store.opened }, clock: clock)
+        }
+        // ADR 0002 D4
+        let ending = Task(priority: .userInitiated) {
+            let code = await job(store)
+            return Ending(code: code, closed: await close())
+        }
+        return Headless(quit: close, ending: ending)
+    }
+
+    static func run(_ job: @escaping @MainActor (HeadlessStore) async -> Int32) {
+        let started = headless(job)
+        AppDelegate.quit = started.quit
+        Task {
+            let ending = await started.ending.value
+            guard ending.closed else {
+                Logger.app.fault(
+                    "store still busy after a headless job, exiting without exit handlers")
+                cutOff(ending.code)
+            }
+            end(ending.code)
+        }
+    }
+
+    nonisolated static func end(_ code: Int32) -> Never {
+        exit(code)
+    }
+
+    nonisolated static func cutOff(_ code: Int32) -> Never {
         CrashRelaunch.standDown()
-        _exit(0)
+        _exit(code)
     }
 }

@@ -18,14 +18,15 @@ nonisolated enum Replay {
     // ADR 0013 D86
     @concurrent
     static func run(
-        file: URL, settings: Settings, target: Target, screenFile: URL? = nil
+        file: URL, settings: Settings, target: Target, screenFile: URL? = nil,
+        store: HeadlessStore
     ) async -> Int32 {
         let locale = settings.locale ?? .current
         let id = UUID()
         let startedAt = Date.now
         do {
             // ADR 0007 D33
-            let opened = try await StoreOpener.open(sweepsScratch: false)
+            let opened = try await store.open()
             let vocabulary = try opened.store.vocabulary()
             let raw: String
             if UnifiedRecognizer.hears(locale), let unified = EnglishModels.recognizer {
@@ -238,9 +239,9 @@ nonisolated enum Replay {
 
     // ADR 0013 D97
     @concurrent
-    static func exportTakes(to folder: URL) async -> Int32 {
+    static func exportTakes(to folder: URL, from store: HeadlessStore) async -> Int32 {
         do {
-            let opened = try await StoreOpener.open(sweepsScratch: false)
+            let opened = try await store.open()
             let ids = try opened.store.takes(limit: 10_000).map(\.id)
             let target = try Exporter(store: opened.store).export(ids: ids, to: folder)
             print(target.path(percentEncoded: false))

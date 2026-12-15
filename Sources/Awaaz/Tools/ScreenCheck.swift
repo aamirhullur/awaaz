@@ -8,7 +8,8 @@ import Foundation
 nonisolated enum ScreenCheck {
     @concurrent
     static func run(
-        after seconds: Double, heard: String?, screenFile: URL?, saveTo: URL?
+        after seconds: Double, heard: String?, screenFile: URL?, saveTo: URL?,
+        store: HeadlessStore
     ) async -> Int32 {
         try? await Task.sleep(for: .seconds(seconds))
         let text: String
@@ -39,7 +40,7 @@ nonisolated enum ScreenCheck {
         print("read \(text.count) characters in \(elapsed) ms")
         print("screen words (\(screen.names.count)): \(screen.names.joined(separator: ", "))")
         guard let heard else { return 0 }
-        let vocabulary = try? await StoreOpener.open(sweepsScratch: false).store.vocabulary()
+        let vocabulary = try? await store.open().store.vocabulary()
         let words = vocabulary?.words ?? []
         let replacements = vocabulary?.replacements ?? []
         let before = DictionaryMatcher(words: words, replacements: replacements).correct(heard)

@@ -4,9 +4,9 @@ import Foundation
 
 // ADR 0007 D34
 enum VocabularySync {
-    static func export(to file: URL) async -> Int32 {
+    static func export(to file: URL, from store: HeadlessStore) async -> Int32 {
         do {
-            let opened = try await StoreOpener.open(sweepsScratch: false)
+            let opened = try await store.open()
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(try opened.store.vocabulary()).write(to: file, options: .atomic)
@@ -17,11 +17,11 @@ enum VocabularySync {
         }
     }
 
-    static func importing(from file: URL) async -> Int32 {
+    static func importing(from file: URL, into store: HeadlessStore) async -> Int32 {
         do {
             let vocabulary = try JSONDecoder().decode(Vocabulary.self, from: Data(contentsOf: file))
-            let store = try await StoreOpener.open(sweepsScratch: false).store
-            let merge = try store.merge(vocabulary)
+            let takes = try await store.open().store
+            let merge = try takes.merge(vocabulary)
             print(
                 "imported \(merge.words) words, \(merge.replacements) replacements, "
                     + "\(merge.snippets) snippets, \(merge.neverLearn) never learn pairs, "
@@ -33,14 +33,14 @@ enum VocabularySync {
         }
     }
 
-    static func removingWords(listedIn file: URL) async -> Int32 {
+    static func removingWords(listedIn file: URL, from store: HeadlessStore) async -> Int32 {
         do {
             let words = try String(contentsOf: file, encoding: .utf8)
                 .split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-            let store = try await StoreOpener.open(sweepsScratch: false).store
-            let known = Set(try store.vocabulary().words)
+            let takes = try await store.open().store
+            let known = Set(try takes.vocabulary().words)
             for word in words where known.contains(word) {
-                try store.removeWord(word)
+                try takes.removeWord(word)
             }
             print("removed \(words.filter(known.contains).count) of \(words.count) words")
             return 0

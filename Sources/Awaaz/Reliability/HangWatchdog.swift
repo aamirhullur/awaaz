@@ -181,9 +181,8 @@ nonisolated final class HangWatchdog: Sendable {
         relaunch.standardOutput = FileHandle.nullDevice
         relaunch.standardError = FileHandle.nullDevice
         try? relaunch.run()
-        CrashRelaunch.standDown()
         // ADR 0012 D24
-        _exit(1)
+        Quit.cutOff(1)
     }
 
     private func reportBusy(share: Double) {

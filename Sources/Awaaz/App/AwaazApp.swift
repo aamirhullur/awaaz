@@ -19,8 +19,11 @@ enum AwaazMain {
     @MainActor private static func runHeadless() {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
+        // ADR 0012 D74
+        let delegate = HeadlessDelegate()
+        application.delegate = delegate
         let state = AppState()
-        withExtendedLifetime(state) {
+        withExtendedLifetime((state, delegate)) {
             application.run()
         }
     }
@@ -73,6 +76,13 @@ struct AwaazApp: App {
     }
 }
 
+// ADR 0012 D74
+final class HeadlessDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Quit.reply(to: sender)
+    }
+}
+
 // ADR 0010 D27
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // ADR 0012 D73
@@ -107,10 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // ADR 0012 D73
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Quit.answer(Self.quit) { closed in
-            guard closed else { Quit.exitNow() }
-            sender.reply(toApplicationShouldTerminate: true)
-        }
+        Quit.reply(to: sender)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
