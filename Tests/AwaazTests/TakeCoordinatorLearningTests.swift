@@ -825,6 +825,54 @@ import Testing
         await rig.clock.advance(by: Undoer.selectionDeadline)
     }
 
+    // ADR 0001 D78
+    @Test func undoPressedAsThePasteLandsUndoesIt() async throws {
+        try await withRig(learn: false) { rig in
+            rig.field.value = Self.etme + " "
+            let (pressed, press) = AsyncStream.makeStream(of: (Bool, PreviewPhase).self)
+            rig.pastes.afterNextPaste { [coordinator = rig.coordinator, preview = rig.preview] in
+                Task {
+                    let saving = coordinator.hasTakeInFlight
+                    await coordinator.undoLastTake()
+                    press.yield((saving, preview.phase))
+                    press.finish()
+                }
+            }
+            try await speak(rig)
+            var seen: (saving: Bool, pill: PreviewPhase)?
+            for await press in pressed { seen = press }
+            #expect(seen?.saving == true, "the press missed the gap: the take had already ended")
+            #expect(seen?.pill == .undone)
+            #expect(rig.field.value.isEmpty)
+            #expect(!rig.coordinator.canUndo)
+        }
+    }
+
+    // ADR 0001 D78
+    @Test func undoPressedWhileATakeIsOnItsWaySaysSoAndKeepsTheText() async throws {
+        let second = "the cubectl config is wrong again today"
+        try await withRig(takes: [Self.etme, second], learn: false) { rig in
+            rig.field.value = Self.etme + " "
+            try await speak(rig)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed == fed + 10 })
+            await rig.coordinator.undoLastTake()
+            #expect(rig.preview.phase == .error("Not undone. A take is still running."))
+            #expect(rig.field.value == Self.etme + " ")
+            #expect(rig.coordinator.canUndo)
+            rig.pastes.afterNextPaste { [field = rig.field, pastes = rig.pastes] in
+                field.value = pastes.texts.last ?? ""
+            }
+            rig.coordinator.hotkeyEvent(.up)
+            await finish(rig, stored: 2)
+            #expect(rig.pastes.texts.last?.contains("cubectl") == true)
+            await rig.coordinator.undoLastTake()
+            #expect(rig.field.value.isEmpty)
+            #expect(rig.preview.phase == .undone)
+        }
+    }
+
     // ADR 0009 D144
     @Test func theUndoKeyStaysUndoLastTakeWhenANewerPasteExists() async throws {
         try await withRig { rig in

@@ -23,6 +23,8 @@ enum PreviewPhase: Equatable {
     static let passwordFieldCaption = "Not inserted. The focused field is a password field."
     static let nothingToUndoCaption = "Nothing to undo"
     static let undoRefusedCaption = "Could not undo. The text has changed."
+    // ADR 0001 D78
+    static let undoWaitsCaption = "Not undone. A take is still running."
     static let carryingCaption = "Copied. Click a text box, or press Cmd-V."
     static let carryMissedCaption = "That was not a text box. Still copied."
     static let carryMissedHold: Duration = .milliseconds(1500)

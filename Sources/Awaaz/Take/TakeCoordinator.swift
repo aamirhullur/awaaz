@@ -781,8 +781,10 @@ final class TakeCoordinator {
         let undo = UUID()
         undoing = undo
         if await learning.undoKeyPressed() { return }
-        guard sessions.isEmpty else {
-            logger.notice("undo ignored while a take is in flight")
+        // ADR 0001 D78
+        guard !hasTakeOnItsWay else {
+            logger.notice("undo refused: a take is still on its way to its field")
+            preview.showAlone(.error(PreviewPhase.undoWaitsCaption))
             return
         }
         let receipt = lastReceipt
@@ -1252,6 +1254,18 @@ final class TakeCoordinator {
         }
         guard !effects.isEmpty else { return }
         Task { await perform(effects, take: id) }
+    }
+
+    // ADR 0001 D78
+    private var hasTakeOnItsWay: Bool {
+        sessions.values.contains { Self.isOnItsWay($0.machine.phase) }
+    }
+
+    private static func isOnItsWay(_ phase: TakePhase) -> Bool {
+        switch phase {
+        case .armed, .recording, .finalizing, .shaping, .inserting: true
+        case .storing, .idle, .failed: false
+        }
     }
 
     private static func records(_ phase: TakePhase) -> Bool {

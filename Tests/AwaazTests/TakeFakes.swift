@@ -544,9 +544,15 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
         var texts: [String] = []
         var strokes = 0
         var rejectsNextWrite = false
+        var afterPaste: (@MainActor @Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
+
+    // ADR 0001 D78
+    func afterNextPaste(_ step: @escaping @MainActor @Sendable () -> Void) {
+        state.withLock { $0.afterPaste = step }
+    }
 
     // ADR 0005 D204
     func rejectNextWrite() {
@@ -578,7 +584,13 @@ final class PasteLog: PasteboardWriting, KeyEventPosting {
     }
 
     func post(_ stroke: KeyStroke) throws {
-        state.withLock { $0.strokes += 1 }
+        let step = state.withLock { state -> (@MainActor @Sendable () -> Void)? in
+            state.strokes += 1
+            guard stroke == .commandV else { return nil }
+            defer { state.afterPaste = nil }
+            return state.afterPaste
+        }
+        step?()
     }
 }
 
